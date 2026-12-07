@@ -1,7 +1,7 @@
 import { defineRoute, route, type RouteContract } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
 import { derive } from '../../../enc-contracts/extractors.js';
-import { hasText, unreadableString, type UnreadableString } from '../../../enc-contracts/unreadable-string.js';
+import { hasText, unreadable, type Unreadable } from '../../../enc-contracts/unreadable.js';
 
 // ─── Slack-compatible Xyne Apps API (/apps/slack/...) ─────────────────────────
 // Same actions as the native /apps/chat API, in Slack's wire format, for bots written agains
@@ -50,7 +50,7 @@ const slackOptionalString = z
   .optional()
   .transform((value) => value ?? undefined);
 
-const hasContent = (data: { text?: UnreadableString; blocks?: unknown[]; attachments?: unknown[] }): boolean =>
+const hasContent = (data: { text?: Unreadable<string>; blocks?: unknown[]; attachments?: unknown[] }): boolean =>
   hasText(data.text) || (!!data.blocks && data.blocks.length > 0) || (!!data.attachments && data.attachments.length > 0);
 const contentRequired = { message: 'Either text, blocks, or attachments is required', path: ['text'] };
 
@@ -71,7 +71,7 @@ const slackChatTextFacts = {
 const postFields = {
   channel: z.string().optional(),
   /** Encrypted by the ingress transit proxy (MASTER_DEK). */
-  text: unreadableString().optional(),
+  text: unreadable.text().optional(),
   blocks: slackArray,
   attachments: slackArray,
   thread_ts: slackOptionalString,
@@ -88,7 +88,7 @@ export const appsSlackChatUpdateBodySchema = z
   .object({
     channel: z.string().optional(),
     ts: z.string().min(1, 'ts is required'),
-    text: unreadableString().optional(),
+    text: unreadable.text().optional(),
     blocks: slackArray,
     attachments: slackArray,
   })
@@ -103,8 +103,8 @@ const slackOk: z.ZodType<{ ok: true }> = z.looseObject({ ok: z.literal(true) });
 
 /**
  * chat.postMessage's answer. As Slack does, it echoes the bot's own `text` back: an
- * `unreadableString()` field, which the controller hands back as it holds it (an
- * UnreadableString) and the backend opens only as the answer goes out, re-encrypted for the
+ * `unreadable.text()` field, which the controller hands back as it holds it (an
+ * Unreadable) and the backend opens only as the answer goes out, re-encrypted for the
  * caller when it is ciphertext.
  */
 const slackChatPostMessageResponse = z.object({
@@ -116,7 +116,7 @@ const slackChatPostMessageResponse = z.object({
     subtype: z.literal('bot_message'),
     ts: z.string(),
     bot_id: z.string(),
-    text: unreadableString(),
+    text: unreadable.text(),
     username: z.string().optional(),
   }),
 });
@@ -129,8 +129,8 @@ const slackChatUpdateResponse = z.object({
   ok: z.literal(true),
   channel: z.string(),
   ts: z.string(),
-  text: unreadableString(),
-  message: z.object({ text: unreadableString(), user: z.string() }),
+  text: unreadable.text(),
+  message: z.object({ text: unreadable.text(), user: z.string() }),
 });
 
 // ─── Slack-compatible reads (auth, conversations, users, usergroups) ──────────
@@ -163,7 +163,7 @@ const usergroupsListArgs = z.object({
 
 /**
  * A Slack read method as its GET (query) and POST (body) contracts. Read args are plain (never
- * `unreadableString()`), so the POST needs no `facts`. While `A` is generic the compiler canno
+ * `unreadable.text()`), so the POST needs no `facts`. While `A` is generic the compiler canno
  * see that, so the body is passed widened and the contract is typed with `A`; the API table's
  * test (routeSpecProblems) still checks every contract's encrypted fields at run time.
  */

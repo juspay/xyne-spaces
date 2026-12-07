@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { derivedNames, mutatorContracts, UnreadableString } from '../dist/enc-contracts/index.js';
+import { derivedNames, mutatorContracts, Unreadable } from '../dist/enc-contracts/index.js';
 import { toFormEntityValueArgs } from '../dist/utils/formEntityValueColumns.js';
 
 const args = {
@@ -15,7 +15,7 @@ for (const name of ['formEntityValue.createV3', 'formEntityValue.updateV2']) {
     const contract = mutatorContracts[name];
     assert.deepEqual([...contract.unreadableFields], ['textValue']);
     assert.deepEqual(derivedNames(contract), { textValue: ['textHash'] });
-    assert.ok(contract.schema.parse({ ...args, textValue: 'Pune' }).textValue instanceof UnreadableString);
+    assert.ok(contract.schema.parse({ ...args, textValue: 'Pune' }).textValue instanceof Unreadable);
     assert.equal(contract.schema.parse({ ...args, textValue: null }).textValue, null);
     assert.deepEqual(contract.schema.parse({ ...args, newValue: ['High'] }).newValue, ['High']);
   });

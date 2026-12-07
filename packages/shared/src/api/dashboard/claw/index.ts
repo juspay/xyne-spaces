@@ -1,5 +1,5 @@
 import { route } from '../../../enc-contracts/api-route.js';
-import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
+import { unreadable } from '../../../enc-contracts/unreadable.js';
 import { z } from 'zod';
 
 // ── Dashboard-ai Claw tools (/dashboard/claw): schema reads and dashboard writes ──
@@ -51,7 +51,7 @@ export const claw = route('/claw', {
       draftId: z.string().min(1),
       focusedComponentId: z.string().nullable().optional(),
       args: z.record(z.string(), z.unknown()),
-      description: unreadableString().optional(),
+      description: unreadable.text().optional(),
     }),
     sourceToDerived: { description: {} },
     response: emitAnswer,

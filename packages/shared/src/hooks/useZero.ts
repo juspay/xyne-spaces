@@ -13,13 +13,15 @@ import type { Logger, MetricsRecorder } from '../logger/index.js';
 import { noopLogger, noopMetrics } from '../logger/index.js';
 import { Event } from '../logger/events.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
-import { encryptField, decryptField, isEncryptedField } from '../crypto/field-decrypt.js';
+import { isEncryptedField } from '../crypto/field-decrypt.js';
+import { decryptFieldValue, encryptFieldValue } from '../crypto/field-codec.js';
 import {
   CLIENT_MANIFEST_STALE_CODE,
   getClientManifest,
   refetchClientManifest,
 } from '../crypto/client-manifest.js';
-import { clientEncryptsField, findMutatorRule } from '../crypto/manifest-encrypt.js';
+import { encryptBodyWithRule, findMutatorRule } from '../crypto/manifest-encrypt.js';
+import { isMutatorName, mutatorContracts } from '../enc-contracts/mutator-contracts.js';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { validateQueryWhereClause } from '../zero/query-validation.js';
 import { wasInterrupted } from './metricValidity.js';
@@ -53,7 +55,7 @@ async function decryptQueryResult(
   if (typeof result === 'string' && isEncryptedField(result)) {
     const startTime = performance.now();
     try {
-      const decrypted = await decryptField(result, keyring);
+      const decrypted = await decryptFieldValue(result, keyring);
       const duration = performance.now() - startTime;
       metrics.recordLatency('crypto.decrypt.field', duration, {
         query: queryName,
@@ -188,7 +190,8 @@ export function useZero(): Zero {
           };
 
           // Mutators with a manifest rule: encrypt the fields the rule has the client encrypt
-          // (clientEncryptsField); the local (optimistic) run keeps the plaintext args.
+          // (clientEncryptsField), each by the kind its contract declares; the local
+          // (optimistic) run keeps the plaintext args.
           if (keyring && apiClientEncryptionEnabled && getClientManifest() && findMutatorRule(getClientManifest()!, mutationName)) {
             const plainArgs = mutationRequest.args;
             const originalFn = originalMutator.fn;
@@ -202,12 +205,11 @@ export function useZero(): Zero {
               const record = (plainArgs ?? {}) as Record<string, ReadonlyJSONValue>;
               let args: Record<string, ReadonlyJSONValue> = record;
               if (manifest && rule) {
-                args = { ...record };
-                for (const [field, value] of Object.entries(record)) {
-                  if (clientEncryptsField(rule, field) && typeof value === 'string' && value.length > 0) {
-                    args[field] = await encryptField(value, keyring);
-                  }
-                }
+                const kinds = isMutatorName(mutationName) ? mutatorContracts[mutationName].fieldKinds : undefined;
+                const encrypted = await encryptBodyWithRule(record, rule, kinds, (field, name) =>
+                  encryptFieldValue(field, keyring, name),
+                );
+                args = encrypted.body as Record<string, ReadonlyJSONValue>;
               }
               return target.mutate({
                 ...mutationRequest,

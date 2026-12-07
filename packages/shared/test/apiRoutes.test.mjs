@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { z } from 'zod';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { api, auth, UnreadableString, defineAuth, defineRoute, defineRouter, derive, derivedNames, hasText, requestContractOf, reveal, routeAllowsCookie, routeContracts, routeSpecProblems, runComposeTemplate, sourceFieldNames, unreadableString } from '../dist/enc-contracts/index.js';
+import { api, auth, Unreadable, defineAuth, defineRoute, defineRouter, derive, derivedNames, hasText, requestContractOf, reveal, routeAllowsCookie, routeContracts, routeSpecProblems, runComposeTemplate, sourceFieldNames, unreadable } from '../dist/enc-contracts/index.js';
 import { applySlackMentions, findSlackMentionIds, mergeSlackMentionIds } from '../dist/slack/mentions.js';
 import { collectShortcodeNames } from '../dist/utils/customEmoji.js';
 
@@ -78,7 +78,7 @@ test('apps postEphemeral body keeps the controller checks', () => {
   assert.equal(ok.success, true);
   const { markdownText, ...plain } = ok.data;
   assert.deepEqual(plain, { channelId: 'c1', user: 'u1', messageDelivery: 'EPHEMERAL' });
-  assert.ok(markdownText instanceof UnreadableString, 'an encrypted field comes out unreadable');
+  assert.ok(markdownText instanceof Unreadable, 'an encrypted field comes out unreadable');
   assert.equal(reveal(markdownText), 'hi');
 });
 
@@ -119,7 +119,7 @@ test('apps postMessage body keeps the controller checks', () => {
   const ok = body.safeParse({ channelId: ' c1 ', text: 'hi', unknown: 1 });
   assert.equal(ok.success, true);
   assert.equal(ok.data.channelId, 'c1');
-  assert.ok(ok.data.text instanceof UnreadableString);
+  assert.ok(ok.data.text instanceof Unreadable);
   assert.equal('unknown' in ok.data, false);
   // An empty text is no content, as before (hasText reads the length, not the text).
   assert.equal(body.safeParse({ channelId: 'c1', text: '' }).success, false, 'empty text');
@@ -330,15 +330,15 @@ test('API table: no route has an open (z.unknown()) response unless it is a list
   assert.equal(api.subTickets.link.body.safeParse({ ticketId: ' ', mappedTicketId: 'x' }).success, false, 'blank ticketId');
 });
 
-test('one body schema: unreadableString() fields are the encrypted ones, facts must name exactly them', () => {
-  const body = z.object({ channelId: z.string(), text: unreadableString().optional(), note: unreadableString().optional() });
+test('one body schema: unreadable.text() fields are the encrypted ones, facts must name exactly them', () => {
+  const body = z.object({ channelId: z.string(), text: unreadable.text().optional(), note: unreadable.text().optional() });
   const response = z.object({});
   assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: {}, note: {} } }), []);
   assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: {} } }), [
     'encrypted fields without a sourceToDerived entry: note',
   ]);
   assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: {}, note: {}, channelId: {} } }), [
-    'sourceToDerived for fields that are not unreadableString() in the body: channelId',
+    'sourceToDerived for fields that are not unreadable in the body: channelId',
   ]);
   const route = defineRoute({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: { userIds: derive.userIds }, note: {} } });
   const request = requestContractOf(route);
@@ -347,13 +347,13 @@ test('one body schema: unreadableString() fields are the encrypted ones, facts m
   assert.equal(requestContractOf(route), request, 'built once per contract');
 });
 
-test('hasText: true for a non-empty string or UnreadableString, false for empty or absent', () => {
+test('hasText: true for a non-empty string or Unreadable, false for empty or absent', () => {
   assert.equal(hasText('a'), true);
   assert.equal(hasText(''), false);
   assert.equal(hasText(undefined), false);
   assert.equal(hasText(null), false);
-  assert.equal(hasText(unreadableString().parse('a')), true);
-  assert.equal(hasText(unreadableString().parse('')), false);
+  assert.equal(hasText(unreadable.text().parse('a')), true);
+  assert.equal(hasText(unreadable.text().parse('')), false);
 });
 
 test('defineRouter: prefixes compose into the full path and key, at any depth, in table order', () => {

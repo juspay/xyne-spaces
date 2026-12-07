@@ -1,4 +1,4 @@
-import { api, UnreadableString } from '@xyne/shared';
+import { api, Unreadable } from '@xyne/shared';
 import type { z } from 'zod';
 import { createCanvasFromMarkdown } from '@/api/canvas/canvas.controller';
 import { ContractError, controller } from '@/framework/api';
@@ -15,7 +15,7 @@ const invalidRequest = (issues: z.core.$ZodIssue[]) =>
  * The title as it is stored, opened at the write boundary (unwrapForWrite, canvases.title):
  * workspace-DEK ciphertext when claw's call came through the transit proxy, else plaintext.
  */
-function storedTitle(title: UnreadableString): string {
+function storedTitle(title: Unreadable<string>): string {
   return (unwrapForWrite('canvases', { title }) as { title: string }).title;
 }
 
@@ -33,6 +33,6 @@ export const clawCreateCanvas = controller(
     const created = await createCanvasFromMarkdown(user, { ...rest, ...(stored !== undefined ? { title: stored } : {}) });
     reply.status(201);
     // The title as the caller sent it, opened only as the answer goes out.
-    return { ...created, title: title as UnreadableString };
+    return { ...created, title: title as Unreadable<string> };
   },
 );

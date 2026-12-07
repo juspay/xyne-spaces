@@ -1,7 +1,7 @@
 import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
 import { mutatorContracts } from '../../../enc-contracts/mutator-contracts.js';
-import { hasText, unreadableString } from '../../../enc-contracts/unreadable-string.js';
+import { hasText, unreadable } from '../../../enc-contracts/unreadable.js';
 import { MESSAGE_DELIVERY } from '../../../validation/flowSchema.js';
 import { derive } from '../../../enc-contracts/extractors.js';
 
@@ -50,9 +50,9 @@ const appsChatMessageFields = {
    * Plain text or Slack BlockKit. Encrypted (the ingress transit proxy, MASTER_DEK): the
    * encryption service builds the message HTML from it (compose), the backend reads its facts.
    */
-  text: unreadableString().optional(),
+  text: unreadable.text().optional(),
   /** Raw markdown (optional frontmatter), stored as-is. Encrypted by the ingress transit proxy (MASTER_DEK). */
-  markdownText: unreadableString().optional(),
+  markdownText: unreadable.text().optional(),
   attachments: z.array(z.any()).optional(),
   /** Message metadata (e.g. hasAppActions, appId). */
   metadata: z.record(z.string(), z.unknown()).optional(),

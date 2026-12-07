@@ -1,6 +1,7 @@
 import { InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
 import {
   encryptField,
+  encryptFieldValue,
   decryptTransitFields,
   getClientManifest,
   refetchClientManifest,
@@ -8,8 +9,9 @@ import {
   findRequestRule,
   encryptBodyWithRule,
   encryptFormDataWithRule,
+  routeFieldKinds,
 } from '@xyne/shared';
-import type { ClientManifestRule } from '@xyne/shared';
+import type { ClientManifestRule, FieldEncryptor } from '@xyne/shared';
 import { getEncryptionState, isEncryptionReady } from '../machines/encryptionMachine';
 import { logger } from '../utils/logger';
 
@@ -78,7 +80,8 @@ function cloneFormData(source: FormData): FormData {
 }
 
 /**
- * Encrypt a request body by its manifest rule: only `client: true` fields are encrypted.
+ * Encrypt a request body by its manifest rule: only `client: true` fields are encrypted, each
+ * by the kind the route's contract declares.
  * The caller's body is never mutated (FormData is cloned), so `_encOriginalData` stays
  * plaintext for the stale-manifest retry.
  */
@@ -87,7 +90,8 @@ async function encryptWithRule(
   rule: ClientManifestRule,
 ): Promise<void> {
   const keyring = getEncryptionState().keyring!;
-  const encrypt = (value: string, fieldName: string) => encryptField(value, keyring, fieldName);
+  const encrypt: FieldEncryptor = (field, fieldName) =>
+    encryptFieldValue(field, keyring, fieldName);
 
   if (config._encOriginalData === undefined) {
     config._encOriginalData = config.data;
@@ -99,9 +103,11 @@ async function encryptWithRule(
     warnUnknownKeys(rule, unknownKeys);
     config.data = formData;
   } else {
+    const path = new URL(config.url ?? '', 'http://localhost').pathname;
     const { body, unknownKeys } = await encryptBodyWithRule(
       config.data as Record<string, unknown>,
       rule,
+      routeFieldKinds(config.method ?? '', path),
       encrypt,
     );
     warnUnknownKeys(rule, unknownKeys);

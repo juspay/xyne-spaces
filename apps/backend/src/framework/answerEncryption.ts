@@ -12,7 +12,7 @@ import { hasTransitCaller, markAnswerTransformed, transitCaller } from '@/middle
  * relayed, the proxy's pinned key (GEK). The backend never sees the plaintext.
  *
  * Decided by what the answer holds, not by the route: an answer with DEK ciphertext anywhere in
- * it (a marked `unreadableString()` field, a row read from the read replica, a value a handler
+ * it (a marked `unreadable.text()` field, a row read from the read replica, a value a handler
  * passed on) is converted, whatever its request looked like. A request under DEK passthrough
  * (encryptedRoute) is converted as before, even without DEK ciphertext in the answer: the service
  * also encrypts the plaintext fields its config names.

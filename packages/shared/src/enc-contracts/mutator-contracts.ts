@@ -49,17 +49,17 @@ import {
 } from '../zero/types.js';
 import { defineRequestContract, type RequestContract } from './define.js';
 import { derive } from './extractors.js';
-import { unreadableString } from './unreadable-string.js';
+import { unreadable } from './unreadable.js';
 
 /**
  * Every Zero mutator's request type, by mutator name: the zod schema of its args and
  * `sourceToDerived`. The backend mutator is `defineContractMutator('<name>', fn)` and gets its
- * args validated by this schema (`unreadableString()` fields as `UnreadableString`) and the facts
+ * args validated by this schema (`unreadable.text()` fields as `Unreadable`) and the facts
  * `sourceToDerived` lists.
  *
  * Each mutator also has a MUTATOR rule in the encryption service's database listing the args sent
  * as plaintext; the client encrypts every other one. The service refuses a mutation whose
- * contract and rule disagree, so a new arg is either listed there or `unreadableString()` here.
+ * contract and rule disagree, so a new arg is either listed there or `unreadable.text()` here.
  */
 export const mutatorContracts = {
   'activities.markActivitiesSeenByMessageId': defineRequestContract({
@@ -92,7 +92,7 @@ export const mutatorContracts = {
     sourceToDerived: { draftMessage: { textIsEmpty: derive.textIsEmpty } },
     schema: z.object({
       conversationId: z.string(),
-      draftMessage: unreadableString(),
+      draftMessage: unreadable.text(),
       draftMessageId: z.string(),
       timestamp: z.number(),
       participantId: z.string(),
@@ -473,7 +473,7 @@ export const mutatorContracts = {
     sourceToDerived: { title: {} },
     schema: z.object({
       id: z.string(),
-      title: unreadableString(),
+      title: unreadable.text(),
       channelId: z.string().optional(),
       folderId: z.string().optional(),
       projectId: z.string().optional(),
@@ -522,7 +522,7 @@ export const mutatorContracts = {
     sourceToDerived: { title: {} },
     schema: z.object({
       id: z.string(),
-      title: unreadableString().optional(),
+      title: unreadable.text().optional(),
       content: z.any().optional(),
       visibility: z.nativeEnum(CanvasVisibility).optional(),
       isCollaborative: z.boolean().optional(),
@@ -576,8 +576,8 @@ export const mutatorContracts = {
       commentId: z.string(),
       canvasId: z.string(),
       blockId: z.string().min(1),
-      anchorText: unreadableString().optional(),
-      body: unreadableString(z.string().min(1)),
+      anchorText: unreadable.text().optional(),
+      body: unreadable.text(z.string().min(1)),
       mentionedUserIds: z.array(z.string()).default([]),
       timestamp: z.number(),
     }),
@@ -596,7 +596,7 @@ export const mutatorContracts = {
       commentId: z.string(),
       threadId: z.string(),
       canvasId: z.string(),
-      body: unreadableString(z.string().min(1)),
+      body: unreadable.text(z.string().min(1)),
       mentionedUserIds: z.array(z.string()).default([]),
       timestamp: z.number(),
     }),
@@ -614,7 +614,7 @@ export const mutatorContracts = {
     sourceToDerived: { body: {} },
     schema: z.object({
       commentId: z.string(),
-      body: unreadableString(z.string().min(1)),
+      body: unreadable.text(z.string().min(1)),
       mentionedUserIds: z.array(z.string()).default([]),
       timestamp: z.number(),
     }),
@@ -734,7 +734,7 @@ export const mutatorContracts = {
       channelId: z.string(),
       conversationId: z.string().optional(),
       timestamp: z.number(),
-      draftMessage: unreadableString().optional(),
+      draftMessage: unreadable.text().optional(),
       draftMessageId: z.string().optional(),
     }),
   }),
@@ -842,7 +842,7 @@ export const mutatorContracts = {
     sourceToDerived: { prompt: { textIsEmpty: derive.textIsEmpty, rawLength: derive.rawLength } },
     schema: z.object({
       channelId: z.string(),
-      prompt: unreadableString().nullable(),
+      prompt: unreadable.text().nullable(),
     }),
   }),
 
@@ -946,7 +946,7 @@ export const mutatorContracts = {
       rcaId: z.string(),
       ownerId: z.string(),
       actionTypeId: z.string(),
-      action: unreadableString(),
+      action: unreadable.text(),
       status: z.nativeEnum(COEStatus),
       dueDate: z.number().optional(),
       timestamp: z.number(),
@@ -965,7 +965,7 @@ export const mutatorContracts = {
       id: z.string(),
       ownerId: z.string().optional(),
       actionTypeId: z.string().optional(),
-      action: unreadableString().optional(),
+      action: unreadable.text().optional(),
       status: z.nativeEnum(COEStatus).optional(),
       dueDate: z.number().optional(),
       completedAt: z.number().optional(),
@@ -979,7 +979,7 @@ export const mutatorContracts = {
       scopeType: z.string(),
       scopeId: z.string(),
       name: z.string(),
-      description: unreadableString().nullable().optional(),
+      description: unreadable.text().nullable().optional(),
       isPrivate: z.boolean().optional(),
       permissionId: z.string(),
       timestamp: z.number(),
@@ -1043,7 +1043,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       name: z.string().optional(),
-      description: unreadableString().nullable().optional(),
+      description: unreadable.text().nullable().optional(),
       isPrivate: z.boolean().optional(),
       timestamp: z.number(),
     }),
@@ -1096,7 +1096,7 @@ export const mutatorContracts = {
     schema: z.object({
       targetChannelId: z.string(),
       originalMessageId: z.string(),
-      optionalMessage: unreadableString().optional(),
+      optionalMessage: unreadable.text().optional(),
       conversationId: z.string(),
       messageId: z.string(),
       timestamp: z.number(),
@@ -1126,7 +1126,7 @@ export const mutatorContracts = {
     },
     schema: z.object({
       channelId: z.string(),
-      content: unreadableString(),
+      content: unreadable.text(),
       conversationId: z.string(),
       messageId: z.string(),
       timestamp: z.number(),
@@ -1165,7 +1165,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       name: z.string(),
-      description: unreadableString().optional(),
+      description: unreadable.text().optional(),
       createdBy: z.string(),
       timestamp: z.number(),
     }),
@@ -1199,7 +1199,7 @@ export const mutatorContracts = {
       id: z.string(),
       channelId: z.string(),
       conversationId: z.string().optional(),
-      content: unreadableString(),
+      content: unreadable.text(),
       scheduledFor: z.number(),
       timestamp: z.number(),
     }),
@@ -1209,7 +1209,7 @@ export const mutatorContracts = {
     sourceToDerived: { content: {} },
     schema: z.object({
       id: z.string(),
-      content: unreadableString(z.string().min(1)),
+      content: unreadable.text(z.string().min(1)),
       updatedAt: z.number(),
     }),
   }),
@@ -1257,7 +1257,7 @@ export const mutatorContracts = {
       ),
       channelId: z.string(),
       conversationId: z.string().optional(),
-      content: unreadableString().optional(),
+      content: unreadable.text().optional(),
       timestamp: z.number(),
     }),
   }),
@@ -1270,7 +1270,7 @@ export const mutatorContracts = {
     sourceToDerived: { content: {} },
     schema: z.object({
       id: z.string(),
-      content: unreadableString(z.string().min(1)),
+      content: unreadable.text(z.string().min(1)),
       timestamp: z.number(),
     }),
   }),
@@ -1320,7 +1320,7 @@ export const mutatorContracts = {
     schema: z.object({
       channelId: z.string(),
       classificationEnabled: z.boolean(),
-      classificationPrompt: unreadableString(),
+      classificationPrompt: unreadable.text(),
       categoryField: z.string(),
       subCategoryField: z.string().optional().nullable(),
     }),
@@ -1331,7 +1331,7 @@ export const mutatorContracts = {
     schema: z.object({
       channelId: z.string(),
       priorityClassificationEnabled: z.boolean(),
-      priorityClassificationPrompt: unreadableString().optional().nullable(),
+      priorityClassificationPrompt: unreadable.text().optional().nullable(),
       priorityClassificationThreshold: z.number().optional(),
     }),
   }),
@@ -1352,7 +1352,7 @@ export const mutatorContracts = {
       id: z.string(),
       conversationId: z.string(),
       channelId: z.string(),
-      draftContent: unreadableString().optional(),
+      draftContent: unreadable.text().optional(),
       attachmentIds: z.array(z.string()).optional(),
       toRecipients: z.array(z.string()).optional(),
       ccRecipients: z.array(z.string()).optional(),
@@ -1366,9 +1366,9 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       channelId: z.string(),
-      subject: unreadableString().optional(),
+      subject: unreadable.text().optional(),
       fromAddress: z.string().optional(),
-      draftContent: unreadableString().optional(),
+      draftContent: unreadable.text().optional(),
       attachmentIds: z.array(z.string()).optional(),
       toRecipients: z.array(z.string()).optional(),
       ccRecipients: z.array(z.string()).optional(),
@@ -1409,7 +1409,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       name: z.string(),
-      content: unreadableString(),
+      content: unreadable.text(),
       timestamp: z.number(),
     }),
   }),
@@ -1432,7 +1432,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       name: z.string(),
-      content: unreadableString(),
+      content: unreadable.text(),
       timestamp: z.number(),
     }),
   }),
@@ -1516,7 +1516,7 @@ export const mutatorContracts = {
       fieldId: z.string(),
       formId: z.string(),
       newValue: z.array(z.string()),
-      textValue: unreadableString().nullable().optional(),
+      textValue: unreadable.text().nullable().optional(),
       timestamp: z.number(),
       contextId: z.string().optional(),
       version: z.number().optional(),
@@ -1538,7 +1538,7 @@ export const mutatorContracts = {
     schema: z.object({
       formEntityValueId: z.string(),
       newValue: z.array(z.string()),
-      textValue: unreadableString().nullable().optional(),
+      textValue: unreadable.text().nullable().optional(),
       updatedAt: z.number(),
       expectedValueUpdatedAt: z.number().nullable().optional(),
     }),
@@ -1605,7 +1605,7 @@ export const mutatorContracts = {
       id: z.string(),
       ticketId: z.string(),
       impactTypeId: z.string(),
-      impact: unreadableString(),
+      impact: unreadable.text(),
       rcaId: z.string(),
       timestamp: z.number(),
     }),
@@ -1622,7 +1622,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       impactTypeId: z.string().optional(),
-      impact: unreadableString().optional(),
+      impact: unreadable.text().optional(),
     }),
   }),
 
@@ -1643,7 +1643,7 @@ export const mutatorContracts = {
       id: z.string(),
       url: z.string().url(),
       title: z.string().min(1),
-      description: unreadableString().optional(),
+      description: unreadable.text().optional(),
       favicon: z.string().optional(),
       channelId: z.string(),
       visibility: z.enum(['DEFAULT', 'PERSONAL']).default('DEFAULT'),
@@ -1677,7 +1677,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       title: z.string().min(1).optional(),
-      description: unreadableString().optional(),
+      description: unreadable.text().optional(),
       favicon: z.string().optional(),
       visibility: z.enum(['DEFAULT', 'PERSONAL']).optional(),
       updatedAt: z.number(),
@@ -1739,7 +1739,7 @@ export const mutatorContracts = {
     },
     schema: z.object({
       conversationId: z.string(),
-      content: unreadableString(),
+      content: unreadable.text(),
       type: z.nativeEnum(MessageType),
       showInChannel: z.boolean().optional(),
       timestamp: z.number(),
@@ -1768,7 +1768,7 @@ export const mutatorContracts = {
     },
     schema: z.object({
       messageId: z.string(),
-      content: unreadableString().optional(),
+      content: unreadable.text().optional(),
     }),
   }),
 
@@ -1958,9 +1958,9 @@ export const mutatorContracts = {
       id: z.string(),
       ticketId: z.string(),
       ownerId: z.string().optional(),
-      title: unreadableString(),
-      summary: unreadableString().optional(),
-      rootCause: unreadableString().optional(),
+      title: unreadable.text(),
+      summary: unreadable.text().optional(),
+      rootCause: unreadable.text().optional(),
       severity: z.nativeEnum(SEVERITY),
       bugTypeId: z.string(),
       categoryTypeId: z.string(),
@@ -1976,9 +1976,9 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       ticketId: z.string().optional(),
-      title: unreadableString().optional(),
-      summary: unreadableString().optional(),
-      rootCause: unreadableString().optional(),
+      title: unreadable.text().optional(),
+      summary: unreadable.text().optional(),
+      rootCause: unreadable.text().optional(),
       severity: z.nativeEnum(SEVERITY).optional(),
       bugTypeId: z.string().optional(),
       categoryTypeId: z.string().optional(),
@@ -2022,7 +2022,7 @@ export const mutatorContracts = {
     sourceToDerived: { prompt: {} },
     schema: z.object({
       channelId: z.string(),
-      prompt: unreadableString().nullable(),
+      prompt: unreadable.text().nullable(),
       timestamp: z.number(),
     }),
   }),
@@ -2123,7 +2123,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       name: z.string(),
-      description: unreadableString().optional(),
+      description: unreadable.text().optional(),
       timestamp: z.number(),
     }),
   }),
@@ -2139,7 +2139,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       name: z.string().optional(),
-      description: unreadableString().optional(),
+      description: unreadable.text().optional(),
       timestamp: z.number(),
     }),
   }),
@@ -2213,7 +2213,7 @@ export const mutatorContracts = {
           favicon: z.string().optional(),
         })
         .optional(),
-      linkDescription: unreadableString(z.string().trim()).optional(),
+      linkDescription: unreadable.text(z.string().trim()).optional(),
       timestamp: z.number(),
     }),
   }),
@@ -2250,7 +2250,7 @@ export const mutatorContracts = {
       linkId: z.string(),
       channelId: z.string(),
       name: z.string().trim().min(1).max(120),
-      description: unreadableString(z.string().trim()).optional(),
+      description: unreadable.text(z.string().trim()).optional(),
       timestamp: z.number(),
     }),
   }),
@@ -2308,7 +2308,7 @@ export const mutatorContracts = {
     schema: z.object({
       trackId: z.string(),
       name: z.string().trim().min(1).max(120).optional(),
-      description: unreadableString(z.string().trim()).nullable().optional(),
+      description: unreadable.text(z.string().trim()).nullable().optional(),
       status: sdlcTrackStatusSchema.optional(),
       icon: sdlcIconNameSchema.nullable().optional(),
       timestamp: z.number(),
@@ -2325,8 +2325,8 @@ export const mutatorContracts = {
       subTicketId: z.string(),
       mappingId: z.string(),
       timestamp: z.number(),
-      title: unreadableString(),
-      description: unreadableString().optional(),
+      title: unreadable.text(),
+      description: unreadable.text().optional(),
       ticketId: z.string(),
       conversationId: z.string().optional(),
       subTicketXyneId: z.string().optional(),
@@ -2383,7 +2383,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       title: z.string().optional(),
-      description: unreadableString().optional(),
+      description: unreadable.text().optional(),
       statusV2: z.string().optional(),
       priority: z.string().optional(),
       stageName: z.string().optional(),
@@ -2621,7 +2621,7 @@ export const mutatorContracts = {
     sourceToDerived: { statusContent: {} },
     schema: z.object({
       statusEmoji: z.string().nullable().optional(),
-      statusContent: unreadableString().nullable().optional(),
+      statusContent: unreadable.text().nullable().optional(),
       statusExpiryAt: z.number().nullable().optional(),
       assignmentUnavailableUntil: z.number().nullable().optional(),
       notificationsPausedUntil: z.number().nullable().optional(),
@@ -2688,7 +2688,7 @@ export const mutatorContracts = {
       workspaceId: z.string(),
       timestamp: z.number(),
       name: z.string().optional(),
-      description: unreadableString().optional(),
+      description: unreadable.text().optional(),
       updates: z
         .object({
           name: z.string().optional(),

@@ -1,9 +1,11 @@
 import {
-  UnreadableString,
+  AnyUnreadable,
+  Unreadable,
   isCiphertextValue,
-  reveal,
+  revealAsPlaintext,
   runComposeTemplate,
   type ComposeInputs,
+  type ComposeOutput,
   type ComposeResult,
   type ComposeTemplate,
 } from '@xyne/shared';
@@ -20,13 +22,13 @@ export type ComposeRequest<T extends ComposeTemplate = ComposeTemplate> = {
   template: T;
   inputs: ComposeInputs<T>;
   /** The value stored now, if any: an equal result comes back `unchanged`, so the write can be skipped. */
-  current?: UnreadableString | null;
+  current?: Unreadable<ComposeOutput<T>> | null;
 };
 
 /**
  * Builds a value the server stores but cannot build itself, because it holds its parts only
  * encrypted (see COMPOSE_TEMPLATES). The caller passes the parts as it holds them, the
- * unreadable ones as `UnreadableString`, and gets the result back as an `UnreadableString`
+ * unreadable ones as `Unreadable`, and gets the result back as an `Unreadable`
  * (ciphertext under `workspaceId`'s key, to store as it is), or `unchanged`. It never reads the
  * text.
  *
@@ -38,21 +40,21 @@ export type ComposeRequest<T extends ComposeTemplate = ComposeTemplate> = {
 export async function composeSafe<T extends ComposeTemplate>(
   request: ComposeRequest<T>,
   options: { workspaceId: string },
-): Promise<ComposeResult> {
+): Promise<ComposeResult<ComposeOutput<T>>> {
   const [result] = await composeBatch([request as ComposeRequest], options);
-  return result;
+  return result as ComposeResult<ComposeOutput<T>>;
 }
 
 /** `compose` for many values, in one encryption-service call; one result per request, in order. */
  async function composeBatch(
   requests: readonly ComposeRequest[],
   options: { workspaceId: string },
-): Promise<ComposeResult[]> {
+): Promise<({ unchanged: true } | { unchanged: false; value: AnyUnreadable })[]> {
   if (requests.length === 0) return [];
   const items = requests.map(({ template, inputs, current }) => ({
     template: template.name,
     inputs: heldInputs(template, inputs as Record<string, unknown>),
-    current: current ? reveal(current) : null,
+    current: current ? revealAsPlaintext(current) : null,
   }));
   const source: MetricSource = config.enc.apiClientEncryptionEnabled ? 'enc-rust' : 'local';
 
@@ -75,22 +77,24 @@ export async function composeSafe<T extends ComposeTemplate>(
   });
   for (const [template, unchanged] of byTemplate) recordComposed({ template, source, unchanged });
 
-  return results.map(result => (result.unchanged ? result : { unchanged: false, value: UnreadableString.make(result.value) }));
+  return results.map((result, index) =>
+    result.unchanged ? result : { unchanged: false, value: Unreadable.ofKind(requests[index].template.output, result.value) },
+  );
 }
 
 /**
  * `inputs` as they go to the encryption service: each of the template's unreadable fields as
- * the value it holds (stored ciphertext, or plaintext), the rest as they are. An
- * `UnreadableString` in any other field is refused: it would go out as "<redacted>".
+ * text (stored ciphertext as it is, plaintext encoded by its kind), the rest as they are. An
+ * `Unreadable` in any other field is refused: it would go out as "<redacted>".
  */
 function heldInputs(template: ComposeTemplate, inputs: Record<string, unknown>): Record<string, unknown> {
   const wire: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(inputs)) {
-    if (value instanceof UnreadableString) {
+    if (value instanceof AnyUnreadable) {
       if (!template.unreadableFields.includes(field)) {
         throw new Error(`compose ${template.name}: ${field} is not an unreadable input of the template`);
       }
-      wire[field] = reveal(value);
+      wire[field] = revealAsPlaintext(value);
     } else {
       wire[field] = value;
     }

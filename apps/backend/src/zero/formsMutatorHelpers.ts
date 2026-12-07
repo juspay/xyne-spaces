@@ -11,7 +11,7 @@ import {
   toTypedFormEntityValue,
   hasText,
   type FormFieldValue,
-  type UnreadableString,
+  type Unreadable,
 } from '@xyne/shared';
 import { stringFromFormValue } from '@xyne/shared/zero';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
@@ -137,11 +137,11 @@ export async function assertFieldIsCurrentlyActive(
  * A STRING field's new text as the mutator stores it, without reading it. Undefined: the mutator takes
  * text in newValue (older ones). 'none': it takes text in textValue, and none was sent.
  */
-export type FormEntityText = { textValue: UnreadableString | null; textHash: string | null } | 'none';
+export type FormEntityText = { textValue: Unreadable<string> | null; textHash: string | null } | 'none';
 
 /** The text createV3 / updateV2 were sent (null clears it), with the hash derived from it. */
 export const toFormEntityText = (
-  textValue: UnreadableString | null | undefined,
+  textValue: Unreadable<string> | null | undefined,
   facts: { textHash: string | null } | undefined,
 ): FormEntityText => {
   if (textValue === undefined) return 'none';

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Where the backend may touch an encrypted field's value. A mutator carries an unreadable value as
-# an UnreadableString, decides on facts and writes it through tx.mutate; the conversions between
+# an Unreadable, decides on facts and writes it through tx.mutate; the conversions between
 # CEK, DEK, facts and plaintext each have one home:
 #
 #   CEK -> DEK + facts   encryption provider transformRequest  zero/encryptedMutation.ts (mutators),
@@ -10,10 +10,10 @@ set -euo pipefail
 #                                                                services/callAi/gatewayLlm.ts (call-AI reply)
 #   DEK -> facts         encryption provider deriveFacts        zero/unreadableTransaction.ts (tx.read)
 #   DEK -> new DEK       encryption provider compose            services/encryption/compose.ts (composeBatch)
-#   UnreadableString ->  reveal()                               zero/unreadableTransaction.ts (the write unwrap),
+#   Unreadable ->        reveal(), revealAsPlaintext()          zero/unreadableTransaction.ts (the write unwrap),
 #   its value                                                    services/encryption/compose.ts (composeBatch),
 #                                                                framework/unreadableResponse.ts (the answer fields
-#                                                                the contract marks unreadableString(), as it is sent),
+#                                                                the contract marks unreadable, as it is sent),
 #                                                                services/websocketService.ts (openForSocket: an
 #                                                                ephemeral bot message, before it is published to sockets)
 #
@@ -26,8 +26,9 @@ set -euo pipefail
 # skipping git hooks does not skip it.
 #
 # Caught, outside comments and string literals:
-#   - reveal: any reference (a call, `reveal as x`, `{ reveal: x } = ...`), by name in brackets
-#     (`shared['reveal']`), and any import or require of the unreadable-string module itself;
+#   - reveal and revealAsPlaintext: any reference (a call, `reveal as x`, `{ reveal: x } = ...`),
+#     by name in brackets (`shared['reveal']`), and any import or require of the unreadable module
+#     itself;
 #   - the provider methods: member access (`.deriveFacts(`, `?.compose(`), by name in brackets
 #     (`provider['compose']`), and one-line destructuring (`const { deriveFacts } = provider`).
 #     The provider's own definitions (`async compose(...)`) are not member access.
@@ -41,15 +42,17 @@ REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || print
 EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.tsx?$'
 
 # One rule per line: scanned directory | name | kind (word: any reference, and any import of the
-# unreadable-string module; name: any reference only; member: a method of the provider) | allowed
+# unreadable module; name: any reference only; member: a method of the provider) | allowed
 # files, comma-separated, relative to the scanned directory | what to do instead.
 # Adding a file needs a reason: it is a place where an encrypted value crosses one of these lines.
 RULES=$(cat <<'EOF'
 apps/backend/src|reveal|word|zero/unreadableTransaction.ts,services/encryption/compose.ts,framework/unreadableResponse.ts,services/websocketService.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
+apps/backend/src|revealAsPlaintext|word|zero/unreadableTransaction.ts,services/encryption/compose.ts,framework/unreadableResponse.ts,services/websocketService.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
 apps/backend/src|transformRequest|member|zero/encryptedMutation.ts,middleware/encryptedRoute.ts,services/callAi/gatewayLlm.ts|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
 apps/backend/src|deriveFacts|member|zero/unreadableTransaction.ts|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
 apps/backend/src|compose|member|services/encryption/compose.ts|Build the value with composeSafe() from services/encryption/compose.ts.
-packages/shared/src|reveal|name|enc-contracts/unreadable-string.ts,enc-contracts/index.ts,enc-contracts/compose.ts|Shared code carries an UnreadableString and never reads it: no helper here may reveal on the backend's behalf. The compose template runner (runComposeTemplate) is the one user.
+packages/shared/src|reveal|name|enc-contracts/unreadable.ts,enc-contracts/index.ts|Shared code carries an Unreadable and never reads it: no helper here may reveal on the backend's behalf.
+packages/shared/src|revealAsPlaintext|name|enc-contracts/unreadable.ts,enc-contracts/index.ts|Shared code carries an Unreadable and never reads it: no helper here may reveal on the backend's behalf.
 EOF
 )
 
@@ -80,7 +83,7 @@ while IFS='|' read -r dir name kind allowed hint; do
         # By name in brackets, before string literals are blanked: x["name"], x[`name`].
         if (line ~ ("\\[[ \t]*[\"\047`]" name "[\"\047`][ \t]*\\]")) hit = 1
         # reveal: the module itself, from any import, export or require.
-        if (kind == "word" && line ~ /unreadable-string/ && line ~ /(import|export|require|from)/) hit = 1
+        if (kind == "word" && line ~ /enc-contracts\/unreadable(\.js)?[\"\047]/ && line ~ /(import|export|require|from)/) hit = 1
         # Everything else: blank string literals, drop a trailing comment, then look for the name.
         code = line
         gsub(/"([^"\\]|\\.)*"/, "\"\"", code)
@@ -116,5 +119,5 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 
-echo -e "${GREEN}✅ Unreadable boundary guard: reveal, transformRequest, deriveFacts and compose stay in their files (apps/backend, packages/shared).${RESET}"
+echo -e "${GREEN}✅ Unreadable boundary guard: reveal, revealAsPlaintext, transformRequest, deriveFacts and compose stay in their files (apps/backend, packages/shared).${RESET}"
 exit 0

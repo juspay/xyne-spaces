@@ -1,4 +1,4 @@
-import { api, DashboardToolCallSchema, type DashboardToolCall, type UnreadableString } from '@xyne/shared';
+import { api, DashboardToolCallSchema, type DashboardToolCall, type Unreadable } from '@xyne/shared';
 import type { z } from 'zod';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -350,7 +350,7 @@ export const dashboardDrillResult = controller(api.dashboard.claw.drillResult, {
  * dashboards.description): workspace-DEK ciphertext when claw's call came through the transit
  * proxy, else plaintext.
  */
-function storedDescription(description: UnreadableString): string {
+function storedDescription(description: Unreadable<string>): string {
   return (unwrapForWrite('dashboards', { description }) as { description: string }).description;
 }
 
