@@ -51,18 +51,28 @@ export const customFieldValue = (
   return set.map(({ field, value }) => `${subIssueBranch(field)}: ${value}`).join('; ');
 };
 
-/** "OPEN → IN_PROGRESS". */
-export const stageMoveLabel = (move: DeskMetricsStageMove): string => `${move.from} → ${move.to}`;
+/**
+ * Stages the tickets were moved into, one column group each: the board's order first, so the
+ * groups read as one flow, then stages only another selected desk has, as first seen.
+ */
+export const movedIntoStages = (
+  tickets: DeskMetricsTicketRow[],
+  boardOrder: readonly string[],
+): string[] => {
+  const seen = new Set<string>();
+  for (const ticket of tickets) for (const move of ticket.stageMoves ?? []) seen.add(move.to);
+  return [
+    ...boardOrder.filter(stage => seen.has(stage)),
+    ...[...seen].filter(stage => !boardOrder.includes(stage)),
+  ];
+};
 
-/** How many "Move N" column groups the tickets need: the most moves on any one ticket. */
-export const maxStageMoves = (tickets: DeskMetricsTicketRow[]): number =>
-  tickets.reduce((max, ticket) => Math.max(max, ticket.stageMoves?.length ?? 0), 0);
+/** "IN_PROGRESS By", "IN_PROGRESS At", "IN_PROGRESS Duration", … (Duration: time in the stage before). */
+export const stageMoveHeaders = (stages: readonly string[]): string[] =>
+  stages.flatMap(stage => [`${stage} By`, `${stage} At`, `${stage} Duration`]);
 
-/** "Move 1", "Move 1 By", "Move 1 At", "Move 1 Duration", "Move 2", … (Duration: time in `from`). */
-export const stageMoveHeaders = (count: number): string[] =>
-  Array.from({ length: count }, (_, i) => i + 1).flatMap(n => [
-    `Move ${n}`,
-    `Move ${n} By`,
-    `Move ${n} At`,
-    `Move ${n} Duration`,
-  ]);
+/** The latest move into `stage`: a reopened ticket can enter the same stage again. */
+export const lastMoveInto = (
+  moves: readonly DeskMetricsStageMove[] | null,
+  stage: string,
+): DeskMetricsStageMove | undefined => [...(moves ?? [])].reverse().find(move => move.to === stage);
