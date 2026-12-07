@@ -20,7 +20,8 @@ import {
   parseGitScopeRequest,
   resolveGitScopeRunScope,
 } from "../lib/git-scope-signing.js";
-import { loadEffectiveRepoConfigs } from "../lib/sandbox-repo-configs.js";
+import { effectiveRepoConfigsFromRows, templateDiskRecordFromRows } from "../lib/sandbox-repo-configs.js";
+import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import { requireRuntime } from "../lib/service-assertion.js";
 import { requireSessionToken } from "../middleware/require-session-token.js";
 import { createLogger } from "../logger.js";
@@ -63,8 +64,10 @@ router.post("/:sessionId/git-scope", async (req: Request, res: Response) => {
   try {
     // the run's workspace, then the profiles it may use, then decide and sign
     const run = await resolveGitScopeRunScope(session);
-    const configs = await loadEffectiveRepoConfigs(run.workspaceId);
-    const decision = decideGitScope({ request, run, configs, key, now });
+    // one read of the stored rows for both: the run's profiles, and what each template's disk holds
+    const rows = await sandboxRepoConfigRepository.list();
+    const configs = effectiveRepoConfigsFromRows(rows, run.workspaceId);
+    const decision = decideGitScope({ request, run, configs, key, now, diskRecord: templateDiskRecordFromRows(rows) });
     if (!decision.ok) {
       refuse(decision.status, decision.error, request.profile);
       return;

@@ -12,7 +12,7 @@
  * and git-gateway sees requests as /github.com/juspay/xyne-spaces.git. Writing every address
  * one standard way ("github.com/juspay/xyne-spaces") lets git-gateway compare by simple equality.
  */
-import { normalizeRepoUrl } from "../tools/sandbox/repo-url.js";
+import { normalizeRepoUrl, repoAddressShapeProblem } from "../tools/sandbox/repo-url.js";
 
 /** Thrown when a list cannot be built or signed. Never thrown for a bad token: verification returns a reason instead. */
 export class GitScopeError extends Error {
@@ -73,8 +73,12 @@ export interface GitScopeProfileRepos {
  * its canonical `host/path`, without repeats, sorted.
  *
  * Throws GitScopeError when an address cannot be reduced to a canonical entry:
- * a profile must not silently lose a repository. The error names the field,
- * not the address, because an address can carry a credential.
+ * a profile must not silently lose a repository. Also when an address is not
+ * the plain address of one repository (a web page link, "%", "\", "." or ".."
+ * in its path): such text is cut down to its first part here and can be read
+ * as another repository elsewhere, so it is never signed. The error names the
+ * field, never the address or anything else the profile's author wrote,
+ * because an address can carry a credential and the text ends up in logs.
  */
 export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] {
   // name used only in error messages, e.g. 'profile "lotus"'
@@ -86,6 +90,9 @@ export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] 
   const add = (address: unknown, field: string): void => {
     // Printable ASCII only: lower-casing turns a few other characters (the Kelvin sign) into ASCII letters.
     const usable = typeof address === "string" && !NOT_PRINTABLE_ASCII_RE.test(address.trim());
+    // not the plain address of one repository: refuse before it is cut down to something else
+    const shape = usable ? repoAddressShapeProblem(address) : null;
+    if (shape !== null) throw new GitScopeError(`${profile}: ${field} ${shape}`);
     // write it the standard way, e.g. git@github.com:juspay/x.git -> github.com/juspay/x
     const repo = usable ? normalizeRepoUrl(address) : null;
     // could not read it as a repo address: fail the whole profile (we never sign a list missing a repo).
@@ -113,8 +120,8 @@ export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] 
     if (!Array.isArray(aux)) throw new GitScopeError(`${profile}: auxRepos is not a list`);
     aux.forEach((entry: unknown, index: number) => {
       const record = entry !== null && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
-      const name = typeof record["name"] === "string" && record["name"] ? ` ("${record["name"]}")` : "";
-      add(record["url"], `auxRepos[${index}]${name}.url`);
+      // named by its place in the list only: the entry's own name is text the profile's author chose
+      add(record["url"], `auxRepos[${index}].url`);
     });
   }
 

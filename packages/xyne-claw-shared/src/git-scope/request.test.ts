@@ -17,6 +17,7 @@ import {
   type GitScopeRepo,
   type VerifiedGitScope,
 } from "./index.js";
+import { cleanRepoAddress } from "../tools/sandbox/repo-url.js";
 
 // One request per refusal reason, plus the four allowed forms.
 const REQUESTS: {
@@ -80,7 +81,7 @@ function scopeOf(repos: readonly GitScopeRepo[]): VerifiedGitScope {
   const result = verifyGitScope(token, {
     keys: { "signer-1": keys.publicKey.export({ type: "spki", format: "pem" }).toString() },
     now: NOW,
-    expected: { claim: "sbx-7f3a9c", namespace: "sandboxes" },
+    expected: { claim: "sbx-7f3a9c", namespace: "sandboxes", template: "agent-workspace-template" },
   });
   if (!result.ok) throw new Error(result.reason);
   return result.scope;
@@ -188,10 +189,12 @@ describe("one repository, every address form, one name", () => {
   ];
 
   it.each(cases.map((group) => [group.repo, group] as const))("%s", (_name, { repo, profileAddresses, hosts, paths }) => {
-    // signer side: every address a profile could hold
-    const fromProfiles = profileAddresses.map((address) => gitScopeReposForProfile({ repoUrl: address }));
+    // signer side: every address a stored profile could hold, read the way stored rows are read
+    // (cleanRepoAddress: a login is dropped and a web page link is cut down to its repository)
+    const stored = profileAddresses.map((address) => cleanRepoAddress(address));
+    const fromProfiles = stored.map((address) => gitScopeReposForProfile({ repoUrl: address }));
     for (const [i, list] of fromProfiles.entries()) expect(list, profileAddresses[i]).toEqual([repo]);
-    expect(gitScopeReposForProfile({ auxRepos: profileAddresses.map((url, i) => ({ name: `aux-${i}`, url })) })).toEqual([repo]);
+    expect(gitScopeReposForProfile({ auxRepos: stored.map((url, i) => ({ name: `aux-${i}`, url })) })).toEqual([repo]);
 
     // gateway side: every address git could be pointed at, for all four requests
     const fromGateway: string[] = [];
@@ -204,7 +207,7 @@ describe("one repository, every address form, one name", () => {
     expect(new Set([...fromProfiles.flat(), ...fromGateway])).toEqual(new Set([repo]));
 
     // and the two sides meet: a list built from any profile form allows a request in any gateway form
-    for (const address of profileAddresses) {
+    for (const address of stored) {
       const scope = scopeOf(gitScopeReposForProfile({ repoUrl: address }).map((entry) => ({ repo: entry, access: "rw" as const })));
       for (const [method, target] of fourAddresses(`/${hosts[hosts.length - 1]}/${paths[paths.length - 1]}`)) {
         expect(decideGitRequest(scope, parsed(method, target))).toEqual({ allowed: true, access: "rw" });
@@ -212,8 +215,10 @@ describe("one repository, every address form, one name", () => {
     }
   });
 
-  it("Bitbucket's web address is a form for the profile only: git cannot be pointed at it", () => {
-    expect(gitScopeReposForProfile({ repoUrl: "https://bitbucket.example.net/projects/PROJ/repos/service/browse" })).toEqual(["bitbucket.example.net/proj/service"]);
+  it("Bitbucket's web address is not an address for a list or for git: a stored one is cut down to its clone address first", () => {
+    const web = "https://bitbucket.example.net/projects/PROJ/repos/service/browse";
+    expect(() => gitScopeReposForProfile({ repoUrl: web })).toThrow(/web page link/);
+    expect(gitScopeReposForProfile({ repoUrl: cleanRepoAddress(web) })).toEqual(["bitbucket.example.net/proj/service"]);
     for (const [method, target] of fourAddresses("/bitbucket.example.net/projects/PROJ/repos/service")) {
       expect(refusal(method, target)).toBe("unsupported-path-form");
     }

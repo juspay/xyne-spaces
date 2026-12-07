@@ -21,7 +21,7 @@ describe("gitScopeReposForProfile", () => {
       auxRepos: [
         aux("tools", "https://bitbucket.example.net/scm/~JDOE/tools.git"),
         aux("app", "git@github.com:Example-Org/App.git"),
-        aux("service-again", "https://bitbucket.example.net/projects/PROJ/repos/service/browse"),
+        aux("service-again", "https://bitbucket.example.net/scm/PROJ/service.git"),
         aux("app-again", "https://github.com/example-org/app"),
       ],
     });
@@ -120,7 +120,9 @@ describe("gitScopeReposForProfile", () => {
         message = error instanceof Error ? error.message : String(error);
       }
       expect(message).toContain('profile "example"');
-      expect(message).toContain('auxRepos[1] ("broken").url');
+      expect(message).toContain("auxRepos[1].url");
+      // the entry is named by its place only: its own name is text the profile's author wrote
+      expect(message).not.toContain("broken");
       expect(message).not.toContain("s3cr3t");
       expect(message).not.toContain("deploy");
       expect(() => gitScopeReposForProfile({ slug: "example", repoUrl: "https://user:p@ss@github.com/example-org/app.git" })).toThrow(/profile "example": repoUrl /);
@@ -201,12 +203,14 @@ describe("limits inherited from normalizeRepoUrl: different addresses, one entry
   it("a first path segment 'scm' (Bitbucket's clone prefix; elsewhere it can be a real group)", () => {
     expect(entry("https://gitlab.example.com/scm/a/b.git")).toEqual(entry("https://gitlab.example.com/a/b.git"));
   });
-  it("'projects/P/repos/R' (Bitbucket's web address; elsewhere it can be a real path)", () => {
-    expect(entry("https://gitlab.example.com/projects/a/repos/b")).toEqual(entry("https://gitlab.example.com/a/b"));
+  it("'projects/P/repos/R' (Bitbucket's web address) is no longer cut down to an entry: it is refused", () => {
+    expect(() => entry("https://gitlab.example.com/projects/a/repos/b")).toThrow(/repoUrl is a web page link/);
+    expect(() => entry("https://gitlab.example.com/projects/a/repos/b/browse")).toThrow(/repoUrl is a web page link/);
   });
-  it("anything after a third segment named tree, blob, src, browse, pull, pulls or -", () => {
-    expect(entry("https://gitlab.example.com/a/b/src/c.git")).toEqual(entry("https://gitlab.example.com/a/b.git"));
-    expect(entry("https://gitlab.example.com/a/b/src/c.git")).toEqual(entry("https://gitlab.example.com/a/b/src/d.git"));
+  it("anything after a third segment named tree, blob, src, browse, pull, pulls or - is refused, not dropped", () => {
+    for (const page of ["tree/main", "blob/main/a.ts", "src/c.git", "browse", "pull/7", "pulls", "-/tree/main"]) {
+      expect(() => entry(`https://gitlab.example.com/a/b/${page}`), page).toThrow(/repoUrl is a web page link/);
+    }
   });
   it("the port, and a leading ssh. or www. on the host", () => {
     expect(entry("https://git.example.com:8443/a/b")).toEqual(entry("ssh://git@git.example.com:7999/a/b"));
@@ -227,5 +231,32 @@ describe("limits inherited from normalizeRepoUrl: one repository, two entries", 
     const https = gitScopeReposForProfile({ repoUrl: "https://dev.azure.com/org/project/_git/repo" });
     expect(ssh).toEqual(["dev.azure.com/v3/org/project/repo"]);
     expect(https).toEqual(["dev.azure.com/org/project/_git/repo"]);
+  });
+});
+
+describe("an address that is not one plain repository is never signed", () => {
+  const good = "https://github.com/example-org/app.git";
+  const listOf = (repoUrl: string): string[] => gitScopeReposForProfile({ slug: "example", repoUrl });
+
+  it("a web page link with dot parts: Spaces reads it as my-org/my-repo, and it used to be signed as other-org/secret", () => {
+    for (const address of [
+      "https://github.com/other-org/secret/tree/../../../my-org/my-repo",
+      "https://github.com/other-org/secret/pull/%2e%2e/%2e%2e/%2e%2e/my-org/my-repo",
+      "https://bitbucket.example.net/projects/OTHER/repos/secret/../../../../scm/MINE/my-repo",
+      "https://bitbucket.example.net/other/secret/-/../../../scm/MINE/my-repo",
+    ]) {
+      expect(() => listOf(address), address).toThrow(GitScopeError);
+    }
+  });
+
+  it("the same in an extra repo, named by its place in the list", () => {
+    expect(() =>
+      gitScopeReposForProfile({ slug: "example", repoUrl: good, auxRepos: [aux("line one\nline two", "https://github.com/other-org/secret/pull/7")] }),
+    ).toThrow('profile "example": auxRepos[0].url is a web page link, not the repository\'s clone address');
+  });
+
+  it("the plain clone address of the same repository is listed as before", () => {
+    expect(listOf("https://github.com/my-org/my-repo.git")).toEqual(["github.com/my-org/my-repo"]);
+    expect(listOf("https://bitbucket.example.net/scm/MINE/my-repo.git")).toEqual(["bitbucket.example.net/mine/my-repo"]);
   });
 });

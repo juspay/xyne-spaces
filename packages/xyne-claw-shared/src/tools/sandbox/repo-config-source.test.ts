@@ -41,3 +41,27 @@ describe("buildEffectiveRepoConfigs", () => {
     expect(Object.keys(repoConfigsForWorkspace(all, undefined))).toEqual(["builtin"]);
   });
 });
+
+describe("a workspace's own row never replaces a profile that has no owner", () => {
+  const squat = { key: "builtin", config: config("chosen-by-a-workspace"), enabled: true, workspaceId: "ws-evil" };
+
+  it("is ignored for every workspace, its own included: the built-in stays as it is", () => {
+    for (const workspaceId of [undefined, null, "ws-victim", "ws-evil"]) {
+      const effective = buildEffectiveRepoConfigs([squat], base, workspaceId);
+      expect(effective["builtin"]?.name, String(workspaceId)).toBe("builtin");
+      expect(effective["builtin"]?.workspaceId, String(workspaceId)).toBeUndefined();
+    }
+  });
+
+  it("cannot switch the built-in off for everyone either", () => {
+    const off = { ...squat, enabled: false };
+    for (const workspaceId of [undefined, null, "ws-victim", "ws-evil"]) {
+      expect(Object.keys(buildEffectiveRepoConfigs([off], base, workspaceId))).toEqual(["builtin"]);
+    }
+  });
+
+  it("an admin's row with no owner still overrides the built-in, and still switches it off", () => {
+    expect(buildEffectiveRepoConfigs([{ ...squat, workspaceId: null }], base, "ws-victim")["builtin"]?.name).toBe("chosen-by-a-workspace");
+    expect(buildEffectiveRepoConfigs([{ ...squat, workspaceId: null, enabled: false }], base, "ws-victim")).toEqual({});
+  });
+});
