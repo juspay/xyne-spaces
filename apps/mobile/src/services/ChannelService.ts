@@ -44,6 +44,11 @@ export interface CheckDuplicateChannelResponse {
 export interface CreateDmRequest {
   participantIds: string[];
   message?: string;
+  /**
+   * Without a message: keep a new DM out of the creator's list until the
+   * first message is sent, so opening one and backing out leaves no empty chat.
+   */
+  silent?: boolean;
   forwardedMessage?: {
     originalMessageId: string;
     optionalMessage?: string;
@@ -120,6 +125,9 @@ export class ChannelService {
     }
     if (data.forwardedMessage) {
       body['forwardedMessage'] = data.forwardedMessage as JsonValue;
+    }
+    if (data.silent) {
+      body['silent'] = true;
     }
     const options = this.token ? { token: this.token } : undefined;
     return apiPost<CreateDmResponse>('/users/me/dms', body, options);
