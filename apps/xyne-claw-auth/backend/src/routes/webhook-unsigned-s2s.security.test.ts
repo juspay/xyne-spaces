@@ -453,7 +453,12 @@ describe("the mention ingress acts on the signed purpose", () => {
       // is identity-based, so no fixture or stub in this file could satisfy it —
       // only the object the real resolver sealed from the real signed token.
       expect(r.reached.startRun).toBe(1);
-      const input = probes.startRun[0] as { actor?: unknown; isInternalRun?: boolean };
+      const input = probes.startRun[0] as {
+        actor?: unknown;
+        isInternalRun?: boolean;
+        authenticatedUserId?: unknown;
+        body?: Record<string, unknown>;
+      };
       expect(isVerifiedActor(input.actor)).toBe(true);
       expect(input.actor).toMatchObject({
         kind: "spacesMention",
@@ -463,9 +468,12 @@ describe("the mention ingress acts on the signed purpose", () => {
       });
       // Unchanged from before this commit.
       expect(input.isInternalRun).toBe(true);
-      // Never sent on this path: it would 403 every retargeted USER_MENTIONED
-      // against the body userId pin in start-run.ts.
-      expect(input).not.toHaveProperty("authenticatedUserId");
+      // Identity now travels as an argument, because the sender path goes
+      // through the shared boundary. The body-userId pin in start-run.ts cannot
+      // fire here: the boundary strips userId from the body, so there is no body
+      // value to disagree with.
+      expect(input.authenticatedUserId).toBe("u-1");
+      expect((input as { body?: Record<string, unknown> }).body).not.toHaveProperty("userId");
     },
   );
 
@@ -631,5 +639,114 @@ describe("USER_MENTIONED: the actor rides only its own target's run", () => {
     const runs = await fanOut(["spaces-twin-a", "spaces-nobody"]);
     expect(runs.map((r) => r.userId)).toEqual(["u-twin-a"]);
     expect(runs[0]?.actor).toBeUndefined();
+  });
+});
+
+/**
+ * The sender path now goes through the shared Spaces boundary; the twin path
+ * does not. Both are observable at the run boundary without asking which
+ * function was called:
+ *
+ *   via dispatchSpacesRun  identity is an ARGUMENT — authenticatedUserId and
+ *                          headerOrgId are set and the body carries neither
+ *   via startRun (twin)    identity is still in the BODY, as before
+ */
+describe("site 1: the sender path goes through the shared boundary", () => {
+  const body = (eventType: string, extra: Record<string, unknown> = {}) =>
+    Buffer.from(
+      JSON.stringify({
+        eventType,
+        payload: {
+          userId: "spaces-u1",
+          workspaceId: "ws-1",
+          channelId: "c-1",
+          conversationId: `conv-b-${eventType}-${JSON.stringify(extra).length}`,
+          cleanContent: "hello there",
+          messageId: `m-b-${eventType}`,
+          ...extra,
+        },
+      }),
+      "utf8",
+    );
+
+  async function send(eventType: string, extra: Record<string, unknown> = {}) {
+    probes.startRun.length = 0;
+    const bytes = body(eventType, extra);
+    const res = await fetch(`${baseUrl}/webhook/agent/p-1`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-spaces-event": await token(bytes, { prp: `event:${eventType}` }) },
+      body: bytes,
+    });
+    expect(res.status).toBe(200);
+    for (let quiet = 0, waited = 0; quiet < 3 && waited < 3000; waited += 25) {
+      const before = probes.startRun.length;
+      await new Promise((r) => setTimeout(r, 25));
+      quiet = probes.startRun.length === before ? quiet + 1 : 0;
+    }
+    return probes.startRun as Array<{
+      body?: Record<string, unknown>;
+      authenticatedUserId?: unknown;
+      headerOrgId?: unknown;
+      browser?: { deviceSignature?: unknown };
+      actor?: unknown;
+      isInternalRun?: unknown;
+    }>;
+  }
+
+  it("sends identity as an argument and strips it from the body", async () => {
+    const runs = await send("APP_MENTIONED");
+    expect(runs).toHaveLength(1);
+    const input = runs[0]!;
+    expect(input.authenticatedUserId).toBe("u-1");
+    expect(input.headerOrgId).toBe("org-1");
+    expect(input.body).not.toHaveProperty("userId");
+    expect(input.body).not.toHaveProperty("orgId");
+    // The run still carries the sealed actor, and is still internal.
+    expect(isVerifiedActor(input.actor)).toBe(true);
+    expect(input.isInternalRun).toBe(true);
+  });
+
+  it("keeps the mention capability checks: the task and eventType survive", async () => {
+    const input = (await send("DIRECT_MESSAGE"))[0]!;
+    // eventType is a gated field spacesMention IS granted, with this value.
+    expect(input.body?.["eventType"]).toBe("DIRECT_MESSAGE");
+    expect(input.body?.["task"]).toBeTruthy();
+  });
+
+  it("forwards the sender's device approval", async () => {
+    const input = (await send("APP_MENTIONED", { clawRunApproval: "aaa.bbb.ccc" }))[0]!;
+    expect(input.browser?.deviceSignature).toBe("aaa.bbb.ccc");
+  });
+
+  // GAP: the org half of the eligibility gate has no behavioural control. Making
+  // the two agent-row reads disagree breaks the dispatch for unrelated reasons
+  // (no run starts at all), so the fallback it guards cannot be observed here.
+  // It stays as fail-safe code: a divergence keeps today's path rather than
+  // failing a mention.
+  it("leaves the twin path on its old shape, with identity in the body", async () => {
+    agentState.slug = "digital-twin";
+    try {
+      const runs = await send("USER_MENTIONED", { mentionedUserIds: ["spaces-twin-b"] });
+      expect(runs).toHaveLength(1);
+      const input = runs[0]!;
+      // Unmigrated: the body still names its user, and no identity argument.
+      expect(input.body?.["userId"]).toBe("u-twin-b");
+      expect(input.authenticatedUserId).toBeUndefined();
+      expect(input.actor).toBeUndefined();
+    } finally {
+      agentState.slug = "helper";
+    }
+  });
+
+  it("never lets a twin run inherit the sender's approval", async () => {
+    agentState.slug = "digital-twin";
+    try {
+      const input = (
+        await send("USER_MENTIONED", { mentionedUserIds: ["spaces-twin-b"], clawRunApproval: "aaa.bbb.ccc" })
+      )[0]!;
+      expect(input.browser).toBeUndefined();
+    } finally {
+      agentState.slug = "helper";
+    }
   });
 });

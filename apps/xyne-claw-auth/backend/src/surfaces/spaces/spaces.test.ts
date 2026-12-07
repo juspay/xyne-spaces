@@ -188,6 +188,36 @@ describe("principal and subject are separate, and S1 is the only authorization",
   });
 });
 
+describe("the subject's own approval is forwarded, not interpreted", () => {
+  it("passes browser through to the run layer unchanged", async () => {
+    const actor = await flowCardActor();
+    const browser = { deviceSignature: "sig-abc" };
+    await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi" }, browser });
+    const input = startRunMock.mock.calls[0]?.[0] as { browser?: unknown };
+    // Same object, not a copy or a reshaped one: the run layer verifies the
+    // signature itself and the boundary has no business touching it.
+    expect(input.browser).toBe(browser);
+  });
+
+  it("omits browser entirely when the caller has no approval", async () => {
+    const actor = await flowCardActor();
+    await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi" } });
+    expect(startRunMock.mock.calls[0]?.[0]).not.toHaveProperty("browser");
+  });
+
+  it("does not let an approval buy past the subject check", async () => {
+    const actor = await flowCardActor();
+    const r = await dispatchSpacesRun({
+      actor,
+      subject: { userId: "u-OTHER", orgId: "org-1" },
+      body: { task: "hi" },
+      browser: { deviceSignature: "sig-abc" },
+    });
+    expect(r).toMatchObject({ ok: false, status: 403 });
+    expect(startRunMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("trusted workspace reaches the run without entering the body", () => {
   it("passes subject.workspaceId as headerWorkspaceId", async () => {
     const actor = await flowCardActor();

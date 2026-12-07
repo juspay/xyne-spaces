@@ -49,6 +49,8 @@ import { getWorkspaceIdForUser } from "../../lib/spaces-db.js";
 import type { SpacesEvent } from "../../lib/spaces-delegation.js";
 import { postGeneratedMarkdownFile } from "../../lib/spaces-generated-file.js";
 import { RUN_APPROVAL_REQUIRED, startRun } from "../../lib/start-run.js";
+import { dispatchSpacesRun } from "./dispatch.js";
+import { stripIdentityFields } from "./schema.js";
 import type { StartRunResult } from "../../lib/start-run.js";
 import { stripLeadingAgentMention } from "../../lib/strip-agent-mention.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../../lib/surface-resolver.js";
@@ -824,15 +826,37 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
         // is no evidence to mint from and least privilege is the answer.
         const spacesActor = res.locals["spacesActor"];
         const actorIsForThisRun = isVerifiedActor(spacesActor) && spacesActor.userId === targetUserId;
-        const started = await startRun(
-          {
-            body: dispatchPayload as unknown as Record<string, unknown>,
-            isInternalRun: true,
-            wantsSse: false,
-            ...(approval?.deviceSignature ? { browser: approval } : {}),
-            ...(actorIsForThisRun ? { actor: spacesActor } : {}),
-          },
-        );
+        // Eligible for the shared boundary when the actor is BOTH this run's user
+        // and this run's org — the two halves of its S1 self-check. Both are
+        // already true on the sender path (the ingress sealed the actor from the
+        // same agent row `agent` came from), but they are checked here rather
+        // than assumed, so a divergence keeps today's path instead of 403-ing a
+        // mention. The twin path has no actor and stays below, unchanged.
+        // `!runAsTwin` keeps EVERY twin dispatch on the path it has today, even
+        // the one case that would qualify (a sender who mentioned themself, where
+        // the actor is genuinely this run's user). Migrating the twin fan-out is
+        // a separate decision, so it is excluded by name rather than by accident.
+        const boundaryEligible =
+          !runAsTwin && actorIsForThisRun && isVerifiedActor(spacesActor) && spacesActor.orgId === agent.orgId;
+        const started = boundaryEligible
+          ? await dispatchSpacesRun({
+              actor: spacesActor,
+              // Identity as an argument. Both values are the ones the body used
+              // to carry; the boundary strips them from the body and supplies
+              // them from here.
+              subject: { userId: targetUserId, orgId: agent.orgId },
+              body: stripIdentityFields(dispatchPayload as unknown as Record<string, unknown>),
+              ...(approval?.deviceSignature ? { browser: approval } : {}),
+            })
+          : await startRun(
+              {
+                body: dispatchPayload as unknown as Record<string, unknown>,
+                isInternalRun: true,
+                wantsSse: false,
+                ...(approval?.deviceSignature ? { browser: approval } : {}),
+                ...(actorIsForThisRun ? { actor: spacesActor } : {}),
+              },
+            );
         body = started.ok
           ? {
               success: true,

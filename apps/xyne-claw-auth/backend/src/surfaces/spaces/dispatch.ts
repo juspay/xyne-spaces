@@ -38,6 +38,7 @@ import {
   type VerifiedActor,
 } from "../../lib/run-actor.js";
 import { prepareRun, startRun, type PreparedRun } from "../../lib/start-run.js";
+import type { BrowserRun } from "../../lib/transit.js";
 import { createLogger } from "../../logger.js";
 import type { SpacesAuthContext } from "../../mcp/servers/xyne-spaces-client.js";
 import { rejectIdentityFields, stripIdentityFields, TRUST_BEARING_FIELDS } from "./schema.js";
@@ -78,6 +79,19 @@ export interface SpacesDispatchInput {
   /** Who the run acts for. Decides IDENTITY, never capabilities. */
   subject: RunSubject;
   body: Record<string, unknown>;
+  /**
+   * The subject's own approval for this run, forwarded UNCHANGED to the run
+   * layer, which verifies the signature itself.
+   *
+   * Not caller-chosen, despite arriving inside an event body: Spaces mints it
+   * server-side from a Redis record it wrote (`claw/runApproval.ts`
+   * `runApprovalFor`, which returns the signature only when the record's sender
+   * is this event's sender), embeds it, and then signs `bh` over those exact
+   * bytes. claw-auth checks that hash before anything reads the body, so the
+   * approval cannot be added, swapped or stripped without breaking the
+   * signature. The boundary neither interprets nor revalidates it.
+   */
+  browser?: BrowserRun | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
 }
 
@@ -191,6 +205,7 @@ function runInput(input: SpacesDispatchInput, caps: ActorCapabilities, wantsSse:
     authenticatedUserId: input.subject.userId,
     headerOrgId: input.subject.orgId,
     ...(input.subject.workspaceId ? { headerWorkspaceId: input.subject.workspaceId } : {}),
+    ...(input.browser ? { browser: input.browser } : {}),
     ...(input.resolveSpacesAuth ? { resolveSpacesAuth: input.resolveSpacesAuth } : {}),
   };
 }
