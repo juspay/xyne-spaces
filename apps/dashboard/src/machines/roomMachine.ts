@@ -66,6 +66,7 @@ import { isParticipantScreenShareEnabled } from '../utils/livekitScreenShare';
 import {
   AGENT_LEFT_CONFIRM_DELAY_MS,
   isTranscriptionAgentIdentity,
+  isVoiceAgentIdentity,
   shouldConfirmTranscriptionAgentLeft,
 } from '../utils/livekitAgent';
 import { logger, Event } from '../utils/logger';
@@ -213,6 +214,12 @@ function syncBackgroundEffect(
   return effectReconcileChain;
 }
 
+/** Who talks to a voice agent, and who is asking to (the Xyne AI control protocol, per agent). */
+export interface VoiceAgentControlState {
+  controller: { id: string; name: string } | null;
+  request: { requesterId: string; requesterName: string } | null;
+}
+
 export interface RoomContext {
   room: Room | null;
   token: string | null;
@@ -254,6 +261,8 @@ export interface RoomContext {
   aiController: { id: string; name: string } | null;
   pendingControlRequest: { requesterId: string; requesterName: string } | null;
   isAiControlRequested: boolean; // Track if local user has a pending control request
+  // Voice agents (e.g. Ming), by identity: the same control protocol as Xyne AI, per agent.
+  voiceAgents: Record<string, VoiceAgentControlState>;
   // Invite dialog state (triggered by AI assistant)
   inviteDialogOpen: boolean;
   inviteUsers: Array<{ id: string; name: string; email: string }>;
@@ -415,6 +424,17 @@ export type RoomMachineEvent =
   | { type: 'SET_PRIVACY_POPOVER'; open: boolean } // Open/close the transcription privacy popover
   | { type: 'SYNC_TRANSCRIPTION_STATE'; enabled: boolean } // Late-joiner sync from room metadata
   | { type: 'AI_CONTROL_REQUEST'; requesterId: string; requesterName: string }
+  | {
+      type: 'VOICE_AGENT_CONTROLLER';
+      agent: string;
+      controller: { id: string; name: string } | null;
+    }
+  | { type: 'VOICE_AGENT_REQUEST'; agent: string; request: VoiceAgentControlState['request'] }
+  | {
+      type: 'VOICE_AGENT_COMMAND';
+      agent: string;
+      command: 'talk' | 'stop' | 'ask' | 'approve' | 'deny';
+    }
   | { type: 'AI_CONTROL_REQUEST_PENDING'; requesterId: string; requesterName: string }
   | { type: 'AI_CONTROL_REQUEST_SENT' } // Local user sent a control request
   | { type: 'AI_CONTROL_REQUEST_DENIED' } // Local user's request was denied
@@ -890,6 +910,35 @@ export const roomMachine = setup({
             // Decode the payload
             const data = decodeDataPayload(payload);
             if (!data) return;
+
+            // A voice agent's control messages: its own announcements, or people's requests naming it.
+            const voiceAgent =
+              data.agent ??
+              (_participant && isVoiceAgentIdentity(_participant.identity)
+                ? _participant.identity
+                : null);
+            if (voiceAgent && isVoiceAgentIdentity(voiceAgent)) {
+              if (data.type === 'ai_controller_changed' && _participant?.identity === voiceAgent) {
+                const controller =
+                  data.controller && data.controllerName
+                    ? { id: data.controller, name: data.controllerName }
+                    : null;
+                sendBack({ type: 'VOICE_AGENT_CONTROLLER', agent: voiceAgent, controller });
+              } else if (
+                data.type === 'ai_control_request' &&
+                data.requester_id &&
+                data.requester_name
+              ) {
+                const request = {
+                  requesterId: data.requester_id,
+                  requesterName: data.requester_name,
+                };
+                sendBack({ type: 'VOICE_AGENT_REQUEST', agent: voiceAgent, request });
+              } else if (data.type === 'ai_control_request_denied') {
+                sendBack({ type: 'VOICE_AGENT_REQUEST', agent: voiceAgent, request: null });
+              }
+              return;
+            }
 
             // Parse into AI event using shared parser
             const event: AIEvent | null = parseAIDataMessage(data);
@@ -1631,6 +1680,7 @@ export const roomMachine = setup({
       aiController: () => null,
       pendingControlRequest: () => null,
       isAiControlRequested: () => false,
+      voiceAgents: () => ({}),
       inviteDialogOpen: () => false,
       inviteUsers: () => [],
       inviteSuggestedMessage: () => '',
@@ -1866,6 +1916,7 @@ export const roomMachine = setup({
     aiController: null,
     pendingControlRequest: null,
     isAiControlRequested: false,
+    voiceAgents: {},
     inviteDialogOpen: false,
     inviteUsers: [],
     inviteSuggestedMessage: '',
@@ -2652,6 +2703,83 @@ export const roomMachine = setup({
               return context.isAiControlRequested;
             },
           }),
+        },
+        VOICE_AGENT_CONTROLLER: {
+          actions: assign({
+            voiceAgents: ({ context, event }) => ({
+              ...context.voiceAgents,
+              [event.agent]: { controller: event.controller, request: null },
+            }),
+          }),
+        },
+        VOICE_AGENT_REQUEST: {
+          actions: assign({
+            voiceAgents: ({ context, event }) => ({
+              ...context.voiceAgents,
+              [event.agent]: {
+                controller: context.voiceAgents[event.agent]?.controller ?? null,
+                request: event.request,
+              },
+            }),
+          }),
+        },
+        // Sends Xyne AI's control messages, naming the voice agent they're for.
+        VOICE_AGENT_COMMAND: {
+          actions: [
+            ({ context, event }): void => {
+              const me = context.room?.localParticipant;
+              if (!me) return;
+              const request = context.voiceAgents[event.agent]?.request;
+              const message = {
+                talk: { type: 'ai_voice_toggle', enabled: true },
+                stop: { type: 'ai_voice_toggle', enabled: false },
+                // Field names are the protocol's (python-agent, packages/shared/src/ai/parser.ts).
+                ask: {
+                  type: 'ai_control_request',
+                  // eslint-disable-next-line @typescript-eslint/naming-convention
+                  requester_id: me.identity,
+                  // eslint-disable-next-line @typescript-eslint/naming-convention
+                  requester_name: me.name || me.identity,
+                },
+                approve: request && {
+                  type: 'ai_control_transfer',
+                  // eslint-disable-next-line @typescript-eslint/naming-convention
+                  new_controller_id: request.requesterId,
+                  // eslint-disable-next-line @typescript-eslint/naming-convention
+                  new_controller_name: request.requesterName,
+                },
+                deny: request && {
+                  type: 'ai_control_request_denied',
+                  // eslint-disable-next-line @typescript-eslint/naming-convention
+                  requester_id: request.requesterId,
+                },
+              }[event.command];
+              if (!message) return;
+              void me.publishData(
+                new TextEncoder().encode(JSON.stringify({ ...message, agent: event.agent })),
+                {
+                  reliable: true,
+                },
+              );
+            },
+            assign({
+              voiceAgents: ({ context, event }) => {
+                const me = context.room?.localParticipant;
+                const current = context.voiceAgents[event.agent] ?? {
+                  controller: null,
+                  request: null,
+                };
+                // Senders don't receive their own data: mirror the request locally.
+                const request =
+                  event.command === 'ask' && me
+                    ? { requesterId: me.identity, requesterName: me.name || me.identity }
+                    : event.command === 'approve' || event.command === 'deny'
+                      ? null
+                      : current.request;
+                return { ...context.voiceAgents, [event.agent]: { ...current, request } };
+              },
+            }),
+          ],
         },
         AI_CONTROL_REQUEST: {
           actions: assign({

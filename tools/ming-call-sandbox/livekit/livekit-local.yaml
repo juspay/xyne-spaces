@@ -1,0 +1,33 @@
+port: 7880
+rtc:
+  # Media on the two ports docker-compose publishes, advertised as localhost so both
+  # your browser and the sandbox (host networking) can reach them.
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  node_ip: 127.0.0.1
+
+redis:
+  address: redis:6379
+
+
+keys:
+  localdevkey: localdevsecret
+
+logging:
+  level: warn
+  sample: false
+
+room:
+  auto_create: false   # the backend creates every room (see /api/calls/initiate)
+  empty_timeout: 120     
+  departure_timeout: 10     
+  max_participants: 500
+
+turn:
+  enabled: false
+
+webhook:
+  api_key: localdevkey
+  urls:
+    - http://host.docker.internal:3001/api/livekit/webhook

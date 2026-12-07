@@ -261,4 +261,14 @@ export const call = route('', {
     body: z.object({ participantUserId: z.string().min(1) }),
     response: done,
   },
+  /** Ming, the voice agent (tools/ming-call-sandbox): whether it can be added to this call. */
+  voiceAgent: {
+    method: 'GET',
+    path: '/:callId/voice-agent',
+    params: callParams,
+    response: z.object({ success: z.literal(true), available: z.boolean(), busyElsewhere: z.boolean() }),
+  },
+  /** A participant adds Ming to the call, or sends it away. */
+  voiceAgentAdd: { method: 'POST', path: '/:callId/voice-agent', params: callParams, response: done },
+  voiceAgentRemove: { method: 'DELETE', path: '/:callId/voice-agent', params: callParams, response: done },
 });

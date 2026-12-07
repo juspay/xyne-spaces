@@ -37,6 +37,7 @@ import {
   useActiveHostRestrictionCount,
 } from '../HostControlsSection/HostControlsSection';
 import { AgentCard, type AgentControls } from './AgentCard';
+import { VoiceAgentCard } from './VoiceAgentCard';
 import { callService } from '../../../services/Call/callService';
 import { getUserDisplayName, isUserDeactivated } from '../../../utils/userDisplayName';
 import { cn } from '../../../utils/classNames';
@@ -846,6 +847,7 @@ export function ParticipantsSidebar({
               agentControls={agentControls}
             />
           )}
+          {!searchQuery && <VoiceAgentCard callId={callId} />}
 
           {/* Requested Section — participants waiting for approval (host or any attendee) */}
           {canActOnLobbyRequests && requested.length > 0 && (

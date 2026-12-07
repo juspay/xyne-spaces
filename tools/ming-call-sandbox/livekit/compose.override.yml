@@ -1,0 +1,5 @@
+# Used by up.sh on top of docker-compose.dev.yml: run LiveKit with livekit-local.yaml.
+services:
+  livekit:
+    volumes: !override
+      - ${LIVEKIT_LOCAL_CONFIG}:/etc/livekit.yaml

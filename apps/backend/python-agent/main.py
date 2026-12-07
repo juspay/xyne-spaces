@@ -346,7 +346,10 @@ async def entrypoint(ctx: JobContext):
         """Handle data messages from frontend for AI voice toggle and control requests"""
         try:
             payload = json.loads(data_packet.data.decode("utf-8"))
-            
+            # A control message naming another agent (a voice agent such as Ming) isn't for us.
+            if payload.get("agent") not in (None, ctx.room.local_participant.identity):
+                return
+
             # Get participant info from data packet
             participant = data_packet.participant
             participant_id = participant.identity if participant else None

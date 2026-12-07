@@ -491,6 +491,29 @@ export class CallService {
     }
   }
 
+  /** Whether Ming, the voice agent, can be added to this call. */
+  async getVoiceAgent(callId: string): Promise<{ available: boolean; busyElsewhere: boolean }> {
+    const response = await apiInstance.get<{ available: boolean; busyElsewhere: boolean }>(
+      `/calls/${callId}/voice-agent`,
+    );
+    return response.data;
+  }
+
+  /** Adds Ming to the call (answers once it has started), or sends it away. */
+  async setVoiceAgent(callId: string, inCall: boolean): Promise<void> {
+    try {
+      if (inCall)
+        await apiInstance.post(`/calls/${callId}/voice-agent`, undefined, { timeout: 300000 });
+      else await apiInstance.delete(`/calls/${callId}/voice-agent`);
+    } catch (error) {
+      const message =
+        error instanceof AxiosError
+          ? (error.response?.data as { error?: string } | undefined)?.error
+          : undefined;
+      throw message ? new Error(message) : error;
+    }
+  }
+
   /**
    * Mute a specific participant (host only)
    * Mutes the audio tracks of a specific participant

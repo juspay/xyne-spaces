@@ -1,0 +1,22 @@
+{
+  "name": "ming-call-agent",
+  "private": true,
+  "description": "Ming in a Xyne call as a LiveKit voice agent. See ../README.md.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=../.env src/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@livekit/rtc-node": "1.2.2",
+    "jpeg-js": "0.4.4",
+    "playwright-core": "1.49.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "typescript": "5.9.3"
+  }
+}

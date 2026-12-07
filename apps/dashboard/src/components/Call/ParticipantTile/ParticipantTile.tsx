@@ -13,6 +13,8 @@ import { getAvatarColors } from '../ParticipantAvatar/avatarColors';
 import { cn } from '../../../utils/classNames';
 import { useProfilePictureUrl } from '../../../hooks/useProfilePicture';
 import { isScreenShareActive } from '../../../utils/livekitScreenShare';
+import { isTranscriptionAgentIdentity, isVoiceAgentIdentity } from '../../../utils/livekitAgent';
+import { VoiceAgentControl } from '../VoiceAgentControl/VoiceAgentControl';
 import CompactActionsMenu from '../../ui/CompactActionsMenu';
 import { SlashedBot } from '../CallPrivacyIndicator/CallPrivacyIndicator';
 import { BackgroundPicker } from '../BackgroundPicker/BackgroundPicker';
@@ -82,8 +84,8 @@ export function ParticipantTile({
   const cornerHasControl =
     showBlurToggle || (participant.isLocal && !isScreenShare && !!onToggleHandRaise);
 
-  // Check if this is the AI agent participant
-  const isAIAgent = participant.identity.startsWith('agent-');
+  // Check if this is the transcription agent (voice agents get an ordinary tile)
+  const isAIAgent = isTranscriptionAgentIdentity(participant.identity);
   const isControlled = isAIAgent && aiController;
   const canPin = !!onExpand && !isScreenShare && !compact && !isAIAgent;
 
@@ -465,6 +467,13 @@ export function ParticipantTile({
           {participant.isLocal ? 'You' : isAIAgent ? 'Xyne Automatic' : participant.name}
         </span>
       </div>
+
+      {isVoiceAgentIdentity(participant.identity) && !isScreenShare && !compact && (
+        <VoiceAgentControl
+          agent={participant.identity}
+          agentName={participant.name || 'the agent'}
+        />
+      )}
 
       {/* Background effects - local tile only, when camera is on */}
       {showBlurToggle && (
