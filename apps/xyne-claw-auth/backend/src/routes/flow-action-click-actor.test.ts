@@ -71,7 +71,13 @@ describe("the continuation helper is reached only from the handler, and carries 
   it("takes the actor as a parameter rather than re-deriving one", () => {
     const fn = src.slice(src.indexOf("async function dispatchContinuationRun"), src.indexOf("async function finishWriteSuccess"));
     expect(fn).toContain("actor?: VerifiedActor | undefined;");
-    expect(fn).toContain("...(opts.actor ? { actor: opts.actor } : {})");
+    // The helper uses the actor it was HANDED. Spelled via a local since the
+    // boundary migration (a ternary needs the narrowing), so assert the
+    // property it reads rather than one exact expression.
+    expect(fn).toContain("const handedActor = opts.actor;");
+    expect(fn).toContain("actor: handedActor");
+    // and never a route-level one
+    expect(fn).not.toContain("flowActor");
     // It must not resolve its own — there is no evidence to resolve from here.
     expect(fn).not.toContain("actorFromFlowClick");
   });

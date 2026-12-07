@@ -26,13 +26,20 @@ import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
  */
 
 const probes = vi.hoisted(() => ({
+  /** The unmigrated boundary: identity rides in `who`/body. */
   runFor: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
+  /** The shared boundary: dispatchSpacesRun ends up here with identity as args. */
+  startRun: [] as Array<Record<string, unknown>>,
 }));
 const state = vi.hoisted(() => ({
   /** The server-side question record `getQuestion` returns. */
   question: null as null | Record<string, unknown>,
   /** Whether the card's HMAC verifies. */
   signatureOk: true,
+  /** Non-empty => workspace-scoped resolution returns a different user. */
+  scopedSuffix: "",
+  /** Non-empty => the subject's org differs from the actor's. */
+  subjectOrg: "",
   keys: {} as Record<string, string>,
 }));
 
@@ -59,10 +66,12 @@ vi.mock("../db.js", () => ({
   prisma: {
     agent: {
       findUnique: vi.fn(async () => ({ id: "agent-1", slug: "helper", name: "Helper", orgId: "org-1", spacesAppId: null, isDefault: false, config: null })),
-      findFirst: vi.fn(async () => ({ id: "agent-1", slug: "helper", name: "Helper", orgId: "org-1", spacesAppId: null, isDefault: false, config: null })),
+      // findUnique (by id) is the ACTOR's agent; findFirst (by slug) is the
+      // SUBJECT's. Diverging only the latter is how the org fallback is tested.
+      findFirst: vi.fn(async () => ({ id: "agent-1", slug: "helper", name: "Helper", orgId: state.subjectOrg || "org-1", spacesAppId: null, isDefault: false, config: null })),
       findMany: vi.fn(async () => []),
     },
-    user: { findUnique: vi.fn(async () => ({ orgId: "org-1" })) },
+    user: { findUnique: vi.fn(async () => ({ orgId: state.subjectOrg || "org-1" })) },
   },
 }));
 
@@ -93,9 +102,15 @@ vi.mock("../redis.js", () => {
 // The clicker's Spaces id resolves to a canonical Claw user; anything else is
 // unresolvable, which is how the divergence cases below are built.
 vi.mock("../lib/users-jit.js", () => ({
-  resolveClawUserIdForSpacesIdentity: vi.fn(async (id: string) =>
-    ({ "spaces-clicker": "u-clicker", "u-clicker": "u-clicker", "spaces-other": "u-other" } as Record<string, string>)[id],
-  ),
+  // Workspace-SCOPED and UNSCOPED resolution are separate lookups in
+  // lib/users-jit.ts, and for a user with identities in several workspaces they
+  // can disagree. `state.scopedSuffix` reproduces that: an actor's user resolves
+  // scoped, a card's baked id resolves unscoped.
+  resolveClawUserIdForSpacesIdentity: vi.fn(async (id: string, ws?: string | null) => {
+    const base = ({ "spaces-clicker": "u-clicker", "u-clicker": "u-clicker", "spaces-other": "u-other" } as Record<string, string>)[id];
+    if (!base) return undefined;
+    return ws && state.scopedSuffix ? `${base}${state.scopedSuffix}` : base;
+  }),
   spacesUserIdForClawUser: vi.fn(async () => "spaces-clicker"),
   ensureUserExists: vi.fn(async () => null),
   getWorkspaceIdForUser: vi.fn(async () => "ws-1"),
@@ -108,6 +123,14 @@ vi.mock("../lib/run-control.js", () => ({
     return { ok: true, sessionId: `sess-${probes.runFor.length}` };
   }),
   cancelRun: vi.fn(async () => ({ ok: true })),
+}));
+
+vi.mock("../lib/start-run.js", async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  startRun: vi.fn(async (input: Record<string, unknown>) => {
+    probes.startRun.push(input);
+    return { ok: true, sessionId: `sess-b${probes.startRun.length}` };
+  }),
 }));
 
 // The card HMAC and the server-side question record: both reached by dynamic
@@ -249,6 +272,7 @@ interface ClickOpts {
 /** Drive one user-answer click and return the runs it started. */
 async function clickUserAnswer(opts: ClickOpts = {}) {
   probes.runFor.length = 0;
+  probes.startRun.length = 0;
   const n = ++jtiSeq;
   const body = {
     actionId: "submit-user-answer",
@@ -284,17 +308,32 @@ async function clickUserAnswer(opts: ClickOpts = {}) {
     body: bytes,
   });
   // The handler answers before its dispatch tail finishes; wait for quiet.
-  for (let quiet = 0, waited = 0; quiet < 3 && waited < 2500; waited += 25) {
-    const before = probes.runFor.length;
+  // Each click uses its own conversation, and runs are attributed by it. The
+  // handler acks before dispatching, so a previous click's fire-and-forget tail
+  // can land during the next test; filtering by conversation makes each
+  // assertion see only its own run instead of whatever arrived last.
+  const conv = `conv-${n}`;
+  const mine = <T extends { body?: Record<string, unknown> }>(xs: T[]) =>
+    xs.filter((x) => x.body?.["conversationId"] === conv);
+  const count = () => mine(probes.runFor).length + mine(probes.startRun as Array<{ body?: Record<string, unknown> }>).length;
+  for (let quiet = 0, waited = 0; quiet < 4 && waited < 2500; waited += 25) {
+    const before = count();
     await new Promise((r) => setTimeout(r, 25));
-    quiet = probes.runFor.length === before ? quiet + 1 : 0;
+    quiet = count() === before ? quiet + 1 : 0;
   }
-  return { status: res.status, runs: probes.runFor };
+  return {
+    status: res.status,
+    runs: mine(probes.runFor),
+    viaBoundary: mine(probes.startRun as Array<{ body?: Record<string, unknown> }>) as Array<Record<string, unknown>>,
+  };
 }
 
 beforeEach(() => {
   probes.runFor.length = 0;
+  probes.startRun.length = 0;
   state.signatureOk = true;
+  state.scopedSuffix = "";
+  state.subjectOrg = "";
   // The server-side record agrees with the card by default.
   state.question = {
     questionId: "q",
@@ -309,18 +348,91 @@ beforeEach(() => {
 
 describe("the signed flow-click route reaches a run", () => {
   it("dispatches a user-answer click for the card's subject", async () => {
-    const { status, runs } = await clickUserAnswer();
+    const { status, runs, viaBoundary } = await clickUserAnswer();
     expect(status).toBe(200);
-    expect(runs).toHaveLength(1);
-    // Whichever way identity travels, the run is for this user.
-    const named = runs[0]!.who["userId"] ?? runs[0]!.body["userId"];
+    // Migration-invariant: one run started, for this user, by whichever
+    // boundary the eligibility check selected.
+    const started = [...runs, ...viaBoundary] as Array<Record<string, unknown>>;
+    expect(started).toHaveLength(1);
+    const named =
+      (started[0]!["who"] as Record<string, unknown> | undefined)?.["userId"] ??
+      started[0]!["authenticatedUserId"];
     expect(named).toBe("u-clicker");
   });
 
   it("carries a sealed actor, so the run is not least-privilege", async () => {
-    const { runs } = await clickUserAnswer();
+    const { runs, viaBoundary } = await clickUserAnswer();
     const { isVerifiedActor } = await import("../lib/run-actor.js");
-    expect(isVerifiedActor(runs[0]!.who["actor"])).toBe(true);
+    const actor = runs[0]?.who["actor"] ?? viaBoundary[0]?.["actor"];
+    expect(isVerifiedActor(actor)).toBe(true);
+  });
+});
+
+describe("site 10 goes through the shared boundary, and falls back when it cannot", () => {
+  it("sends identity as an argument and strips it from the body", async () => {
+    const { viaBoundary, runs } = await clickUserAnswer();
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(1);
+    const input = viaBoundary[0]! as {
+      authenticatedUserId?: unknown;
+      headerOrgId?: unknown;
+      body?: Record<string, unknown>;
+      actor?: unknown;
+    };
+    expect(input.authenticatedUserId).toBe("u-clicker");
+    expect(input.headerOrgId).toBe("org-1");
+    expect(input.body).not.toHaveProperty("userId");
+    expect(input.body).not.toHaveProperty("orgId");
+    const { isVerifiedActor } = await import("../lib/run-actor.js");
+    expect(isVerifiedActor(input.actor)).toBe(true);
+  });
+
+  it("keeps the payload otherwise intact", async () => {
+    const { viaBoundary } = await clickUserAnswer();
+    const body = (viaBoundary[0] as { body: Record<string, unknown> }).body;
+    expect(body["callbackUrl"]).toContain("/webhook/result");
+    expect(body["progressUrl"]).toContain("/webhook/progress");
+    expect(body["task"]).toContain("answered your questions");
+    // Nothing was added to buy capabilities the actor does not have.
+    expect(body).not.toHaveProperty("eventType");
+    expect(body).not.toHaveProperty("workspaceId");
+  });
+
+  it("uses the boundary for a LEGACY card id clicked by its owner", async () => {
+    // Cards baked before canonical ids carry the raw Spaces id. The clicker is
+    // still its owner, so this must go through the boundary — which only works
+    // because eligibility compares the CANONICAL form of the baked id, not the
+    // baked form itself.
+    state.question = { ...(state.question as Record<string, unknown>), userId: "spaces-clicker" };
+    const { status, runs, viaBoundary } = await clickUserAnswer({ cardUserId: "spaces-clicker" });
+    expect(status).toBe(200);
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(1);
+    expect(viaBoundary[0]!["authenticatedUserId"]).toBe("u-clicker");
+  });
+
+  it("falls back to the old path when scoped and unscoped users disagree", async () => {
+    // The real hazard: the actor's user resolves workspace-scoped, the card's
+    // baked id resolves unscoped. S1 would refuse, so the migration must keep
+    // today's call rather than fail a legitimate click.
+    state.scopedSuffix = "-ws";
+    state.question = { ...(state.question as Record<string, unknown>), userId: "spaces-clicker" };
+    const { status, runs, viaBoundary } = await clickUserAnswer({ cardUserId: "spaces-clicker" });
+    expect(status).toBe(200);
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+    // Unmigrated shape: identity in `who` and in the body, as before.
+    expect(runs[0]!.who["userId"]).toBe("spaces-clicker");
+    expect(runs[0]!.body["userId"]).toBe("spaces-clicker");
+  });
+
+  it("falls back to the old path when the subject's org is not the actor's", async () => {
+    state.subjectOrg = "org-OTHER";
+    const { status, runs, viaBoundary } = await clickUserAnswer();
+    expect(status).toBe(200);
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.body["orgId"]).toBe("org-OTHER");
   });
 });
 
