@@ -47,6 +47,8 @@ export interface DeskMetricsAgentRow {
   assigneeName: string | null;
   assigned: number;
   stageCounts: Array<{ stageName: string; count: number }>;
+  /** Assigned tickets now in a stage whose default status is Completed or Cancelled. */
+  disposed: number;
   responded: number;
   resolved: number;
   reopened: number;
