@@ -1,8 +1,8 @@
 import type { PartialBlock } from '@blocknote/core';
 
 export const convertHtmlToBlocks = async (html: string): Promise<PartialBlock[]> => {
+  const { BlockNoteEditor } = await import('@blocknote/core');
   try {
-    const { BlockNoteEditor } = await import('@blocknote/core');
     const editor = BlockNoteEditor.create();
     const blocks = editor.tryParseHTMLToBlocks(html);
     return blocks;

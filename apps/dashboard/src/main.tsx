@@ -7,6 +7,7 @@ import { installErrorReporting } from './bootstrap/errorReporting';
 import { maybeOpenInDesktopApp } from './utils/openInDesktopApp';
 import { logger, Event } from './utils/logger';
 import { answerFileStreamWorker } from './services/fileEncryptionInterceptors';
+import { confirmInterrupt, isInterruptible } from './components/InterruptGuard/InterruptGuard';
 
 // Expose app version to window for Electron access
 window.__APP_VERSION__ = __APP_VERSION__;
@@ -14,11 +15,21 @@ window.__APP_VERSION__ = __APP_VERSION__;
 installErrorReporting();
 
 window.addEventListener('vite:preloadError', event => {
+  if (!navigator.onLine) return;
   const lastReloadAt = Number(sessionStorage.getItem('vite-preload-reload-at') ?? 0);
   if (Date.now() - lastReloadAt < 10_000) return;
-  sessionStorage.setItem('vite-preload-reload-at', String(Date.now()));
-  event.preventDefault();
-  window.location.reload();
+  const reload = (): void => {
+    sessionStorage.setItem('vite-preload-reload-at', String(Date.now()));
+    window.location.reload();
+  };
+  if (!isInterruptible()) {
+    event.preventDefault();
+    reload();
+    return;
+  }
+  void confirmInterrupt('reload').then(proceed => {
+    if (proceed) reload();
+  });
 });
 
 // Register Service Worker for docs preview and push notifications

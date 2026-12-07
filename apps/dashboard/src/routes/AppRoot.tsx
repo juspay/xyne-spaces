@@ -9,6 +9,7 @@ import {
 import SplashScreen from './SplashScreen/SplashScreen';
 import ProtectedRoute from '../components/Auth/ProtectedRoute';
 import { useActivityTracker } from '../hooks/useActivityTracker';
+import { BrowserTabsScreen } from './BrowserTabsScreen';
 import { BrowserPageLayer } from './BrowserTabsScreen/BrowserPageLayer';
 import { getLastActiveWorkspaceId } from '../machines/authMachine';
 import { RequireClawAdmin } from './AIScreen/screens/RequireClawAdmin';
@@ -21,21 +22,14 @@ import AppSidebar from '../components/AppSidebar/AppSidebar';
 import { SiteMap } from '../components/AppSidebar/SiteMap';
 import { DelayedSpinner } from '../components/ui/DelayedSpinner';
 import { lazyComponent } from '../utils/lazyComponent';
-import {
-  ReactElement,
-  ReactNode,
-  Suspense,
-  lazy,
-  useRef,
-  useEffect,
-  useState,
-} from 'react';
+import { ReactElement, ReactNode, Suspense, lazy, useRef, useEffect, useState } from 'react';
 import ZeroProvider from '../providers/ZeroProvider';
 import { EditProvider } from '../providers/EditProvider';
 import { EditWarningModal } from '../components/Chat/EditWarningModal/EditWarningModal';
 import { IncomingCallModal } from '../components/Call/CallModals/IncomingCallModal';
 import { IncomingCallDevHarness } from '../components/Call/IncomingCall/IncomingCallCard.dev';
 import { GlobalCallOverlay } from '../components/Call/CallOverlay/GlobalCallOverlay';
+import { RouteLoadingBar } from '../components/RouteLoadingBar/RouteLoadingBar';
 import { MobileCallHeader } from '../components/Call/MobileCallHeader/MobileCallHeader';
 import { NotificationHandler } from '../components/NotificationHandler/NotificationHandler';
 import { EphemeralFlowHost } from '../components/flowUI/EphemeralFlowHost';
@@ -152,9 +146,6 @@ const IntentPlaygroundScreen = lazy(() => import('./IntentPlaygroundScreen'));
 const ChatScreen = lazy(() => import('./ChatScreen/ChatScreen'));
 const ThreadMessages = lazy(() => import('../components/Chat/ThreadPannel'));
 const TicketView = lazy(() => import('../components/Tickets/TicketView/TicketView'));
-const BrowserTabsScreen = lazy(() =>
-  import('./BrowserTabsScreen').then(m => ({ default: m.BrowserTabsScreen })),
-);
 const AgentsScreen = lazy(() => import('./AgentsScreen/AgentScreen'));
 // ClawSettingsScreen and ClawMetricsScreen are also mounted at /ai/settings and
 // /ai/metrics (via AISectionLayout below) — kept even though the standalone
@@ -1019,6 +1010,7 @@ const AppRoot = (): ReactElement => {
                         </div>
                       </AppSidebarHost>
                     )}
+                    <RouteLoadingBar />
                     {/* Global overlays and IPC handlers — skipped in the panel
                     webview (we don't want nested CMDK, nested browser panel,
                     duplicated call UIs, etc. inside the embedded view).
