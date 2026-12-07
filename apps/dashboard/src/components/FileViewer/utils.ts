@@ -1,13 +1,21 @@
+import { createElement } from 'react';
 import TxtViewer from './TxtViewer';
-import DocxViewer from './DocxViewer';
-import CsvViewer from './CsvViewer';
-import ExcelViewer from './ExcelViewer';
 import ImageViewer from './ImageViewer';
-import PdfViewer from './PdfViewer';
 import VideoViewer from './VideoViewer';
-import CodeViewer from './CodeViewer';
-import HtmlViewer from './HtmlViewer';
-import PptxFileViewer from './PptxFileViewer';
+import { DelayedSpinner } from '../ui/DelayedSpinner';
+import { lazyComponent } from '../../utils/lazyComponent';
+
+const viewerFallback = createElement(DelayedSpinner, {
+  className: 'flex h-full w-full items-center justify-center',
+});
+
+const DocxViewer = lazyComponent(() => import('./DocxViewer'), viewerFallback);
+const CsvViewer = lazyComponent(() => import('./CsvViewer'), viewerFallback);
+const ExcelViewer = lazyComponent(() => import('./ExcelViewer'), viewerFallback);
+const PdfViewer = lazyComponent(() => import('./PdfViewer'), viewerFallback);
+const CodeViewer = lazyComponent(() => import('./CodeViewer'), viewerFallback);
+const HtmlViewer = lazyComponent(() => import('./HtmlViewer'), viewerFallback);
+const PptxFileViewer = lazyComponent(() => import('./PptxFileViewer'), viewerFallback);
 
 export interface ZoomState {
   scale: number;

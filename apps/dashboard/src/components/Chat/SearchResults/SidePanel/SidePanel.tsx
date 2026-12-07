@@ -1,13 +1,11 @@
-import { ReactElement, useContext } from 'react';
+import { ReactElement, Suspense, lazy, useContext } from 'react';
 import { useNavigate, Routes, Route, UNSAFE_RouteContext } from 'react-router-dom';
 import { X } from 'lucide-react';
 import ThreadMessages from '../../ThreadPannel';
 import { UserProfile } from '../../../ui/UserProfile/UserProfile';
 import ConversationPanelV2 from '../../ConversationPannel/ConversationPanelV2';
-import CanvasScreen from '../../../Canvas/CanvasScreen';
-import ActivitySupportTicket from '../../../Activity/ActivitySupportTicket/ActivitySupportTicket';
 import { AttachmentPreviewPane } from '../../../FileViewer/AttachmentPreviewPane';
-import RecordingDetailRoute from '../../../../routes/RecordingDetailRoute/RecordingDetailRoute';
+import { DelayedSpinner } from '../../../ui/DelayedSpinner';
 import { useAuth } from '../../../../hooks/useAuth';
 import type {
   SidePanelState,
@@ -19,6 +17,14 @@ import type {
   DeskTicketPanelState,
   RecordingPanelState,
 } from './PanelTypes';
+
+const CanvasScreen = lazy(() => import('../../../Canvas/CanvasScreen/CanvasScreen'));
+const ActivitySupportTicket = lazy(
+  () => import('../../../Activity/ActivitySupportTicket/ActivitySupportTicket'),
+);
+const RecordingDetailRoute = lazy(
+  () => import('../../../../routes/RecordingDetailRoute/RecordingDetailRoute'),
+);
 
 // ————————————————————————————————————————————————————————————————
 // Public API
@@ -56,7 +62,9 @@ export function SearchResultsSidePanel({
   ) => ReactElement;
   return (
     <div className='h-full flex flex-col min-h-0 bg-background'>
-      <Renderer panel={panel} onClose={onClose} {...(embedding && { embedding })} />
+      <Suspense fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}>
+        <Renderer panel={panel} onClose={onClose} {...(embedding && { embedding })} />
+      </Suspense>
     </div>
   );
 }

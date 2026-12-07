@@ -1,10 +1,13 @@
+import { lazy } from 'react';
 import { RouteObject } from 'react-router-dom';
 
-import CanvasScreen from '../../components/Canvas/CanvasScreen';
-import ChatView from '../../components/Chat/ChatView/ChatView';
-import ThreadMessages from '../../components/Chat/ThreadPannel';
-import ProfileSidebar from '../../components/ProfileSidebar/ProfileSidebar';
-import UserGroupSidePanel from '../../components/UserGroup/UserGroupSidePanel/UserGroupSidePanel';
+const CanvasScreen = lazy(() => import('../../components/Canvas/CanvasScreen/CanvasScreen'));
+const ChatView = lazy(() => import('../../components/Chat/ChatView/ChatView'));
+const ThreadMessages = lazy(() => import('../../components/Chat/ThreadPannel'));
+const ProfileSidebar = lazy(() => import('../../components/ProfileSidebar/ProfileSidebar'));
+const UserGroupSidePanel = lazy(
+  () => import('../../components/UserGroup/UserGroupSidePanel/UserGroupSidePanel'),
+);
 
 /**
  * Shared routing structure for:

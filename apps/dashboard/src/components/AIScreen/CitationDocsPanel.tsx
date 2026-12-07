@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
@@ -12,8 +12,6 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '../../utils/classNames';
-import PdfViewer from '../FileViewer/PdfViewer';
-import ReadmeViewer from '../FileViewer/ReadmeViewer';
 import { detectFileType } from '../FileViewer/utils';
 import { fetchFile } from '../../services/clients/fileFetchService';
 import { apiInstance } from '../../services/clients/apiClient';
@@ -27,13 +25,19 @@ import {
 } from './citationDocs';
 import { ThreadMessages } from '../Chat/ThreadPannel';
 import { TicketDetails } from '../Tickets/TicketDetails/TicketDetails';
-import CanvasScreen from '../Canvas/CanvasScreen';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
+import { DelayedSpinner } from '../ui/DelayedSpinner';
+
+const PdfViewer = lazy(() => import('../FileViewer/PdfViewer'));
+const ReadmeViewer = lazy(() => import('../FileViewer/ReadmeViewer'));
+const CanvasScreen = lazy(() => import('../Canvas/CanvasScreen/CanvasScreen'));
+
+const panelFallback = <DelayedSpinner className='flex h-full items-center justify-center' />;
 
 /** No-op used to disable an embedded view's internal navigation (e.g. profile
  *  clicks) so interacting inside a citation tab never navigates the /ai page
@@ -136,12 +140,14 @@ function CitationPdfView({ doc }: { doc: CitationKbFileDoc }): ReactElement {
             {error}
           </div>
         ) : file ? (
-          <PdfViewer
-            source={file}
-            fileName={doc.title}
-            {...(doc.page ? { initialPage: doc.page } : {})}
-            {...(highlightQuery ? { highlightQuery } : {})}
-          />
+          <Suspense fallback={panelFallback}>
+            <PdfViewer
+              source={file}
+              fileName={doc.title}
+              {...(doc.page ? { initialPage: doc.page } : {})}
+              {...(highlightQuery ? { highlightQuery } : {})}
+            />
+          </Suspense>
         ) : null}
       </div>
     </div>
@@ -224,7 +230,9 @@ function CitationMarkdownView({ doc }: { doc: CitationKbFileDoc }): ReactElement
           </div>
         ) : mode === 'preview' ? (
           <div className='h-full min-h-0'>
-            <ReadmeViewer source={file} fileName={doc.title} />
+            <Suspense fallback={panelFallback}>
+              <ReadmeViewer source={file} fileName={doc.title} />
+            </Suspense>
           </div>
         ) : (
           <pre className='h-full overflow-auto whitespace-pre-wrap wrap-break-word p-4 font-mono text-sm text-foreground'>
@@ -328,7 +336,9 @@ function CitationTicketView({ doc }: { doc: CitationTicketDoc }): ReactElement {
 function CitationCanvasView({ doc }: { doc: CitationCanvasDoc }): ReactElement {
   return (
     <div className='flex h-full w-full flex-col bg-background'>
-      <CanvasScreen canvasId={doc.canvasId} />
+      <Suspense fallback={panelFallback}>
+        <CanvasScreen canvasId={doc.canvasId} />
+      </Suspense>
     </div>
   );
 }

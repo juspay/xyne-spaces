@@ -9,64 +9,27 @@ import {
 import SplashScreen from './SplashScreen/SplashScreen';
 import ProtectedRoute from '../components/Auth/ProtectedRoute';
 import { useActivityTracker } from '../hooks/useActivityTracker';
-import HomeScreen from './HomeScreen';
-import SlackMigration from '../pages/SlackMigration';
-import NotionMigration from '../pages/NotionMigration';
-import AuthScreen from './AuthScreen/AuthScreen';
-import TermsOfServiceScreen from './TermsOfServiceScreen/TermsOfServiceScreen';
-import PrivacyPolicyScreen from './PrivacyPolicyScreen/PrivacyPolicyScreen';
-import WorkspaceSelectionScreen from './WorkspaceSelectionScreen';
-import SdkSsoAuthorizeScreen from './SdkSsoAuthorizeScreen';
-import QuestionnaireScreen from './QuestionnaireScreen/QuestionnaireScreen';
-import IntentPlaygroundScreen from './IntentPlaygroundScreen';
-import ChatScreen from './ChatScreen/ChatScreen';
-import ThreadMessages from '../components/Chat/ThreadPannel';
-import TicketView from '../components/Tickets/TicketView/TicketView';
 import { BrowserTabsScreen } from './BrowserTabsScreen';
 import { BrowserPageLayer } from './BrowserTabsScreen/BrowserPageLayer';
 import { getLastActiveWorkspaceId } from '../machines/authMachine';
-import AgentsScreen from './AgentsScreen/AgentScreen';
-// ClawSettingsScreen and ClawMetricsScreen are also mounted at /ai/settings and
-// /ai/metrics (via AISectionLayout below) — kept even though the standalone
-// /claw-agents module that used to own them is gone.
-import ClawSettingsScreen from './ClawAgentsScreen/ClawSettingsScreen';
-import ClawMetricsScreen from './ClawAgentsScreen/ClawMetricsScreen';
 import { RequireClawAdmin } from './AIScreen/screens/RequireClawAdmin';
 import { RequireOrgManager } from './AIScreen/screens/RequireOrgManager';
-import { KnowledgeBaseV2Layout } from '../components/knowledgeBaseV2/KnowledgeBaseV2Layout';
-import KnowledgeBaseV2Screen from '../components/knowledgeBaseV2/KnowledgeBaseV2Screen';
 import { LegacyKbRedirect } from '../components/knowledgeBaseV2/LegacyKbRedirect';
-import { FileViewerLayout } from '../components/knowledgeBase/layout/FileViewerLayout';
-import AnalyticsScreen from './AnalyticsScreen/AnalyticsScreen';
-import SecretsScreen from './SecretsScreen/SecretsScreen';
-import ProjectsScreen from './ProjectsScreen/ProjectsScreen';
-import UserGroupsScreen from './UserGroupsScreen/UserGroupsScreen';
-import ProjectDetailScreen from './ProjectDetailScreen/ProjectDetailScreen';
-import SdlcScreen from './SdlcScreen/SdlcScreen';
 import SdlcWindow, { SdlcWindowHost } from './SdlcScreen/SdlcWindow';
-import ReleaseDetailScreen from './ReleaseDetailScreen/ReleaseDetailScreen';
-
-import KanbanBoardScreen from './KanbanBoardScreen/KanbanBoardScreen';
-import MyTicketsScreen from './FilteredTicketsScreen/FilteredTicketsScreen.tsx';
-import ProjectViewBuilder from './ProjectViewsScreen/ProjectViewBuilder';
-import SupportScreen from './SupportScreen/SupportScreen.tsx';
 import { SupportListRestore } from './SupportScreen/SupportListRestore';
 import SaveRoute from '../components/SaveRoute/SaveRoute';
-import CanvasScreen from '../components/Canvas/CanvasScreen';
-import CanvasPanel from '../components/Canvas/CanvasPanel/CanvasPanel';
-import CallPage from './CallScreen/CallPage';
-import CanvasRedirectPage from './CanvasRedirect/CanvasRedirectPage';
-import { ClawOverlay } from '../components/Claw/ClawOverlay';
-import { ArtifactAppHostRoute } from '../components/ArtifactApp/ArtifactAppHostRoute';
 import AppSidebar from '../components/AppSidebar/AppSidebar';
 import { SiteMap } from '../components/AppSidebar/SiteMap';
-import { ReactElement, ReactNode, useRef, useEffect, useState } from 'react';
+import { DelayedSpinner } from '../components/ui/DelayedSpinner';
+import { lazyComponent } from '../utils/lazyComponent';
+import { ReactElement, ReactNode, Suspense, lazy, useRef, useEffect, useState } from 'react';
 import ZeroProvider from '../providers/ZeroProvider';
 import { EditProvider } from '../providers/EditProvider';
 import { EditWarningModal } from '../components/Chat/EditWarningModal/EditWarningModal';
 import { IncomingCallModal } from '../components/Call/CallModals/IncomingCallModal';
 import { IncomingCallDevHarness } from '../components/Call/IncomingCall/IncomingCallCard.dev';
 import { GlobalCallOverlay } from '../components/Call/CallOverlay/GlobalCallOverlay';
+import { RouteLoadingBar } from '../components/RouteLoadingBar/RouteLoadingBar';
 import { MobileCallHeader } from '../components/Call/MobileCallHeader/MobileCallHeader';
 import { NotificationHandler } from '../components/NotificationHandler/NotificationHandler';
 import { EphemeralFlowHost } from '../components/flowUI/EphemeralFlowHost';
@@ -84,7 +47,6 @@ import { ArtifactSurfacesHost } from '../components/ArtifactSurfaces';
 import { usePlatform } from '../hooks/usePlatform';
 import { useIsInPanelWebview } from '../hooks/useIsInPanelWebview';
 import { roomActor } from '../machines/roomMachine';
-import ChatView from '../components/Chat/ChatView/ChatView';
 import {
   ResizableGroup,
   Panel,
@@ -96,29 +58,13 @@ import { useSelector } from '@xstate/react';
 import { webviewActor, setPanelRefs } from '../machines/webviewMachine';
 import { xyneAIActor, setXyneAIPanelRefs, globalXyneAIPanelRefs } from '../machines/xyneAIMachine';
 import { browserPanelActor, setBrowserPanelRefs } from '../machines/browserPanelMachine';
-import ActivityListView from '../components/Activity/ActivityListView/ActivityListView';
-import ActivitySupportTicket from '../components/Activity/ActivitySupportTicket/ActivitySupportTicket';
-import { ActivityCalendarWeekView } from '../components/Activity/ActivityCalendarWeekView';
-import Search from '../components/Chat/Search/Search';
-import SearchResults from '../components/Chat/SearchResults/SearchResults';
 import { FullPageKeepAliveOutlet } from './FullPageKeepAliveOutlet';
-import ProjectsListView from './ProjectsScreen/ProjectsListView';
-import ReleaseManagerView from './ProjectsScreen/ReleaseManagerView';
-import BookmarksPanel from '../components/Chat/BookmarksPanel/BookmarksPanel';
-import DraftsAndSentPage from '../pages/DraftsAndSentPage';
-import UserThreads from '../components/Chat/UserThreads/UserThreads';
 // Disabled (LLM)
 // import { RecapPanel } from '../components/RecapPanel';
 // import { RadarPanel } from '../components/RadarPanel';
 import { RouterErrorFallback } from '../components/ErrorBoundary';
-import NotFoundScreen from './NotFoundScreen/NotFoundScreen';
 import ChatRedirect from '../components/Chat/ChatRedirect/ChatRedirect';
 import DirectoryRedirect from '../components/Chat/DirectoryRedirect/DirectoryRedirect';
-import CallsRoute from './CallsRoute/CallsRoute';
-import CallsAdminScreen from './CallsAdminScreen/CallsAdminScreen';
-import CallDetailScreen from './CallDetailScreen/CallDetailScreen';
-import RecordingsRoute from './RecordingsRoute/RecordingsRoute';
-import RecordingDetailRoute from './RecordingDetailRoute/RecordingDetailRoute';
 import { RecordingOverlay } from '../components/Recording/RecordingOverlay/RecordingOverlay';
 import { RecordingCameraBubble } from '../components/Recording/RecordingCameraBubble/RecordingCameraBubble';
 import { ScreenPickerHost } from '../components/ScreenPicker/ScreenPickerHost';
@@ -128,23 +74,12 @@ import { stopRecordingForTeardown } from '../hooks/useRecordingStore';
 import { isElectronApp, isSdlcWindow } from '../utils/electronApp';
 import { confirmInterrupt, isInterruptible } from '../components/InterruptGuard/InterruptGuard';
 import { NoteTakerOverlayHost } from './RecordingsV2Screen/components/NoteTakerOverlayHost';
-import FormScreen from './FormScreen/FormScreen';
-import ScheduledMessageScreen from './ScheduledMessageScreen/ScheduledMessageScreen';
-import AppsScreen from './AppsScreen/AppsScreen';
-import AppsMarketplaceScreen from './AppsMarketplaceScreen/AppsMarketplaceScreen';
 import InitialStateLoader from '../providers/InitialStateLoader';
 import { ZeroFallbackProvider } from '../contexts/ZeroFallbackContext';
 import { InstrumentationProvider } from '@xyne/shared/hooks';
 import { dashboardInstrumentation } from '../services/otel/dashboardInstrumentation';
 import { useSwipeBack } from '../hooks/useSwipeBack';
-import DmsPage from '../components/Chat/DirectMessages/DmsPage';
-import { KeyedComposeDmPanel } from '../components/Chat/AddDmForm/ComposeDmPanel';
-import ProfileSidebar from '../components/ProfileSidebar/ProfileSidebar';
-import UserGroupSidePanel from '../components/UserGroup/UserGroupSidePanel/UserGroupSidePanel';
 import GlobalCommandMenu from '../components/GlobalCommandMenu/GlobalCommandMenu';
-import TicketReportsScreen from './TicketReportsScreen/TicketReportsScreen';
-import LaunchScreen from './LaunchScreen/LaunchScreen';
-import { AssignmentConfigWrapper } from '../components/UserGroup/AssignmentConfigScreen';
 import { ShortcutsHelpModal } from '../components/ShortcutsHelpModal/ShortcutsHelpModal';
 import { useShortcutById } from '../shortcuts';
 import { useGlobalShortcuts } from '../hooks/useGlobalShortcuts';
@@ -156,16 +91,13 @@ import {
   clearAIOnboardingPending,
   isAIOnboardingActive,
 } from '../contexts/AIOnboardingContext';
-import UnreadsInbox from '../components/Chat/UnreadsInbox/UnreadsInbox';
 import { AIOnboardingOverlay } from '../components/AIOnboarding/AIOnboardingOverlay';
 import { AssistantPanelTrigger } from '../components/AIOnboarding/AssistantPanelTrigger';
-import XyneAISidebar from '../components/Chat/XyneAISidebar/XyneAISidebar';
 import {
-  XyneCalendarSidebar,
   XYNE_CALENDAR_SIDEBAR_DEFAULT_SIZE,
   XYNE_CALENDAR_SIDEBAR_MIN_SIZE,
   XYNE_CALENDAR_SIDEBAR_MAX_SIZE,
-} from '../components/Chat/XyneCalendarSidebar';
+} from '../components/Chat/XyneCalendarSidebar/xyneCalendarSidebar.utils';
 import { xyneCalendarActor, setXyneCalendarPanelRef } from '../machines/xyneCalendarMachine';
 import {
   AppSidebarHost,
@@ -174,26 +106,15 @@ import {
 import { BrowserPanel, BrowserPanelHandler } from '../components/BrowserPanel';
 import { xyneAIStreamManager } from '../services/XyneAI';
 import { AttachmentGalleryModal } from '../components/FileViewer/FileViewerModal';
-import { CreateTicketWindow } from '../components/Tickets/CreateTicketModal/CreateTicketWindow';
 import { AttachmentCitationPreview } from '../components/FileViewer/AttachmentCitationPreview';
 import { ThreadCitationModal } from '../components/xyne-desk/ThreadCitationModal/ThreadCitationModal';
 import { UserGroupDialog } from '../components/UserGroup/UserGroupDialog/UserGroupDialog';
 import { TranscriptCitationModal } from '../components/Chat/TranscriptCitationModal';
 import { sharedChatRoutes } from './SharedChatRoutes';
-import { RoleManagementScreen } from './RoleManagementScreen';
 // Disabled (LLM)
 // import { TagReviewView } from '../components/tags/TagReview/TagReviewView';
 import { ResourceProtectedRoute } from '../components/Auth/ResourceProtectedRoute';
-import { WorkflowScreen } from './WorkflowScreen';
 import { ToolbarProtectedRoute } from '../components/Auth/ToolbarProtectedRoute';
-import {
-  GeneralTab,
-  GuestUsersTab,
-  InvitationsTab,
-  MembersTab,
-  RepositoryCredentialsTab,
-  ToolbarTab,
-} from './WorkspaceManagementScreen';
 import OrganisationsModuleScreen, {
   LegacyOrganisationsRedirect,
   OrganisationsIndexRedirect,
@@ -201,61 +122,235 @@ import OrganisationsModuleScreen, {
   OrganisationsSectionGuard,
   legacyWorkspaceTab,
 } from './OrganisationsModule/OrganisationsModuleScreen';
-import OrganisationsScreen from './OrganisationsScreen/OrganisationsScreen';
-import { AcceptInvitation } from './InvitationScreen/AcceptInvitation';
-import NoOrganizationAccessScreen from './NoOrganizationAccessScreen/NoOrganizationAccessScreen';
-import SystemPalette from './SystemPalette/SystemPalette';
-import DashboardCreation from './DashboardCreation/DashboardCreation';
-import QueryDashboardScreen from '../components/AnalyticsDashboard/QueryDashboardScreen';
-import { DynamicDashboardPanel, DynamicDashboardScreen } from '../components/DynamicDashboard';
 import Drawer from '../components/ui/Drawer';
 import { reactNativeBridge, NativeOutboundMessageType } from '../utils/reactNativeBridge';
-import RCADetailScreen from './RCAScreen/RCAScreen.tsx';
-import RCAListScreen from './RCAScreen/RCAListScreen.tsx';
-import StreamsScreen from '../components/Streams/StreamsScreen';
 import { useAuth } from '../hooks/useAuth';
 import { ShareRecordingHandler } from '../components/Chat/ShareRecordingHandler/ShareRecordingHandler';
 import { GlobalUploadProgress } from '../components/knowledgeBase/upload/GlobalUploadProgress';
-import JiraMigrationScreen from './JiraMigrationScreen/JiraMigrationScreen';
-import WhatsAppBulkMigrationScreen from './WhatsAppBulkMigrationScreen/WhatsAppBulkMigrationScreen';
-import MigrationsScreen, { MigrationsIndexRedirect } from './MigrationsScreen/MigrationsScreen';
 import { ErrorReportModal } from '../components/ErrorReportModal/ErrorReportModal';
 import { useScreenRecorder } from '../hooks/useScreenRecorder';
 import type { ScreenSource } from '../types/electron';
-import ConfluenceMigrationScreen from './ConfluenceMigrationScreen/ConfluenceMigrationScreen';
-import AIScreen from './AIScreen/AIScreen';
-import AILibraryScreen from './AIScreen/screens/AILibraryScreen';
-import AIEnvironmentsScreen from './AIScreen/screens/AIEnvironmentsScreen';
-import AISandboxProfileScreen from './AIScreen/screens/AISandboxProfileScreen';
-import AIAdminScreen from './AIScreen/screens/AIAdminScreen';
-import AIAgentCreateScreen from './AIScreen/screens/AIAgentCreateScreen';
-import AISubagentCreateScreen from './AIScreen/screens/AISubagentCreateScreen';
-import AISkillCreateScreen from './AIScreen/screens/AISkillCreateScreen';
-import AIAgentDetailScreen from './AIScreen/screens/AIAgentDetailScreen';
-import ArtifactAppScreen from './AIScreen/library/apps/ArtifactAppScreen';
-import AISubagentDetailScreen from './AIScreen/screens/AISubagentDetailScreen';
-import AISubagentEditScreen from './AIScreen/screens/AISubagentEditScreen';
-import AISkillDetailScreen from './AIScreen/screens/AISkillDetailScreen';
-import AIMcpDetailScreen from './AIScreen/screens/AIMcpDetailScreen';
-import AIDeveloperToolDetailScreen from './AIScreen/screens/AIDeveloperToolDetailScreen';
-import AIAgentEditScreen from './AIScreen/screens/AIAgentEditScreen';
-import AIKnowledgeScreen from './AIScreen/screens/AIKnowledgeScreen';
-import AIOrganizationScreen from './AIScreen/screens/AIOrganizationScreen';
-import AIDigitalTwinScreen from './AIScreen/screens/AIDigitalTwinScreen';
-import AISectionLayout from './AIScreen/AISectionLayout';
-import ControlPanelScreen from './AIScreen/ControlPanel/ControlPanelScreen';
-import ControlPanelSessionScreen from './AIScreen/ControlPanel/SessionDetailScreen';
-import ControlPanelSettingsScreen from './AIScreen/ControlPanel/SettingsScreen';
 import { EncryptionBootstrapProvider } from '../providers/EncryptionBootstrapProvider';
 import { EncryptionInit } from '../components/EncryptionInit';
-import UserGuideScreen from './UserGuideScreen';
-import AIDailyBriefScreen from './AIScreen/AIDailyBriefScreen';
-import AutomationsScreen from './AutomationsScreen/AutomationsScreen';
-import AutomationsListScreen from './AutomationsScreen/AutomationsListScreen';
-import AutomationBuilderScreen from './AutomationsScreen/AutomationBuilderScreen';
-import AutomationRunsScreen from './AutomationsScreen/AutomationRunsScreen';
-import AutomationRunDetailScreen from './AutomationsScreen/AutomationRunDetailScreen';
-import AutomationApprovalsScreen from './AutomationsScreen/AutomationApprovalsScreen';
+
+const HomeScreen = lazy(() => import('./HomeScreen'));
+const SlackMigration = lazy(() => import('../pages/SlackMigration'));
+const NotionMigration = lazy(() => import('../pages/NotionMigration'));
+const AuthScreen = lazy(() => import('./AuthScreen/AuthScreen'));
+const TermsOfServiceScreen = lazy(() => import('./TermsOfServiceScreen/TermsOfServiceScreen'));
+const PrivacyPolicyScreen = lazy(() => import('./PrivacyPolicyScreen/PrivacyPolicyScreen'));
+const WorkspaceSelectionScreen = lazy(() => import('./WorkspaceSelectionScreen'));
+const SdkSsoAuthorizeScreen = lazy(() => import('./SdkSsoAuthorizeScreen'));
+const QuestionnaireScreen = lazy(() => import('./QuestionnaireScreen/QuestionnaireScreen'));
+const IntentPlaygroundScreen = lazy(() => import('./IntentPlaygroundScreen'));
+const ChatScreen = lazy(() => import('./ChatScreen/ChatScreen'));
+const ThreadMessages = lazy(() => import('../components/Chat/ThreadPannel'));
+const TicketView = lazy(() => import('../components/Tickets/TicketView/TicketView'));
+const AgentsScreen = lazy(() => import('./AgentsScreen/AgentScreen'));
+// ClawSettingsScreen and ClawMetricsScreen are also mounted at /ai/settings and
+// /ai/metrics (via AISectionLayout below) — kept even though the standalone
+// /claw-agents module that used to own them is gone.
+const ClawSettingsScreen = lazy(() => import('./ClawAgentsScreen/ClawSettingsScreen'));
+const KnowledgeBaseV2Layout = lazy(() =>
+  import('../components/knowledgeBaseV2/KnowledgeBaseV2Layout').then(m => ({
+    default: m.KnowledgeBaseV2Layout,
+  })),
+);
+const KnowledgeBaseV2Screen = lazy(
+  () => import('../components/knowledgeBaseV2/KnowledgeBaseV2Screen'),
+);
+const FileViewerLayout = lazy(() =>
+  import('../components/knowledgeBase/layout/FileViewerLayout').then(m => ({
+    default: m.FileViewerLayout,
+  })),
+);
+const AnalyticsScreen = lazy(() => import('./AnalyticsScreen/AnalyticsScreen'));
+const SecretsScreen = lazy(() => import('./SecretsScreen/SecretsScreen'));
+const ProjectsScreen = lazy(() => import('./ProjectsScreen/ProjectsScreen'));
+const UserGroupsScreen = lazy(() => import('./UserGroupsScreen/UserGroupsScreen'));
+const ProjectDetailScreen = lazy(() => import('./ProjectDetailScreen/ProjectDetailScreen'));
+const SdlcScreen = lazy(() => import('./SdlcScreen/SdlcScreen'));
+const ReleaseDetailScreen = lazy(() => import('./ReleaseDetailScreen/ReleaseDetailScreen'));
+const KanbanBoardScreen = lazy(() => import('./KanbanBoardScreen/KanbanBoardScreen'));
+const MyTicketsScreen = lazy(() => import('./FilteredTicketsScreen/FilteredTicketsScreen.tsx'));
+const ProjectViewBuilder = lazy(() => import('./ProjectViewsScreen/ProjectViewBuilder'));
+const SupportScreen = lazy(() => import('./SupportScreen/SupportScreen.tsx'));
+const CanvasScreen = lazy(() => import('../components/Canvas/CanvasScreen/CanvasScreen'));
+const CanvasPanel = lazy(() => import('../components/Canvas/CanvasPanel/CanvasPanel'));
+const CallPage = lazy(() => import('./CallScreen/CallPage'));
+const CanvasRedirectPage = lazy(() => import('./CanvasRedirect/CanvasRedirectPage'));
+const ClawOverlay = lazy(() =>
+  import('../components/Claw/ClawOverlay').then(m => ({ default: m.ClawOverlay })),
+);
+const ArtifactAppHostRoute = lazy(() =>
+  import('../components/ArtifactApp/ArtifactAppHostRoute').then(m => ({
+    default: m.ArtifactAppHostRoute,
+  })),
+);
+const ChatView = lazy(() => import('../components/Chat/ChatView/ChatView'));
+const ActivityListView = lazy(
+  () => import('../components/Activity/ActivityListView/ActivityListView'),
+);
+const ActivitySupportTicket = lazy(
+  () => import('../components/Activity/ActivitySupportTicket/ActivitySupportTicket'),
+);
+const ActivityCalendarWeekView = lazy(() =>
+  import('../components/Activity/ActivityCalendarWeekView').then(m => ({
+    default: m.ActivityCalendarWeekView,
+  })),
+);
+const Search = lazy(() => import('../components/Chat/Search/Search'));
+const SearchResults = lazy(() => import('../components/Chat/SearchResults/SearchResults'));
+const ProjectsListView = lazy(() => import('./ProjectsScreen/ProjectsListView'));
+const ReleaseManagerView = lazy(() => import('./ProjectsScreen/ReleaseManagerView'));
+const BookmarksPanel = lazy(() => import('../components/Chat/BookmarksPanel/BookmarksPanel'));
+const DraftsAndSentPage = lazy(() => import('../pages/DraftsAndSentPage'));
+const UserThreads = lazy(() => import('../components/Chat/UserThreads/UserThreads'));
+const UnreadsInbox = lazy(() => import('../components/Chat/UnreadsInbox/UnreadsInbox'));
+const NotFoundScreen = lazy(() => import('./NotFoundScreen/NotFoundScreen'));
+const CallsRoute = lazy(() => import('./CallsRoute/CallsRoute'));
+const CallsAdminScreen = lazy(() => import('./CallsAdminScreen/CallsAdminScreen'));
+const CallDetailScreen = lazy(() => import('./CallDetailScreen/CallDetailScreen'));
+const RecordingsRoute = lazy(() => import('./RecordingsRoute/RecordingsRoute'));
+const RecordingDetailRoute = lazy(() => import('./RecordingDetailRoute/RecordingDetailRoute'));
+const FormScreen = lazy(() => import('./FormScreen/FormScreen'));
+const ScheduledMessageScreen = lazy(
+  () => import('./ScheduledMessageScreen/ScheduledMessageScreen'),
+);
+const AppsScreen = lazy(() => import('./AppsScreen/AppsScreen'));
+const AppsMarketplaceScreen = lazy(() => import('./AppsMarketplaceScreen/AppsMarketplaceScreen'));
+const DmsPage = lazy(() => import('../components/Chat/DirectMessages/DmsPage'));
+const KeyedComposeDmPanel = lazy(() =>
+  import('../components/Chat/AddDmForm/ComposeDmPanel').then(m => ({
+    default: m.KeyedComposeDmPanel,
+  })),
+);
+const ProfileSidebar = lazy(() => import('../components/ProfileSidebar/ProfileSidebar'));
+const UserGroupSidePanel = lazy(
+  () => import('../components/UserGroup/UserGroupSidePanel/UserGroupSidePanel'),
+);
+const TicketReportsScreen = lazy(() => import('./TicketReportsScreen/TicketReportsScreen'));
+const LaunchScreen = lazy(() => import('./LaunchScreen/LaunchScreen'));
+const AssignmentConfigWrapper = lazy(() =>
+  import('../components/UserGroup/AssignmentConfigScreen').then(m => ({
+    default: m.AssignmentConfigWrapper,
+  })),
+);
+const CreateTicketWindow = lazy(() =>
+  import('../components/Tickets/CreateTicketModal/CreateTicketWindow').then(m => ({
+    default: m.CreateTicketWindow,
+  })),
+);
+const RoleManagementScreen = lazy(() =>
+  import('./RoleManagementScreen').then(m => ({ default: m.RoleManagementScreen })),
+);
+const WorkflowScreen = lazy(() =>
+  import('./WorkflowScreen').then(m => ({ default: m.WorkflowScreen })),
+);
+const GeneralTab = lazy(() =>
+  import('./WorkspaceManagementScreen').then(m => ({ default: m.GeneralTab })),
+);
+const GuestUsersTab = lazy(() =>
+  import('./WorkspaceManagementScreen').then(m => ({ default: m.GuestUsersTab })),
+);
+const InvitationsTab = lazy(() =>
+  import('./WorkspaceManagementScreen').then(m => ({ default: m.InvitationsTab })),
+);
+const MembersTab = lazy(() =>
+  import('./WorkspaceManagementScreen').then(m => ({ default: m.MembersTab })),
+);
+const RepositoryCredentialsTab = lazy(() =>
+  import('./WorkspaceManagementScreen').then(m => ({ default: m.RepositoryCredentialsTab })),
+);
+const ToolbarTab = lazy(() =>
+  import('./WorkspaceManagementScreen').then(m => ({ default: m.ToolbarTab })),
+);
+const OrganisationsScreen = lazy(() => import('./OrganisationsScreen/OrganisationsScreen'));
+const AcceptInvitation = lazy(() =>
+  import('./InvitationScreen/AcceptInvitation').then(m => ({ default: m.AcceptInvitation })),
+);
+const NoOrganizationAccessScreen = lazy(
+  () => import('./NoOrganizationAccessScreen/NoOrganizationAccessScreen'),
+);
+const SystemPalette = lazy(() => import('./SystemPalette/SystemPalette'));
+const DashboardCreation = lazy(() => import('./DashboardCreation/DashboardCreation'));
+const QueryDashboardScreen = lazy(
+  () => import('../components/AnalyticsDashboard/QueryDashboardScreen'),
+);
+const DynamicDashboardPanel = lazy(() =>
+  import('../components/DynamicDashboard').then(m => ({ default: m.DynamicDashboardPanel })),
+);
+const DynamicDashboardScreen = lazy(() =>
+  import('../components/DynamicDashboard').then(m => ({ default: m.DynamicDashboardScreen })),
+);
+const RCADetailScreen = lazy(() => import('./RCAScreen/RCAScreen.tsx'));
+const RCAListScreen = lazy(() => import('./RCAScreen/RCAListScreen.tsx'));
+const StreamsScreen = lazy(() => import('../components/Streams/StreamsScreen'));
+const JiraMigrationScreen = lazy(() => import('./JiraMigrationScreen/JiraMigrationScreen'));
+const WhatsAppBulkMigrationScreen = lazy(
+  () => import('./WhatsAppBulkMigrationScreen/WhatsAppBulkMigrationScreen'),
+);
+const MigrationsScreen = lazy(() => import('./MigrationsScreen/MigrationsScreen'));
+const MigrationsIndexRedirect = lazy(() =>
+  import('./MigrationsScreen/MigrationsScreen').then(m => ({
+    default: m.MigrationsIndexRedirect,
+  })),
+);
+const ConfluenceMigrationScreen = lazy(
+  () => import('./ConfluenceMigrationScreen/ConfluenceMigrationScreen'),
+);
+const AIScreen = lazy(() => import('./AIScreen/AIScreen'));
+const AILibraryScreen = lazy(() => import('./AIScreen/screens/AILibraryScreen'));
+const AIEnvironmentsScreen = lazy(() => import('./AIScreen/screens/AIEnvironmentsScreen'));
+const AISandboxProfileScreen = lazy(() => import('./AIScreen/screens/AISandboxProfileScreen'));
+const AIAdminScreen = lazy(() => import('./AIScreen/screens/AIAdminScreen'));
+const AIAgentCreateScreen = lazy(() => import('./AIScreen/screens/AIAgentCreateScreen'));
+const AISubagentCreateScreen = lazy(() => import('./AIScreen/screens/AISubagentCreateScreen'));
+const AISkillCreateScreen = lazy(() => import('./AIScreen/screens/AISkillCreateScreen'));
+const AIAgentDetailScreen = lazy(() => import('./AIScreen/screens/AIAgentDetailScreen'));
+const ArtifactAppScreen = lazy(() => import('./AIScreen/library/apps/ArtifactAppScreen'));
+const AISubagentDetailScreen = lazy(() => import('./AIScreen/screens/AISubagentDetailScreen'));
+const AISubagentEditScreen = lazy(() => import('./AIScreen/screens/AISubagentEditScreen'));
+const AISkillDetailScreen = lazy(() => import('./AIScreen/screens/AISkillDetailScreen'));
+const AIMcpDetailScreen = lazy(() => import('./AIScreen/screens/AIMcpDetailScreen'));
+const AIDeveloperToolDetailScreen = lazy(
+  () => import('./AIScreen/screens/AIDeveloperToolDetailScreen'),
+);
+const AIAgentEditScreen = lazy(() => import('./AIScreen/screens/AIAgentEditScreen'));
+const AIKnowledgeScreen = lazy(() => import('./AIScreen/screens/AIKnowledgeScreen'));
+const AIOrganizationScreen = lazy(() => import('./AIScreen/screens/AIOrganizationScreen'));
+const AIDigitalTwinScreen = lazy(() => import('./AIScreen/screens/AIDigitalTwinScreen'));
+const AISectionLayout = lazy(() => import('./AIScreen/AISectionLayout'));
+const ClawMetricsScreen = lazy(() => import('./ClawAgentsScreen/ClawMetricsScreen'));
+const ControlPanelScreen = lazy(() => import('./AIScreen/ControlPanel/ControlPanelScreen'));
+const ControlPanelSessionScreen = lazy(() => import('./AIScreen/ControlPanel/SessionDetailScreen'));
+const ControlPanelSettingsScreen = lazy(() => import('./AIScreen/ControlPanel/SettingsScreen'));
+const UserGuideScreen = lazy(() => import('./UserGuideScreen'));
+const AIDailyBriefScreen = lazy(() => import('./AIScreen/AIDailyBriefScreen'));
+const AutomationsScreen = lazy(() => import('./AutomationsScreen/AutomationsScreen'));
+const AutomationsListScreen = lazy(() => import('./AutomationsScreen/AutomationsListScreen'));
+const AutomationBuilderScreen = lazy(() => import('./AutomationsScreen/AutomationBuilderScreen'));
+const AutomationRunsScreen = lazy(() => import('./AutomationsScreen/AutomationRunsScreen'));
+const AutomationRunDetailScreen = lazy(
+  () => import('./AutomationsScreen/AutomationRunDetailScreen'),
+);
+const AutomationApprovalsScreen = lazy(
+  () => import('./AutomationsScreen/AutomationApprovalsScreen'),
+);
+
+const routeFallback = <DelayedSpinner className='flex h-full items-center justify-center' />;
+const XyneAISidebar = lazyComponent(
+  () => import('../components/Chat/XyneAISidebar/XyneAISidebar'),
+  routeFallback,
+);
+const XyneCalendarSidebar = lazyComponent(
+  async () => ({
+    default: (await import('../components/Chat/XyneCalendarSidebar/XyneCalendarSidebar'))
+      .XyneCalendarSidebar,
+  }),
+  routeFallback,
+);
+
 // Disabled (LLM)
 // import TeamIntelligenceScreen from './TeamIntelligenceScreen/TeamIntelligenceScreen.tsx';
 // import TeamIntelligenceOrgScreen from './TeamIntelligenceScreen/TeamIntelligenceOrgScreen.tsx';
@@ -798,7 +893,9 @@ const AppRoot = (): ReactElement => {
                           <Panel id='chromeless-content' defaultSize='100%'>
                             <main className='h-full flex-1 no-scrollbar overflow-auto'>
                               <EditWarningModal />
-                              <Outlet />
+                              <Suspense fallback={routeFallback}>
+                                <Outlet />
+                              </Suspense>
                             </main>
                           </Panel>
                           {showWindowXyneAI && (
@@ -845,7 +942,9 @@ const AppRoot = (): ReactElement => {
                         className={`flex-1 h-screen ${shouldShowMobileHeader ? 'pt-[60px]' : ''}`}
                       >
                         <EditWarningModal />
-                        <Outlet />
+                        <Suspense fallback={routeFallback}>
+                          <Outlet />
+                        </Suspense>
                       </main>
                     ) : (
                       <AppSidebarHost
@@ -874,7 +973,9 @@ const AppRoot = (): ReactElement => {
                                     data-cmdk-full-page
                                   >
                                     <EditWarningModal />
-                                    <FullPageKeepAliveOutlet />
+                                    <Suspense fallback={routeFallback}>
+                                      <FullPageKeepAliveOutlet />
+                                    </Suspense>
                                   </main>
                                   <SiteMap />
                                 </div>
@@ -901,12 +1002,15 @@ const AppRoot = (): ReactElement => {
                             data-cmdk-full-page
                           >
                             <EditWarningModal />
-                            <FullPageKeepAliveOutlet />
+                            <Suspense fallback={routeFallback}>
+                              <FullPageKeepAliveOutlet />
+                            </Suspense>
                           </main>
                           <SiteMap />
                         </div>
                       </AppSidebarHost>
                     )}
+                    <RouteLoadingBar />
                     {/* Global overlays and IPC handlers — skipped in the panel
                     webview (we don't want nested CMDK, nested browser panel,
                     duplicated call UIs, etc. inside the embedded view).
