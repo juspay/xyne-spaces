@@ -90,7 +90,8 @@ async function encryptWithRule(
   rule: ClientManifestRule,
 ): Promise<void> {
   const keyring = getEncryptionState().keyring!;
-  const encrypt: FieldEncryptor = (field, fieldName) => encryptFieldValue(field, keyring, fieldName);
+  const encrypt: FieldEncryptor = (field, fieldName) =>
+    encryptFieldValue(field, keyring, fieldName);
 
   if (config._encOriginalData === undefined) {
     config._encOriginalData = config.data;

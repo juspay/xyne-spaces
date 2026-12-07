@@ -51,7 +51,9 @@ jest.mock('@xyne/shared', () => ({
     for (const [key, value] of Object.entries(body)) {
       const fieldRule = rule.fields[key as keyof typeof rule.fields];
       result[key] =
-        fieldRule?.client && typeof value === 'string' ? await encrypt({ kind: 'string', value }, key) : value;
+        fieldRule?.client && typeof value === 'string'
+          ? await encrypt({ kind: 'string', value }, key)
+          : value;
     }
     return { body: result, unknownKeys: [] };
   },
