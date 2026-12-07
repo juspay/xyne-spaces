@@ -47,10 +47,8 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
   onRemove,
   onPreview,
   isUploading = false,
-  removableWhileUploading = false,
   variant = 'compact',
 }) => {
-  const showRemove = !isUploading || removableWhileUploading;
   const { isMobile } = usePlatform();
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [videoThumbnailUrl, setVideoThumbnailUrl] = useState<string | null>(null);
@@ -441,7 +439,7 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
               <p className='text-foreground text-sm font-medium overflow-hidden truncate max-w-64'>
                 {getFileName(file)}
               </p>
-              {showRemove && (
+              {!isUploading && (
                 <button
                   type='button'
                   title='Remove attachment'
@@ -544,7 +542,7 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
         )}
 
         {/* Remove button */}
-        {showRemove && (
+        {!isUploading && (
           <button
             type='button'
             onClick={e => {
@@ -553,7 +551,7 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
             }}
             data-track-category='MESSAGE_ATTACHMENT'
             data-track-name='REMOVE_ATTACHMENT'
-            className={`absolute -top-2 -right-2 p-1 bg-background hover:bg-destructive/10 rounded-full transition-colors shadow-md border border-border z-20 ${
+            className={`absolute -top-2 -right-2 p-1 bg-background hover:bg-destructive/10 rounded-full transition-colors shadow-md border border-border z-10 ${
               isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
             }`}
             title='Remove attachment'
