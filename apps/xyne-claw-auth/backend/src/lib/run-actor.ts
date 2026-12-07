@@ -44,6 +44,7 @@ export type SpacesActor =
   | { kind: "retry"; userId: string; orgId: string; conversationId: string; agentSlug: string }
   | { kind: "automation"; userId: string; orgId: string; agentSlug: string }
   | { kind: "continuation"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
+  | { kind: "goalRefire"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
   | { kind: "artifactApp"; userId: string; orgId: string; agentSlug: string }
   | { kind: "spacesMention"; userId: string; orgId: string; agentSlug: string; verifiedSenderId: string }
   | { kind: "flowCard"; userId: string; orgId?: string; agentSlug: string | undefined }
@@ -232,6 +233,27 @@ export function capabilitiesForKind(kind: SpacesActorKind): ActorCapabilities {
         skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: ["APP_MENTIONED"],
+        triggerSources: [],
+      };
+    /**
+     * A /goal turn N, replayed from the ActiveGoal row.
+     *
+     * Identical to continuation except for eventTypes, which is the single
+     * reason this kind exists: a goal may have started from any of the three
+     * mention events, and continuation allows only APP_MENTIONED. Widening
+     * continuation instead would hand every result-callback continuation the
+     * same latitude.
+     *
+     * No PROVIDER_CONFIGS, deliberately: credentials are re-resolved per turn
+     * and must never travel in a replayed body.
+     */
+    case "goalRefire":
+      return {
+        runShaping: true,
+        bodyTrust: true,
+        skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
+        eventTypes: [...MENTION_EVENTS],
         triggerSources: [],
       };
     case "artifactApp":
@@ -620,7 +642,7 @@ function purposeMatchesBody(purpose: string | undefined, rawBody: Buffer): boole
  */
 export async function actorFromResultCallback(
   sessionId: string,
-  kind: "continuation" | "agentTrigger",
+  kind: "continuation" | "agentTrigger" | "goalRefire",
 ): Promise<SpacesActorResult> {
   if (!sessionId) return { ok: false, status: 400, error: "sessionId is required" };
   let run: Awaited<ReturnType<typeof agentRunRepository.findBySessionId>>;
@@ -636,15 +658,15 @@ export async function actorFromResultCallback(
   return {
     ok: true,
     actor: seal(
-      kind === "continuation"
-        ? {
-            kind: "continuation",
+      kind === "agentTrigger"
+        ? { kind: "agentTrigger", userId: run.userId, orgId: run.orgId, agentSlug: run.agentSlug }
+        : {
+            kind,
             userId: run.userId,
             orgId: run.orgId,
             agentSlug: run.agentSlug,
             parentSessionId: sessionId,
-          }
-        : { kind: "agentTrigger", userId: run.userId, orgId: run.orgId, agentSlug: run.agentSlug },
+          },
     ),
   };
 }

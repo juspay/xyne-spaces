@@ -25,6 +25,7 @@ import { claimOrQueue } from "../../lib/conversation-gate.js";
 import type { RunDispatchResult } from "../../lib/dispatch-run.js";
 import { errMsg } from "../../lib/errors.js";
 import { resolveFastMode } from "../../lib/fast-mode.js";
+import { goalRunPayloadForPersist } from "../../lib/goal-run-payload.js";
 import { USE_EPHEMERAL_PROGRESS } from "../../lib/goal-phase.js";
 import { htmlToPlainText } from "../../lib/html-to-text.js";
 import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTarget } from "../../lib/local-harness.js";
@@ -947,7 +948,12 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
           // dispatchPayload is JSON-safe by construction (strings / arrays /
           // plain objects only); the cast satisfies Prisma's InputJsonValue
           // brand which doesn't accept Record<string, unknown> directly.
-          runPayload: JSON.parse(JSON.stringify(dispatchPayload)),
+          // Allowlisted, not cloned wholesale. The live dispatch keeps its
+          // resolved providerConfigs; the stored row must never hold them —
+          // that is how decrypted keys reached Postgres with no TTL.
+          runPayload: goalRunPayloadForPersist(
+            dispatchPayload as unknown as Record<string, unknown>,
+          ) as Parameters<typeof persistGoalStart>[0]["runPayload"],
         }).catch((err) => {
           log.warn("Failed to persist /goal start — loop will not auto-continue", { error: errMsg(err) });
         });

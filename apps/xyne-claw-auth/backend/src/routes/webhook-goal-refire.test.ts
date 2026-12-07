@@ -26,6 +26,10 @@ const probes = vi.hoisted(() => ({
   runFor: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
   startRun: [] as Array<Record<string, unknown>>,
   posted: [] as Array<Record<string, unknown>>,
+  /** Which user the refire resolved providers FOR. */
+  resolvedFor: [] as string[],
+  /** Goals terminated by the refire. */
+  terminated: [] as Array<{ conversationId: string; reason: string }>,
 }));
 
 const state = vi.hoisted(() => ({
@@ -35,6 +39,8 @@ const state = vi.hoisted(() => ({
   run: null as null | Record<string, unknown>,
   /** The session context the /result handler resolves for this session. */
   ctx: null as null | Record<string, unknown>,
+  /** Providers the owner can still resolve. */
+  availableProviders: ["claude", "openai"] as string[],
 }));
 
 vi.mock("../config.js", () => ({
@@ -80,6 +86,12 @@ vi.mock("../repositories/index.js", () => {
     });
   const explicit: Record<string, unknown> = {
     agentRunRepository: stub({ findBySessionId: vi.fn(async () => state.run) }),
+    activeGoalRepository: stub({
+      terminate: vi.fn(async (conversationId: string, _status: string, reason: string) => {
+        probes.terminated.push({ conversationId, reason });
+        return null;
+      }),
+    }),
   };
   return new Proxy(explicit, {
     get: (t, k: string) => (k in t ? (t as Record<string, unknown>)[k] : stub()),
@@ -152,6 +164,28 @@ vi.mock("../services/goalRelooper.js", () => ({
   handleSlashCommandBeforeRun: vi.fn(async () => ({ kind: "goalStarted", firstTurnTask: "t", condition: "c" })),
 }));
 
+// Provider resolution: the refire asks whether the goal's chosen provider is
+// still resolvable for its owner, and the run layer resolves fresh credentials
+// for the same user. `state.availableProviders` drives both.
+vi.mock("../lib/provider-resolution.js", () => ({
+  resolveProvidersForDispatch: vi.fn(async (input: { targetUserId: string }) => {
+    probes.resolvedFor.push(input.targetUserId);
+    const configs: Record<string, unknown> = {};
+    for (const p of state.availableProviders) configs[p] = { apiKey: `fresh-${p}`, model: "m" };
+    return {
+      providerConfigs: configs,
+      runtimeProviderOrder: [...state.availableProviders],
+      resolvedParentProvider: state.availableProviders[0],
+      providerScope: {},
+      subagentProviderMode: "inherit",
+      userDeferredToAgent: false,
+      agentProviderOrder: [],
+      mentionSpeed: "default",
+    };
+  }),
+  personalProviderDispatch: vi.fn(() => ({})),
+}));
+
 vi.mock("../lib/goal-phase.js", () => ({
   postGoalPhase: vi.fn(async () => undefined),
   USE_EPHEMERAL_PROGRESS: false,
@@ -215,6 +249,7 @@ vi.mock("../services/storageService.js", () => ({
   },
 }));
 
+const { normalizeGoalRunPayload } = await import("../lib/goal-run-payload.js");
 const { webhookRouter } = await import("./webhook.js");
 
 let baseUrl: string;
@@ -275,7 +310,7 @@ function continueDecision(over: Record<string, unknown> = {}) {
   return {
     kind: "continue",
     owner: { ...OWNER },
-    runPayload: { ...MENTION_SHAPED_PAYLOAD },
+    runPayload: normalizeGoalRunPayload({ ...MENTION_SHAPED_PAYLOAD }),
     nextTurnTask: "turn 2 task",
     replyToUser: "still working",
     ...over,
@@ -309,6 +344,9 @@ beforeEach(() => {
   probes.runFor.length = 0;
   probes.startRun.length = 0;
   probes.posted.length = 0;
+  probes.resolvedFor.length = 0;
+  probes.terminated.length = 0;
+  state.availableProviders = ["claude", "openai"];
   state.decision = continueDecision();
   // The AgentRun row the real actor resolver seals from. Agrees with OWNER.
   state.run = { userId: "u-1", orgId: "org-1", agentSlug: "helper" };
@@ -329,39 +367,143 @@ beforeEach(() => {
   };
 });
 
-describe("the goal refire dispatches turn N", () => {
-  it("fires exactly one dispatch, for the owner on the goal row", async () => {
+describe("the goal refire dispatches turn N through the shared boundary", () => {
+  it("dispatches via dispatchSpacesRun, never runFor", async () => {
     const { runs, viaBoundary } = await finishTurn();
-    expect(runs.length + viaBoundary.length).toBe(1);
-    // TODAY: through runFor. After the Stage 2 migration this flips to the
-    // shared boundary and `runs` becomes empty.
-    expect(runs).toHaveLength(1);
-    expect(runs[0]!.who["userId"]).toBe("u-1");
-    expect(runs[0]!.body["userId"]).toBe("u-1");
-    expect(runs[0]!.body["orgId"]).toBe("org-1");
+    expect(viaBoundary).toHaveLength(1);
+    expect(runs).toHaveLength(0);
   });
 
-  it("carries a genuinely sealed continuation actor", async () => {
-    const { runs } = await finishTurn();
+  it("sends identity as an argument, taken from the goal row", async () => {
+    const { viaBoundary } = await finishTurn();
+    const input = viaBoundary[0]!;
+    expect(input["authenticatedUserId"]).toBe("u-1");
+    expect(input["headerOrgId"]).toBe("org-1");
+    expect(input["headerWorkspaceId"]).toBe("ws-1");
+    const body = input["body"] as Record<string, unknown>;
+    expect(body).not.toHaveProperty("userId");
+    expect(body).not.toHaveProperty("orgId");
+    expect(body).not.toHaveProperty("workspaceId");
+  });
+
+  it("carries a sealed goalRefire actor", async () => {
+    const { viaBoundary } = await finishTurn();
     const { isVerifiedActor } = await import("../lib/run-actor.js");
-    const actor = runs[0]!.who["actor"];
+    const actor = viaBoundary[0]!["actor"];
     expect(isVerifiedActor(actor)).toBe(true);
-    expect(actor).toMatchObject({ kind: "continuation", userId: "u-1", orgId: "org-1" });
+    expect(actor).toMatchObject({ kind: "goalRefire", userId: "u-1", orgId: "org-1" });
   });
 
   it("takes the next turn's task from the relooper, not the stored payload", async () => {
-    const { runs } = await finishTurn();
-    expect(runs[0]!.body["task"]).toBe("turn 2 task");
+    const { viaBoundary } = await finishTurn();
+    expect((viaBoundary[0]!["body"] as Record<string, unknown>)["task"]).toBe("turn 2 task");
   });
 
-  it("replays the stored payload's non-identity fields", async () => {
-    const { runs } = await finishTurn();
-    const body = runs[0]!.body;
+  it("replays the allowlisted fields", async () => {
+    const { viaBoundary } = await finishTurn();
+    const body = viaBoundary[0]!["body"] as Record<string, unknown>;
     expect(body["context"]).toBe("ctx");
     expect(body["eventType"]).toBe("USER_MENTIONED");
+    expect(body["callbackUrl"]).toContain("/webhook/result");
+    expect(body["progressUrl"]).toContain("/webhook/progress");
+  });
+});
+
+describe("credentials are never replayed — the Stage 2 security change", () => {
+  it("drops providerConfigs, so no plaintext key reaches the run", async () => {
+    // Inverted from Stage 1, where this body carried sk-PLAINTEXT-SECRET.
+    const { viaBoundary } = await finishTurn();
+    const input = viaBoundary[0]!;
+    expect(input["body"]).not.toHaveProperty("providerConfigs");
+    expect(JSON.stringify(input)).not.toContain("sk-PLAINTEXT-SECRET");
+  });
+
+  it("re-resolves providers for the goal's OWNER, per turn", async () => {
+    const { viaBoundary } = await finishTurn();
+    // The boundary opted in, and with the proven subject.
+    expect(viaBoundary[0]!["resolveProvidersForUserId"]).toBe("u-1");
+    // And the refire's own availability check resolved for the same user.
+    expect(probes.resolvedFor).toContain("u-1");
+  });
+
+  it("drops the fields the goalRefire grant does not allow", async () => {
+    // Inverted from Stage 1. agentConfig and skills are reconstructed from the
+    // agent row; recordingRefs belong to turn 1's message.
+    const body = (await finishTurn()).viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body).not.toHaveProperty("agentConfig");
+    expect(body).not.toHaveProperty("skills");
+    expect(body).not.toHaveProperty("recordingRefs");
+  });
+
+  it("keeps provider SELECTION, which carries no secret", async () => {
+    const body = (await finishTurn()).viaBoundary[0]!["body"] as Record<string, unknown>;
     expect(body["provider"]).toBe("claude");
     expect(body["providerOrder"]).toEqual(["claude", "openai"]);
     expect(body["providerOverride"]).toEqual({ provider: "claude" });
+  });
+});
+
+describe("provider intent is enforced, never silently downgraded", () => {
+  it("ends the goal when the chosen provider is no longer resolvable", async () => {
+    state.availableProviders = ["openai"]; // claude disconnected
+    const { runs, viaBoundary } = await finishTurn();
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(0);
+    expect(probes.terminated).toHaveLength(1);
+    expect(probes.terminated[0]!.reason).toContain("claude");
+  });
+
+  it("does not fall back to another provider or the platform default", async () => {
+    state.availableProviders = [];
+    const { runs, viaBoundary } = await finishTurn();
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(0);
+  });
+
+  it("proceeds when the chosen provider is still resolvable", async () => {
+    state.availableProviders = ["claude"];
+    const { viaBoundary } = await finishTurn();
+    expect(viaBoundary).toHaveLength(1);
+    expect(probes.terminated).toHaveLength(0);
+  });
+
+  it("a goal that named no provider is unaffected", async () => {
+    const payload = { ...MENTION_SHAPED_PAYLOAD } as Record<string, unknown>;
+    delete payload["provider"];
+    delete payload["providerOverride"];
+    state.decision = continueDecision({ runPayload: normalizeGoalRunPayload(payload) });
+    state.availableProviders = [];
+    const { viaBoundary } = await finishTurn();
+    expect(viaBoundary).toHaveLength(1);
+    expect(probes.terminated).toHaveLength(0);
+  });
+});
+
+describe("the stored payload is normalised, and unknown fields fail closed", () => {
+  it("ends the goal on an unsupported stored field", async () => {
+    // Inverted from Stage 1, where it passed straight through.
+    state.decision = continueDecision({
+      runPayload: normalizeGoalRunPayload({ ...MENTION_SHAPED_PAYLOAD, someFutureField: "whatever" }),
+    });
+    const { runs, viaBoundary } = await finishTurn();
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(0);
+    expect(probes.terminated).toHaveLength(1);
+    expect(probes.terminated[0]!.reason).toContain("someFutureField");
+  });
+
+  it("never lets the stored payload's identity override the row's", async () => {
+    state.decision = continueDecision({
+      runPayload: normalizeGoalRunPayload({
+        ...MENTION_SHAPED_PAYLOAD,
+        userId: "u-IMPOSTOR",
+        orgId: "org-IMPOSTOR",
+      }),
+    });
+    const { viaBoundary } = await finishTurn();
+    const input = viaBoundary[0]!;
+    expect(input["authenticatedUserId"]).toBe("u-1");
+    expect(JSON.stringify(input)).not.toContain("IMPOSTOR");
   });
 });
 
@@ -399,45 +541,22 @@ describe("the owner/actor equality guard", () => {
   });
 });
 
-describe("what the stored payload does today, before the migration", () => {
-  it("REPLAYS decrypted provider credentials — the exposure Stage 2 removes", async () => {
-    // Pinning the defect deliberately. When Stage 2 lands, this expectation
-    // inverts to `not.toHaveProperty("providerConfigs")` and the plaintext
-    // assertion becomes `not.toContain`.
-    const { runs } = await finishTurn();
-    const body = runs[0]!.body;
-    expect(body).toHaveProperty("providerConfigs");
-    expect(JSON.stringify(body)).toContain("sk-PLAINTEXT-SECRET");
-  });
+describe("no execution path bypasses the boundary", () => {
+  it("never calls runFor, on success or on any refusal", async () => {
+    // finishTurn resets the probes, so each scenario is checked on its own
+    // rather than relying on whatever the last one left behind.
+    expect((await finishTurn()).runs).toHaveLength(0);                       // success
 
-  it("replays fields the continuation grant does not allow", async () => {
-    // These are why the current actor cannot authorize this payload: a
-    // USER_MENTIONED eventType plus agentConfig / skills / recordingRefs.
-    const { runs } = await finishTurn();
-    const body = runs[0]!.body;
-    expect(body["eventType"]).toBe("USER_MENTIONED");
-    expect(body).toHaveProperty("agentConfig");
-    expect(body).toHaveProperty("skills");
-    expect(body).toHaveProperty("recordingRefs");
-  });
+    state.availableProviders = [];
+    expect((await finishTurn()).runs).toHaveLength(0);                       // provider refusal
 
-  it("passes an unknown stored field straight through", async () => {
-    // No normalisation today. Stage 2 fails closed on this instead.
+    state.availableProviders = ["claude", "openai"];
+    state.decision = continueDecision({ owner: { ...OWNER, userId: "u-OTHER" } });
+    expect((await finishTurn()).runs).toHaveLength(0);                       // ownership refusal
+
     state.decision = continueDecision({
-      runPayload: { ...MENTION_SHAPED_PAYLOAD, someFutureField: "whatever" },
+      runPayload: normalizeGoalRunPayload({ ...MENTION_SHAPED_PAYLOAD, nope: 1 }),
     });
-    const { runs } = await finishTurn();
-    expect(runs[0]!.body).toHaveProperty("someFutureField");
-  });
-
-  it("never lets the stored payload's identity override the row's", async () => {
-    // runPayloadOf strips userId/orgId/workspaceId before the refire is built,
-    // so a tampered stored blob cannot choose who the turn acts as.
-    state.decision = continueDecision({
-      runPayload: { ...MENTION_SHAPED_PAYLOAD, userId: "u-IMPOSTOR", orgId: "org-IMPOSTOR" },
-    });
-    const { runs } = await finishTurn();
-    expect(runs[0]!.body["userId"]).toBe("u-1");
-    expect(runs[0]!.body["orgId"]).toBe("org-1");
+    expect((await finishTurn()).runs).toHaveLength(0);                       // unsupported field
   });
 });

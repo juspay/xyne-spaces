@@ -59,7 +59,7 @@ describe("recordTurnAndDecide", () => {
 
   it("continues with the next turn while the judge says not met", async () => {
     const decision = await decide();
-    expect(decision).toMatchObject({ kind: "continue", runPayload: { agentSlug: "a" }, replyToUser: "_Turn 2/5 — keep going_" });
+    expect(decision).toMatchObject({ kind: "continue", runPayload: { ok: true, body: { agentSlug: "a" } }, replyToUser: "_Turn 2/5 — keep going_" });
     expect(decision.kind === "continue" && decision.nextTurnTask).toContain("Loop state: turn 2 of 5");
     expect(state.calls).toEqual(["recordTurn", "judge"]);
   });
@@ -140,7 +140,11 @@ describe("the refire's owner comes from the goal row, not the stashed payload", 
     state.goal = owned();
     const d = await decide();
     if (d.kind !== "continue") throw new Error("expected continue");
-    expect(d.runPayload).toMatchObject({ agentSlug: "a", task: "old" });
+    // runPayload is now normalised against the replay allowlist, so the
+    // replayable fields live under `body`.
+    expect(d.runPayload.ok).toBe(true);
+    if (!d.runPayload.ok) throw new Error("expected a normalised payload");
+    expect(d.runPayload.body).toMatchObject({ agentSlug: "a", task: "old" });
   });
 
   it("omits workspaceId when the row has none, rather than taking the payload's", async () => {
@@ -162,8 +166,21 @@ describe("the refire's owner comes from the goal row, not the stashed payload", 
     state.goal = owned({ runPayload: null });
     const d = await decide();
     if (d.kind !== "continue") throw new Error("expected continue");
-    expect(d.runPayload).toEqual({});
+    expect(d.runPayload.ok).toBe(true);
+    if (!d.runPayload.ok) throw new Error("expected a normalised payload");
+    expect(d.runPayload.body).toEqual({});
     expect(d.owner.userId).toBe("u-row");
+  });
+
+  it("refuses, rather than replaying, a payload with an unsupported field", async () => {
+    // The allowlist lives in lib/goal-run-payload.ts; the decision carries its
+    // verdict so the refire can end the goal instead of dispatching.
+    state.goal = owned({ runPayload: { agentSlug: "a", task: "old", someFutureField: 1 } });
+    const d = await decide();
+    if (d.kind !== "continue") throw new Error("expected continue");
+    expect(d.runPayload.ok).toBe(false);
+    if (d.runPayload.ok) throw new Error("expected a refusal");
+    expect(d.runPayload.unsupported).toEqual(["someFutureField"]);
   });
 
   it("carries the owner on the audit and fix paths too, not just the work path", async () => {

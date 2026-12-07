@@ -603,15 +603,23 @@ describe("site 12: the goal card goes through the shared boundary", () => {
     expect(body).not.toHaveProperty("workspaceId");
   });
 
-  it("still persists the goal with its identity, which the refire replays", async () => {
-    // The dispatch body is stripped; the stored ActiveGoal payload must NOT be,
-    // or the relooper's refire loses the user it belongs to.
+  it("persists the goal's identity on the ROW, and not inside its payload", async () => {
+    // The row's own columns are what the refire trusts. The stashed payload is
+    // allowlisted (lib/goal-run-payload.ts), so it carries no identity and no
+    // credentials — inverted from the pre-Stage-2 expectation, where runPayload
+    // held a copy of the user.
     await clickStartGoal();
     expect(probes.persistedGoals).toHaveLength(1);
     const stored = probes.persistedGoals[0]!;
     expect(stored["userId"]).toBe("u-clicker");
     expect(stored["orgId"]).toBe("org-1");
-    expect((stored["runPayload"] as Record<string, unknown>)["userId"]).toBe("u-clicker");
+    const payload = stored["runPayload"] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("userId");
+    expect(payload).not.toHaveProperty("orgId");
+    expect(payload).not.toHaveProperty("providerConfigs");
+    // What a replay does need is still there.
+    expect(payload["task"]).toBeTruthy();
+    expect(payload["conversationId"]).toBeTruthy();
   });
 
   it("uses the boundary for a LEGACY card id clicked by its owner", async () => {

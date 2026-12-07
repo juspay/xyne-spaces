@@ -1,4 +1,5 @@
 import { activeGoalRepository, type AuditState } from "../../repositories/activeGoalRepository.js";
+import { normalizeGoalRunPayload, type GoalPayloadNormalised } from "../../lib/goal-run-payload.js";
 import { judgeGoalViaClaw } from "../../services/goalJudgeClient.js";
 import { advanceLoop, passesExhausted, type LoopSpec } from "../engine.js";
 
@@ -122,7 +123,8 @@ export type RelooperDecision =
   | {
       kind: "continue";
       nextTurnTask: string;
-      runPayload: Record<string, unknown>;
+      /** Normalised against the replay allowlist; `ok: false` must refuse the refire. */
+      runPayload: GoalPayloadNormalised;
       /** Authority for the refire: the ActiveGoal row, never the stashed payload. */
       owner: GoalOwner;
       replyToUser: string;
@@ -150,18 +152,16 @@ export interface GoalOwner {
 }
 
 /**
- * The stashed turn inputs, with identity removed.
+ * The stashed turn inputs, normalised against the replay allowlist.
  *
- * The payload is a blob written a turn or more ago; its userId and orgId are a
- * copy of what was true then, not evidence of anything now. The row's columns
- * are the authority, so the copies are dropped here rather than left around to
- * be picked up by mistake.
+ * The payload is a blob written a turn or more ago, by one of three dispatch
+ * sites. Its userId and orgId are a copy of what was true then, not evidence of
+ * anything now, and a mention-origin row also holds the credentials that turn
+ * resolved. lib/goal-run-payload.ts decides what may come back out; an
+ * unsupported key refuses the refire rather than replaying it.
  */
-const runPayloadOf = (ledger: GoalLedger): Record<string, unknown> => {
-  const { userId: _u, orgId: _o, workspaceId: _w, ...rest } =
-    (ledger.goal.runPayload ?? {}) as Record<string, unknown>;
-  return rest;
-};
+const runPayloadOf = (ledger: GoalLedger): GoalPayloadNormalised =>
+  normalizeGoalRunPayload(ledger.goal.runPayload);
 
 const ownerOf = (ledger: GoalLedger): GoalOwner => ({
   userId: ledger.goal.userId,

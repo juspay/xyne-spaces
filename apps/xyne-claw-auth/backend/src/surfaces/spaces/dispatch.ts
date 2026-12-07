@@ -92,6 +92,18 @@ export interface SpacesDispatchInput {
    * signature. The boundary neither interprets nor revalidates it.
    */
   browser?: BrowserRun | undefined;
+  /**
+   * Opt in to resolving this run's providers for the SUBJECT, using the full
+   * personal -> agent-order -> agent-level ladder rather than the run layer's
+   * agent-only fallback.
+   *
+   * Off by default, because this boundary is shared: a caller that replays a
+   * stored body (the goal refire) needs fresh credentials for the right user,
+   * and no other caller should have its resolution changed. The user id is
+   * never taken from the caller — it is `subject.userId`, which refuseSubject
+   * has already proven equals the actor's own.
+   */
+  resolveProvidersForSubject?: boolean | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
 }
 
@@ -206,6 +218,8 @@ function runInput(input: SpacesDispatchInput, caps: ActorCapabilities, wantsSse:
     headerOrgId: input.subject.orgId,
     ...(input.subject.workspaceId ? { headerWorkspaceId: input.subject.workspaceId } : {}),
     ...(input.browser ? { browser: input.browser } : {}),
+    // Only when the caller asked, and only ever the proven subject.
+    ...(input.resolveProvidersForSubject ? { resolveProvidersForUserId: input.subject.userId } : {}),
     ...(input.resolveSpacesAuth ? { resolveSpacesAuth: input.resolveSpacesAuth } : {}),
   };
 }

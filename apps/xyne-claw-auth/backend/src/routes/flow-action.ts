@@ -27,6 +27,7 @@ import { runFor } from "../lib/run-control.js";
 import { EVENT_HEADER } from "../lib/spaces-delegation.js";
 import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 import { stripIdentityFields } from "../surfaces/spaces/schema.js";
+import { goalRunPayloadForPersist } from "../lib/goal-run-payload.js";
 import { actorFromFlowClick, isVerifiedActor, type VerifiedActor } from "../lib/run-actor.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
@@ -2570,7 +2571,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
               agentSlug: goalAgentSlug,
               orgId: agent.orgId,
               condition: intercept.condition,
-              runPayload: dispatchPayload as Parameters<typeof persistGoalStart>[0]["runPayload"],
+              // Allowlisted at CREATE, the same contract the refire reads with.
+              runPayload: goalRunPayloadForPersist(dispatchPayload) as Parameters<
+                typeof persistGoalStart
+              >[0]["runPayload"],
             }).catch((err) => {
               log.warn("[flow-action] start-goal: persistGoalStart failed — loop will not auto-continue", {
                 error: errMsg(err),

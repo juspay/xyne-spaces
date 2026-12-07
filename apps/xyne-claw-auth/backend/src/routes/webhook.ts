@@ -580,6 +580,7 @@ import {
   refreshQueueNotice,
 } from "../lib/queue-notice.js";
 import { postGoalPhase, USE_EPHEMERAL_PROGRESS } from "../lib/goal-phase.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 import { postGeneratedMarkdownFile } from "../lib/spaces-generated-file.js";
 import { handleWebhookCommands, type PendingGoalStart } from "../lib/webhook-commands/index.js";
 import {
@@ -871,6 +872,66 @@ async function postWriteApprovalAction(args: {
  * callback / any automation forward). Best-effort, service-signed; matches the
  * autodraft-callback payload shape the Spaces side expects.
  */
+/**
+ * End a goal and tell the thread why.
+ *
+ * A refire that cannot proceed safely must not leave the row "active": the next
+ * turn would ask the same question and refuse again, so the loop would spin
+ * silently. Terminating names the reason where the user asked for the goal.
+ */
+async function endGoalWithNotice(
+  ctx: SessionContext,
+  owner: { agentSlug: string; conversationId: string },
+  message: string,
+): Promise<void> {
+  const { activeGoalRepository } = await import("../repositories/index.js");
+  await activeGoalRepository
+    .terminate(owner.conversationId, "failed", message)
+    .catch((err: unknown) => clog.warn("[goal] could not terminate the goal", { error: errMsg(err) }));
+  if (ctx.channelId) {
+    await postAgentMessage(
+      { spacesAppUserId: ctx.spacesAppUserId, bot: ctx.bot },
+      {
+        channelId: ctx.channelId,
+        conversationId: owner.conversationId,
+        markdownText: systemNote(message),
+        metadata: { contentFormat: "markdown" },
+      },
+    ).catch((err) => clog.warn("[goal] could not post the goal-ended notice", { error: errMsg(err) }));
+  }
+}
+
+/**
+ * Is the goal's chosen provider still resolvable for its owner?
+ *
+ * Asked with the SAME resolver the run layer will use, so the answer cannot
+ * disagree with what the dispatch would do. `hasCreds` in provider-resolution
+ * silently drops a credential-less provider and falls through to the next one
+ * (or the keyless platform default), which for a goal explicitly started on one
+ * provider is a substitution nobody asked for.
+ */
+async function goalProviderStillAvailable(
+  provider: string,
+  owner: { userId: string; orgId: string; agentSlug: string },
+  agentId: string | undefined,
+  conversationId: string,
+): Promise<boolean> {
+  try {
+    const { resolveProvidersForDispatch } = await import("../lib/provider-resolution.js");
+    const resolved = await resolveProvidersForDispatch({
+      targetUserId: owner.userId,
+      agent: { ...(agentId ? { id: agentId } : {}), orgId: owner.orgId, slug: owner.agentSlug },
+      ...(agentId ? { agentRow: { id: agentId } } : {}),
+      conversationId,
+    });
+    return Boolean(resolved.providerConfigs[provider]);
+  } catch (err) {
+    // A lookup failure is an unknown answer, not a yes.
+    clog.warn("[goal] provider availability check failed", { error: errMsg(err) });
+    return false;
+  }
+}
+
 async function forwardResult(
   url: string,
   payload: {
@@ -3335,7 +3396,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             // act. The resolver reads it itself and tells a lookup FAILURE
             // apart from a MISSING row: a database error is an unknown
             // binding, not an absent one, and neither may dispatch.
-            const actorResult = await actorFromResultCallback(sessionId, "continuation");
+            const actorResult = await actorFromResultCallback(sessionId, "goalRefire");
             if (!actorResult.ok) {
               log.warn(
                 `[goal] refire: no verified actor for session ${sessionId} (${actorResult.status}); leaving the goal active`,
@@ -3343,7 +3404,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               return;
             }
             const goalActor = actorResult.actor;
-            if (goalActor.kind !== "continuation") {
+            if (goalActor.kind !== "goalRefire") {
               log.warn(`[goal] refire: unexpected actor kind ${goalActor.kind}; refusing`);
               return;
             }
@@ -3363,20 +3424,76 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               return;
             }
 
-            // Identity comes from the row, never from the stashed payload — the
-            // payload's copies were stripped before it got here.
+            // The stored payload is normalised against the replay allowlist
+            // (lib/goal-run-payload.ts). A key in neither list means the row
+            // disagrees with the contract, so the goal ends rather than
+            // dispatching something nobody vouched for.
+            const normalised = decision.runPayload;
+            if (!normalised.ok) {
+              log.error(
+                `[goal] refire: stored payload has unsupported field(s) ${normalised.unsupported.join(", ")}; ending the goal`,
+              );
+              await endGoalWithNotice(
+                ctx,
+                owner,
+                `I had to stop this goal: its saved run data contains something I can no longer replay safely (${normalised.unsupported.join(", ")}).`,
+              );
+              return;
+            }
+            if (normalised.dropped.length > 0) {
+              log.info(`[goal] refire: dropped ${normalised.dropped.join(", ")} from the stored payload`);
+            }
+
+            // Identity is an ARGUMENT now: the boundary refuses a body carrying
+            // it and supplies it from the subject, which is the row's own
+            // columns. conversationId and agentSlug are re-stated from the row
+            // rather than trusted from the blob.
             const refire: Record<string, unknown> = {
-              ...decision.runPayload,
+              ...normalised.body,
               task: decision.nextTurnTask,
-              userId: owner.userId,
-              orgId: owner.orgId,
               conversationId: owner.conversationId,
               agentSlug: owner.agentSlug,
-              ...(owner.workspaceId ? { workspaceId: owner.workspaceId } : {}),
             };
-            void runFor(refire, { userId: owner.userId, actor: goalActor })
+
+            // Provider INTENT: the goal's chosen provider must still be
+            // resolvable for its owner. Resolution happens inside the run layer
+            // (resolveProvidersForSubject below), so this asks the same question
+            // first and ends the goal rather than letting hasCreds quietly fall
+            // through to another provider or the keyless platform default.
+            const intendedProvider = typeof refire["provider"] === "string" ? refire["provider"] : undefined;
+            if (intendedProvider) {
+              const stillAvailable = await goalProviderStillAvailable(
+                intendedProvider,
+                owner,
+                ctx.agentId,
+                ctx.conversationId,
+              );
+              if (!stillAvailable) {
+                log.error(`[goal] refire: provider ${intendedProvider} no longer available for ${owner.userId}; ending the goal`);
+                await endGoalWithNotice(
+                  ctx,
+                  owner,
+                  `I had to stop this goal: its model provider (**${intendedProvider}**) is no longer connected, and I won't silently switch to a different one. Reconnect it and start the goal again.`,
+                );
+                return;
+              }
+            }
+
+            void dispatchSpacesRun({
+              actor: goalActor,
+              subject: {
+                userId: owner.userId,
+                orgId: owner.orgId,
+                ...(owner.workspaceId ? { workspaceId: owner.workspaceId } : {}),
+              },
+              body: refire,
+              // The one caller that opts in: a replayed body must not carry the
+              // credentials its first turn resolved, so the run layer resolves
+              // fresh ones for the subject.
+              resolveProvidersForSubject: true,
+            })
               .then((run) => {
-                if (!run.ok) log.warn("[goal] refire failed", { status: run.status, error: run.error });
+                if (!run.ok) log.warn("[goal] refire refused", { status: run.status, error: run.error });
               })
               .catch((err) => {
                 log.warn("[goal] refire failed", { error: errMsg(err) });

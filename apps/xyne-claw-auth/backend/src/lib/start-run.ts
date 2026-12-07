@@ -44,6 +44,7 @@ import { mintSessionToken } from "./session-tokens.js";
 import { runEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { BrowserRun } from "./transit.js";
 import { runFiles } from "./run-files.js";
+import { resolveProvidersForDispatch } from "./provider-resolution.js";
 import { handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type DataPlaneRun, type RunTokenScope } from "./data-plane.js";
 import { resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
@@ -437,6 +438,21 @@ export interface StartRunInput {
    * exactly as before.
    */
   headerWorkspaceId?: string | undefined;
+  /**
+   * Resolve this run's providers for a specific user, using the FULL
+   * personal -> agent-order -> agent-level ladder (lib/provider-resolution.ts)
+   * instead of the agent-only fallback below.
+   *
+   * It exists because a goal refire must not replay the credentials its first
+   * turn resolved, and the agent-only fallback would silently drop the user's
+   * personal provider and skip the OAuth bearer refresh.
+   *
+   * MUST NOT be set from request-body or any caller-supplied input. The only
+   * writer is surfaces/spaces/dispatch.ts, from a RunSubject already proven to
+   * be the actor itself, and only when that caller opts in. Every other caller
+   * leaves it undefined and keeps the agent-only fallback byte-for-byte.
+   */
+  resolveProvidersForUserId?: string | undefined;
   /**
    * Who is starting this run, if anyone proved it.
    *
@@ -1204,12 +1220,30 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     let effectiveProvider = provider;
     if (!providerConfigs) {
       try {
-        const resolvedProviders = await resolveAgentProviderConfigs(
-          { id: agent.id, config: agent.config },
-          // Only bulk machine traffic gets the automationProvider downgrade;
-          // "spaces"/"chat"/"api" dispatches keep the agent's premium order.
-          { headlessBulk: defaultTriggerSource === "automation" || defaultTriggerSource === "scheduled" },
-        );
+          // A caller that proved whose run this is gets the full ladder; every
+          // other caller keeps the agent-only fallback exactly as before.
+          // A caller that proved whose run this is gets the FULL ladder
+          // (personal -> agent order -> agent level, with the OAuth bearer
+          // refresh); every other caller keeps the agent-only fallback exactly
+          // as before. The two resolvers name their fields differently, so the
+          // ladder result is mapped onto the fallback's shape here.
+          const resolvedProviders = input.resolveProvidersForUserId
+            ? await resolveProvidersForDispatch({
+                targetUserId: input.resolveProvidersForUserId,
+                agent: { id: agent.id, orgId: agent.orgId, slug: agentSlug || "assistant" },
+                agentRow: { id: agent.id, config: agent.config },
+                ...(conversationId ? { conversationId } : {}),
+              }).then((r) => ({
+                providerConfigs: r.providerConfigs,
+                providerOrder: r.runtimeProviderOrder,
+                parent: r.resolvedParentProvider,
+              }))
+            : await resolveAgentProviderConfigs(
+                { id: agent.id, config: agent.config },
+                // Only bulk machine traffic gets the automationProvider downgrade;
+                // "spaces"/"chat"/"api" dispatches keep the agent's premium order.
+                { headlessBulk: defaultTriggerSource === "automation" || defaultTriggerSource === "scheduled" },
+              );
         effectiveProviderConfigs = resolvedProviders.providerConfigs;
         if (!providerOrder?.length) effectiveProviderOrder = resolvedProviders.providerOrder;
         // Primary provider — the pod keys its model off `provider` (defaults

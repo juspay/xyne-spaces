@@ -218,6 +218,42 @@ describe("the subject's own approval is forwarded, not interpreted", () => {
   });
 });
 
+describe("provider re-resolution is opt-in, never on by default", () => {
+  it("does NOT ask the run layer to re-resolve for an ordinary caller", async () => {
+    // The boundary is shared. A caller that did not opt in must keep the run
+    // layer's agent-only fallback, untouched.
+    const actor = await flowCardActor();
+    await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi" } });
+    expect(startRunMock.mock.calls[0]?.[0]).not.toHaveProperty("resolveProvidersForUserId");
+  });
+
+  it("asks only when the caller opts in, and only for the proven subject", async () => {
+    const actor = await flowCardActor();
+    await dispatchSpacesRun({
+      actor,
+      subject: selfOf(actor),
+      body: { task: "hi" },
+      resolveProvidersForSubject: true,
+    });
+    const input = startRunMock.mock.calls[0]?.[0] as { resolveProvidersForUserId?: unknown };
+    expect(input.resolveProvidersForUserId).toBe("u-1");
+  });
+
+  it("cannot be pointed at anyone but the subject", async () => {
+    // There is no caller-supplied user id to point it at: the field is derived
+    // from subject.userId, which refuseSubject already proved is the actor's.
+    const actor = await flowCardActor();
+    const r = await dispatchSpacesRun({
+      actor,
+      subject: { userId: "u-SOMEONE-ELSE", orgId: "org-1" },
+      body: { task: "hi" },
+      resolveProvidersForSubject: true,
+    });
+    expect(r).toMatchObject({ ok: false, status: 403 });
+    expect(startRunMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("trusted workspace reaches the run without entering the body", () => {
   it("passes subject.workspaceId as headerWorkspaceId", async () => {
     const actor = await flowCardActor();

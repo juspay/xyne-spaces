@@ -93,6 +93,7 @@ const ALL_KINDS = [
   "retry",
   "automation",
   "continuation",
+  "goalRefire",
   "artifactApp",
   "spacesMention",
   "flowCard",
@@ -113,9 +114,9 @@ const _everyKindIsListed: [MissingFromList] extends [never] ? true : false = tru
 void _everyKindIsListed;
 
 describe("the policy table covers every caller kind", () => {
-  it("lists all 17, and the type system agrees none is missing", () => {
-    expect(ALL_KINDS).toHaveLength(17);
-    expect(new Set(ALL_KINDS).size).toBe(17);
+  it("lists all 18, and the type system agrees none is missing", () => {
+    expect(ALL_KINDS).toHaveLength(18);
+    expect(new Set(ALL_KINDS).size).toBe(18);
   });
 
   it.each(ALL_KINDS)("%s has a complete, well-formed grant", (kind) => {
