@@ -313,7 +313,6 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
       removeDroppedFile: providerRemoveDroppedFile,
       clearDroppedFiles: providerClearDroppedFiles,
       getDroppedFilesForEntity,
-      getUploadingAttachmentIds,
     } = useDraftAttachments();
     const { enterSendsMessage } = useEnterSendsMessage();
     const { defaultFormattingToolbarOpen } = useDefaultFormattingToolbarOpen();
@@ -385,13 +384,6 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
         file,
       }));
     }, [attachmentsMap]);
-    const uploadingAttachmentIds = React.useMemo(
-      () =>
-        disableDraftUpload || !channelId
-          ? new Set<string>()
-          : getUploadingAttachmentIds(channelId, conversationId ?? null),
-      [disableDraftUpload, channelId, conversationId, getUploadingAttachmentIds],
-    );
     const [isFocused, setIsFocused] = useState(false);
     const [isInCodeBlock, setIsInCodeBlock] = useState(false);
     const [content, setContent] = useState('');
@@ -1876,8 +1868,7 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                           file={file}
                           onRemove={() => void handleRemoveAttachment({ attachmentId, file })}
                           onPreview={() => void handlePreview(file, attachmentId)}
-                          isUploading={uploadingAttachmentIds.has(attachmentId)}
-                          removableWhileUploading
+                          isUploading={false}
                         />
                       ))}
                       {attachedCanvas && (
@@ -1953,8 +1944,7 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                     file={file}
                     onRemove={() => void handleRemoveAttachment({ attachmentId, file })}
                     onPreview={() => void handlePreview(file, attachmentId)}
-                    isUploading={uploadingAttachmentIds.has(attachmentId)}
-                    removableWhileUploading
+                    isUploading={false}
                   />
                 ))}
               </div>
