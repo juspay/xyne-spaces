@@ -26,6 +26,12 @@
  */
 
 import { MESSAGING_CHANNEL_KEYS } from "../surfaces/messaging/plugin.js";
+import { prisma } from "../db.js";
+import { agentRunRepository } from "../repositories/agentRunRepository.js";
+import { findPrincipalById } from "./spaces-agent-client.js";
+import { FLOW_ACTION_PURPOSE, verifySpacesEvent } from "./spaces-delegation.js";
+import { claimEventJti } from "./spaces-event-replay.js";
+import { resolveClawUserIdForSpacesIdentity } from "./users-jit.js";
 
 // ── the caller kinds ──────────────────────────────────────────────────────────
 
@@ -343,3 +349,141 @@ export function capabilitiesFor(value: unknown): ActorCapabilities {
  * kind without an arm fails the build ("not all code paths return a value")
  * rather than silently inheriting someone else's permissions.
  */
+
+
+// ── resolvers: the only way an actor comes into existence ─────────────────────
+//
+// Each takes RAW request material, not a pre-verified object. A caller cannot
+// hand in something shaped like a verified event, because no resolver accepts
+// one — verification happens here, against the signing key and the database.
+
+interface RawEventInput {
+  /** `req.headers[EVENT_HEADER]`, unparsed. */
+  eventHeader: unknown;
+  principalId: string;
+  /** The exact bytes the signature covers. */
+  rawBody: Buffer;
+}
+
+/**
+ * Which actor kind a given event purpose may become. The purpose is the
+ * authority: an event token is only ever worth what its purpose says, so a
+ * purpose with no entry here cannot produce an actor at all.
+ *
+ * Only the flow-card click purpose exists today. Spaces sends mention and
+ * message events with NO purpose and lets the body's eventType say what they
+ * are, which is not something this table can safely map — a body field is not
+ * authority. Those entries arrive with the Spaces-side change that starts
+ * sending purposes; until then there is deliberately no resolver for them.
+ */
+const ACTOR_KIND_BY_PURPOSE: Readonly<Record<string, SpacesActorKind>> = Object.freeze({
+  [FLOW_ACTION_PURPOSE]: "flowCard",
+});
+
+/** Signature, purpose, replay, principal and workspace — then the sender's identity. */
+async function verifiedEventFor(
+  args: RawEventInput,
+  wantPurpose: string,
+): Promise<
+  | { ok: true; spacesUserId: string; workspaceId: string; orgId: string; agentSlug: string }
+  | { ok: false; status: number; error: string }
+> {
+  if (!args.principalId) return { ok: false, status: 400, error: "principalId is required" };
+
+  const ev = await verifySpacesEvent(args.eventHeader, args.principalId, args.rawBody);
+  if (typeof ev === "string") return { ok: false, status: 401, error: "invalid event token" };
+
+  // Exact match, and a purpose must be present. A token minted for one job is
+  // not evidence for another, and a token with no purpose is evidence of
+  // nothing — both are refused rather than defaulted.
+  const purpose = typeof ev.purpose === "string" ? ev.purpose : "";
+  if (!purpose || purpose !== wantPurpose || ACTOR_KIND_BY_PURPOSE[purpose] === undefined) {
+    return { ok: false, status: 401, error: "invalid event token" };
+  }
+
+  if (!(await claimEventJti(ev.jti))) return { ok: false, status: 401, error: "event replayed" };
+
+  const principal = await findPrincipalById(args.principalId).catch(() => null);
+  if (!principal || principal.status !== "ACTIVE" || principal.workspaceId !== ev.workspaceId) {
+    return { ok: false, status: 404, error: "Agent not found" };
+  }
+  const agent = await prisma.agent.findUnique({
+    where: { id: principal.clawAgentId },
+    select: { slug: true, orgId: true },
+  });
+  if (!agent) return { ok: false, status: 404, error: "Agent not found" };
+
+  return {
+    ok: true,
+    spacesUserId: ev.spacesUserId,
+    workspaceId: ev.workspaceId,
+    orgId: agent.orgId,
+    agentSlug: agent.slug,
+  };
+}
+
+/**
+ * The Spaces user behind a verified event, as a Claw user.
+ *
+ * FAIL CLOSED. An unresolved Spaces identity is never used as a Claw user id —
+ * the raw Spaces string is not a user we know, and treating it as one is how a
+ * run ends up acting for nobody in particular.
+ */
+async function clawUserFor(spacesUserId: string, workspaceId: string): Promise<string | undefined> {
+  return resolveClawUserIdForSpacesIdentity(spacesUserId, workspaceId).catch(() => undefined);
+}
+
+/** A click on a flow card an agent posted. */
+export async function actorFromFlowClick(args: RawEventInput): Promise<SpacesActorResult> {
+  const ev = await verifiedEventFor(args, FLOW_ACTION_PURPOSE);
+  if (!ev.ok) return ev;
+  const userId = await clawUserFor(ev.spacesUserId, ev.workspaceId);
+  if (!userId) {
+    return { ok: false, status: 403, error: "clicker has no Claw identity in this workspace" };
+  }
+  return {
+    ok: true,
+    actor: seal({ kind: "flowCard", userId, orgId: ev.orgId, agentSlug: ev.agentSlug }),
+  };
+}
+
+/**
+ * The run that just finished, for work its result triggers.
+ *
+ * Takes ONLY a session id: identity comes from the AgentRun row, so a caller
+ * supplies nothing about who the follow-up acts for. The result token the
+ * callback route already verified is what binds the caller to this session.
+ *
+ * A lookup FAILURE and a MISSING row are different and both refuse — a database
+ * error is an unknown binding, not an absent one.
+ */
+export async function actorFromResultCallback(
+  sessionId: string,
+  kind: "continuation" | "agentTrigger",
+): Promise<SpacesActorResult> {
+  if (!sessionId) return { ok: false, status: 400, error: "sessionId is required" };
+  let run: Awaited<ReturnType<typeof agentRunRepository.findBySessionId>>;
+  try {
+    run = await agentRunRepository.findBySessionId(sessionId);
+  } catch {
+    return { ok: false, status: 503, error: "run lookup failed" };
+  }
+  if (!run) return { ok: false, status: 404, error: "no run for this session" };
+  if (!run.userId || !run.orgId) {
+    return { ok: false, status: 403, error: "run has no owner" };
+  }
+  return {
+    ok: true,
+    actor: seal(
+      kind === "continuation"
+        ? {
+            kind: "continuation",
+            userId: run.userId,
+            orgId: run.orgId,
+            agentSlug: run.agentSlug,
+            parentSessionId: sessionId,
+          }
+        : { kind: "agentTrigger", userId: run.userId, orgId: run.orgId, agentSlug: run.agentSlug },
+    ),
+  };
+}
