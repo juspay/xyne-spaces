@@ -48,9 +48,9 @@ import {
   customFieldColumns,
   customFieldValue,
   formatHms,
-  maxStageMoves,
+  lastMoveInto,
+  movedIntoStages,
   stageMoveHeaders,
-  stageMoveLabel,
   subIssueFields,
 } from './ticketColumns';
 import { isGuestVisible } from './guestVisibility';
@@ -263,16 +263,11 @@ const formatTicketTimestamp = (epochMs: number): string =>
     minute: '2-digit',
   });
 
-/** One "Move N" group's cells (change, by, at, duration); dashes past the ticket's last move. */
+/** One stage's cells (by, at, duration) from the move into it; dashes if the ticket never entered it. */
 const stageMoveCells = (move: DeskMetricsStageMove | undefined): string[] =>
   move
-    ? [
-        stageMoveLabel(move),
-        move.by ?? '—',
-        formatTicketTimestamp(move.at),
-        formatHms(move.seconds),
-      ]
-    : ['—', '—', '—', '—'];
+    ? [move.by ?? '—', formatTicketTimestamp(move.at), formatHms(move.seconds)]
+    : ['—', '—', '—'];
 
 const HOUR_S = 3600;
 const DAY_S = 86400;
@@ -449,10 +444,11 @@ const trendLabels = (
 const downloadCsv = (
   tickets: DeskMetricsTicketRow[],
   channelNameOf: (channelId: string) => string,
+  stageOrder: readonly string[],
 ): string => {
   const filename = 'desk-metrics.csv';
   const customKeys = customFieldColumns(tickets);
-  const moveCount = maxStageMoves(tickets);
+  const moveStages = movedIntoStages(tickets, stageOrder);
   const headers = [
     'ID',
     'Title',
@@ -468,9 +464,7 @@ const downloadCsv = (
     'Merged',
     ...customKeys,
     'Created At',
-    'Resolved At',
-    'Resolved By',
-    ...stageMoveHeaders(moveCount),
+    ...stageMoveHeaders(moveStages),
     'Age',
   ];
   const rows = tickets.map(t => [
@@ -491,10 +485,8 @@ const downloadCsv = (
     t.hasMergedTickets ? 'Yes' : 'No',
     ...customKeys.map(k => `"${customFieldValue(t.customFields, k).replace(/"/g, '""')}"`),
     `"${formatTicketTimestamp(t.createdAt)}"`,
-    t.resolvedAt !== null ? `"${formatTicketTimestamp(t.resolvedAt)}"` : '—',
-    `"${(t.resolvedByName ?? '—').replace(/"/g, '""')}"`,
-    ...Array.from({ length: moveCount }, (_, m) => stageMoveCells(t.stageMoves?.[m]))
-      .flat()
+    ...moveStages
+      .flatMap(stage => stageMoveCells(lastMoveInto(t.stageMoves, stage)))
       .map(value => `"${value.replace(/"/g, '""')}"`),
     `${ageInDays(t.createdAt)}d`,
   ]);
@@ -893,6 +885,7 @@ const MetricsAgentTable = ({
 const MetricsTicketTable = ({
   tickets,
   channelNameOf,
+  stageOrder,
   onDownload,
   onTicketClick,
   onAssigneeClick,
@@ -901,6 +894,8 @@ const MetricsTicketTable = ({
 }: {
   tickets: DeskMetricsTicketRow[];
   channelNameOf: (channelId: string) => string;
+  /** The desk board's stage names in board order: the order of the per-stage column groups. */
+  stageOrder: readonly string[];
   onDownload: () => void;
   onTicketClick: (ticket: DeskMetricsTicketRow) => void;
   onAssigneeClick: (assigneeId: string) => void;
@@ -913,8 +908,8 @@ const MetricsTicketTable = ({
   const pageRows = tickets.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const customFieldKeys = useMemo(() => customFieldColumns(tickets), [tickets]);
   const subIssueFieldNames = useMemo(() => subIssueFields(tickets), [tickets]);
-  // Over every ticket, not just this page, so the Move N columns don't change between pages.
-  const moveCount = useMemo(() => maxStageMoves(tickets), [tickets]);
+  // Over every ticket, not just this page, so the stage columns don't change between pages.
+  const moveStages = useMemo(() => movedIntoStages(tickets, stageOrder), [tickets, stageOrder]);
   const hide = (column: string): boolean => !canSee(`column:${column}`);
   const canSeeField = (field: string): boolean => !hide(`field:${field}`);
   // The merged Sub Issue column shows while any of its fields may be seen.
@@ -1045,19 +1040,7 @@ const MetricsTicketTable = ({
               >
                 Created At
               </th>
-              <th
-                className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
-                hidden={hide('resolvedAt')}
-              >
-                Resolved At
-              </th>
-              <th
-                className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
-                hidden={hide('resolvedBy')}
-              >
-                Resolved By
-              </th>
-              {stageMoveHeaders(moveCount).map(header => (
+              {stageMoveHeaders(moveStages).map(header => (
                 <th
                   key={header}
                   className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
@@ -1205,19 +1188,10 @@ const MetricsTicketTable = ({
                 >
                   {formatTicketTimestamp(row.createdAt)}
                 </td>
-                <td
-                  className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
-                  hidden={hide('resolvedAt')}
-                >
-                  {row.resolvedAt !== null ? formatTicketTimestamp(row.resolvedAt) : '—'}
-                </td>
-                <td className='px-4 py-2 text-xs text-muted-foreground' hidden={hide('resolvedBy')}>
-                  <div className='max-w-[140px] truncate'>{row.resolvedByName ?? '—'}</div>
-                </td>
-                {Array.from({ length: moveCount }, (_, m) =>
-                  stageMoveCells(row.stageMoves?.[m]).map((value, c) => (
+                {moveStages.flatMap(stage =>
+                  stageMoveCells(lastMoveInto(row.stageMoves, stage)).map((value, c) => (
                     <td
-                      key={`move-${m}-${c}`}
+                      key={`${stage}-${c}`}
                       className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
                       hidden={hide('stageMoves')}
                     >
@@ -1711,6 +1685,8 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
     (id: string): string => deskNameById.get(id) ?? id,
     [deskNameById],
   );
+  // Board order (availableStages is sorted by sequenceNumber), for the per-stage column groups.
+  const stageOrder = useMemo(() => availableStages.map(stage => stage.name), [availableStages]);
 
   // Stage and custom fields differ per board; desk needs several desks; tag:* follows chart:tags.
   // resolutionTrend lives outside this dropdown, as its own fixed card below the ticket table.
@@ -1965,9 +1941,9 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
 
   const handleDownload = useCallback(() => {
     if (!data?.tickets) return;
-    const filename = downloadCsv(data.tickets, channelNameOf);
+    const filename = downloadCsv(data.tickets, channelNameOf, stageOrder);
     showDownloadCompleteToast(filename);
-  }, [data?.tickets, channelNameOf]);
+  }, [data?.tickets, channelNameOf, stageOrder]);
 
   const agents = useMemo(() => data?.agents ?? [], [data?.agents]);
 
@@ -3393,6 +3369,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                       <MetricsTicketTable
                         tickets={data.tickets}
                         channelNameOf={channelNameOf}
+                        stageOrder={stageOrder}
                         onDownload={handleDownload}
                         onTicketClick={onTicketClick}
                         onAssigneeClick={handleAssigneeClick}
