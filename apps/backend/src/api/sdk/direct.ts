@@ -41,8 +41,7 @@ import { radarFeedService } from '@/services/radar/radarFeedService';
 import { radarRuleStore } from '@/services/radar/radarRuleStore';
 import { canReadTicket } from '@/services/subTicketLinkService';
 import { channelsDeskTicketsForThreads } from '@/channelsDesk/desk';
-import { cleanConditions, parsePageQuery } from '@/routes/radarExecution';
-import { searchHandler } from '@/services/vespaSearch';
+import { cleanConditions, parsePageQuery } from '@/services/radar/radarInput';
 import { schemaHandler } from '@/services/vespaSearch/schemaHandler';
 import {
   getS2SClawRunStatus,
@@ -383,7 +382,8 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/search',
-    controller: searchHandler,
+    // The product's typed GET /vespaSearch: its checks, and its contract opens the hits' sealed text.
+    typed: { contract: api.vespaSearch.search },
     query: searchQuerySchema,
     // The handler rejects an absent `q` even though it supports filter-only
     // searches behind an explicit flag. Set the flag so callers can omit `q`.
@@ -688,9 +688,8 @@ const ROUTES: readonly DirectRoute[] = [
   },
 
   /*
-   * Radar. The product handlers are closures in routes/radarExecution.ts, so
-   * these call the same services with the same caller context, and share that
-   * router's query and rule-condition parsing.
+   * Radar. These call the radar services with the caller's context; query and
+   * rule-condition parsing is in services/radar/radarInput.ts.
    */
   {
     method: 'get',
@@ -870,12 +869,13 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/canvases/:canvasId/markdown',
-    controller: canvasController.readCanvas,
+    // The product's typed route: its contract opens the sealed title.
+    typed: { contract: api.canvas.markdown },
   },
   {
     method: 'patch',
     path: '/canvases/:canvasId/markdown',
-    controller: canvasController.updateCanvas,
+    typed: { contract: api.canvas.updateMarkdown },
     body: z.object({ markdown: z.string().min(1) }),
   },
   {

@@ -1,4 +1,3 @@
-import { type Call } from '@prisma/client';
 import { CallType } from '@xyne/shared';
 import { SDLC_TRACK_FLAT_RELATION, type EntityLinkOwner } from '@xyne/shared/sdlc';
 import { v4 as uuidv4 } from 'uuid';
@@ -11,6 +10,7 @@ import { activityService } from '@/services/activity/activityService';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { logger } from '@/utils/logger';
+import type { DbCall } from '@/database/db';
 
 /** The owners a call may be filed against; mirrors sdlcCallLinkSchema. */
 const SDLC_CALL_OWNER_TYPES: readonly string[] = [
@@ -37,7 +37,7 @@ class CallActivationService {
   }
 
   /** Returns the activated call, or null when activation did not happen (already logged). */
-  async activatePendingCall(pendingCall: Call, joiningUserId: string): Promise<Call | null> {
+  async activatePendingCall(pendingCall: DbCall, joiningUserId: string): Promise<DbCall | null> {
     const roomName = pendingCall.externalId;
     const intent = getCallIntent(pendingCall);
     if (!intent?.channelId) {
@@ -254,7 +254,6 @@ class CallActivationService {
         id: call.id,
         externalId: call.externalId,
         channelId: call.channelId,
-        title: call.title,
         callType: call.callType as CallType,
         startedAt: call.startedAt,
       }).catch(autoError => {

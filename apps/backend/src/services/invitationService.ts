@@ -4,7 +4,7 @@ import { acceptInvitationTx4 } from '@/bypassAcl/transactions/invitationService'
  * Handles invitation creation, sending emails, and acceptance
  */
 
-import { PrismaClient, Invitation, User } from '@prisma/client';
+import { Invitation } from '@prisma/client';
 import {
   GuestEntity,
   WorkspaceRole,
@@ -31,8 +31,9 @@ import { acceptInvitationTx2 } from '@/bypassAcl/transactions/invitationService'
 import { acceptInvitationTx3 } from '@/bypassAcl/transactions/invitationService';
 import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { setPasswordHash } from '@/services/orgMemberCredentialService';
+import type { Db, DbUser } from '@/database/db';
 
-type TxClient = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
+type TxClient = Parameters<Parameters<Db['$transaction']>[0]>[0];
 
 export interface CreateInvitationParams {
   email: string;
@@ -57,7 +58,7 @@ export interface InvitationWithDetails extends Invitation {
 }
 
 export class InvitationService {
-  prisma: PrismaClient;
+  prisma: Db;
   private channelUserStatusRepository: ChannelUserStatusRepository;
 
   constructor() {
@@ -626,7 +627,7 @@ export class InvitationService {
       authProvider: string;
     },
     tx: TxClient,
-  ): Promise<{ user: User; redirectPath: string | null }> {
+  ): Promise<{ user: DbUser; redirectPath: string | null }> {
     const orgMember = await tx.orgMember.findUnique({
       where: { email: userData.email.toLowerCase() },
     });
@@ -678,7 +679,7 @@ export class InvitationService {
       providerUserId: string;
       authProvider: string;
     };
-  }): Promise<{ user: User; redirectPath: string | null }> {
+  }): Promise<{ user: DbUser; redirectPath: string | null }> {
     const { invitationId, userData } = params;
 
     const invitation = await this.prisma.invitation.findUnique({
@@ -738,7 +739,7 @@ export class InvitationService {
     });
     logger.info(`[DEBUG] [acceptInvitation] User providerUserId=${userData.providerUserId} already in workspace ${invitation.workspaceId}: ${!!existingWorkspaceUser}`);
 
-    let newWorkspaceUser: User;
+    let newWorkspaceUser: DbUser;
     let redirectPath: string | null = null;
     let upgradeCommunityMemberId: string | null = null;
 

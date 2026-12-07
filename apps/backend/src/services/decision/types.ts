@@ -1,23 +1,34 @@
+import type { UnreadableString } from '@xyne/shared';
 import type { EmailMetadata } from '@/types/classification';
+
+/**
+ * What a question is about: text, a sealed value (a desk's prompt, a message), or a JSON object
+ * whose string values may be sealed values (each a whole value: the egress gateway opens only
+ * those). Sealed state leaves the backend only through sendExternal / chatCompletion.
+ */
+export type DecisionState = string | UnreadableString | Record<string, unknown>;
+
+/** A question's instructions: plain, or a sealed prompt someone wrote (a desk's classification prompt). */
+export type DecisionInstructions = string | UnreadableString;
 
 /** A yes/no question. */
 export interface YesNoQuestion {
   type: 'noul';
-  instructions: string;
+  instructions: DecisionInstructions;
   criteria?: { true?: string; false?: string };
 }
 
 /** Pick one of up to 255 options, each keyed by id and described in plain words. */
 export interface ChoiceQuestion {
   type: 'choice';
-  instructions: string;
+  instructions: DecisionInstructions;
   criteria: Record<string, string>;
 }
 
 /** Where the state falls on ordered levels, lowest first (`criteria[0]` is the lowest). */
 export interface ScoreQuestion {
   type: 'score';
-  instructions: string;
+  instructions: DecisionInstructions;
   criteria: string[];
 }
 
@@ -126,8 +137,10 @@ export interface ComparedAnswer {
 
 /** What XOR and Jev are asked: the same content the LLM gets, as typed questions. */
 export interface TaskQuestion {
-  state: string;
+  state: string | UnreadableString;
   questions: Record<string, DecisionQuestion>;
+  /** The workspace whose keys the sealed state or instructions are under (required when they hold one). */
+  workspaceId?: string;
 }
 
 /** What the evaluation worker rebuilds a task from. It goes through Redis, so plain data only. */

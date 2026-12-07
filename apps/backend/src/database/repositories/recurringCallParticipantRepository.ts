@@ -1,7 +1,8 @@
 
-import { type Prisma, type RecurringCallParticipant } from '@prisma/client';
+import { type RecurringCallParticipant } from '@prisma/client';
 import type { CallRingNotification } from '@xyne/shared';
 import { DatabaseClient } from '../client';
+import type { DbTx } from '@/database/db';
 
 export function normalizeUserIds(userIds: string[] | undefined, organizerId: string): string[] {
   const normalized = [...new Set((userIds ?? []).map(id => id.trim()).filter(Boolean))];
@@ -9,13 +10,13 @@ export function normalizeUserIds(userIds: string[] | undefined, organizerId: str
 }
 
 export class RecurringCallParticipantRepository {
-  client(tx?: Prisma.TransactionClient) {
+  client(tx?: DbTx) {
     return tx ?? DatabaseClient.getInstance();
   }
 
   async clearInternalParticipants(params: {
     recurringSeriesId: string;
-    tx?: Prisma.TransactionClient;
+    tx?: DbTx;
   }): Promise<void> {
     const { recurringSeriesId, tx } = params;
     await this.client(tx).recurringCallParticipant.deleteMany({
@@ -28,7 +29,7 @@ export class RecurringCallParticipantRepository {
 
   async findExternalInviteeEmails(
     recurringSeriesId: string,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<string[]> {
     const participants = await this.client(tx).recurringCallParticipant.findMany({
       where: {
@@ -52,7 +53,7 @@ export class RecurringCallParticipantRepository {
   /** Internal participants with the user who invited each of them. */
   async findInternalParticipants(
     recurringSeriesId: string,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<Array<{ userId: string; invitedBy: string; ringNotification: string | null }>> {
     return this.client(tx).recurringCallParticipant.findMany({
       where: {
@@ -72,7 +73,7 @@ export class RecurringCallParticipantRepository {
 
   async findInternalParticipantUserIds(
     recurringSeriesId: string,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<string[]> {
     const participants = await this.client(tx).recurringCallParticipant.findMany({
       where: {
@@ -97,7 +98,7 @@ export class RecurringCallParticipantRepository {
    */
   async findInstanceSeed(
     recurringSeriesId: string,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<{
     targetUserIds?: string[];
     participantInviters: Record<string, string>;
@@ -123,7 +124,7 @@ export class RecurringCallParticipantRepository {
 
   async findBySeriesId(
     recurringSeriesId: string,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<RecurringCallParticipant[]> {
     return this.client(tx).recurringCallParticipant.findMany({
       where: { recurringSeriesId },

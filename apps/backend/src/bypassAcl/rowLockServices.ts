@@ -1,6 +1,6 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
 import type { TicketStatusV2 } from '@xyne/shared';
 import { rawQuery } from './base';
+import type { Db, DbTx } from '@/database/db';
 
 /**
  * The name of the raw-query method on a Prisma client, so callers can express "this client must
@@ -10,7 +10,7 @@ import { rawQuery } from './base';
 export type RawQueryMethod = '$queryRaw';
 
 /** A client that can take a `FOR UPDATE` row lock: either a transaction client or the root one. */
-export type RawCapableClient = Pick<PrismaClient, RawQueryMethod> | Prisma.TransactionClient;
+export type RawCapableClient = Pick<Db, RawQueryMethod> | DbTx;
 
 /**
  * Relocated from ticketRepository / ticketController / ticketStageTransitionService, which each
@@ -19,7 +19,7 @@ export type RawCapableClient = Pick<PrismaClient, RawQueryMethod> | Prisma.Trans
  * and then overwrite — a due date someone else just moved. SQL unchanged.
  */
 export async function lockTicketMetadataAndEta(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   ticketId: string,
 ): Promise<{ metadata: unknown; eta: Date | null } | undefined> {
   const rows = await rawQuery(
@@ -40,7 +40,7 @@ export async function lockTicketMetadataAndEta(
  * planning-risk fingerprint under the lock before acting on it. SQL unchanged.
  */
 export async function lockTicketMetadata(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   ticketId: string,
 ): Promise<{ metadata: unknown } | undefined> {
   const rows = await rawQuery(
@@ -62,7 +62,7 @@ export async function lockTicketMetadata(
  * before cascading. SQL unchanged.
  */
 export async function lockTicketStatusV2(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   ticketId: string,
 ): Promise<{ statusV2: TicketStatusV2 } | undefined> {
   const rows = await rawQuery(
@@ -99,7 +99,7 @@ export async function lockExternalSourceRow(
  * SQL unchanged.
  */
 export async function lockTicketStageName(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   ticketId: string,
 ): Promise<{ stageName: string } | undefined> {
   const rows = await rawQuery(

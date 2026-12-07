@@ -1,5 +1,4 @@
 import { NextFunction, Request, Response } from 'express';
-import { Ticket } from '@prisma/client';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { ContractError } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
@@ -21,12 +20,12 @@ import { getGroupedTagsWithConfig, DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } 
 import {
   CreateTicketRequest,
   GetTicketDetailsResponse,
-  TicketDuplicateCheckRequest,
-  TicketDuplicateCheckResponse,
   TicketBoardSuggestionRequest,
   TicketBoardCandidate,
   TicketBoardAnalysis,
   TicketBoardSuggestionResponse,
+  TicketDuplicateCheckRequest,
+  TicketDuplicateCheckResponse,
 } from '../types/ticket';
 import { evaluateAssignmentRule } from '../utils/assignmentEngine';
 import { syncUserWorkload } from '../utils/workloadUtils';
@@ -98,6 +97,7 @@ import { emailService } from '@/services/emailService';
 import { dualWriteTicketTags } from '@/services/ticketTagDualWriteService';
 import { createTicketWithConversationTx } from '@/bypassAcl/transactions/controllersTicketController';
 import { createTicketTx, TicketCreateAccessError } from '@/bypassAcl/transactions/controllersTicketController';
+import type { DbTicket } from '@/database/db';
 import { mergeTicketTx } from '@/bypassAcl/transactions/controllersTicketController';
 import { unmergeTicketTx } from '@/bypassAcl/transactions/controllersTicketController';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
@@ -257,7 +257,7 @@ export class TicketController {
     messageContent?: string;
     messageSubtype?: string;
     entityLinkContext?: EntityLinkOwner;
-  }): Promise<Ticket> {
+  }): Promise<DbTicket> {
     const {
       title,
       description,
@@ -1141,7 +1141,9 @@ export class TicketController {
       const response: GetTicketDetailsResponse = {
         id: ticket.id,
         title: ticket.title,
-        description: ticket.description,
+        // The description as the request sent it (createTicketTx stored exactly this): the row's
+        // value is sealed, and this route is not typed.
+        description,
         status: ticket.statusV2 as TicketStatusV2,
         createdBy: ticket.createdBy,
         updatedBy: ticket.updatedBy,
@@ -1448,9 +1450,11 @@ export class TicketController {
     return { status: 200, body: { success: true, updated: updates } };
   }
 
-
-
-
+  /**
+   * POST /api/tickets/:ticketId/duplicates/recheck
+   * Re-runs duplicate detection for an existing ticket on demand. Append-only: a newly
+   * found possible duplicate is linked, existing links are left alone.
+   */
   checkDuplicateTickets = async (req: Request, res: Response): Promise<void> => {
     try {
       const { title, description, projectId, limit = 10 } = req.body as TicketDuplicateCheckRequest;
@@ -1482,11 +1486,6 @@ export class TicketController {
     }
   };
 
-  /**
-   * POST /api/tickets/:ticketId/duplicates/recheck
-   * Re-runs duplicate detection for an existing ticket on demand. Append-only: a newly
-   * found possible duplicate is linked, existing links are left alone.
-   */
   recheckTicketDuplicates = async (req: Request, res: Response): Promise<void> => {
     const { ticketId } = req.params;
     const userId = req.user?.id;

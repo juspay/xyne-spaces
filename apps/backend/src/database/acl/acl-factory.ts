@@ -1,4 +1,4 @@
-import { PrismaClient, Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from './base-acl'
 import {
   ActivitiesACL,
@@ -142,12 +142,13 @@ import {
   AgentProactivityXorCallsACL,
   AgentProactivityXorQuestionsACL,
 } from './tables/agent-proactivity-decisions-acl'
+import type { Db } from '@/database/db';
 
 export class ACLFactory {
   static getACL(
     modelName: Uncapitalize<Prisma.ModelName>,
     ctx: ACLContext,
-    prisma: PrismaClient,
+    prisma: Db,
   ): BaseQueryACL {
     switch (modelName) {
     case 'activity':

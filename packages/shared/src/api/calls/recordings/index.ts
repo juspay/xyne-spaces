@@ -1,11 +1,14 @@
 import { route } from '../../../enc-contracts/api-route.js';
+import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
 import { z } from 'zod';
 import { CallVisibility, EntityUserAccess } from '../../../zero/types.js';
 
 // ── Recordings (/calls/recordings), the caller's HEADLESS recordings ──
 
 const callParams = z.object({ callId: z.string().min(1) });
-const rows = z.array(z.record(z.string(), z.unknown()));
+/** A recording row: its sealed title is opened at the response boundary; the other fields are as they were (unchecked). */
+const recordingRow = z.object({ title: unreadableString().nullable().optional() }).catchall(z.unknown());
+const rows = z.array(recordingRow);
 
 /** A recording's editable fields; at least one is required. */
 const recordingEdit = z
@@ -130,7 +133,10 @@ export const recordings = route('/recordings', {
     path: '/:callId',
     params: callParams,
     query: z.object({ scope: z.string().optional() }),
-    response: z.object({ success: z.literal(true), recording: z.record(z.string(), z.unknown()) }),
+    response: z.object({
+      success: z.literal(true),
+      recording: recordingRow.extend({ aiSummary: unreadableString().nullable().optional() }),
+    }),
   },
   /** Edit a recording's title, labels, marked items or summary template (edit access). */
   update: {

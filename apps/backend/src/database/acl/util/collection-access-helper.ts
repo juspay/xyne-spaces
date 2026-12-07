@@ -1,5 +1,6 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { CollectionRole } from '@xyne/shared'
+import type { Db } from '@/database/db';
 
 /**
  * The real collection-permission rule (owner / direct / group / channel grant / public
@@ -16,7 +17,7 @@ import { CollectionRole } from '@xyne/shared'
  * (read), never write — a mutator needs to be the owner or hold an explicit EDITOR/OWNER grant.
  */
 export async function getAccessibleCollectionRootIds(
-  prisma: PrismaClient,
+  prisma: Db,
   userId: string,
   workspaceId: string,
   mode: 'read' | 'write',

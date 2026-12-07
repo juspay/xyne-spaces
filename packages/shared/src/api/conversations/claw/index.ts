@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { MessageType } from '../../../zero/types.js';
 
 // ── Conversation replies for the Claw MCP (/conversations/claw), its `user-send-message` tool ──
-// The dashboard's own POST /conversations/:conversationId/messages (replyToConversationClient,
-// manifest rule rev 3) is a different route and is not changed.
+// (The old REST reply route, POST /conversations/:conversationId/messages, was removed: no client
+// called it; the dashboard sends messages through Zero.)
 
 const dateish = z.union([z.date(), z.string()]);
 

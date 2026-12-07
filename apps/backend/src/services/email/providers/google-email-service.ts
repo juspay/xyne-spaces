@@ -1,8 +1,8 @@
 import { google, gmail_v1 } from 'googleapis';
-import MailComposer from 'nodemailer/lib/mail-composer';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { BaseEmailService, EmailResult, SendEmailParams } from '../base-email-service';
+import { buildGmailRaw, sendSealedGmailRaw } from '../sealedMail';
 
 // Timeout for token refresh and send, so failures don't hang the request.
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -91,14 +91,37 @@ export class GoogleEmailService extends BaseEmailService {
     }
 
     try {
-      const mime = await buildMimeMessage({ from, to: toHeader, subject, html, text, replyTo, attachments });
+      const raw = await buildGmailRaw(
+        {
+          from,
+          to: Array.isArray(to) ? to : [to],
+          subject,
+          html,
+          ...(text && { text }),
+          ...(replyTo && { replyTo }),
+          ...(attachments?.length && {
+            attachments: attachments.map((a) => ({
+              name: a.filename,
+              contentType: a.contentType ?? 'application/octet-stream',
+              content: a.content,
+            })),
+          }),
+        },
+        params.workspaceId,
+      );
 
-      const response = await this.gmail.users.messages.send({
-        userId: 'me',
-        requestBody: { raw: base64UrlEncode(mime) },
-      });
+      let messageId: string;
+      if (typeof raw === 'string') {
+        const response = await this.gmail.users.messages.send({ userId: 'me', requestBody: { raw } });
+        messageId = response.data.id || '';
+      } else {
+        // Sealed text inside: the message goes out as one whole value through the egress gateway.
+        const token = (await this.oauth2Client?.getAccessToken())?.token;
+        if (!token) throw new Error('No access token returned');
+        if (!params.workspaceId) throw new Error('A mail with protected text needs its workspace');
+        messageId = (await sendSealedGmailRaw({ raw, accessToken: token, workspaceId: params.workspaceId })).id;
+      }
 
-      const messageId = response.data.id || '';
       logger.info(`[GoogleEmailService] Email sent: ${messageId}`);
       return { success: true, messageId };
     } catch (error) {
@@ -110,35 +133,6 @@ export class GoogleEmailService extends BaseEmailService {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-interface MimeParams {
-  from: string;
-  to: string;
-  subject: string;
-  html: string;
-  text?: string;
-  replyTo?: string;
-  attachments?: SendEmailParams['attachments'];
-}
-
-/** Builds the raw RFC 822 message the Gmail API expects. */
-function buildMimeMessage(params: MimeParams): Promise<Buffer> {
-  return new MailComposer({
-    from: params.from,
-    to: params.to,
-    subject: params.subject,
-    html: params.html,
-    ...(params.text && { text: params.text }),
-    ...(params.replyTo && { replyTo: params.replyTo }),
-    ...(params.attachments?.length && { attachments: params.attachments }),
-  })
-    .compile()
-    .build();
-}
-
-function base64UrlEncode(value: Buffer): string {
-  return value.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
 
 /** Extracts Google's error detail, e.g. "403 Request had insufficient authentication scopes." */
 function describeGoogleError(error: unknown): string {

@@ -15,7 +15,7 @@ import type { DerivedSpec, ExtractorName, FieldDerived, FieldFacts } from '@xyne
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
-import { type UnreadableColumn, unreadableColumnsOf } from './unreadableColumns';
+import { UNREADABLE_ON_ROW, type UnreadableColumn, unreadableColumnsOf, unreadableOnRowColumn } from './unreadableColumns';
 import { recordFactsDerived, recordFactsError, recordUnreadableWrapped } from './zeroMetrics';
 
 type Tx = Transaction<DefaultSchema, DefaultWrappedTransaction>;
@@ -101,9 +101,12 @@ export type UnreadableTransaction = Tx extends infer X
 export type AnyTransaction = Tx | UnreadableTransaction;
 
 /** Wraps `row`'s unreadable columns; adds each column it wrapped to `wrappedColumns`. */
-function wrapRow(table: string, columns: readonly string[], row: unknown, wrappedColumns: string[]): unknown {
+function wrapRow(table: string, tableColumns: readonly string[], row: unknown, wrappedColumns: string[]): unknown {
   if (!row || typeof row !== 'object') return row;
   const record = row as Record<string, unknown>;
+  // A column unreadable on this row only (UNREADABLE_ON_ROW): wrapped like the listed ones.
+  const onRow = unreadableOnRowColumn(table, record);
+  const columns = onRow ? [...tableColumns, onRow] : tableColumns;
   for (const [column, value] of Object.entries(record)) {
     // Ciphertext in a column not listed: the list is behind the database. Fail here, not
     // later where the value would be used as text.
@@ -170,18 +173,28 @@ function nestedUnreadablePath(value: unknown, path: string, seen = new Set<objec
  * paths that save through conversationService (the Xyne Apps bot messages).
  */
 export function unwrapForWrite(table: string, value: unknown): unknown {
+  const onRow = UNREADABLE_ON_ROW[table]?.column;
+  return unwrapColumns(table, new Set(onRow ? [...unreadableColumnsOf(table), onRow] : unreadableColumnsOf(table)), value);
+}
+
+/**
+ * unwrapForWrite's rule for any list: `value` (one record about to be written; `name`, its table
+ * or model, is for errors) with each UnreadableString in `columns` replaced by the value it holds.
+ * The Prisma unreadableLayer (database/unreadableLayer.ts) calls it with SEALED_COLUMNS, so this
+ * module stays the one place that unwraps.
+ */
+export function unwrapColumns(name: string, columns: ReadonlySet<string>, value: unknown): unknown {
   if (!value || typeof value !== 'object') return value;
-  const columns = unreadableColumnsOf(table);
   let unwrapped: Record<string, unknown> | undefined;
   for (const [column, field] of Object.entries(value as Record<string, unknown>)) {
     if (!(field instanceof UnreadableString)) {
       // Inside a JSON column it would be stored as its toJSON ("<redacted>"), silently.
-      const nested = nestedUnreadablePath(field, `${table}.${column}`);
+      const nested = nestedUnreadablePath(field, `${name}.${column}`);
       if (nested) throw new Error(`${nested} is an UnreadableString inside a value; it cannot be stored there`);
       continue;
     }
-    if (!columns.includes(column)) {
-      throw new Error(`${table}.${column} is not an unreadable column; it cannot be written from an UnreadableString`);
+    if (!columns.has(column)) {
+      throw new Error(`${name}.${column} is not an unreadable column; it cannot be written from an UnreadableString`);
     }
     unwrapped ??= { ...(value as Record<string, unknown>) };
     unwrapped[column] = reveal(field);
@@ -222,10 +235,25 @@ export async function deriveRowFacts(
   spec: Record<string, DerivedSpec | undefined>,
   workspaceId: string,
 ): Promise<Record<string, FieldFacts>[]> {
-  const columns = unreadableColumnsOf(table);
+  return deriveFactsFor(table, unreadableColumnsOf(table), rows, spec, workspaceId);
+}
+
+/**
+ * deriveRowFacts for any list of unreadable columns (`name`, the table or model, is for errors and
+ * metrics). A row's value may be the stored string or an `UnreadableString` holding it (a row read
+ * through `db`, see database/readFacts.ts); either way it goes to the extractors as stored.
+ */
+export async function deriveFactsFor(
+  table: string,
+  columns: readonly string[] | ReadonlySet<string>,
+  rows: unknown[],
+  spec: Record<string, DerivedSpec | undefined>,
+  workspaceId: string,
+): Promise<Record<string, FieldFacts>[]> {
+  const isUnreadable = (column: string) => (Array.isArray(columns) ? columns.includes(column) : (columns as ReadonlySet<string>).has(column));
   const wanted: [string, ExtractorName[]][] = [];
   for (const [column, derived] of Object.entries(spec)) {
-    if (!columns.includes(column)) throw new Error(`tx.read: ${table}.${column} is not an unreadable column`);
+    if (!isUnreadable(column)) throw new Error(`tx.read: ${table}.${column} is not an unreadable column`);
     const names = Object.values(derived ?? {}).flatMap(d => (d ? [d.name] : []));
     if (names.length > 0) wanted.push([column, names]);
   }
@@ -233,7 +261,8 @@ export async function deriveRowFacts(
   const items: { row: number; column: string; value: string; derive: ExtractorName[] }[] = [];
   rows.forEach((row, index) => {
     for (const [column, names] of wanted) {
-      const value = (row as Record<string, unknown>)[column];
+      const stored = (row as Record<string, unknown>)[column];
+      const value = stored instanceof UnreadableString ? reveal(stored) : stored;
       if (typeof value === 'string') items.push({ row: index, column, value, derive: names });
     }
   });

@@ -8,14 +8,19 @@ import {
   reveal,
   makeUnreadable,
   mutatorContracts,
+  UnreadableStringMisuse,
+  redactUnreadable,
 } from '../dist/enc-contracts/index.js';
 
 test('an UnreadableString shows nothing through any way of printing it', () => {
   const s = UnreadableString.make('hunter2');
-  assert.equal(String(s), '<redacted>');
-  assert.equal(`${s}`, '<redacted>');
-  assert.equal(s + '', '<redacted>');
-  assert.equal(JSON.stringify({ s }), '{"s":"<redacted>"}');
+  // Used as text it throws, so a mistake fails loudly instead of sending "<redacted>" somewhere.
+  assert.throws(() => String(s), UnreadableStringMisuse);
+  assert.throws(() => `${s}`, UnreadableStringMisuse);
+  assert.throws(() => s + '', UnreadableStringMisuse);
+  assert.throws(() => JSON.stringify({ s }), UnreadableStringMisuse);
+  // Debug printing and the logger's redaction still show nothing.
+  assert.deepEqual(redactUnreadable({ s }), { s: '<redacted>' });
   assert.equal(inspect(s), 'UnreadableString(<redacted>)');
   assert.equal(inspect({ nested: { s } }), '{ nested: { s: UnreadableString(<redacted>) } }');
   assert.deepEqual(Object.keys(s), []);
@@ -41,7 +46,7 @@ test('makeUnreadable wraps only the unreadable fields and leaves the input untou
   assert.equal(reveal(wrapped.content), 'hello');
   assert.equal(wrapped.messageId, 'm1');
   assert.equal(body.content, 'hello');
-  assert.equal(JSON.stringify(wrapped), '{"messageId":"m1","content":"<redacted>"}');
+  assert.throws(() => JSON.stringify(wrapped), UnreadableStringMisuse);
 });
 
 test('makeUnreadable keeps absent fields absent and does not wrap twice', () => {

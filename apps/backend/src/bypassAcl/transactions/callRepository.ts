@@ -1,11 +1,9 @@
-import type { PrismaClient } from '@prisma/client';
 import { Prisma, CallParticipant } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { InvitationResponse, MeetingStatus, CallType, CallOrigin, CallStatus, MessageArtifactStatus, RingStatus, MessageType, TagMethod, type CallRingNotification } from '@xyne/shared';
 import { normalizeEmailList } from '@/utils/email';
 import { refreshCallParticipantPreview } from '@/utils/callParticipantCountUtils';
 import { DatabaseClient } from '@/database/client';
-import type { Call } from '@prisma/client';
 import { transaction } from '../base';
 import { setSlashCommandArtifactLifecycle } from '@/database/repositories/messageArtifactRepository';
 import { CallMetadata, CallRepository, CreateCallParticipantInput, parseRecordingParticipantIds, scheduledCallPillContent, scheduledCallPillMetadata, type CallEncryptionState } from '@/database/repositories/callRepository';
@@ -15,6 +13,8 @@ import { updateCallSystemMessageIfNeeded } from '@/zero/utils/systemMessagesUtil
 import { logger } from '@/utils/logger';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
+import type { Db, DbCall, DbTx } from '@/database/db';
+
 export function linkArtifactToActiveCallTx(callId: string, metadata: any, artifactMessageId: string, channelId: string, callExternalId: string) {
   return transaction(['Call', 'Conversation', 'Message', 'MessageArtifact'], 'linkArtifactToActiveCall: call metadata link and artifact lifecycle activation must commit atomically; tx is not ACL-wrapped', DatabaseClient.getInstance(), async (tx) => {
     await tx.call.update({
@@ -289,7 +289,7 @@ export function externalJoinTx(participantId: string) {
   });
 }
 
-export function activateScheduledCallTx(callParam: Call, workspaceId: string | undefined, initiatorName: string, now: Date) {
+export function activateScheduledCallTx(callParam: DbCall, workspaceId: string | undefined, initiatorName: string, now: Date) {
   return transaction(['Call', 'Conversation', 'Message'], 'activateScheduledCall: scheduled call activation with conversation and system message creation must commit atomically; tx is not ACL-wrapped', DatabaseClient.getInstance(), async (tx) => {
     // Re-read the call inside the transaction to ensure fresh data
     const call = await tx.call.findUnique({
@@ -429,7 +429,7 @@ export function activateScheduledCallTx(callParam: Call, workspaceId: string | u
   });
 }
 
-export function createCallWithParticipantsAndMessageTx(callId: string, roomName: string, wsId: string, createdBy: string, channelId: string, workspaceId: string | undefined, callType: CallType, roomLink: string, isHeadless: boolean, now: Date, callOrigin: CallOrigin | undefined, messageId: string, conversationId: string, artifactMessageId: string | undefined, agentName: string | undefined, dispatchStatus: string | undefined, self: CallRepository, channelParticipants: { userId: string; }[], joiningUserId: string, pendingCall?: Call, e2ee?: CallEncryptionState) {
+export function createCallWithParticipantsAndMessageTx(callId: string, roomName: string, wsId: string, createdBy: string, channelId: string, workspaceId: string | undefined, callType: CallType, roomLink: string, isHeadless: boolean, now: Date, callOrigin: CallOrigin | undefined, messageId: string, conversationId: string, artifactMessageId: string | undefined, agentName: string | undefined, dispatchStatus: string | undefined, self: CallRepository, channelParticipants: { userId: string; }[], joiningUserId: string, pendingCall?: DbCall, e2ee?: CallEncryptionState) {
   return transaction(['Call', 'CallParticipant', 'ChannelStats', 'Conversation', 'Message', 'MessageArtifact', 'User'], 'createCallWithParticipantsAndMessage: call, participants, conversation, system message and channel stats must commit atomically; tx is not ACL-wrapped', DatabaseClient.getInstance(), async (tx) => {
     const activationMetadata = {
       systemMessageId: messageId,
@@ -583,7 +583,7 @@ export function createCallWithParticipantsAndMessageTx(callId: string, roomName:
   });
 }
 
-export function updateScheduledCallTx(db: PrismaClient, title: string | undefined, startsAt: Date | undefined, endsAt: Date | undefined, channelId: string | undefined, metadata: Record<string, unknown> | undefined, callUpdatesChannel: string | null | undefined, callId: string, removeUserIds: string[] | undefined, addUserIds: string[] | undefined, invitedByUserId: string | undefined, externalInvitees: string[] | undefined, summaryTemplateId?: string | null, ringNotification?: CallRingNotification | null) {
+export function updateScheduledCallTx(db: Db, title: string | undefined, startsAt: Date | undefined, endsAt: Date | undefined, channelId: string | undefined, metadata: Record<string, unknown> | undefined, callUpdatesChannel: string | null | undefined, callId: string, removeUserIds: string[] | undefined, addUserIds: string[] | undefined, invitedByUserId: string | undefined, externalInvitees: string[] | undefined, summaryTemplateId?: string | null, ringNotification?: CallRingNotification | null) {
   return transaction(['Call', 'CallParticipant'], 'updateScheduledCall: scheduled call update with participant add, remove and preview refresh must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const updateData: Record<string, unknown> = { updatedAt: new Date() };
     if (title !== undefined) updateData.title = title;
@@ -692,7 +692,7 @@ export async function updateRecurringSeriesMeetingStatus(params: {
     userId: string;
     meetingStatus: MeetingStatus;
     respondedAt: Date;
-    tx?: Prisma.TransactionClient;
+    tx?: DbTx;
   }): Promise<number> {
     const { recurringSeriesId, userId, meetingStatus, respondedAt, tx } = params;
     const client = tx || DatabaseClient.getInstance();
@@ -739,7 +739,7 @@ export async function updateRecurringSeriesMeetingStatus(params: {
    * Update participant response and joinedAt timestamp
    * Requires a transaction client for atomic operations
    */
-export async function updateParticipantResponse(participantId: string, response: InvitationResponse, joinedAt: Date, tx: Prisma.TransactionClient): Promise<CallParticipant> {
+export async function updateParticipantResponse(participantId: string, response: InvitationResponse, joinedAt: Date, tx: DbTx): Promise<CallParticipant> {
     const participant = await tx.callParticipant.update({
       where: { id: participantId },
       data: {
@@ -755,7 +755,7 @@ export async function updateParticipantResponse(participantId: string, response:
    * Mark a participant as left
    * Requires a transaction client for atomic operations
    */
-export async function markParticipantAsLeft(participantId: string, leftAt: Date, tx: Prisma.TransactionClient): Promise<CallParticipant> {
+export async function markParticipantAsLeft(participantId: string, leftAt: Date, tx: DbTx): Promise<CallParticipant> {
     const participant = await tx.callParticipant.update({
       where: { id: participantId },
       data: {
@@ -771,7 +771,7 @@ export async function markParticipantAsLeft(participantId: string, leftAt: Date,
    * Count active participants in a call
    * Requires a transaction client for atomic operations
    */
-export async function countActiveParticipants(callId: string, tx: Prisma.TransactionClient): Promise<number> {
+export async function countActiveParticipants(callId: string, tx: DbTx): Promise<number> {
     return await tx.callParticipant.count({
       where: {
         callId,
@@ -784,7 +784,7 @@ export async function countActiveParticipants(callId: string, tx: Prisma.Transac
    * End a call by updating its status
    * Requires a transaction client for atomic operations
    */
-export async function endCall(self: CallRepository, callId: string, endedAt: Date, tx: Prisma.TransactionClient): Promise<void> {
+export async function endCall(self: CallRepository, callId: string, endedAt: Date, tx: DbTx): Promise<void> {
     const call = await tx.call.update({
       where: { id: callId },
       data: {
@@ -803,7 +803,7 @@ export async function endCall(self: CallRepository, callId: string, endedAt: Dat
    * Used by both `createCallWithParticipantsAndMessage` (new call) and
    * `activateScheduledCall` (SCHEDULED → ACTIVE transition).
    */
-export async function createConversationAndSystemMessage(tx: Prisma.TransactionClient, params: {
+export async function createConversationAndSystemMessage(tx: DbTx, params: {
       conversationId: string;
       messageId: string;
       channelId: string;
@@ -900,7 +900,7 @@ export async function moveScheduledCallPillTx(callId: string, callExternalId: st
    * Never writes `metadata.systemMessageId`: that belongs to `activateScheduledCall`,
    * and stamping it would stop the live "X started a call" message from posting.
    */
-export async function createScheduledCallPill(tx: Prisma.TransactionClient, params: {
+export async function createScheduledCallPill(tx: DbTx, params: {
       callId: string;          // internal Call.id
       callExternalId: string;  // public id the card resolves the call by
       channelId: string;
@@ -921,7 +921,6 @@ export async function createScheduledCallPill(tx: Prisma.TransactionClient, para
       where: { id: callId },
       select: {
         id: true,
-        title: true,
         startsAt: true,
         endsAt: true,
         status: true,
@@ -992,7 +991,7 @@ export async function createScheduledCallPill(tx: Prisma.TransactionClient, para
    * Permanently retire a pill whose call moved channels. "Moved" is the one state the
    * card cannot derive, since moving back would make `call.channelId` match again.
    */
-export async function retireScheduledCallPill(tx: Prisma.TransactionClient, params: {
+export async function retireScheduledCallPill(tx: DbTx, params: {
       messageId: string;
       callExternalId: string;
       movedToChannelId: string;

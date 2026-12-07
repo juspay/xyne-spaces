@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
-import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { AttachmentEntityType, AttachmentUploadStatus, derive } from '@xyne/shared';
+import { readRowFacts } from '@/database/readFacts';
 import { z } from 'zod';
 import { db } from '@/database/client';
 import { config } from '@/config/env';
@@ -201,26 +202,35 @@ export async function readAutomationTemplate(params: {
   if (!record || metadata?.automationTemplate !== true) {
     throw new Error(`Automation template ${descriptor.attachmentId} was not found`);
   }
-  const extension = extensionOf(record.originalFilename);
+  // The stored filename is sealed: its extension comes as a fact, and the messages and the
+  // descriptor use the name the step's config already holds.
+  const facts = await readRowFacts(
+    'MessageAttachment',
+    record,
+    { originalFilename: { fileExtension: derive.fileExtension } },
+    workspaceId
+  );
+  const storedExtension = facts.originalFilename?.fileExtension;
+  const extension = storedExtension ? extensionOf(`template.${storedExtension}`) : null;
   if (!extension || TEMPLATE_TYPES[extension] !== record.mimetype) {
     throw new Error(`Automation template ${descriptor.attachmentId} has an invalid file type`);
   }
   const storagePath = normalizeStoragePath(record.url);
   const buffer = await storageService.getFileBuffer(storagePath);
   if (buffer.byteLength > AUTOMATION_TEMPLATE_MAX_FILE_BYTES) {
-    throw new Error(`${record.originalFilename}: maximum file size is 10MB`);
+    throw new Error(`${descriptor.originalFilename}: maximum file size is 10MB`);
   }
-  const content = decodeUtf8(buffer, record.originalFilename);
+  const content = decodeUtf8(buffer, descriptor.originalFilename);
   const actualPaths = extractTemplatePaths(content);
   if (!samePaths(actualPaths, descriptor.templatePaths)) {
     throw new Error(
-      `${record.originalFilename}: template variables changed; reopen and save the file`
+      `${descriptor.originalFilename}: template variables changed; reopen and save the file`
     );
   }
   return {
     descriptor: {
       attachmentId: record.id,
-      originalFilename: record.originalFilename,
+      originalFilename: descriptor.originalFilename,
       mimetype: TEMPLATE_TYPES[extension],
       size: buffer.byteLength,
       templatePaths: actualPaths,

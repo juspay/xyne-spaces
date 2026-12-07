@@ -1,8 +1,8 @@
-import { Prisma, PrismaClient } from '@prisma/client';
 import { sanitizeProjectCode, ProjectType, TicketStatusV2 } from '@xyne/shared';
 import { ensureGeneralChannelForWorkspace } from './workspaceGeneralChannel';
+import type { Db, DbTx } from '@/database/db';
 
-type PrismaClientLike = PrismaClient | Prisma.TransactionClient;
+type PrismaClientLike = Db | DbTx;
 
 interface CreateWorkspaceDefaultsParams {
   db: PrismaClientLike;

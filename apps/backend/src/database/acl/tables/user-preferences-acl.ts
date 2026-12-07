@@ -1,5 +1,6 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
+import type { Db } from '@/database/db';
 
 /**
  * Controls read access to user preferences.
@@ -10,7 +11,7 @@ export class UserPreferencesACL extends BaseQueryACL<
   Prisma.UserPreferenceWhereInput,
   Prisma.UserPreferenceUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

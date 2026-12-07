@@ -1,4 +1,3 @@
-import { PrismaClient, User } from '@prisma/client';
 import { logger } from '../utils/logger';
 import { repositories } from '../database/repositories/index';
 import { DatabaseClient } from '@/database/client';
@@ -26,6 +25,7 @@ import { ensureUserInGeneralChannel as joinUserToGeneralChannel } from '@/utils/
 import { createId } from '@paralleldrive/cuid2';
 import { getEncryptionProvider } from '@/services/encryption';
 import { createOrganizationWithUserTx } from '@/bypassAcl/transactions/userService';
+import type { Db, DbUser } from '@/database/db';
 
 interface OAuthUserData {
   provider: AuthProvider;
@@ -43,12 +43,12 @@ interface GoogleUserData {
   picture?: string;
 }
 
-export interface UserWithOrgRole extends User {
+export interface UserWithOrgRole extends DbUser {
   orgRole: string;
 }
 
 export class UserService {
-  prisma: PrismaClient;
+  prisma: Db;
 
   constructor() {
     this.prisma = DatabaseClient.getInstance();
@@ -77,7 +77,7 @@ export class UserService {
   /**
    * Find an existing user by Google ID and workspace 
    */
-  async findUserByGoogleId(googleId: string, workspaceId: string): Promise<User | null> {
+  async findUserByGoogleId(googleId: string, workspaceId: string): Promise<DbUser | null> {
     try {
       return await this.prisma.user.findUnique({
         where: { providerUserId_workspaceId: { providerUserId: googleId, workspaceId } }
@@ -91,7 +91,7 @@ export class UserService {
   /**
    * Find an existing user by Provider User ID and workspace
    */
-  async getUserByProviderUserId(providerUserId: string, workspaceId: string): Promise<User | null> {
+  async getUserByProviderUserId(providerUserId: string, workspaceId: string): Promise<DbUser | null> {
     try {
       return await this.prisma.user.findUnique({
         where: { providerUserId_workspaceId: { providerUserId, workspaceId } }
@@ -105,7 +105,7 @@ export class UserService {
   /**
    * Find an existing user by email and workspace
    */
-  async findUserByEmail(email: string, workspaceId: string): Promise<User | null> {
+  async findUserByEmail(email: string, workspaceId: string): Promise<DbUser | null> {
     try {
       return await this.prisma.user.findFirst({
         where: {
@@ -179,7 +179,7 @@ export class UserService {
   /**
    * Create a new user from OAuth data
    */
-  async createUser(userData: OAuthUserData | GoogleUserData, workspaceId?: string): Promise<User> {
+  async createUser(userData: OAuthUserData | GoogleUserData, workspaceId?: string): Promise<DbUser> {
     try {
       // Handle both new OAuthUserData format and legacy GoogleUserData format
       const provider = 'provider' in userData ? userData.provider : AuthProvider.GOOGLE;
@@ -249,7 +249,7 @@ export class UserService {
   /**
    * Update existing user data
    */
-  async updateUser(userId: string, updates: Partial<GoogleUserData>): Promise<User> {
+  async updateUser(userId: string, updates: Partial<GoogleUserData>): Promise<DbUser> {
     try {
       const updateData: any = {};
 
@@ -314,7 +314,7 @@ export class UserService {
   /**
    * Ensure user is added to the workspace's general channel
    */
-  private async ensureUserInGeneralChannel(user: User): Promise<void> {
+  private async ensureUserInGeneralChannel(user: DbUser): Promise<void> {
     try {
       logger.info(
         `[GENERAL_CHANNEL] Checking general channel membership for user ${user.email} (${user.id})`
@@ -342,80 +342,6 @@ export class UserService {
   }
 
   /**
-   * Find existing user or create new one from Google OAuth data
-   * This is the main method used by the auth middleware
-   * Returns both the user and a flag indicating if the user was newly created
-   */
-  async findOrCreateUser(googleUserData: GoogleUserData, workspaceId: string): Promise<{ user: UserWithOrgRole; isNewUser: boolean }> {
-    try {
-      // First, try to find user by Google ID
-      let user = await this.findUserByGoogleId(googleUserData.googleId, workspaceId);
-      let isNewUser = false;
-
-      if (user) {
-        // User exists, check if we need to update any information
-        const needsUpdate =
-          user.email !== googleUserData.email ||
-          user.name !== googleUserData.name ||
-          user.picture !== googleUserData.picture;
-
-        if (needsUpdate) {
-          logger.info(`Updating user info for: ${user.email}`);
-          user = await this.updateUser(user.id, {
-            email: googleUserData.email,
-            name: googleUserData.name,
-            picture: googleUserData.picture,
-          });
-        }
-
-        // Fetch org role
-        const orgRole = await this.getOrgRole(user.orgMemberId);
-        if (!orgRole) throw new Error(`orgRole not found for user ${user.id}`);
-
-        return { user: { ...user, orgRole }, isNewUser };
-      }
-
-      // User doesn't exist with this Google ID, check by email
-      user = await this.findUserByEmail(googleUserData.email, workspaceId);
-
-      if (user) {
-        // User exists with this email but different Google ID
-        // This can happen if user previously used a different Google account
-        logger.info(
-          `Linking existing email ${googleUserData.email} to Google ID ${googleUserData.googleId}`
-        );
-        user = await this.updateUser(user.id, {
-          googleId: googleUserData.googleId,
-          name: googleUserData.name,
-          picture: googleUserData.picture,
-        });
-
-        // Fetch org role
-        const orgRole = await this.getOrgRole(user.orgMemberId);
-        if (!orgRole) throw new Error(`orgRole not found for user ${user.id}`);
-
-        return { user: { ...user, orgRole }, isNewUser };
-      }
-
-      // User doesn't exist at all, create new user
-      logger.info(`Creating new user for: ${googleUserData.email}`);
-      user = await this.createUser(googleUserData, workspaceId);
-      isNewUser = true;
-
-      // Fetch org role for new user
-      const orgRole = await this.getOrgRole(user.orgMemberId);
-      if (!orgRole) throw new Error(`orgRole not found for user ${user.id}`);
-
-      // Note: ensureUserPresence is called in createUser(), so no need to call it here
-
-      return { user: { ...user, orgRole }, isNewUser };
-    } catch (error) {
-      logger.error('Error in findOrCreateUser:', error);
-      throw new Error('Failed to find or create user');
-    }
-  }
-
-  /**
    * Find existing user or create new one from OAuth data (provider-agnostic)
    * This method supports multiple OAuth providers (Google, Microsoft, etc.)
    * Returns both the user and a flag indicating if the user was newly created
@@ -423,7 +349,7 @@ export class UserService {
   async findOrCreateOAuthUser(
     oauthUserData: OAuthUserData,
     workspaceId: string
-  ): Promise<{ user: User; isNewUser: boolean }> {
+  ): Promise<{ user: DbUser; isNewUser: boolean }> {
     try {
       return await this.createOrGetWorkspaceUser({
         providerUserId: oauthUserData.providerUserId,
@@ -442,7 +368,7 @@ export class UserService {
   /**
    * Get user by ID with org member data
    */
-  async getUserById(userId: string): Promise<(User & { orgMember: { memberId: string; role: string } }) | null> {
+  async getUserById(userId: string): Promise<(DbUser & { orgMember: { memberId: string; role: string } }) | null> {
     try {
       const user = await this.prisma.user.findUnique({
         where: { id: userId },
@@ -534,7 +460,7 @@ export class UserService {
     userId: string,
     _refreshToken: string | null,
     _expiryDate?: Date
-  ): Promise<User> {
+  ): Promise<DbUser> {
     try {
       // Update user's last activity time
       const user = await this.prisma.user.update({
@@ -558,7 +484,7 @@ export class UserService {
    * Get user by refresh token (deprecated - use UserSessionService instead)
    * @deprecated Use UserSessionService.getSessionByRefreshToken() instead
    */
-  async getUserByRefreshToken(_refreshToken: string): Promise<User | null> {
+  async getUserByRefreshToken(_refreshToken: string): Promise<DbUser | null> {
     try {
       logger.info(
         'getUserByRefreshToken called - use UserSessionService.getSessionByRefreshToken() instead'
@@ -644,10 +570,10 @@ export class UserService {
     picture?: string | null;
     workspaceId: string;
     authProvider?: string;
-  }): Promise<{ user: User; isNewUser: boolean }> {
+  }): Promise<{ user: DbUser; isNewUser: boolean }> {
     try {
       // Try to find existing workspace user by providerUserId (only when available)
-      let workspaceUser: User | null = null;
+      let workspaceUser: DbUser | null = null;
       if (userData.providerUserId) {
         workspaceUser = await this.prisma.user.findUnique({
           where: {
@@ -819,7 +745,7 @@ export class UserService {
     orgName: string,
     workspaceName: string,
     authProvider: string = 'GOOGLE'
-  ): Promise<{ organization: any; workspace: any; workspaceUser: User; isNewUser: boolean }> {
+  ): Promise<{ organization: any; workspace: any; workspaceUser: DbUser; isNewUser: boolean }> {
     try {
       await organizationDomainService.assertCanCreateOrgForEmail(userData.email);
 
@@ -985,7 +911,7 @@ export class UserService {
       authProvider: AuthProvider;
     },
     workspaceName: string,
-  ): Promise<{ organization: any; workspace: any; workspaceUser: User }> {
+  ): Promise<{ organization: any; workspace: any; workspaceUser: DbUser }> {
     // Find the user's org membership
     const orgMember = await this.prisma.orgMember.findFirst({
       where: { email: userData.email },

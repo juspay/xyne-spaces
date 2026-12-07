@@ -9,6 +9,8 @@ import { normalizeStoragePath } from '@xyne/storage';
 import { setSafeDownloadHeaders } from '@/utils/safeAttachmentDownload';
 import { assertAttachmentAccess } from '@/services/attachmentAccessService';
 import { config } from '@/config/env';
+import { derive } from '@xyne/shared';
+import { readRowFacts } from '@/database/readFacts';
 
 const UploadFilesBodySchema = z.object({
   channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
@@ -69,10 +71,19 @@ export class FilesController {
 
       const buffer = await service.getFileBuffer(filePath);
 
+      // The original name is sealed and this untyped route cannot send it: name the download by
+      // its extension only, so the browser still opens it with the right app.
+      const facts = await readRowFacts(
+        'MessageAttachment',
+        attachment,
+        { originalFilename: { fileExtensionAsIs: derive.fileExtensionAsIs } },
+        attachment.workspaceId,
+      );
+      const extension = facts.originalFilename?.fileExtensionAsIs;
       res.setHeader('Content-Length', buffer.length);
       setSafeDownloadHeaders(res, {
         mimetype: attachment.mimetype,
-        filename: attachment.originalFilename,
+        filename: extension ? `download.${extension}` : 'download',
       });
       res.setHeader('Cache-Control', 'private, max-age=3600');
 

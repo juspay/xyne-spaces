@@ -1,6 +1,7 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 const AUTOMATION_WORKFLOW_TYPE = 'Automations'
 const WORKFLOWS_TYPE = 'Workflow'
@@ -9,7 +10,7 @@ export class WorkflowsACL extends BaseQueryACL<
   Prisma.WorkflowWhereInput,
   Prisma.WorkflowUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

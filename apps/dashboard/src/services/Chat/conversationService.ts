@@ -53,25 +53,6 @@ export interface CreateConversationResponse {
   createdAt: string;
 }
 
-export interface SendMessageRequest {
-  content: string;
-  msgType?: 'USER' | 'BOT';
-  files?: File[];
-  showInChannel?: boolean;
-  videoThumbnails?: Map<File, Blob>;
-}
-
-export interface ReplyToConversationResponse {
-  messageId: string;
-  conversationId: string;
-  content: string;
-  msgType: string;
-  hasAttachment?: boolean;
-  attachments?: MessageAttachment[];
-  createdAt: string;
-  sender: MessageSender;
-}
-
 export interface ApiErrorResponse {
   error: string;
   code?: string;
@@ -328,108 +309,6 @@ export class ConversationService {
           },
         ],
       });
-
-      return response.data;
-    } catch (error) {
-      // Handle Axios errors with proper typing
-      if (error instanceof AxiosError && error.response?.data) {
-        const errorData = error.response.data as unknown;
-
-        if (isApiErrorResponse(errorData)) {
-          throw new ApiError(
-            errorData.error,
-            error.response.status,
-            errorData.code ?? 'UNKNOWN_ERROR',
-          );
-        }
-      }
-
-      // Re-throw unknown errors
-      throw error;
-    }
-  }
-
-  /**
-   * Reply to an existing conversation with optional file attachments
-   * Uses multipart/form-data for file uploads
-   */
-  async replyToConversation(
-    conversationId: string,
-    data: SendMessageRequest,
-  ): Promise<ReplyToConversationResponse> {
-    try {
-      const formData = new FormData();
-
-      // Add text fields
-      if (data.content) {
-        formData.append('content', data.content);
-      }
-      if (data.msgType) {
-        formData.append('msgType', data.msgType);
-      }
-      if (data.showInChannel) {
-        formData.append('showInChannel', 'true');
-      }
-
-      // Add files if present
-      if (data.files && data.files.length > 0) {
-        // Extract dimensions for all files (images/videos only)
-        const dimensionsMap = await getFilesDimensions(data.files);
-
-        // Build file metadata mapping
-        const fileMetadata: Array<{
-          fileIndex: number;
-          hasThumbnail: boolean;
-          thumbnailIndex?: number;
-          width?: number;
-          height?: number;
-          duration?: number;
-        }> = [];
-
-        let thumbnailIndex = 0;
-
-        data.files.forEach((file: File, fileIndex: number) => {
-          formData.append('files', file);
-
-          // Get dimensions for this file (null for non-media files)
-          const dimensions = dimensionsMap.get(file);
-
-          // Check if this file has a thumbnail
-          const thumbnail = data.videoThumbnails?.get(file);
-          if (thumbnail) {
-            // Add thumbnail to form data
-            formData.append('thumbnails', thumbnail, `thumb_${thumbnailIndex}.jpg`);
-
-            // Record the mapping with dimensions
-            fileMetadata.push({
-              fileIndex,
-              hasThumbnail: true,
-              thumbnailIndex,
-              ...(dimensions && { width: dimensions.width, height: dimensions.height }),
-              ...(dimensions?.duration && { duration: dimensions.duration }),
-            });
-
-            thumbnailIndex++;
-          } else {
-            // No thumbnail for this file
-            fileMetadata.push({
-              fileIndex,
-              hasThumbnail: false,
-              ...(dimensions && { width: dimensions.width, height: dimensions.height }),
-              ...(dimensions?.duration && { duration: dimensions.duration }),
-            });
-          }
-        });
-
-        // Add metadata as JSON
-        const fileMetadataJson = JSON.stringify(fileMetadata);
-        formData.append('fileMetadata', fileMetadataJson);
-      }
-
-      const response = await apiInstance.post<ReplyToConversationResponse>(
-        `/conversations/${conversationId}/messages`,
-        formData,
-      );
 
       return response.data;
     } catch (error) {

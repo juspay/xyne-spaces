@@ -28,8 +28,11 @@ import {
   isEligibleMessage,
   buildMessageNudgeContext,
   resolveChannelIdForMessage,
+  nudgeText,
+  readNudgeMessageText,
 } from './helpers';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
+import { sealedJson } from '@/services/llm/sealedPrompt';
 
 const VESPA_MESSAGE_LIMIT = 10;
 const RELATED_MESSAGE_PROMPT_NAME = 'nudge_find_related_message_from_message_agentic';
@@ -224,16 +227,22 @@ async function runRelatedMessageAgent(
   }
   const provider = makeLiteLLMProvider(credential.baseUrl, credential.apiKey);
 
-  const userInput = {
-    message: {
-      id: context.message.messageId,
-      text: context.message.messageText,
-      channel_id: context.message.channelId,
+  // Message bodies are sealed: the event no longer carries the text, so it is re-read by id,
+  // and the input is built as JSON by a compose (HTML stripped there), one sealed value.
+  const current = await readNudgeMessageText(context.message.messageId);
+  const userInput = await sealedJson(
+    {
+      message: {
+        id: context.message.messageId,
+        text: current.text,
+        channel_id: context.message.channelId,
+      },
+      recent_thread_messages: context.threadMessages.slice(-5).map((m) => ({
+        text: nudgeText(m.content),
+      })),
     },
-    recent_thread_messages: context.threadMessages.slice(-5).map((m) => ({
-      text: m.content,
-    })),
-  };
+    { workspaceId: current.workspaceId ?? '', indent: 2 },
+  );
 
   const tools = [createSearchMessagesTool()];
 
@@ -247,7 +256,7 @@ async function runRelatedMessageAgent(
   const initialState: RunState<NudgeToolContext> = {
     runId: generateRunId(),
     traceId: generateTraceId(),
-    messages: [{ role: 'user', content: JSON.stringify(userInput, null, 2) }],
+    messages: [{ role: 'user', content: userInput }],
     currentAgentName: 'FindRelatedMessageAgent',
     context: {
       senderId: context.message.senderId,

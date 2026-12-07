@@ -1,6 +1,7 @@
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { BaseQueryACL, ACLContext } from '../base-acl';
 import { getAccessibleChannelIds } from './channel-access-helper';
+import type { Db } from '@/database/db';
 
 type ChannelScoped = { workspaceId: string; channelId: string };
 
@@ -13,7 +14,7 @@ type ChannelScoped = { workspaceId: string; channelId: string };
 class ChannelMembersACL<Where, Create extends ChannelScoped> extends BaseQueryACL<Where, Create> {
   private channelIds: Promise<string[]> | null = null;
 
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma);
   }
 

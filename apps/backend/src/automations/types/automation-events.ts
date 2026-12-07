@@ -65,17 +65,16 @@ export interface MessageReceivedEventPayload {
   _transient?: { previousContent?: string };
 }
 
+/** Ids only for sealed text: the call's title and AI summary are re-read by callId. */
 export interface CallEventPayload {
   callEventType: typeof CALL_STARTED | typeof CALL_ENDED;
   callId: string;
   externalId: string;
   channelId: string | null;
-  title: string | null;
   callType: CallType;
   startedAt: Date;
   endedAt: Date | null;
   durationSeconds: number | null;
-  aiSummary: string | null;
   transcript: string | null;
   conversationId: string | null;
 }

@@ -1,6 +1,7 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { denyGuestWhere, isGuestContext } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 /**
  * Workspaces ACL for Python Query Service
@@ -12,7 +13,7 @@ export class WorkspacesACL extends BaseQueryACL<
   Prisma.WorkspaceWhereInput,
   Prisma.WorkspaceUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

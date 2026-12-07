@@ -30,6 +30,7 @@ export class EmailClassificationRepository {
 
     return {
       channelId: pref.channelId,
+      workspaceId: pref.workspaceId,
       ownerUserId: pref.ownerUserId,
       enabled: pref.classificationEnabled || pref.priorityClassificationEnabled || false,
       classificationEnabled: pref.classificationEnabled ?? false,

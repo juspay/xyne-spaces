@@ -80,3 +80,20 @@ export const agentProgress = controller(
   { checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) } },
   async ({ body, user }) => chat.publishAgentProgress({ body, userId: user!.id }),
 );
+
+// ─── Reads of stored messages (bot token) ──────────────────────────────────────
+// Typed so the contract opens the sealed content and file names as the answer goes out.
+
+const readChecks = { permission: appPermission('channels:read'), channel: botChannel({ allowDm: false, source: 'query' }) };
+
+export const channelHistory = controller(api.apps.chat.channelHistory, { checks: readChecks }, ({ query, access }) =>
+  chat.channelHistory({ channelId: access.channel.channelId, limit: query.limit, cursor: query.cursor }),
+);
+
+export const conversationReplies = controller(api.apps.chat.conversationReplies, { checks: readChecks }, ({ query, access }) =>
+  chat.conversationReplies({ channelId: access.channel.channelId, conversationId: query.conversationId, limit: query.limit, cursor: query.cursor }),
+);
+
+export const conversationAttachments = controller(api.apps.chat.conversationAttachments, { checks: readChecks }, ({ query }) =>
+  chat.conversationAttachments(query.conversationId),
+);

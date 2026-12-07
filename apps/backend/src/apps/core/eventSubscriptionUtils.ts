@@ -7,6 +7,7 @@ import { getEncryptionProvider } from '@/services/encryption';
 import { decrypt } from '@/services/encryptionService';
 import { prepareAppWebhookDispatch } from './appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
+import { externalBody, type ExternalResponse } from '@/services/encryption/egress';
 import crypto from 'crypto';
 import { repositories } from '@/database/repositories';
 
@@ -24,8 +25,10 @@ export async function sendWebhookNotification(
     webhookUrl: string,
     event: BaseAppEvent,
     signingSecret: string,
-): Promise<{ status: number; body: unknown }> {
-    const payload = JSON.stringify(event);
+): Promise<ExternalResponse> {
+    // Sealed fields (message content, file names, call titles) go out as the values they hold:
+    // ciphertext the egress proxy opens inside its seal, or the text when nothing is encrypted.
+    const payload = externalBody(event);
     const signature = signWebhookPayload(payload, signingSecret);
 
     const { url, headers, isInternal } = await prepareAppWebhookDispatch(webhookUrl, {
@@ -69,7 +72,7 @@ export async function sendWebhookNotification(
 
         let body: unknown = text;
         try { body = text ? JSON.parse(text) : undefined; } catch { /* keep raw text */ }
-        return { status: response.status, body };
+        return { status: response.status, body, viaGateway: false };
     } catch (error) {
         throw error;
     }
@@ -85,7 +88,7 @@ async function deliverViaEgressProxy(
     payload: string,
     signingSecret: string,
     event: BaseAppEvent,
-): Promise<{ status: number; body: unknown }> {
+): Promise<ExternalResponse> {
     const { sealed } = await getEncryptionProvider().sealEvent({
         proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
         body: payload,
@@ -106,17 +109,15 @@ async function deliverViaEgressProxy(
     const result = (JSON.parse(text) as { status?: unknown; body?: unknown });
     const status = typeof result.status === 'number' ? result.status : 0;
     if (status < 200 || status >= 300) {
-        throw new Error(`Webhook request failed with status ${status}: ${typeof result.body === 'string' ? result.body : 'Unable to read error response'}`);
+        throw new Error(`Webhook request failed with status ${status}`);
     }
     logger.info('[handleAppMentionEvents] Delivered webhook through the egress transit proxy', {
         eventType: event.eventType,
         status,
     });
-    let body: unknown = result.body;
-    if (typeof body === 'string') {
-        try { body = body ? JSON.parse(body) : undefined; } catch { /* keep raw text */ }
-    }
-    return { status, body };
+    // The app's answer comes back encrypted for this lane (every string of it): only the facts
+    // a caller asks for are read, through gatewayAnswerFacts.
+    return { status, body: result.body, viaGateway: true };
 }
 
 export async function handleEventSubscriptionsForUsers(

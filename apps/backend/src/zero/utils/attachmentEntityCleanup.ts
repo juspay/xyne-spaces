@@ -4,6 +4,7 @@ import { deleteHeicRenditions, isHeicAttachment } from '@/services/heicRendition
 import { deleteVideoRenditions, isVideoMimetype } from '@/services/videoRenditionService';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
+import { readFacts } from '@/database/readFacts';
 import { zql } from '../queries';
 import type { UnreadableTransaction } from '../unreadableTransaction';
 
@@ -87,7 +88,17 @@ export async function cleanupDelayedMessageAttachmentsPrisma(
     },
   });
 
-  for (const attachment of attachments) {
+  // isHeicAttachment's rule: the MIME type, else the sealed file name's extension (a fact).
+  const facts = attachments.length
+    ? await readFacts(
+        'MessageAttachment',
+        attachments,
+        { originalFilename: { isHeic: derive.isHeic } },
+        attachments[0].workspaceId,
+      )
+    : [];
+
+  for (const [index, attachment] of attachments.entries()) {
     await db.messageAttachment.delete({ where: { id: attachment.id } });
     try {
       if (attachment.url) {
@@ -95,7 +106,7 @@ export async function cleanupDelayedMessageAttachmentsPrisma(
         if (attachment.thumbnailUrl) {
           await storageService.deleteFile(attachment.thumbnailUrl);
         }
-        if (isHeicAttachment(attachment.mimetype, attachment.originalFilename)) {
+        if (isHeicAttachment(attachment.mimetype, '') || (facts[index].originalFilename?.isHeic ?? false)) {
           await deleteHeicRenditions(attachment.url);
         }
         if (isVideoMimetype(attachment.mimetype)) {

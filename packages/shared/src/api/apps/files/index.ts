@@ -1,5 +1,6 @@
 import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
 
 // ─── Dashboard settings and admin APIs: activity aliases, client events, custom emojis, ──
 // ─── a channel's tag-generation config, and a file's metadata (bot token) ───────────────
@@ -17,7 +18,7 @@ export const files = route('/files', {
     params: z.object({ attachmentId: z.string().min(1) }),
     response: z.object({
       id: z.string(),
-      originalFilename: z.string(),
+      originalFilename: unreadableString(),
       mimetype: z.string(),
       size: z.number(),
       width: z.number().nullable(),

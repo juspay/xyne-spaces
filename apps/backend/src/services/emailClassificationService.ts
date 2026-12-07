@@ -7,7 +7,6 @@ import { logger } from '../utils/logger.js';
 import { resolveFormFieldDefinitionsForForm } from '../utils/fieldDefinition.js';
 import { EmailClassificationRepository } from '../database/repositories/emailClassificationRepository.js';
 import { DatabaseClient } from '../database/client.js';
-import { LLMClient, createUserMessage } from '@/agents/llmClient';
 import { AgentsConfig } from '../agents/config.js';
 import { logLLMCallStart, logLLMError } from '../agents/agentLogger.js';
 import type {
@@ -19,16 +18,22 @@ import type {
   PriorityClassificationResult,
 } from '../types/classification.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
+import { chatCompletion } from '@/services/llm/llmTransport';
+import { composeSafe } from '@/services/encryption/compose';
+import { readRowFacts } from '@/database/readFacts';
 import { ticketDuplicateService } from '@/services/ticketDuplicateService';
 import { decide } from '@/services/decision/decide';
 import type { DecisionEngine, DecisionTask, TaskFeature, TaskInput } from '@/services/decision/types';
 import {
   ActivityType,
-  OrgLLMServiceAccountPurpose,
   TicketPriority,
   FormContextType,
   FormEntityType,
   FormFieldType,
+  OrgLLMServiceAccountPurpose,
+  UnreadableString,
+  priorityPromptTemplate,
+  derive,
 } from '@xyne/shared';
 import {
   findFormEntityValues,
@@ -37,6 +42,9 @@ import {
 
 const AGENT_NAME = 'EmailClassification';
 const PRIORITY_AGENT_NAME = 'EmailPriorityClassification';
+/** The LiteLLM client these agents used: 120s per call, up to 5 attempts with backoff 2s..16s. */
+const LLM_TIMEOUT_MS = 120_000;
+const LLM_RETRY = { maxAttempts: 5, baseDelay: 2000, maxDelay: 16000 };
 const AI_FORM_FIELD_SKIP_KEYS = new Set(['summary', 'parse_reason', 'priority', 'confidence', 'reasoning']);
 
 const OTHER_CATEGORY = 'other';
@@ -149,11 +157,11 @@ export class EmailClassificationService {
       // Category and priority in parallel. A category failure fails classification; a
       // priority failure only leaves priority unset, as classifyPriority does.
       const categoryPromise = config.classificationEnabled
-        ? decide(this.categoryTask(config, input), decideOptions)
+        ? this.categoryTask(config, input).then((task) => decide(task, decideOptions))
         : Promise.resolve(null);
 
       const priorityPromise = config.priorityClassificationEnabled
-        ? decide(this.priorityTask(config, input), decideOptions).catch((error) => {
+        ? this.priorityTask(config, input).then((task) => decide(task, decideOptions)).catch((error) => {
             logger.error('[PriorityClassification] Priority classification failed', {
               channelId,
               error: error instanceof Error ? error.message : error,
@@ -203,9 +211,11 @@ export class EmailClassificationService {
     channelId: string,
     emailSubject: string,
     emailBody: string,
-    customPrompt: string | null | undefined,
+    customPrompt: UnreadableString | null | undefined,
     modelName: string,
     ownerUserId?: string | null,
+    /** The desk's workspace: the custom prompt is sealed under its keys. */
+    workspaceId?: string,
   ): Promise<PriorityClassificationResult | null> {
     logger.info('[PriorityClassification] classifyPriority STARTED', {
       channelId,
@@ -213,14 +223,14 @@ export class EmailClassificationService {
       modelName,
     });
 
-    const prompt = this.buildPriorityPrompt(customPrompt, emailSubject, emailBody);
-
-    logger.info('[PriorityClassification] Prompt prepared', {
-      isCustomPrompt: !!customPrompt?.trim(),
-    });
-
     try {
-      const { output } = await this.runPriorityClassificationAgent(prompt, modelName, ownerUserId);
+      const prompt = await this.buildPriorityPrompt(customPrompt, emailSubject, emailBody, workspaceId);
+
+      logger.info('[PriorityClassification] Prompt prepared', {
+        isCustomPrompt: !!customPrompt,
+      });
+
+      const { output } = await this.runPriorityClassificationAgent(prompt, modelName, ownerUserId, workspaceId);
       const result = this.parsePriorityOutput(output);
       logger.info('[PriorityClassification] parsePriorityOutput completed', {
         hasResult: !!result,
@@ -240,28 +250,30 @@ export class EmailClassificationService {
     }
   }
 
-  /** The priority prompt with the email filled in; every engine gets exactly this. */
-  private buildPriorityPrompt(customPrompt: string | null | undefined, emailSubject: string, emailBody: string): string {
-    return customPrompt?.trim()
-      ? this.prepareCustomPrompt(customPrompt, emailSubject, emailBody)
-      : DEFAULT_PRIORITY_PROMPT
-          .replace('{subject}', emailSubject)
-          .replace('{body}', emailBody);
-  }
-
   /**
-   * Prepare custom prompt by replacing placeholders.
+   * The priority prompt with the email filled in; every engine gets exactly this. The desk's own
+   * prompt is sealed, so it is filled by the priorityPrompt template (which falls back to
+   * the default prompt when it has no text) and comes back sealed, one whole value.
    */
-  private prepareCustomPrompt(
-    customPrompt: string,
+  private async buildPriorityPrompt(
+    customPrompt: UnreadableString | null | undefined,
     emailSubject: string,
-    emailBody: string
-  ): string {
-    return customPrompt
-      .replace(/\{\{subject\}\}/gi, emailSubject)
-      .replace(/\{\{body\}\}/gi, emailBody)
-      .replace(/\{subject\}/gi, emailSubject)
-      .replace(/\{body\}/gi, emailBody);
+    emailBody: string,
+    workspaceId: string | undefined,
+  ): Promise<string | UnreadableString> {
+    if (!customPrompt) {
+      return DEFAULT_PRIORITY_PROMPT.replace('{subject}', emailSubject).replace('{body}', emailBody);
+    }
+    if (!workspaceId) throw new Error('Priority prompt: the desk workspace is required for its custom prompt');
+    const result = await composeSafe(
+      {
+        template: priorityPromptTemplate,
+        inputs: { customPrompt, defaultPrompt: DEFAULT_PRIORITY_PROMPT, subject: emailSubject, body: emailBody },
+      },
+      { workspaceId },
+    );
+    if (result.unchanged) throw new Error('Priority prompt: compose returned unchanged without a current value');
+    return result.value;
   }
 
   /**
@@ -557,7 +569,7 @@ export class EmailClassificationService {
   async evaluationTask(feature: TaskFeature, input: TaskInput): Promise<DecisionTask<unknown> | null> {
     const config = await this.repo.findConfigByChannelId(input.channelId);
     if (!config) return null;
-    return feature === 'email_category' ? this.categoryTask(config, input) : this.priorityTask(config, input);
+    return feature === 'email_category' ? await this.categoryTask(config, input) : await this.priorityTask(config, input);
   }
 
   /**
@@ -565,20 +577,36 @@ export class EmailClassificationService {
    * email as user; XOR and Jev get the same two, plus the answer list they need: the desk's
    * mapping rows and other. Not put to them when the desk has no mappings or no prompt.
    */
-  private categoryTask(config: ClassificationConfig, input: TaskInput): DecisionTask<ClassificationRawOutput> {
-    const { mappings, categoryField, subCategoryField, classificationPrompt } = config;
+  private async categoryTask(config: ClassificationConfig, input: TaskInput): Promise<DecisionTask<ClassificationRawOutput>> {
+    const { mappings, categoryField, subCategoryField, classificationPrompt, workspaceId } = config;
     const userMessage = buildUserMessage(input);
     const criteria = {
       ...Object.fromEntries(mappings.map(m => [m.id, m.subCategory ? `${m.category}: ${m.subCategory}` : m.category])),
       [OTHER_CATEGORY]: 'Other',
     };
-    const askable = mappings.length > 0 && classificationPrompt.trim().length > 0;
+    // The prompt is sealed: whether it has text comes as a fact.
+    const promptHasText =
+      typeof classificationPrompt === 'string'
+        ? classificationPrompt.trim().length > 0
+        : !(
+            await readRowFacts(
+              'EmailChannelPreference',
+              { classificationPrompt },
+              { classificationPrompt: { textIsEmpty: derive.textIsEmpty } },
+              workspaceId,
+            )
+          ).classificationPrompt?.textIsEmpty;
+    const askable = mappings.length > 0 && promptHasText;
 
     return {
       feature: 'email_category',
       input,
       question: askable
-        ? { state: userMessage, questions: { category: { type: 'choice', instructions: classificationPrompt, criteria } } }
+        ? {
+            state: userMessage,
+            questions: { category: { type: 'choice', instructions: classificationPrompt, criteria } },
+            workspaceId,
+          }
         : null,
       readAnswers: ({ category }) => {
         if (category?.type !== 'choice') return null;
@@ -594,6 +622,7 @@ export class EmailClassificationService {
           userMessage,
           input.modelName,
           config.ownerUserId,
+          workspaceId,
         );
         return { answer: output, model, usage };
       },
@@ -611,8 +640,9 @@ export class EmailClassificationService {
    * system and PRIORITY_USER_MESSAGE as user; XOR and Jev get the same two as a score over
    * LOW..CRITICAL.
    */
-  private priorityTask(config: ClassificationConfig, input: TaskInput): DecisionTask<PriorityClassificationResult> {
-    const prompt = this.buildPriorityPrompt(config.priorityClassificationPrompt, input.emailSubject, input.emailBody);
+  private async priorityTask(config: ClassificationConfig, input: TaskInput): Promise<DecisionTask<PriorityClassificationResult>> {
+    const { workspaceId } = config;
+    const prompt = await this.buildPriorityPrompt(config.priorityClassificationPrompt, input.emailSubject, input.emailBody, workspaceId);
 
     return {
       feature: 'email_priority',
@@ -620,6 +650,7 @@ export class EmailClassificationService {
       question: {
         state: prompt,
         questions: { priority: { type: 'score', instructions: PRIORITY_USER_MESSAGE, criteria: PRIORITY_LEVELS } },
+        workspaceId,
       },
       readAnswers: ({ priority }, engine) =>
         priority?.type === 'score'
@@ -630,64 +661,87 @@ export class EmailClassificationService {
             }
           : null,
       askLlm: async () => {
-        const { output, model, usage } = await this.runPriorityClassificationAgent(prompt, input.modelName, config.ownerUserId);
+        const { output, model, usage } = await this.runPriorityClassificationAgent(prompt, input.modelName, config.ownerUserId, workspaceId);
         return { answer: this.parsePriorityOutput(output), model, usage };
       },
       toLabel: result => result.priority,
     };
   }
 
+  /**
+   * The desk's classification prompt (sealed) as system and the email as user, through
+   * chatCompletion with the request the agent made before: temperature 0.1, 8192 tokens, no
+   * thinking, retried with backoff.
+   */
   private async runClassificationAgent(
-    systemPrompt: string,
+    systemPrompt: string | UnreadableString,
     userMessage: string,
     modelName: string,
-    ownerUserId?: string | null,
+    ownerUserId: string | null | undefined,
+    workspaceId: string,
   ): Promise<LlmOutput> {
-    const credential = await orgLLMCredentialService.getCredentialByUserId(
+    const content = await this.callLlm({
+      agentName: AGENT_NAME,
+      systemPrompt,
+      userMessage,
+      modelName,
       ownerUserId,
+      workspaceId,
+      maxTokens: 8192,
+    });
+    return { output: this.parseClassificationOutput(content.text), model: modelName, usage: content.usage };
+  }
+
+  /** One chat completion on the desk owner's LiteLLM credential, retried as the agents' client did. */
+  private async callLlm(request: {
+    agentName: string;
+    systemPrompt: string | UnreadableString;
+    userMessage: string;
+    modelName: string;
+    ownerUserId: string | null | undefined;
+    workspaceId: string | undefined;
+    maxTokens: number;
+  }): Promise<{ text: string; usage: LlmOutput['usage'] }> {
+    const credential = await orgLLMCredentialService.getCredentialByUserId(
+      request.ownerUserId,
       OrgLLMServiceAccountPurpose.DEFAULT,
     );
     if (!credential) {
       throw new Error('LiteLLM credentials are not configured for this organization');
     }
 
-    // Create fresh LLM client (following codebase pattern - no caching)
-    const llmClient = new LLMClient({
-      provider: {
-        type: 'litellm',
-        config: {
-          apiKey: credential.apiKey,
-          baseUrl: credential.baseUrl,
-          timeout: 120000,
-          retries: 1,
-        },
-      },
-      defaultModel: modelName,
-      temperature: 0.1,
-      retry: { maxAttempts: 5, baseDelay: 2000, maxDelay: 16000, exponentialBackoff: true },
-    });
-
-    logLLMCallStart(AGENT_NAME, modelName, 'ORG_LITELLM_SERVICE_ACCOUNT');
-    try {
-      const response = await llmClient.generate({
-        messages: [createUserMessage(userMessage)],
-        systemPrompt,
-        parameters: {
-          temperature: 0.1,
-          maxTokens: 8192,
-        },
-        extraBody: {
-          chat_template_kwargs: {
-            enable_thinking: false,
+    logLLMCallStart(request.agentName, request.modelName, 'ORG_LITELLM_SERVICE_ACCOUNT');
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const { content, usage } = await chatCompletion({
+          credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
+          model: request.modelName,
+          messages: [
+            { role: 'system', content: request.systemPrompt },
+            { role: 'user', content: request.userMessage },
+          ],
+          ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
+          options: {
+            temperature: 0.1,
+            max_tokens: request.maxTokens,
+            chat_template_kwargs: { enable_thinking: false },
           },
-        },
-      });
-
-      logger.info(`[${AGENT_NAME}] Success`, { chars: response.content.length });
-      return { output: this.parseClassificationOutput(response.content), model: response.model, usage: response.usage };
-    } catch (error) {
-      logLLMError(AGENT_NAME, error);
-      throw error;
+          timeoutMs: LLM_TIMEOUT_MS,
+          operation: request.agentName,
+        });
+        logger.info(`[${request.agentName}] Success`, { chars: content.length });
+        return {
+          text: content,
+          usage: { promptTokens: usage?.prompt_tokens ?? 0, completionTokens: usage?.completion_tokens ?? 0 },
+        };
+      } catch (error) {
+        if (attempt >= LLM_RETRY.maxAttempts) {
+          logLLMError(request.agentName, error);
+          throw error;
+        }
+        const delay = Math.min(LLM_RETRY.maxDelay, LLM_RETRY.baseDelay * 2 ** (attempt - 1));
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
     }
   }
 
@@ -722,68 +776,27 @@ export class EmailClassificationService {
 
   // ─── Priority Classification Helpers ──────────────────────────────────────
 
+  /**
+   * The priority prompt with the email filled in (sealed when the desk wrote its own) as system
+   * and PRIORITY_USER_MESSAGE as user: temperature 0.1, 4096 tokens, no thinking.
+   */
   private async runPriorityClassificationAgent(
-    systemPrompt: string,
+    systemPrompt: string | UnreadableString,
     modelName: string,
     ownerUserId?: string | null,
+    workspaceId?: string,
   ): Promise<LlmOutput> {
-    const credential = await orgLLMCredentialService.getCredentialByUserId(
-      ownerUserId,
-      OrgLLMServiceAccountPurpose.DEFAULT,
-    );
-    if (!credential) {
-      logger.error('[PriorityClassification] Org LiteLLM credentials are not configured');
-      throw new Error('LiteLLM credentials not configured');
-    }
-
-    logger.info('[PriorityClassification] Starting LLM call', {
+    logger.info('[PriorityClassification] Starting LLM call', { modelName });
+    const content = await this.callLlm({
+      agentName: PRIORITY_AGENT_NAME,
+      systemPrompt,
+      userMessage: PRIORITY_USER_MESSAGE,
       modelName,
+      ownerUserId,
+      workspaceId,
+      maxTokens: 4096,
     });
-
-    // Create fresh LLM client (following codebase pattern - no caching)
-    const llmClient = new LLMClient({
-      provider: {
-        type: 'litellm',
-        config: {
-          apiKey: credential.apiKey,
-          baseUrl: credential.baseUrl,
-          timeout: 120000,
-          retries: 1,
-        },
-      },
-      defaultModel: modelName,
-      temperature: 0.1,
-      retry: { maxAttempts: 5, baseDelay: 2000, maxDelay: 16000, exponentialBackoff: true },
-    });
-
-    logLLMCallStart(PRIORITY_AGENT_NAME, modelName, 'ORG_LITELLM_SERVICE_ACCOUNT');
-    try {
-      const response = await llmClient.generate({
-        messages: [createUserMessage(PRIORITY_USER_MESSAGE)],
-        systemPrompt,
-        parameters: {
-          temperature: 0.1,
-          maxTokens: 4096,
-        },
-        extraBody: {
-          chat_template_kwargs: {
-            enable_thinking: false,
-          },
-        },
-      });
-
-      logger.info('[PriorityClassification] LLM call successful', {
-        hasContent: !!response.content,
-      });
-      return { output: this.parseClassificationOutput(response.content), model: response.model, usage: response.usage };
-    } catch (error) {
-      logLLMError(PRIORITY_AGENT_NAME, error);
-      logger.error('[PriorityClassification] LLM call failed', {
-        error: error instanceof Error ? error.message : error,
-        modelName,
-      });
-      throw error;
-    }
+    return { output: this.parseClassificationOutput(content.text), model: modelName, usage: content.usage };
   }
 
   private parsePriorityOutput(rawOutput: ClassificationRawOutput): PriorityClassificationResult | null {
@@ -809,7 +822,6 @@ export class EmailClassificationService {
     // Parse and validate priority
     const priorityStr = String(priorityRaw).trim().toUpperCase();
     logger.info('[PriorityClassification] Parsed priority string', {
-      original: priorityRaw,
       parsed: priorityStr,
     });
 

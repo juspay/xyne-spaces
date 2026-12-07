@@ -1,6 +1,7 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 /**
  * Reads and writes both use `accessibleTicketWhere`; `workspaceId` alone let any member read
@@ -10,7 +11,7 @@ export class TicketsACL extends BaseQueryACL<
   Prisma.TicketWhereInput,
   Prisma.TicketUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

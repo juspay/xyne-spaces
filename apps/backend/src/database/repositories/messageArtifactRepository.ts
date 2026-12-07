@@ -1,12 +1,15 @@
-import type { Prisma } from '@prisma/client';
 import {
+  derive,
   getSlashCommandArtifactDiagnosticKey,
-  getSlashCommandArtifactProjection,
   MessageArtifactStatus,
-  withSlashCommandArtifactEndedCall,
+  slashArtifactEndedCallTemplate,
+  slashArtifactPreviewTemplate,
   type SlashCommandArtifactEndedCall,
 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
+import type { DbTx } from '@/database/db';
+import { readRowFacts } from '@/database/readFacts';
+import { composeSafe } from '@/services/encryption/compose';
 
 export type MessageArtifactLifecycleStatus =
   | MessageArtifactStatus.ACTIVE
@@ -24,7 +27,7 @@ export type MessageArtifactLifecycleStatus =
  * content never carries them.
  */
 export const syncMessageArtifact = async (
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   messageId: string,
   expectedChannelId?: string
 ): Promise<void> => {
@@ -44,7 +47,12 @@ export const syncMessageArtifact = async (
     },
   });
 
-  const projection = getSlashCommandArtifactProjection(message?.content);
+  // The content is sealed: whether it is an artifact card (and which command) is a fact; the
+  // preview text is composed from it below.
+  const facts = message
+    ? await readRowFacts('Message', message, { content: { slashArtifactCommand: derive.slashArtifactCommand } }, message.workspaceId)
+    : null;
+  const command = facts?.content?.slashArtifactCommand ?? null;
 
   // `visibleTo` messages are scoped to one viewer, so they never earn a
   // channel-wide artifact. Keeping them out is what lets the artifact ACL skip
@@ -53,7 +61,7 @@ export const syncMessageArtifact = async (
     !message ||
     message.isDeleted ||
     message.visibleTo ||
-    !projection ||
+    !command ||
     !message.conversation?.channelId
   ) {
     await tx.messageArtifact.deleteMany({ where: { messageId } });
@@ -69,15 +77,20 @@ export const syncMessageArtifact = async (
     return;
   }
 
+  const preview = await composeSafe(
+    { template: slashArtifactPreviewTemplate, inputs: { content: message.content } },
+    { workspaceId: message.workspaceId },
+  );
   const projected = {
     workspaceId: message.workspaceId,
     messageId: message.messageId,
     channelId: message.conversation.channelId,
     conversationId: message.conversationId,
     isInitialMessage: message.conversation.initialMessageId === message.messageId,
-    messagePreview: projection.messagePreview,
+    // Never `unchanged`: no `current` is passed.
+    messagePreview: preview.unchanged ? '' : preview.value,
     messageCreatedAt: message.createdAt,
-    command: projection.command,
+    command,
   };
 
   const now = new Date();
@@ -102,7 +115,7 @@ export const syncMessageArtifact = async (
  * webhook from a previous call cannot close the side effect of a newer one.
  */
 export const setSlashCommandArtifactLifecycle = async (
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   params: {
     messageId: string;
     channelId: string;
@@ -162,13 +175,21 @@ export const setSlashCommandArtifactLifecycle = async (
   if (endedCall) {
     const message = await tx.message.findUnique({
       where: { messageId },
-      select: { content: true },
+      select: { content: true, workspaceId: true },
     });
+    // Composed from the sealed content; `current` makes a no-op rewrite come back unchanged.
     const content = message?.content
-      ? withSlashCommandArtifactEndedCall(message.content, endedCall)
+      ? await composeSafe(
+          {
+            template: slashArtifactEndedCallTemplate,
+            inputs: { content: message.content, endedCall: { ...endedCall } },
+            current: message.content,
+          },
+          { workspaceId: message.workspaceId },
+        )
       : null;
-    if (content && content !== message?.content) {
-      await tx.message.update({ where: { messageId }, data: { content } });
+    if (content && !content.unchanged) {
+      await tx.message.update({ where: { messageId }, data: { content: content.value } });
     }
   }
 

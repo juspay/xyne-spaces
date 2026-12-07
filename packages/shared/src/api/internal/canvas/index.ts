@@ -1,5 +1,6 @@
 import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
 
 // ─── Internal canvas read/update (/internal/canvas/...): S2S key (Claw's MCP tools), acting ─────
 // ─── for the user named by `x-user-id`. The body is open: the controller checks it itself. ─────
@@ -13,7 +14,8 @@ export const canvas = route('/canvas', {
     method: 'GET',
     path: '/view/:canvasId',
     params: canvasId,
-    response: z.object({ id: z.string(), title: z.string(), markdown: z.string(), url: z.string() }),
+    // `title` is sealed (Canvas.title): opened as the answer goes out.
+    response: z.object({ id: z.string(), title: unreadableString(), markdown: z.string(), url: z.string() }),
   },
   /** Replaces the canvas's content with `markdown`, when the acting user can edit it. */
   update: {
@@ -21,6 +23,6 @@ export const canvas = route('/canvas', {
     path: '/view/:canvasId',
     params: canvasId,
     body: z.unknown(),
-    response: z.object({ id: z.string(), title: z.string(), url: z.string() }),
+    response: z.object({ id: z.string(), title: unreadableString(), url: z.string() }),
   },
 });

@@ -1,12 +1,3 @@
-import {
-  makeLiteLLMProvider,
-  generateRunId,
-  generateTraceId,
-  run,
-  type Agent,
-  type RunConfig,
-  type RunState,
-} from '@/agents/llmClient';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { OrgLLMServiceAccountPurpose, NudgeKind, SurfaceAreaType } from '@xyne/shared';
@@ -15,7 +6,9 @@ import {
   type ProactiveNudgeOutputLenient,
 } from '@/services/nudges/proactiveNudgeSchemas';
 import { compileFallbackPrompt, getPromptFromLangfuse } from '@/agents/xyne-ai/langfuse/index.js';
-import { createAgentEventLogger } from '@/agents/agentLogger';
+import { logLLMCallStart, logLLMError } from '@/agents/agentLogger';
+import { chatCompletion } from '@/services/llm/llmTransport';
+import { sealedJson, type ShapedSealed } from '@/services/llm/sealedPrompt';
 import type {
   ExplicitNudgeAction,
   MessageNudgeEvaluationContext,
@@ -23,7 +16,7 @@ import type {
   NudgeCandidate,
   NudgeDefinition,
 } from '../types';
-import { isEligibleMessage, buildMessageNudgeContext } from './helpers';
+import { isEligibleMessage, buildMessageNudgeContext, nudgeText, readNudgeMessageText } from './helpers';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 
 const CREATE_TICKET_PROMPT_NAME = 'nudge_create_ticket_from_message';
@@ -33,12 +26,17 @@ type CreateTicketNudgeLLMContext = {
   messageId: string;
   channelId: string;
   projectId: string;
+  /** The workspace whose keys the input's sealed message bodies are under. */
+  workspaceId: string | null;
 };
+
+/** A message body in the input: sealed (HTML stripped inside the compose) or plain. */
+type NudgeInputText = string | ShapedSealed;
 
 type CreateTicketNudgeLLMInput = {
   current_message: {
     id: string;
-    text: string;
+    text: NudgeInputText;
     author_user_id: string;
     author_display_name: string;
     timestamp_iso: string;
@@ -48,7 +46,7 @@ type CreateTicketNudgeLLMInput = {
   };
   current_thread_messages: Array<{
     id: string;
-    text: string;
+    text: NudgeInputText;
     author_user_id: string;
     author_display_name: string;
     timestamp_iso: string;
@@ -86,11 +84,6 @@ async function runCreateTicketNudgeExtraction(
   modelName: string,
 ): Promise<ProactiveNudgeOutputLenient> {
   const systemPrompt = await resolveCreateTicketPrompt();
-  const agent: Agent<CreateTicketNudgeLLMContext, ProactiveNudgeOutputLenient> = {
-    name: 'CreateTicketFromMessageNudgeAgent',
-    instructions: () => systemPrompt,
-    modelConfig: { temperature: 0.1 },
-  };
 
   const credential = await orgLLMCredentialService.getCredentialByProjectId(
     context.projectId,
@@ -99,42 +92,32 @@ async function runCreateTicketNudgeExtraction(
   if (!credential) {
     throw new Error('LiteLLM credentials are not configured for this organization');
   }
-  const provider = makeLiteLLMProvider(credential.baseUrl, credential.apiKey);
-  const initialState: RunState<CreateTicketNudgeLLMContext> = {
-    runId: generateRunId(),
-    traceId: generateTraceId(),
-    messages: [{ role: 'user', content: JSON.stringify(input, null, 2) }],
-    currentAgentName: 'CreateTicketFromMessageNudgeAgent',
-    context,
-    turnCount: 0,
-  };
 
-  const runConfig: RunConfig<CreateTicketNudgeLLMContext> = {
-    agentRegistry: new Map([['CreateTicketFromMessageNudgeAgent', agent]]),
-    modelProvider: provider as RunConfig<CreateTicketNudgeLLMContext>['modelProvider'],
-    maxTurns: 2,
-    modelOverride: modelName,
-    onEvent: createAgentEventLogger('CreateTicketNudge', 'ORG_LITELLM_SERVICE_ACCOUNT'),
-  };
-
-  const result = await run(initialState, runConfig);
-
-  if (result.outcome.status === 'completed') {
-    const output = result.outcome.output;
-    if (typeof output === 'string') {
-      const cleaned = output.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-      const jsonPayload = jsonMatch ? jsonMatch[0] : cleaned;
-      return NudgeOutputSchemaLenient.parse(JSON.parse(jsonPayload));
-    }
-    return NudgeOutputSchemaLenient.parse(output);
+  // The input holds sealed message bodies: built as JSON by a compose, sent as one sealed part.
+  const userInput = await sealedJson(input, { workspaceId: context.workspaceId ?? '', indent: 2 });
+  logLLMCallStart('CreateTicketNudge', modelName, 'ORG_LITELLM_SERVICE_ACCOUNT');
+  let output: string;
+  try {
+    ({ content: output } = await chatCompletion({
+      credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
+      model: modelName,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userInput },
+      ],
+      ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
+      options: { temperature: 0.1 },
+      operation: 'CreateTicketFromMessageNudgeAgent',
+    }));
+  } catch (error) {
+    logLLMError('CreateTicketNudge', error);
+    throw new Error(`Create-ticket nudge extraction failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  if (result.outcome.status === 'error') {
-    throw new Error(`Create-ticket nudge extraction failed: ${result.outcome.error._tag}`);
-  }
-
-  throw new Error('Create-ticket nudge extraction interrupted.');
+  const cleaned = output.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  const jsonPayload = jsonMatch ? jsonMatch[0] : cleaned;
+  return NudgeOutputSchemaLenient.parse(JSON.parse(jsonPayload));
 }
 
 export const createTicketFromMessage: NudgeDefinition<
@@ -180,11 +163,13 @@ export const createTicketFromMessage: NudgeDefinition<
       select: { id: true, name: true },
     });
     const userMap = new Map(users.map((u) => [u.id, u.name ?? 'Unknown']));
+    // The event no longer carries the message's text: its sealed body is re-read by id.
+    const current = await readNudgeMessageText(context.message.messageId);
 
     const input: CreateTicketNudgeLLMInput = {
       current_message: {
         id: context.message.messageId,
-        text: context.message.messageText,
+        text: current.text,
         author_user_id: context.message.senderId,
         author_display_name: userMap.get(context.message.senderId) ?? 'Unknown',
         timestamp_iso: payload.messageCreatedAt,
@@ -194,7 +179,7 @@ export const createTicketFromMessage: NudgeDefinition<
       },
       current_thread_messages: context.threadMessages.map((tm) => ({
         id: tm.messageId,
-        text: tm.content,
+        text: nudgeText(tm.content),
         author_user_id: tm.senderId,
         author_display_name: userMap.get(tm.senderId) ?? 'Unknown',
         timestamp_iso: tm.createdAt.toISOString(),
@@ -206,6 +191,7 @@ export const createTicketFromMessage: NudgeDefinition<
       messageId: context.message.messageId,
       channelId: context.message.channelId,
       projectId: context.message.projectId,
+      workspaceId: current.workspaceId,
     }, context.modelName ?? 'glm-flash-experimental');
 
     const createTicketNudges = (output.nudges ?? []).filter(
@@ -221,13 +207,12 @@ export const createTicketFromMessage: NudgeDefinition<
     });
 
     const primaryNudge = createTicketNudges[0];
+    // Fallbacks are generic: a nudge row carries no sealed message text.
     const title =
       (typeof primaryNudge.title === 'string' && primaryNudge.title.trim()) ||
-      context.message.messageText.slice(0, 120) ||
       'Create a ticket';
     const description =
       (typeof primaryNudge.description === 'string' && primaryNudge.description.trim()) ||
-      context.message.messageText ||
       'No description provided.';
 
     const createAction = primaryNudge.suggested_actions?.find(

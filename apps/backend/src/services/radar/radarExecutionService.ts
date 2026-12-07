@@ -2,8 +2,12 @@ import type { Prisma } from '@prisma/client';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { extractGroupMentions, extractUserMentions } from '@/utils/mentionParser';
-import { AttachmentEntityType } from '@xyne/shared';
+import { AttachmentEntityType, type UnreadableString, derive } from '@xyne/shared';
+import { joined, shaped } from '@/services/llm/sealedPrompt';
+
+/** An attachment as the parser reads it, "[image: <name>]", kept in parts: the name is sealed. */
+type AttachmentLabel = readonly (string | UnreadableString)[];
+import { readFacts } from '@/database/readFacts';
 import {
   radarParser,
   type ParserOpenItem,
@@ -211,9 +215,26 @@ class RadarExecutionService {
       if (window.length === 0) {
         return; // drained — the job may complete
       }
+      // The content is sealed: the mentions and links come as facts, one call for the window.
+      const windowFacts = await readFacts(
+        'Message',
+        window,
+        { content: { userIds: derive.userIds, groupIds: derive.groupIds, allUrls: derive.allUrls } },
+        window[0].workspaceId,
+      );
+
       // Before the gate, so a PR link is remembered even in a pass the parser
       // skips; a merge later finds this thread by that link. Never throws.
-      await recordPrLinks(scope, window);
+      await recordPrLinks(
+        scope,
+        window.map((m, index) => ({
+          messageId: m.messageId,
+          conversationId: m.conversationId,
+          urls: windowFacts[index]?.content?.allUrls ?? [],
+          createdAt: m.createdAt,
+          workspaceId: m.workspaceId,
+        })),
+      );
 
       // Gate: four deterministic branches — a tracked scope (any reply may move
       // a ball), an untracked one with a resolved @mention of a person or of a
@@ -227,7 +248,7 @@ class RadarExecutionService {
       // Per-message mentions feed both the gate and the parser's closed
       // assignment sources (pendingOn may only come from these + self-claim).
       const mentionsByMessage = new Map(
-        window.map(m => [m.messageId, extractUserMentions(m.content)]),
+        window.map((m, index) => [m.messageId, windowFacts[index]?.content?.userIds ?? []]),
       );
       const mentionedUserIds = [...new Set([...mentionsByMessage.values()].flat())];
 
@@ -238,7 +259,7 @@ class RadarExecutionService {
       // item would be handed to something that can never resolve it. With no
       // assignee to infer, the parser creates it with pendingOn: [].
       const groupsByMessage = new Map(
-        window.map(m => [m.messageId, extractGroupMentions(m.content)]),
+        window.map((m, index) => [m.messageId, windowFacts[index]?.content?.groupIds ?? []]),
       );
       const mentionedGroupIds = [...new Set([...groupsByMessage.values()].flat())];
 
@@ -301,8 +322,14 @@ class RadarExecutionService {
           // Already-consumed messages just below the watermark, sent as
           // read-only context so the model understands mid-thread windows.
           const context = await this.loadContextMessages(messageScope, floor);
+          const contextFacts = await readFacts(
+            'Message',
+            context,
+            { content: { userIds: derive.userIds } },
+            window[0].workspaceId,
+          );
           const contextMentions = new Map(
-            context.map(m => [m.messageId, extractUserMentions(m.content)]),
+            context.map((m, index) => [m.messageId, contextFacts[index]?.content?.userIds ?? []]),
           );
           // id -> name for everyone involved so far, so the model can match
           // a name typed in prose to an id (history-based assignment).
@@ -432,6 +459,7 @@ class RadarExecutionService {
               }
               return feedback.length > 0 ? feedback.join('\n\n') : null;
             },
+            window[0].workspaceId,
           );
           run.proposedOps = transitions.operations;
           run.assessment = transitions.assessment;
@@ -761,7 +789,7 @@ class RadarExecutionService {
    * read the file; it says one exists, which is enough for the model to read it
    * together with the words around it.
    */
-  private async loadAttachments(messageIds: string[]): Promise<Map<string, string[]>> {
+  private async loadAttachments(messageIds: string[]): Promise<Map<string, AttachmentLabel[]>> {
     if (messageIds.length === 0) return new Map();
     const rows = await prisma.messageAttachment.findMany({
       where: {
@@ -771,7 +799,7 @@ class RadarExecutionService {
       },
       select: { entityId: true, originalFilename: true, mimetype: true },
     });
-    const byMessage = new Map<string, string[]>();
+    const byMessage = new Map<string, AttachmentLabel[]>();
     for (const row of rows) {
       const kind = row.mimetype.startsWith('image/')
         ? 'image'
@@ -779,7 +807,8 @@ class RadarExecutionService {
           ? 'video'
           : 'file';
       const list = byMessage.get(row.entityId) ?? [];
-      list.push(`[${kind}: ${row.originalFilename}]`);
+      // The file name is sealed: the label stays in parts, joined inside the prompt's compose.
+      list.push([`[${kind}: `, row.originalFilename, ']']);
       byMessage.set(row.entityId, list);
     }
     return byMessage;
@@ -789,7 +818,7 @@ class RadarExecutionService {
     window: Array<{
       messageId: string;
       senderId: string | null;
-      content: string;
+      content: UnreadableString;
       createdAt: Date;
       conversationId: string;
       conversation: { initialMessageId: string } | null;
@@ -797,15 +826,18 @@ class RadarExecutionService {
     }>,
     mentionsByMessage: Map<string, string[]>,
     nameById: Map<string, string>,
-    attachmentsByMessage: Map<string, string[]>,
+    attachmentsByMessage: Map<string, AttachmentLabel[]>,
     threadLabels: Map<string, string>,
   ): ParserWindowMessage[] {
     return window.map(m => ({
       id: m.messageId,
       author: { id: m.senderId ?? 'unknown', name: m.sender?.name ?? 'Unknown' },
-      text: [stripHtml(m.content), ...(attachmentsByMessage.get(m.messageId) ?? [])]
-        .filter(Boolean)
-        .join(' '),
+      // The body is sealed: HTML to text and joining with the attachment labels happen in the
+      // prompt's compose.
+      text: joined([
+        shaped(m.content, { steps: ['stripHtml'] }),
+        ...(attachmentsByMessage.get(m.messageId) ?? []).flatMap(label => [' ', ...label]),
+      ]),
       mentions: (mentionsByMessage.get(m.messageId) ?? []).map(id => ({
         id,
         name: nameById.get(id) ?? id,

@@ -1,5 +1,6 @@
 import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
 
 /**
  * The channel ids of a listBySender query: `channelIds` (comma-separated), `channelId`
@@ -91,6 +92,22 @@ export const ticket = route('/ticket', {
       items: z.array(z.record(z.string(), z.unknown())),
       nextCursor: z.string().nullable().optional(),
       hasMore: z.boolean(),
+    }),
+  },
+  /**
+   * GET /apps/ticket/:xyneId (a xyneId or an id): the ticket row with its users, custom form data and
+   * history. Last: its one-segment `:xyneId` would capture `/boards` and `/listBySender`. The
+   * description is sealed; a DESCRIPTION history row's change is sealed too (its `{ field,
+   * oldValue, newValue }` as JSON text), so it comes as `valueText`, with `value` null.
+   */
+  info: {
+    method: 'GET',
+    path: '/:xyneId',
+    params: z.object({ xyneId: z.string() }),
+    query: z.object({ historyLimit: z.string().optional() }),
+    response: z.looseObject({
+      description: unreadableString().nullable(),
+      history: z.array(z.looseObject({ value: z.unknown(), valueText: unreadableString().optional() })),
     }),
   },
 });

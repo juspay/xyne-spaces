@@ -1,4 +1,3 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
 import {
   SDLC_FOLDER_FLAT_RELATION,
   SDLC_TRACK_FLAT_RELATION,
@@ -7,8 +6,9 @@ import {
 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { isCanvasInChannel, isTrackInChannel } from './sdlcChannelMembership';
+import type { DbOrTx } from '@/database/db';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+type Db = DbOrTx;
 
 export type EntityLinkActor = { workspaceId: string; userId: string };
 

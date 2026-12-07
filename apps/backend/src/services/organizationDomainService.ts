@@ -1,10 +1,10 @@
 import { randomUUID } from 'crypto';
-import { PrismaClient } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
 import { withWorkspaceScope } from '@/database/tenant/context';
 import { config } from '@/config/env';
 import { extractEmailDomain, isDomainAllowlisted, isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { OrganizationDomainVerificationStatus, Status, WorkspaceType } from '@xyne/shared';
+import type { Db } from '@/database/db';
 
 const MATCHABLE_DOMAIN_STATUSES = [
   OrganizationDomainVerificationStatus.PENDING,
@@ -73,7 +73,7 @@ export function isOrganizationPolicyError(
 }
 
 export class OrganizationDomainService {
-  private prisma: PrismaClient;
+  private prisma: Db;
   private readonly orgMemberLimit = config.orgMemberLimit;
 
   constructor() {

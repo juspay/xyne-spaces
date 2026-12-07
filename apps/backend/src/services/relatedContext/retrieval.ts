@@ -1,3 +1,4 @@
+import { UnreadableString } from '@xyne/shared';
 import { db } from '@/database/client';
 import type { ACLContext } from '@/database/acl/base-acl';
 import { logger } from '@/utils/logger';
@@ -5,6 +6,7 @@ import { stripHtml } from '@/agents/xyne-ai/tools/helpers';
 import { vespaService } from '@/services/vespaSearch';
 import {
   transformVespaResults,
+  type HitText,
   type TransformedSearchResult,
 } from '@/services/vespaSearch/resultTransform';
 import { SubApp, VespaDocType, type VespaSearchHit } from '@/vespa/src/types';
@@ -18,8 +20,23 @@ export interface Candidate {
   kind: CandidateKind;
   /** The search result the client opens, exactly as cmd+K would. */
   result: TransformedSearchResult;
-  /** Plain text Jev reads to decide how the candidate relates to the draft. */
-  text: string;
+  /**
+   * Text Jev reads to decide how the candidate relates to the draft: plain, or, when it holds
+   * sealed values, the parts it is made of, put together inside a compose (relatedContext).
+   */
+  text: string | SealedCandidateText;
+}
+
+/** One line of a candidate's text: plain parts and sealed values (HTML stripped in the compose). */
+export type CandidateLine = (string | { sealed: UnreadableString })[];
+
+/**
+ * A candidate's text that holds sealed values: a chat thread's first messages, or, when none
+ * of them has text (or it is not a thread), the search hit's lines.
+ */
+export interface SealedCandidateText {
+  messages?: UnreadableString[];
+  lines: CandidateLine[];
 }
 
 export interface RetrievalContext {
@@ -37,7 +54,8 @@ export interface RetrievalLimits {
 }
 
 /** Enough of each candidate for Jev to judge it, not so much that a long thread dominates. */
-const MAX_CANDIDATE_CHARS = 900;
+
+export const MAX_CANDIDATE_CHARS = 900;
 /** Opening message plus the first replies — where an answer usually is. */
 const THREAD_MESSAGES = 8;
 /**
@@ -99,6 +117,10 @@ const SEARCHES: Array<{
 
 const plain = (value: string | undefined): string =>
   stripHtml((value ?? '').replace(/<\/?hi>/gi, ''));
+
+/** A hit's text as a line part: plain text cleaned here, a sealed value cleaned in the compose. */
+const part = (value: HitText | undefined): CandidateLine[number] =>
+  value instanceof UnreadableString ? { sealed: value } : plain(value);
 
 const clip = (value: string): string =>
   value.length > MAX_CANDIDATE_CHARS ? `${value.slice(0, MAX_CANDIDATE_CHARS)}…` : value;
@@ -237,8 +259,8 @@ function withoutTicketThreads(
  * replies, which the matching hit alone does not show. Messages visible only to
  * someone else, and deleted ones, are left out.
  */
-async function threadTexts(conversationIds: string[]): Promise<Map<string, string>> {
-  const texts = new Map<string, string>();
+async function threadTexts(conversationIds: string[]): Promise<Map<string, UnreadableString[]>> {
+  const texts = new Map<string, UnreadableString[]>();
   const readThread = async (conversationId: string): Promise<void> => {
     // The thread came from the person's own search; a reply meant for someone else
     // still stays out.
@@ -248,10 +270,9 @@ async function threadTexts(conversationIds: string[]): Promise<Map<string, strin
       take: THREAD_MESSAGES,
       select: { content: true },
     });
-    const [opening, ...replies] = messages.map((m) => plain(m.content)).filter(Boolean);
-    if (!opening) return;
-    const lines = [`Opening message: ${opening}`, ...replies.map((r, i) => `Reply ${i + 1}: ${r}`)];
-    texts.set(conversationId, clip(lines.join('\n')));
+    // The content is sealed: stripping, dropping empty ones and labelling happen in the
+    // question's compose (quotedCandidateQuestion).
+    if (messages.length > 0) texts.set(conversationId, messages.map((m) => m.content));
   };
   for (let i = 0; i < conversationIds.length; i += THREAD_QUERY_CONCURRENCY) {
     await Promise.all(conversationIds.slice(i, i + THREAD_QUERY_CONCURRENCY).map(readThread));
@@ -259,27 +280,31 @@ async function threadTexts(conversationIds: string[]): Promise<Map<string, strin
   return texts;
 }
 
-function describe(kind: CandidateKind, result: TransformedSearchResult): string {
+function describeLines(kind: CandidateKind, result: TransformedSearchResult): CandidateLine[] {
   switch (kind) {
     case 'ticket': {
       const status = result.searchContext?.stageName ?? result.searchContext?.ticketStatus;
-      return clip(
-        [`Ticket: ${plain(result.title)}`, status && `Status: ${status}`, plain(result.context)]
-          .filter(Boolean)
-          .join('\n')
-      );
+      return [['Ticket: ', part(result.title)], status ? [`Status: ${status}`] : [], [part(result.context)]];
     }
     case 'canvas':
-      return clip(`Document: ${plain(result.title)}\n${plain(result.context)}`);
+      return [['Document: ', part(result.title)], [part(result.context)]];
     case 'call':
-      return clip(
-        [`Call: ${plain(result.title)}`, plain(result.subtitle), plain(result.context)]
-          .filter(Boolean)
-          .join('\n')
-      );
+      return [['Call: ', part(result.title)], [part(result.subtitle)], [part(result.context)]];
     default:
-      return clip(plain(result.context));
+      return [[part(result.context)]];
   }
+}
+
+/** A hit as Jev reads it: plain text when it holds no sealed value, else its lines. */
+function describe(kind: CandidateKind, result: TransformedSearchResult): string | SealedCandidateText {
+  const lines = describeLines(kind, result);
+  if (lines.some((line) => line.some((item) => typeof item !== 'string'))) return { lines };
+  return clip(
+    lines
+      .map((line) => line.join(''))
+      .filter(Boolean)
+      .join('\n')
+  );
 }
 
 /**
@@ -323,19 +348,24 @@ export async function retrieveCandidates(
     0,
     limits.perKind
   );
-  let texts = new Map<string, string>();
+  let texts = new Map<string, UnreadableString[]>();
   try {
     texts = await threadTexts(threads.map(([conversationId]) => conversationId));
   } catch (error) {
     logger.error('[RelatedContext] thread fetch failed', { error: describeError(error, draft) });
   }
 
-  const candidates: Candidate[] = threads.map(([conversationId, result]) => ({
-    id: `thread:${conversationId}`,
-    kind: 'thread',
-    result,
-    text: texts.get(conversationId) ?? describe('thread', result),
-  }));
+  const candidates: Candidate[] = threads.map(([conversationId, result]) => {
+    const messages = texts.get(conversationId);
+    const hit = describe('thread', result);
+    return {
+      id: `thread:${conversationId}`,
+      kind: 'thread',
+      result,
+      // The hit's own text stands in when none of the messages has text (in the compose).
+      text: messages ? { messages, lines: typeof hit === 'string' ? [[hit]] : hit.lines } : hit,
+    };
+  });
 
   for (const kind of ['ticket', 'canvas', 'call'] as const) {
     for (const result of hitsOf(kind)) {
