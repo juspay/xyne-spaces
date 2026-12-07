@@ -485,6 +485,20 @@ class CanvasAuthService {
             ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
             ...(folderId ? { folderId } : {}),
             ...(options?.metadata ? { metadata: options.metadata as Prisma.InputJsonValue } : {}),
+            // Nested creation authorizes the parent canvas first. A standalone
+            // participant create is ACL-checked before this batch's canvas exists.
+            ...(resolvedChannelId
+              ? {
+                  participants: {
+                    create: {
+                      channelId: resolvedChannelId,
+                      workspaceId,
+                      role: CanvasRole.VIEWER,
+                      canvasConnectId: connectId,
+                    },
+                  },
+                }
+              : {}),
           },
         }),
         db.connectGroup.create({

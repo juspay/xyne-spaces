@@ -9476,7 +9476,7 @@ export function createMutators(
     canvas: {
       create: defineContractMutator(
         'canvas.create',
-        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId, connectId } }) => {
+        async ({ tx, args: { id, title, channelId, shareWithChannel, folderId, projectId, visibility, content, timestamp, participantId, connectId } }) => {
           const now = timestamp;
           const {
             projectId: resolvedProjectId,
@@ -9538,6 +9538,20 @@ export function createMutators(
             updatedAt: now,
             ...(connectId ? { canvasConnectId: connectId } : {}),
           });
+
+          // Sharing is explicit: preserving a copy's channel is not a sharing grant.
+          if (resolvedChannelId && shareWithChannel === true) {
+            await tx.mutate.canvas_participants.insert({
+              workspaceId: authData.workspaceId,
+              id: `${participantId}-channel`,
+              canvasId: id,
+              channelId: resolvedChannelId,
+              role: CanvasRole.VIEWER,
+              joinedAt: now,
+              updatedAt: now,
+              ...(connectId ? { canvasConnectId: connectId } : {}),
+            });
+          }
           asyncTasks.push(async () => {
             try {
               logger.info('analytics_event', {
