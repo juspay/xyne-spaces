@@ -16,7 +16,7 @@ export type { AccessibleNode } from './contract/api/collections/index.js';
 export { appsContentFormatSchema, appsFlowInputSchema, appsChatPostMessageFields, refineAppsChatPostMessage, appsChatPostMessageBodySchema, appsChatPostEphemeralBodySchema, appsChatPostEphemeralResponseSchema, appsChatUpdateMessageBodySchema, appsChatActionResponseSchema, appsChatDeleteMessageBodySchema, appsChatAgentProgressBodySchema, appsChatAgentProgressResponseSchema } from './contract/api/apps/chat/index.js';
 export { memorySearchBodySchema, memoryUpdateBodySchema, memoryReplaceSessionBodySchema, memoryDeleteSessionsBodySchema } from './contract/api/memory/index.js';
 export { ANALYTICS_QUERY_COMPARISON_OPERATORS, ANALYTICS_QUERY_ENTITY_TYPES, ANALYTICS_QUERY_LOGICAL_OPERATORS, ANALYTICS_QUERY_MAX_LIMIT } from './contract/api/analytics-query/index.js';
-export type { AnalyticsQuery, AnalyticsQueryFieldCondition, AnalyticsQueryLogicalFilter } from './contract/api/analytics-query/index.js';
+export type { AnalyticsQuery, AnalyticsQueryEntityType, AnalyticsQueryFieldCondition, AnalyticsQueryLogicalFilter } from './contract/api/analytics-query/index.js';
 export { appsSlackChatDeleteBodySchema, appsSlackChatDeleteResponseSchema, appsSlackChatPostMessageBodySchema, appsSlackChatPostEphemeralBodySchema, appsSlackChatUpdateBodySchema } from './contract/api/apps/slack/index.js';
 export { activityPayloadSchema } from './contract/api/activity/index.js';
 export { authUser } from './contract/api/auth/index.js';

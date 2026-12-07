@@ -5,6 +5,7 @@ import {
   ANALYTICS_QUERY_ENTITY_TYPES,
   ANALYTICS_QUERY_LOGICAL_OPERATORS,
   type AnalyticsQuery,
+  type AnalyticsQueryEntityType,
   type AnalyticsQueryFieldCondition,
   type AnalyticsQueryLogicalFilter,
 } from '@xyne/spec';
@@ -13,12 +14,9 @@ import {
 // (contract/api/analytics-query). The names below are the query builder's.
 export { ANALYTICS_QUERY_MAX_LIMIT as MAX_QUERY_LIMIT } from '@xyne/spec';
 
-export const SUPPORTED_ENTITY_TYPES = ANALYTICS_QUERY_ENTITY_TYPES;
-
-export type SupportedEntityType = (typeof SUPPORTED_ENTITY_TYPES)[number];
-
-export function isSupportedEntityType(entityType: string): entityType is SupportedEntityType {
-  return (SUPPORTED_ENTITY_TYPES as readonly string[]).includes(entityType);
+/** The entity types the query may read are the contract's (ANALYTICS_QUERY_ENTITY_TYPES). */
+export function isSupportedEntityType(entityType: string): entityType is AnalyticsQueryEntityType {
+  return (ANALYTICS_QUERY_ENTITY_TYPES as readonly string[]).includes(entityType);
 }
 
 /**
@@ -50,9 +48,9 @@ export const ANALYTICS_ENTITIES = {
       'id', 'userId', 'userGroupId', 'boardId', 'activeTasks', 'totalTasks', 'createdAt', 'updatedAt', 'createdBy',
     ] satisfies readonly Prisma.UserWorkloadMappingScalarFieldEnum[],
   },
-} as const satisfies Record<SupportedEntityType, { model: Prisma.ModelName; columns: readonly string[] }>;
+} as const satisfies Record<AnalyticsQueryEntityType, { model: Prisma.ModelName; columns: readonly string[] }>;
 
-export function getPrismaModelName(entityType: SupportedEntityType): Prisma.ModelName {
+export function getPrismaModelName(entityType: AnalyticsQueryEntityType): Prisma.ModelName {
   return ANALYTICS_ENTITIES[entityType].model;
 }
 

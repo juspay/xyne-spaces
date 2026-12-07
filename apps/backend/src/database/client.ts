@@ -9,7 +9,6 @@ import { auditExtension } from '@/database/audit-extension';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import { setupMessageMetadataSync } from './middleware/messageMetadataSync';
 import { withAclExtension } from './tenant/acl-extension';
-import { readOnlyExtension } from './readOnlyExtension';
 import { withWorkspaceStamp } from './tenant/stamp';
 import { setupTicketActivityChannelSync } from './middleware/ticketActivityChannelSync';
 import { setupTicketCreatedActivity } from './middleware/ticketCreatedActivity';
@@ -20,44 +19,12 @@ import type { Db } from './db';
 import { sealedColumnsProblems } from './sealedColumns';
 import { installUnreadableWrites, unreadableReads } from './unreadableLayer';
 
-/** Connections the analytics query client may hold per server: its load cannot take the app's connections. */
-const ANALYTICS_QUERY_CONNECTION_LIMIT = 5;
-
-/** `url` with Prisma's pool size set, unless the URL already sets one. */
-function withConnectionLimit(url: string, limit: number): string {
-  const parsed = new URL(url);
-  if (!parsed.searchParams.has('connection_limit')) parsed.searchParams.set('connection_limit', String(limit));
-  return parsed.toString();
-}
-
 export class DatabaseClient {
   private static instance: PrismaClient | null = null;
   private static wrappedInstance: PrismaClient | null = null;
   private static readReplicaInstance: PrismaClient | null = null;
   private static wrappedReplicaInstance: PrismaClient | null = null;
   private static isConnected = false;
-  private static analyticsQueryBase: PrismaClient | null = null;
-  private static analyticsQueryInstance: PrismaClient | null = null;
-
-  /**
-   * The analytics query API's own client: reads only (readOnlyExtension refuses writes and raw
-   * SQL), on the read replica when one is configured and the main database otherwise, with its
-   * own small pool. Reads are ACL-scoped like every other client. No encryption extension: the
-   * analytics query reads plaintext columns only.
-   */
-  static getAnalyticsQueryInstance(): PrismaClient {
-    if (!DatabaseClient.analyticsQueryInstance) {
-      const url = config.database.readReplicaPoolUrl || config.database.url;
-      const base = new PrismaClient({
-        errorFormat: 'pretty',
-        datasources: { db: { url: withConnectionLimit(url, ANALYTICS_QUERY_CONNECTION_LIMIT) } },
-      });
-      installPrismaRetryMiddleware(base, 'prisma.analytics-query');
-      DatabaseClient.analyticsQueryBase = base;
-      DatabaseClient.analyticsQueryInstance = withAclExtension(base.$extends(readOnlyExtension) as unknown as PrismaClient);
-    }
-    return DatabaseClient.analyticsQueryInstance;
-  }
 
   static getReadReplicaInstance(): Db | null {
     if (!DatabaseClient.readReplicaInstance) {
@@ -193,18 +160,6 @@ export class DatabaseClient {
         logger.info('Read replica disconnected successfully');
       } catch (error) {
         logger.error('Error disconnecting from read replica:', error);
-        throw error;
-      }
-    }
-
-    if (DatabaseClient.analyticsQueryBase) {
-      try {
-        await DatabaseClient.analyticsQueryBase.$disconnect();
-        DatabaseClient.analyticsQueryBase = null;
-        DatabaseClient.analyticsQueryInstance = null;
-        logger.info('Analytics query client disconnected successfully');
-      } catch (error) {
-        logger.error('Error disconnecting the analytics query client:', error);
         throw error;
       }
     }

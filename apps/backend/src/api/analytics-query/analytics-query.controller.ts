@@ -14,8 +14,8 @@ import { logger } from '@/utils/logger';
  * exist), so a controller only checks the query against the entity's fields, then runs or saves it.
  */
 
-/** Its own read-only client (writes and raw SQL refused), on the read replica when one is configured. */
-const queryService = createQueryService(DatabaseClient.getAnalyticsQueryInstance());
+/** The main client: reads are ACL-scoped to the caller (workspace, and the table's row rules). */
+const queryService = createQueryService(DatabaseClient.getInstance());
 
 /** Logs the failure and answers a bare 500: the error may carry Prisma's view of the schema. */
 async function orInternalError<T>(run: () => Promise<T>): Promise<T> {
@@ -40,9 +40,8 @@ export const analyticsQueryFields = controller(api.analyticsQuery.fields, { chec
 );
 
 /**
- * POST /analytics-query/queries: saves a dashboard widget. Writes go through the main client (the
- * analytics client is read-only), whose ACL keeps them in the caller's workspace: an `id` or
- * `dashboardId` of another workspace is refused.
+ * POST /analytics-query/queries: saves a dashboard widget. The client's ACL keeps the writes in the
+ * caller's workspace: an `id` or `dashboardId` of another workspace is refused.
  */
 export const analyticsQuerySave = controller(api.analyticsQuery.save, { checks: analyticsAdmin }, ({ body, user }) =>
   orInternalError(async () => {

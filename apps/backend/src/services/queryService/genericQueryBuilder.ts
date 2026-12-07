@@ -10,8 +10,8 @@ import {
   isSupportedEntityType,
   normalizeValueForOperator,
   MAX_QUERY_LIMIT,
-  type SupportedEntityType,
 } from './types';
+import type { AnalyticsQueryEntityType } from '@xyne/spec';
 import { PrismaFieldType, getFieldMetadata, getModelFields, hasField } from './genericFieldRegistry';
 import type { Db } from '@/database/db';
 import { logger } from '@/utils/logger';
@@ -184,7 +184,7 @@ export class GenericQueryBuilder {
     if (!isSupportedEntityType(entityType)) {
       throw new Error(`Unsupported entity type: ${entityType}`);
     }
-    const models: Record<SupportedEntityType, unknown> = {
+    const models: Record<AnalyticsQueryEntityType, unknown> = {
       TICKET: this.prisma.ticket,
       USER_WORKLOAD_MAPPING: this.prisma.userWorkloadMapping,
     };
