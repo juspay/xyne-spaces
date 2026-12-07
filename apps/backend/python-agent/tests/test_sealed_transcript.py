@@ -86,6 +86,17 @@ def test_grant_refused(kwargs, version, wrapped, message):
         svc.transit().open_call_storage_grant(CALL, svc.grant(**kwargs), version, wrapped)
 
 
+@pytest.mark.parametrize("past_ms, opens", [(29_000, True), (31_000, False)])
+def test_grant_expiry_allows_30s_of_clock_skew(past_ms, opens):
+    svc = FakeService()
+    grant = svc.grant(exp_ms=int(time.time() * 1000) - past_ms)
+    if opens:
+        assert svc.transit().open_call_storage_grant(CALL, grant, 3, WRAPPED) == svc.key
+    else:
+        with pytest.raises(AgentTransitError, match="expired"):
+            svc.transit().open_call_storage_grant(CALL, grant, 3, WRAPPED)
+
+
 def test_grant_for_another_agent_does_not_open():
     svc, other = FakeService(), FakeService()
     other.server = svc.server

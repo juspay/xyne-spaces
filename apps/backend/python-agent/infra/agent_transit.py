@@ -40,6 +40,8 @@ _SERVER_KEYS_ENV = "AGENT_TRANSIT_SERVER_KEYS"
 _DERIVE_INFO = b"transit/v1"
 # Must match CALL_STORAGE_INFO in encryption-rust transit_keys.rs.
 _CALL_STORAGE_INFO = b"call-storage/v1"
+# Clock skew allowed between the encryption service (which sets a grant's `exp`) and the agent.
+GRANT_EXPIRY_LEEWAY_MS = 30_000
 _FIELD = re.compile(r"^ENC:v1\|tk-(\d+)\|([A-Za-z0-9+/]+={0,2})$")
 _IV_LENGTH = 12
 _TAG_LENGTH = 16
@@ -126,7 +128,7 @@ class AgentTransit:
         if payload.get("wk") != expected_wk:
             raise AgentTransitError("grant is for another wrapped key")
         exp = payload.get("exp")
-        if not isinstance(exp, int) or exp <= int(time.time() * 1000):
+        if not isinstance(exp, int) or isinstance(exp, bool) or exp + GRANT_EXPIRY_LEEWAY_MS < int(time.time() * 1000):
             raise AgentTransitError("grant has expired")
         try:
             k = base64.b64decode(payload.get("k") or "", validate=True)
