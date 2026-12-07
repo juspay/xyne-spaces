@@ -29,7 +29,7 @@ import { MESSAGING_CHANNEL_KEYS } from "../surfaces/messaging/plugin.js";
 import { prisma } from "../db.js";
 import { agentRunRepository } from "../repositories/agentRunRepository.js";
 import { findPrincipalById } from "./spaces-agent-client.js";
-import { FLOW_ACTION_PURPOSE, verifySpacesEvent } from "./spaces-delegation.js";
+import { FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "./spaces-delegation.js";
 import { claimEventJti } from "./spaces-event-replay.js";
 import { resolveClawUserIdForSpacesIdentity } from "./users-jit.js";
 
@@ -377,26 +377,62 @@ interface RawEventInput {
 }
 
 /**
- * Which actor kind a given event purpose may become. The purpose is the
- * authority: an event token is only ever worth what its purpose says, so a
- * purpose with no entry here cannot produce an actor at all.
+ * The purposes Spaces signs into an event token, and which actor kind each may
+ * become. The purpose is the authority: an event token is only ever worth what
+ * its purpose says, so a purpose with no entry here cannot produce an actor.
  *
- * Only the flow-card click purpose exists today. Spaces sends mention and
- * message events with NO purpose and lets the body's eventType say what they
- * are, which is not something this table can safely map — a body field is not
- * authority. Those entries arrive with the Spaces-side change that starts
- * sending purposes; until then there is deliberately no resolver for them.
+ * Spaces sets `prp` on EVERY event token — `event:${eventType}`, unconditional,
+ * inside the ES256-signed payload (apps/backend/src/claw/events.ts:61, signed
+ * via signEs256). It has done so since `mintEventToken` was introduced in the
+ * same commit, so a token without a purpose has never come from Spaces.
+ *
+ * The mention entries are derived from MENTION_EVENTS rather than written out,
+ * so the purposes that produce a spacesMention actor and the eventTypes that
+ * actor may send cannot drift apart.
  */
+const MENTION_PURPOSES: readonly string[] = MENTION_EVENTS.map((e) => `event:${e}`);
+
 const ACTOR_KIND_BY_PURPOSE: Readonly<Record<string, SpacesActorKind>> = Object.freeze({
   [FLOW_ACTION_PURPOSE]: "flowCard",
+  ...Object.fromEntries(MENTION_PURPOSES.map((p) => [p, "spacesMention" as const])),
 });
 
-/** Signature, purpose, replay, principal and workspace — then the sender's identity. */
+/**
+ * What a surface owes a caller for a given VERIFIED purpose.
+ *
+ *   proceed  this surface runs it
+ *   refuse   401; the token is for a different surface, or names no purpose
+ *   ignore   200 and nothing started — a purpose this surface has always
+ *            accepted and dropped, kept so Spaces sees no new delivery failure
+ *
+ * A policy only routes; the kind still comes from ACTOR_KIND_BY_PURPOSE, and a
+ * policy that says `proceed` for a purpose the table maps elsewhere is refused
+ * below rather than trusted.
+ */
+type PurposeDecision = "proceed" | "refuse" | "ignore";
+
+/** The mention surface (POST /webhook/agent/:principalId). */
+const mentionPurposePolicy = (purpose: string): PurposeDecision =>
+  MENTION_PURPOSES.includes(purpose) ? "proceed" : purpose === FLOW_ACTION_PURPOSE ? "refuse" : "ignore";
+
+/** The flow-card surface: its own purpose, and nothing else. */
+const flowPurposePolicy = (purpose: string): PurposeDecision =>
+  purpose === FLOW_ACTION_PURPOSE ? "proceed" : "refuse";
+
+/**
+ * Signature, purpose, replay, principal and agent — everything true of any
+ * event token, with the purpose policy supplied by the surface.
+ *
+ * ORDER MATTERS and matches what the routes did before: every refusal happens
+ * BEFORE the jti is claimed, so a token refused here is not also burned; the
+ * principal and agent lookups happen after, so their 404s are unchanged.
+ */
 async function verifiedEventFor(
   args: RawEventInput,
-  wantPurpose: string,
+  policy: (purpose: string) => PurposeDecision,
+  expectedKind: SpacesActorKind,
 ): Promise<
-  | { ok: true; spacesUserId: string; workspaceId: string; orgId: string; agentSlug: string }
+  | { ok: true; decision: "proceed" | "ignore"; event: SpacesEvent; clawAgentId: string; orgId: string; agentSlug: string }
   | { ok: false; status: number; error: string }
 > {
   if (!args.principalId) return { ok: false, status: 400, error: "principalId is required" };
@@ -404,11 +440,16 @@ async function verifiedEventFor(
   const ev = await verifySpacesEvent(args.eventHeader, args.principalId, args.rawBody);
   if (typeof ev === "string") return { ok: false, status: 401, error: "invalid event token" };
 
-  // Exact match, and a purpose must be present. A token minted for one job is
-  // not evidence for another, and a token with no purpose is evidence of
-  // nothing — both are refused rather than defaulted.
-  const purpose = typeof ev.purpose === "string" ? ev.purpose : "";
-  if (!purpose || purpose !== wantPurpose || ACTOR_KIND_BY_PURPOSE[purpose] === undefined) {
+  // A token with no purpose is evidence of nothing, and one minted for another
+  // surface is not evidence for this one. Both refused rather than defaulted.
+  const purpose = typeof ev.purpose === "string" ? ev.purpose.trim() : "";
+  if (!purpose) return { ok: false, status: 401, error: "invalid event token" };
+
+  const decision = policy(purpose);
+  if (decision === "refuse") return { ok: false, status: 401, error: "invalid event token" };
+  // The table, not the policy, decides what a purpose is worth. Reached only
+  // when the two disagree, which is a bug rather than a request we can serve.
+  if (decision === "proceed" && ACTOR_KIND_BY_PURPOSE[purpose] !== expectedKind) {
     return { ok: false, status: 401, error: "invalid event token" };
   }
 
@@ -426,8 +467,9 @@ async function verifiedEventFor(
 
   return {
     ok: true,
-    spacesUserId: ev.spacesUserId,
-    workspaceId: ev.workspaceId,
+    decision,
+    event: ev,
+    clawAgentId: principal.clawAgentId,
     orgId: agent.orgId,
     agentSlug: agent.slug,
   };
@@ -465,19 +507,105 @@ export type FlowClickResult =
  * would mean the second one rejecting the first one's claim as a replay.
  */
 export async function actorFromFlowClick(args: RawEventInput): Promise<FlowClickResult> {
-  const ev = await verifiedEventFor(args, FLOW_ACTION_PURPOSE);
+  const ev = await verifiedEventFor(args, flowPurposePolicy, "flowCard");
   if (!ev.ok) return ev;
-  const userId = await clawUserFor(ev.spacesUserId, ev.workspaceId);
+  const userId = await clawUserFor(ev.event.spacesUserId, ev.event.workspaceId);
   if (!userId) {
     return { ok: false, status: 403, error: "clicker has no Claw identity in this workspace" };
   }
   return {
     ok: true,
     actor: seal({ kind: "flowCard", userId, orgId: ev.orgId, agentSlug: ev.agentSlug }),
-    spacesUserId: ev.spacesUserId,
-    workspaceId: ev.workspaceId,
+    spacesUserId: ev.event.spacesUserId,
+    workspaceId: ev.event.workspaceId,
     agentSlug: ev.agentSlug,
   };
+}
+
+/**
+ * What a verified Spaces event yields at the mention surface.
+ *
+ * Three outcomes, because the route has always had three answers and this moves
+ * the decision rather than changing it:
+ *
+ *   actor         a mention purpose whose sender resolves to a Claw user
+ *   unattributed  a mention purpose whose sender does not resolve YET. The route
+ *                 continues exactly as before — it JIT-mirrors the user from
+ *                 Spaces and retries, and sends the setup template on a DM
+ *                 (routes/webhook.ts:1056-1085) — but with no actor, so the run
+ *                 keeps LEAST_PRIVILEGE. Refusing here instead would suppress
+ *                 mentions that work today: this lookup is workspace-scoped and
+ *                 the route's is not (lib/users-jit.ts:77-93).
+ *   ignored       a purpose this surface does not run. 200, nothing started.
+ *
+ * `event` rides along because the route needs the token itself for things the
+ * actor does not describe: exchanging it for the agent's on-behalf-of Spaces
+ * auth, and scoping the run to the token's workspace.
+ */
+export type SpacesEventOutcome =
+  | {
+      kind: "actor";
+      actor: VerifiedActor;
+      event: SpacesEvent;
+      clawAgentId: string;
+      orgId: string;
+      agentSlug: string;
+    }
+  | { kind: "unattributed"; event: SpacesEvent; clawAgentId: string; orgId: string; agentSlug: string }
+  | { kind: "ignored"; event: SpacesEvent }
+  | { kind: "refused"; status: number; error: string };
+
+/**
+ * A mention, DM or other Spaces event delivered to an agent principal.
+ *
+ * Verifies the token and CLAIMS ITS JTI, so it must be called exactly once per
+ * request — the route must not verify again.
+ */
+export async function actorFromSpacesEvent(args: RawEventInput): Promise<SpacesEventOutcome> {
+  const ev = await verifiedEventFor(args, mentionPurposePolicy, "spacesMention");
+  if (!ev.ok) return { kind: "refused", status: ev.status, error: ev.error };
+  if (ev.decision === "ignore") return { kind: "ignored", event: ev.event };
+
+  // The signed purpose must agree with the eventType in the bytes it was signed
+  // over. `bh` already binds the body, and Spaces derives both from the same
+  // object, so for real traffic these cannot differ — this catches a minting
+  // bug rather than a forgery, and makes the SIGNED purpose authoritative over
+  // the one body field that decides whether the ownership backstop is skipped.
+  if (!purposeMatchesBody(ev.event.purpose, args.rawBody)) {
+    return { kind: "refused", status: 401, error: "invalid event token" };
+  }
+
+  const rest = { event: ev.event, clawAgentId: ev.clawAgentId, orgId: ev.orgId, agentSlug: ev.agentSlug };
+  const userId = await clawUserFor(ev.event.spacesUserId, ev.event.workspaceId);
+  if (!userId) return { kind: "unattributed", ...rest };
+
+  return {
+    kind: "actor",
+    actor: seal({
+      kind: "spacesMention",
+      userId,
+      orgId: ev.orgId,
+      agentSlug: ev.agentSlug,
+      verifiedSenderId: userId,
+    }),
+    ...rest,
+  };
+}
+
+/**
+ * `prp === "event:" + eventType` over the EXACT signed bytes, not `req.body`:
+ * the hash in the token covers these, so anything parsed from them is as bound
+ * as the purpose is. Unparseable or non-string => false, never a pass.
+ */
+function purposeMatchesBody(purpose: string | undefined, rawBody: Buffer): boolean {
+  if (!purpose) return false;
+  let eventType: unknown;
+  try {
+    eventType = (JSON.parse(rawBody.toString("utf8")) as { eventType?: unknown }).eventType;
+  } catch {
+    return false;
+  }
+  return typeof eventType === "string" && purpose === `event:${eventType}`;
 }
 
 /**

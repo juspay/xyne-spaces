@@ -46,6 +46,7 @@ vi.mock("./users-jit.js", () => ({
 const {
   actorFromFlowClick,
   actorFromResultCallback,
+  actorFromSpacesEvent,
   capabilitiesFor,
   capabilitiesForKind,
   isVerifiedActor,
@@ -247,6 +248,137 @@ describe("flow-click resolver: the purpose is the authority", () => {
       expect(r.actor.agentSlug).toBe("helper");
     } else {
       throw new Error("expected a sealed flowCard actor");
+    }
+  });
+});
+
+describe("Spaces event resolver: the signed purpose decides, three ways", () => {
+  /** A request whose signed bytes say `eventType`, with a token to match. */
+  const mention = (eventType: string, purpose = `event:${eventType}`) => {
+    const rawBody = Buffer.from(JSON.stringify({ eventType, payload: { userId: "spaces-u1" } }), "utf8");
+    verifyEvent.mockResolvedValue({ ...goodEvent, purpose });
+    return { eventHeader: "token", principalId: "p-1", rawBody };
+  };
+
+  it.each(["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"])(
+    "seals a spacesMention actor for %s",
+    async (eventType) => {
+      const r = await actorFromSpacesEvent(mention(eventType));
+      expect(r.kind).toBe("actor");
+      if (r.kind !== "actor") throw new Error("expected an actor outcome");
+      expect(isVerifiedActor(r.actor)).toBe(true);
+      expect(r.actor).toMatchObject({ kind: "spacesMention", userId: "u-1", orgId: "org-1", agentSlug: "helper" });
+      expect(capabilitiesFor(r.actor)).toEqual(capabilitiesForKind("spacesMention"));
+    },
+  );
+
+  it("gives the sealed mention actor exactly the spacesMention grant, no more", async () => {
+    const r = await actorFromSpacesEvent(mention("APP_MENTIONED"));
+    if (r.kind !== "actor") throw new Error("expected an actor outcome");
+    const caps = capabilitiesFor(r.actor);
+    // The three mention eventTypes and nothing else; no triggerSource at all.
+    expect([...caps.eventTypes].sort()).toEqual(["APP_MENTIONED", "DIRECT_MESSAGE", "USER_MENTIONED"]);
+    expect(caps.triggerSources).toEqual([]);
+    expect(caps.privilegedFields).not.toContain("awakening");
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["empty", ""],
+    ["whitespace-only", "   "],
+  ])("refuses a %s purpose with 401", async (_label, purpose) => {
+    const req = mention("APP_MENTIONED");
+    verifyEvent.mockResolvedValue({ ...goodEvent, purpose });
+    await expect(actorFromSpacesEvent(req)).resolves.toMatchObject({ kind: "refused", status: 401 });
+  });
+
+  it("refuses a flow-action token with 401 — it belongs to the other route", async () => {
+    await expect(actorFromSpacesEvent(mention("APP_MENTIONED", "event:flow_action"))).resolves.toMatchObject({
+      kind: "refused",
+      status: 401,
+    });
+  });
+
+  it("does not burn the jti on a refused purpose", async () => {
+    claimJti.mockClear();
+    await actorFromSpacesEvent(mention("APP_MENTIONED", "event:flow_action"));
+    expect(claimJti).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["recognised but not run here", "EMAIL"],
+    ["also not run here", "DESK_REPLY"],
+    ["unknown to claw-auth entirely", "SOME_FUTURE_TYPE"],
+  ])("ignores a %s purpose: no actor, no refusal", async (_label, eventType) => {
+    const r = await actorFromSpacesEvent(mention(eventType));
+    expect(r.kind).toBe("ignored");
+    expect(r).not.toHaveProperty("actor");
+  });
+
+  it("refuses when the signed purpose and the signed eventType disagree", async () => {
+    // Both are inside the bytes `bh` covers, so for real traffic they cannot
+    // differ; a mismatch is a minting bug and is not served.
+    await expect(
+      actorFromSpacesEvent(mention("APP_MENTIONED", "event:DIRECT_MESSAGE")),
+    ).resolves.toMatchObject({ kind: "refused", status: 401 });
+  });
+
+  it("refuses a mention whose signed bytes are not JSON", async () => {
+    verifyEvent.mockResolvedValue({ ...goodEvent, purpose: "event:APP_MENTIONED" });
+    await expect(
+      actorFromSpacesEvent({ eventHeader: "token", principalId: "p-1", rawBody: Buffer.from("not json") }),
+    ).resolves.toMatchObject({ kind: "refused", status: 401 });
+  });
+
+  it("proceeds WITHOUT an actor when the sender has no Claw identity yet", async () => {
+    // Not a refusal: the route JIT-mirrors the user and sends the DM setup
+    // template on this path, and this lookup is workspace-scoped while the
+    // route's is not. No actor means the run keeps LEAST_PRIVILEGE.
+    const req = mention("DIRECT_MESSAGE");
+    resolveClawUser.mockResolvedValueOnce(undefined);
+    const r = await actorFromSpacesEvent(req);
+    expect(r.kind).toBe("unattributed");
+    expect(r).not.toHaveProperty("actor");
+    if (r.kind === "unattributed") expect(r.clawAgentId).toBe("agent-1");
+  });
+
+  it("takes org and agent from the record, never from the token", async () => {
+    const req = mention("APP_MENTIONED");
+    verifyEvent.mockResolvedValue({
+      ...goodEvent,
+      purpose: "event:APP_MENTIONED",
+      orgId: "org-ATTACKER",
+      agentSlug: "admin",
+    });
+    const r = await actorFromSpacesEvent(req);
+    if (r.kind !== "actor") throw new Error("expected an actor outcome");
+    expect(r.actor).toMatchObject({ orgId: "org-1", agentSlug: "helper" });
+  });
+
+  it("refuses a replayed mention", async () => {
+    const req = mention("APP_MENTIONED");
+    claimJti.mockResolvedValue(false);
+    await expect(actorFromSpacesEvent(req)).resolves.toMatchObject({ kind: "refused", status: 401 });
+  });
+
+  it("404s when the principal's workspace is not the token's", async () => {
+    const req = mention("APP_MENTIONED");
+    verifyEvent.mockResolvedValue({ ...goodEvent, purpose: "event:APP_MENTIONED", workspaceId: "ws-OTHER" });
+    await expect(actorFromSpacesEvent(req)).resolves.toMatchObject({ kind: "refused", status: 404 });
+  });
+
+  it("verifies exactly once, so the route cannot double-claim", async () => {
+    verifyEvent.mockClear();
+    claimJti.mockClear();
+    await actorFromSpacesEvent(mention("APP_MENTIONED"));
+    expect(verifyEvent).toHaveBeenCalledTimes(1);
+    expect(claimJti).toHaveBeenCalledTimes(1);
+  });
+
+  it("will not hand a mention purpose to the flow-click resolver", async () => {
+    for (const eventType of ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"]) {
+      const req = mention(eventType);
+      await expect(actorFromFlowClick(req)).resolves.toMatchObject({ ok: false, status: 401 });
     }
   });
 });

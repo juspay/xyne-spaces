@@ -24,7 +24,7 @@ import { executeTwinApprovalDelivery, twinDeliveryContextFromFlowData } from "..
 import { fetchTicketForCard, parseSentEmailFromToolResult, parseXyneIdFromToolResult } from "../lib/ticket-card.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { runFor } from "../lib/run-control.js";
-import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
+import { EVENT_HEADER } from "../lib/spaces-delegation.js";
 import { actorFromFlowClick, isVerifiedActor, type VerifiedActor } from "../lib/run-actor.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";

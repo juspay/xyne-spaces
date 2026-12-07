@@ -68,9 +68,8 @@ import {
 import { createTraceId, createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
-import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "../lib/spaces-delegation.js";
-import { findPrincipalById, primeAgentAuthFromEvent } from "../lib/spaces-agent-client.js";
-import { claimEventJti } from "../lib/spaces-event-replay.js";
+import { EVENT_HEADER, type SpacesEvent } from "../lib/spaces-delegation.js";
+import { primeAgentAuthFromEvent } from "../lib/spaces-agent-client.js";
 import { publishLiveEvent } from "../lib/live-conversation-bus.js";
 import { deliverXyneAiFlow, resolveXyneAiCardTarget } from "../lib/flow-card-delivery.js";
 import { renderAgentProfileCard, renderAgentProfileListCard, renderAgentSummaryCard } from "../lib/agent-card-render.js";
@@ -614,7 +613,12 @@ import {
 import { internalServiceHeaders } from "../lib/internal-service-auth.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
-import { actorFromResultCallback, type VerifiedActor } from "../lib/run-actor.js";
+import {
+  actorFromResultCallback,
+  actorFromSpacesEvent,
+  isVerifiedActor,
+  type VerifiedActor,
+} from "../lib/run-actor.js";
 
 /**
  * The actor for work that a finished run triggers.
@@ -1686,12 +1690,18 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
         });
         body = { success: true, sessionId: dispatched.sessionId, status: 200 };
       } else {
+        // The actor the ingress sealed from the event token, re-checked here
+        // rather than trusted from locals. Absent on an unattributed event, and
+        // absent for every caller that is not POST /agent/:principalId — both
+        // keep LEAST_PRIVILEGE, which is what this path had before.
+        const spacesActor = res.locals["spacesActor"];
         const started = await startRun(
           {
             body: dispatchPayload as unknown as Record<string, unknown>,
             isInternalRun: true,
             wantsSse: false,
             ...(approval?.deviceSignature ? { browser: approval } : {}),
+            ...(isVerifiedActor(spacesActor) ? { actor: spacesActor } : {}),
           },
         );
         body = started.ok
@@ -6811,37 +6821,22 @@ router.post("/agent/:principalId", async (req: Request, res: Response): Promise<
     return;
   }
   const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
-  const ev = await verifySpacesEvent(req.headers[EVENT_HEADER], principalId, rawBody);
-  if (typeof ev === "string") {
-    clog.warn(`[webhook/agent] event token rejected (${ev}) principal=${principalId}`);
-    res.status(401).json({ success: false, error: "invalid event token" });
-    return;
-  }
-  // Flow-card clicks have their own route (flow-action.ts); their tokens are not events here.
-  if (ev.purpose === FLOW_ACTION_PURPOSE) {
-    clog.warn(`[webhook/agent] flow-action token sent to the event route principal=${principalId}`);
-    res.status(401).json({ success: false, error: "invalid event token" });
-    return;
-  }
-  if (!(await claimEventJti(ev.jti))) {
-    clog.warn(`[webhook/agent] event replayed principal=${principalId} jti=${ev.jti}`);
-    res.status(401).json({ success: false, error: "event replayed" });
+  // One call does the whole door: signature, purpose, replay, principal and
+  // agent. It claims the jti, so nothing here may verify a second time.
+  const outcome = await actorFromSpacesEvent({
+    eventHeader: req.headers[EVENT_HEADER],
+    principalId,
+    rawBody,
+  });
+  if (outcome.kind === "refused") {
+    clog.warn(`[webhook/agent] event refused (${outcome.error}) principal=${principalId}`);
+    res.status(outcome.status).json({ success: false, error: outcome.error });
     return;
   }
 
-  const principal = await findPrincipalById(principalId).catch(() => null);
-  if (!principal || principal.status !== "ACTIVE" || principal.workspaceId !== ev.workspaceId) {
-    res.status(404).json({ success: false, error: "Agent not found" });
-    return;
-  }
-  const agentRow = await prisma.agent.findUnique({ where: { id: principal.clawAgentId } });
-  if (!agentRow) {
-    clog.warn(`[webhook/agent] no claw agent for principal=${principalId} clawAgentId=${principal.clawAgentId}`);
-    res.status(404).json({ success: false, error: "Agent not found" });
-    return;
-  }
-
-  // The body is bound to the token by its hash; its user and workspace must also be the token's.
+  // The body is bound to the token by its hash; its user and workspace must also
+  // be the token's. Runs for every verified event, ignored ones included.
+  const ev = outcome.event;
   const payload = ((req.body ?? {}) as { payload?: { userId?: unknown; workspaceId?: unknown } }).payload ?? {};
   if ((payload.userId !== undefined && payload.userId !== ev.spacesUserId) ||
       (payload.workspaceId !== undefined && payload.workspaceId !== ev.workspaceId)) {
@@ -6850,8 +6845,28 @@ router.post("/agent/:principalId", async (req: Request, res: Response): Promise<
     return;
   }
 
+  // A purpose this surface does not run. handleWebhook would drop it on the same
+  // grounds (its eventType allowlist), so this answers as it always has; the auth
+  // exchange still happens because the token is still live proof.
+  if (outcome.kind === "ignored") {
+    await primeAgentAuthFromEvent(ev);
+    res.json({ success: true });
+    return;
+  }
+
+  const agentRow = await prisma.agent.findUnique({ where: { id: outcome.clawAgentId } });
+  if (!agentRow) {
+    clog.warn(`[webhook/agent] no claw agent for principal=${principalId} clawAgentId=${outcome.clawAgentId}`);
+    res.status(404).json({ success: false, error: "Agent not found" });
+    return;
+  }
+
   res.locals["clawAgentRow"] = agentRow;
   res.locals["spacesEvent"] = ev;
+  // Only a resolved sender yields an actor. Unattributed events go through with
+  // none, so the run keeps LEAST_PRIVILEGE while the handler JIT-mirrors the
+  // user and answers exactly as it did before.
+  if (outcome.kind === "actor") res.locals["spacesActor"] = outcome.actor;
   // The event is the live proof: exchange it now so the run's Spaces calls can
   // act for the sender (on-behalf-of token + 2-hour renewal, shared via Redis).
   await primeAgentAuthFromEvent(ev);

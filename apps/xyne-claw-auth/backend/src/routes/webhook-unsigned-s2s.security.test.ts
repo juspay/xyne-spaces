@@ -20,6 +20,15 @@ import express from "express";
  * module graph (config/db/repositories/crypto/redis/users-jit).
  */
 const S2S_KEY = vi.hoisted(() => "test-s2s-key");
+/** Populated in beforeAll with a real ES256 public key, so the signed-event
+ *  tests below verify against the REAL verifier rather than a stub. */
+const keys = vi.hoisted(() => ({ spaces: {} as Record<string, string> }));
+/** Observability for the route's three ingress outcomes. */
+const probes = vi.hoisted(() => ({
+  resolvedAgent: [] as unknown[],
+  primed: [] as unknown[],
+  startRun: [] as unknown[],
+}));
 
 vi.mock("../config.js", () => ({
   CONFIG: {
@@ -29,7 +38,10 @@ vi.mock("../config.js", () => ({
     selfUrl: "https://auth.example.internal",
     xyneClawUrl: "http://claw.local",
     clawSseTransport: false,
-    spacesDelegationPublicKeys: {},
+    spacesAppUrl: "https://spaces.invalid",
+    get spacesDelegationPublicKeys() {
+      return keys.spaces;
+    },
   },
 }));
 
@@ -41,6 +53,17 @@ vi.mock("../logger.js", () => ({
 vi.mock("../db.js", () => ({
   prisma: {
     agent: {
+      // The event ingress reads the agent twice: slug+orgId inside the actor
+      // resolver, then the full row for res.locals.clawAgentRow.
+      findUnique: vi.fn(async () => ({
+        id: "agent-1",
+        slug: "helper",
+        name: "Helper",
+        orgId: "org-1",
+        spacesAppId: null,
+        isDefault: false,
+        signingSecret: "aa:bb:cc",
+      })),
       // verifySpacesSignature agent lookups: a resolvable agent WITH a stored
       // (3-part GCM) secret, so verification reaches the signature-header
       // check instead of failing earlier on no_stored_secret.
@@ -50,43 +73,149 @@ vi.mock("../db.js", () => ({
   },
 }));
 
-vi.mock("../repositories/index.js", () => ({
-  agentRepository: {
-    // On the vulnerable code the /app route's post-bypass dispatch misses
-    // here (404) — proving the request got PAST signature verification.
-    findBySpacesAppId: vi.fn(async () => null),
-    findBySlug: vi.fn(async () => null),
-    findByAppUserId: vi.fn(async () => null),
-    findBySlugWithRelations: vi.fn(async () => null),
-  },
-  userRepository: { findFirst: vi.fn(async () => null), findUnique: vi.fn(async () => null) },
-  userAgentConfigRepository: {},
-  agentShareRepository: {},
-  agentRunRepository: {},
-  chatMessageRepository: {},
-  agentChainWorkflowRepository: {},
-  activeGoalRepository: {},
-  experimentRepository: {},
-  agentRequestRepository: {},
-}));
+vi.mock("../repositories/index.js", () => {
+  // The repositories the assertions depend on are explicit; everything else the
+  // 580-line dispatch tail touches is auto-stubbed to an empty result so the
+  // request can reach the run boundary. This cannot manufacture a pass for the
+  // actor assertion below: a sealed actor is only producible by the real
+  // resolver, and any stub object fails isVerifiedActor by identity.
+  const explicit: Record<string, unknown> = {
+    agentRepository: {
+      // On the vulnerable code the /app route's post-bypass dispatch misses
+      // here (404) — proving the request got PAST signature verification.
+      findBySpacesAppId: vi.fn(async () => null),
+      findBySlug: vi.fn(async () => null),
+      findByAppUserId: vi.fn(async () => null),
+      findBySlugWithRelations: vi.fn(async () => null),
+    },
+    userRepository: {
+      findFirst: vi.fn(async () => null),
+      findUnique: vi.fn(async () => null),
+      findById: vi.fn(async () => ({ id: "u-1", email: "u1@example.invalid" })),
+    },
+  };
+  const emptyRepo = new Proxy(
+    {},
+    { get: () => vi.fn(async () => null) },
+  );
+  return new Proxy(explicit, {
+    get: (t, k: string) => (k in t ? t[k] : emptyRepo),
+    has: () => true,
+  });
+});
 
 vi.mock("../crypto.js", () => ({
   decrypt: vi.fn(() => "plaintext-test-secret"),
   encrypt: vi.fn(() => "aa:bb:cc"),
 }));
 
-vi.mock("../redis.js", () => ({
-  redisService: {
-    getConnection: () => {
-      throw new Error("no redis in test");
+// A small in-memory Redis. `set ... NX` is implemented for real because the
+// event-replay claim depends on it: the replay test below must see the second
+// delivery of a jti rejected, which is Redis semantics, not a stub's.
+vi.mock("../redis.js", () => {
+  const store = new Map<string, string>();
+  const known: Record<string, (...a: never[]) => unknown> = {
+    set: async (...a: unknown[]) => {
+      const [key, value] = a as [string, string];
+      if (a.includes("NX") && store.has(key)) return null;
+      store.set(key, value);
+      return "OK";
     },
-  },
-}));
+    get: async (...a: unknown[]) => store.get((a as [string])[0]) ?? null,
+    del: async (...a: unknown[]) => (store.delete((a as [string])[0]) ? 1 : 0),
+    exists: async (...a: unknown[]) => (store.has((a as [string])[0]) ? 1 : 0),
+    incr: async (...a: unknown[]) => {
+      const k = (a as [string])[0];
+      const n = Number(store.get(k) ?? 0) + 1;
+      store.set(k, String(n));
+      return n;
+    },
+    lrange: async () => [],
+    keys: async () => [],
+    smembers: async () => [],
+    zrange: async () => [],
+    hgetall: async () => ({}),
+  } as Record<string, (...a: never[]) => unknown>;
+  const connection = new Proxy(known, {
+    get: (t, k: string) => (k in t ? t[k] : async () => null),
+    has: () => true,
+  });
+  return { redisService: { getConnection: () => connection } };
+});
 
 vi.mock("../lib/users-jit.js", () => ({
   orgIdForSpacesUser: vi.fn(async () => null),
   ensureUserExists: vi.fn(async () => null),
+  resolveClawUserIdForSpacesIdentity: vi.fn(async () => "u-1"),
+  spacesUserIdForClawUser: vi.fn(async () => "spaces-u1"),
 }));
+
+// The principal directory and the on-behalf-of token exchange: real network and
+// Redis work, stubbed. `primeAgentAuthFromEvent` is recorded because the route
+// must still perform the exchange for an IGNORED event.
+vi.mock("../lib/spaces-agent-client.js", () => ({
+  findPrincipalById: vi.fn(async () => ({
+    id: "p-1",
+    workspaceId: "ws-1",
+    orgId: "org-1",
+    clawAgentId: "agent-1",
+    name: "Helper",
+    botUserId: "bot-1",
+    status: "ACTIVE",
+  })),
+  primeAgentAuthFromEvent: vi.fn(async (ev: unknown) => {
+    probes.primed.push(ev);
+    return null;
+  }),
+  getSpacesAuthForAgent: vi.fn(async () => null),
+  getAgentAuth: vi.fn(async () => null),
+}));
+
+// Provider resolution reads several credential tables; it decides which model a
+// run uses and has nothing to do with the ingress under test.
+vi.mock("../lib/provider-resolution.js", () => ({
+  resolveProvidersForDispatch: vi.fn(async () => ({
+    runtimeProviderOrder: [],
+    providerConfigs: {},
+    providerScope: {},
+    subagentProviderMode: "inherit",
+    userDeferredToAgent: false,
+    agentProviderOrder: [],
+    mentionSpeed: "default",
+  })),
+  personalProviderDispatch: vi.fn(() => ({})),
+}));
+
+// Reached ONLY after the ingress hands the request to handleWebhook, so it is
+// the probe for "this event got past the door" vs "it was ignored at the door".
+vi.mock("../lib/resolved-agent.js", () => ({
+  toResolvedAgent: vi.fn(async (row: { id: string; slug: string; orgId: string }) => {
+    probes.resolvedAgent.push(row);
+    return {
+      id: row.id,
+      slug: row.slug,
+      name: row.slug,
+      orgId: row.orgId,
+      spacesAppId: null,
+      spacesAppUserId: "bot-1",
+      isDefault: false,
+      bot: { clawAgentId: row.id, workspaceId: "ws-1" },
+    };
+  }),
+}));
+
+// The run boundary. Captures the StartRunInput so the actor threaded from the
+// ingress can be inspected if execution reaches here.
+vi.mock("../lib/start-run.js", async (orig) => {
+  const actual = (await orig()) as Record<string, unknown>;
+  return {
+    ...actual,
+    startRun: vi.fn(async (input: unknown) => {
+      probes.startRun.push(input);
+      return { ok: true, sessionId: "sess-1" };
+    }),
+  };
+});
 
 // servers.ts value-imports `Prisma` from @prisma/client (enum namespace),
 // which requires the generated client; neither of its exports used by
@@ -122,10 +251,16 @@ vi.mock("../services/storageService.js", () => ({
   },
 }));
 
+import { createHash } from "node:crypto";
+import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
+
+import { isVerifiedActor } from "../lib/run-actor.js";
 import { webhookRouter } from "./webhook.js";
 
 let baseUrl: string;
 let server: ReturnType<typeof express>;
+let eventSigner: CryptoKey;
+let jtiSeq = 0;
 
 beforeAll(async () => {
   server = express();
@@ -139,6 +274,9 @@ beforeAll(async () => {
     }),
   );
   server.use("/webhook", webhookRouter);
+  const pair = await generateKeyPair("ES256", { extractable: true });
+  eventSigner = pair.privateKey;
+  keys.spaces = { "spaces-1": await exportSPKI(pair.publicKey) };
   const listener = server.listen(0);
   await new Promise<void>((resolve) => listener.on("listening", resolve));
   const address = listener.address();
@@ -174,5 +312,189 @@ describe("Spaces webhooks: only the signed agent route remains", () => {
       expect(res.status).toBe(401);
       expect(((await res.json()) as { error?: string }).error).toBe("invalid event token");
     }
+  });
+});
+
+/**
+ * The signed PURPOSE is what the mention ingress acts on.
+ *
+ * Spaces puts `prp: "event:<eventType>"` inside the ES256-signed payload of
+ * every event token (apps/backend/src/claw/events.ts:61) and has done since the
+ * minter was written, so the purpose is both present and tamper-proof. These
+ * drive the REAL route with REAL tokens signed by a key generated here, and
+ * distinguish the route's three answers by what each one reaches:
+ *
+ *   refused  401, and handleWebhook is never entered
+ *   ignored  200, no agent resolution, but the token is still exchanged
+ *   run      200, agent resolved, handleWebhook entered
+ */
+describe("the mention ingress acts on the signed purpose", () => {
+  // A fresh conversation per delivery: the dispatcher holds a per-conversation
+  // slot for the duration of a run, so reusing one would queue the next
+  // delivery instead of dispatching it.
+  let convSeq = 0;
+  const bodyFor = (eventType: string) =>
+    Buffer.from(
+      JSON.stringify({
+        eventType,
+        payload: {
+          userId: "spaces-u1",
+          workspaceId: "ws-1",
+          channelId: "c-1",
+          conversationId: `conv-${++convSeq}`,
+          cleanContent: "hello there",
+          messageId: `m-${convSeq}`,
+        },
+      }),
+      "utf8",
+    );
+
+  async function token(
+    bodyBytes: Buffer,
+    opts: { prp?: string | undefined; omitPrp?: boolean; jti?: string; bh?: string } = {},
+  ): Promise<string> {
+    const now = Math.floor(Date.now() / 1000);
+    const claims: Record<string, unknown> = {
+      ws: "ws-1",
+      pid: "p-1",
+      bh: opts.bh ?? createHash("sha256").update(bodyBytes).digest("hex"),
+    };
+    if (!opts.omitPrp) claims["prp"] = opts.prp;
+    return new SignJWT(claims)
+      .setProtectedHeader({ alg: "ES256", kid: "spaces-1", typ: "claw-event+jwt" })
+      .setIssuer("xyne-spaces")
+      .setAudience("xyne-claw-auth")
+      .setSubject("spaces-u1")
+      .setIssuedAt(now)
+      .setExpirationTime(now + 300)
+      .setJti(opts.jti ?? `jti-${++jtiSeq}`)
+      .sign(eventSigner);
+  }
+
+  /** POST an event, returning the status, body and what the request reached. */
+  async function deliver(
+    eventType: string,
+    opts: Parameters<typeof token>[1] = {},
+  ): Promise<{ status: number; body: { success?: boolean; error?: string }; reached: { resolvedAgent: number; primed: number; startRun: number } }> {
+    probes.resolvedAgent.length = 0;
+    probes.primed.length = 0;
+    probes.startRun.length = 0;
+    const bytes = bodyFor(eventType);
+    const prp = "prp" in opts || opts.omitPrp ? opts.prp : `event:${eventType}`;
+    const res = await fetch(`${baseUrl}/webhook/agent/p-1`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-spaces-event": await token(bytes, { ...opts, prp }) },
+      body: bytes,
+    });
+    const body = (await res.json()) as { success?: boolean; error?: string };
+    // handleWebhook acknowledges BEFORE dispatching, so the interesting work
+    // happens after the response. Wait for the probes to go quiet rather than
+    // guessing a sleep: two unchanged ticks, or 2s, whichever comes first.
+    const count = () => probes.resolvedAgent.length + probes.primed.length + probes.startRun.length;
+    for (let quiet = 0, waited = 0; quiet < 2 && waited < 2000; waited += 25) {
+      const before = count();
+      await new Promise((r) => setTimeout(r, 25));
+      quiet = count() === before ? quiet + 1 : 0;
+    }
+    return {
+      status: res.status,
+      body,
+      reached: {
+        resolvedAgent: probes.resolvedAgent.length,
+        primed: probes.primed.length,
+        startRun: probes.startRun.length,
+      },
+    };
+  }
+
+  it.each(["APP_MENTIONED", "DIRECT_MESSAGE"])(
+    "runs %s, and the run carries the actor the ingress sealed",
+    async (eventType) => {
+      const r = await deliver(eventType);
+      expect(r.status).toBe(200);
+      expect(r.body.success).toBe(true);
+      expect(r.reached.resolvedAgent).toBe(1);
+      expect(r.reached.primed).toBe(1);
+
+      // The whole point: the run boundary received a SEALED actor. isVerifiedActor
+      // is identity-based, so no fixture or stub in this file could satisfy it —
+      // only the object the real resolver sealed from the real signed token.
+      expect(r.reached.startRun).toBe(1);
+      const input = probes.startRun[0] as { actor?: unknown; isInternalRun?: boolean };
+      expect(isVerifiedActor(input.actor)).toBe(true);
+      expect(input.actor).toMatchObject({
+        kind: "spacesMention",
+        userId: "u-1",
+        orgId: "org-1",
+        agentSlug: "helper",
+      });
+      // Unchanged from before this commit.
+      expect(input.isInternalRun).toBe(true);
+      // Never sent on this path: it would 403 every retargeted USER_MENTIONED
+      // against the body userId pin in start-run.ts.
+      expect(input).not.toHaveProperty("authenticatedUserId");
+    },
+  );
+
+  it("starts no run, and seals no actor, when the purpose is only ignorable", async () => {
+    const r = await deliver("EMAIL");
+    expect(r.status).toBe(200);
+    expect(r.reached.startRun).toBe(0);
+  });
+
+  it("refuses a token with no purpose at all", async () => {
+    const r = await deliver("APP_MENTIONED", { omitPrp: true });
+    expect(r.status).toBe(401);
+    expect(r.body.error).toBe("invalid event token");
+    expect(r.reached.resolvedAgent).toBe(0);
+    expect(r.reached.primed).toBe(0);
+  });
+
+  it("refuses an empty purpose", async () => {
+    const r = await deliver("APP_MENTIONED", { prp: "" });
+    expect(r.status).toBe(401);
+    expect(r.reached.resolvedAgent).toBe(0);
+  });
+
+  it("refuses a flow-action token — that surface has its own route", async () => {
+    const r = await deliver("APP_MENTIONED", { prp: "event:flow_action" });
+    expect(r.status).toBe(401);
+    expect(r.body.error).toBe("invalid event token");
+    expect(r.reached.resolvedAgent).toBe(0);
+    expect(r.reached.primed).toBe(0);
+  });
+
+  it.each(["EMAIL", "DESK_REPLY", "CALL_SUMMARY_READY", "A_TYPE_CLAW_HAS_NEVER_HEARD_OF"])(
+    "ignores %s: 200, nothing started, token still exchanged",
+    async (eventType) => {
+      const r = await deliver(eventType);
+      expect(r.status).toBe(200);
+      expect(r.body.success).toBe(true);
+      expect(r.reached.resolvedAgent).toBe(0);
+      expect(r.reached.startRun).toBe(0);
+      expect(r.reached.primed).toBe(1);
+    },
+  );
+
+  it("refuses when the signed purpose disagrees with the signed eventType", async () => {
+    const r = await deliver("APP_MENTIONED", { prp: "event:DIRECT_MESSAGE" });
+    expect(r.status).toBe(401);
+    expect(r.reached.resolvedAgent).toBe(0);
+  });
+
+  it("refuses a replayed event, and does not re-enter the handler", async () => {
+    const jti = "jti-replay-fixed";
+    const first = await deliver("APP_MENTIONED", { jti });
+    expect(first.status).toBe(200);
+    const second = await deliver("APP_MENTIONED", { jti });
+    expect(second.status).toBe(401);
+    expect(second.body.error).toBe("event replayed");
+    expect(second.reached.resolvedAgent).toBe(0);
+  });
+
+  it("refuses when the body does not match the hash the token signed", async () => {
+    const r = await deliver("APP_MENTIONED", { bh: createHash("sha256").update("other bytes").digest("hex") });
+    expect(r.status).toBe(401);
+    expect(r.reached.resolvedAgent).toBe(0);
   });
 });

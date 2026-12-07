@@ -13,12 +13,12 @@ beforeAll(async () => {
   state.keys = { "spaces-1": await exportSPKI(pair.publicKey) };
 });
 
-const body = Buffer.from(JSON.stringify({ eventType: "APP_MENTION", payload: { userId: "alice", workspaceId: "ws1" } }));
+const body = Buffer.from(JSON.stringify({ eventType: "APP_MENTIONED", payload: { userId: "alice", workspaceId: "ws1" } }));
 const bh = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 async function eventToken(o: { typ?: string; pid?: string; bh?: string; sub?: string; noJti?: boolean } = {}) {
   const now = Math.floor(Date.now() / 1000);
-  const j = new SignJWT({ ws: "ws1", pid: o.pid ?? "p1", bh: o.bh ?? bh(body), prp: "event:APP_MENTION" })
+  const j = new SignJWT({ ws: "ws1", pid: o.pid ?? "p1", bh: o.bh ?? bh(body), prp: "event:APP_MENTIONED" })
     .setProtectedHeader({ alg: "ES256", kid: "spaces-1", typ: o.typ ?? "claw-event+jwt" })
     .setIssuer("xyne-spaces").setAudience("xyne-claw-auth").setSubject(o.sub ?? "alice")
     .setIssuedAt(now).setExpirationTime(now + 300);
