@@ -1,12 +1,14 @@
 import { DatabaseClient } from '../client';
-import { MessageAttachment, type Prisma } from '@prisma/client';
-import { AttachmentEntityType } from '@xyne/shared';
+import { type Prisma } from '@prisma/client';
+import { AttachmentEntityType, type UnreadableString } from '@xyne/shared';
+import type { DbMessageAttachment } from '@/database/db';
 
 export interface CreateMessageAttachmentInput {
   id?: string; // Supplied when the caller needs to find its own rows again
   entityId: string; // Message ID or Ticket ID
   entityType: AttachmentEntityType; // CHAT or TICKET
-  originalFilename: string;
+  /** Plain from an upload, or a sealed value (a composed name) written as it is. */
+  originalFilename: string | UnreadableString;
   size: number;
   mimetype: string;
   url: string;
@@ -27,7 +29,7 @@ export interface CreateMessageAttachmentInput {
 export class MessageAttachmentRepository {
   private db = DatabaseClient.getInstance();
 
-  async create(data: CreateMessageAttachmentInput): Promise<MessageAttachment> {
+  async create(data: CreateMessageAttachmentInput): Promise<DbMessageAttachment> {
     const attachment = await this.db.messageAttachment.create({
       data: {
         entityId: data.entityId,
@@ -54,13 +56,13 @@ export class MessageAttachmentRepository {
     return attachment;
   }
 
-  async findById(id: string): Promise<MessageAttachment | null> {
+  async findById(id: string): Promise<DbMessageAttachment | null> {
     return await this.db.messageAttachment.findUnique({
       where: { id }
     });
   }
 
-  async findByIds(ids: string[]): Promise<MessageAttachment[]> {
+  async findByIds(ids: string[]): Promise<DbMessageAttachment[]> {
     if (ids.length === 0) {
       return [];
     }
@@ -73,7 +75,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findByMessageId(messageId: string): Promise<MessageAttachment[]> {
+  async findByMessageId(messageId: string): Promise<DbMessageAttachment[]> {
     return await this.db.messageAttachment.findMany({
       where: {
         entityId: messageId,
@@ -83,7 +85,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findByMessageIds(messageIds: string[]): Promise<MessageAttachment[]> {
+  async findByMessageIds(messageIds: string[]): Promise<DbMessageAttachment[]> {
     if (messageIds.length === 0) {
       return [];
     }
@@ -98,7 +100,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findByEmailIds(emailIds: string[]): Promise<MessageAttachment[]> {
+  async findByEmailIds(emailIds: string[]): Promise<DbMessageAttachment[]> {
     if (emailIds.length === 0) {
       return [];
     }
@@ -115,7 +117,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findTranscriptByMessageId(messageId: string): Promise<MessageAttachment | null> {
+  async findTranscriptByMessageId(messageId: string): Promise<DbMessageAttachment | null> {
     return await this.db.messageAttachment.findFirst({
       where: {
         entityId: messageId,
@@ -128,7 +130,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findTranscriptByCallId(callId: string): Promise<MessageAttachment | null> {
+  async findTranscriptByCallId(callId: string): Promise<DbMessageAttachment | null> {
     return await this.db.messageAttachment.findFirst({
       where: {
         entityType: AttachmentEntityType.CHAT,
@@ -153,7 +155,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findIdentifiedTranscriptByCallId(callId: string): Promise<MessageAttachment | null> {
+  async findIdentifiedTranscriptByCallId(callId: string): Promise<DbMessageAttachment | null> {
     return await this.db.messageAttachment.findFirst({
       where: {
         entityType: AttachmentEntityType.CHAT,
@@ -242,7 +244,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findByTicketId(ticketId: string): Promise<MessageAttachment[]> {
+  async findByTicketId(ticketId: string): Promise<DbMessageAttachment[]> {
     return await this.db.messageAttachment.findMany({
       where: {
         entityId: ticketId,
@@ -266,7 +268,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findByCallId(callId: string): Promise<MessageAttachment[]> {
+  async findByCallId(callId: string): Promise<DbMessageAttachment[]> {
     return await this.db.messageAttachment.findMany({
       where: {
         metadata: {
@@ -277,7 +279,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findRecordingByCallId(callId: string): Promise<MessageAttachment | null> {
+  async findRecordingByCallId(callId: string): Promise<DbMessageAttachment | null> {
     return await this.db.messageAttachment.findFirst({
       where: {
         AND: [
@@ -289,7 +291,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findWhiteboardByCallId(callId: string): Promise<MessageAttachment | null> {
+  async findWhiteboardByCallId(callId: string): Promise<DbMessageAttachment | null> {
     return await this.db.messageAttachment.findFirst({
       where: {
         AND: [
@@ -304,7 +306,7 @@ export class MessageAttachmentRepository {
   async findWhiteboardByCallIdAndPageId(
     callId: string,
     pageId: string,
-  ): Promise<MessageAttachment | null> {
+  ): Promise<DbMessageAttachment | null> {
     return await this.db.messageAttachment.findFirst({
       where: {
         AND: [
@@ -317,14 +319,14 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async findByConversationId(conversationId: string): Promise<MessageAttachment[]> {
+  async findByConversationId(conversationId: string): Promise<DbMessageAttachment[]> {
     return await this.db.messageAttachment.findMany({
       where: { conversationId, isDeleted: false },
       orderBy: { createdAt: 'asc' },
     });
   }
 
-  async findByEntityIdAndType(entityId: string, entityType: AttachmentEntityType): Promise<MessageAttachment[]> {
+  async findByEntityIdAndType(entityId: string, entityType: AttachmentEntityType): Promise<DbMessageAttachment[]> {
     return await this.db.messageAttachment.findMany({
       where: {
         entityId,
@@ -346,7 +348,7 @@ export class MessageAttachmentRepository {
     return attachment !== null;
   }
 
-  async updateVersion(id: string, metadata: Record<string, any>): Promise<MessageAttachment> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  async updateVersion(id: string, metadata: Record<string, any>): Promise<DbMessageAttachment> { // eslint-disable-line @typescript-eslint/no-explicit-any
     // Increment version in metadata
     const currentVersion = (metadata.version as number) || 0;
 
@@ -361,7 +363,7 @@ export class MessageAttachmentRepository {
     });
   }
 
-  async update(id: string, data: Partial<CreateMessageAttachmentInput>): Promise<MessageAttachment> {
+  async update(id: string, data: Partial<CreateMessageAttachmentInput>): Promise<DbMessageAttachment> {
     return await this.db.messageAttachment.update({
       where: { id },
       data: {

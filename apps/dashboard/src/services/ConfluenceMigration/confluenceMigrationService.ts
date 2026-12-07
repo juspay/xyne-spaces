@@ -174,7 +174,7 @@ export interface ConfluenceMigrationJobProgress {
 
 export interface ConfluenceMigrationHistoryItem {
   canvasId: string;
-  title: string;
+  // No title: it is sealed; the screen reads it through Zero (getCanvas).
   projectId: string | null;
   channelId: string | null;
   folderId: string | null;

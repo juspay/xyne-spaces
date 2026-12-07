@@ -1,4 +1,5 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
+import type { Db } from '@/database/db';
 
 /**
  * Apps are owned by an ORG but live in the row of the workspace that created them, so plain
@@ -11,7 +12,7 @@ import { Prisma, PrismaClient } from '@prisma/client'
 const orgIdByWorkspace = new Map<string, string | null>()
 
 export async function resolveOrgId(
-  prisma: PrismaClient,
+  prisma: Db,
   workspaceId: string,
 ): Promise<string | null> {
   if (!workspaceId) return null
@@ -34,7 +35,7 @@ export async function resolveOrgId(
  * unresolved lookup narrows rather than widens.
  */
 export async function appVisibilityWhere(
-  prisma: PrismaClient,
+  prisma: Db,
   workspaceId: string,
 ): Promise<Prisma.AppsWhereInput> {
   const orgId = await resolveOrgId(prisma, workspaceId)

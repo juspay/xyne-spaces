@@ -187,9 +187,22 @@ export interface SlackChatDeleteResponse {
 	ts: string;
 }
 
+/** A file of a stored message, as conversations.history / .replies answer it: its name is sealed. */
+export type SlackStoredFileObject = Omit<SlackFileObject, "name" | "title"> & {
+	name: UnreadableString;
+	title: UnreadableString;
+};
+
+/** A stored message, as conversations.history / .replies answer it: its text is sealed. */
+export type SlackStoredMessageObject = Omit<SlackMessageObject, "text" | "files" | "thread_ts"> & {
+	text: UnreadableString;
+	thread_ts?: string | null;
+	files?: SlackStoredFileObject[];
+};
+
 export interface SlackConversationsHistoryResponse {
 	ok: true;
-	messages: SlackMessageObject[];
+	messages: SlackStoredMessageObject[];
 	has_more: boolean;
 	response_metadata?: {
 		next_cursor: string;
@@ -239,7 +252,7 @@ export interface SlackConversationsRepliesRequest {
 
 export interface SlackConversationsRepliesResponse {
 	ok: true;
-	messages: SlackMessageObject[];
+	messages: SlackStoredMessageObject[];
 	has_more: boolean;
 	response_metadata?: {
 		next_cursor: string;

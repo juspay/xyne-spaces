@@ -1,5 +1,6 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
+import type { Db } from '@/database/db';
 
 /**
  * OrgMembers ACL for Python Query Service
@@ -9,7 +10,7 @@ export class OrgMembersACL extends BaseQueryACL<
   Prisma.OrgMemberWhereInput,
   Prisma.OrgMemberUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

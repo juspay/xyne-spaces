@@ -61,7 +61,8 @@ const TicketSchema = z.object({
   url: z.string().url().nullable(),
   xyneId: z.string().nullable(),
   title: z.string().nullable(),
-  description: z.string().nullable(),
+  // No description: it is sealed, and automation contexts carry ids, not sealed text (a step
+  // that needs it re-reads the ticket by id).
   statusV2: z.nativeEnum(TicketStatusV2).nullable(),
   priority: z.nativeEnum(TicketPriority).nullable(),
   ticketType: z.string().nullable(),
@@ -178,7 +179,6 @@ export interface TicketLike {
   id: string;
   xyneId?: string | null;
   title?: string | null;
-  description?: string | null;
   statusV2?: TicketStatusV2 | null;
   priority?: TicketPriority | null;
   ticketType?: string | null;
@@ -301,7 +301,6 @@ export async function buildTicketContext(ticket: TicketLike): Promise<TicketCont
     url: ticketUrl,
     xyneId: ticket.xyneId ?? null,
     title: ticket.title ?? null,
-    description: ticket.description ?? null,
     statusV2: ticket.statusV2 ?? null,
     priority: ticket.priority ?? null,
     ticketType: ticket.ticketType ?? null,

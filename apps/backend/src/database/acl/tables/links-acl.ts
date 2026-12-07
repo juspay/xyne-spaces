@@ -1,13 +1,14 @@
 import { ChannelVisibility } from '@xyne/shared';
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getAccessibleChannelIds, isGuestContext } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 export class LinksACL extends BaseQueryACL<
   Prisma.LinkWhereInput,
   Prisma.LinkUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

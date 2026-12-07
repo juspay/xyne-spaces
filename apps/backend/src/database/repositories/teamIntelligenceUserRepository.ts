@@ -658,7 +658,6 @@ class TeamIntelligenceUserRepository {
         id: true,
         entityId: true,
         recapDate: true,
-        summary: true,
         userId: true,
       },
     });
@@ -675,7 +674,7 @@ class TeamIntelligenceUserRepository {
         id: recap.id,
         channelId: recap.entityId,
         recapDate: recap.recapDate,
-        summary: recap.summary,
+        // No summary: it is sealed (a box that cannot be sent as JSON); the recap UI reads it through Zero.
         userId: recap.userId,
       })),
     };

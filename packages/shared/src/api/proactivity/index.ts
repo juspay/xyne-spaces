@@ -1,5 +1,6 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../enc-contracts/unreadable-string.js';
 
 const dateish = z.union([z.date(), z.string()]);
 
@@ -103,7 +104,8 @@ export const proactivity = route('/proactivity', {
     query: z.object({ before: z.string().optional(), channelId: z.string().optional(), limit: z.string().optional(), outcome: z.string().optional() }),
     response: z.object({
       success: z.boolean(),
-      decisions: z.array(decision.extend({ channelName: z.string().nullable(), question: z.string().nullable() })),
+      // question / text: the message's sealed content, as stored.
+      decisions: z.array(decision.extend({ channelName: z.string().nullable(), question: unreadableString().nullable() })),
       channels: z.array(z.object({ id: z.string(), name: z.string(), agentProactivityMode: z.string() })),
       nextBefore: dateish.nullable(),
     }),
@@ -112,7 +114,7 @@ export const proactivity = route('/proactivity', {
   trace: { method: 'GET', path: '/trace/:messageId', params: z.object({ messageId: z.string() }), response: z.object({
       success: z.boolean(),
       message: z
-        .object({ messageId: z.string(), text: z.string(), senderName: z.string().nullable(), channelId: z.string(), channelName: z.string(), createdAt: dateish })
+        .object({ messageId: z.string(), text: unreadableString(), senderName: z.string().nullable(), channelId: z.string(), channelName: z.string(), createdAt: dateish })
         .nullable(),
       decisions: z.array(
         decision.extend({
@@ -120,7 +122,7 @@ export const proactivity = route('/proactivity', {
           senderId: z.string(),
           parentEpisodeId: z.string().nullable(),
           runs: z.array(agentRun),
-          messages: z.array(z.object({ messageId: z.string(), text: z.string(), createdAt: dateish })),
+          messages: z.array(z.object({ messageId: z.string(), text: unreadableString(), createdAt: dateish })),
           xorCalls: z.array(
             z.object({
               id: z.string(),

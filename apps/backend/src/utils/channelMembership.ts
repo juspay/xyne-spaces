@@ -1,17 +1,17 @@
 import { Request } from 'express';
-import { Channel } from '@prisma/client';
 import { ChannelRole, UserStatus, meetsDeskInsightsAccess } from '@xyne/shared';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
+import type { DbChannel } from '@/database/db';
 
 export type ChannelAccessGranted = {
   ok: true;
   userId: string;
   workspaceId: string;
-  channel: Channel;
+  channel: DbChannel;
 };
 
 export type ChannelAccessDenied = {

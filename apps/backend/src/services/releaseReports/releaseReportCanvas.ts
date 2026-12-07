@@ -1,6 +1,6 @@
 import { createOrUpdateTx } from '@/bypassAcl/transactions/releaseReportCanvas';
 import { syncToYSweet } from '@/utils/ysweetUtils';
-import { Prisma, type User } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import type { ReleaseReport, ReleaseReportChange } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -9,6 +9,7 @@ import { CanvasSideEffectHandler } from '@/zero/side-effects/tables/canvas-handl
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
+import type { DbUser } from '@/database/db';
 
 interface ReleaseReportCanvasResult {
   canvasId: string;
@@ -182,7 +183,7 @@ export function buildReleaseReportBlocks(report: ReleaseReport): BlockNoteBlock[
 export class ReleaseReportCanvasService {
   async createOrUpdate(
     report: ReleaseReport,
-    owner: User,
+    owner: DbUser,
     version: number,
     preferredCanvasId?: string
   ): Promise<ReleaseReportCanvasResult> {
@@ -255,7 +256,7 @@ export class ReleaseReportCanvasService {
     return result;
   }
 
-  private async runSideEffects(result: ReleaseReportCanvasResult, owner: User): Promise<void> {
+  private async runSideEffects(result: ReleaseReportCanvasResult, owner: DbUser): Promise<void> {
     if (!owner.workspaceId) {
       logger.warn('[ReleaseReport] Skipping Canvas side effects: owner has no workspace', {
         ownerId: owner.id,

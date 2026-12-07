@@ -1077,6 +1077,17 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
   };
 }
 
+/**
+ * A typed route's answer step alone (its contract's sealed fields opened, the answer checked,
+ * then re-encrypted for the caller), for an Express handler that answers with the same contract
+ * where callTyped cannot run the route (the SDK's multipart upload: callTyped has no files).
+ */
+export async function answerAsContract(contract: AnyRouteContract, req: Request, result: unknown): Promise<unknown> {
+  const answer = await answerForCaller(req, shapeAnswer(contract, result));
+  if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
+  return answer.body;
+}
+
 // ─── Controllers and the routes file ────────────────────────────────────────────
 
 declare const controllerBrand: unique symbol;

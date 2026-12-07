@@ -71,6 +71,8 @@ type AutoLoginResult = {
   /** auth_sessions.id the login was issued under. */
   sessionId: string;
   isNewUser: boolean;
+  /** Epoch ms the issued JWT expires. */
+  accessTokenExpiresAt: number;
 };
 
 export class AuthV2Controller {
@@ -148,14 +150,14 @@ export class AuthV2Controller {
       authProvider: AuthProvider.GOOGLE,
     });
 
-    const { sessionId } = await completeLogin(req, res, {
+    const { sessionId, accessToken } = await completeLogin(req, res, {
       user: { ...workspaceUser, workspaceId },
       loginMethod: 'AUTO_LOGIN',
       providerTokens,
       cookieOptions,
     });
 
-    return { workspaceUser, sessionId, isNewUser };
+    return { workspaceUser, sessionId, isNewUser, accessTokenExpiresAt: accessToken.expiresAt };
   }
 
   /**
@@ -910,30 +912,36 @@ export class AuthV2Controller {
         // The exchange comes from the Electron main process; if it arrived without
         // x-device-id, skip the auto-login and fall through to the pending-cookie path so
         // the renderer completes the login through /auth/login-workspace instead.
-        let autoLoggedIn = false;
+        let autoLogin: AutoLoginResult | null = null;
         try {
-          const { isNewUser } = await this.performSingleWorkspaceAutoLogin(
+          autoLogin = await this.performSingleWorkspaceAutoLogin(
             googleUserData,
             workspaceId,
             { refreshToken: refresh_token, accessToken: access_token, accessTokenExpiry },
             input,
             reply,
           );
-          setOnboardingCookie(reply, isNewUser, {
+          setOnboardingCookie(reply, autoLogin.isNewUser, {
             secure: isProduction,
             sameSite: 'strict' as const,
           });
-          autoLoggedIn = true;
         } catch (error) {
           if (error instanceof ContractError) throw error;
           if (!(error instanceof MissingDeviceKeyError)) throw error;
           logger.warn(`${tag()} Electron exchange without x-device-id - deferring login to login-workspace`);
         }
 
-        if (autoLoggedIn) {
+        if (autoLogin) {
+          const { workspaceUser, isNewUser, accessTokenExpiresAt } = autoLogin;
+          await this.userService.ensureUserPresence(workspaceUser.id, workspaceId);
+          const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspaceId);
+          const workspace = await getWorkspaceLandingChannelData(workspaceId);
+          const orgRole = (await this.userService.getOrgRole(workspaceUser.orgMemberId)) ?? '';
+
           logger.info(`${tag()} Google OAuth login succeeded (platform=electron, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
 
-          // Return JSON with workspaces (Electron expects this for renderer to handle)
+          // `user` tells the renderer the login is complete, so it enters the workspace
+          // without showing the workspace picker.
           return {
             success: true,
             email: googleUserData.email,
@@ -941,6 +949,21 @@ export class AuthV2Controller {
             picture: googleUserData.picture,
             workspaces,
             userExistsButRemoved,
+            user: {
+              id: workspaceUser.id,
+              googleId: workspaceUser.providerUserId,
+              email: workspaceUser.email,
+              name: workspaceUser.name,
+              picture: workspaceUser.picture,
+              workspaceId,
+              role: workspaceUser.role,
+              orgRole,
+              memberId: workspaceUser.orgMemberId,
+            },
+            isNewUser,
+            selfDmChannelId,
+            landingChannelId: workspace?.landingChannelId ?? null,
+            accessTokenExpiresAt,
           };
         }
       }
@@ -1414,9 +1437,10 @@ export class AuthV2Controller {
          * (xs is only sent to /auth/refresh-session). Happens when a signed-in user picks
          * another workspace. Identity comes from the org member; any workspace user row of
          * theirs carries the provider identity. An expired JWT is a 401 TOKEN_EXPIRED so the
-         * client refreshes and retries.
+         * client refreshes and retries. The session is the last workspace's: x-workspace-id
+         * names the page the request came from (e.g. /workspaces), not the session.
          */
-        const jwtRead = readWorkspaceJwt(input);
+        const jwtRead = readWorkspaceJwt(input, input.cookies?.[LAST_WORKSPACE_COOKIE] ?? '');
         if (jwtRead.status !== 'valid') {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=no_auth, jwt=${jwtRead.status})`);
           throw new ContractError(401, {

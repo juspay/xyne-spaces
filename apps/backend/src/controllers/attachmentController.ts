@@ -9,12 +9,11 @@ import { storageService, getStorageService } from '../services/storage/index';
 import { normalizeStoragePath } from '@xyne/storage';
 import { logger } from '../utils/logger';
 import { setSafeDownloadHeaders } from '../utils/safeAttachmentDownload';
-import { getHeicRendition, HeicRenditionError, isHeicAttachment, toWebpFilename } from '../services/heicRenditionService';
+import { getHeicRendition, HeicRenditionError, isHeicAttachment } from '../services/heicRenditionService';
 import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { getVideoRendition, isVideoMimetype } from '../services/videoRenditionService';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
-import { MessageAttachment } from '@prisma/client';
-import { api, AttachmentEntityType, ChannelVisibility } from '@xyne/shared';
+import { api, AttachmentEntityType, ChannelVisibility, derive } from '@xyne/shared';
 import {
   isAllowedSdlcUpload,
   SDLC_TRACK_FLAT_RELATION,
@@ -36,26 +35,28 @@ import { findFormEntityValue } from '@/database/repositories/formEntityValueRepo
 import { isClientFileEncryption } from '@/middleware/clientFileEncryption';
 import { SafeStorageService, type EncryptedLayout } from '@/services/storage/safeStorageService';
 import { currentRequest } from '@/database/tenant/context';
-import { ContractError, controller, file, type FileAnswer, type Reply } from '@/framework/api';
+import { answerAsContract, ContractError, controller, file, type FileAnswer, type Reply } from '@/framework/api';
 import { uploadMultiple } from '@/middleware/upload';
 import type { AuthenticatedUser } from '@/types/express';
+import type { DbMessageAttachment } from '@/database/db';
+import { readRowFacts } from '@/database/readFacts';
 
 const db = DatabaseClient.getInstance();
 
 const TRANSCRIPTION_BUCKET_TYPES = new Set(['transcript', 'identified_transcript', 'recording']);
 const NO_CACHE_TYPES = new Set(['transcript', 'identified_transcript']);
 
-const getAttachmentType = (attachment: MessageAttachment): string =>
+const getAttachmentType = (attachment: DbMessageAttachment): string =>
   (attachment.metadata as { type?: string } | null)?.type ?? '';
 
 /** Transcripts and call recordings live in the transcription bucket. */
-const getAttachmentStorage = (attachment: MessageAttachment): typeof storageService =>
+const getAttachmentStorage = (attachment: DbMessageAttachment): typeof storageService =>
   TRANSCRIPTION_BUCKET_TYPES.has(getAttachmentType(attachment))
     ? getStorageService(config.gcs.transcriptionBucketName)
     : storageService;
 
 /** Transcripts can be rewritten, so they are never cached; other files are. */
-const setAttachmentCacheHeaders = (reply: Reply, attachment: MessageAttachment): void => {
+const setAttachmentCacheHeaders = (reply: Reply, attachment: DbMessageAttachment): void => {
   if (NO_CACHE_TYPES.has(getAttachmentType(attachment))) {
     reply.header('Cache-Control', 'no-cache, no-store, must-revalidate');
     reply.header('Pragma', 'no-cache');
@@ -63,6 +64,27 @@ const setAttachmentCacheHeaders = (reply: Reply, attachment: MessageAttachment):
   } else {
     reply.header('Cache-Control', 'private, max-age=3600');
   }
+};
+
+/**
+ * What a download needs from the sealed original filename: its extension (the header names the
+ * file `download.<ext>`, since the name itself cannot go in a header) and whether it is HEIC.
+ */
+const attachmentNameFacts = async (
+  attachment: DbMessageAttachment,
+): Promise<{ downloadName: string; isHeic: boolean }> => {
+  const facts = await readRowFacts(
+    'MessageAttachment',
+    attachment,
+    { originalFilename: { fileExtensionAsIs: derive.fileExtensionAsIs, isHeic: derive.isHeic } },
+    attachment.workspaceId,
+  );
+  const extension = facts.originalFilename?.fileExtensionAsIs ?? null;
+  return {
+    downloadName: extension ? `download.${extension}` : 'download',
+    // isHeicAttachment's rule: the MIME type, else the file name's extension (the fact).
+    isHeic: isHeicAttachment(attachment.mimetype, '') || (facts.originalFilename?.isHeic ?? false),
+  };
 };
 
 /** An error body as the access/resolve helpers give it (`{ error, code? }`), for a ContractError. */
@@ -129,7 +151,7 @@ const RANGE_CHUNK_SIZE = 16 * 1024 * 1024;
 const STREAM_TARGET_TTL_SECONDS = 30;
 
 interface ResolvedStreamTarget {
-  attachment: MessageAttachment;
+  attachment: DbMessageAttachment;
   filePath: string;
   fileSize: number;
 }
@@ -246,7 +268,7 @@ export class AttachmentController {
    * checks.
    */
   private assertAttachmentAccess(
-    attachment: MessageAttachment,
+    attachment: DbMessageAttachment,
     userId: string,
     workspaceId?: string,
   ): Promise<AttachmentAccessResult> {
@@ -285,18 +307,19 @@ export class AttachmentController {
       }
 
       const service = getAttachmentStorage(attachment);
+      const nameFacts = await attachmentNameFacts(attachment);
 
       // Opt-in browser-renderable rendition: the original HEIC stays the
       // canonical bytes; ?format=webp serves a lossy (q85) WebP derivative
       // (generated + cached on first request).
-      if (input.query.format === 'webp' && isHeicAttachment(attachment.mimetype, attachment.originalFilename)) {
+      if (input.query.format === 'webp' && nameFacts.isHeic) {
         try {
           const webpBuffer = await getHeicRendition(service, filePath, 'full');
 
           reply.header('Content-Length', String(webpBuffer.length));
           setSafeDownloadHeaders(reply, {
             mimetype: 'image/webp',
-            filename: toWebpFilename(attachment.originalFilename),
+            filename: 'download.webp',
           });
           setAttachmentCacheHeaders(reply, attachment);
 
@@ -331,7 +354,7 @@ export class AttachmentController {
       reply.header('Content-Length', String(buffer.length));
       setSafeDownloadHeaders(reply, {
         mimetype: attachment.mimetype,
-        filename: attachment.originalFilename,
+        filename: nameFacts.downloadName,
       });
 
       setAttachmentCacheHeaders(reply, attachment);
@@ -379,7 +402,7 @@ export class AttachmentController {
       if (!attachment.thumbnailUrl) {
         const filePath = normalizeStoragePath(attachment.url);
 
-        if (filePath && isHeicAttachment(attachment.mimetype, attachment.originalFilename)) {
+        if (filePath && (await attachmentNameFacts(attachment)).isHeic) {
           try {
             const service = getAttachmentStorage(attachment);
             const thumbBuffer = await getHeicRendition(service, filePath, 'thumb');
@@ -548,7 +571,7 @@ export class AttachmentController {
    * - 422 FAILED / SKIPPED — no rendition will be available; offer download.
    */
   private async resolveCompatRendition(
-    attachment: MessageAttachment,
+    attachment: DbMessageAttachment,
     originalPath: string,
   ): Promise<
     | { ok: true; file: ServedStreamFile }
@@ -576,7 +599,7 @@ export class AttachmentController {
           path: lookup.path,
           size: lookup.size,
           mimetype: 'video/mp4',
-          filename: toMp4Filename(attachment.originalFilename),
+          filename: 'download.mp4',
         };
         cacheManager.set(memoKey, file, COMPAT_RENDITION_TTL_SECONDS);
         return { ok: true, file };
@@ -715,7 +738,7 @@ export class AttachmentController {
         path: resolved.target.filePath,
         size: resolved.target.fileSize,
         mimetype: attachment.mimetype,
-        filename: attachment.originalFilename,
+        filename: (await attachmentNameFacts(attachment)).downloadName,
       };
       if (input.query.variant === 'compat') {
         const compat = await this.resolveCompatRendition(attachment, resolved.target.filePath);
@@ -1066,7 +1089,9 @@ export class AttachmentController {
   uploadAttachments = async (req: Request, res: Response): Promise<void> => {
     try {
       const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
-      res.status(200).json(await this.uploadForEntity(req.user, req.body ?? {}, reqFiles?.['files']));
+      const uploaded = await this.uploadForEntity(req.user, req.body ?? {}, reqFiles?.['files']);
+      // The typed route's answer step: its contract opens the sealed file names.
+      res.status(200).json(await answerAsContract(api.attachments.upload, req, uploaded));
     } catch (error) {
       if (!(error instanceof ContractError)) throw error;
       res.status(error.status).json(error.body);
@@ -1079,7 +1104,7 @@ export class AttachmentController {
 type UploadedAttachments = {
   success: true;
   count: number;
-  attachments: Array<Pick<MessageAttachment, 'id' | 'originalFilename' | 'mimetype' | 'size' | 'url' | 'thumbnailUrl'>>;
+  attachments: Array<Pick<DbMessageAttachment, 'id' | 'originalFilename' | 'mimetype' | 'size' | 'url' | 'thumbnailUrl'>>;
 };
 
 /** The instance whose typed controllers (stream, download, thumbnail, upload) the API routes file places. */

@@ -1,15 +1,22 @@
 import { randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
+import { chatMessages, externalBody, type ExternalResponse, type SealedChatMessage, type SealedPart, type SealedText } from '@/services/encryption/egress';
+import { GATEWAY_ANSWERS, UnreadableString, deriveFactsFromPlaintext, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/shared';
+import { holdsSealed } from '@/services/llm/sealedPrompt';
 import { logger } from '@/utils/logger';
 
 /**
  * Call AI through the egress transit proxy (TRANSIT_PROXY_ENABLED), so the reply is never plaintext here: the
  * chat-completions request is sealed for the proxy by the encryption service (sealEvent, target
- * `call-litellm`: it adds LiteLLM's URL and key), the proxy's `POST /deliver` opens it, calls
+ * `ai-call` without a URL or key: it adds LiteLLM's own), the proxy's `POST /deliver` opens it, calls
  * LiteLLM and returns the answer with every string encrypted (CEK), and transformRequest turns
  * the reply into workspace-DEK ciphertext (apps manifest rule `POST /internal/call-ai/result`)
  * to store as-is.
+ *
+ * gatewayAnswerFacts / gatewayAnswerSealed do that conversion for any gateway reply, not only AI
+ * (calendar, desk, mail, bot replies): they live here, where a reply may be converted
+ * (scripts/validate-unreadable-boundaries.sh).
  *
  * runLlmOnGatewayForPlaintext is the same call for outputs the backend has to process (the
  * detailed-summary canvas): the reply is decrypted here instead.
@@ -32,8 +39,9 @@ export interface GatewayLlmTask {
   operation: string;
   /** For logs only. */
   callId: string;
-  userPrompt: string;
-  systemPrompt?: string;
+  /** Plain text, or SealedText when it holds sealed values (opened only inside the seal). */
+  userPrompt: string | SealedText;
+  systemPrompt?: string | SealedText;
   model: string;
   /** The call's workspace: the prompt goes out (and the reply comes back) under its DEK. */
   workspaceId: string;
@@ -103,6 +111,26 @@ export async function runLlmOnGateway(task: GatewayLlmTask): Promise<string> {
   return stored;
 }
 
+/**
+ * The reply as facts (GATEWAY_ANSWERS[answer]), for outputs the backend only decides on (the
+ * summary template choice): never opened here; the extractor parses it into bounded values.
+ * Throws like runLlmOnGateway.
+ */
+export async function runLlmOnGatewayForFacts(task: GatewayLlmTask, answer: GatewayAnswerName): Promise<FieldFacts> {
+  const run = begin(task, 'facts');
+  const content = await callGateway(task, run);
+  const stepStarted = Date.now();
+  let facts: Record<string, FieldFacts>;
+  try {
+    facts = await gatewayAnswerFacts(answer, { status: 200, body: { content }, viaGateway: true }, task.workspaceId);
+  } catch (error) {
+    throw run.fail('reply_to_facts', errorMessage(error));
+  }
+  run.log('call_ai_gateway_reply_facts', { answer, ms: Date.now() - stepStarted });
+  run.log('call_ai_gateway_completed', { totalMs: Date.now() - run.started });
+  return facts.content ?? {};
+}
+
 /** The reply as plaintext, for outputs the backend processes. Throws like runLlmOnGateway. */
 export async function runLlmOnGatewayForPlaintext(task: GatewayLlmTask): Promise<string> {
   const run = begin(task, 'plaintext');
@@ -122,7 +150,7 @@ export async function runLlmOnGatewayForPlaintext(task: GatewayLlmTask): Promise
   return plain;
 }
 
-function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext'): GatewayRun {
+function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts'): GatewayRun {
   const id = `${task.callId}:${task.operation}:${randomUUID().slice(0, 8)}`;
   const base = { gatewayCallId: id, operation: task.operation, workspaceId: task.workspaceId, replyAs };
   const started = Date.now();
@@ -143,22 +171,28 @@ function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext'): GatewayRun {
   };
 }
 
-/** The egress proxy's `POST /deliver` with a sealed call-litellm request; the reply content as the proxy encrypted it (CEK). */
+/** The egress proxy's `POST /deliver` with a sealed ai-call request (the encryption service's LiteLLM URL and key); the reply content as the proxy encrypted it (CEK). */
 async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<string> {
-  const messages = [
-    ...(task.systemPrompt ? [{ role: 'system', content: task.systemPrompt }] : []),
+  const prompts: SealedChatMessage[] = [
+    ...(task.systemPrompt ? [{ role: 'system' as const, content: task.systemPrompt }] : []),
     { role: 'user', content: task.userPrompt },
   ];
+  // A sealed value goes as its own content part, as the value it holds (workspace-DEK
+  // ciphertext): the encryption service opens it inside the seal. Plain prompts stay one string.
+  const parts = prompts.flatMap((m): SealedText => (Array.isArray(m.content) ? (m.content as SealedText) : [m.content as SealedPart]));
+  const sealedParts = holdsSealed(parts);
+  const messages = chatMessages(prompts, sealedParts);
   run.log('call_ai_gateway_started', {
     model: task.model,
     messages: messages.length,
-    promptChars: messages.reduce((n, m) => n + m.content.length, 0),
+    promptChars: parts.reduce((n, part) => n + (typeof part === 'string' ? part.length : 0), 0),
+    sealedParts,
     egressUrl: config.internal.transitProxyEgressUrl,
     egressKeyVersion: config.internal.transitProxyEgressKeyVersion,
     sealedTranscript: task.transcript ? task.transcript.sealed.length : 0,
   });
   if (task.transcript) {
-    const prompt = messages.map(m => m.content).join('\n');
+    const prompt = parts.filter((part): part is string => typeof part === 'string').join('\n');
     run.log('e2ee: backend_llm_request_sealed', {
       transcriptInPrompt: 'placeholder_only',
       placeholders: (prompt.match(/\{\{xyne:transcript(?:_numbered)?\}\}/g) ?? []).length,
@@ -175,9 +209,10 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
   try {
     ({ sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: proxyClient(),
-      body: JSON.stringify({ model: task.model, stream: false, messages }),
-      target: { type: 'call-litellm', path: LLM_PATH },
-      ...(task.transcript ? { workspaceId: task.workspaceId, transcript: task.transcript } : {}),
+      body: externalBody({ model: task.model, stream: false, messages }),
+      ...(sealedParts || task.transcript ? { workspaceId: task.workspaceId } : {}),
+      ...(task.transcript ? { transcript: task.transcript } : {}),
+      target: { type: 'ai-call', path: LLM_PATH },
     }));
   } catch (error) {
     throw run.fail('seal_request', errorMessage(error), {
@@ -242,4 +277,62 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
     ms: Date.now() - stepStarted,
   });
   return content;
+}
+
+/**
+ * The facts the backend may read from an answer (GATEWAY_ANSWERS[name]), per answer field, never
+ * the answer's text. Through the gateway the answer comes back encrypted for this lane (the
+ * gateway always encrypts answers): the encryption service turns it into facts with the answer's
+ * contract (transformRequest on the egress lane, apps manifest rule `POST <path>`). With the
+ * gateway off nothing is encrypted, and the same extractors run here on the answer as it came.
+ * Only the contract's fields are passed on; anything else in the answer is never read.
+ */
+export async function gatewayAnswerFacts(
+  name: GatewayAnswerName,
+  response: ExternalResponse,
+  workspaceId: string,
+): Promise<Record<string, FieldFacts>> {
+  return (await gatewayAnswerSealed(name, response, workspaceId)).facts;
+}
+
+/**
+ * gatewayAnswerFacts, plus the answer's fields as the workspace stores them: each a box holding
+ * workspace-DEK ciphertext (the same transform-request call turns the lane's ciphertext into it),
+ * to store as it is or to build a stored value from with compose. With the gateway off, each box
+ * holds the answer's text as it came (nothing is encrypted then).
+ */
+export async function gatewayAnswerSealed(
+  name: GatewayAnswerName,
+  response: ExternalResponse,
+  workspaceId: string,
+): Promise<{ facts: Record<string, FieldFacts>; sealed: Record<string, UnreadableString> }> {
+  const { path, contract } = GATEWAY_ANSWERS[name];
+  const derived = derivedNames(contract);
+  const answer = response.body && typeof response.body === 'object' ? (response.body as Record<string, unknown>) : {};
+  const fields = Object.keys(contract.schema.shape);
+  const body = Object.fromEntries(fields.filter((field) => field in answer).map((field) => [field, answer[field]]));
+  const boxed = (values: Record<string, unknown>) =>
+    Object.fromEntries(
+      sourceFieldNames(contract)
+        .filter((field) => typeof values[field] === 'string')
+        .map((field) => [field, UnreadableString.make(values[field] as string)]),
+    );
+  if (!response.viaGateway) {
+    return { facts: deriveFactsFromPlaintext(body, derived)?.fields ?? {}, sealed: boxed(body) };
+  }
+  // A variable, not a literal: the public and private TransformRequestInput differ in `environment`.
+  const input = {
+    proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion } as const,
+    method: 'POST',
+    path,
+    body,
+    contractFields: fields,
+    contractEncrypted: sourceFieldNames(contract),
+    contractDerived: derived,
+    environment: config.env === 'production' ? 'production' : 'development',
+    entityId: workspaceId,
+    entityType: 'WORKSPACE',
+  };
+  const { body: transformed, derived: facts } = await getEncryptionProvider().transformRequest(input);
+  return { facts: facts?.fields ?? {}, sealed: boxed((transformed ?? {}) as Record<string, unknown>) };
 }

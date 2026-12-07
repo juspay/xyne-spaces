@@ -1,5 +1,6 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../enc-contracts/unreadable-string.js';
 
 // ── Public call lobby (/call-lobby): external (guest) participants of a call ──
 //
@@ -50,7 +51,8 @@ export const callLobby = route('/call-lobby', {
     path: '/:externalId',
     params: externalIdParams,
     response: z.object({
-      title: z.string().nullable(),
+      /** Sealed (Call.title): opened as the answer goes out. */
+      title: unreadableString().nullable(),
       callType: z.string(),
       status: z.string(),
       participantCount: z.number(),

@@ -1,22 +1,20 @@
 import {
-  Conversation,
   ConversationParticipant,
-  Message,
-  MessageAttachment,
   SurfaceNudgeCount,
 } from '@prisma/client';
 import { DatabaseClient } from '../client';
 import { AttachmentEntityType } from '@xyne/shared';
+import type { DbConversation, DbMessage, DbMessageAttachment } from '@/database/db';
 
 export interface RecentConversationMessage {
-  message: Message;
-  attachments: MessageAttachment[];
+  message: DbMessage;
+  attachments: DbMessageAttachment[];
   nudgeCounts: SurfaceNudgeCount[];
 }
 
 export interface RecentConversationRow {
-  conversation: Conversation;
-  initialMessageAttachments: MessageAttachment[];
+  conversation: DbConversation;
+  initialMessageAttachments: DbMessageAttachment[];
   initialMessageNudgeCounts: SurfaceNudgeCount[];
   participant: ConversationParticipant | null;
   messages: RecentConversationMessage[];
@@ -136,7 +134,7 @@ export class RecentConversationsRepository {
             where: { entityId: { in: messageIds }, entityType: AttachmentEntityType.CHAT, isDeleted: false },
             orderBy: { createdAt: 'asc' },
           })
-        : Promise.resolve([] as MessageAttachment[]),
+        : Promise.resolve([] as DbMessageAttachment[]),
       messageIds.length
         ? this.db.surfaceNudgeCount.findMany({
             where: {
@@ -154,7 +152,7 @@ export class RecentConversationsRepository {
     const msgNudgeByMsg = groupBy(messageNudges, n => n.messageId);
     const participantByConv = new Map(participants.map(p => [p.conversationId, p]));
 
-    const buildRow = (conversation: Conversation): RecentConversationRow => ({
+    const buildRow = (conversation: DbConversation): RecentConversationRow => ({
       conversation,
       initialMessageAttachments: initialAttByMsg.get(conversation.initialMessageId) ?? [],
       initialMessageNudgeCounts: initialNudgeByMsg.get(conversation.initialMessageId) ?? [],

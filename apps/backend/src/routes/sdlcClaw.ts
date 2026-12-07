@@ -1,11 +1,8 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import {
-  UserType,
   createSdlcClawLinkSchema,
-  listSdlcEntityLinksSchema,
   sdlcRepoIds,
   createSdlcClawDocumentSchema,
-  createSdlcTrackSchema,
   createSdlcArtifactTypeSchema,
   renameSdlcArtifactTypeSchema,
   updateSdlcClawArtifactSchema,
@@ -15,12 +12,13 @@ import {
   createSdlcClawTrackFolderSchema,
 } from '@xyne/shared';
 import { ZodError } from 'zod';
-import { DatabaseClient } from '@/database/client';
 import { AppError, zodErrorToAppError } from '@/middleware/errorHandler';
 import { SdlcHubService, type SdlcActor } from '@/sdlc';
+import { sdlcClawActor } from '@/api/sdlc/claw.controller';
 
+// POST /entity-links/list, /tracks/list and /tracks answer sealed text: they are typed routes
+// (api.sdlc.claw, api/sdlc/claw.controller.ts), mounted before this router.
 const router = Router();
-const prisma = DatabaseClient.getInstance();
 const sdlcHub = new SdlcHubService();
 
 function route(
@@ -36,33 +34,9 @@ function channelIdFromBody(req: Request): string | undefined {
   return typeof value === 'string' && value ? value : undefined;
 }
 
-async function actorFromRequest(req: Request): Promise<SdlcActor> {
-  const userId = req.user?.id;
-  const workspaceId = req.user?.workspaceId;
-  if (!userId || !workspaceId) throw new AppError('Unauthorized', 401);
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { userType: true, workspaceId: true },
-  });
-  if (user?.userType !== UserType.APP && user?.userType !== UserType.AGENT) return { userId, workspaceId };
-
-  const actingUserHeader = req.headers['x-xyne-acting-user-id'];
-  const actingUserId = typeof actingUserHeader === 'string' ? actingUserHeader.trim() : '';
-  if (!actingUserId) {
-    throw new AppError('SDLC app requests require an initiating user', 403);
-  }
-  const actingUser = await prisma.user.findFirst({
-    where: {
-      id: actingUserId,
-      workspaceId,
-      userType: { notIn: [UserType.APP, UserType.AGENT] },
-    },
-    select: { id: true },
-  });
-  if (!actingUser) {
-    throw new AppError('Initiating user is unavailable in this workspace', 403);
-  }
-  return { userId: actingUser.id, workspaceId, isApp: true };
+/** The acting user, as the typed /sdlc/claw routes resolve it (api/sdlc/claw.controller.ts). */
+function actorFromRequest(req: Request): Promise<SdlcActor> {
+  return sdlcClawActor(req.user, req.headers);
 }
 
 router.post(
@@ -84,15 +58,6 @@ router.post(
 );
 
 router.post(
-  '/entity-links/list',
-  route(async (req, res) => {
-    const input = listSdlcEntityLinksSchema.parse(req.body);
-    const links = await sdlcHub.listEntityLinks(await actorFromRequest(req), input);
-    res.status(200).json({ success: true, links });
-  }),
-);
-
-router.post(
   '/repositories/list',
   route(async (req, res) => {
     const query = typeof req.body?.query === 'string' ? req.body.query : '';
@@ -104,25 +69,6 @@ router.post(
       channelIdFromBody(req)
     );
     res.status(200).json({ success: true, repositories });
-  }),
-);
-
-router.post(
-  '/tracks/list',
-  route(async (req, res) => {
-    const channelId = channelIdFromBody(req);
-    if (!channelId) throw new AppError('channelId is required', 400);
-    const tracks = await sdlcHub.listTracks(await actorFromRequest(req), channelId);
-    res.status(200).json({ success: true, tracks });
-  }),
-);
-
-router.post(
-  '/tracks',
-  route(async (req, res) => {
-    const input = createSdlcTrackSchema.parse(req.body);
-    const track = await sdlcHub.createTrack(await actorFromRequest(req), input);
-    res.status(201).json({ success: true, track });
   }),
 );
 

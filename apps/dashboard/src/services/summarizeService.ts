@@ -1,6 +1,5 @@
 import { BASE_URL } from './clients/apiClient';
-import { parseStreamingContent } from '../components/Chat/Summary';
-
+import { parseStreamingContent, readSummaryOutput } from '../components/Chat/Summary';
 // ============================================================================
 // Type Definitions
 // ============================================================================
@@ -47,12 +46,15 @@ interface SSEDeltaEvent {
   content?: string;
 }
 
+interface SSECompleteOutput {
+  summary?: string;
+  keyPoints?: Array<{ point: string }>;
+}
+
 interface SSECompleteEvent {
   type: 'complete';
-  output?: {
-    summary?: string;
-    keyPoints?: Array<{ point: string }>;
-  };
+  /** The summary's JSON, encrypted for this tab: read with readSummaryOutput. */
+  output?: unknown;
   messageIdMapping?: Record<string, string>;
   conversationIdMapping?: Record<string, string>;
 }
@@ -143,7 +145,7 @@ export async function summarizeEmailThread(
           const event = JSON.parse(line.slice(6)) as SSEEvent;
 
           if (event.type === 'complete') {
-            const output = event.output;
+            const output = await readSummaryOutput<SSECompleteOutput>(event.output);
             callbacks.onComplete?.({
               summary: output?.summary || '',
               keypoints: output?.keyPoints?.map(kp => kp.point) || [],
@@ -243,12 +245,13 @@ export async function summarizeSearchMessages(
 
               case 'complete': {
                 const { summary, keypoints } = parseStreamingContent(rawContent);
+                const output = await readSummaryOutput<SSECompleteOutput>(data.output);
                 callbacks.onComplete?.({
-                  summary: summary || data.output?.summary || '',
+                  summary: summary || output?.summary || '',
                   keypoints:
                     keypoints.length > 0
                       ? keypoints
-                      : data.output?.keyPoints?.map((kp: { point: string }) => kp.point) || [],
+                      : output?.keyPoints?.map((kp: { point: string }) => kp.point) || [],
                   messageIdMapping: data.messageIdMapping,
                   conversationIdMapping: data.conversationIdMapping,
                 });

@@ -1,4 +1,3 @@
-import { type User } from '@prisma/client';
 import {
   type PublishReleaseReportResponse,
   type ReleaseReport,
@@ -20,6 +19,7 @@ import { userActivityTrackingService } from '@/services/userActivityTrackingServ
 import { logger } from '@/utils/logger';
 import { ReleaseReportCanvasService } from './releaseReportCanvas';
 import { publishTx } from '@/bypassAcl/transactions/releaseReportService';
+import type { DbUser } from '@/database/db';
 
 interface ReleaseReportTicketMetadata {
   releaseReportCanvasId?: string;
@@ -30,7 +30,7 @@ interface ReleaseReportTicketMetadata {
 
 interface PublishReleaseReportInput {
   ticketId: string;
-  publisher: User;
+  publisher: DbUser;
 }
 
 const ENV_VAR_REGEX = /^\s*([A-Za-z][A-Za-z0-9_]*)\s*[=:]/gm;
@@ -299,7 +299,7 @@ export class ReleaseReportService {
 
   async publishLocked(
     ticketId: string,
-    publisher: User,
+    publisher: DbUser,
     report: ReleaseReport
   ): Promise<PublishReleaseReportResponse> {
     const ticket = await db.ticket.findUnique({

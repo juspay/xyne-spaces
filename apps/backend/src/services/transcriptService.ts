@@ -1,11 +1,13 @@
 import { repositories } from '@/database/repositories';
 import { getCanvasUrl } from '@/services/canvasService';
 import { logger } from '@/utils/logger';
-import { Prisma, type Call } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { config } from '@/config/env';
 // import { Agent } from '@framework'; // framework removed
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
-import { MessageType, AttachmentEntityType, CallOrigin, CallType, TicketPriority, NotificationType } from '@xyne/shared';
+import { MessageType, AttachmentEntityType, CallOrigin, CallType, TicketPriority, NotificationType, derive } from '@xyne/shared';
+import { readFacts } from '@/database/readFacts';
+import type { SealedText } from '@/services/encryption/egress';
 import { notificationService } from '@/services/notificationService';
 import { db } from '@/database/client';
 import { randomUUID } from 'crypto';
@@ -40,6 +42,7 @@ import { RECORDING_TITLE_PROMPT } from '@/services/recordingSummaryTemplates';
 import { acquireLock, keepLockAlive, releaseLock } from '@/utils/distributedLock';
 import { mapWithConcurrency } from '@/utils/concurrency';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService'; // framework removed
+import type { DbCall } from '@/database/db';
 import { processCallWithSummaryTx } from '@/bypassAcl/transactions/transcriptService';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
 
@@ -86,7 +89,7 @@ export interface SealedTranscriptStats {
  * stored, relayed to the encryption service as-is. The backend reads only the header's stats.
  */
 /** The entry count of the sealed transcript last processed for a call (`calls.metadata`). */
-export function sealedEntryCountProcessed(call: Pick<Call, 'metadata'> | null | undefined): number {
+export function sealedEntryCountProcessed(call: Pick<DbCall, 'metadata'> | null | undefined): number {
   const meta = call?.metadata;
   const value = meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as Record<string, unknown>).sealedTranscriptEntryCount : undefined;
   return typeof value === 'number' ? value : -1;
@@ -1239,13 +1242,20 @@ export class TranscriptService {
    * since the backend gets only ciphertext.
    */
   async generateCallTitle(
-    transcript: string,
+    transcript: string | SealedText,
     callId?: string,
     promptTemplate = CALL_TITLE_PROMPT,
     modelType?: SummaryModelType,
     options: { sealed?: CallLlmOptions['sealed'] } = {},
   ): Promise<string | null> {
-    const prompt = promptTemplate.replace('{transcript}', transcript);
+    // A transcript of sealed messages stays SealedText: its parts go in place of {transcript}.
+    const at = promptTemplate.indexOf('{transcript}');
+    const prompt: string | SealedText =
+      typeof transcript === 'string'
+        ? promptTemplate.replace('{transcript}', transcript)
+        : at < 0
+          ? promptTemplate
+          : [promptTemplate.slice(0, at), ...transcript, promptTemplate.slice(at + '{transcript}'.length)];
 
     const extracted = await executeCallLlmWithRetry(
       () => this.createAgent(callId, modelType),
@@ -1288,15 +1298,23 @@ export class TranscriptService {
   /**
    * Format conversation messages for title generation
    */
-  private async formatConversationMessagesForTitle(conversationId: string): Promise<string | null> {
+  private async formatConversationMessagesForTitle(conversationId: string): Promise<SealedText | null> {
     try {
       const messages = await repositories.messages.getConversationMessages(conversationId);
       const messagesArray = Array.isArray(messages) ? messages : messages.data;
 
-      // Filter valid messages once
-      const validMessages = messagesArray.filter(
-        (msg) => msg.msgType !== MessageType.SYSTEM && msg.senderId && msg.content?.trim()
+      // Filter valid messages once. The content is sealed: whether it has text is a fact.
+      const candidates = messagesArray.filter(
+        (msg) => msg.msgType !== MessageType.SYSTEM && msg.senderId && msg.content
       );
+      if (!candidates.length) return null;
+      const facts = await readFacts(
+        'Message',
+        candidates,
+        { content: { textIsEmpty: derive.textIsEmpty } },
+        candidates[0].workspaceId,
+      );
+      const validMessages = candidates.filter((_, index) => facts[index]?.content?.textIsEmpty === false);
       if (!validMessages.length) return null;
 
       // Get unique user IDs and fetch user names
@@ -1307,9 +1325,12 @@ export class TranscriptService {
       });
       const userMap = new Map(users.map((u) => [u.id, u.name || u.email || u.id]));
 
-      return validMessages
-        .map((msg) => `${userMap.get(msg.senderId) || msg.senderId}: ${msg.content}`)
-        .join('\n');
+      // The sealed bodies stay apart: the title prompt is SealedText.
+      return validMessages.flatMap((msg, index) => [
+        ...(index > 0 ? ['\n'] : []),
+        `${userMap.get(msg.senderId) || msg.senderId}: `,
+        msg.content,
+      ]);
     } catch (error) {
       logger.error(`Failed to format conversation messages for title: ${conversationId}`, error);
       return null;
@@ -1433,7 +1454,7 @@ export class TranscriptService {
    * labels. `logPath` names the calling pipeline in the logs.
    */
   async generateAndSaveLabels(
-    call: Call,
+    call: DbCall,
     formattedTranscript: string,
     method: TagMethod = TagMethod.LLM,
     logPath?: string,
@@ -1542,7 +1563,7 @@ export class TranscriptService {
    * suggestions, labels, Pulse and the recording filename) are skipped.
    */
   private async generateSealedCallOutputs(
-    call: Call,
+    call: DbCall,
     formattedTranscript: string,
     titleInput: string,
     conversationId: string,
@@ -2041,7 +2062,7 @@ export class TranscriptService {
    * summary canvas, ticket suggestions, labels, Pulse and search indexing.
    */
   private async processSealedTranscript(
-    call: Call,
+    call: DbCall,
     conversationId: string,
     messageId: string,
     sealedTranscript: SealedTranscript,
@@ -2115,7 +2136,7 @@ export class TranscriptService {
   }
 
   private async queueTranscriptIndexing(
-    call: Pick<Call, 'id' | 'externalId' | 'channelId' | 'createdByUserId'>,
+    call: Pick<DbCall, 'id' | 'externalId' | 'channelId' | 'createdByUserId'>,
   ): Promise<void> {
     try {
       const callChannel = call.channelId

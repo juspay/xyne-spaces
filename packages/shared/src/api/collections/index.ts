@@ -1,4 +1,5 @@
 import { route } from '../../enc-contracts/api-route.js';
+import { unreadableString, type UnreadableString } from '../../enc-contracts/unreadable-string.js';
 import { z } from 'zod';
 import { items } from './items/index.js';
 
@@ -22,7 +23,7 @@ const accessibleItem = z.object({
 export type AccessibleNode = {
   id: string;
   name: string;
-  description: string | null;
+  description: UnreadableString | null;
   isPrivate: boolean;
   ownerId: string;
   scopeType: string;
@@ -37,26 +38,28 @@ export type AccessibleNode = {
   items?: z.infer<typeof accessibleItem>[];
 };
 
-/** A root collection (or, with includeItems, a sub-folder) the caller can access. */
-const accessibleNode: z.ZodType<AccessibleNode> = z.lazy(() =>
-  z.object({
-    id: z.string(),
-    name: z.string(),
-    description: z.string().nullable(),
-    isPrivate: z.boolean(),
-    ownerId: z.string(),
-    scopeType: z.string(),
-    scopeId: z.string(),
-    parentId: z.string().nullable(),
-    rootCollectionId: z.string().nullable(),
-    effectiveRole: z.string(),
-    channelName: z.string().optional(),
-    projectId: z.string().optional(),
-    projectName: z.string().optional(),
-    children: z.array(accessibleNode).optional(),
-    items: z.array(accessibleItem).optional(),
-  }),
-);
+/**
+ * A root collection (or, with includeItems, a sub-folder) the caller can access. A plain object,
+ * not z.lazy, so the response boundary finds the sealed `description` (it does not look into
+ * z.lazy); only `children` recurse.
+ */
+const accessibleNode: z.ZodType<AccessibleNode, unknown> = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: unreadableString().nullable(),
+  isPrivate: z.boolean(),
+  ownerId: z.string(),
+  scopeType: z.string(),
+  scopeId: z.string(),
+  parentId: z.string().nullable(),
+  rootCollectionId: z.string().nullable(),
+  effectiveRole: z.string(),
+  channelName: z.string().optional(),
+  projectId: z.string().optional(),
+  projectName: z.string().optional(),
+  children: z.array(z.lazy(() => accessibleNode)).optional(),
+  items: z.array(accessibleItem).optional(),
+});
 
 const searchItem = z.object({
   id: z.string(),

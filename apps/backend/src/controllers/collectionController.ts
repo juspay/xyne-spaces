@@ -14,7 +14,7 @@ import { SubApp } from '@/vespa/src/types';
 import vespaClient from '@/vespa/client';
 import { fileSchema } from '@/vespa/src/types';
 import type { VespaFileDocument, VespaChunkMeta } from '@/vespa/src/types';
-import { CollectionPermission, Collection } from '@prisma/client';
+import { CollectionPermission } from '@prisma/client';
 import { CollectionRole, IngestionStatus } from '@xyne/shared';
 import archiver from 'archiver';
 import unzipper from 'unzipper';
@@ -42,6 +42,7 @@ import {
     listAccessibleRootCollections,
     expandCollectionTrees,
 } from '@/services/collectionAccess';
+import type { DbCollection } from '@/database/db';
 
 /**
  * Turn a stored chunk into a snippet the PDF text layer will actually contain,
@@ -443,7 +444,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
         collectionId: string,
         userId: string,
         workspaceId: string
-    ): Promise<{ role: CollectionRole | null; collection: ({ permissions: CollectionPermission[] } & Collection) | null }> {
+    ): Promise<{ role: CollectionRole | null; collection: ({ permissions: CollectionPermission[] } & DbCollection) | null }> {
         const collection = await this.collectionRepository.findCollectionByIdWithPermissions(collectionId);
         if (!collection) return { role: null, collection: null };
 

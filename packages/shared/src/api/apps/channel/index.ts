@@ -1,4 +1,5 @@
 import { route } from '../../../enc-contracts/api-route.js';
+import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
 import { z } from 'zod';
 
 // ─── Xyne Apps channel API (/apps/channel/...), bot token ─────────────────────
@@ -65,13 +66,13 @@ export const channel = route('/channel', {
           sendAsEmail: z.string().nullable(),
           defaultCc: z.string().nullable(),
           classificationEnabled: z.boolean(),
-          classificationPrompt: z.string().nullable(),
+          classificationPrompt: unreadableString().nullable(),
           categoryField: z.string().nullable(),
           subCategoryField: z.string().nullable(),
           emailMergeMode: z.string(),
           twoStepSendEnabled: z.boolean(),
           priorityClassificationEnabled: z.boolean(),
-          priorityClassificationPrompt: z.string().nullable(),
+          priorityClassificationPrompt: unreadableString().nullable(),
           priorityClassificationThreshold: z.number(),
           autoDraftMode: z.string(),
           autoDraftAgentSlug: z.string().nullable(),

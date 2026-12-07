@@ -131,12 +131,27 @@ export type SealEventTarget =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
   | { type: 'webhook'; url: string; signingSecret: string }
   /**
-   * Call AI on LiteLLM: the encryption service's `LITELLM_TARGET` base URL + `path`, with its key.
-   * The egress proxy encrypts every string of the answer for this lane.
+   * Every AI (LLM) call: `baseUrl` + `path` with `apiKey` as the bearer token when given (an org's
+   * own LiteLLM credential; for now the backend sends them, later the encryption service holds
+   * them and the backend sends neither), else the encryption service's `LITELLM_TARGET`. The
+   * egress proxy encrypts every string of the answer for this lane.
    */
-  | { type: 'call-litellm'; path: string }
+  | { type: 'ai-call'; path: string; baseUrl?: string; apiKey?: string; timeoutSecs?: number }
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
-  | { type: 'gmail'; path: string; authorization?: string; method?: 'GET' };
+  | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
+  /**
+   * Any request the backend makes: its own https URL, method and headers (keys included). The
+   * encryption service opens the workspace's sealed values inside the seal; every string of the
+   * answer is always encrypted for the lane. https only, never trusted: the egress proxy checks the address and
+   * sends it through the outbound proxy's allow-list.
+   */
+  | {
+      type: 'request';
+      url: string;
+      method?: string;
+      headers?: Record<string, string>;
+      timeoutSecs?: number;
+    };
 
 export type SealEventInput = {
   proxyClient: { role: 'egress'; version: number };
@@ -146,7 +161,7 @@ export type SealEventInput = {
   workspaceId?: string;
   target: SealEventTarget;
   /**
-   * A call's sealed transcript (`call-litellm` only, needs `workspaceId`): the agent's object as
+   * A call's sealed transcript (`ai-call` only, needs `workspaceId`): the agent's object as
    * stored, which the backend cannot open. The encryption service opens it with the call's key
    * and fills it into `body`'s strings at `{{xyne:transcript}}` (formatted lines) and
    * `{{xyne:transcript_numbered}}` (numbered for citations).

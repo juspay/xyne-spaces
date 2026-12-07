@@ -11,6 +11,7 @@ import {
 import { setupElectronAuthListeners } from '../utils/electronAuth';
 import { usePlatform } from '../hooks/usePlatform';
 import { apiInstance } from '../services/clients/apiClient';
+import { noteAccessTokenExpiry } from '../services/clients/sessionRefresh';
 import {
   registerNativePushToken,
   unregisterNativePushToken,
@@ -286,9 +287,20 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     const cleanup = setupElectronAuthListeners(
       data => {
         if (data?.workspaces && data.email) {
+          if (data.user) {
+            noteAccessTokenExpiry(data.accessTokenExpiresAt);
+          }
           authActor.send({
             type: 'OAUTH_CALLBACK_COMPLETE',
             output: {
+              ...(data.user
+                ? {
+                    user: data.user,
+                    isNewUser: data.isNewUser,
+                    selfDmChannelId: data.selfDmChannelId ?? null,
+                    landingChannelId: data.landingChannelId ?? null,
+                  }
+                : {}),
               workspaces: data.workspaces as Workspace[],
               pendingUserData: {
                 email: data.email,

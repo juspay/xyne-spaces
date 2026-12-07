@@ -15,6 +15,9 @@ import { setupTicketCreatedActivity } from './middleware/ticketCreatedActivity';
 import { setupUserVespaSync } from './middleware/userVespaSync';
 import { setupEnumTextValidation } from './middleware/enumTextValidation';
 import { pingDatabase } from '@/bypassAcl/healthServices';
+import type { Db } from './db';
+import { sealedColumnsProblems } from './sealedColumns';
+import { installUnreadableWrites, unreadableReads } from './unreadableLayer';
 
 export class DatabaseClient {
   private static instance: PrismaClient | null = null;
@@ -23,7 +26,7 @@ export class DatabaseClient {
   private static wrappedReplicaInstance: PrismaClient | null = null;
   private static isConnected = false;
 
-  static getReadReplicaInstance(): PrismaClient | null {
+  static getReadReplicaInstance(): Db | null {
     if (!DatabaseClient.readReplicaInstance) {
       if (!config.database.readReplicaPoolUrl) {
         logger.warn('Read replica not configured. Set DATABASE_READ_REPLICA_POOL_URL environment variable.');
@@ -38,16 +41,19 @@ export class DatabaseClient {
         },
       });
 
+      // Sealed columns: written as the text a box holds, read as UnreadableString (unreadableLayer.ts).
+      installUnreadableWrites(DatabaseClient.readReplicaInstance);
       installPrismaRetryMiddleware(DatabaseClient.readReplicaInstance, 'prisma.replica');
+      const replicaWithReads = DatabaseClient.readReplicaInstance.$extends(unreadableReads) as unknown as PrismaClient;
 
       // ACL-scope reads and authorize writes per the current tenant context.
       // Stamp workspaceId onto INSERT + nested creates from tenant context.
-      DatabaseClient.wrappedReplicaInstance = withWorkspaceStamp(withAclExtension(DatabaseClient.readReplicaInstance));
+      DatabaseClient.wrappedReplicaInstance = withWorkspaceStamp(withAclExtension(replicaWithReads));
     }
-    return DatabaseClient.wrappedReplicaInstance ?? DatabaseClient.readReplicaInstance;
+    return DatabaseClient.wrappedReplicaInstance as unknown as Db;
   }
 
-  static getInstance(): PrismaClient {
+  static getInstance(): Db {
     if (!DatabaseClient.instance) {
       DatabaseClient.instance = new PrismaClient({
         log: [
@@ -63,6 +69,10 @@ export class DatabaseClient {
           },
         },
       });
+
+      // Sealed columns: first, so every middleware and extension after it sees the text a box
+      // holds (unreadableLayer.ts).
+      installUnreadableWrites(DatabaseClient.instance);
 
       // TEMPORARY: UserSession change logging for debugging - remove after issue resolved
       if (config.logging.logUserSessionChanges) {
@@ -90,13 +100,17 @@ export class DatabaseClient {
         logger.warn('Database warning:', e.message);
       });
 
+      // Sealed columns read as UnreadableString. Before the encryption extension, so every client
+      // made from here (the ACL layer's transaction clients too) has it; Prisma applies it after
+      // the encryption extension has decrypted.
+      DatabaseClient.instance = DatabaseClient.instance.$extends(unreadableReads) as unknown as PrismaClient;
       // Apply zero field encryption extension (public build: pass-through)
       DatabaseClient.instance = DatabaseClient.instance.$extends(encryptionExtension) as unknown as PrismaClient;
       DatabaseClient.instance = DatabaseClient.instance.$extends(auditExtension) as unknown as PrismaClient;
       DatabaseClient.wrappedInstance = withWorkspaceStamp(withAclExtension(DatabaseClient.instance));
     }
 
-    return DatabaseClient.wrappedInstance ?? DatabaseClient.instance;
+    return (DatabaseClient.wrappedInstance ?? DatabaseClient.instance) as unknown as Db;
   }
 
   static async connect(): Promise<void> {
@@ -112,7 +126,14 @@ export class DatabaseClient {
 
     // Warm the encrypted-fields snapshot so the first query never blocks on, or
     // fails because of, the encryption service. Fails boot loudly if it is unreachable.
-    await getEncryptionProvider().getEncryptedFieldsConfig();
+    const encryptedFields = await getEncryptionProvider().getEncryptedFieldsConfig();
+
+    // Every column the encryption service encrypts, and every one the Zero mutators treat as
+    // unreadable, must be sealed for `db` too, or it would be read as plain text.
+    const problems = sealedColumnsProblems(encryptedFields);
+    if (problems.length > 0) {
+      throw new Error(`SEALED_COLUMNS (src/database/sealedColumns.ts) is missing columns:\n${problems.join('\n')}`);
+    }
   }
 
   static async disconnect(): Promise<void> {

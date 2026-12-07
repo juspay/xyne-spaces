@@ -1,5 +1,5 @@
-import { PrismaClient } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
+import type { Db } from '@/database/db';
 
 /**
  * Deliberately NOT workspace-scoped — only for tables that are cross-workspace by nature
@@ -12,7 +12,7 @@ export class UnscopedACL<
   TWhereInput = Record<string, unknown>,
   TData = Record<string, unknown>,
 > extends BaseQueryACL<TWhereInput, TData> {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

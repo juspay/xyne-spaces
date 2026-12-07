@@ -688,7 +688,8 @@ export const renameCallRecording = controller(
 
       const updated = await repositories.callRecordings.rename(recording.id, name);
       // Keep the recording's attachment filename in sync with the new name.
-      void callRecordingService.updateRecordingFilename(call.externalId, call.title || updated.name || 'Recording');
+      // The title is sealed: it goes as it is; an empty one falls back inside the composed filename.
+      void callRecordingService.updateRecordingFilename(call.externalId, call.title ?? updated.name ?? 'Recording');
 
       return { success: true as const, recording: { id: updated.id, name: updated.name } };
     } catch (error) {
@@ -763,7 +764,8 @@ export const updateMeetingStatus = controller(
       if (call.createdByUserId !== userId) {
         const responder = await repositories.users.findById(userId);
         const responderName = responder?.displayName || responder?.name || responder?.email || 'A participant';
-        const callName = call.title || 'Scheduled Call';
+        // The call title is sealed and stays out of notification text.
+        const callName = 'the scheduled call';
         const wholeSeries = isSeries && call.recurringSeriesId;
 
         let notificationTitle = '';

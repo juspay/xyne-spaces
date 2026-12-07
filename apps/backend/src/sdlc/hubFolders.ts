@@ -1,4 +1,3 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
 import {
   SDLC_HUB_ITEM_FLAT_RELATION,
   SDLC_HUB_ITEM_RELATION,
@@ -11,8 +10,9 @@ import {
   sdlcWikiFolderId,
 } from '@xyne/shared';
 import { ensureLink, type EntityLinkActor } from './entityLinkService';
+import type { DbOrTx } from '@/database/db';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+type Db = DbOrTx;
 
 async function ensureFolder(
   db: Db,

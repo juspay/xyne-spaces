@@ -1,8 +1,7 @@
-import { api, UnreadableString, type DerivedFacts, type RouteResponse } from '@xyne/shared';
+import { api, type DerivedFacts, type RouteResponse } from '@xyne/shared';
 import { ConversationController } from '@/controllers/conversationController';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
-import { unwrapForWrite } from '@/zero/unreadableTransaction';
 
 // ─── Conversation replies for the Claw MCP (/conversations/claw/...) ────────────
 // Claw's `user-send-message` tool. The reply logic is ConversationController.reply, shared with
@@ -11,14 +10,6 @@ import { unwrapForWrite } from '@/zero/unreadableTransaction';
 const conversations = new ConversationController();
 
 type ReplyAnswer = RouteResponse<typeof api.conversations.claw.reply>;
-
-/**
- * The content as it is stored, opened at the write boundary (unwrapForWrite, messages.content):
- * workspace-DEK ciphertext when claw's call came through the transit proxy, else plaintext.
- */
-function storedContent(content: UnreadableString): string {
-  return (unwrapForWrite('messages', { content }) as { content: string }).content;
-}
 
 /**
  * POST /conversations/claw/:conversationId/messages: a reply in a thread. The reply decides on
@@ -37,7 +28,7 @@ export const clawReply = controller(
     try {
       outcome = await conversations.reply({
         conversationId: params.conversationId,
-        content: body.content === undefined ? undefined : storedContent(body.content),
+        content: body.content === undefined ? undefined : body.content,
         msgType: body.msgType,
         visibleTo: body.visibleTo,
         showInChannel: body.showInChannel === true,
@@ -53,7 +44,7 @@ export const clawReply = controller(
     }
     if (outcome.status >= 400) throw new ContractError(outcome.status, outcome.body as ContractError['body']);
     reply.status(outcome.status);
-    const answer = outcome.body as Omit<ReplyAnswer, 'content'> & { content: string };
-    return { ...answer, content: UnreadableString.make(answer.content) };
+    // reply() returns the message as db read it: its content is already the sealed value.
+    return outcome.body as ReplyAnswer;
   },
 );

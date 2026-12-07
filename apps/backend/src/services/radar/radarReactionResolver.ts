@@ -1,7 +1,8 @@
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { extractUserMentions } from '@/utils/mentionParser';
+import { derive } from '@xyne/shared';
+import { readRowFacts } from '@/database/readFacts';
 import { radarParser, type ParserOperation } from '@/services/radar/radarParser';
 import { radarApplier } from '@/services/radar/radarApplier';
 import { radarScopeFor } from '@/services/radar/radarScope';
@@ -155,6 +156,14 @@ class RadarReactionResolver {
       ]);
       const reactorName = nameById.get(reaction.userId) ?? reaction.userId;
 
+      // The content is sealed: its mentions come as facts (the span rule extractUserMentions used).
+      const facts = await readRowFacts(
+        'Message',
+        message,
+        { content: { spanMentionUserIds: derive.spanMentionUserIds } },
+        reaction.workspaceId,
+      );
+
       run.parserRan = true;
       const transitions = await radarParser.parseWindow(
         eligible.map(c => ({
@@ -170,7 +179,7 @@ class RadarReactionResolver {
             id: message.messageId,
             author: { id: reaction.userId, name: reactorName },
             text: message.content,
-            mentions: extractUserMentions(message.content).map(id => ({
+            mentions: (facts.content?.spanMentionUserIds ?? []).map(id => ({
               id,
               name: nameById.get(id) ?? id,
             })),
@@ -180,6 +189,8 @@ class RadarReactionResolver {
         Object.fromEntries(nameById),
         [],
         { reaction: { by: reactorName, emoji: reaction.emojiName } },
+        undefined,
+        reaction.workspaceId,
       );
 
       run.proposedOps = transitions.operations;

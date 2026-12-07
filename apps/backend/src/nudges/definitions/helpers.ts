@@ -1,18 +1,20 @@
 import { z } from 'zod';
-import {
-  makeLiteLLMProvider,
-  generateRunId,
-  generateTraceId,
-  run,
-  type Agent,
-  type RunConfig,
-  type RunState,
-} from '@/agents/llmClient';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { OrgLLMServiceAccountPurpose, MessageType, SurfaceAreaType, ChannelScopeType } from '@xyne/shared';
+import {
+  OrgLLMServiceAccountPurpose,
+  MessageType,
+  SurfaceAreaType,
+  ChannelScopeType,
+  UnreadableString,
+  derive,
+} from '@xyne/shared';
+import { readFacts, readRowFacts } from '@/database/readFacts';
 import { parseAgentOutput } from '@/services/agents/utils';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
+import type { SealedChatMessage } from '@/services/encryption/egress';
+import { chatCompletion } from '@/services/llm/llmTransport';
+import { sealedJson, shaped, type ShapedSealed } from '@/services/llm/sealedPrompt';
 import { extractUrls } from '@/utils/urlUtils';
 import { ENTITY_URL_PATTERNS, HASH_ENTITY_PATTERNS } from '../entityUrlPatterns';
 import type {
@@ -30,6 +32,34 @@ export function normalizeText(content: string, hasAttachment: boolean): string {
   const text = extractPlainTextFromHtml(content).trim();
   if (!text && hasAttachment) return 'Sent an attachment';
   return text;
+}
+
+/**
+ * A message's text for a nudge prompt: its sealed content with the HTML stripped (inside the
+ * compose, never here), or the plain text it already is.
+ */
+export function nudgeText(content: string | UnreadableString): string | ShapedSealed {
+  return content instanceof UnreadableString ? shaped(content, { steps: ['stripHtml'] }) : content;
+}
+
+/**
+ * The message a nudge is about, re-read by id: the activity event no longer carries its text.
+ * `text` is the sealed content for the prompt (HTML stripped in the compose), or 'Sent an
+ * attachment' when it has no visible text, as the engine's messageText did.
+ */
+export async function readNudgeMessageText(
+  messageId: string,
+): Promise<{ text: string | ShapedSealed; workspaceId: string | null }> {
+  const message = await db.message.findUnique({
+    where: { messageId },
+    select: { content: true, workspaceId: true },
+  });
+  if (!message) return { text: 'Sent an attachment', workspaceId: null };
+  const facts = await readRowFacts('Message', message, { content: { textLength: derive.textLength } }, message.workspaceId);
+  return {
+    text: facts.content?.textLength ? nudgeText(message.content) : 'Sent an attachment',
+    workspaceId: message.workspaceId,
+  };
 }
 
 export async function fetchExistingProjectTags(
@@ -90,14 +120,15 @@ export async function isEligibleMessage(params: {
 
   const message = await db.message.findUnique({
     where: { messageId },
-    select: { msgType: true, content: true, hasAttachment: true },
+    select: { msgType: true, content: true, hasAttachment: true, workspaceId: true },
   });
 
   if (!message) return false;
   if (message.msgType === MessageType.SYSTEM || message.msgType === MessageType.BOT) return false;
 
-  const text = extractPlainTextFromHtml(message.content || '').trim();
-  if (!text && !message.hasAttachment) return false;
+  // The content is sealed: whether it has visible text comes as a fact.
+  const facts = await readRowFacts('Message', message, { content: { textLength: derive.textLength } }, message.workspaceId);
+  if (!facts.content?.textLength && !message.hasAttachment) return false;
 
   return true;
 }
@@ -127,20 +158,24 @@ export async function buildMessageNudgeContext(
         senderId: true,
         createdAt: true,
         hasAttachment: true,
+        workspaceId: true,
       },
     }),
     fetchExistingProjectTags(payload.projectId),
   ]);
 
-  const threadMessages = recentMessages
-    .slice()
-    .reverse()
-    .map((msg) => ({
-      messageId: msg.messageId,
-      content: normalizeText(msg.content ?? '', msg.hasAttachment),
-      senderId: msg.senderId,
-      createdAt: msg.createdAt,
-    }));
+  // The content is sealed: it is carried as it is (for an LLM prompt built as SealedText), and an
+  // attachment-only message (no visible text, a fact) reads as before.
+  const ordered = recentMessages.slice().reverse();
+  const facts = ordered.length
+    ? await readFacts('Message', ordered, { content: { textLength: derive.textLength } }, ordered[0].workspaceId)
+    : [];
+  const threadMessages = ordered.map((msg, index) => ({
+    messageId: msg.messageId,
+    content: !facts[index]?.content?.textLength && msg.hasAttachment ? 'Sent an attachment' : msg.content,
+    senderId: msg.senderId,
+    createdAt: msg.createdAt,
+  }));
 
   return {
     triggerEvent: runtime.event,
@@ -163,12 +198,17 @@ const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_MODEL = 'glm-flash-experimental';
 
 export interface RunNudgeAgentOptions {
-  /** Display name for the agent (used in logs and registry). */
+  /** Display name for the agent (used in logs). */
   agentName: string;
   /** System prompt for the agent. */
   systemPrompt: string;
-  /** User input payload — will be JSON-stringified. */
+  /**
+   * User input payload, sent as pretty JSON. It may hold sealed values (or `nudgeText` ones):
+   * the JSON is then built by a compose template and sent as one sealed part.
+   */
   input: Record<string, unknown>;
+  /** The workspace whose keys the input's sealed values are under (required when it holds one). */
+  workspaceId?: string | null;
   /** Zod schema to validate the LLM output. */
   schema: z.ZodSchema;
   /** Model override (default: glm-flash-experimental). */
@@ -181,29 +221,18 @@ export interface RunNudgeAgentOptions {
   projectId: string;
 }
 
-function extractLastAssistantMessage(finalState: RunState<unknown>): string | null {
-  for (let i = finalState.messages.length - 1; i >= 0; i--) {
-    const msg = finalState.messages[i];
-    if (msg && typeof msg === 'object' && 'role' in msg && msg.role === 'assistant') {
-      const content = 'content' in msg ? msg.content : undefined;
-      if (typeof content === 'string') return content;
-    }
-  }
-  return null;
-}
-
 /**
- * Runs a JAF agent with automatic retry on malformed JSON output.
+ * Runs a single-turn JSON agent through chatCompletion, retrying on malformed JSON output.
  *
- * On parse failure the malformed assistant response is appended to the
- * conversation and a correction prompt is sent, giving the LLM a chance
- * to fix its output without losing context.
+ * On parse failure the malformed assistant response is appended to the conversation and a
+ * correction prompt is sent, giving the LLM a chance to fix its output without losing context.
  */
 export async function runNudgeAgent<T>(opts: RunNudgeAgentOptions): Promise<T> {
   const {
     agentName,
     systemPrompt,
     input,
+    workspaceId,
     schema,
     model = DEFAULT_MODEL,
     maxRetries = DEFAULT_MAX_RETRIES,
@@ -218,87 +247,54 @@ export async function runNudgeAgent<T>(opts: RunNudgeAgentOptions): Promise<T> {
   if (!credential) {
     throw new Error('LiteLLM credentials are not configured for this organization');
   }
-  const provider = makeLiteLLMProvider(credential.baseUrl, credential.apiKey);
 
-  const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [
-    { role: 'user', content: JSON.stringify(input, null, 2) },
+  const userInput = await sealedJson(input, { workspaceId: workspaceId ?? '', indent: 2 });
+  const messages: SealedChatMessage[] = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userInput },
   ];
 
   let lastError: Error | undefined;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const agent: Agent<Record<string, never>, T> = {
-      name: agentName,
-      instructions: () => systemPrompt,
-      modelConfig: { temperature },
-    };
-
-    const initialState: RunState<Record<string, never>> = {
-      runId: generateRunId(),
-      traceId: generateTraceId(),
-      messages: [...messages],
-      currentAgentName: agentName,
-      context: {},
-      turnCount: 0,
-    };
-
-    const runConfig: RunConfig<Record<string, never>> = {
-      agentRegistry: new Map([[agentName, agent]]),
-      modelProvider: provider as RunConfig<Record<string, never>>['modelProvider'],
-      maxTurns: 2,
-      modelOverride: model,
-    };
-
+    let rawOutput: string;
     try {
-      const result = await run(initialState, runConfig);
-      const rawOutput = extractLastAssistantMessage(result.finalState);
-
-      if (result.outcome.status === 'completed') {
-        try {
-          const output = result.outcome.output;
-          if (typeof output === 'string') {
-            return parseAgentOutput(output, schema) as T;
-          }
-          return schema.parse(output) as T;
-        } catch (parseError) {
-          lastError = parseError instanceof Error ? parseError : new Error(String(parseError));
-
-          logger.warn(`[${agentName}] Parse failed, retrying with correction`, {
-            attempt: attempt + 1,
-            maxRetries,
-            error: lastError.message,
-          });
-
-          if (attempt < maxRetries && rawOutput) {
-            messages.push({ role: 'assistant', content: rawOutput });
-            messages.push({
-              role: 'user',
-              content: `Your previous response was not valid JSON. Error: ${lastError.message}. Please respond with ONLY a valid JSON object matching the required schema. No markdown, no commentary, no code fences.`,
-            });
-          }
-          continue;
-        }
-      }
-
-      if (result.outcome.status === 'error') {
-        lastError = new Error(`${agentName} failed: ${result.outcome.error._tag}`);
-
-        if (attempt < maxRetries && rawOutput) {
-          messages.push({ role: 'assistant', content: rawOutput });
-          messages.push({
-            role: 'user',
-            content: `Your previous response caused an error. Please respond with ONLY a valid JSON object matching the required schema. No markdown, no commentary, no code fences.`,
-          });
-        }
-      }
+      ({ content: rawOutput } = await chatCompletion({
+        credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
+        model,
+        messages,
+        ...(workspaceId ? { workspaceId } : {}),
+        options: { temperature },
+        operation: agentName,
+      }));
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
-
       logger.warn(`[${agentName}] Run failed`, {
         attempt: attempt + 1,
         maxRetries,
         error: lastError.message,
       });
+      continue;
+    }
+
+    try {
+      return parseAgentOutput(rawOutput, schema) as T;
+    } catch (parseError) {
+      lastError = parseError instanceof Error ? parseError : new Error(String(parseError));
+
+      logger.warn(`[${agentName}] Parse failed, retrying with correction`, {
+        attempt: attempt + 1,
+        maxRetries,
+        error: lastError.message,
+      });
+
+      if (attempt < maxRetries) {
+        messages.push({ role: 'assistant', content: rawOutput });
+        messages.push({
+          role: 'user',
+          content: `Your previous response was not valid JSON. Error: ${lastError.message}. Please respond with ONLY a valid JSON object matching the required schema. No markdown, no commentary, no code fences.`,
+        });
+      }
     }
   }
 

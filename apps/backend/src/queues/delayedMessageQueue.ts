@@ -7,7 +7,7 @@ export interface DelayedMessageJobData {
   channelId: string;
   conversationId?: string | null;
   senderId: string;
-  content: string;
+  // No content: it is sealed, and job data carries ids only; the worker re-reads the row.
   hasAttachment: boolean;
   scheduledFor: number;
 }

@@ -584,7 +584,6 @@ class TeamIntelligenceTeamRepository {
           id: true,
           entityId: true,
           recapDate: true,
-          summary: true,
           userId: true,
         },
       }),
@@ -613,7 +612,7 @@ class TeamIntelligenceTeamRepository {
         id: recap.id,
         channelId: recap.entityId,
         recapDate: recap.recapDate.toISOString().slice(0, 10),
-        summary: recap.summary,
+        // No summary: it is sealed (a box that cannot be sent as JSON); the recap UI reads it through Zero.
         userId: recap.userId,
         channelName: channelNameById.get(recap.entityId) ?? recap.entityId,
       })),
@@ -695,7 +694,8 @@ class TeamIntelligenceTeamRepository {
       limit,
       total,
       totalPages,
-      tickets: tickets.map((ticket) => ({
+      // The description is sealed (a box that cannot be sent as JSON): left out of the list.
+      tickets: tickets.map(({ description: _description, ...ticket }) => ({
         ...ticket,
         createdAt: ticket.createdAt.toISOString(),
         updatedAt: ticket.updatedAt.toISOString(),

@@ -1,4 +1,5 @@
 import { route } from '../../../enc-contracts/api-route.js';
+import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
 import { z } from 'zod';
 
 // ── The calls admin panel (/calls/admin) ──
@@ -10,7 +11,7 @@ const userSummary = z.object({ id: z.string(), name: z.string().nullable(), emai
 const callRow = z.object({
   id: z.string(),
   externalId: z.string(),
-  title: z.string().nullable(),
+  title: unreadableString().nullable(),
   type: z.string(),
   status: z.string(),
   owner: userSummary,
