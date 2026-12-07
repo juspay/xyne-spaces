@@ -76,6 +76,12 @@ export const FLAGS = {
     default: false,
     removeBy: '2027-03-31',
   },
+  'ui.newMessage': {
+    label: 'New message screens',
+    description: 'Start a DM or a group on full screens, in place of the bottom sheet.',
+    default: false,
+    removeBy: '2027-03-31',
+  },
 } as const satisfies Record<string, FlagDefinition>;
 
 export type FlagKey = keyof typeof FLAGS;

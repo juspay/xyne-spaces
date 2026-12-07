@@ -9,7 +9,7 @@ export { PERSON_ROW_HEIGHT, PersonRow, PersonRowFrame } from './components/perso
 export { STEP_BUTTON_CLEARANCE, StepButton } from './components/step-button';
 export { usePickablePeople } from './hooks/use-pickable-people';
 export { useShake, type ShakeAnimatedStyle } from './hooks/use-shake';
-export { browsePeople, searchPeople } from './model/people';
+export { browsePeople, searchPeople, type ListedPerson } from './model/people';
 export {
   createPeopleSelection,
   type PeopleSelection,
