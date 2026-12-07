@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import { Clock } from 'lucide-react-native';
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Alert, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -93,15 +93,25 @@ export function EditScheduledMessageComposer({
     [activeRow, close, zero],
   );
 
+  // Built once per edit target: the composer starts a fresh edit session (and remounts) whenever
+  // this object's identity changes, which would drop what the user has typed so far.
+  const rowId = activeRow?.id;
+  const rowConversationId = activeRow?.conversationId;
+  const rowChannelId = activeRow?.channelId;
+  const rowContent = activeRow?.content;
+  const editingMessage = useMemo((): ChatInputEditingMessage | null => {
+    if (rowId === undefined || rowChannelId === undefined || rowContent === undefined) return null;
+    return {
+      messageId: rowId,
+      conversationId: rowConversationId ?? rowChannelId,
+      channelId: rowChannelId,
+      content: rowContent,
+    };
+  }, [rowChannelId, rowContent, rowConversationId, rowId]);
+
   if (!isOpen || !activeRow) return null;
 
   const scheduledLabel = format(activeRow.scheduledFor, 'MMM d, yyyy h:mm a');
-  const editingMessage: ChatInputEditingMessage = {
-    messageId: activeRow.id,
-    conversationId: activeRow.conversationId ?? activeRow.channelId,
-    channelId: activeRow.channelId,
-    content: activeRow.content,
-  };
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents='box-none'>
