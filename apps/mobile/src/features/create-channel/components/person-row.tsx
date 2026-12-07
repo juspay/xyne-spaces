@@ -68,7 +68,6 @@ export const PersonRow = memo(function PersonRow({
           key={person.id}
           checked={checked}
           size={BADGE_SIZE}
-          color='transparent'
           cutoutColor={background}
           style={styles.badge}
         />
