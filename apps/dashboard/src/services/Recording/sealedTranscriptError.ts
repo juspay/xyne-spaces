@@ -14,5 +14,8 @@ export function isTranscriptSealedError(err: unknown): boolean {
   }
   if (!err || typeof err !== 'object') return false;
   const { status, responseData } = err as { status?: unknown; responseData?: unknown };
-  return status === 409 && (responseData as { error?: unknown } | undefined)?.error === 'TRANSCRIPT_SEALED';
+  return (
+    status === 409 &&
+    (responseData as { error?: unknown } | undefined)?.error === 'TRANSCRIPT_SEALED'
+  );
 }

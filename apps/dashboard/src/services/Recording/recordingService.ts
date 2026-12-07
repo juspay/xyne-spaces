@@ -6,7 +6,11 @@
 import { apiInstance } from '../clients/apiClient';
 import type { AxiosResponse } from 'axios';
 import { waitFor } from 'xstate';
-import { openSealedTranscript, type OpenedTranscript, type SealedTranscriptGrant } from '@xyne/shared';
+import {
+  openSealedTranscript,
+  type OpenedTranscript,
+  type SealedTranscriptGrant,
+} from '@xyne/shared';
 import { encryptionActor, getEncryptionState } from '../../machines/encryptionMachine';
 import type {
   CallEncryptionCredentials,
@@ -483,10 +487,8 @@ class RecordingService {
 
   /** A call's sealed transcript, opened with this session's transit key (never by the server). */
   async openSealedTranscript(callId: string): Promise<OpenedTranscript> {
-    const response: AxiosResponse<{ success: true } & SealedTranscriptGrant> = await apiInstance.post(
-      `/calls/${callId}/sealed-transcript`,
-      {},
-    );
+    const response: AxiosResponse<{ success: true } & SealedTranscriptGrant> =
+      await apiInstance.post(`/calls/${callId}/sealed-transcript`, {});
     // The transcript can be asked for before the transit key registration finishes.
     await waitFor(encryptionActor, s => s.matches('ready'), { timeout: 10_000 });
     const { keyring } = getEncryptionState();
