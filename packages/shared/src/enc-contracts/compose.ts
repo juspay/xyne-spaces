@@ -354,18 +354,24 @@ const joinTextPartSchema = z.union([
  * HTML to plain text, as the backend did for desk tickets and previews: block ends and line breaks
  * become spaces, tags go, the common entities are decoded, whitespace is collapsed and trimmed.
  */
-const stripHtmlText = (text: string) =>
-  text
-    .replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, ' ')
-    .replace(/<[^>]*>/g, '')
+const stripHtmlText = (text: string) => {
+  // Tags removed until none is left (`<<b>script>` cannot rebuild one); `&amp;` decoded last
+  // (`&amp;lt;` stays `&lt;`).
+  let stripped = text.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, ' ');
+  for (let previous = ''; previous !== stripped; ) {
+    previous = stripped;
+    stripped = stripped.replace(/<[^>]*>/g, '');
+  }
+  return stripped
     .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim();
+};
 
 const escapeHtmlText = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');

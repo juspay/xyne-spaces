@@ -2,6 +2,7 @@
 import { config } from '@/config/env';
 // import { extractAgentContent } from '@/utils/agentUtils';
 import { logger } from '@/utils/logger';
+import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { repositories } from '@/database/repositories';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 // import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
@@ -191,11 +192,11 @@ export async function executeStreamingLlmRequest(
     if (PLAINTEXT_GATEWAY_OPERATIONS.has(options.operation) && options.callId) {
       return runPlaintextOnGateway(options);
     }
-    logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'needs_plaintext_reply' });
+    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'needs_plaintext_reply' });
     return { ok: false, reason: 'litellm_credentials_missing' };
   }
   if (!isDirectLlmConfigured()) {
-    logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'litellm_not_configured' });
+    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'litellm_not_configured' });
     return { ok: false, reason: 'litellm_credentials_missing' };
   }
   try {
@@ -210,7 +211,7 @@ export async function executeStreamingLlmRequest(
   } catch (error) {
     if (options.abortSignal?.aborted) return { ok: false, reason: 'cancelled' };
     const message = errorMessage(error);
-    logger.warn(`[${callId}] ${options.operation}_direct_failed`, { engine: 'direct', error: message });
+    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_direct_failed`, { engine: 'direct', error: message });
     return { ok: false, reason: 'exception', error: `direct: ${message}` };
   }
 }
@@ -232,14 +233,14 @@ export async function executeLlmFacts(options: ExecuteStreamingLlmOptions, answe
     if (isGatewayLlmEnabled()) {
       const call = options.callId ? await repositories.calls.findByExternalId(options.callId) : null;
       if (!call?.workspaceId) {
-        logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'no_workspace' });
+        logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'no_workspace' });
         return { ok: false, reason: 'litellm_credentials_missing' };
       }
       const facts = await runLlmOnGatewayForFacts({ ...prompt, operation: options.operation, callId, workspaceId: call.workspaceId }, answer);
       return { ok: true, facts };
     }
     if (!isDirectLlmConfigured()) {
-      logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'litellm_not_configured' });
+      logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'litellm_not_configured' });
       return { ok: false, reason: 'litellm_credentials_missing' };
     }
     const content = await runLlmDirect(prompt);
@@ -248,7 +249,7 @@ export async function executeLlmFacts(options: ExecuteStreamingLlmOptions, answe
   } catch (error) {
     if (options.abortSignal?.aborted) return { ok: false, reason: 'cancelled' };
     const message = errorMessage(error);
-    logger.warn(`[${callId}] ${options.operation}_facts_failed`, { error: message });
+    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_facts_failed`, { error: message });
     return { ok: false, reason: 'exception', error: message };
   }
 }
@@ -265,7 +266,7 @@ async function runPlaintextOnGateway(options: ExecuteStreamingLlmOptions): Promi
   try {
     const call = await repositories.calls.findByExternalId(callId);
     if (!call?.workspaceId) {
-      logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'no_workspace' });
+      logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'no_workspace' });
       return { ok: false, reason: 'litellm_credentials_missing' };
     }
     const content = await runLlmOnGatewayForPlaintext({
@@ -282,7 +283,7 @@ async function runPlaintextOnGateway(options: ExecuteStreamingLlmOptions): Promi
   } catch (error) {
     if (options.abortSignal?.aborted) return { ok: false, reason: 'cancelled' };
     const message = errorMessage(error);
-    logger.warn(`[${callId}] ${options.operation}_gateway_failed`, { engine: 'gateway', error: message });
+    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_gateway_failed`, { engine: 'gateway', error: message });
     return { ok: false, reason: 'exception', error: `gateway: ${message}` };
   }
 }

@@ -202,7 +202,7 @@ export async function sendCallInvitationEmail(params: CallInvitationParams): Pro
   const { emailService: genericEmailService } = await import('@/services/email/factory');
 
   logger.info(
-    `[sendCallInvitationEmail] Sending standalone invitation email | callExternalId=${params.externalId} recipients=[${params.externalInvitees.join(', ')}]`,
+    `[sendCallInvitationEmail] Sending standalone invitation email | callExternalId=${sanitizeForLog(params.externalId)} recipients=[${sanitizeForLog(params.externalInvitees.join(', '))}]`,
   );
 
   try {

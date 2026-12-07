@@ -42,7 +42,23 @@ const MAX_CITED_IDS = 20;
 const THREAD_TYPE_NAME = /^[A-Z0-9_]{1,64}$/;
 
 /** The reply without its reasoning blocks (`<think>` / `<thinking>`). */
-const withoutReasoning = (raw: string): string => raw.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, '').trim();
+function withoutReasoning(raw: string): string {
+  // One pass forward: each block ends at the first matching close tag after its open tag, and no
+  // close tag after an open one means no later block closes either (linear, unlike a lazy regex).
+  const open = /<(think|thinking)>/gi;
+  let result = '';
+  let position = 0;
+  for (let found = open.exec(raw); found; found = open.exec(raw)) {
+    const close = new RegExp(`</${found[1]}>`, 'gi');
+    close.lastIndex = found.index + found[0].length;
+    const end = close.exec(raw);
+    if (!end) break;
+    result += raw.slice(position, found.index);
+    position = end.index + end[0].length;
+    open.lastIndex = position;
+  }
+  return (result + raw.slice(position)).trim();
+}
 
 /**
  * The JSON object from the first `{` to the last `}` of a model reply (reasoning blocks dropped);
@@ -98,10 +114,12 @@ export function extractDecisionAnswers(raw: string): Record<string, DecisionAnsw
 
 /** A summary template selection reply (`{ "templateId": "…" }`): the id-shaped template id. */
 export function extractTemplateChoice(raw: string): string | null {
-  const match = raw.match(/\{[\s\S]*?\}/);
-  if (!match) return null;
+  // From the first `{` to the first `}` after it (indexOf, so many `{` cannot make it slow).
+  const start = raw.indexOf('{');
+  const end = start < 0 ? -1 : raw.indexOf('}', start);
+  if (end < 0) return null;
   try {
-    return idShaped((JSON.parse(match[0]) as { templateId?: unknown }).templateId);
+    return idShaped((JSON.parse(raw.slice(start, end + 1)) as { templateId?: unknown }).templateId);
   } catch {
     return null;
   }

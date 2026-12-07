@@ -30,12 +30,12 @@ export function extractFlowAppId(text: string): string | null {
 
 /** The target stage of a "moved ticket from "A" to "B"" activity message; null otherwise. */
 export function extractStageMoveTo(text: string): string | null {
-  return /moved ticket from "(.+)" to "(.+)"/.exec(text)?.[2] ?? null;
+  return /moved ticket from "(.{1,200})" to "(.{1,200})"/.exec(text.slice(0, 1000))?.[2] ?? null;
 }
 
 /** Whether text is HTML (has tags) or markdown (starts with a heading); null when neither. */
 export function extractMarkupFormat(text: string): 'html' | 'markdown' | null {
-  if (/<[^>]+>/i.test(text)) return 'html';
+  if (/<[^<>]+>/.test(text)) return 'html';
   if (/^##?\s/.test(text.trim())) return 'markdown';
   return null;
 }

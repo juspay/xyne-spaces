@@ -243,7 +243,9 @@ export function textToBase64(text: string): string {
 
 /** Base64url without padding, as Gmail's `raw` takes it. */
 export function toBase64Url(base64: string): string {
-  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  let end = base64.length;
+  while (end > 0 && base64.charCodeAt(end - 1) === 0x3d) end--;
+  return base64.slice(0, end).replace(/\+/g, '-').replace(/\//g, '_');
 }
 
 function wrapBase64(base64: string): string {
@@ -325,7 +327,8 @@ function headerText(raw: string): string {
 /** `"Name" <a@b>` as MailComposer writes it: the name bare when it needs no quotes, encoded when not ASCII. */
 function addressHeader(raw: string): string {
   const value = oneLine(raw);
-  const match = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(value);
+  // An address line is short (RFC 5322: 998 characters); a longer value is not parsed, which also keeps the pattern linear.
+  const match = value.length > 998 ? null : /^\s*"?([^"<]*?)"?\s*<([^<>]+)>\s*$/.exec(value);
   if (!match) return normalizeAddress(value);
   // A (comment) in the display name is not part of it, as MailComposer's address parser reads it.
   const commentOnly = /^\s*\(([^()]*)\)\s*$/.exec(match[1]);
@@ -339,7 +342,7 @@ function addressHeader(raw: string): string {
 
 function domainOf(rawFrom: string): string {
   const from = oneLine(rawFrom);
-  const address = /<([^>]+)>/.exec(from)?.[1] ?? from;
+  const address = /<([^<>]+)>/.exec(from)?.[1] ?? from;
   return asciiDomain(address.split('@').pop()?.trim() || 'localhost');
 }
 
