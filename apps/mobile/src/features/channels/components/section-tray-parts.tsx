@@ -1,10 +1,11 @@
 import { useValue } from '@legendapp/state/react';
-import { Check, Lock } from 'lucide-react-native';
+import { Lock } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { SECTION_NAME_MAX_LENGTH } from '@/src/components/chat/channel-list/section-sheet-parts';
+import { Checkbox } from '@/src/ui/checkbox';
 import { HashIcon } from '@/src/ui/icons';
 import { BackHeader, OptionRow, TrayTitle, TRAY_ROW_HEIGHT } from '@/src/ui/tray/parts';
 import { cn } from '@/src/utils/cn';
@@ -12,49 +13,11 @@ import { haptics } from '@/src/utils/haptics';
 
 import { channelAllIds$, channelRow$ } from '../state/rows-store';
 
-const INDICATOR_SIZE = 22;
 const CHANNEL_GLYPH_SIZE = 20;
 const BUTTON_HEIGHT = 48;
 
 // Shared with the other trays; re-exported so this feature's imports stay put.
 export { BackHeader, OptionRow, TrayTitle, TRAY_ROW_HEIGHT };
-
-/**
- * Single choice: a ring, with a dot inside when chosen.
- */
-export function Radio({ selected }: { selected: boolean }): ReactElement {
-  return (
-    <View
-      className={cn(
-        'items-center justify-center rounded-full border-2',
-        selected ? 'border-spaces-accent' : 'border-spaces-surface',
-      )}
-      style={{ width: INDICATOR_SIZE, height: INDICATOR_SIZE }}
-    >
-      {selected ? <View className='h-2.5 w-2.5 rounded-full bg-spaces-accent' /> : null}
-    </View>
-  );
-}
-
-/**
- * Multiple choice: the same circle, filled with a tick when chosen — so the
- * two kinds of list read as one family while a tick says "any number".
- */
-export function CheckCircle({ checked }: { checked: boolean }): ReactElement {
-  const onAccent = useCSSVariable('--color-spaces-accent-foreground') as string;
-
-  return (
-    <View
-      className={cn(
-        'items-center justify-center rounded-full border-2',
-        checked ? 'border-spaces-accent bg-spaces-accent' : 'border-spaces-surface',
-      )}
-      style={{ width: INDICATOR_SIZE, height: INDICATOR_SIZE }}
-    >
-      {checked ? <Check size={14} color={onAccent} strokeWidth={3} /> : null}
-    </View>
-  );
-}
 
 type NameInputProps = {
   value: string;
@@ -176,7 +139,7 @@ export function ChannelOption({ id, checked, onToggle }: ChannelOptionProps): Re
           <HashIcon size={CHANNEL_GLYPH_SIZE} color={muted} />
         )
       }
-      trailing={<CheckCircle checked={checked} />}
+      trailing={<Checkbox checked={checked} />}
       onPress={() => onToggle(id)}
     />
   );
