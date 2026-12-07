@@ -148,7 +148,7 @@ export function EditScheduledMessageComposer({
             editingMessage={editingMessage}
             onCancelEdit={close}
             onSend={handleSend}
-            placeholder='Edit scheduled message…'
+            editPlaceholder='Edit scheduled message…'
             includeBottomSafeArea
           />
         </View>
