@@ -43,7 +43,7 @@ By hand, the constraints are:
 
 ```bash
 openssl rand -base64 24 | tr -d '/+=' | cut -c1-24     # 16+ characters, RDS-safe (postgres_password, redis_auth, zero_admin_password)
-openssl rand -base64 48 | tr -d '/+=' | cut -c1-48     # 32+ characters (jwt_secret, zero_auth_secret, internal_s2s_key, claw_s2s_key, transcription_agent_api_key)
+openssl rand -base64 48 | tr -d '/+=' | cut -c1-48     # 32+ characters (jwt_secret, guest_token_secret, zero_auth_secret, internal_s2s_key, claw_s2s_key, transcription_agent_api_key)
 openssl rand -hex 32                                   # exactly 64 hex characters (encryption_key, claw_auth_encryption_key)
 docker run --rm ghcr.io/juspay/y-sweet:<tag> y-sweet gen-auth --json      # private_key -> ysweet_auth, server_token -> ysweet_server_token
 docker run --rm livekit/livekit-server:v1.9.1 generate-keys              # livekit_api_key, livekit_api_secret
@@ -66,6 +66,7 @@ The y-sweet tag is the `appVersion` of `helm-charts/charts/xyne-ysweet/Chart.yam
 | Field | Constraint | Protects | Ends up in |
 |---|---|---|---|
 | `jwt_secret` | 32+ | session tokens | `xyne-backend-secrets` |
+| `guest_token_secret` | 32+, must differ from `jwt_secret` | the tokens the backend mints for apps' guests | `xyne-backend-secrets` |
 | `zero_auth_secret` | 32+ | Zero client tokens; the backend and Zero share it | `xyne-backend-secrets`, `xyne-zero-secrets` |
 | `zero_admin_password` | 16+ | Zero's admin endpoints | `xyne-zero-secrets` |
 | `encryption_key` | exactly 64 hex | data the backend encrypts at rest | `xyne-backend-secrets` |
@@ -86,7 +87,7 @@ All in the install namespace, labelled `app.kubernetes.io/managed-by: terraform`
 
 | Secret | Keys | Created |
 |---|---|---|
-| `xyne-backend-secrets` | `DATABASE_URL`, `COMMON_DATABASE_URL`, `DATABASE_READ_REPLICA_POOL_URL`, `ZERO_UPSTREAM_DB`, `REDIS_URL`, `REDIS_PASSWORD`, `JWT_SECRET`, `ZERO_AUTH_SECRET`, `ENCRYPTION_KEY`, `FORM_FIELD_TEXT_HASH_KEY` (required by the backend), `INTERNAL_S2S_KEY`, `Y_SWEET_SERVER_TOKEN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `CALL_E2EE_MASTER_KEY` (required by the backend, so the chart mounts it as a non-optional key), `CALL_E2EE_MASTER_KEY_VERSION`, `CALL_E2EE_PREVIOUS_MASTER_KEYS` | always |
+| `xyne-backend-secrets` | `DATABASE_URL`, `COMMON_DATABASE_URL`, `DATABASE_READ_REPLICA_POOL_URL`, `ZERO_UPSTREAM_DB`, `REDIS_URL`, `REDIS_PASSWORD`, `JWT_SECRET`, `GUEST_TOKEN_SECRET`, `ZERO_AUTH_SECRET`, `ENCRYPTION_KEY`, `FORM_FIELD_TEXT_HASH_KEY` (required by the backend), `INTERNAL_S2S_KEY`, `Y_SWEET_SERVER_TOKEN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `CALL_E2EE_MASTER_KEY` (required by the backend, so the chart mounts it as a non-optional key), `CALL_E2EE_MASTER_KEY_VERSION`, `CALL_E2EE_PREVIOUS_MASTER_KEYS` | always |
 | `xyne-zero-secrets` | `ZERO_UPSTREAM_DB`, `ZERO_CVR_DB`, `ZERO_CHANGE_DB`, `ZERO_AUTH_SECRET`, `ZERO_ADMIN_PASSWORD` | always |
 | `xyne-claw-secrets` | `XYNE_CLAW_S2S_KEY`, `INTERNAL_S2S_KEY`, `LITELLM_API_KEY`, `HINDSIGHT_API_KEY`, `REDIS_PASSWORD` | always |
 | `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY`, `XYNE_CLAW_S2S_KEY`, `INTERNAL_S2S_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `REDIS_PASSWORD` | always |
