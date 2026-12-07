@@ -1,119 +1,175 @@
-import { useEffect, useRef, type ReactElement } from 'react';
-import {
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-  type StyleProp,
-  type ViewProps,
-  type ViewStyle,
-} from 'react-native';
+import { useEffect, useState, type ReactElement } from 'react';
+import { StyleSheet, View, type StyleProp, type TextStyle } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 
-import { formatNumberText, NumberText, type NumberTextWeight } from '@/modules/xyne-number-text';
+const ROLL_TIMING = { duration: 150, easing: Easing.inOut(Easing.sin) };
+
+type Direction = 1 | -1;
 
 export type RollingCountProps = {
   count: number;
-  /** Past this the count reads `max+`. Badges cap at 99, as `formatCountLabel` does. */
+  /** Past this the count reads `max+`, as a badge caps at 99+. */
   max?: number;
-  fontSize: number;
-  fontWeight: NumberTextWeight;
-  /** A resolved colour; the native text cannot read a class name. */
-  color: string;
-  /** Default `true`, as for `Text`: the count grows with the system font size. */
-  allowFontScaling?: boolean;
+  /** The text's look: size, weight, colour. It scales with the system font size, as any `Text`. */
+  style?: StyleProp<TextStyle>;
   /**
-   * What the count belongs to. A change of it shows the new count without a
-   * roll: a recycled row now counting another conversation has not changed
-   * its count, it has changed what it counts.
+   * Whether it is read out as the count on its own. Default `true`. Turn it
+   * off where an enclosing view already reads the count in a sentence, so
+   * it isn't read twice.
    */
-  resetKey?: unknown;
-  /**
-   * Where the number sits in its box. Default `'center'`, for a badge.
-   * Centred, a change of width moves every digit sideways, so every digit
-   * rolls (10 → 11 rolls both: a 1 is narrower than a 0). `'start'` keeps
-   * the digits before a change where they are, so only the ones that change
-   * roll: use it for a count in a line of text.
-   */
-  align?: 'center' | 'start';
-  /** The box the count sits in — a badge's shape and fill, or nothing. */
-  style?: StyleProp<ViewStyle>;
-  className?: string;
-  onLayout?: ViewProps['onLayout'];
-  pointerEvents?: ViewProps['pointerEvents'];
+  accessible?: boolean;
 };
 
+/** The text shown for `count`. */
+export function formatRollingCount(count: number, max?: number): string {
+  const whole = Math.trunc(count);
+  return max !== undefined && whole > max ? `${Math.trunc(max)}+` : String(whole);
+}
+
 /**
- * A count that rolls its changed digits, Telegram's way — `NumberText` laid
- * out in place of a `Text`.
+ * A count that rolls only the digits that change.
  *
- * The box sizes itself as before, from an invisible `Text` of the same string,
- * so a badge is as wide as it always was; the native number is laid over the
- * whole box and centred in it. The box clips: Telegram's count has a toolbar's
- * height to roll in, a badge has a few points, and a digit that rolled out of
- * its badge would hang beside it.
+ * Going up, a changed digit drops out downwards as its replacement drops in
+ * from above; going down, they rise. Digits that stay the same don't move.
+ * 150ms, easing in and out, on the UI thread. The count appears without
+ * rolling, and with Reduce Motion on, it changes in place.
+ *
+ * Laid out from its start, so a digit keeps its place while those after it
+ * change. The box clips, so a digit only rolls within its own line.
  */
 export function RollingCount({
   count,
   max,
-  fontSize,
-  fontWeight,
-  color,
-  allowFontScaling = true,
-  resetKey,
-  align = 'center',
   style,
-  className,
-  onLayout,
-  pointerEvents,
+  accessible = true,
 }: RollingCountProps): ReactElement {
-  const { fontScale } = useWindowDimensions();
+  const label = formatRollingCount(count, max);
 
-  // Read at render, updated after commit: whether the count still belongs to
-  // the same thing as when it last rendered.
-  const shownKey = useRef(resetKey);
-  const animated = shownKey.current === resetKey;
-  useEffect(() => {
-    shownKey.current = resetKey;
-  }, [resetKey]);
+  // Which way the last change went, and how many places the count has had:
+  // a place it no longer needs rolls its digit out rather than dropping it.
+  const [shown, setShown] = useState({ count, direction: 1 as Direction, places: label.length });
+  if (count !== shown.count || label.length > shown.places) {
+    setShown({
+      count,
+      direction: count >= shown.count ? 1 : -1,
+      places: Math.max(shown.places, label.length),
+    });
+  }
 
-  const label = formatNumberText(count, { max });
+  const places = Array.from({ length: shown.places }, (_, index) => label[index] ?? '');
 
   return (
     <View
-      style={[styles.box, style]}
-      {...(className === undefined ? {} : { className })}
-      {...(onLayout === undefined ? {} : { onLayout })}
-      {...(pointerEvents === undefined ? {} : { pointerEvents })}
+      style={styles.box}
+      accessible={accessible}
+      {...(accessible
+        ? { accessibilityRole: 'text' as const, accessibilityLabel: label }
+        : { importantForAccessibility: 'no-hide-descendants' as const })}
     >
-      <Text
-        numberOfLines={1}
-        allowFontScaling={allowFontScaling}
-        accessibilityElementsHidden
-        importantForAccessibility='no-hide-descendants'
-        style={[styles.standIn, { fontSize, fontWeight }]}
-      >
-        {label}
-      </Text>
-      <NumberText
-        pointerEvents='none'
-        style={StyleSheet.absoluteFill}
-        center={align === 'center'}
-        value={count}
-        max={max}
-        animated={animated}
-        fontSize={allowFontScaling ? fontSize * fontScale : fontSize}
-        fontWeight={fontWeight}
-        color={color}
-      />
+      {places.map((character, index) => (
+        <Place
+          // By position from the start: the place, not the digit, is what rolls.
+          key={index}
+          character={character}
+          direction={shown.direction}
+          style={style}
+        />
+      ))}
     </View>
+  );
+}
+
+/**
+ * One position of the count. When its character changes, the old one rolls
+ * out and the new one rolls in; each change restarts the roll from the
+ * current character.
+ */
+function Place({
+  character,
+  direction,
+  style,
+}: {
+  character: string;
+  direction: Direction;
+  style: StyleProp<TextStyle>;
+}): ReactElement {
+  const [roll, setRoll] = useState({ current: character, previous: '', turn: 0 });
+  if (character !== roll.current) {
+    setRoll({ current: character, previous: roll.current, turn: roll.turn + 1 });
+  }
+
+  const progress = useSharedValue(1);
+  const [lineHeight, setLineHeight] = useState(0);
+
+  useEffect(() => {
+    if (roll.turn === 0) return;
+    progress.set(0);
+    progress.set(withTiming(1, ROLL_TIMING));
+  }, [progress, roll.turn]);
+
+  return (
+    <View onLayout={event => setLineHeight(event.nativeEvent.layout.height)}>
+      <RollingText progress={progress} travel={-direction * lineHeight} entering style={style}>
+        {roll.current}
+      </RollingText>
+      {roll.previous !== '' ? (
+        <RollingText
+          progress={progress}
+          travel={direction * lineHeight}
+          entering={false}
+          style={[style, styles.leaving]}
+        >
+          {roll.previous}
+        </RollingText>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The character arriving (from `travel` to its place, fading in) or leaving
+ * (from its place to `travel`, fading out).
+ */
+function RollingText({
+  progress,
+  travel,
+  entering,
+  style,
+  children,
+}: {
+  progress: SharedValue<number>;
+  travel: number;
+  entering: boolean;
+  style: StyleProp<TextStyle>;
+  children: string;
+}): ReactElement {
+  const rollAnimatedStyle = useAnimatedStyle(() => {
+    const p = progress.get();
+    const away = entering ? 1 - p : p;
+    return { opacity: 1 - away, transform: [{ translateY: travel * away }] };
+  });
+
+  return (
+    <Animated.Text numberOfLines={1} style={[style, rollAnimatedStyle]}>
+      {children}
+    </Animated.Text>
   );
 }
 
 const styles = StyleSheet.create({
   box: {
+    flexDirection: 'row',
     overflow: 'hidden',
   },
-  standIn: {
-    opacity: 0,
+  leaving: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
   },
 });
