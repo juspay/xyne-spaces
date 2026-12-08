@@ -30,7 +30,10 @@ import {
   setLinkOpenExternalDefault,
   subscribeLinkOpenPref,
 } from '../../../utils/openLink';
-import { useArtifactOpenMode } from '../../../utils/artifactOpenMode';
+import {
+  useArtifactOpenMode,
+  useArtifactPanelHostAvailable,
+} from '../../../utils/artifactOpenMode';
 import { canClearBrowsingHistory, clearBrowsingHistory } from '../../InAppBrowser';
 
 const CARD = 'p-3 rounded-lg border border-border bg-muted/30';
@@ -302,13 +305,14 @@ function BrowserRow(props: { browser: BrowserImportBrowser }): ReactElement {
 function OpenLinksCard(): ReactElement {
   const external = useSyncExternalStore(subscribeLinkOpenPref, getLinkOpenExternalDefault);
   const linksOpenInSidePanel = useArtifactOpenMode() === 'side-panel';
+  const inApp = useArtifactPanelHostAvailable() ? 'in the side panel' : 'in the app browser';
   const describe = (): string => {
     if (linksOpenInSidePanel) {
       return 'Links open as tabs in the side panel, like files and canvases · ⌘/Ctrl-click opens externally';
     }
     return external
-      ? 'Click opens externally · ⌘/Ctrl-click opens in the app browser'
-      : 'Click opens in the app browser · ⌘/Ctrl-click opens externally';
+      ? `Click opens externally · ⌘/Ctrl-click opens ${inApp}`
+      : `Click opens ${inApp} · ⌘/Ctrl-click opens externally`;
   };
   return (
     <div className={cn(CARD, 'flex items-center justify-between gap-4')}>

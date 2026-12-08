@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useSelector } from '@xstate/react';
 import { isElectronApp } from '../../utils/electronApp';
-import { openUrlInArtifactPanel } from '../../utils/artifactOpenMode';
+import { artifactPanelTakesLinks, openUrlInArtifactPanel } from '../../utils/artifactOpenMode';
 import { routePopupToEmbeddedWebview } from '../../utils/embeddedWebviewRegistry';
 import { browserPanelActor } from '../../machines/browserPanelMachine';
 import { keepBrowserTabs } from '../../machines/browserTabsPersistence';
@@ -47,7 +47,8 @@ export function BrowserPanelHandler(): null {
         // A page embedded elsewhere in the app keeps its own popups: following a
         // link inside it should stay where the reader is looking.
         if (routePopupToEmbeddedWebview(url, sourceWebContentsId, disposition)) return;
-        if (openUrlInArtifactPanel(url)) {
+        const fromWebPage = sourceWebContentsId !== undefined;
+        if ((!fromWebPage || artifactPanelTakesLinks()) && openUrlInArtifactPanel(url)) {
           logger.info(Event.BROWSER_LINK_CLICK, { url, openedIn: 'in-app' });
           return;
         }

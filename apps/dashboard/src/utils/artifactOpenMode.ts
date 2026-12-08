@@ -65,12 +65,16 @@ export const setArtifactLinkOpener = (opener: ArtifactLinkOpener | null): void =
   artifactLinkOpener = opener;
 };
 
+export const artifactPanelCanTakeLinks = (): boolean =>
+  artifactLinkOpener !== null && getArtifactPanelHostAvailable() && !modalIsOpen();
+
 export const artifactPanelTakesLinks = (): boolean =>
-  artifactLinkOpener !== null && artifactPanelCanOpen();
+  artifactPanelCanTakeLinks() && getEffectiveArtifactOpenMode() === 'side-panel';
 
 export const openUrlInArtifactPanel = (url: string): boolean => {
-  if (!artifactLinkOpener || !artifactPanelTakesLinks()) return false;
-  artifactLinkOpener(url);
+  const opener = artifactLinkOpener;
+  if (!opener || !artifactPanelCanTakeLinks()) return false;
+  opener(url);
   return true;
 };
 
