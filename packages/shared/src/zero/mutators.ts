@@ -4107,9 +4107,11 @@ export const mutators = defineMutators({
           zql.conversations.where('conversationId', conversationId).one(),
         );
 
-        if (!conversation) {
-          throw new Error('Conversation not found');
-        }
+        // Client-only mutator (the server runs its own in apps/backend). The thread can be on screen
+        // without its conversation row in the client's Zero store (fallback mode, or an old thread
+        // this client never synced). Throwing would drop the mutation before it is pushed, so the
+        // server would never mark the thread read: skip the optimistic update and let it push.
+        if (!conversation) return;
 
         const channelId = conversation.channelId;
 
