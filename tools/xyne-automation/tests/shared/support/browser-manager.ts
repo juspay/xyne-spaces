@@ -32,6 +32,17 @@ const browserTypes: Record<SupportedBrowser, BrowserType> = {
 };
 const browserPool: BrowserPoolEntry[] = [];
 const MAIN_BROWSER_NAME = 'default-browser-1';
+
+/**
+ * Calls are end-to-end encrypted, and LiveKit loads the call key with WebCrypto, which only
+ * exists in a secure context. The Docker stack serves the dashboard over plain http on a
+ * non-localhost host (http://dashboard:5173), so Chromium must treat that origin as secure.
+ */
+function insecureDashboardOrigin(): string | null {
+  const url = new URL(config.dashboard.baseUrl);
+  const isLocalhost = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  return url.protocol === 'http:' && !isLocalhost ? url.origin : null;
+}
 const TEST_CLIPBOARD_SCRIPT = `(() => {
   if (navigator.clipboard) {
     return;
@@ -117,6 +128,10 @@ async function acquireBrowserEntry(
   }
 
   const browserLauncher = browserTypeName === 'chrome' ? chromium : browserTypes[browserTypeName];
+  const secureOrigin =
+    browserTypeName === 'firefox' || browserTypeName === 'webkit'
+      ? null
+      : insecureDashboardOrigin();
 
   const browser: Browser = await browserLauncher.launch({
     headless: config.headless,
@@ -142,8 +157,11 @@ async function acquireBrowserEntry(
       '--disable-accelerated-2d-canvas',
       '--disable-web-security', // For test environment
       '--js-flags=--max-old-space-size=4096', // Increase V8 heap size
+      ...(secureOrigin ? [`--unsafely-treat-insecure-origin-as-secure=${secureOrigin}`] : []),
     ],
     ...(browserTypeName === 'chrome' ? { channel: 'chrome' } : {}),
+    // The headless shell ignores --unsafely-treat-insecure-origin-as-secure; full Chromium honours it.
+    ...(browserTypeName === 'chromium' && secureOrigin ? { channel: 'chromium' } : {}),
   });
 
   const entry: BrowserPoolEntry = {
