@@ -6,11 +6,13 @@
  * 1. Service assertion (x-service-assertion): proves "this call is from claw-auth". ES256, signed
  *    with CLAW_SERVICE_PRIVATE_KEY (Spaces holds only the public key), single use, at most 60 s,
  *    bound to one method + path.
- * 2. App token: a 10-minute ES256 token from Spaces for the agent's app in one workspace
- *    (POST /api/claw-agents/service/app-token). Nothing long-lived is stored; Spaces refuses the
- *    app's old long-lived JWT for an agent.
+ * 2. App token: a 10-minute ES256 token from Spaces for one agent install, named by workspace and
+ *    bot (POST /api/claw-agents/service/app-token). Nothing long-lived is stored; Spaces refuses
+ *    the app's old long-lived JWT for an agent.
  *
- * Tokens and install lookups are cached in memory (tokens until a minute before expiry).
+ * claw-auth keeps its own list of installs (agent_spaces_installs, written when an agent is added),
+ * so every Spaces call names the workspace and bot: Spaces reads as that bot, never across
+ * workspaces. Tokens are cached in memory until a minute before expiry.
  */
 
 import { internalFetch } from "./safe-fetch.js";
@@ -21,8 +23,8 @@ import { SERVICE_ASSERTION_HEADER, ServiceAuthNotConfiguredError, serviceSigning
 
 const log = createLogger("spaces-agent-client");
 
-const INSTALL_CACHE_MS = 5 * 60_000;
-const INSTALL_MISS_CACHE_MS = 30_000;
+const tokenCache = new Map<string, SpacesAgentAuth>();
+
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 const SERVICE_TIMEOUT_MS = 10_000;
 
@@ -31,7 +33,6 @@ export interface SpacesAgentInstall {
   appId: string;
   workspaceId: string;
   botUserId: string;
-  installedAppId: string;
 }
 
 export interface SpacesAgentAuth {
@@ -115,50 +116,62 @@ export async function bindClawUserInSpaces(cookie: string, workspaceId: string |
 
 // ── Agent apps ───────────────────────────────────────────────────────────────
 
-const installCache = new Map<string, { at: number; value: SpacesAgentInstall[] }>();
-
 /** The agent's Spaces app id (set when it is added to a workspace), or null. */
 export async function agentAppId(clawAgentId: string): Promise<string | null> {
   const row = await prisma.agent.findUnique({ where: { id: clawAgentId }, select: { spacesAppId: true } });
   return row?.spacesAppId ?? null;
 }
 
-/** The workspaces the agent's app is active in. */
+/** The workspaces the agent is added to. */
 export async function findAgentInstalls(clawAgentId: string): Promise<SpacesAgentInstall[]> {
-  const hit = installCache.get(clawAgentId);
-  if (hit && Date.now() - hit.at < (hit.value.length ? INSTALL_CACHE_MS : INSTALL_MISS_CACHE_MS)) return hit.value;
-  const appId = await agentAppId(clawAgentId);
-  const installs = appId
-    ? ((await serviceCall<{ installs: SpacesAgentInstall[] }>("GET", `/api/claw-agents/service/apps/${encodeURIComponent(appId)}/installs`)).installs ?? [])
-    : [];
-  installCache.set(clawAgentId, { at: Date.now(), value: installs });
-  if (installCache.size > 5000) installCache.clear();
-  return installs;
+  return prisma.agentSpacesInstall.findMany({
+    where: { agentId: clawAgentId },
+    select: { appId: true, workspaceId: true, botUserId: true },
+  });
 }
 
 /** The agent's install in `workspaceId`, or null when it isn't added there. */
 export async function findAgentInstall(clawAgentId: string, workspaceId: string): Promise<SpacesAgentInstall | null> {
-  return (await findAgentInstalls(clawAgentId)).find((i) => i.workspaceId === workspaceId) ?? null;
+  return prisma.agentSpacesInstall.findUnique({
+    where: { agentId_workspaceId: { agentId: clawAgentId, workspaceId } },
+    select: { appId: true, workspaceId: true, botUserId: true },
+  });
 }
 
-/** Forget cached installs for one agent (after it is added to or removed from a workspace). */
-export function forgetInstallsForAgent(clawAgentId: string): void {
-  installCache.delete(clawAgentId);
+/** Remember that the agent is added to `install.workspaceId` (register-in-spaces). */
+export async function recordAgentInstall(clawAgentId: string, install: SpacesAgentInstall): Promise<void> {
+  await prisma.agentSpacesInstall.upsert({
+    where: { agentId_workspaceId: { agentId: clawAgentId, workspaceId: install.workspaceId } },
+    create: { agentId: clawAgentId, ...install },
+    update: { appId: install.appId, botUserId: install.botUserId },
+  });
+  tokenCache.delete(`${install.appId}|${install.workspaceId}`);
+}
+
+/** Spaces says the install is gone (removed or disabled there): stop acting in that workspace. */
+async function forgetAgentInstall(install: SpacesAgentInstall): Promise<void> {
+  await prisma.agentSpacesInstall.deleteMany({ where: { appId: install.appId, workspaceId: install.workspaceId } });
+  tokenCache.delete(`${install.appId}|${install.workspaceId}`);
 }
 
 // ── App tokens ───────────────────────────────────────────────────────────────
 
-const tokenCache = new Map<string, SpacesAgentAuth>();
-
-/** A 10-minute app token for the agent's install (cached until a minute before expiry). */
+/** A 10-minute app token for the agent's install (cached until a minute before expiry). A 404 forgets the install. */
 export async function getAgentAuth(install: SpacesAgentInstall): Promise<SpacesAgentAuth> {
   const cacheKey = `${install.appId}|${install.workspaceId}`;
   const hit = tokenCache.get(cacheKey);
   if (hit && hit.expiresAt - TOKEN_REFRESH_MARGIN_MS > Date.now()) return hit;
-  const r = await serviceCall<{ token: string; expiresAt: number; botUserId: string }>("POST", "/api/claw-agents/service/app-token", {
-    appId: install.appId,
-    workspaceId: install.workspaceId,
-  });
+  let r: { token: string; expiresAt: number; botUserId: string };
+  try {
+    r = await serviceCall<{ token: string; expiresAt: number; botUserId: string }>("POST", "/api/claw-agents/service/app-token", {
+      appId: install.appId,
+      workspaceId: install.workspaceId,
+      botUserId: install.botUserId,
+    });
+  } catch (err) {
+    if (err instanceof SpacesAgentError && err.status === 404) await forgetAgentInstall(install);
+    throw err;
+  }
   const auth: SpacesAgentAuth = {
     agentToken: r.token,
     workspaceId: install.workspaceId,
@@ -182,6 +195,33 @@ export async function getSpacesAuthForAgent(args: { clawAgentId: string; workspa
     return install ? await getAgentAuth(install) : null;
   } catch (err) {
     log.warn(`[spaces-agent-client] agent auth failed agent=${args.clawAgentId}:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/** Which agent install a directory read is for: the agent and the workspace it acts in. */
+export interface DirectoryAuth {
+  clawAgentId: string;
+  workspaceId: string;
+}
+
+/**
+ * A directory GET on Spaces (/api/claw-agents/service/users, /service/groups; claw/directory.ts)
+ * with claw-auth's service assertion, naming the agent install it acts for. Spaces reads as that
+ * bot, so it answers only about that workspace. Null when the agent isn't added there, on 404, or
+ * on any error (logged).
+ */
+export async function agentDirectoryGet<T>(auth: DirectoryAuth, path: string, query: Record<string, string> = {}): Promise<T | null> {
+  const what = path;
+  try {
+    const install = await findAgentInstall(auth.clawAgentId, auth.workspaceId);
+    if (!install) return null;
+    const params = new URLSearchParams({ ...query, appId: install.appId, workspaceId: install.workspaceId, botUserId: install.botUserId });
+    return await serviceCall<T>("GET", `/api/claw-agents/service${path}?${params.toString()}`);
+  } catch (err) {
+    if (!(err instanceof SpacesAgentError && err.status === 404)) {
+      log.warn(`[spaces-agent-client] directory ${what} failed agent=${auth.clawAgentId}:`, err instanceof Error ? err.message : err);
+    }
     return null;
   }
 }

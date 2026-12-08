@@ -15,7 +15,7 @@
 import { createHash, randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { runAsSystem } from '@/database/tenant/context';
+import { withWorkspaceScope } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 import type { BaseAppEvent } from '@/apps/types';
 import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, SPACES_ISSUER, signSpacesJwt } from './jwt';
@@ -28,10 +28,13 @@ export { CLAW_EVENT_TYP };
 const EVENT_TOKEN_LIFETIME_SECONDS = 300;
 const DISPATCH_TIMEOUT_MS = 15_000;
 
-/** Active Claw agents whose bot user is among `userIds`. */
+/**
+ * Active Claw agents whose bot user is among `userIds`: a recipient fan-out, so it reads for the
+ * sender's workspace (withWorkspaceScope), not as the sender.
+ */
 export async function agentInstallsForUsers(userIds: string[]): Promise<AgentInstall[]> {
   if (userIds.length === 0) return [];
-  const rows = await runAsSystem(() =>
+  const rows = await withWorkspaceScope(() =>
     db.installedApps.findMany({
       where: { userId: { in: userIds }, user: { userType: UserType.AGENT, status: UserStatus.ACTIVE } },
       select: { id: true, appId: true, userId: true, user: { select: { workspaceId: true } } },

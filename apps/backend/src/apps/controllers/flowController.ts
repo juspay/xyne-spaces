@@ -9,7 +9,7 @@ import { decrypt } from '@/services/encryptionService';
 import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
 import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
 import { incomingWebhookController } from './incomingWebhookController';
-import { findAgentInstall, isAgentBotUser } from '@/claw/agentApps';
+import { findAgentInstall } from '@/claw/agentApps';
 import { postAgentFlowAction } from '@/claw/events';
 import {
   validateActionRequest,
@@ -20,6 +20,7 @@ import {
   isRetryableFlowActionError,
   FLOW_ACTION_ERROR_DEFAULT_MESSAGES,
   type FlowActionErrorCode,
+  UserType,
 } from '@xyne/shared';
 
 /**
@@ -199,7 +200,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
         throw flowError(502, 'MISCONFIGURED', `No webhook URL configured for app: ${appId}`);
       }
       // A disabled Claw agent: never fall back to the app webhook for it.
-      if (await isAgentBotUser(installedApp.userId)) {
+      if ((await repositories.users.findById(installedApp.userId))?.userType === UserType.AGENT) {
         throw flowError(404, 'NOT_FOUND', `Agent not available: ${appId}`, 'This agent is no longer available in this workspace.');
       }
 

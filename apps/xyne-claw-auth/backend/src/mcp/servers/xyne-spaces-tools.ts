@@ -22,7 +22,7 @@ import { esc, queryDirect, type DirectSearchResponse } from "./vespa-direct.js";
 import { buildYqlFromParams, AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "./vespa-search-areas.js";
 import { validateCorpusScan, buildCorpusScanYql, parseBucketKey, termToQuery, MAX_SCAN_TERMS, type CorpusScanScope } from "./vespa-corpus-scan.js";
 import { validateEvidencePack, bucketRange, buildPackFetchYql, formatIstDate, toSnippet, MAX_PACK_PER_BUCKET, DEFAULT_PACK_PER_BUCKET, MAX_BUCKET_FETCHES } from "./vespa-evidence-pack.js";
-import { getWorkspaceIdForUser, spacesDbAvailable } from "../../lib/spaces-db.js";
+import { getWorkspaceIdForUser } from "../../lib/spaces-db.js";
 import {
   extractCleanTextFromFlowJson,
   isFlowJsonContent,
@@ -7058,16 +7058,10 @@ const userSendMessage: ToolDef = {
 
       // Same mention-expansion the app-tools version uses, so @Name[userId]
       // shorthand works consistently across both tools.
-      const { expandSpacesMentions, resolveUnboundMentions } = await import("../../lib/mention-transform.js");
-      const { buildSpacesMentionLookupsDb } = await import("../../lib/mention-lookups.js");
-      const workspaceId =
-        (process.env["XYNE_SPACES_WORKSPACE_ID"] ?? "").trim() ||
-        (ctx?.userId ? await getWorkspaceIdForUser(ctx.userId).catch(() => null) : null) ||
-        undefined;
-      const resolved = spacesDbAvailable()
-        ? await resolveUnboundMentions(rawContent, buildSpacesMentionLookupsDb(workspaceId)).catch(() => rawContent)
-        : rawContent;
-      const content = expandSpacesMentions(resolved);
+      // Bare `@Name` shorthand is looked up only by an agent's bot (the app-tools version);
+      // here bracketed mentions are expanded as they are.
+      const { expandSpacesMentions } = await import("../../lib/mention-transform.js");
+      const content = expandSpacesMentions(rawContent);
 
       if (conversationId) {
         const result = (await spacesFetch(
