@@ -3,7 +3,14 @@ import { Appearance, Platform } from 'react-native';
 import { Uniwind } from 'uniwind';
 
 import { readStoredThemePreference } from '@/src/services/themePreferenceStorage';
-import { THEMES, isThemeId, type Theme, type ThemeId } from '../tokens/palettes';
+import {
+  DEFAULT_THEME_ID,
+  THEMES,
+  isThemeId,
+  type Theme,
+  type ThemeId,
+  type ThemeMode,
+} from '../tokens/palettes';
 import { ACCENT_ROLES, cssVar, resolveRoles } from '../tokens/roles';
 import { theme$, type ModePreference } from './store';
 
@@ -36,26 +43,37 @@ function applyTheme(theme: Theme, preferred: ModePreference): void {
 }
 
 /**
- * Writes the theme's accent roles over both modes.
+ * Which accent each mode's variables carry. The generated CSS starts both on
+ * the default theme.
+ */
+const writtenAccent: Record<ThemeMode, ThemeId> = {
+  light: DEFAULT_THEME_ID,
+  dark: DEFAULT_THEME_ID,
+};
+
+/**
+ * Writes a theme's accent roles over one mode, unless that mode already has them.
+ *
+ * Only the mode on screen is written when the accent changes: every write wakes
+ * every element styled from a variable, so writing both modes would wake them
+ * twice for one tap. The other mode gets the accent just before it comes on
+ * screen, from the mode writer.
  *
  * The generated CSS carries the default theme; a theme differs from it only in
- * the roles that point to its accent, so those are all that is written, to
- * `light` and `dark` alike — the mode can then change without this running,
- * and a theme change recolours whichever mode is on screen.
+ * the roles that point to its accent, so those are all that is written.
  *
  * Uniwind keeps these in its variable store, which its stylesheet reload in
  * development rebuilds from CSS: after a hot reload of `global.css`, the
  * accent shows the default until the theme is next changed.
  */
-function applyAccent(themeId: ThemeId): void {
-  const accent = THEMES[themeId];
-  for (const mode of ['light', 'dark'] as const) {
-    const roles = resolveRoles(accent, mode);
-    Uniwind.updateCSSVariables(
-      mode,
-      Object.fromEntries(ACCENT_ROLES.map(role => [cssVar(role), roles[role]])),
-    );
-  }
+function applyAccent(mode: ThemeMode, themeId: ThemeId): void {
+  if (writtenAccent[mode] === themeId) return;
+  const roles = resolveRoles(THEMES[themeId], mode);
+  Uniwind.updateCSSVariables(
+    mode,
+    Object.fromEntries(ACCENT_ROLES.map(role => [cssVar(role), roles[role]])),
+  );
+  writtenAccent[mode] = themeId;
 }
 
 /**
@@ -104,11 +122,16 @@ export function initTheme(): void {
     theme$.systemScheme.set(colorScheme === 'dark' ? 'dark' : 'light');
   });
 
+  // Follows the mode alone, so an accent change never re-applies it. The
+  // incoming mode takes the accent before it is shown.
   const disposeMode = observe(() => {
-    applyTheme(theme$.active.get(), theme$.preference.mode.get());
+    const mode = theme$.mode.get();
+    const preferred = theme$.preference.mode.get();
+    applyAccent(mode, theme$.active.id.peek());
+    applyTheme(theme$.active.peek(), preferred);
   });
   const disposeAccent = observe(() => {
-    applyAccent(theme$.active.id.get());
+    applyAccent(theme$.mode.get(), theme$.active.id.get());
   });
   dispose = (): void => {
     disposeMode();

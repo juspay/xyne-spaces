@@ -13,19 +13,19 @@ export type GlassColors = {
   shadow: string;
 };
 
-const GLASS_VARIABLES = [
-  cssVar('glass'),
-  cssVar('text-default'),
-  cssVar('state-pressed'),
-  cssVar('glass-shadow'),
-] as const;
-
 /**
  * The colours of the floating glass controls — the header's buttons and the
  * menus they open — from the design system's roles.
+ *
+ * Four reads rather than one of a list: the list form hands back a new array
+ * whenever any variable changes, so every theme change would re-render the
+ * caller even when these four stayed the same.
  */
 export function useGlassColors(): GlassColors {
-  const [surface, foreground, highlight, shadow] = useCSSVariable([...GLASS_VARIABLES]);
+  const surface = useCSSVariable(cssVar('glass'));
+  const foreground = useCSSVariable(cssVar('text-default'));
+  const highlight = useCSSVariable(cssVar('state-pressed'));
+  const shadow = useCSSVariable(cssVar('glass-shadow'));
   return {
     surface: String(surface),
     foreground: String(foreground),
