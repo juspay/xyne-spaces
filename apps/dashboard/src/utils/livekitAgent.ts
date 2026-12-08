@@ -2,8 +2,17 @@ import { ConnectionState, type Room } from 'livekit-client';
 
 export const AGENT_LEFT_CONFIRM_DELAY_MS = 2000;
 
+/**
+ * Voice agents (e.g. Xyne Colleague) join as `agent-voice-*`: the `agent-` prefix keeps
+ * the backend treating them as agents, but they are participants people talk to, so their tile
+ * always shows, under their own name, and they never count as the transcription agent.
+ */
+export function isVoiceAgentIdentity(identity: string): boolean {
+  return identity.startsWith('agent-voice-');
+}
+
 export function isTranscriptionAgentIdentity(identity: string): boolean {
-  return identity.startsWith('agent-');
+  return identity.startsWith('agent-') && !isVoiceAgentIdentity(identity);
 }
 
 /**

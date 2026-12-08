@@ -13,6 +13,7 @@ import {
   livekitService,
   getHostControls,
   hasTurnedOffHostControl,
+  isVoiceAgentIdentity,
 } from '@/services/liveKitService';
 import { callHostControlService } from '@/services/callHostControlService';
 import { isTrackTurnedOffByHostControls } from '@/services/callHostControlUtils';
@@ -22,6 +23,7 @@ import { ParticipantInfo_Kind } from '@livekit/protocol';
 import { emitCallEnded } from '@/automations/triggers/call.trigger';
 import { noteTakerWebhookController } from '@/controllers/noteTakerWebhookController';
 import { userActivityStatusService } from '@/services/userActivityStatusService';
+import { xyneColleague } from '@/services/xyneColleague';
 import { handleParticipantJoinedTx } from '@/bypassAcl/transactions/livekitWebhookController';
 import type { DbCall } from '@/database/db';
 
@@ -233,8 +235,19 @@ export class LiveKitWebhookController {
   }
 
   /**
+   * Xyne Colleague left (`identity`) or the call ended: it's told to leave. A room that finished
+   * but exists again was recreated on rejoin, with a new colleague in it.
+   */
+  private endVoiceAgent(callId: string, identity?: string): void {
+    void (async () => {
+      if (!identity && (await livekitService.getRoomInfo(callId))) return;
+      await xyneColleague.remove(callId, identity);
+    })().catch((error) => logger.error(`[LiveKit Webhook] voice_agent_end_failed | room=${callId}, error=${error}`));
+  }
+
+  /**
    * Handle room_finished event - MOST IMPORTANT
-   * 
+   *
    * This is the authoritative signal that the room has closed.
    * Called when all participants have left and the room is being cleaned up.
    * This is guaranteed to fire AFTER the room is actually closed.
@@ -254,6 +267,7 @@ export class LiveKitWebhookController {
     // Tear down this room's redispatch retry chain — without this it survives the call it
     // exists for, sleeping up to 10 minutes before rediscovering the room is already gone.
     livekitService.cancelRedispatchWatch(callId);
+    this.endVoiceAgent(callId);
 
     try {
       const now = new Date();
@@ -352,8 +366,10 @@ export class LiveKitWebhookController {
     // Skip agent participants — but record that this call's dispatched agent actually
     // joined, so dispatchStatus reflects reality (and the ~9s unclaimed-job check
     // doesn't fire a needless redispatch for a dispatch that in fact succeeded).
+    // A voice agent isn't the dispatched transcription agent, so it doesn't count.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
+      if (isVoiceAgentIdentity(participant.identity)) return;
       const existingCall = await repositories.calls.findByExternalId(roomName).catch(() => null);
       if (existingCall) {
         await repositories.calls.update(existingCall.id, {
@@ -505,9 +521,10 @@ export class LiveKitWebhookController {
     // Skip agent participants early — but trigger recovery: the agent leaving mid-call
     // needs a redispatch to the SAME pinned agent, not a silent skip. This is what keeps
     // a call transcribed through a worker crash once explicit dispatch has replaced the
-    // ambient automatic-dispatch pool.
+    // ambient automatic-dispatch pool. A voice agent leaving needs no recovery.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
+      if (isVoiceAgentIdentity(participant.identity)) return this.endVoiceAgent(callId, participant.identity);
       const leftCall = await repositories.calls.findByExternalId(callId).catch(() => null);
       const pinnedAgentName = (leftCall?.metadata as { agentName?: string } | null)?.agentName;
       if (pinnedAgentName) {

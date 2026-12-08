@@ -5,7 +5,7 @@ import {
   allowedSourcesForHostControls,
   hasTurnedOffHostControl,
   getHostControls,
-  isAgentParticipant,
+  isTranscriptionAgentParticipant,
   isHumanParticipant,
 } from '@/services/liveKitService';
 import { repositories } from '@/database/repositories';
@@ -92,6 +92,7 @@ export function recordingFile(download: RecordingDownload, reply: Reply) {
   // The framework pipes the stream (and ends the response if storage fails mid-stream).
   return file(download.stream as Readable);
 }
+import { xyneColleague } from '@/services/xyneColleague';
 
 /** The upload step of POST /api/calls/:callId/save-whiteboard: one `file`, up to 15 MB, streamed to storage. */
 const saveWhiteboardUpload = uploadSingle({ fieldName: 'file', maxBytes: 15 * 1024 * 1024 });
@@ -699,6 +700,7 @@ export class CallController {
       } else {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
+      xyneColleague.joinInBackground(callExternalId);
 
       setTimeout(async () => {
         try {
@@ -727,7 +729,7 @@ export class CallController {
             logger.info(`[${callExternalId}] agent_join_check_skipped | reason=no_human_participants`);
             return;
           }
-          const hasAgent = participants.some(isAgentParticipant);
+          const hasAgent = participants.some(isTranscriptionAgentParticipant);
           if (!hasAgent) {
             logger.error(`[${callExternalId}] agent_failed_to_join | reason=timeout_30s`);
             // Second safety net behind dispatchTranscriptionAgentForCall's own ~9s claim
@@ -957,6 +959,7 @@ export class CallController {
         } else {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
         }
+        xyneColleague.joinInBackground(callId, { replace: true });
       }
 
       // Removed users re-enter through the admit queue.

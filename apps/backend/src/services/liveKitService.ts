@@ -6,7 +6,7 @@ import {
   TwirpError,
   type ParticipantInfo,
 } from 'livekit-server-sdk';
-import { ParticipantInfo_Kind } from '@livekit/protocol';
+import { isHumanParticipant, isTranscriptionAgentParticipant } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -92,13 +92,12 @@ function nextRedispatchDelayMs(retryIndex: number): number {
 type RedispatchOutcome = 'dispatched' | 'dispatch_failed' | 'cooldown_active' | 'agent_present' | 'room_inactive' | 'no_humans' | 'error';
 const TERMINAL_REDISPATCH_OUTCOMES = new Set<RedispatchOutcome>(['agent_present', 'room_inactive', 'no_humans']);
 
-export function isAgentParticipant(participant: ParticipantInfo): boolean {
-  return participant.kind === ParticipantInfo_Kind.AGENT || participant.identity.startsWith('agent-');
-}
-
-export function isHumanParticipant(participant: ParticipantInfo): boolean {
-  return !isAgentParticipant(participant) && participant.kind !== ParticipantInfo_Kind.EGRESS;
-}
+export {
+  isAgentParticipant,
+  isHumanParticipant,
+  isTranscriptionAgentParticipant,
+  isVoiceAgentIdentity,
+} from './livekitParticipants';
 
 export interface LiveKitRoomOptions {
   name: string;
@@ -618,7 +617,7 @@ export class LiveKitService {
       const roomDispatches = await this.roomAgentDispatches(roomName, agentName);
       const agentStillPresent = roomDispatches
         ? remaining.some((p) => roomDispatches.identities.has(p.identity))
-        : remaining.some(isAgentParticipant);
+        : remaining.some(isTranscriptionAgentParticipant);
 
       if (agentStillPresent) {
         logger.info(`[${roomName}] agent_redispatch_stopped | reason=agent_already_present, trigger=${reason}`);
