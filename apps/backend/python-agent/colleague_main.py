@@ -18,7 +18,8 @@ from dotenv import load_dotenv
 from livekit.agents import AutoSubscribe, JobContext, JobProcess, JobRequest, WorkerOptions, cli
 from livekit.plugins import silero
 
-load_dotenv(os.getenv("COLLEAGUE_ENV_FILE", ".env.colleague"))
+# The transcription agent's .env (LiveKit, backend, Redis, MING_*); COLLEAGUE_ENV_FILE picks another file.
+load_dotenv(os.getenv("COLLEAGUE_ENV_FILE", ".env"))
 
 from colleague.session import ColleagueSession  # noqa: E402  (after the env is loaded)
 from config.logging import get_logger, set_call_id  # noqa: E402
