@@ -103,9 +103,9 @@ console.log(\`Signed in as \${me.email}\`);`;
           <Step n={1} title='Install from npm'>
             <CodeBlock code='pnpm add @xyne/spaces-sdk' trackName='Spaces SDK: copy install' />
             <Text>
-              Version 0.3.3 or later: it speaks Spaces API v3, which encrypts what your app reads and
-              sends between it and Spaces, and keeps the sign-in in the computer&apos;s credential
-              store. Versions before 0.3 use an API that is switched off.
+              Version 0.3.3 or later: it speaks Spaces API v3, which encrypts what your app reads
+              and sends between it and Spaces, and keeps the sign-in in the computer&apos;s
+              credential store. Versions before 0.3 use an API that is switched off.
             </Text>
           </Step>
           <Step n={2} title='Sign the user in with Xyne SSO'>
@@ -120,9 +120,9 @@ console.log(\`Signed in as \${me.email}\`);`;
             <Text>
               The client keeps the sign-in, the session and its encryption key, in the
               computer&apos;s credential store: the macOS Keychain, Windows DPAPI or the Linux
-              keyring in Node.js, and IndexedDB in a browser. Nothing is written to a file. The
-              next run uses it without signing in again, and the client renews it for as long as a
-              Spaces browser login lasts. Every process on the computer with the same{' '}
+              keyring in Node.js, and IndexedDB in a browser. Nothing is written to a file. The next
+              run uses it without signing in again, and the client renews it for as long as a Spaces
+              browser login lasts. Every process on the computer with the same{' '}
               <InlineCode>credentialScope</InlineCode> shares one sign-in.
             </Text>
             <Text>

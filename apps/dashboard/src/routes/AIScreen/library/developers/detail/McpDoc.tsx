@@ -228,9 +228,9 @@ function ConnectInstructions({ option }: { option: (typeof SETUP_OPTIONS)[number
     return (
       <Text>
         Nothing to do. The repo&apos;s <InlineCode>.mcp.json</InlineCode> registers the server,
-        running the latest release from npm, so an agent opened at the repo root already has it.
-        It uses the Spaces address saved in <InlineCode>~/.xyne/agent/spaces.json</InlineCode>,
-        which signing in from the desktop app sets; otherwise start your agent with{' '}
+        running the latest release from npm, so an agent opened at the repo root already has it. It
+        uses the Spaces address saved in <InlineCode>~/.xyne/agent/spaces.json</InlineCode>, which
+        signing in from the desktop app sets; otherwise start your agent with{' '}
         <InlineCode>XYNE_SPACES_BASE_URL={baseUrl}</InlineCode> set.
       </Text>
     );

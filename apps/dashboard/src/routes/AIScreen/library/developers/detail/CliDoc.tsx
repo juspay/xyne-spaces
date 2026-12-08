@@ -56,7 +56,10 @@ const COMMANDS: { group: string; rows: { name: string; description: string }[] }
         description:
           'Sign the CLI in with Xyne SSO. App commands also start this when you are not signed in.',
       },
-      { name: 'spaces logout', description: 'Sign out, and remove the sign-in from this computer.' },
+      {
+        name: 'spaces logout',
+        description: 'Sign out, and remove the sign-in from this computer.',
+      },
       {
         name: 'spaces app dev-setup [--yes]',
         description:
