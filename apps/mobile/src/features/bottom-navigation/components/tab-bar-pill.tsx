@@ -3,7 +3,7 @@ import type { Href } from 'expo-router';
 import type { NavIcon } from './nav-icon';
 import { memo, type ReactElement } from 'react';
 import { StyleSheet, View, type ViewStyle } from 'react-native';
-import { GestureDetector, type ComposedGesture } from 'react-native-gesture-handler';
+import { GestureDetector, type LegacyComposedGesture } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
   useAnimatedStyle,
@@ -53,7 +53,7 @@ export type TabBarPillProps = {
   touchX: SharedValue<number>;
   touchY: SharedValue<number>;
   glowProgress: SharedValue<number>;
-  panGesture: ComposedGesture;
+  panGesture: LegacyComposedGesture;
   isMenuOpen: boolean;
   menuItems: readonly TabEntry[];
   menuBadgeLabels: Readonly<Record<string, string | null>>;
