@@ -3,36 +3,26 @@ jest.mock('@/middleware/auth', () => ({
   authMiddleware: { authenticate: jest.fn(), requireAdminOrOwner: jest.fn() },
 }));
 jest.mock('./serviceAuth', () => ({ authenticateClawService: jest.fn() }));
-jest.mock('@/middleware/upload', () => ({ uploadConfig: { single: jest.fn(() => jest.fn()) } }));
-jest.mock('@/services/userManagementService', () => ({ UserManagementService: { getInstance: jest.fn() } }));
 jest.mock('@/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
-jest.mock('@/services/clawDelegationToken', () => ({ mintClawDelegationToken: jest.fn() }));
-jest.mock('./tokens', () => ({ issueAgentToken: jest.fn() }));
-jest.mock('./botRoutes', () => ({ clawBotRoutes: jest.fn() }));
-jest.mock('./principals', () => ({ ClawAgentError: class extends Error {} }));
+jest.mock('./agentApps', () => ({ ClawAgentError: class extends Error {}, asAgentBot: jest.fn(), mintAgentAppToken: jest.fn() }));
+jest.mock('./passkeyVouch', () => ({}));
 jest.mock('./directory', () => ({}));
 
-import { authMiddleware } from '@/middleware/auth';
 import { authenticateClawService } from './serviceAuth';
 import { clawAgentRoutes } from './routes';
 
-type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: unknown }> } };
+type Layer = { regexp?: RegExp; route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: unknown }> } };
 const stack = (clawAgentRoutes as unknown as { stack: Layer[] }).stack;
 const route = (method: string, path: string) =>
   stack.find((l) => l.route?.path === path && l.route.methods[method])?.route?.stack.map((s) => s.handle) ?? [];
 
-describe('adding an agent to a workspace', () => {
-  it('needs a workspace admin AND claw-auth vouching for the agent', () => {
-    const handlers = route('post', '/principals');
-    expect(handlers).toContain(authMiddleware.requireAdminOrOwner);
-    expect(handlers).toContain(authenticateClawService);
-  });
-  it('the bot picture is admin-only', () => {
-    expect(route('post', '/principals/:id/picture')).toContain(authMiddleware.requireAdminOrOwner);
-  });
-  it('service lookups stay service-only (incl. the directory)', () => {
-    for (const [m, p] of [['get', '/service/principals'], ['get', '/service/principals/:id'], ['post', '/service/token'], ['get', '/service/users/:id'], ['get', '/service/users'], ['get', '/service/groups']] as const) {
+describe('/api/claw-agents', () => {
+  it('service routes take only claw-auth\'s assertion', () => {
+    for (const [m, p] of [['post', '/service/app-token'], ['get', '/service/users/:id'], ['get', '/service/users'], ['get', '/service/groups'], ['post', '/claw-user-binding']] as const) {
       expect(route(m, p)).toContain(authenticateClawService);
     }
+  });
+  it('has no app API of its own: agents call /api/apps through the ingress transit proxy', () => {
+    expect(stack.some((l) => l.regexp?.test('/bot/chat/postMessage') && !l.route)).toBe(false);
   });
 });
