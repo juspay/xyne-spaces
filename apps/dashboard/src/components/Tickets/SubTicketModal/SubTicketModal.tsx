@@ -5,7 +5,7 @@ import { mutators } from '../../../zero/mutators';
 import { queries } from '../../../zero/queries';
 import { v4 as uuidv4 } from 'uuid';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
-import { toast } from 'sonner';
+import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 
 interface SubTicketModalProps {
   isOpen: boolean;
@@ -94,40 +94,21 @@ export const SubTicketModal = ({
           }),
         );
 
-        void createMutation.server
-          .then(result => {
-            if (result.type === 'error') {
-              toast.error(result.error.message || 'Failed to create sub-ticket');
-            }
-          })
-          .catch((error: unknown) => {
-            toast.error(error instanceof Error ? error.message : 'Failed to create sub-ticket');
-          });
-
-        // Link the sub-ticket once the create has been handed to Zero
-        void createMutation.client
-          .then(() => {
-            return zero
-              .mutate(
-                mutators.subTicket.update({
-                  subTicketId,
-                  mappedTicketId: createdTicket.id,
-                  conversationId: createdTicket.conversationId,
-                  timestamp,
-                }),
-              )
-              .server.then(result => {
-                if (result.type === 'error') {
-                  toast.error(result.error.message || 'Failed to link sub-ticket');
-                }
-              })
-              .catch((error: unknown) => {
-                toast.error(error instanceof Error ? error.message : 'Failed to link sub-ticket');
-              });
-          })
-          .catch((error: unknown) => {
-            toast.error(error instanceof Error ? error.message : 'Failed to create sub-ticket');
-          });
+        // Link the sub-ticket once the server has accepted the create
+        void surfaceMutationError(createMutation, 'Failed to create sub-ticket').then(created => {
+          if (!created) return;
+          return surfaceMutationError(
+            zero.mutate(
+              mutators.subTicket.update({
+                subTicketId,
+                mappedTicketId: createdTicket.id,
+                conversationId: createdTicket.conversationId,
+                timestamp,
+              }),
+            ),
+            'Failed to link sub-ticket',
+          );
+        });
 
         onClose();
         onSuccess?.(createdTicket);
