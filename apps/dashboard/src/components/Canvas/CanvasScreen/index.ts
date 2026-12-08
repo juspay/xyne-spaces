@@ -1,1 +1,3 @@
-export { default } from './CanvasScreen';
+import { lazyComponent } from '../../../utils/lazyComponent';
+
+export default lazyComponent(() => import('./CanvasScreen'));

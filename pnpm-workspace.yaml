@@ -17,6 +17,8 @@ packages:
   - apps/xyne-claw-auth/frontend
 
   - packages/shared
+  - packages/spec
+  - packages/transform
   - packages/storage
   - packages/secrets-vault
   - packages/icons

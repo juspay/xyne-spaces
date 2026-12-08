@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { CustomEmojiRepository } from '@/database/repositories/customEmojiRepository';
 import { ContractError, controller } from '@/framework/api';
 import { getStorageService } from '@/services/storage';

@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, type Reply } from '@/framework/api';
 import { recordingTemplateController, type RecordingTemplateAnswer } from '@/controllers/recordingTemplateController';
 import { webhookLimiter } from '@/middleware/rateLimiters';

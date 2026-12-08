@@ -25,8 +25,12 @@ import { EmailChannelPreferenceRepository } from '@/database/repositories/emailC
 import { DatabaseClient } from '@/database/client';
 import { Prisma } from '@prisma/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
+import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
+import { plainMailText, type MailText } from '@/services/email/sealedMail';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
-import { websocketService } from './websocketService';
+import { openForSocket, websocketService } from './websocketService';
+import { readRowFacts } from '@/database/readFacts';
+import { createHash } from 'node:crypto';
 import { redisService } from './redisService';
 import {
   clearConversationAgentProgress,
@@ -35,12 +39,10 @@ import {
 } from './agentProgressService';
 import { resolveDefaultReplyRecipients } from '@/utils/email';
 import { isRegisteredBot, getBotInfo } from '@/bots/core/bot-utils';
-import { PrismaClient } from '@prisma/client';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { syncUserWorkload } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
 import {
-  
   type BoardMetadata,
   isDeskChannelType,
   EmailType,
@@ -53,7 +55,11 @@ import {
   TicketPriority,
   ActivityType,
   EmailMergeMode,
-  NotificationType, AutoDraftStatus, AutoDraftMode } from '@xyne/shared';
+  NotificationType,
+  AutoDraftStatus,
+  AutoDraftMode,
+} from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { UploadedFileResult } from './fileUploadService';
 import { config } from '@/config/env';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -87,9 +93,9 @@ import type { UserInfo as AgentUserInfo } from '@/agents/xyne-ai/tools/types';
 import { computeSlaDueDates } from '@/utils/slaCalculator';
 import {
   hasExternalInteractionEmailChanged,
-  hasExternalInteractionTicketChanged,
 } from '@/services/externalInteractionUpdate';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
+import type { Db, DbTx } from '@/database/db';
 import { updateExternalInteractionTx } from '@/bypassAcl/transactions/emailService';
 import { createConversationWithEmailTx } from '@/bypassAcl/transactions/emailService';
 import { addEmailToConversationTx } from '@/bypassAcl/transactions/emailService';
@@ -292,7 +298,7 @@ export class EmailService {
   private userRepository: UserRepository;
   private boardRepository: BoardRepository;
   private emailChannelPreferenceRepository: EmailChannelPreferenceRepository;
-  prisma: PrismaClient;
+  prisma: Db;
 
   constructor() {
     this.conversationRepository = new ConversationRepository();
@@ -490,10 +496,14 @@ export class EmailService {
       clientVersionName: params.clientVersionName ?? null,
       clientVersionCode: params.clientVersionCode ?? null,
     });
-    const ticketChanged = hasExternalInteractionTicketChanged(currentTicket, {
-      title: params.subject,
-      description: params.body,
-    });
+    // The description is sealed: whether the new body differs is decided on digests.
+    const currentDescriptionDigest = currentTicket
+      ? (await readRowFacts('Ticket', currentTicket, { description: { textDigest: derive.textDigest } }, currentTicket.workspaceId))
+          .description?.textDigest
+      : undefined;
+    const descriptionChanged =
+      !!currentTicket && currentDescriptionDigest !== createHash('sha256').update(params.body, 'utf8').digest('hex');
+    const ticketChanged = !!currentTicket && (currentTicket.title !== params.subject || descriptionChanged);
 
     if (!emailChanged && !ticketChanged) return currentEmail;
 
@@ -540,12 +550,8 @@ export class EmailService {
               newValue: result.ticket.title,
             },
           }),
-          ...(currentTicket.description !== result.ticket.description && {
-            description: {
-              previousValue: currentTicket.description,
-              newValue: result.ticket.description,
-            },
-          }),
+          // Sealed: the change is reported without the text (the automation re-reads the ticket).
+          ...(descriptionChanged && { description: {} }),
         },
         performedById: params.updatedBy ?? null,
       });
@@ -1024,10 +1030,12 @@ export class EmailService {
       await withWorkspaceScope(async () => {
         const seed = await this.prisma.emailDraft.findFirst({
           where: { conversationId, userId: null, autoDraftStatus: AutoDraftStatus.GENERATING },
-          select: { id: true, draftContent: true },
+          select: { id: true, draftContent: true, workspaceId: true },
         });
         if (!seed) return;
-        if (!seed.draftContent || !seed.draftContent.trim()) {
+        // The draft is sealed: whether it is blank comes as a fact.
+        const facts = await readRowFacts('EmailDraft', seed, { draftContent: { textIsEmpty: derive.textIsEmpty } }, seed.workspaceId);
+        if (!seed.draftContent || facts.draftContent?.textIsEmpty !== false) {
           await this.prisma.emailDraft.delete({ where: { id: seed.id } });
         } else {
           await this.prisma.emailDraft.update({
@@ -1501,7 +1509,7 @@ export class EmailService {
         senderId: senderInfo.id,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: message.content,
+        content: openForSocket(message.content),
         msgType: message.msgType,
         hasAttachment: message.hasAttachment,
         attachments: [],
@@ -1988,14 +1996,20 @@ export class EmailService {
   async sendReplyOnConversation(
     params: {
       conversationId: string;
-      body: string;
+      /** HTML sent; may hold sealed parts (a call invite's title). */
+      body: MailText;
+      /**
+       * What the Email row keeps when `body` holds sealed parts: Email.body is not sealed, so it
+       * gets a text without them (empty when not given).
+       */
+      storedBody?: string;
       type: 'REPLY' | 'REPLY_ALL';
       to?: string[];
       cc?: string[];
       bcc?: string[];
-      fileAttachments?: Array<{ name: string; contentType: string; content: Buffer | string }>;
+      fileAttachments?: OutgoingAttachment[];
     },
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<{
     emailId: string;
     threadId: string;
@@ -2071,7 +2085,7 @@ export class EmailService {
       data: {
         type: params.type === 'REPLY' ? EmailType.REPLY : EmailType.REPLY_ALL,
         subject: `Re: ${initialEmail.subject}`,
-        body: params.body,
+        body: plainMailText(params.body) ?? params.storedBody ?? '',
         to,
         from: fromEmailAddress,
         cc,

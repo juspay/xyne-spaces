@@ -1,6 +1,7 @@
 import { xyneApps } from '@/api/app-management/xyne-apps.access';
 import crypto from 'node:crypto';
-import { AccessType, AppIncomingWebhookAction, AppIncomingWebhookType, api } from '@xyne/shared';
+import { AccessType, AppIncomingWebhookAction, AppIncomingWebhookType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
 import { decrypt, encrypt } from '@/services/encryptionService';

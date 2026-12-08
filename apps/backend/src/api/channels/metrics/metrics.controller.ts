@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { controller } from '@/framework/api';
 import { deskMetricsController } from '@/controllers/deskMetricsController';
 

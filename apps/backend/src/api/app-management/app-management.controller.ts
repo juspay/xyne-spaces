@@ -1,5 +1,6 @@
 import { xyneApps } from '@/api/app-management/xyne-apps.access';
-import { api, AccessType } from '@xyne/shared';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { CreateAppInput } from '@/database/repositories/appsRepository';

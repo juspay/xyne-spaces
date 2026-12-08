@@ -1,4 +1,4 @@
-import type { FieldFacts } from '@xyne/shared';
+import type { FieldFacts } from '@xyne/spec';
 import { config } from '@/config/env';
 import type {
   ClientEncryptionConfig,
@@ -28,6 +28,8 @@ import type {
   SealYSweetDocKeyInput,
   RecordingStorageKey,
   SealRecordingStorageKeyInput,
+  OpenClawUserEnvelopeInput,
+  OpenClawUserEnvelopeResult,
 } from './types';
 
 function unsupported(operation: string): never {
@@ -104,6 +106,10 @@ const provider: EncryptionProvider = {
   async transformResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
     if (!config.enc.apiClientEncryptionEnabled) return { body };
     return unsupported('transformResponse');
+  },
+
+  async openClawUserEnvelope(_input: OpenClawUserEnvelopeInput): Promise<OpenClawUserEnvelopeResult> {
+    return unsupported('openClawUserEnvelope');
   },
 
   async initializeOrg(_orgId: string): Promise<void> {

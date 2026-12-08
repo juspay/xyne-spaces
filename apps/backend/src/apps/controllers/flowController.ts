@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
@@ -21,6 +21,8 @@ import {
   FLOW_ACTION_ERROR_DEFAULT_MESSAGES,
   type FlowActionErrorCode,
 } from '@xyne/shared';
+import { derive } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
 
 /**
  * Error body for failures the Spaces backend itself detects (XYNE-66467).
@@ -60,11 +62,6 @@ function typedAppError(status: number, text: string) {
   };
 }
 
-/** Extract appId from the <div data-flow-appid="..."> tag embedded in message content */
-function parseAppIdFromContent(content: string): string | null {
-  const match = content.match(/data-flow-appid="([^"]*)"/);
-  return match?.[1] ?? null;
-}
 
 /**
  * Execute a flow action — synchronous, stateless.
@@ -136,7 +133,9 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
           'This message no longer exists.'
         );
       }
-      appId = parseAppIdFromContent(message.content);
+      // The content is sealed: the appId of its <div data-flow-appid="..."> tag comes as a fact.
+      const facts = await readRowFacts('Message', message, { content: { flowAppId: derive.flowAppId } }, message.workspaceId);
+      appId = facts.content?.flowAppId ?? null;
     }
     if (!appId) {
       throw flowError(

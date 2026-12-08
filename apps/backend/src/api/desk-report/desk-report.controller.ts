@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
-import { api, AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { normalizeStoragePath } from '@xyne/storage';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
@@ -227,7 +228,7 @@ async function loadDeskReportView({ channelId, userId }: DeskMember): Promise<De
   // inside the opaque sandboxed iframe (and in a downloaded file) without
   // any cookie'd /api/users/.../picture request that would 401.
   const html = await inlineAvatarImages(buffer.toString('utf-8'));
-  return { html, filename: encodeURIComponent(report.originalFilename || 'desk-report.html') };
+  return { html, filename: encodeURIComponent('desk-report.html')  /* originalFilename is a sealed column */ };
 }
 
 function sendDeskReportView(res: Response, { html, filename }: DeskReportView, download: boolean): void {

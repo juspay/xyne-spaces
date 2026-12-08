@@ -1,6 +1,59 @@
-/** FLOW plan types, validation, legacy normalization, and shared read model. */
-
+// Contract parts: @xyne/spec (contract/types). Re-exported here so existing imports keep working; the rest is client code.
+export * from '@xyne/spec/contract/types';
+import { FlowPlanGroupSchema, FlowPlanNodeSchema, FlowPlanSchema } from '@xyne/spec/contract/types';
 import { z } from 'zod';
+
+const LegacyFlowPlanSchema = z.object({
+  version: z.literal(1),
+  nodes: z.array(FlowPlanNodeSchema),
+  groups: z.array(FlowPlanGroupSchema).optional(),
+  updatedAt: z.number(),
+});
+
+export function serializeFlowPlan(plan: FlowPlan): string {
+  validateFlowPlan(plan);
+  return JSON.stringify(plan);
+}
+
+export function deserializeFlowPlan(raw: string): FlowPlan {
+  const parsed = z.union([FlowPlanSchema, LegacyFlowPlanSchema]).parse(JSON.parse(raw));
+  const normalized = normalizeFlowPlan(parsed);
+  validateFlowPlan(normalized);
+  return normalized;
+}
+
+export function flowGateOf(node: Pick<FlowPlanNode, 'gate'>): FlowStepGate {
+  return node.gate ?? { type: 'confirmation' };
+}
+
+export function flowDecisionOutcomeKey(
+  decision: FlowPlanDecision,
+  rawValue: unknown
+): string | null {
+  if (decision.fieldType === 'BOOLEAN') {
+    if (rawValue === true || rawValue === 'true') return 'yes';
+    if (rawValue === false || rawValue === 'false') return 'no';
+    return null;
+  }
+  if (decision.fieldType === 'SINGLE_SELECT') {
+    const value = typeof rawValue === 'string' ? rawValue : '';
+    return decision.routes.find((route) => route.value === value)?.key ?? 'otherwise';
+  }
+  const actual = typeof rawValue === 'string' ? rawValue.trim().toLocaleLowerCase() : '';
+  const expected = (decision.comparisonValue ?? '').trim().toLocaleLowerCase();
+  const equals = actual === expected;
+  const matches = decision.operator === 'notEquals' ? !equals : equals;
+  return matches ? 'match' : 'otherwise';
+}
+
+/**
+ * Members of a group that no other member depends on — the group's exits.
+ * The group counts as COMPLETED once all of these are completed.
+ */
+export function flowGroupTerminalIds(members: FlowPlanNode[]): string[] {
+  const referenced = new Set(members.flatMap((member) => member.parentIds));
+  return members.filter((member) => !referenced.has(member.id)).map((member) => member.id);
+}
 
 export type FlowStepGate =
   | { type: 'confirmation'; prompt?: string }
@@ -35,6 +88,7 @@ export interface FlowPlanNode {
 }
 
 export type FlowDecisionFieldType = 'STRING' | 'BOOLEAN' | 'SINGLE_SELECT';
+
 export type FlowDecisionStringOperator = 'equals' | 'notEquals';
 
 export interface FlowDecisionRoute {
@@ -144,83 +198,8 @@ export interface FlowReadinessOptions {
   rootCancelled?: boolean;
 }
 
-export const FlowStepGateSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('confirmation'), prompt: z.string().optional() }),
-  z.object({ type: z.literal('form'), formId: z.string().min(1) }),
-]);
-
-export const FlowPlanGroupSchema = z.object({
-  id: z.string().min(1),
-  name: z.string(),
-  // Absent in plans saved before groups joined the DAG — defaulted on parse;
-  // normalizeFlowPlan additionally migrates members' external parents here.
-  parentIds: z.array(z.string()).default([]),
-  order: z.number().optional(),
-  groupId: z.string().nullable().optional(),
-});
-
-export const FlowPlanNodeSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1),
-  description: z.string().optional(),
-  assignedTo: z.string().nullable().optional(),
-  parentIds: z.array(z.string()),
-  order: z.number(),
-  gate: FlowStepGateSchema.optional(),
-  groupId: z.string().nullable().optional(),
-});
-
-export const FlowDecisionRouteSchema = z.object({
-  key: z.string().min(1),
-  label: z.string().min(1),
-  value: z.string().optional(),
-  targetId: z.string().min(1),
-});
-
-export const FlowPlanDecisionSchema = z.object({
-  id: z.string().min(1),
-  parentNodeId: z.string().min(1),
-  fieldId: z.string().min(1),
-  fieldName: z.string().min(1),
-  fieldType: z.enum(['STRING', 'BOOLEAN', 'SINGLE_SELECT']),
-  operator: z.enum(['equals', 'notEquals']).optional(),
-  comparisonValue: z.string().optional(),
-  routes: z.array(FlowDecisionRouteSchema),
-});
-
-export const FlowPlanSchema = z.object({
-  version: z.literal(2),
-  nodes: z.array(FlowPlanNodeSchema),
-  groups: z.array(FlowPlanGroupSchema).optional(),
-  decisions: z.array(FlowPlanDecisionSchema).optional(),
-  updatedAt: z.number(),
-});
-
-const LegacyFlowPlanSchema = z.object({
-  version: z.literal(1),
-  nodes: z.array(FlowPlanNodeSchema),
-  groups: z.array(FlowPlanGroupSchema).optional(),
-  updatedAt: z.number(),
-});
-
-export function serializeFlowPlan(plan: FlowPlan): string {
-  validateFlowPlan(plan);
-  return JSON.stringify(plan);
-}
-
-export function deserializeFlowPlan(raw: string): FlowPlan {
-  const parsed = z.union([FlowPlanSchema, LegacyFlowPlanSchema]).parse(JSON.parse(raw));
-  const normalized = normalizeFlowPlan(parsed);
-  validateFlowPlan(normalized);
-  return normalized;
-}
-
 export function flowGateTypeOf(node: Pick<FlowPlanNode, 'gate'>): FlowStepGate['type'] {
   return node.gate?.type ?? 'confirmation';
-}
-
-export function flowGateOf(node: Pick<FlowPlanNode, 'gate'>): FlowStepGate {
-  return node.gate ?? { type: 'confirmation' };
 }
 
 /**
@@ -316,35 +295,6 @@ export function normalizeFlowPlan(plan: {
     nodes,
     decisions: plan.decisions ?? [],
   };
-}
-
-export function flowDecisionOutcomeKey(
-  decision: FlowPlanDecision,
-  rawValue: unknown
-): string | null {
-  if (decision.fieldType === 'BOOLEAN') {
-    if (rawValue === true || rawValue === 'true') return 'yes';
-    if (rawValue === false || rawValue === 'false') return 'no';
-    return null;
-  }
-  if (decision.fieldType === 'SINGLE_SELECT') {
-    const value = typeof rawValue === 'string' ? rawValue : '';
-    return decision.routes.find((route) => route.value === value)?.key ?? 'otherwise';
-  }
-  const actual = typeof rawValue === 'string' ? rawValue.trim().toLocaleLowerCase() : '';
-  const expected = (decision.comparisonValue ?? '').trim().toLocaleLowerCase();
-  const equals = actual === expected;
-  const matches = decision.operator === 'notEquals' ? !equals : equals;
-  return matches ? 'match' : 'otherwise';
-}
-
-/**
- * Members of a group that no other member depends on — the group's exits.
- * The group counts as COMPLETED once all of these are completed.
- */
-export function flowGroupTerminalIds(members: FlowPlanNode[]): string[] {
-  const referenced = new Set(members.flatMap((member) => member.parentIds));
-  return members.filter((member) => !referenced.has(member.id)).map((member) => member.id);
 }
 
 /**

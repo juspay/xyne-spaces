@@ -110,11 +110,9 @@ import {
   withSlashCommandArtifactClosedMetadata,
 } from '@xyne/shared';
 import { ConnectEntityType } from '@xyne/shared';
-import type { ExtractorOutput } from '@xyne/shared';
-import { forwardedMessageEditTemplate, forwardedMessageTemplate, repliesMdAddReplierTemplate } from '@xyne/shared';
-import {
-  derive,
-} from '@xyne/shared';
+import type { ExtractorOutput } from '@xyne/spec';
+import { forwardedMessageEditTemplate, forwardedMessageTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { derive } from '@xyne/spec';
 import { SDLC_HUB_KNOWLEDGE_FOLDER } from '@xyne/shared';
 import { isSdlcTreeItemType, refileSdlcFolderEdges } from '@xyne/shared';
 import {
@@ -158,7 +156,7 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import { defineContractMutator } from './encryptedMutation';
 import type { AnyTransaction, UnreadableTransaction } from './unreadableTransaction';
-import { composeSubTicketAnchorMd } from './mutation-sync/composeMd';
+import { composeSubTicketAnchorMd } from './mutation-sync/conversationMd';
 import { detectVcsProvider } from '@/utils/repoUrlParser';
 import { getStorageService } from '@/services/storage';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
@@ -189,7 +187,7 @@ import { nudgeRegistry } from '@/nudges/registry';
 import { initializeRotationForGroup } from '@/utils/rotationEngine';
 import { livekitService } from '@/services/liveKitService';
 import { evaluateAssignmentRule, AssignmentType } from '@/utils/assignmentEngine';
-import { syncUserWorkload } from '@/utils/workloadUtils';
+import { syncUserWorkload, syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
 import { calculateETADeadline, calculateWorkingDurationMs } from '@/utils/etaCalculation';
 import { DEFAULT_ROLE_NAME_TO_ENUM } from '@/utils/roleFrameworkUtils';
@@ -233,7 +231,7 @@ import { ensureFlowSkippedStage } from '@/services/flowStageTransitionRecovery';
 import { assertTicketUpdateAccess } from './acl/tables/tickets-acl';
 import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
 import { getEncryptionProvider } from '@/services/encryption';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { escapeHtml } from '@/utils/htmlEscape';
 
 function sortCallParticipantsForPreview<T extends {
@@ -6883,15 +6881,16 @@ export function createMutators(
             }
           }
 
-          // Sync workload for statusV2 changes that affect active task count (async, non-blocking)
-          if (params.statusV2 !== undefined && params.statusV2 !== ticket.statusV2 && ticket.assignedTo && ticket.userGroupId && ticket.boardId) {
+          // Sync workload for statusV2 changes that affect active task count (async, non-blocking).
+          // That count moves for the people in the ticket's role slots as well as the assignee.
+          if (params.statusV2 !== undefined && params.statusV2 !== ticket.statusV2 && ticket.userGroupId && ticket.boardId) {
             const ACTIVE_STATUSES = ['TODO', 'STARTED'];
             const wasActive = ACTIVE_STATUSES.includes(ticket.statusV2);
             const isActive = ACTIVE_STATUSES.includes(params.statusV2);
             if (wasActive !== isActive) {
               asyncTasks.push(async () => {
                 try {
-                  await syncUserWorkload(ticket.assignedTo!, ticket.userGroupId!, ticket.boardId!, authData.sub);
+                  await syncWorkloadForTicket(ticket, authData.sub);
                 } catch (error) {
                   logger.error(`[Workload Sync] Failed after status change:`, error);
                 }
@@ -7212,6 +7211,17 @@ export function createMutators(
             isArchived: true,
             updatedAt,
             updatedBy: authData.sub,
+          });
+
+          // Archived tickets no longer count toward workload, so refresh the counts of the
+          // assignee and the people in its role slots now rather than leaving them stale until
+          // their next assignment evaluation.
+          asyncTasks.push(async () => {
+            try {
+              await syncWorkloadForTicket(ticket, authData.sub);
+            } catch (error) {
+              logger.error(`[Workload Sync] Failed after archiving ticket ${id}:`, error);
+            }
           });
 
           await tx.mutate.ticket_activities.insert({

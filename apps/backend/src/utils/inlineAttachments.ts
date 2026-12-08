@@ -1,8 +1,10 @@
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
+import type { MailText } from '@/services/email/sealedMail';
 import { logger } from '@/utils/logger';
 
 interface PreparedAttachment {
-  name: string;
+  /** May be sealed (a staged MessageAttachment's originalFilename). */
+  name: MailText;
   contentType: string;
   content: Buffer | string;
   attachmentId?: string;

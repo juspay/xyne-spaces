@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { createRepositoryTx, createChannelTx, addChannelRepositoriesTx, createArtifactFromClawTx, adoptCanvasAsArtifactTx, moveArtifactToHubKnowledgeTx, updateArtifactTitleOrLinksTx, writeArtifactContentTx, moveArtifactFromClawTx, createTrackFolderFromClawTx, createTrackTx, unlinkContextTx } from '@/bypassAcl/transactions/SdlcHubService';
 
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
   SDLC_ARTIFACT_REPOSITORY_RELATION,
   SDLC_CONTAINMENT_RELATION,
@@ -11,17 +11,10 @@ import {
   SDLC_WIKI_FOLDER,
   SDLC_TRACK_FLAT_RELATION,
   SDLC_STRUCTURAL_RELATIONS,
-  
   sdlcRepoIds,
-  
-  
   CanvasRole,
   ChannelRole,
-  
   ChannelType,
-  
-  
-  
   type AttachSdlcRepositoryInput,
   type CreateSdlcChannelInput,
   type CreateSdlcClawArtifactInput,
@@ -36,8 +29,10 @@ import {
   type MoveSdlcClawArtifactInput,
   type ArchiveSdlcClawArtifactInput,
 } from '@xyne/shared';
+import { UnreadableString, derive } from '@xyne/spec';
 import type { SdlcNavTarget } from '@xyne/shared/sdlc';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
+import { readFacts } from '@/database/readFacts';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { convertMarkdownToBlockNote } from '@/services/canvasService';
@@ -70,12 +65,13 @@ import { requireSdlcBaseBranch } from './sdlcRepositoryContext';
 import { sdlcAgentContext } from './SdlcAgentContextService';
 import { sdlcVcs, type ParsedRepository } from './vcs';
 import { sdlcWikiPageStore } from './wiki/SdlcWikiPageStore';
+import type { Db, DbTx } from '@/database/db';
 
 export const SDLC_FOLDERS = [SDLC_HUB_KNOWLEDGE_FOLDER, 'PRDs', 'Tech Docs'] as const;
 
 /** Add-only: an existing CONTEXT link is kept, a canvas outside the hub is skipped. */
 export async function linkRelatedCanvases(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   actor: SdlcActor,
   channelId: string,
   canvasId: string,
@@ -103,10 +99,10 @@ export async function linkRelatedCanvases(
   }
 }
 export const channelRepository = new ChannelRepository();
-export type TransactionClient = Prisma.TransactionClient;
+export type TransactionClient = DbTx;
 
 export class SdlcHubService implements SdlcHub {
-  constructor(readonly prisma: PrismaClient = DatabaseClient.getInstance()) {}
+  constructor(readonly prisma: Db = DatabaseClient.getInstance()) {}
 
   async resolveRepositoryLink(actor: SdlcActor, input: ResolveSdlcRepositoryLinkInput) {
     const project = await this.prisma.project.findFirst({
@@ -746,22 +742,34 @@ export class SdlcHubService implements SdlcHub {
   }
 
   /** Every member's runs read Hub Knowledge, so filing one needs a hub admin and a title not already in use. */
-  private async requireHubKnowledgeWrite(actor: SdlcActor, channelId: string, folderId: string, title: string) {
+  private async requireHubKnowledgeWrite(
+    actor: SdlcActor,
+    channelId: string,
+    folderId: string,
+    title: string | UnreadableString
+  ) {
     const { participants } = await this.requireChannelRole(actor, channelId, false);
     if (participants[0]?.role !== ChannelRole.ADMIN) {
       throw new AppError('Only hub admins can add Hub Knowledge, and there is no personal version', 403);
     }
-    const existing = await this.prisma.canvas.findFirst({
-      where: {
-        folderId,
-        title: { equals: title, mode: 'insensitive' },
-        sdlcArtifact: { is: { artifactStatus: 'ACTIVE' } },
-      },
-      select: { id: true },
+    // Titles are sealed, so a filter cannot compare them: the case-insensitive match is on
+    // titleKeyDigest facts (trimmed, lowercased) of the folder's active artifacts.
+    const siblings = await this.prisma.canvas.findMany({
+      where: { folderId, sdlcArtifact: { is: { artifactStatus: 'ACTIVE' } } },
+      select: { id: true, title: true },
     });
+    if (siblings.length === 0) return;
+    const [wanted, ...facts] = await readFacts(
+      'Canvas',
+      [{ title }, ...siblings],
+      { title: { titleKeyDigest: derive.titleKeyDigest } },
+      actor.workspaceId
+    );
+    const key = wanted.title?.titleKeyDigest;
+    const existing = key ? siblings.find((_, index) => facts[index].title?.titleKeyDigest === key) : undefined;
     if (existing) {
       throw new AppError(
-        `Hub Knowledge already has "${title}" (canvasId ${existing.id}). Update that artifact instead.`,
+        `Hub Knowledge already has an artifact with this title (canvasId ${existing.id}). Update that artifact instead.`,
         409
       );
     }
@@ -1114,7 +1122,7 @@ export class SdlcHubService implements SdlcHub {
     actor: SdlcActor,
     hubId: string,
     edges: ReadonlyArray<{ otherType: string; otherId: string }>
-  ): Promise<Map<string, string>> {
+  ): Promise<Map<string, string | UnreadableString>> {
     const idsOf = (type: string) => [
       ...new Set(edges.filter((edge) => edge.otherType === type).map((edge) => edge.otherId)),
     ];
@@ -1186,9 +1194,12 @@ export class SdlcHubService implements SdlcHub {
     );
     const canSee = (channelId: string | null) => !channelId || channelId === hubId || visible.has(channelId);
 
-    const names = new Map<string, string>();
-    const put = (type: string, id: string, name: string | null | undefined) => {
-      if (name) names.set(`${type}:${id}`, name.slice(0, 200));
+    // Sealed names (canvas/call titles, message content) pass as they are, untruncated: the
+    // server cannot cut their text.
+    const names = new Map<string, string | UnreadableString>();
+    const put = (type: string, id: string, name: string | UnreadableString | null | undefined) => {
+      if (name instanceof UnreadableString) names.set(`${type}:${id}`, name);
+      else if (name) names.set(`${type}:${id}`, name.slice(0, 200));
     };
     canvases.forEach((row) => canSee(row.channelId) && put('CANVAS', row.id, row.title));
     tickets.forEach((row) => canSee(row.channelId) && put('TICKET', row.id, row.title));
@@ -1207,7 +1218,7 @@ export class SdlcHubService implements SdlcHub {
   }
 
   async requireProjectBoardAccess(
-    tx: TransactionClient | PrismaClient,
+    tx: TransactionClient | Db,
     actor: SdlcActor,
     projectId: string
   ): Promise<void> {

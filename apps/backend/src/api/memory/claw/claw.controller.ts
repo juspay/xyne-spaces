@@ -1,11 +1,12 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { z } from 'zod';
 import { memoryController } from '@/controllers/memoryController';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 
 // ─── Memory documents for Claw (/memory/claw/...) ───────────────────────────────
-// The search is MemoryController.searchFor, shared with the dashboard's POST /memory/search.
+// The search is MemoryController.searchFor, shared with the dashboard's POST /memory/search; the
+// index is MemoryController.indexFor, shared with the dashboard's POST /memory/index.
 // The documents live in Vespa only (no encrypted Postgres column), so the answer is not encrypted.
 
 /** A bad body, answered as validateZod's AppError was (errorHandler's shape). */
@@ -33,3 +34,13 @@ export const clawMemorySearch = controller(api.memory.claw.search, { invalidRequ
     });
   }
 });
+
+/**
+ * POST /memory/claw/index. A body that is not an object (a JSON array) has no docId, and is
+ * answered as before.
+ */
+export const clawMemoryIndex = controller(
+  api.memory.claw.index,
+  { invalidRequest: () => new ContractError(400, { success: false, error: 'docId is required' }) },
+  async ({ body, user }) => memoryController.indexFor(user?.id, body),
+);

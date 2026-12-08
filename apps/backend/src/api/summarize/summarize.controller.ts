@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { ContractError, controller, stream } from '@/framework/api';
 import { SummarizeController } from '@/controllers/summarizeController';

@@ -5,12 +5,13 @@ import {
   SDLC_CONTAINMENT_RELATION,
   SDLC_TRACK_FLAT_RELATION,
 } from '@xyne/shared';
-import { type PrismaClient } from '@prisma/client';
+import { type UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { requireSdlcHubReader } from './sdlcChannelMembership';
+import type { Db } from '@/database/db';
 
 export interface SdlcActorInput {
   workspaceId: string;
@@ -29,7 +30,8 @@ export interface SdlcArtifactListInput extends SdlcActorInput {
 
 interface ResolvedArtifact {
   canvasId: string;
-  title: string;
+  /** Sealed (Canvas.title). */
+  title: UnreadableString;
   artifactKind: 'WIKI' | 'ARTIFACT';
 }
 
@@ -50,7 +52,7 @@ function versionSummary(version: {
 }
 
 export class SdlcArtifactVersionStore {
-  constructor(private readonly prisma: PrismaClient = DatabaseClient.getInstance()) {}
+  constructor(private readonly prisma: Db = DatabaseClient.getInstance()) {}
 
   /** Wiki pages are listed by the wiki tree, not here. */
   async listArtifacts(input: SdlcArtifactListInput) {

@@ -43,5 +43,5 @@ export async function resolveSlackText(text: string, botToken?: string, workspac
 // mrkdwn block parser: in @xyne/shared (src/slack/mrkdwn.ts)
 // ============================================================================
 
-export { parseMrkdwnBlocks, encodeAnglesInsideLinkUrls } from '@xyne/shared';
-export type { ParsedListItem, MrkdwnBlockHandlers } from '@xyne/shared';
+export { parseMrkdwnBlocks, encodeAnglesInsideLinkUrls } from '@xyne/transform';
+export type { ParsedListItem, MrkdwnBlockHandlers } from '@xyne/transform';

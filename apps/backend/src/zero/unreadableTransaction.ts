@@ -10,13 +10,12 @@ import type {
   UpdateValue,
   UpsertValue,
 } from '@rocicorp/zero';
-import { UnreadableString, isCiphertextValue, reveal, runExtractors } from '@xyne/shared';
-import type { DerivedSpec, ExtractorName, FieldDerived, FieldFacts } from '@xyne/shared';
-import { config } from '@/config/env';
-import { getEncryptionProvider } from '@/services/encryption';
-import { logger } from '@/utils/logger';
-import { type UnreadableColumn, unreadableColumnsOf } from './unreadableColumns';
-import { recordFactsDerived, recordFactsError, recordUnreadableWrapped } from './zeroMetrics';
+import { isCiphertextValue } from '@xyne/shared';
+import { UnreadableString, reveal } from '@xyne/spec';
+import type { DerivedSpec, FieldDerived, FieldFacts } from '@xyne/spec';
+import { UNREADABLE_ON_ROW, type UnreadableColumn, unreadableColumnsOf, unreadableOnRowColumn } from './unreadableColumns';
+import { recordUnreadableWrapped } from './zeroMetrics';
+import { deriveFactsFor } from '@/services/encryption/facts';
 
 type Tx = Transaction<DefaultSchema, DefaultWrappedTransaction>;
 type TableName = keyof DefaultSchema['tables'] & string;
@@ -101,9 +100,12 @@ export type UnreadableTransaction = Tx extends infer X
 export type AnyTransaction = Tx | UnreadableTransaction;
 
 /** Wraps `row`'s unreadable columns; adds each column it wrapped to `wrappedColumns`. */
-function wrapRow(table: string, columns: readonly string[], row: unknown, wrappedColumns: string[]): unknown {
+function wrapRow(table: string, tableColumns: readonly string[], row: unknown, wrappedColumns: string[]): unknown {
   if (!row || typeof row !== 'object') return row;
   const record = row as Record<string, unknown>;
+  // A column unreadable on this row only (UNREADABLE_ON_ROW): wrapped like the listed ones.
+  const onRow = unreadableOnRowColumn(table, record);
+  const columns = onRow ? [...tableColumns, onRow] : tableColumns;
   for (const [column, value] of Object.entries(record)) {
     // Ciphertext in a column not listed: the list is behind the database. Fail here, not
     // later where the value would be used as text.
@@ -138,13 +140,6 @@ function assertNoUnreadableRelated(ast: QueryAst): void {
   }
 }
 
-/** Logs that a read got its derived facts and where they came from. */
-type FactsSource = 'local' | 'encryption-service';
-
-function logDerivedFacts(table: string, source: FactsSource): void {
-  logger.info(`[unreadableTransaction] ${table}: derived facts extracted via ${source}`);
-}
-
 /**
  * A write's value with each `UnreadableString` replaced by the value it holds, right before it
  * goes to the database. This module is the one place that unwraps one. An `UnreadableString`
@@ -170,18 +165,28 @@ function nestedUnreadablePath(value: unknown, path: string, seen = new Set<objec
  * paths that save through conversationService (the Xyne Apps bot messages).
  */
 export function unwrapForWrite(table: string, value: unknown): unknown {
+  const onRow = UNREADABLE_ON_ROW[table]?.column;
+  return unwrapColumns(table, new Set(onRow ? [...unreadableColumnsOf(table), onRow] : unreadableColumnsOf(table)), value);
+}
+
+/**
+ * unwrapForWrite's rule for any list: `value` (one record about to be written; `name`, its table
+ * or model, is for errors) with each UnreadableString in `columns` replaced by the value it holds.
+ * The Prisma unreadableLayer (database/unreadableLayer.ts) calls it with SEALED_COLUMNS, so this
+ * module stays the one place that unwraps.
+ */
+export function unwrapColumns(name: string, columns: ReadonlySet<string>, value: unknown): unknown {
   if (!value || typeof value !== 'object') return value;
-  const columns = unreadableColumnsOf(table);
   let unwrapped: Record<string, unknown> | undefined;
   for (const [column, field] of Object.entries(value as Record<string, unknown>)) {
     if (!(field instanceof UnreadableString)) {
       // Inside a JSON column it would be stored as its toJSON ("<redacted>"), silently.
-      const nested = nestedUnreadablePath(field, `${table}.${column}`);
+      const nested = nestedUnreadablePath(field, `${name}.${column}`);
       if (nested) throw new Error(`${nested} is an UnreadableString inside a value; it cannot be stored there`);
       continue;
     }
-    if (!columns.includes(column)) {
-      throw new Error(`${table}.${column} is not an unreadable column; it cannot be written from an UnreadableString`);
+    if (!columns.has(column)) {
+      throw new Error(`${name}.${column} is not an unreadable column; it cannot be written from an UnreadableString`);
     }
     unwrapped ??= { ...(value as Record<string, unknown>) };
     unwrapped[column] = reveal(field);
@@ -222,55 +227,7 @@ export async function deriveRowFacts(
   spec: Record<string, DerivedSpec | undefined>,
   workspaceId: string,
 ): Promise<Record<string, FieldFacts>[]> {
-  const columns = unreadableColumnsOf(table);
-  const wanted: [string, ExtractorName[]][] = [];
-  for (const [column, derived] of Object.entries(spec)) {
-    if (!columns.includes(column)) throw new Error(`tx.read: ${table}.${column} is not an unreadable column`);
-    const names = Object.values(derived ?? {}).flatMap(d => (d ? [d.name] : []));
-    if (names.length > 0) wanted.push([column, names]);
-  }
-
-  const items: { row: number; column: string; value: string; derive: ExtractorName[] }[] = [];
-  rows.forEach((row, index) => {
-    for (const [column, names] of wanted) {
-      const value = (row as Record<string, unknown>)[column];
-      if (typeof value === 'string') items.push({ row: index, column, value, derive: names });
-    }
-  });
-
-  const facts: Record<string, FieldFacts>[] = rows.map(() => ({}));
-  if (items.length === 0) return facts;
-
-  let results: FieldFacts[];
-  const source: FactsSource = config.enc.apiClientEncryptionEnabled ? 'encryption-service' : 'local';
-  const metricSource = source === 'local' ? 'local' : 'enc-rust';
-  try {
-    if (source === 'encryption-service') {
-      results = await getEncryptionProvider().deriveFacts({
-        items: items.map(({ value, derive }) => ({ value, derive })),
-        entityId: workspaceId,
-        entityType: 'WORKSPACE',
-      });
-      if (results.length !== items.length) {
-        throw new Error('tx.read: the encryption service returned facts for a different number of values');
-      }
-    } else {
-      results = items.map(({ column, value, derive }) => {
-        if (isCiphertextValue(value)) throw new Error(`tx.read: ${table}.${column} is ciphertext and client encryption is off`);
-        return runExtractors(value, derive);
-      });
-    }
-  } catch (error) {
-    recordFactsError({ side: 'db_read', source: metricSource });
-    throw error;
-  }
-  logDerivedFacts(table, source);
-
-  items.forEach(({ row, column }, index) => {
-    facts[row][column] = results[index];
-  });
-  recordFactsDerived({ side: 'db_read', source: metricSource, table, columns: items.map(({ column }) => column) });
-  return facts;
+  return deriveFactsFor(table, unreadableColumnsOf(table), rows, spec, workspaceId);
 }
 
 /** `tx` with unreadable reads: see `UnreadableTransaction`. `workspaceId` owns the rows read. */

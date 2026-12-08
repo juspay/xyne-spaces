@@ -1,8 +1,6 @@
 
 import { ensureFolderPathTx, createTx, editTx, moveTx } from '@/bypassAcl/transactions/SdlcWikiPageStore';
-import {  type PrismaClient } from '@prisma/client';
 import {
-  
   SDLC_HUB_ITEM_FLAT_RELATION,
   SDLC_HUB_ITEM_RELATION,
   SDLC_MEMBERSHIP_RELATION,
@@ -10,6 +8,7 @@ import {
   type SdlcWikiPageAction,
   type WriteSdlcWikiPageInput,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -21,6 +20,7 @@ import { commitAndSyncCanvasArtifact, readCanvasMarkdown } from '../sdlcCanvasSy
 import { ensureHubWikiFolder, ensureRepositoryWikiFolder } from '../hubFolders';
 import { mutateMarkdownSection } from '../markdownSection';
 import { isSdlcHubAdmin } from '../sdlcChannelMembership';
+import type { Db } from '@/database/db';
 
 export interface WikiScopeInput {
   workspaceId: string;
@@ -39,7 +39,8 @@ export interface WikiScope {
 
 export interface WikiPageEntry {
   canvasId: string;
-  title: string;
+  /** The canvas title, sealed. */
+  title: UnreadableString;
   folderPath: string;
   archived: boolean;
   lastCommitSha: string | null;
@@ -60,7 +61,7 @@ export function versionName(action: string, commitSha: string | undefined): stri
 }
 
 export class SdlcWikiPageStore {
-  constructor(readonly prisma: PrismaClient = DatabaseClient.getInstance()) {}
+  constructor(readonly prisma: Db = DatabaseClient.getInstance()) {}
 
   async listPages(input: WikiScopeInput & { includeArchived?: boolean }): Promise<WikiPageEntry[]> {
     return this.pagesIn(await this.scope(input, true), input.includeArchived ?? false);
@@ -87,8 +88,9 @@ export class SdlcWikiPageStore {
         updatedAt: canvas.updatedAt.toISOString(),
       }))
       .filter((page) => includeArchived || !page.archived)
+      // By folder; titles are sealed, so pages within a folder keep a stable order by id.
       .sort((left, right) =>
-        `${left.folderPath}/${left.title}`.localeCompare(`${right.folderPath}/${right.title}`)
+        left.folderPath.localeCompare(right.folderPath) || left.canvasId.localeCompare(right.canvasId)
       );
   }
 

@@ -7,6 +7,7 @@ import {
   type SdlcHubKnowledgeLinks,
   type SdlcHubPin,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
@@ -18,7 +19,7 @@ import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
 
 export interface HubKnowledgeDocument {
-  title: string;
+  title: UnreadableString;
   markdown: string;
 }
 
@@ -26,7 +27,7 @@ export interface HubKnowledge {
   /** Pinned Knowledge Files, in full. */
   documents: HubKnowledgeDocument[];
   /** Every other Knowledge File, by name; the agent reads one when it needs it. */
-  files: { canvasId: string; title: string }[];
+  files: { canvasId: string; title: UnreadableString }[];
   /** Claw skill ids. Claw-auth loads only the global ones into a run. */
   skills: { skillId: string; pinned: boolean }[];
   /** Left out when the actor is not a member of an SDLC hub. */

@@ -3,7 +3,8 @@ import { MessageAttachmentRepository } from '../database/repositories/messageAtt
 import { logger } from '../utils/logger';
 import { canvasAuthService } from '../services/canvasAuthService.js';
 import { DatabaseClient } from '@/database/client';
-import { ContractError } from '@/framework/api';
+import { ContractError, controller } from '@/framework/api';
+import { api, type UnreadableString } from '@xyne/spec';
 import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
 import { readFromYSweetStrict, syncToYSweet } from '../utils/ysweetUtils.js';
 import {
@@ -46,17 +47,24 @@ export class CanvasController {
     }
   };
 
-  readCanvas = async (req: Request, res: Response): Promise<void> => {
-    const answer = await readCanvasAs(req.user, req.params.canvasId);
-    res.status(answer.status).json(answer.body);
-  };
-
-  /** PATCH a canvas's Markdown (SDK dispatcher): updateCanvasAs, answered on Express. */
-  updateCanvas = async (req: Request, res: Response): Promise<void> => {
-    const answer = await updateCanvasAs(req.user, req.params.canvasId, req.body);
-    res.status(answer.status).json(answer.body);
-  };
 }
+
+/**
+ * GET /canvas/:canvasId/markdown (and the SDK's GET /canvases/:canvasId/markdown, through the
+ * typed route): readCanvasAs. A typed route, so the sealed title is opened at the answer.
+ */
+export const canvasMarkdownRead = controller(api.canvas.markdown, async ({ params, user }) => {
+  const answer = await readCanvasAs(user, params.canvasId);
+  if (answer.status !== 200) throw new ContractError(answer.status, answer.body);
+  return answer.body;
+});
+
+/** PATCH /canvas/:canvasId/markdown (and the SDK's PATCH): updateCanvasAs. */
+export const canvasMarkdownUpdate = controller(api.canvas.updateMarkdown, async ({ params, body, user }) => {
+  const answer = await updateCanvasAs(user, params.canvasId, body);
+  if (answer.status !== 200) throw new ContractError(answer.status, answer.body);
+  return answer.body;
+});
 
 /** A canvas read or update's answer: the canvas (200), or a refusal's status and error. */
 export type CanvasAnswer<T> = { status: 200; body: T } | { status: 400 | 403 | 404 | 500 | 503; body: { error: string } };
@@ -68,7 +76,7 @@ type CanvasActor = { id?: string; workspaceId?: string } | undefined;
  * A canvas's content as Markdown, when `user` can view it: the answer the SDK's
  * GET /canvases/:canvasId/markdown and the internal GET /api/internal/canvas/view/:canvasId give.
  */
-export async function readCanvasAs(user: CanvasActor, canvasId: string | undefined): Promise<CanvasAnswer<{ id: string; title: string; markdown: string; url: string }>> {
+export async function readCanvasAs(user: CanvasActor, canvasId: string | undefined): Promise<CanvasAnswer<{ id: string; title: UnreadableString; markdown: string; url: string }>> {
   try {
     const userId = user?.id;
     if (!userId) {
@@ -116,7 +124,7 @@ export async function readCanvasAs(user: CanvasActor, canvasId: string | undefin
  * Replaces a canvas's content with `body.markdown`, when `user` can edit it: the answer the SDK's
  * PATCH /canvases/:canvasId/markdown and the internal PATCH /api/internal/canvas/view/:canvasId give.
  */
-export async function updateCanvasAs(user: CanvasActor, canvasId: string | undefined, body: unknown): Promise<CanvasAnswer<{ id: string; title: string; url: string }>> {
+export async function updateCanvasAs(user: CanvasActor, canvasId: string | undefined, body: unknown): Promise<CanvasAnswer<{ id: string; title: UnreadableString; url: string }>> {
   try {
     const userId = user?.id;
     if (!userId) {

@@ -258,7 +258,8 @@ export class DeskReportPanelController {
       const html = await inlineAvatarImages(buffer.toString('utf-8'));
 
       const download = req.query['download'] === '1';
-      const filename = encodeURIComponent(latest.originalFilename || 'desk-report.html');
+      // The stored file name is sealed and this untyped route cannot send it: a fixed name.
+      const filename = encodeURIComponent('desk-report.html');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${filename}"`);

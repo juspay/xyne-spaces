@@ -1,6 +1,7 @@
 import { logger } from '@/utils/logger';
 import { runAsSystem, runAsServiceActor } from '@/database/tenant/context';
 import type { Prisma } from '@prisma/client';
+import type { DbTx } from '@/database/db';
 
 /** A Prisma model name, e.g. 'Ticket', 'Channel'. Declared per bypass call so the log/audit
  *  trail states which tables a bypass touches, not just that one happened. */
@@ -35,7 +36,7 @@ export function asService<T>(
 }
 
 export type TxOptions = { maxWait?: number; timeout?: number; isolationLevel?: Prisma.TransactionIsolationLevel };
-export type TxFn<T> = (tx: Prisma.TransactionClient) => Promise<T>;
+export type TxFn<T> = (tx: DbTx) => Promise<T>;
 /** Any client that can open an interactive transaction: the shared `db`, or an injected one. */
 export interface TxCapableClient {
   $transaction<R>(fn: TxFn<R>, options?: TxOptions): Promise<R>;

@@ -1,5 +1,6 @@
 import Bull from 'bull';
 import { ActivityClassification, DelayedMessageStatus } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { DatabaseClient } from '@/database/client';
@@ -107,7 +108,6 @@ class DelayedMessageWorker {
             channelId: record.channelId,
             conversationId: record.conversationId,
             senderId: record.senderId,
-            content: record.content,
             hasAttachment: record.hasAttachment,
             scheduledFor,
           },
@@ -122,7 +122,6 @@ class DelayedMessageWorker {
             channelId: record.channelId,
             conversationId: record.conversationId,
             senderId: record.senderId,
-            content: record.content,
             hasAttachment: record.hasAttachment,
             scheduledFor,
           },
@@ -188,7 +187,7 @@ class DelayedMessageWorker {
             channelId: string;
             conversationId: string | null;
             senderId: string;
-            content: string;
+            content: string | UnreadableString;
             hasAttachment: boolean;
           };
         };

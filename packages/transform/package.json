@@ -1,0 +1,55 @@
+{
+  "name": "@xyne/transform",
+  "license": "Apache-2.0",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Plaintext logic for encrypted fields: fact extractors and compose templates. Imports only @xyne/spec.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./slack": {
+      "types": "./dist/utils/slack/index.d.ts",
+      "import": "./dist/utils/slack/index.js",
+      "default": "./dist/utils/slack/index.js"
+    },
+    "./utils/*": {
+      "types": "./dist/utils/*.d.ts",
+      "import": "./dist/utils/*.js",
+      "default": "./dist/utils/*.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node scripts/check-boundaries.mjs && tsc",
+    "watch": "tsc --watch",
+    "typecheck": "tsc --noEmit",
+    "prepare": "pnpm run build",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "test": "pnpm run build && node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@types/js-yaml": "4.0.9",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@clearfeed-ai/slack-to-html": "1.2.7",
+    "@noble/hashes": "1.8.0",
+    "@xyne/spec": "workspace:*",
+    "fast-xml-parser": "5.10.1",
+    "isomorphic-dompurify": "2.36.0",
+    "js-yaml": "4.3.2",
+    "remark-frontmatter": "5.0.0",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5",
+    "uuid": "11.1.1",
+    "zod": "4.6.6"
+  },
+  "sideEffects": false
+}

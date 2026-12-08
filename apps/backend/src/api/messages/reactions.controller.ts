@@ -1,4 +1,5 @@
-import { MessageType, api } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { MessageRepository } from '@/database/repositories/messageRepository';
 import { ReactionRepository } from '@/database/repositories/reactionRepository';
 import { ContractError, controller } from '@/framework/api';

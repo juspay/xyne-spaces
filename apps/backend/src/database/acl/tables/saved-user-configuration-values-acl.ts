@@ -1,5 +1,6 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
+import type { Db } from '@/database/db';
 
 /**
  * ACL for Saved View filter values (child rows).
@@ -14,7 +15,7 @@ export class SavedUserConfigurationValuesACL extends BaseQueryACL<
   Prisma.SavedUserConfigurationValueWhereInput,
   Prisma.SavedUserConfigurationValueUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

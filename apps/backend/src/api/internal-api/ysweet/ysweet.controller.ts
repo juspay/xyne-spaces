@@ -1,4 +1,4 @@
-import { internalApi } from '@xyne/shared';
+import { internalApi } from '@xyne/spec';
 import { controller } from '@/framework/api';
 import { getYSweetStorageKey, validateYSweetAccess } from '@/api/ysweet/ysweet.controller';
 

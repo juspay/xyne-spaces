@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { DbTx } from '@/database/db';
 
 export type CallParticipantPreviewRow = {
   id: string;
@@ -48,7 +48,7 @@ function comparePreviewParticipants(
 }
 
 export async function buildCallParticipantPreviewUserIds(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   callId: string,
 ): Promise<string> {
   const participants = await tx.callParticipant.findMany({
@@ -83,7 +83,7 @@ export function buildCallParticipantPreviewUserIdsFromRows(
 
 /** {@link refreshCallParticipantPreview} for many calls, with one read for all of them. */
 export async function refreshCallParticipantPreviews(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   callIds: readonly string[],
 ): Promise<void> {
   if (callIds.length === 0) return;
@@ -115,7 +115,7 @@ export async function refreshCallParticipantPreviews(
 }
 
 export async function refreshCallParticipantPreview(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   callId: string,
 ): Promise<void> {
   const participants = await tx.callParticipant.findMany({

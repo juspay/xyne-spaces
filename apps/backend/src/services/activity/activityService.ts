@@ -1,4 +1,3 @@
-import { PrismaClient } from '@prisma/client';
 import { ActivityClassification, ActivityClassificationJobType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -12,6 +11,7 @@ import {
   sdlcFolderTrackId,
   sdlcTicketConversation,
 } from '@/sdlc/sdlcNavTarget';
+import type { Db } from '@/database/db';
 
 export interface CreateActivityParams {
   id?: string;
@@ -43,7 +43,7 @@ export interface CreateActivityParams {
 }
 
 export class ActivityService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(private prisma: Db) {}
 
   /**
    * Resolve the workspaceId for an activity row (denormalized tenant key).

@@ -1,21 +1,18 @@
 /**
- * Ticket Cleaning + Cluster Theme Agent using JAF (Juspay Agent Framework)
+ * Ticket Cleaning + Cluster Theme agents: single-turn JSON prompts through chatCompletion.
  *
  * - Cleans ticket descriptions for embeddings and clustering.
  * - Generates cluster themes for Product Insights.
+ *
+ * A ticket description is sealed: the input JSON holding it is built by a compose (HTML
+ * stripped there) and sent as one sealed part.
  */
 
 import { z } from 'zod';
-import {
-  makeLiteLLMProvider,
-  generateRunId,
-  generateTraceId,
-  run,
-  type Agent,
-  type RunState,
-  type RunConfig,
-  type TraceEvent,
-} from '@/agents/llmClient';
+import type { TraceEvent } from '@/agents/llmClient';
+import type { UnreadableString } from '@xyne/spec';
+import { chatCompletion } from '@/services/llm/llmTransport';
+import { sealedJson, type ShapedSealed } from '@/services/llm/sealedPrompt';
 
 import { config } from '../../config/env.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
@@ -26,7 +23,8 @@ import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 
 export interface TicketDescriptionCleanerInput {
   title: string;
-  description: string;
+  /** Plain text, or the sealed description (shaped: HTML stripped inside the compose). */
+  description: string | UnreadableString | ShapedSealed;
   description_images?: string[];
 }
 
@@ -138,18 +136,6 @@ async function getSingleMetaThemeAnalyzerPrompt(): Promise<string> {
   return resolvePrompt(PROMPT_NAMES.META_THEME_SINGLE, 'SingleMetaThemeAnalyzer');
 }
 
-function createTicketDescriptionCleanerAgent<TOutput>(
-  prompt: string,
-): Agent<Record<string, never>, TOutput> {
-  return {
-    name: 'TicketDescriptionCleaner',
-    instructions: () => prompt,
-    modelConfig: {
-      temperature: 0,
-    },
-  };
-}
-
 function parseTicketDescriptionCleanerOutput(content: string): TicketDescriptionCleanerOutput {
   const parsed = parseAgentOutput(content, TicketDescriptionCleanerOutputSchema);
   return {
@@ -174,7 +160,8 @@ function parseSingleMetaThemeOutput(content: string): SingleMetaThemeAnalyzerOut
   };
 }
 
-export async function createModelProvider(projectId: string) {
+/** The project's org LiteLLM credential (DEFAULT service account). */
+async function resolveCredential(projectId: string): Promise<{ baseUrl: string; apiKey: string }> {
   const credential = await orgLLMCredentialService.getCredentialByProjectId(
     projectId,
     OrgLLMServiceAccountPurpose.DEFAULT,
@@ -184,70 +171,61 @@ export async function createModelProvider(projectId: string) {
     throw new Error(`No active DEFAULT LiteLLM service account credential for project ${projectId}`);
   }
 
-  return makeLiteLLMProvider(credential.baseUrl, credential.apiKey);
+  return { baseUrl: credential.baseUrl, apiKey: credential.apiKey };
+}
+
+/**
+ * One single-turn call: the prompt as system, `input` as compact JSON user message (one sealed
+ * part when it holds sealed values). Temperature 0, the configured model, as the agents had.
+ */
+async function runJsonPrompt(
+  operation: string,
+  prompt: string,
+  input: unknown,
+  projectId: string,
+  workspaceId?: string,
+): Promise<string> {
+  const [credential, userContent] = await Promise.all([
+    resolveCredential(projectId),
+    sealedJson(input, { workspaceId: workspaceId ?? '' }),
+  ]);
+  try {
+    const { content } = await chatCompletion({
+      credential,
+      model: DEFAULT_MODEL,
+      messages: [
+        { role: 'system', content: prompt },
+        { role: 'user', content: userContent },
+      ],
+      ...(workspaceId ? { workspaceId } : {}),
+      options: { temperature: 0 },
+      operation,
+    });
+    logger.info(`[${operation}] LLM output`, { length: content.length });
+    return content;
+  } catch (error) {
+    logger.error(`[${operation}] LLM run failed`, { error: error instanceof Error ? error.message : error });
+    throw error;
+  }
 }
 
 export async function cleanTicketDescriptionWithLlm(
   input: TicketDescriptionCleanerInput,
-  context: { projectId: string },
-  onEvent?: (event: TraceEvent) => void,
+  context: { projectId: string; workspaceId?: string },
 ): Promise<TicketDescriptionCleanerOutput> {
   const prompt = await getTicketDescriptionCleanerPrompt();
-  const agent = createTicketDescriptionCleanerAgent<TicketDescriptionCleanerOutput>(prompt);
-  const modelProvider = await createModelProvider(context.projectId);
   const promptInput = {
     title: input.title || '',
     description: input.description || '',
     description_images: Array.isArray(input.description_images) ? input.description_images : [],
   };
-
-  const runConfig: RunConfig<Record<string, never>> = {
-    agentRegistry: new Map([['TicketDescriptionCleaner', agent]]),
-    modelProvider,
-    maxTurns: 2,
-    modelOverride: DEFAULT_MODEL,
-    onEvent,
-  };
-
-  const initialState: RunState<Record<string, never>> = {
-    runId: generateRunId(),
-    traceId: generateTraceId(),
-    messages: [
-      {
-        role: 'user',
-        content: JSON.stringify(promptInput),
-      },
-    ],
-    currentAgentName: 'TicketDescriptionCleaner',
-    context: {},
-    turnCount: 0,
-  };
-
-  const result = await run(initialState, runConfig);
-
-  if (result.outcome.status === 'completed') {
-    const output = result.outcome.output;
-    if (typeof output === 'string') {
-      logger.info('[TicketDescriptionCleaner] LLM output', {
-        length: output.length,
-        output,
-      });
-      return parseTicketDescriptionCleanerOutput(output);
-    }
-    logger.info('[TicketDescriptionCleaner] LLM output', {
-      output,
-    });
-    return output as TicketDescriptionCleanerOutput;
+  let output: string;
+  try {
+    output = await runJsonPrompt('TicketDescriptionCleaner', prompt, promptInput, context.projectId, context.workspaceId);
+  } catch (error) {
+    throw new Error(`Ticket description cleaning failed: ${error instanceof Error ? error.message : String(error)}`);
   }
-
-  if (result.outcome.status === 'error') {
-    logger.error('[TicketDescriptionCleaner] LLM run failed', {
-      error: result.outcome.error,
-    });
-    throw new Error(`Ticket description cleaning failed: ${result.outcome.error._tag}`);
-  }
-
-  throw new Error('Ticket description cleaning was interrupted');
+  return parseTicketDescriptionCleanerOutput(output);
 }
 
 export async function generateSingleClusterThemeWithLlm(
@@ -263,55 +241,13 @@ export async function generateSingleClusterThemeWithLlm(
   }
 
   const prompt = await getSingleClusterThemeAnalyzerPrompt();
-  const agent = createTicketDescriptionCleanerAgent<SingleClusterThemeAnalyzerOutput>(prompt);
-  const modelProvider = await createModelProvider(projectId);
-
-  const runConfig: RunConfig<Record<string, never>> = {
-    agentRegistry: new Map([['TicketDescriptionCleaner', agent]]),
-    modelProvider,
-    maxTurns: 2,
-    modelOverride: DEFAULT_MODEL,
-  };
-
-  const initialState: RunState<Record<string, never>> = {
-    runId: generateRunId(),
-    traceId: generateTraceId(),
-    messages: [
-      {
-        role: 'user',
-        content: JSON.stringify(input),
-      },
-    ],
-    currentAgentName: 'TicketDescriptionCleaner',
-    context: {},
-    turnCount: 0,
-  };
-
-  const result = await run(initialState, runConfig);
-
-  if (result.outcome.status === 'completed') {
-    const output = result.outcome.output;
-    if (typeof output === 'string') {
-      logger.info('[SingleClusterThemeAnalyzer] LLM output', {
-        length: output.length,
-        output,
-      });
-      return parseSingleClusterThemeOutput(output);
-    }
-    logger.info('[SingleClusterThemeAnalyzer] LLM output', {
-      output,
-    });
-    return output as SingleClusterThemeAnalyzerOutput;
+  let output: string;
+  try {
+    output = await runJsonPrompt('SingleClusterThemeAnalyzer', prompt, input, projectId);
+  } catch (error) {
+    throw new Error(`Single cluster theme analysis failed: ${error instanceof Error ? error.message : String(error)}`);
   }
-
-  if (result.outcome.status === 'error') {
-    logger.error('[SingleClusterThemeAnalyzer] LLM run failed', {
-      error: result.outcome.error,
-    });
-    throw new Error(`Single cluster theme analysis failed: ${result.outcome.error._tag}`);
-  }
-
-  throw new Error('Single cluster theme analysis was interrupted');
+  return parseSingleClusterThemeOutput(output);
 }
 
 export async function generateSingleMetaThemeWithLlm(
@@ -327,55 +263,13 @@ export async function generateSingleMetaThemeWithLlm(
   }
 
   const prompt = await getSingleMetaThemeAnalyzerPrompt();
-  const agent = createTicketDescriptionCleanerAgent<SingleMetaThemeAnalyzerOutput>(prompt);
-  const modelProvider = await createModelProvider(projectId);
-
-  const runConfig: RunConfig<Record<string, never>> = {
-    agentRegistry: new Map([['TicketDescriptionCleaner', agent]]),
-    modelProvider,
-    maxTurns: 2,
-    modelOverride: DEFAULT_MODEL,
-  };
-
-  const initialState: RunState<Record<string, never>> = {
-    runId: generateRunId(),
-    traceId: generateTraceId(),
-    messages: [
-      {
-        role: 'user',
-        content: JSON.stringify(input),
-      },
-    ],
-    currentAgentName: 'TicketDescriptionCleaner',
-    context: {},
-    turnCount: 0,
-  };
-
-  const result = await run(initialState, runConfig);
-
-  if (result.outcome.status === 'completed') {
-    const output = result.outcome.output;
-    if (typeof output === 'string') {
-      logger.info('[SingleMetaThemeAnalyzer] LLM output', {
-        length: output.length,
-        output,
-      });
-      return parseSingleMetaThemeOutput(output);
-    }
-    logger.info('[SingleMetaThemeAnalyzer] LLM output', {
-      output,
-    });
-    return output as SingleMetaThemeAnalyzerOutput;
+  let output: string;
+  try {
+    output = await runJsonPrompt('SingleMetaThemeAnalyzer', prompt, input, projectId);
+  } catch (error) {
+    throw new Error(`Single meta theme analysis failed: ${error instanceof Error ? error.message : String(error)}`);
   }
-
-  if (result.outcome.status === 'error') {
-    logger.error('[SingleMetaThemeAnalyzer] LLM run failed', {
-      error: result.outcome.error,
-    });
-    throw new Error(`Single meta theme analysis failed: ${result.outcome.error._tag}`);
-  }
-
-  throw new Error('Single meta theme analysis was interrupted');
+  return parseSingleMetaThemeOutput(output);
 }
 
 export { MetaThemeSchema, TicketDescriptionCleanerOutputSchema, type TraceEvent };

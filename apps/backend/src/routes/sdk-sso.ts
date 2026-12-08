@@ -26,7 +26,8 @@
 
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { api, UserStatus } from '@xyne/shared';
+import { UserStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { sdkSsoService } from '@/services/sdkSsoService';
 import { jwtService } from '@/services/jwtService';
 import { sdkSsoInitLimiter, sdkSsoPollLimiter, sdkSsoRefreshLimiter } from '@/middleware/rateLimiters';

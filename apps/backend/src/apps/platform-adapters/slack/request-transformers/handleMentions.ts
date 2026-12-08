@@ -1,6 +1,6 @@
 import { UserRepository } from "@/database/repositories/users";
 import { logger } from "@/utils/logger";
-import { applySlackHandleMentions, findSlackMentionTokens } from "@xyne/shared";
+import { applySlackHandleMentions, findSlackMentionTokens } from "@xyne/transform";
 import type { SlackAttachment, SlackBlock } from "@/integrations/adapters/slack-webhook-tickets/utils/slackBlockKitTypes";
 
 /**

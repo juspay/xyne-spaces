@@ -25,7 +25,7 @@ function authHeaders(userToken: string, sessionId?: string, workspaceId?: string
   if (workspaceId) headers["x-workspace-id"] = workspaceId;
   const cookieParts: string[] = [];
   if (sessionId) cookieParts.push(`xyne_session=${sessionId}`);
-  if (workspaceId) cookieParts.push(`xyne_last_workspace=${workspaceId}`);
+  if (workspaceId) cookieParts.push(`xyne_last_workspace=${workspaceId}`, `xyne_ws_${workspaceId}_token=${userToken}`);
   if (cookieParts.length > 0) headers["Cookie"] = cookieParts.join("; ");
   return headers;
 }
@@ -70,7 +70,7 @@ async function main(): Promise<void> {
     }
 
     try {
-      const res = await fetch(`${CONFIG.spacesInternalUrl}/api/apps/configureWebhook/${agent.spacesAppId}`, {
+      const res = await fetch(`${CONFIG.spacesInternalUrl}/api/app-management/configureWebhook/${agent.spacesAppId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders(userToken!, sessionId, workspaceId) },
         body: JSON.stringify({ webhookUrl }),

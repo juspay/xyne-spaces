@@ -9,8 +9,6 @@ import { resolveFormFieldDefinitionsForForm } from '@/utils/fieldDefinition';
 import { EntitySequenceService } from '@/services/entitySequenceService';
 import { randomUUID } from 'crypto';
 import {
-  buildInitialMessageMd,
-  type InitialMessageSummary,
   BaseTicketType,
   ActivityType,
   AttachmentEntityType,
@@ -26,6 +24,9 @@ import {
   TicketStatusV2,
   assertFormFieldType,
 } from '@xyne/shared';
+import { sha256Hex } from '@xyne/transform';
+import { initialMessageMdTemplate } from '@xyne/spec';
+import { derive, type UnreadableString } from '@xyne/spec';
 import { adfToHtmlAsync, adfToText } from '@/services/jira/adfHtml';
 import { JiraMigrationClient } from '@/services/jira/client';
 import { JiraUserResolver, type UnresolvedJiraUser } from '@/services/jira/userResolver';
@@ -42,6 +43,8 @@ import {
   syncConversationTicketMdFromPrismaTicket,
 } from '@/utils/ticketMd';
 import { processIssuesChunkTx } from '@/bypassAcl/transactions/jiraMigrationImportService';
+import { readRowFacts } from '@/database/readFacts';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import {
   createFormEntityValue,
   createFormEntityValues,
@@ -119,7 +122,7 @@ type CachedTicketRecord = {
   conversationId: string | null;
   xyneId: string | null;
   title: string;
-  description: string | null;
+  description: UnreadableString | null;
   createdBy: string;
   assignedTo: string | null;
   workspaceId: string;
@@ -1607,7 +1610,7 @@ export class JiraMigrationImportService {
   private async syncConversationDerivedMd(conversationId: string, ticketId: string): Promise<void> {
     const [ticket, conversation] = await Promise.all([
       db.ticket.findUnique({ where: { id: ticketId } }),
-      db.conversation.findUnique({ where: { conversationId }, select: { initialMessageId: true } }),
+      db.conversation.findUnique({ where: { conversationId }, select: { initialMessageId: true, initial_message_md: true } }),
     ]);
 
     if (!ticket || !conversation?.initialMessageId) return;
@@ -1618,15 +1621,38 @@ export class JiraMigrationImportService {
 
     await syncConversationTicketMdFromPrismaTicket(db as any, ticket);
     if (initialMessage) {
-      const md = buildInitialMessageMd({
-        ...initialMessage,
-        msgType: initialMessage.msgType as InitialMessageSummary['msgType'],
-        createdAt: initialMessage.createdAt.getTime(),
-      });
-      if (md) {
+      // initial_message_md carries the sealed message content: composed, skipped when unchanged.
+      const md = await composeSafe(
+        {
+          template: initialMessageMdTemplate,
+          inputs: {
+            messageId: initialMessage.messageId,
+            conversationId: initialMessage.conversationId,
+            workspaceId: initialMessage.workspaceId,
+            senderId: initialMessage.senderId,
+            content: initialMessage.content,
+            msgType: initialMessage.msgType,
+            createdAt: initialMessage.createdAt.getTime(),
+            hasAttachment: initialMessage.hasAttachment,
+            edited: initialMessage.edited,
+            isDeleted: initialMessage.isDeleted,
+            showInChannel: initialMessage.showInChannel,
+            visibleTo: initialMessage.visibleTo,
+            metadata: initialMessage.metadata,
+            nudgeCount: initialMessage.nudgeCount,
+            isSent: initialMessage.isSent,
+            reactions_md: initialMessage.reactions_md,
+            link_preview_md: initialMessage.link_preview_md,
+            childConversationId: initialMessage.childConversationId,
+          },
+          current: conversation.initial_message_md,
+        },
+        { workspaceId: ticket.workspaceId },
+      );
+      if (!md.unchanged) {
         await db.conversation.update({
           where: { conversationId },
-          data: { initial_message_md: md },
+          data: { initial_message_md: md.value },
         });
       }
     }
@@ -1689,6 +1715,13 @@ export class JiraMigrationImportService {
 	          });
 
 	          if (existingMessage) {
+	            // content is sealed: "did it change" compares its digest with the digest of the new text.
+	            const existingFacts = await readRowFacts(
+	              'Message',
+	              existingMessage,
+	              { content: { textDigest: derive.textDigest } },
+	              workspaceId,
+	            );
 	            const nextSenderId = await this.userResolver.resolveUser(
 	              comment.author,
 	              fallbackUserId,
@@ -1702,7 +1735,7 @@ export class JiraMigrationImportService {
 	              issue.key,
 	            );
 
-	            if (existingMessage.content !== nextContent || existingMessage.senderId !== nextSenderId) {
+	            if (existingFacts.content?.textDigest !== sha256Hex(nextContent) || existingMessage.senderId !== nextSenderId) {
 	              await db.message.update({
 	                where: { messageId: existingMessageId },
 	                data: {
@@ -2773,7 +2806,7 @@ export class JiraMigrationImportService {
       const subTicket = await db.subTicket.create({
         data: {
           title: candidate.childTicket.title,
-          description: candidate.childTicket.description || null,
+          description: candidate.childTicket.description ?? null,
           mappedTicketId: candidate.childTicket.id,
           createdBy: candidate.childTicket.createdBy,
           updatedBy: actorUserId,
@@ -3399,7 +3432,16 @@ export class JiraMigrationImportService {
                   } = {};
 
                   if (currentTicket.title !== summary) nextFields.title = summary;
-                  if ((currentTicket.description || '') !== description) nextFields.description = description;
+                  // description is sealed: compare its digest with the digest of the incoming text
+                  // (a null description counts as '', as before).
+                  const currentDescriptionFacts = await readRowFacts(
+                    'Ticket',
+                    currentTicket,
+                    { description: { textDigest: derive.textDigest } },
+                    currentTicket.workspaceId,
+                  );
+                  const currentDescriptionDigest = currentDescriptionFacts.description?.textDigest ?? sha256Hex('');
+                  if (currentDescriptionDigest !== sha256Hex(description)) nextFields.description = description;
                   if (currentTicket.priority !== mapPriority(issue.fields.priority?.name)) {
                     nextFields.priority = mapPriority(issue.fields.priority?.name);
                   }
@@ -3467,10 +3509,14 @@ export class JiraMigrationImportService {
 	                  select: { messageId: true, senderId: true, content: true },
 	                });
 	
+	                // content is sealed: "did it change" compares digests.
+	                const currentInitialFacts = currentInitialMessage
+	                  ? await readRowFacts('Message', currentInitialMessage, { content: { textDigest: derive.textDigest } }, workspaceId)
+	                  : null;
 	                if (
 	                  currentInitialMessage &&
 	                  (currentInitialMessage.senderId !== initialTicketMessageSenderId ||
-	                    currentInitialMessage.content !== rootMessageContent)
+	                    currentInitialFacts?.content?.textDigest !== sha256Hex(rootMessageContent))
 	                ) {
 	                  updates.push(
 	                    db.message.update({

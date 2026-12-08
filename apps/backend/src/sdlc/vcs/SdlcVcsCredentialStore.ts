@@ -1,11 +1,11 @@
 import { randomUUID } from 'crypto';
-import type { Prisma, PrismaClient } from '@prisma/client';
 import { SDLC_GITHUB_HOST, SDLC_VCS_PROVIDERS } from '@xyne/shared';
 import { AppError } from '@/middleware/errorHandler';
 import { decryptCredentialPayload, encryptCredentialPayload } from './credentialEnvelope';
 import type { CredentialEnvelope } from './credentialEnvelope';
 import type { VcsProvider } from './types';
 import { lockExternalSourceRow, type RawQueryMethod } from '@/bypassAcl/rowLockServices';
+import type { Db, DbTx } from '@/database/db';
 
 export const SDLC_VCS_EXTERNAL_SOURCE_TYPE = 'sdlc_vcs_credential';
 
@@ -32,7 +32,7 @@ export interface StoredSdlcVcsCredential {
   updatedAt: string;
 }
 
-type CredentialClient = Pick<PrismaClient, 'externalSource' | RawQueryMethod> | Prisma.TransactionClient;
+type CredentialClient = Pick<Db, 'externalSource' | RawQueryMethod> | DbTx;
 type StoredPayload = Omit<StoredSdlcVcsCredential, 'id'>;
 
 const SOURCE_SELECT = { id: true, workspaceId: true, externalIdentifier: true, credentials: true } as const;

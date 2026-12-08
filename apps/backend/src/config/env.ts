@@ -647,6 +647,15 @@ const envSchema = Joi.object({
   // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
   // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
   DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
+  // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
+  // mints for an agent run (empty: none is minted); the encryption service verifies it with the same
+  // secret when it opens a call's envelope. It is valid for CLAW_USER_JWT_TTL_SECONDS (15 minutes
+  // by default), without refresh. Each call's envelope (encrypted to Claw's latest pinned key in the
+  // encryption service's PROXY_CLAW_CLIENT_KEYS) carries when it was made, and is refused once older
+  // than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.
+  CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
+  CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(900),
+  CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
@@ -1601,6 +1610,11 @@ export const config = {
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
     deskGatewayEnabled: envVars.DESK_GATEWAY_ENABLED as boolean,
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
+  },
+  clawUser: {
+    jwtSecret: envVars.CLAW_USER_JWT_SECRET as string,
+    jwtTtlSeconds: envVars.CLAW_USER_JWT_TTL_SECONDS as number,
+    requestMaxAgeSeconds: envVars.CLAW_USER_REQUEST_MAX_AGE_SECONDS as number,
   },
   emailFetch: {
     batchSize: envVars.EMAIL_FETCH_BATCH_SIZE as number,

@@ -1,55 +1,76 @@
-import type { PrismaClient, Ticket as PrismaTicket } from '@prisma/client';
 import {
-  serializeTicketMd,
   serializeSubTicketsMd,
-  serializeParentMessageMd,
-  parseParentMessageMd,
   resolveConversationAnchorType,
   buildTicketCardSummary,
   SUB_TICKETS_MD_LIMIT,
 } from '@xyne/shared';
+import { parentMessageMdTemplate, ticketMdTemplate } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
 import type { TicketCardSummary, ParentMessageSummary } from '@xyne/shared';
+import type { Db, DbTicket } from '@/database/db';
+import { readRowFacts } from '@/database/readFacts';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 type PrismaTransaction = Omit<
-  PrismaClient,
+  Db,
   '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
 >;
 
+/** The ticket card fields of `conversation.ticket_md` other than its id and sealed description. */
+type TicketMdOverrides = Omit<Partial<TicketCardSummary>, 'description' | 'id'>;
+
+/**
+ * `conversation.ticket_md`, the ticket card snapshot, for `ticket`: built through compose
+ * (ticketMdTemplate) because it carries the sealed description, so the encryption service builds
+ * it and it comes back sealed. `current` (the stored value) makes an unchanged rebuild return null.
+ */
+export const composeTicketMd = async (
+  ticket: DbTicket,
+  options: { current?: UnreadableString | null; overrides?: TicketMdOverrides } = {},
+): Promise<UnreadableString | null> => {
+  const result = await composeSafe(
+    {
+      template: ticketMdTemplate,
+      inputs: {
+        id: ticket.id,
+        title: ticket.title,
+        description: ticket.description ?? null,
+        statusV2: ticket.statusV2,
+        priority: ticket.priority,
+        assignedTo: ticket.assignedTo ?? null,
+        createdBy: ticket.createdBy,
+        createdAt: ticket.createdAt.getTime(),
+        eta: ticket.eta ? ticket.eta.getTime() : null,
+        xyneId: ticket.xyneId,
+        stageName: ticket.stageName,
+        ticketType: ticket.ticketType ?? null,
+        channelId: ticket.channelId,
+        conversationId: ticket.conversationId,
+        ...options.overrides,
+      },
+      current: options.current ?? null,
+    },
+    { workspaceId: ticket.workspaceId },
+  );
+  return result.unchanged ? null : result.value;
+};
+
+/** Rebuilds `conversation.ticket_md` from `ticket` (composeTicketMd); written only when it changed. */
 export const syncConversationTicketMdFromPrismaTicket = async (
   tx: PrismaTransaction,
-  ticket: PrismaTicket,
-  overrides: Partial<TicketCardSummary> = {},
+  ticket: DbTicket,
+  overrides: TicketMdOverrides = {},
 ): Promise<void> => {
   if (!ticket.conversationId) return;
-
-  const summary: TicketCardSummary = {
-    id: ticket.id,
-    title: ticket.title,
-    description: ticket.description,
-    statusV2: ticket.statusV2 as TicketCardSummary['statusV2'],
-    priority: ticket.priority as TicketCardSummary['priority'],
-    assignedTo: ticket.assignedTo ?? null,
-    createdBy: ticket.createdBy,
-    createdAt: ticket.createdAt.getTime(),
-    eta: ticket.eta ? ticket.eta.getTime() : null,
-    xyneId: ticket.xyneId,
-    stageName: ticket.stageName,
-    ticketType: ticket.ticketType ?? null,
-    channelId: ticket.channelId,
-    conversationId: ticket.conversationId,
-    ...overrides,
-  };
-
-  const ticketMd = serializeTicketMd(summary);
-  if (!ticketMd) return;
 
   const conversation = await tx.conversation.findUnique({
     where: { conversationId: ticket.conversationId },
     select: { ticket_md: true },
   });
-
   if (!conversation) return;
-  if (conversation.ticket_md === ticketMd) return;
+
+  const ticketMd = await composeTicketMd(ticket, { current: conversation.ticket_md, overrides });
+  if (!ticketMd) return;
 
   await tx.conversation.update({
     where: { conversationId: ticket.conversationId },
@@ -139,27 +160,47 @@ export const writeConversationAnchor = async (
 
   const conversation = await tx.conversation.findUnique({
     where: { conversationId },
-    select: { parent_message_md: true },
+    select: { parent_message_md: true, workspaceId: true },
   });
   if (!conversation) return;
 
-  const existing = parseParentMessageMd(conversation.parent_message_md);
-  if (
-    existing &&
-    resolveConversationAnchorType(existing) !== resolveConversationAnchorType(summary)
-  ) {
+  // parent_message_md is sealed: the existing anchor's kind comes from facts, and the new md is
+  // composed (parentMessageMdTemplate), skipped when it equals the stored one.
+  const facts = await readRowFacts(
+    'Conversation',
+    conversation,
+    { parent_message_md: { parentAnchorType: derive.parentAnchorType } },
+    conversation.workspaceId,
+  );
+  const existingAnchorType = facts.parent_message_md?.parentAnchorType;
+  if (existingAnchorType && existingAnchorType !== resolveConversationAnchorType(summary)) {
     return;
   }
 
-  const anchorMd = serializeParentMessageMd(summary);
-  if (!anchorMd) return;
-  if (conversation.parent_message_md === anchorMd) return;
+  const anchor = await composeSafe(
+    {
+      template: parentMessageMdTemplate,
+      inputs: {
+        messageId: summary.messageId,
+        conversationId: summary.conversationId ?? null,
+        channelId: summary.channelId ?? null,
+        senderId: summary.senderId,
+        content: UnreadableString.make(summary.content),
+        msgType: summary.msgType,
+        createdAt: summary.createdAt,
+        anchorType: summary.anchorType ?? null,
+      },
+      current: conversation.parent_message_md,
+    },
+    { workspaceId: conversation.workspaceId },
+  );
+  if (anchor.unchanged) return;
 
   await tx.conversation.update({
     where: { conversationId },
     data: {
       parentMessageId: summary.messageId,
-      parent_message_md: anchorMd,
+      parent_message_md: anchor.value,
     },
   });
 };

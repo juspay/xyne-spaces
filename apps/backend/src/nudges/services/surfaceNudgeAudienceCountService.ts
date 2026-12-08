@@ -4,11 +4,12 @@ import {
   buildSurfaceNudgeCountRowId,
   getSurfaceAreaIdField,
   type SurfaceAreaIdField, NudgeState } from '@xyne/shared';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { rebuildSurfaceNudgeAudienceCountsWithDbTx } from '@/bypassAcl/transactions/surfaceNudgeAudienceCountService';
+import type { Db, DbTx } from '@/database/db';
 
-type PrismaTransaction = Prisma.TransactionClient;
-type DatabaseLike = PrismaClient | PrismaTransaction;
+type PrismaTransaction = DbTx;
+type DatabaseLike = Db | PrismaTransaction;
 
 function getSurfaceFilter(
   surfaceAreaField: SurfaceAreaIdField,

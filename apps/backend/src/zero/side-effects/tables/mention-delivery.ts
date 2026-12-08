@@ -18,8 +18,8 @@ import { withWorkspaceScope } from '@/database/tenant/context';
 import { activityService, type CreateActivityParams } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
 import { slackService } from '@/services/slackService';
-import { extractAllUsersForNotification } from '@/utils/mentionUtils';
-import { getFlowJsonRawTextForMentions } from '@/utils/flowJson';
+import { extractAllUsersForNotificationFromDerived } from '@/utils/mentionUtils';
+import { readRowFacts } from '@/database/readFacts';
 import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { prefetchFilterData, type PrefetchedFilterData } from '@/services/notificationFilterService';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
@@ -27,8 +27,12 @@ import { MessageAttachmentRepository } from '@/database/repositories/messageAtta
 import type { AppMentionEventPayload } from '@/apps/types';
 import { logger } from '@/utils/logger';
 import { ActivityClassification, ChannelScopeType, MessageType, UserType } from '@xyne/shared';
+import { derive, type UnreadableString } from '@xyne/spec';
 
 const channelRepository = new ChannelRepository();
+
+/** A late mention's preview: the message text is sealed and stays out of notifications. */
+const MENTION_PREVIEW = 'Mentioned you in a message';
 const messageAttachmentRepository = new MessageAttachmentRepository();
 
 /** A user a message mentions by name or through a group. */
@@ -89,7 +93,7 @@ export async function appMentionPayload(msg: {
   conversationId: string;
   channelId: string;
   channelName: string;
-  content: string;
+  content: string | UnreadableString;
   cleanContent: string;
   createdAt: Date;
   hasAttachment: boolean;
@@ -246,11 +250,22 @@ export async function deliverMentionsToAddedMembers(
 
   const participantIds = new Set(participants.map(p => p.userId));
   const workspaceId = await channelRepository.getWorkspaceId(channelId);
-  const mentionText = getFlowJsonRawTextForMentions(content) ?? content;
-  const candidates = mentionRecipients(
-    await extractAllUsersForNotification(mentionText, workspaceId),
-    { participantIds, senderId, only: addedUserIds },
-  );
+  // The content is sealed: its mentions are read as facts.
+  const { content: mentions } = await readRowFacts('Message', message, {
+    content: {
+      userIds: derive.userIds,
+      groupIds: derive.groupIds,
+      handles: derive.handles,
+      mentionsChannel: derive.mentionsChannel,
+      mentionsHere: derive.mentionsHere,
+    },
+  }, workspaceId);
+  const candidates = mentions
+    ? mentionRecipients(
+        await extractAllUsersForNotificationFromDerived(mentions, workspaceId),
+        { participantIds, senderId, only: addedUserIds },
+      )
+    : [];
   if (candidates.length === 0) return;
 
   const delivered = await withWorkspaceScope(() => db.activity.findMany({
@@ -278,7 +293,8 @@ export async function deliverMentionsToAddedMembers(
     ? deps.dmChannelName(users.map(u => u.displayName || u.name || 'Unknown')) || 'Direct Message'
     : channel.name || 'Unknown Channel';
   const senderName = sender?.displayName || sender?.name || 'Someone';
-  const cleanContent = deps.previewText(content, message.msgType, message.hasAttachment);
+  // The content is sealed and notifications must not carry it: a generic preview stands in.
+  const cleanContent = MENTION_PREVIEW;
 
   await activityService.createActivities(
     mentionActivities(recipients, { messageId, channelId, senderId, isThreadActivity }),

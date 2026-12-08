@@ -11,6 +11,7 @@ import { PrismaClient, Prisma } from '@prisma/client';
 import { AsyncLocalStorage } from 'async_hooks';
 import { getContextOrNull, currentWorkspaceId, isRequestContext } from './context';
 import { ACLFactory } from '@/database/acl';
+import type { Db } from '@/database/db';
 import { logger } from '@/utils/logger';
 
 type TransactionFrame = { tx: Prisma.TransactionClient; open: boolean };
@@ -191,8 +192,9 @@ type ModelDelegate = {
 
 export function withAclExtension<T extends PrismaClient>(prisma: T): T {
   // `base` = the un-filtered client, reused for ACL construction and the pre-check/redirect
-  // reads so neither recurses back through this extension.
-  const base = prisma as unknown as PrismaClient;
+  // reads so neither recurses back through this extension. client.ts applies the unreadable
+  // reads before this layer, so its rows carry sealed columns as UnreadableString: typed as `Db`.
+  const base = prisma as unknown as Db;
   const queryExtended = prisma.$extends({
     query: {
       $allModels: {

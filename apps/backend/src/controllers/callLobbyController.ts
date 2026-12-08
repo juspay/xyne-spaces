@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
-import { api, InvitationResponse } from '@xyne/shared';
+import { InvitationResponse } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import {
   livekitService,

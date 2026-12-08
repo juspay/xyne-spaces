@@ -1,6 +1,6 @@
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { Call } from '@prisma/client';
+import type { DbCall } from '@/database/db';
 
 /**
  * ACL validation for LiveKit webhook operations
@@ -18,7 +18,7 @@ export class LiveKitWebhookACL {
   async canUpdateCallStatus(params: {
     callExternalId: string;
     userId: string;
-  }): Promise<{ valid: true; call: Call } | { valid: false; reason: string }> {
+  }): Promise<{ valid: true; call: DbCall } | { valid: false; reason: string }> {
     const { callExternalId, userId } = params;
 
     // Find call by external ID

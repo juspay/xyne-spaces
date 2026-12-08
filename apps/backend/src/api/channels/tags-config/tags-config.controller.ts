@@ -1,5 +1,6 @@
 import type { z } from 'zod';
-import { api, ChannelRole } from '@xyne/shared';
+import { ChannelRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { EmailClassificationRepository } from '@/database/repositories/emailClassificationRepository';

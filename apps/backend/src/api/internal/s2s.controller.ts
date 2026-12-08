@@ -1,15 +1,21 @@
-import { api, EXTRACTORS, isComposeTemplateName, runComposeTemplate, runExtractors, type ExtractorName } from '@xyne/shared';
+import { runComposeTemplate, runExtractors } from '@xyne/transform';
+import { isComposeTemplateName } from '@xyne/spec';
+import { api, EXTRACTORS, type ExtractorName } from '@xyne/spec';
 import type { ZodError } from 'zod';
 import { ChatController } from '@/apps/controllers/chatController';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
+import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
+import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion } from '@/claw/serviceAuth';
 import { handleAutoDraftCallback } from '@/controllers/autodraftCallback.handler';
+import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
 import { handleDeskReportCallback } from '@/controllers/deskReportCallback.handler';
 import { handleDeskThreadCanvasCallback } from '@/controllers/deskThreadCanvasCallback.handler';
 import { DatabaseClient } from '@/database/client';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, type CheckInput } from '@/framework/api';
 import { addReactionAsUser } from '@/services/reactionService';
 import { coerceTwinReplyDraft, createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
+import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
 import { s2sKey } from './sdlc.controller';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, /internal/content/..., the ──────
@@ -17,6 +23,16 @@ import { s2sKey } from './sdlc.controller';
 // ─── the same answers. The bodies can carry message plaintext: never log them. ──────────────────
 
 const options = { checks: { s2sKey } };
+
+/** claw-auth's signed service assertion (claw/serviceAuth.ts): the Claw routes take no shared key. */
+async function clawService(input: CheckInput<unknown>): Promise<void> {
+  const result = await verifyServiceAssertion(input.headers[SERVICE_ASSERTION_HEADER], input.route.method, input.route.path, ['xyne-claw-auth']);
+  if (!result.ok) {
+    throw new ContractError(result.status, { error: result.status === 503 ? 'Service unavailable' : 'Unauthorized' });
+  }
+}
+
+const clawOptions = { checks: { clawService } };
 
 /** POST /internal/postAsUser: a USER message posted for the human `userId` (never a BOT one). 201. */
 export const internalPostAsUser = controller(api.internal.postAsUser, options, async ({ body }, reply) => {
@@ -52,11 +68,11 @@ export const internalReactAsUser = controller(api.internal.reactAsUser, options,
   }
 });
 
-// TEMPORARY (XYNE-67075): content extraction for the encryption service's transform-request (the
-// REST reply route and the conversations.send mutator) and derive-facts (tx.read), until the
-// extractor runs as a sidecar container in the encryption-api pod (apps/encryption-extractor in
-// the private repo; switch back by pointing EXTRACTOR_URL at it and deleting these routes). They
-// cannot be switched off before then: client-encrypted writes need them.
+// The encryption service's EXTRACTOR_URL (XYNE-67075): it decrypts, then sends the plaintext here
+// for @xyne/transform to extract facts (transform-request for client-encrypted writes, derive-facts
+// for tx.read / readFacts) or compose a value, and encrypts what comes back. Prod and the local
+// merged stack use these routes; client-encrypted writes need them. The private
+// apps/encryption-extractor serves the same API from the same package and could stand in for them.
 const knownExtractors = new Set<string>(EXTRACTORS);
 const isExtractItem = (item: unknown): item is { text: string; extractors: ExtractorName[] } => {
   const { text, extractors } = (item ?? {}) as { text?: unknown; extractors?: unknown };
@@ -243,3 +259,54 @@ export const internalDeskReportCallback = controller(api.internal.deskReportCall
 export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, options, async ({ params, body }) =>
   handleDeskThreadCanvasCallback(params, body),
 );
+
+/** POST /internal/automations/claw-callback/:executionId/:stepName: Claw's result for an automation's parked agent step. */
+export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, body }) =>
+  handleClawCallback(params, body),
+);
+
+/** POST /internal/workflows-v2/claw-callback/:executionId?nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
+export const internalWorkflowClawCallback = controller(api.internal.workflowClawCallback, clawOptions, async ({ params, query, body }) =>
+  handleWorkflowClawCallback(params, query, body),
+);
+
+/** POST /internal/call-ai/claw-callback/:runKey: Claw's terminal result for a call AI run. */
+export const internalCallAiClawCallback = controller(api.internal.callAiClawCallback, clawOptions, async ({ params, body }) =>
+  handleClawCallAiCallback(params, body),
+);
+
+/** POST /internal/claw/user-profile { userId }: the Spaces profile claw-auth creates its own user row from. */
+export const internalClawUserProfile = controller(api.internal.clawUserProfile, clawOptions, async ({ body }) => {
+  try {
+    const { userId } = (body ?? {}) as { userId?: unknown };
+    if (typeof userId !== 'string' || !userId.trim()) {
+      throw new ContractError(400, { error: 'userId is required' });
+    }
+    const user = await DatabaseClient.getInstance().user.findUnique({
+      where: { id: userId.trim() },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        orgMemberId: true,
+        workspaceId: true,
+        workspace: { select: { orgId: true } },
+      },
+    });
+    if (!user) {
+      throw new ContractError(404, { error: 'User not found' });
+    }
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      spacesOrgMemberId: user.orgMemberId || null,
+      workspaceId: user.workspaceId || null,
+      spacesOrgId: user.workspace?.orgId ?? null,
+    };
+  } catch (error) {
+    if (error instanceof ContractError) throw error;
+    logger.error('[claw-internal] user-profile failed', error);
+    throw new ContractError(500, { error: 'Internal error' });
+  }
+});

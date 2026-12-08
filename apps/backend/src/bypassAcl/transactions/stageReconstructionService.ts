@@ -5,8 +5,8 @@ import { syncStageOverdueFlag } from '@/services/tickets/syncStageOverdueFlag';
 import { Prisma } from '@prisma/client';
 import { StageReconstructionService, TicketSnapshot } from '@/services/stageReconstructionService';
 import { transaction, type TableName } from '../base';
-import type { PrismaClient } from '@prisma/client';
 import type { DbClient, PrismaTransaction } from '@/services/stageReconstructionService';
+import type { Db } from '@/database/db';
 
 /**
  * Relocated from services/stageReconstructionService.ts's runInTransaction: opens a transaction
@@ -19,7 +19,7 @@ async function runInTransaction<T>(
   dbClient: DbClient,
   fn: (tx: PrismaTransaction) => Promise<T>,
 ): Promise<T> {
-  const maybePrismaClient = dbClient as PrismaClient;
+  const maybePrismaClient = dbClient as Db;
   if (typeof maybePrismaClient.$transaction === 'function') {
     return transaction(tables, reason, maybePrismaClient, fn);
   }

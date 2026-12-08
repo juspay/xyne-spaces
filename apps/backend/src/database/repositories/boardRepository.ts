@@ -1,4 +1,3 @@
-import { PrismaClient } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
 import { Board, Stage } from '@prisma/client';
 import {
@@ -8,7 +7,7 @@ import {
   type FlowPlan,
 } from '@xyne/shared';
 import { createWithStagesTx } from '@/bypassAcl/transactions/boardRepository';
-
+import type { Db } from '@/database/db';
 
 export interface CreateStageInput {
   name: string;
@@ -42,7 +41,7 @@ export type BoardWithStages = Board & {
 };
 
 export class BoardRepository {
-  db: PrismaClient;
+  db: Db;
 
   constructor() {
     this.db = DatabaseClient.getInstance();

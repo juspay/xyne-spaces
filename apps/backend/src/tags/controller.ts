@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { ContractError, controller } from '@/framework/api';
 import { TagServiceError, tagService } from './service';

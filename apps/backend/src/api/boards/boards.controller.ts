@@ -1,4 +1,5 @@
-import { api, BoardType, FLOW_STAGE_NAMES, FlowPlanSchema, TicketStatusV2, validateFlowPlan, type FlowPlan } from '@xyne/shared';
+import { BoardType, FLOW_STAGE_NAMES, FlowPlanSchema, TicketStatusV2, validateFlowPlan, type FlowPlan } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { BoardRepository } from '@/database/repositories/boardRepository';
 import { ProjectRepository } from '@/database/repositories/projectRepository';
 import { ContractError, controller } from '@/framework/api';

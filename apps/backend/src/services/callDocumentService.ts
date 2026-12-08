@@ -12,17 +12,19 @@ import { withWorkspaceScope } from '@/database/tenant/context';
 import { repositories } from '@/database/repositories';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import {
-  
   DEFAULT_SUMMARY_FIELDS,
   MessageType,
-  
-  
   SUMMARY_MAX_INPUT_CHARS,
   UserType,
 } from '@xyne/shared';
+import { promptTextTemplate, joinTextTemplate, type ComposeInputs } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
+import type { SealedText } from '@/services/encryption/egress';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '@/utils/logger';
 import { formatToISTLocaleString } from '@/utils/dateUtils';
-import type { Call, Prisma, SummaryTemplate } from '@prisma/client';
+import type { Prisma, SummaryTemplate } from '@prisma/client';
 import { withServerEditor } from '@/utils/serverBlockNoteEditor';
 import { getCanvasUrl, findExistingDetailedSummaryCanvas } from '@/services/canvasService';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
@@ -36,9 +38,9 @@ import type {
   BlockNoteInlineContent,
 } from '@/types/blockNoteTypes';
 import {
+  MAX_MEETING_TITLE_CHARS,
   buildSummaryTemplateSelectionPrompt,
   formatSummaryTemplateSections,
-  parseSelectedSummaryTemplate,
   pickSummaryTemplateWithXor,
   type SummaryTemplateCandidate,
 } from './summaryTemplateSelection';
@@ -73,6 +75,8 @@ interface PRDDocument {
 }
 
 // Participant information for mentions
+import type { DbCall } from '@/database/db';
+
 interface ParticipantInfo {
   userId: string;
   username: string;
@@ -85,9 +89,68 @@ interface CanvasSideEffectContext {
   workspaceId: string;
 }
 
-import { executeStreamingLlmRequest, type SummaryModelType } from './callLlmRetry';
+import { executeLlmFacts, executeStreamingLlmRequest, type SummaryModelType } from './callLlmRetry';
 import { initializeYSweetDoc, syncToYSweet } from '@/utils/ysweetUtils.js';
 import { updateCallMessageMetadataTx } from '@/bypassAcl/transactions/callDocumentService';
+
+/** A call title: the stored one is sealed; one generated this run is plain text. */
+type CallTitle = UnreadableString | string | null;
+
+type JoinParts = ComposeInputs<typeof joinTextTemplate>['parts'];
+
+/** New text composed from plain parts and sealed values (never `unchanged`: no current value). */
+async function composeNew(parts: JoinParts, workspaceId: string): Promise<UnreadableString> {
+  const result = await composeSafe({ template: joinTextTemplate, inputs: { parts } }, { workspaceId });
+  if (result.unchanged) throw new Error('compose returned unchanged without a current value');
+  return result.value;
+}
+
+/** A sealed value made ready for a prompt (promptText): trimmed, cleaned, cut. */
+async function promptText(
+  text: UnreadableString,
+  workspaceId: string,
+  options: { trim?: boolean; stripControl?: boolean; maxLength?: number; ellipsis?: boolean },
+): Promise<UnreadableString> {
+  const result = await composeSafe({ template: promptTextTemplate, inputs: { text, ...options } }, { workspaceId });
+  if (result.unchanged) throw new Error('compose returned unchanged without a current value');
+  return result.value;
+}
+
+/**
+ * The stored (sealed) call title for the template-selection prompt: trimmed and cut as that
+ * prompt cuts a title, or null when it has no text (a fact), as an empty title was before.
+ */
+async function meetingTitleForPrompt(
+  title: UnreadableString | null,
+  workspaceId: string,
+): Promise<UnreadableString | null> {
+  if (!title) return null;
+  const facts = await readRowFacts('Call', { title }, { title: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
+  if (facts.title?.textIsEmpty !== false) return null;
+  return promptText(title, workspaceId, { trim: true, maxLength: MAX_MEETING_TITLE_CHARS, ellipsis: true });
+}
+
+/** `template` with each {key} replaced; a sealed value stays apart (the prompt is SealedText). */
+function renderSealedPromptTemplate(
+  template: string,
+  values: Record<string, string | UnreadableString>,
+): SealedText {
+  const parts: (string | UnreadableString)[] = [];
+  let last = 0;
+  for (const match of template.matchAll(/\{([a-zA-Z0-9_]+)\}/g)) {
+    if (!(match[1] in values)) continue;
+    parts.push(template.slice(last, match.index), values[match[1]]);
+    last = (match.index ?? 0) + match[0].length;
+  }
+  parts.push(template.slice(last));
+  return parts.filter((part) => part !== '');
+}
+
+/** The workspace a canvas belongs to, for composing its sealed title. */
+async function canvasWorkspaceId(canvasId: string): Promise<string | undefined> {
+  const canvas = await DatabaseClient.getInstance().canvas.findUnique({ where: { id: canvasId }, select: { workspaceId: true } });
+  return canvas?.workspaceId ?? undefined;
+}
 
 export interface RecordingSummaryTemplateSelection<T extends SummaryTemplateCandidate = SummaryTemplate> {
   template: T | null;
@@ -784,19 +847,26 @@ export class CallDocumentService {
     markdownSummary: string,
     channelId: string | null,
     callStartedAt?: Date,
-    callTitle?: string | null,
-    citationCtx?: CitationContext
+    callTitle?: CallTitle,
+    citationCtx?: CitationContext,
+    workspaceId?: string,
   ): Promise<{
-    title: string;
+    title: string | UnreadableString;
     content: any;
     mentionedUserIds: string[];
   }> {
     // A generated/existing call title is authoritative. In particular, the
     // first partial Markdown heading must not replace a title that completed
     // before the first streamed content delta arrived.
-    let title: string;
-    const normalizedCallTitle = callTitle?.trim();
-    if (normalizedCallTitle) {
+    let title: string | UnreadableString;
+    const normalizedCallTitle = typeof callTitle === 'string' ? callTitle.trim() : '';
+    if (callTitle instanceof UnreadableString && workspaceId) {
+      // The stored title is sealed: the canvas title is composed (empty -> the timestamp one).
+      title = await composeNew(
+        ['Detailed Summary - ', { sealed: callTitle, steps: ['trim'], fallback: callStartedAt ? formatToISTLocaleString(callStartedAt) : '(Updated)' }],
+        workspaceId,
+      );
+    } else if (normalizedCallTitle) {
       title = `Detailed Summary - ${normalizedCallTitle}`;
     } else if (callStartedAt) {
       title = `Detailed Summary - ${formatToISTLocaleString(callStartedAt)}`;
@@ -806,7 +876,7 @@ export class CallDocumentService {
 
     // Content-derived titles remain a fallback for flows that do not have a
     // call title. They are intentionally lower priority than normalizedCallTitle.
-    if (!normalizedCallTitle) {
+    if (!normalizedCallTitle && !(callTitle instanceof UnreadableString)) {
       const firstHeadingMatch = markdownSummary.match(/^#\s+(.+)$/m);
       if (firstHeadingMatch) {
         title = firstHeadingMatch[1].trim();
@@ -895,23 +965,42 @@ export class CallDocumentService {
    */
   async generatePRDFromTranscript(
     transcript: string,
-    summary: string | null,
+    /** The call's AI summary: sealed when it is the stored one (then `workspaceId` is required). */
+    summary: string | UnreadableString | null,
     customPrompt?: string,
     callId?: string,
+    workspaceId?: string,
   ): Promise<PRDDocument | null> {
     const logCallId = callId || 'unknown';
 
-    const buildPrompt = () => {
+    // The stored summary is sealed: cleaned and cut like sanitizeInput next to the plaintext,
+    // and whether it has text is a fact.
+    let sanitizedSummary: string | UnreadableString;
+    if (summary instanceof UnreadableString) {
+      if (!workspaceId) throw new Error('generatePRDFromTranscript: a sealed summary needs its workspace');
+      const facts = await readRowFacts('Call', { aiSummary: summary }, { aiSummary: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
+      sanitizedSummary =
+        facts.aiSummary?.textIsEmpty === false
+          ? await promptText(summary, workspaceId, { stripControl: true, maxLength: SUMMARY_MAX_INPUT_CHARS })
+          : '';
+    } else {
+      sanitizedSummary = sanitizeInput(summary);
+    }
+
+    const buildPrompt = (): SealedText => {
       const sanitizedTranscript = sanitizeInput(transcript);
-      const sanitizedSummary = sanitizeInput(summary);
       const sanitizedCustomPrompt = customPrompt ? sanitizeInput(customPrompt) : '';
 
-      let prompt = PRD_GENERATION_PROMPT
-        .replace('{transcript}', sanitizedTranscript)
-        .replace('{summary}', sanitizedSummary || 'No summary available');
+      // Each placeholder once, as String.replace did.
+      const prompt: (string | UnreadableString)[] = [
+        ...renderSealedPromptTemplate(PRD_GENERATION_PROMPT.replace('{transcript}', '{__transcript}').replace('{summary}', '{__summary}'), {
+          __transcript: sanitizedTranscript,
+          __summary: sanitizedSummary || 'No summary available',
+        }),
+      ];
 
       if (sanitizedCustomPrompt) {
-        prompt += `\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this PRD. Please prioritize these instructions:\n"${sanitizedCustomPrompt}"\n`;
+        prompt.push(`\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this PRD. Please prioritize these instructions:\n"${sanitizedCustomPrompt}"\n`);
       }
       return prompt;
     };
@@ -969,11 +1058,12 @@ export class CallDocumentService {
       return null;
     }
 
-    const result = await executeStreamingLlmRequest({
+    // The reply is read as a fact (the chosen template's id), never as text.
+    const result = await executeLlmFacts({
       userPrompt: buildSummaryTemplateSelectionPrompt(transcript, templates),
       operation: 'summary_template_selection',
       callId,
-    });
+    }, 'summaryTemplate');
 
     if (!result.ok) {
       logger.error(`[${callId}] summary_template_selection_failed`, {
@@ -983,7 +1073,8 @@ export class CallDocumentService {
       return null;
     }
 
-    const selectedTemplate = parseSelectedSummaryTemplate(result.content, templates);
+    const chosenId = result.facts.templateChoice;
+    const selectedTemplate = chosenId ? templates.find((template) => template.id === chosenId) : undefined;
     if (!selectedTemplate) {
       logger.error(`[${callId}] summary_template_selection_invalid`, {
         fallback: 'hardcoded_default',
@@ -1083,14 +1174,16 @@ export class CallDocumentService {
     defaultTemplate: T | null,
     callId: string,
     credentialUserId?: string,
-    meetingTitle?: string | null,
+    /** A sealed one comes from meetingTitleForPrompt, with its workspace. */
+    meetingTitle?: string | UnreadableString | null,
+    workspaceId?: string,
   ): Promise<RecordingSummaryTemplateSelection<T>> {
     if (templates.length === 0) {
       return { template: defaultTemplate, fellBack: true, reason: 'no_templates' };
     }
 
     if ((await AgentsConfig.fetch()).summaryTemplateSelectionXorEnabled) {
-      const xorId = await pickSummaryTemplateWithXor(transcript, templates, meetingTitle);
+      const xorId = await pickSummaryTemplateWithXor(transcript, templates, meetingTitle, workspaceId);
       const template = templates.find(candidate => candidate.id === xorId);
       if (template) {
         logger.info(`[${callId}] recording_summary_template_selected`, {
@@ -1102,18 +1195,17 @@ export class CallDocumentService {
       }
     }
 
-    const result = await executeStreamingLlmRequest({
+    // The reply is read as a fact (the chosen template's id), never as text.
+    const result = await executeLlmFacts({
       userPrompt: buildSummaryTemplateSelectionPrompt(transcript, templates, meetingTitle),
       operation: 'recording_summary_template_selection',
       callId,
       ...(credentialUserId ? { userId: credentialUserId } : {}),
-    });
+    }, 'summaryTemplate');
 
     if (result.ok) {
-      const selected = parseSelectedSummaryTemplate(result.content, templates);
-      const template = selected
-        ? templates.find(candidate => candidate.id === selected.id)
-        : undefined;
+      const chosenId = result.facts.templateChoice;
+      const template = chosenId ? templates.find(candidate => candidate.id === chosenId) : undefined;
       if (template) {
         logger.info(`[${callId}] recording_summary_template_selected`, {
           template_id: template.id,
@@ -1134,7 +1226,7 @@ export class CallDocumentService {
   /** Template for a regular call's automatic summary, or null for the call default. */
   private async selectCallSummaryTemplate(
     transcript: string,
-    call: Pick<Call, 'createdByUserId' | 'title'>,
+    call: Pick<DbCall, 'createdByUserId' | 'title'>,
     workspaceId: string,
     callId: string,
   ): Promise<SummaryTemplate | null> {
@@ -1149,7 +1241,9 @@ export class CallDocumentService {
         defaultTemplate,
         callId,
         undefined,
-        call.title,
+        // The stored title is sealed: it goes into the prompt as a sealed part.
+        await meetingTitleForPrompt(call.title, workspaceId),
+        workspaceId,
       );
       if (selection.fellBack || !selection.template) return null;
       return await summaryTemplateService.ensureGeneratedSystemPrompt(selection.template);
@@ -1167,7 +1261,7 @@ export class CallDocumentService {
    * Null (call default) when it is gone or no longer accessible.
    */
   private async resolvePinnedCallSummaryTemplate(
-    call: Pick<Call, 'createdByUserId' | 'summaryTemplateId'>,
+    call: Pick<DbCall, 'createdByUserId' | 'summaryTemplateId'>,
     workspaceId: string,
     callId: string,
   ): Promise<SummaryTemplate | null> {
@@ -1197,7 +1291,7 @@ export class CallDocumentService {
   }
 
   /** True when the call was scheduled by an app/agent/bot user rather than a person. */
-  private async isBotCreatedCall(call: Pick<Call, 'createdByUserId'>): Promise<boolean> {
+  private async isBotCreatedCall(call: Pick<DbCall, 'createdByUserId'>): Promise<boolean> {
     const creator = await repositories.users.findById(call.createdByUserId);
     return creator?.userType === UserType.APP || creator?.userType === UserType.AGENT || creator?.userType === UserType.BOT;
   }
@@ -1209,7 +1303,7 @@ export class CallDocumentService {
    */
   private async resolveBotCallSummaryTemplate(
     transcript: string,
-    call: Pick<Call, 'createdByUserId' | 'summaryTemplateId' | 'title'>,
+    call: Pick<DbCall, 'createdByUserId' | 'summaryTemplateId' | 'title'>,
     workspaceId: string,
     callId: string,
   ): Promise<SummaryTemplate | null> {
@@ -1237,7 +1331,9 @@ export class CallDocumentService {
         defaultTemplate,
         callId,
         undefined,
-        call.title,
+        // The stored title is sealed: it goes into the prompt as a sealed part.
+        await meetingTitleForPrompt(call.title, workspaceId),
+        workspaceId,
       );
       return selection.fellBack ? null : selection.template;
     } catch (error) {
@@ -1296,7 +1392,8 @@ export class CallDocumentService {
     callId: string,
     template: SummaryTemplate | null,
     customPrompt: string | undefined,
-    channelSummaryFields: string | undefined,
+    /** The channel's own summary fields (sealed), already checked to have text. */
+    channelSummaryFields: UnreadableString | undefined,
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
   ): Promise<string | null> {
     if (!template) {
@@ -1333,7 +1430,7 @@ export class CallDocumentService {
    * (e.g. the preference column is not migrated yet), must never block the summary.
    */
   private async resolveUserDefaultRecordingSummaryTemplate(
-    call: Call,
+    call: DbCall,
   ): Promise<SummaryTemplate | null> {
     if (!isRecording(call) || !call.workspaceId) return null;
     try {
@@ -1540,7 +1637,8 @@ export class CallDocumentService {
     transcript: string,
     callId: string,
     customPrompt?: string,
-    summaryFields?: string,
+    /** A template's fields, or the channel's own (sealed, checked to have text). */
+    summaryFields?: string | UnreadableString,
     systemPrompt?: string,
     promptTemplate = DETAILED_SUMMARY_PROMPT,
     defaultSummaryFields = DEFAULT_SUMMARY_FIELDS,
@@ -1584,7 +1682,15 @@ export class CallDocumentService {
 
     const sanitizedTranscript = sanitizeInput(transcript);
     const sanitizedCustomPrompt = customPrompt ? sanitizeInput(customPrompt) : '';
-    const sanitizedFields = summaryFields?.trim() ? sanitizeInput(summaryFields) : '';
+    // The channel's fields are sealed: cleaned and cut like sanitizeInput, next to the plaintext.
+    const sanitizedFields: string | UnreadableString =
+      summaryFields instanceof UnreadableString
+        ? call?.workspaceId
+          ? await promptText(summaryFields, call.workspaceId, { stripControl: true, maxLength: SUMMARY_MAX_INPUT_CHARS })
+          : ''
+        : summaryFields?.trim()
+          ? sanitizeInput(summaryFields)
+          : '';
     const sanitizedSystemPrompt = systemPrompt ? sanitizeInput(systemPrompt) : '';
     const effectiveSystemPrompt = sanitizedSystemPrompt
       ? `${sanitizedSystemPrompt}
@@ -1595,19 +1701,21 @@ MANDATORY OUTPUT CONTRACT:
 - Follow the section structure, formatting, citation, and marked-item requirements in the user prompt.`
       : '';
 
-    const buildPrompt = () => {
-      let prompt = renderPromptTemplate(promptTemplate, {
-        fields: sanitizedFields || defaultSummaryFields,
-        participants: participantList || '- No participants found',
-        transcript: sanitizedTranscript,
-      });
+    const buildPrompt = (): SealedText => {
+      const prompt: (string | UnreadableString)[] = [
+        ...renderSealedPromptTemplate(promptTemplate, {
+          fields: sanitizedFields || defaultSummaryFields,
+          participants: participantList || '- No participants found',
+          transcript: sanitizedTranscript,
+        }),
+      ];
 
       if (sanitizedNotes) {
-        prompt += `\n\nPARTICIPANT NOTES:\nNotes written by participants in the shared notes canvas${call?.recurringSeriesId ? ' for this recurring meeting series (may include notes from earlier sessions)' : ''}. Use them as additional context: honour agenda items, decisions, and action items captured here, but treat the transcript as the source of truth for what was said in this session. Do not cite notes as transcript segments.\n"""\n${sanitizedNotes}\n"""\n`;
+        prompt.push(`\n\nPARTICIPANT NOTES:\nNotes written by participants in the shared notes canvas${call?.recurringSeriesId ? ' for this recurring meeting series (may include notes from earlier sessions)' : ''}. Use them as additional context: honour agenda items, decisions, and action items captured here, but treat the transcript as the source of truth for what was said in this session. Do not cite notes as transcript segments.\n"""\n${sanitizedNotes}\n"""\n`);
       }
 
       if (sanitizedCustomPrompt) {
-        prompt += `\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this summary. Please prioritize these instructions:\n"${sanitizedCustomPrompt}"\n`;
+        prompt.push(`\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this summary. Please prioritize these instructions:\n"${sanitizedCustomPrompt}"\n`);
       }
       return prompt;
     };
@@ -1717,7 +1825,7 @@ MANDATORY OUTPUT CONTRACT:
     channelId: string | null,
     callStartedAt: Date,
     callCreatorUserId: string,
-    callTitle?: string | null,
+    callTitle?: CallTitle,
     citationCtx?: CitationContext,
     workspaceIdOverride?: string,
     options: {
@@ -1742,7 +1850,8 @@ MANDATORY OUTPUT CONTRACT:
         channelId,
         callStartedAt,
         callTitle,
-        citationCtx
+        citationCtx,
+        workspaceId,
       );
 
       // Create a private canvas with explicit access for its call context:
@@ -1805,7 +1914,7 @@ MANDATORY OUTPUT CONTRACT:
     channelId: string | null,
     currentVersion: number,
     callId: string,
-    callTitle?: string | null,
+    callTitle?: CallTitle,
     citationCtx?: CitationContext,
     callStartedAt?: Date,
     isRecording: boolean = false,
@@ -1822,7 +1931,8 @@ MANDATORY OUTPUT CONTRACT:
         channelId,
         callStartedAt,
         callTitle,
-        citationCtx
+        citationCtx,
+        await canvasWorkspaceId(canvasId),
       );
 
       const newVersion = currentVersion + 1;
@@ -1885,7 +1995,7 @@ MANDATORY OUTPUT CONTRACT:
     channelId: string | null,
     callId: string,
     callStartedAt: Date,
-    callTitle?: string | null,
+    callTitle?: CallTitle,
     citationCtx?: CitationContext,
     sideEffectContextPromise?: Promise<CanvasSideEffectContext | null>,
     isRecording: boolean = false,
@@ -1900,6 +2010,7 @@ MANDATORY OUTPUT CONTRACT:
         callStartedAt,
         callTitle,
         citationCtx,
+        await canvasWorkspaceId(canvasId),
       );
 
       // Y-Sweet is the source of truth; write the authoritative content first and
@@ -2004,7 +2115,7 @@ MANDATORY OUTPUT CONTRACT:
     channelId: string | null,
     callStartedAt: Date,
     callCreatorUserId: string,
-    callTitle?: string | null,
+    callTitle?: CallTitle,
     citationCtx?: CitationContext,
     workspaceIdOverride?: string,
     isRecording: boolean = false,
@@ -2203,7 +2314,7 @@ Notes taken during this ${subject}:
     conversationId: string,
     callId: string,
     canvasUrl: string,
-    summaryTitle: string,
+    summaryTitle: string | UnreadableString,
     workspaceId: string,
     version: number = 1
   ): Promise<void> {
@@ -2219,11 +2330,16 @@ Notes taken during this ${subject}:
       const versionIndicator = isUpdate ? ` (v${version})` : '';
       const updatedIndicator = isUpdate ? '\n\n_This summary has been updated with the latest call content._' : '';
 
-      const messageContent = `## 📊 ${summaryTitle}${versionIndicator}
+      const messageBody = `${versionIndicator}
 
 A comprehensive detailed summary has been generated from this call.
 
 [📄 View Detailed Summary](${canvasUrl})${updatedIndicator}`;
+      // A sealed title makes the message text a composed (sealed) value.
+      const messageContent =
+        summaryTitle instanceof UnreadableString
+          ? await composeNew(['## 📊 ', { sealed: summaryTitle }, messageBody], workspaceId)
+          : `## 📊 ${summaryTitle}${messageBody}`;
 
       // Check if a detailed summary message already exists for this call
       const existingMessage = await repositories.messages.findExistingDetailedSummaryMessage(conversationId, callId);
@@ -2250,10 +2366,9 @@ A comprehensive detailed summary has been generated from this call.
         );
       } else {
         // Create new message
-        await repositories.messages.create({
+        const newMessage = {
           conversationId,
           senderId: xyneAutomaticBot.id,
-          content: messageContent,
           msgType: MessageType.BOT,
           showInChannel: false,
           metadata: {
@@ -2265,7 +2380,13 @@ A comprehensive detailed summary has been generated from this call.
             version: version,
             createdAt: new Date().toISOString(),
           },
-        });
+        };
+        if (messageContent instanceof UnreadableString) {
+          // Composed (sealed) text: written as it is; the repository's checks read plain text.
+          await prisma.message.create({ data: { ...newMessage, workspaceId, content: messageContent } });
+        } else {
+          await repositories.messages.create({ ...newMessage, content: messageContent });
+        }
 
         await repositories.conversations.incrementReplyCount(conversationId);
         logger.info(`[CallDocumentService] Posted new detailed summary link to conversation ${conversationId}`);
@@ -2406,7 +2527,7 @@ A comprehensive detailed summary has been generated from this call.
   async generateAndPostPRD(
     callId: string,
     transcript: string,
-    summary: string | null,
+    summary: string | UnreadableString | null,
     createdByUserId: string,
     conversationId: string,
     customPrompt?: string
@@ -2425,7 +2546,7 @@ A comprehensive detailed summary has been generated from this call.
         return { success: false, error: 'Channel workspace not found' };
       }
       // 1. Generate PRD from transcript
-      const prd = await this.generatePRDFromTranscript(transcript, summary, customPrompt, callId);
+      const prd = await this.generatePRDFromTranscript(transcript, summary, customPrompt, callId, channel.workspaceId);
       if (!prd) {
         return { success: false, error: 'Failed to generate PRD from transcript' };
       }
@@ -2515,7 +2636,7 @@ A comprehensive detailed summary has been generated from this call.
 
   /** Records which template wrote the call's summary; null is the call default. */
   private async persistCallSummaryTemplate(
-    call: Call,
+    call: DbCall,
     template: SummaryTemplate | null,
   ): Promise<void> {
     // A recording's template is chosen and stored on the note-taker path.
@@ -2564,6 +2685,20 @@ A comprehensive detailed summary has been generated from this call.
       if (!channel?.workspaceId) {
         return { success: false, error: 'Channel workspace not found' };
       }
+      // The channel's summary prompt is sealed: whether it has text is a fact, and it goes into
+      // the summary prompt as a sealed part.
+      const channelPromptFacts = channel.callSummaryPrompt
+        ? await readRowFacts(
+            'Channel',
+            channel,
+            { callSummaryPrompt: { textIsEmpty: derive.textIsEmpty } },
+            channel.workspaceId,
+          )
+        : null;
+      const channelSummaryPrompt =
+        channel.callSummaryPrompt && channelPromptFacts?.callSummaryPrompt?.textIsEmpty === false
+          ? channel.callSummaryPrompt
+          : undefined;
 
       // Number the transcript segments so the LLM can cite them, and build the
       // token→segment map used to turn `[clf-n]` tokens into canvas citation chips.
@@ -2580,7 +2715,7 @@ A comprehensive detailed summary has been generated from this call.
           ? Promise.resolve(null)
           : call.summaryTemplateId
             ? this.resolvePinnedCallSummaryTemplate(call, channel.workspaceId, callId)
-            : channel.callSummaryPrompt
+            : channelSummaryPrompt
               ? Promise.resolve(null)
               : this.selectCallSummaryTemplate(numberedTranscript, call, channel.workspaceId, callId);
       // Best-effort: attach each speaker's participant userId (matched by name) so
@@ -2612,7 +2747,7 @@ A comprehensive detailed summary has been generated from this call.
       }
       xyneAutomaticBotId = xyneAutomaticBot.id;
 
-      let resolvedCallTitle = call.title;
+      let resolvedCallTitle: CallTitle = call.title;
       const callTitlePromise = (options.callTitlePromise ?? Promise.resolve(null))
         .then((generatedTitle) => {
           // Scheduled/headless calls may already have a deliberate title. Only
@@ -2628,9 +2763,13 @@ A comprehensive detailed summary has been generated from this call.
           });
           return resolvedCallTitle;
         });
-      const buildCanvasTitle = (callTitle?: string | null): string => {
-        const suffix = callTitle || formatToISTLocaleString(new Date(call.startedAt));
-        return `Detailed Summary - ${suffix}`;
+      const buildCanvasTitle = async (callTitle: CallTitle): Promise<string | UnreadableString> => {
+        const fallback = formatToISTLocaleString(new Date(call.startedAt));
+        // The stored title is sealed: the message title is composed (empty -> the timestamp).
+        if (callTitle instanceof UnreadableString) {
+          return composeNew(['Detailed Summary - ', { sealed: callTitle, fallback }], channel.workspaceId);
+        }
+        return `Detailed Summary - ${callTitle || fallback}`;
       };
 
       // Only a brand-new canvas streams live. A rerun keeps its existing (valid)
@@ -2650,7 +2789,7 @@ A comprehensive detailed summary has been generated from this call.
               callId,
               summaryTemplate,
               customPrompt,
-              channel.callSummaryPrompt ?? undefined,
+              channelSummaryPrompt,
               onDelta,
             );
 
@@ -2703,7 +2842,7 @@ A comprehensive detailed summary has been generated from this call.
           conversationId,
           callId,
           canvasUrl,
-          buildCanvasTitle(resolvedCallTitle),
+          await buildCanvasTitle(resolvedCallTitle),
           channel.workspaceId,
           version
         );
@@ -2719,7 +2858,8 @@ A comprehensive detailed summary has been generated from this call.
       let latestMarkdown = '';
       let renderedMarkdown = '';
       let canvasUrl: string | null = null;
-      let postedCanvasTitle: string | null = null;
+      // The call title the posted link was built from: the link is rebuilt when it changes.
+      let postedCanvasTitleSource: CallTitle | undefined;
       let canvasInitialization: Promise<void> | null = null;
       let canvasInitializationError: Error | null = null;
       const getCanvasInitializationError = (): Error | null => canvasInitializationError;
@@ -2808,7 +2948,7 @@ A comprehensive detailed summary has been generated from this call.
           await this.linkDetailedSummaryCanvasToCall(callId, canvasId);
           renderedMarkdown = firstMarkdown;
           canvasUrl = getCanvasUrl(canvasId);
-          postedCanvasTitle = buildCanvasTitle(resolvedCallTitle);
+          postedCanvasTitleSource = resolvedCallTitle;
 
           // The initial Y-Sweet document already contains the first accumulated
           // chunk. Publish the link only after that write has completed.
@@ -2816,7 +2956,7 @@ A comprehensive detailed summary has been generated from this call.
             conversationId,
             callId,
             canvasUrl,
-            postedCanvasTitle,
+            await buildCanvasTitle(postedCanvasTitleSource),
             channel.workspaceId,
             INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
           );
@@ -2924,14 +3064,14 @@ A comprehensive detailed summary has been generated from this call.
       // If the title LLM completed after the first content delta, update the
       // already-posted link to match the finalized canvas title. This remains
       // at the initial version and therefore does not display an "updated" indicator.
-      const finalizedCanvasTitle = buildCanvasTitle(resolvedCallTitle);
-      if (postedCanvasTitle !== finalizedCanvasTitle) {
+      // The title is built from the call title alone, so it changed exactly when that did.
+      if (postedCanvasTitleSource !== resolvedCallTitle) {
         try {
           await this.postDetailedSummaryToConversation(
             conversationId,
             callId,
             finalizedCanvasUrl,
-            finalizedCanvasTitle,
+            await buildCanvasTitle(resolvedCallTitle),
             channel.workspaceId,
             INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
           );

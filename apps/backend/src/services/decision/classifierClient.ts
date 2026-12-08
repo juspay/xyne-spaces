@@ -1,11 +1,14 @@
+import { isCiphertextValue } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { config as envConfig } from '@/config/env';
+import { sendExternal } from '@/services/encryption/egress';
 import type {
   AskFailure,
   ClassifierEngine,
   ClassifierTarget,
   DecisionAnswer,
   DecisionQuestion,
+  DecisionState,
   ScoreQuestion,
   TokenUsage,
   YesNoQuestion,
@@ -37,37 +40,19 @@ const hostOf = (url: string): string | undefined => {
 
 /**
  * A safe label for a non-2xx reply: LiteLLM's `error.type` when it looks like an
- * identifier, `html` for a gateway page, else `unknown`. The body is read (capped) and
- * released, but never logged or returned: it can echo the request, and the grid's
- * `error.message` includes part of the API key.
+ * identifier, `html` for a gateway page, else `unknown`. The body is never logged or returned:
+ * it can echo the request, and the grid's `error.message` includes part of the API key.
  */
-const readErrorType = async (response: Response): Promise<string> => {
-  let text = '';
-  try {
-    const reader = response.body?.getReader();
-    const decoder = new TextDecoder();
-    while (reader && text.length < ERROR_BODY_LIMIT) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      text += decoder.decode(value, { stream: true });
-    }
-    await reader?.cancel();
-  } catch {
-    // A body that can't be read is just an unknown error type.
+const readErrorType = (body: unknown): string => {
+  if (typeof body === 'string') {
+    return body.trimStart().startsWith('<') ? 'html' : 'unknown';
   }
-  if (response.headers.get('content-type')?.includes('html') || text.trimStart().startsWith('<')) {
-    return 'html';
-  }
-  try {
-    const error = (JSON.parse(text) as { error?: unknown } | null)?.error;
-    // Jev and XOR refuse a choice past their option limit with a plain message ("action: 2..64
-    // options, got 120"): named, so the log says why without carrying the body.
-    if (typeof error === 'string' && OVER_OPTION_LIMIT.test(error)) return 'options_over_limit';
-    const type = (error as { type?: unknown } | null | undefined)?.type;
-    return typeof type === 'string' && ERROR_TYPE.test(type) ? type : 'unknown';
-  } catch {
-    return 'unknown';
-  }
+  const error = (body as { error?: unknown } | null)?.error;
+  // Jev and XOR refuse a choice past their option limit with a plain message ("action: 2..64
+  // options, got 120"): named, so the log says why without carrying the body.
+  if (typeof error === 'string' && OVER_OPTION_LIMIT.test(error.slice(0, ERROR_BODY_LIMIT))) return 'options_over_limit';
+  const type = (error as { type?: unknown } | null | undefined)?.type;
+  return typeof type === 'string' && ERROR_TYPE.test(type) ? type : 'unknown';
 };
 
 const isProbability = (p: unknown): p is number => typeof p === 'number' && p >= 0 && p <= 1;
@@ -106,6 +91,16 @@ const readScore = (
 };
 
 /** The answer to `question`, or null when Jev's reply for it is unusable. */
+/** The option of `question` with the highest probability; null when none has one. */
+const mostLikelyOption = (question: { criteria: Record<string, string> }, probabilities: Record<string, number>): string | null => {
+  let best: string | null = null;
+  for (const option of Object.keys(question.criteria)) {
+    const p = probabilities[option];
+    if (p !== undefined && (best === null || p > probabilities[best])) best = option;
+  }
+  return best;
+};
+
 const readAnswer = (question: DecisionQuestion, raw: unknown): DecisionAnswer | null => {
   if (!raw || typeof raw !== 'object') return null;
   const answer = raw as Record<string, unknown>;
@@ -116,17 +111,20 @@ const readAnswer = (question: DecisionQuestion, raw: unknown): DecisionAnswer | 
 
   if (question.type === 'score') return readScore(question, answer);
 
-  const choice = answer.choice;
-  // Own keys only: `in` would also accept "constructor" and the like.
-  const isOption =
-    typeof choice === 'string' && Object.prototype.hasOwnProperty.call(question.criteria, choice);
-  if (!isOption) return null;
   const probabilities: Record<string, number> = {};
   if (answer.probabilities && typeof answer.probabilities === 'object') {
     for (const [option, p] of Object.entries(answer.probabilities as Record<string, unknown>)) {
       if (isProbability(p)) probabilities[option] = p;
     }
   }
+  // Through the egress gateway the answer comes back encrypted for this lane: its strings (the
+  // `choice`) are ciphertext, never opened here. Numbers and keys are not encrypted, so the
+  // choice is the option with the highest probability (as the engine picks it).
+  const choice = isCiphertextValue(answer.choice) ? mostLikelyOption(question, probabilities) : answer.choice;
+  // Own keys only: `in` would also accept "constructor" and the like.
+  const isOption =
+    typeof choice === 'string' && Object.prototype.hasOwnProperty.call(question.criteria, choice);
+  if (!isOption) return null;
   const confidence = isProbability(answer.confidence) ? answer.confidence : probabilities[choice];
   return {
     type: 'choice',
@@ -180,7 +178,7 @@ export const readNouls = (answers: Record<string, DecisionAnswer> | null): Recor
  * it in logs. `onUsage` gets the tokens the reply reports, whether or not its answers are usable. Never throws.
  */
 export const requestClassifierAnswers = async (
-  state: string | Record<string, unknown>,
+  state: DecisionState,
   questions: Record<string, DecisionQuestion>,
   timeoutMs: number,
   signal?: AbortSignal,
@@ -190,12 +188,15 @@ export const requestClassifierAnswers = async (
     onUsage,
     target = envConfig.jev,
     engine = 'jev',
+    workspaceId,
   }: {
     partial?: boolean;
     onFailure?: (failure: AskFailure) => void;
     onUsage?: (usage: TokenUsage) => void;
     target?: ClassifierTarget;
     engine?: ClassifierEngine;
+    /** The workspace whose keys a sealed state or instruction is under (required when one holds a box). */
+    workspaceId?: string;
   } = {}
 ): Promise<Record<string, DecisionAnswer> | null> => {
   const { apiKey, url, model } = target;
@@ -203,24 +204,26 @@ export const requestClassifierAnswers = async (
   const logContext = { engine, model, host: hostOf(url) };
 
   try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, state, questions }),
-      signal: signal
-        ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal])
-        : AbortSignal.timeout(timeoutMs),
+    // Out through the egress gateway when it is on (a sealed state or instruction is opened
+    // only there, each a whole JSON value), direct otherwise. The gateway cannot take the
+    // caller's signal: a cancelled request is dropped when it returns.
+    const response = await sendExternal({
+      operation: `decision:${engine}`,
+      direct: { url, headers: { Authorization: `Bearer ${apiKey}` } },
+      body: { model, state, questions },
+      // Its strings come back encrypted for this lane; the backend reads its numbers only.
+      ...(workspaceId ? { workspaceId } : {}),
+      timeoutMs,
     });
-    if (!response.ok) {
-      const errorType = await readErrorType(response);
-      // Cancelled by the caller while the body was read: not a failure, as in the catch below.
-      if (signal?.aborted) return null;
+    if (signal?.aborted) return null;
+    if (response.status < 200 || response.status >= 300) {
+      const errorType = readErrorType(response.body);
       logger.warn('Classifier request failed', { status: response.status, errorType, ...logContext });
       onFailure?.({ kind: 'status', status: response.status });
       return null;
     }
 
-    const body = (await response.json()) as {
+    const body = (response.body ?? {}) as {
       answers?: Record<string, unknown>;
       usage?: { input_tokens?: unknown; output_tokens?: unknown };
     };

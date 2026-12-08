@@ -5,6 +5,7 @@
  * downloading attachments, and listing agents in a channel.
  */
 import { config } from '@/config/env';
+import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
@@ -22,6 +23,8 @@ import { Agent } from 'undici';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
 import type { CmdkAnswerContext } from '@/services/cmdkAnswer/context';
+import { externalBody, isEgressGatewayOn, sendExternal, type SealedText } from '@/services/encryption/egress';
+import { holdsSealed, sealedTextValue } from '@/services/llm/sealedPrompt';
 
 // A brief run streams nothing while the model composes; undici's default 300s
 // bodyTimeout would sever this pipe mid-run. The AbortSignal below stays the
@@ -119,7 +122,9 @@ export interface ClawRunRequest {
   // Per-run schema/draft context for dashboard-ai — goes out via
   // additionalInstructions so it is fresh each run instead of accumulating
   // in the conversation history.
-  dashboardContext?: string;
+  // Plain (dashboard-ai), or with sealed parts (SDLC linked context, a selected artifact's title)
+  // kept apart until the run is sent.
+  dashboardContext?: string | SealedText;
   // Branching: the dashboard already composes JAF/v1 calls with these names;
   // we forward them through to claw-auth's /run/stream which understands the
   // same tree model. `parentMessageId` is the v1-shared name — see the
@@ -331,7 +336,8 @@ export interface S2SClawAgent {
 export interface S2SRunAgentRequest {
   sessionId?: string;
   agentSlug: string;
-  task: string;
+  /** The task; sealed parts (message bodies, a ticket's text) stay apart until the run is sent. */
+  task: string | SealedText;
   userId: string;
   userName: string;
   userEmail: string;
@@ -574,8 +580,8 @@ function normalizeAttachmentsForRun(
 // context" block into `context` (see agentChatContextService.buildAttachedContextPayload).
 // Routing them through additionalInstructions instead would bury them under a
 // "## Additional Instructions" heading and duplicate that block.
-function buildAdditionalInstructions(req: ClawRunRequest): string | undefined {
-  const parts: string[] = [];
+function buildAdditionalInstructions(req: ClawRunRequest): SealedText | undefined {
+  const parts: (string | SealedText)[] = [];
 
   if (req.approvedAction) {
     parts.push(approvedActionInstructions(req.approvedAction));
@@ -613,7 +619,20 @@ function buildAdditionalInstructions(req: ClawRunRequest): string | undefined {
     parts.push(req.dashboardContext);
   }
 
-  return parts.length > 0 ? parts.join('\n\n') : undefined;
+  return parts.length > 0
+    ? parts.flatMap((part, index) => [...(index > 0 ? ['\n\n'] : []), ...(typeof part === 'string' ? [part] : part)])
+    : undefined;
+}
+
+/**
+ * A run's text field as one JSON value: plain text when it holds no sealed part, else one box
+ * (joinText compose), since the egress gateway opens only whole values.
+ */
+async function runTextValue(text: string | SealedText, workspaceId: string | undefined, field: string) {
+  if (typeof text === 'string') return text;
+  if (!holdsSealed(text)) return text.join('');
+  if (!workspaceId) throw new Error(`[ClawAgentService] ${field} holds sealed text but the run names no workspace`);
+  return sealedTextValue(text, { workspaceId });
 }
 
 /** Forwarded from the browser to claw-auth: its transit key, and its device's signature approving the run. */
@@ -639,7 +658,7 @@ const ClawCitationTokens = z.object({ citationTokens: z.array(z.string()) });
  * un-persisted because the `done` callback never reaches us.
  */
 export async function runClawAgentStream(
-  req: { headers?: { cookie?: string } & Record<string, string | string[] | undefined> },
+  req: { headers?: { cookie?: string } & Record<string, string | string[] | undefined>; user?: { id: string; workspaceId: string; memberId: string } },
   res: Response,
   request: ClawRunRequest,
   opts: {
@@ -664,7 +683,10 @@ export async function runClawAgentStream(
   // `## Attached Files` on the other side.
   const normalizedAttachments = normalizeAttachmentsForRun(request.attachments);
 
-  const additionalInstructions = buildAdditionalInstructions(request);
+  const additionalInstructionsText = buildAdditionalInstructions(request);
+  const additionalInstructions = additionalInstructionsText
+    ? await runTextValue(additionalInstructionsText, request.spacesWorkspaceId, 'additionalInstructions')
+    : undefined;
 
   // Branching: the dashboard's v1 (JAF) path uses one `parentMessageId` slot
   // that the JAF server interprets per `isRegenerate`. claw-auth's tree model
@@ -775,8 +797,11 @@ export async function runClawAgentStream(
       ...cookieHeader,
       ...extractUserIdHeader(request.userId, request.spacesWorkspaceId),
       ...transitHeader,
+      // The token Claw calls /internal/claw/user/... with, as this user, for this run.
+      ...clawUserTokenHeader(req.user),
     },
-    body: JSON.stringify(payload),
+    // Any sealed value goes as the value it holds (the text, while nothing is encrypted).
+    body: externalBody(payload),
     ...(opts.signal ? { signal: opts.signal } : {}),
   });
 
@@ -788,9 +813,10 @@ export async function runClawAgentStream(
   if (!response.body) {
     throw new Error('No response body from xyne-claw');
   }
+  const eventStream: ReadableStream<Uint8Array> = response.body;
 
   // Forward SSE events
-  const reader = response.body.getReader();
+  const reader = eventStream.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let currentEventType = '';
@@ -2380,10 +2406,11 @@ async function dispatchClawAgent(
 
   const url = getS2SWebhookUrl(agent.spacesAppId);
   const sessionId = req.sessionId ?? randomUUID();
-  const body = JSON.stringify({
+  const task = await runTextValue(req.task, req.workspaceId ?? req.spacesWorkspaceId, 'task');
+  const payload = {
     sessionId,
     agentSlug: req.agentSlug,
-    task: req.task,
+    task,
     userId: req.userId,
     spacesWorkspaceId: req.spacesWorkspaceId,
     spacesOrgId: req.spacesOrgId,
@@ -2399,7 +2426,36 @@ async function dispatchClawAgent(
     ...(req.executionProfile ? { executionProfile: req.executionProfile } : {}),
     ...(req.sdlcContext ? { sdlcContext: req.sdlcContext } : {}),
     ...(req.allowWriteInReadOnlyJob ? { allowWriteInReadOnlyJob: true } : {}),
-  });
+  };
+  const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
+  if (isEgressGatewayOn() && typeof task !== 'string') {
+    // A sealed task is opened only by the egress gateway (claw-spaces target). It cannot sign
+    // the body it opens, so this run carries claw-auth's service assertion alone (no X-Xyne-Signature).
+    let delivered: Awaited<ReturnType<typeof sendExternal>>;
+    try {
+      delivered = await sendExternal({
+        operation: `claw:${caller}`,
+        inCluster: true,
+        direct: { url, headers: { 'X-Source': 'XyneSpaces', ...clawServiceHeaders('POST', url) } },
+        body: payload,
+        ...(workspaceId ? { workspaceId } : {}),
+        timeoutMs: 30_000,
+      });
+    } catch (err) {
+      throw new Error(
+        `[ClawAgentService] ${caller}: failed to reach claw-auth webhook through the egress gateway: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+    const delivery = (delivered.body ?? {}) as S2SRunAgentResponse;
+    if (delivered.status < 200 || delivered.status >= 300 || !delivery.success) {
+      throw new Error(
+        `[ClawAgentService] ${caller}: webhook rejected the run (HTTP ${delivered.status}, error=${delivery.error ?? 'unknown'})`
+      );
+    }
+    return { success: true, sessionId: delivery.sessionId ?? sessionId };
+  }
+  // Signed over the body as sent: a sealed value is the value it holds (the text, while nothing is encrypted).
+  const body = externalBody(payload);
   const signature = signWebhookPayload(body, decrypt(app.signingSecret));
   let res: globalThis.Response;
   try {
@@ -2904,7 +2960,7 @@ export async function postDailyBriefSwitched(
  * error), so this is a verbatim pipe — no re-mapping.
  */
 export async function regenerateDailyBriefStream(
-  req: { headers?: { cookie?: string } },
+  req: { headers?: { cookie?: string }; user?: { id: string; workspaceId: string; memberId: string } },
   res: import('express').Response,
   userId: string,
   opts: { signal?: AbortSignal } = {}
@@ -2923,6 +2979,7 @@ export async function regenerateDailyBriefStream(
       Accept: 'text/event-stream',
       ...extractCookieHeader(req),
       ...extractUserIdHeader(userId),
+      ...clawUserTokenHeader(req.user),
     },
     body: '{}',
     // `dispatcher` is an undici extension not in the DOM RequestInit type.

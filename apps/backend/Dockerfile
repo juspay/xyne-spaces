@@ -22,6 +22,8 @@ ENV NODE_OPTIONS="--max-old-space-size=8192"
 # Manifests + lockfile first so the install layer caches independently of source.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY packages/shared/package.json           packages/shared/
+COPY packages/spec/package.json        packages/spec/
+COPY packages/transform/package.json        packages/transform/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
 COPY packages/litellm-client/package.json   packages/litellm-client/
@@ -41,6 +43,8 @@ RUN pnpm --filter xyne-spaces-backend add -O @napi-rs/canvas-linux-arm64-gnu || 
 RUN npm install -g @xyne/xyne-cli@latest || echo "xyne-cli installation failed, continuing..."
 
 COPY packages/shared        packages/shared
+COPY packages/spec     packages/spec
+COPY packages/transform     packages/transform
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
 COPY packages/litellm-client packages/litellm-client
@@ -49,7 +53,7 @@ COPY apps/backend           apps/backend
 COPY scripts                scripts
 
 # backend consumes both from their built dist/
-RUN pnpm --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/litellm-client --filter @xyne/secrets-vault run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/litellm-client --filter @xyne/secrets-vault run build
 
 # Cache-busting argument to ensure db:generate always runs
 ARG CACHEBUST=1
@@ -76,6 +80,11 @@ RUN pnpm --filter xyne-spaces-backend run build
 RUN pnpm --filter xyne-spaces-backend --prod --legacy deploy /app && \
     cp -r "$(find node_modules/.pnpm -path '*@prisma+client@5.22.0_prisma@5.22.0/node_modules/.prisma' -type d | head -1)" /app/node_modules/.prisma && \
     cp -r apps/backend/prisma-common/generated /app/prisma-common/generated
+
+# Static ffmpeg (no shared libraries, no shell needed) for the recording stitch worker:
+# ENABLE_STITCH_WORKER runs `ffmpeg -c copy` to join a recording's HLS pieces into an MP4
+# (utils/ffmpeg.ts, spawned directly, no shell). Pinned by digest.
+FROM mwader/static-ffmpeg:7.1.1@sha256:11a44711684c0b9f754c047dcd64235b8b52deab251bd0e0a86f22faa160749c AS ffmpeg
 
 # ---------------------------------------------------------------------------
 # Production image
@@ -109,6 +118,9 @@ COPY --from=builder --chown=65532:65532 /app /app
 # logger.ts reads the version from the repo-root package.json; with the app root
 # at /app, its ../../../package.json resolves to /package.json.
 COPY --chown=65532:65532 package.json /package.json
+
+# The one binary added to distroless: ffmpeg for the stitch worker (see the ffmpeg stage).
+COPY --from=ffmpeg --chmod=0555 /ffmpeg /usr/local/bin/ffmpeg
 
 USER nonroot
 

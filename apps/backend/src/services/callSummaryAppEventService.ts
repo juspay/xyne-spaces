@@ -1,4 +1,3 @@
-import type { Call } from '@prisma/client';
 import { repositories } from '@/database/repositories';
 import { decrypt } from '@/services/encryptionService';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
@@ -11,6 +10,7 @@ import {
   type CallSummaryReadyEventPayload,
 } from '@/apps/types';
 import { logger } from '@/utils/logger';
+import type { DbCall } from '@/database/db';
 
 /**
  * Key stamped on Call.metadata when an app schedules a call through
@@ -110,7 +110,7 @@ export async function emitCallSummaryReadyToApp(
 }
 
 async function buildPayload(
-  call: Call,
+  call: DbCall,
   installedAppId: string,
   canvasId: string,
   summary: string,
@@ -142,7 +142,7 @@ async function buildPayload(
   };
 }
 
-function computeDurationSeconds(call: Call): number | null {
+function computeDurationSeconds(call: DbCall): number | null {
   if (!call.startedAt || !call.endedAt) return null;
   const ms = new Date(call.endedAt).getTime() - new Date(call.startedAt).getTime();
   return ms > 0 ? Math.round(ms / 1000) : null;

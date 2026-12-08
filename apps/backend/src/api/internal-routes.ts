@@ -1,4 +1,4 @@
-import { internalApi } from '@xyne/shared';
+import { internalApi } from '@xyne/spec';
 import { implement } from '@/framework/api';
 import { emailLogin } from './internal-api/auth/auth.controller';
 import { orgMemberCheck } from './internal-api/org-members/org-members.controller';

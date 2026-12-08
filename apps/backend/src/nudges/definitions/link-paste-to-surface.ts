@@ -1,5 +1,7 @@
 import { db } from '@/database/client';
 import { NudgeKind, SurfaceAreaType, SurfaceLinkKind } from '@xyne/shared';
+import { derive } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
 import type {
   NudgeDefinition,
   ActivityEventNudgePayload,
@@ -10,6 +12,17 @@ import type {
 } from '../types';
 import { EMPTY_ACTIVITY_CONTEXT } from '../types';
 import { parseXyneUrlsFromContent } from './helpers';
+
+/** The URLs in a message's sealed content (allUrls fact); empty when the message is gone or has none. */
+async function messageUrls(messageId: string): Promise<string[]> {
+  const message = await db.message.findUnique({
+    where: { messageId },
+    select: { content: true, workspaceId: true },
+  });
+  if (!message?.content) return [];
+  const facts = await readRowFacts('Message', message, { content: { allUrls: derive.allUrls } }, message.workspaceId);
+  return facts.content?.allUrls ?? [];
+}
 
 export const linkPasteToSurface: NudgeDefinition<ActivityEventNudgePayload, NudgeEvaluationContext> =
   {
@@ -22,14 +35,9 @@ export const linkPasteToSurface: NudgeDefinition<ActivityEventNudgePayload, Nudg
         const messageId = typeof meta.messageId === 'string' ? meta.messageId : undefined;
         if (!messageId) return false;
 
-        // Quick check: does the message content contain any URL-like text?
-        const message = await db.message.findUnique({
-          where: { messageId },
-          select: { content: true },
-        });
-
-        if (!message?.content) return false;
-        return /https?:\/\//.test(message.content);
+        // Quick check: does the message content contain any URL? (Sealed text: decided on facts.)
+        const urls = await messageUrls(messageId);
+        return urls.some((url) => /^https?:\/\//.test(url));
       },
     },
     direction: { from: SurfaceAreaType.MESSAGE, to: SurfaceAreaType.MESSAGE },
@@ -60,14 +68,11 @@ export const linkPasteToSurface: NudgeDefinition<ActivityEventNudgePayload, Nudg
 
       if (!messageId) return [];
 
-      const message = await db.message.findUnique({
-        where: { messageId },
-        select: { content: true },
-      });
+      const urls = await messageUrls(messageId);
+      if (urls.length === 0) return [];
 
-      if (!message?.content) return [];
-
-      const refs = parseXyneUrlsFromContent(message.content);
+      // The URLs come from the sealed content's allUrls fact; one per line is text the parser reads back as is.
+      const refs = parseXyneUrlsFromContent(urls.join('\n'));
       if (refs.length === 0) return [];
 
       const candidates: NudgeCandidate[] = [];

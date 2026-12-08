@@ -15,7 +15,8 @@
  * channel-creation time.
  */
 
-import { api, WorkspaceRole } from '@xyne/shared';
+import { WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';

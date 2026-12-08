@@ -1,5 +1,4 @@
 import { randomUUID } from 'crypto';
-import type { Canvas, Ticket } from '@prisma/client';
 import { CanvasRole, TicketReferenceRelation } from '@xyne/shared';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -9,6 +8,8 @@ import { initializeYSweetDoc } from '@/utils/ysweetUtils';
 import { newConnectId } from '@/database/connectGroup';
 import { createCanvasWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
+import type { DbCanvas, DbTicket } from '@/database/db';
+import type { SealedPart, SealedText } from '@/services/encryption/egress';
 
 // Seeded with the spaces-emails tool (seed.ts) — slug behind a constant so a
 // future desk-canvas-specific agent swaps in without touching the dispatch.
@@ -17,7 +18,7 @@ const DESK_CANVAS_AGENT_SLUG = 'ask-ai';
 type DeskThreadCanvasScope = 'chat' | 'email' | 'both';
 
 interface DeskThreadCanvasDispatchInput {
-  ticket: Ticket;
+  ticket: DbTicket;
   user: { id: string; name: string | null; email: string; workspaceId: string };
   scope: DeskThreadCanvasScope;
   includeMerged: boolean;
@@ -44,10 +45,10 @@ export function paragraphBlocks(text: string): BlockNoteBlock[] {
 
 /** A new canvas in the ticket's home channel; the channel's canvases view lists it. */
 async function createTicketCanvas(
-  ticket: Ticket,
+  ticket: DbTicket,
   userId: string,
   workspaceId: string
-): Promise<Canvas> {
+): Promise<DbCanvas> {
   const now = new Date();
   const canvasId = randomUUID();
   // Same atomic canvas + connect_group create every other canvas path uses
@@ -108,7 +109,7 @@ async function createTicketCanvas(
 }
 
 /** Resolve the primary conversation plus any merged-in tickets' conversations. */
-async function resolveConversationIds(ticket: Ticket, includeMerged: boolean): Promise<string[]> {
+async function resolveConversationIds(ticket: DbTicket, includeMerged: boolean): Promise<string[]> {
   const ids = [ticket.conversationId].filter(Boolean) as string[];
   if (!includeMerged) return ids;
 
@@ -124,7 +125,12 @@ async function resolveConversationIds(ticket: Ticket, includeMerged: boolean): P
 
 /** Inlined into the prompt because no MCP tool covers Message rows. `visibleTo
  *  IS NULL` only — the canvas is seen by more people than a private side-note. */
-async function fetchChatTranscript(conversationIds: string[]): Promise<string> {
+/** `items` with `separator` between them, as one SealedText (message bodies stay sealed parts). */
+function joinSealed(items: readonly (SealedPart | SealedText)[], separator: string): SealedText {
+  return items.flatMap((item, index) => [...(index > 0 ? [separator] : []), ...(Array.isArray(item) ? item : [item as SealedPart])]);
+}
+
+async function fetchChatTranscript(conversationIds: string[]): Promise<SealedText> {
   const messages = await db.message.findMany({
     where: { conversationId: { in: conversationIds }, visibleTo: null, isDeleted: false },
     include: { sender: { select: { name: true, displayName: true, email: true } } },
@@ -132,27 +138,31 @@ async function fetchChatTranscript(conversationIds: string[]): Promise<string> {
     take: 501,
   });
   const truncated = messages.length > 500;
-  const rendered = (truncated ? messages.slice(0, 500) : messages)
-    .reverse()
-    .map((msg) => {
+  const rendered = joinSealed(
+    (truncated ? messages.slice(0, 500) : messages).reverse().map((msg) => {
       const who = msg.sender?.displayName || msg.sender?.name || msg.sender?.email || msg.senderId;
       const at = msg.createdAt.toISOString();
-      return `[${at}] ${who}:\n${msg.content}`;
-    })
-    .join('\n\n');
+      // Parts, not a template: the body stays a sealed part.
+      const parts: SealedText = [`[${at}] ${who}:\n`, msg.content];
+      return parts;
+    }),
+    '\n\n',
+  );
   return truncated
-    ? `${rendered}\n\n[…chat truncated: newest 500 of >500 messages shown…]`
+    ? [...rendered, '\n\n[…chat truncated: newest 500 of >500 messages shown…]']
     : rendered;
 }
 
 function buildTask(args: {
-  ticket: Ticket;
+  ticket: DbTicket;
   scope: DeskThreadCanvasScope;
   conversationIds: string[];
-  chatTranscript: string | null;
-}): string {
+  chatTranscript: SealedText | null;
+}): SealedText {
   const { ticket, scope, conversationIds, chatTranscript } = args;
-  const lines: string[] = [
+  // The chat transcript holds sealed message bodies: the task stays a SealedText, opened only
+  // where it leaves the backend.
+  const lines: (string | SealedText)[] = [
     `You are producing a canvas that summarises a support-desk ticket thread so any agent can get up to speed quickly.`,
     ``,
     `Ticket xyneId: ${ticket.xyneId}`,
@@ -168,7 +178,7 @@ function buildTask(args: {
       `For EACH conversation id listed above, call the spaces-emails tool to fetch the full email thread (all messages, participants, timestamps).`
     );
   }
-  if (chatTranscript) {
+  if (chatTranscript && chatTranscript.length > 0) {
     lines.push(
       ``,
       `Chat thread transcript (deterministically fetched, do NOT re-fetch):`,
@@ -183,7 +193,7 @@ function buildTask(args: {
     ``,
     `Respond with ONLY the canvas markdown — no preamble, no code fence.`
   );
-  return lines.join('\n');
+  return joinSealed(lines, '\n');
 }
 
 async function dispatch(input: DeskThreadCanvasDispatchInput): Promise<{ canvasId: string }> {

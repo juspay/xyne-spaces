@@ -11,6 +11,7 @@ import {
   CanvasVisibility,
   SDLC_HUB_KNOWLEDGE_FOLDER,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
@@ -405,7 +406,8 @@ class CanvasAuthService {
       channelId?: string;
       projectId?: string;
       folderId?: string;
-      title?: string;
+      /** Canvas.title is sealed: a composed box is stored as it is. */
+      title?: string | UnreadableString;
       metadata?: Record<string, unknown>;
     }
   ): Promise<void> {

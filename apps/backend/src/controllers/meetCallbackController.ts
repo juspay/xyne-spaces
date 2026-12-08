@@ -7,7 +7,7 @@
  * (see transcriptService.ts for reference)
  */
 
-import type { api, RouteBody } from '@xyne/shared';
+import type { api, RouteBody } from '@xyne/spec';
 
 /** The SAM callback's payload, as its contract checks it (unknown `result` fields kept). */
 export type MeetCallbackPayload = RouteBody<typeof api.meet.callback>;

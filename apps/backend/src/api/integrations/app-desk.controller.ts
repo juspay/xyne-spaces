@@ -1,4 +1,5 @@
-import { api, AppPermissionStatus, AppPermissionType, ChannelRole, ChannelType, isDeskChannelType } from '@xyne/shared';
+import { AppPermissionStatus, AppPermissionType, ChannelRole, ChannelType, isDeskChannelType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { appDeskService } from '@/services/appDeskService';

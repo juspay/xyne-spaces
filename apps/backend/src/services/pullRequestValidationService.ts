@@ -14,6 +14,7 @@ import {
   validateSpecSections,
 } from '@/utils/specValidation';
 import { sanitizeProjectCode, isValidProjectCode, VCSProviderType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { config as appConfig } from '@/config/env';
 
 // PR validation constants (shared by the Bitbucket and GitHub webhook paths)
@@ -63,7 +64,7 @@ interface ValidationResult {
   /** Set when validation failed on infrastructure, not on the PR itself. */
   failureKind?: 'internal-error';
   xyneId?: string;
-  ticketDescription?: string | null;
+  ticketDescription?: UnreadableString | null;
 }
 
 /**
@@ -474,7 +475,15 @@ export class PullRequestValidationService {
       return;
     }
 
-    const spec = validateSpecSections(ticketDescription, sections);
+    // The description is sealed and the check reads its headings against the desk's own list
+    // of sections: that needs a parameterised fact (missing sections, spec heading present),
+    // which does not exist yet. Until it does the check is not evaluated, which passes, as any
+    // non-verdict does above.
+    if (ticketDescription !== null) {
+      await this.postBuildStatus(target, commitHash, 'success', PR_VALIDATION_CONFIG.SPEC_MESSAGES.NOT_EVALUATED, specStatus);
+      return;
+    }
+    const spec = validateSpecSections(null, sections);
 
     if (spec.isValid) {
       await this.postBuildStatus(
