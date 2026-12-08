@@ -6,7 +6,7 @@
 // services (gateway-answers.ts), and only the enums and types those definitions use (enums.ts,
 // types.ts). This is where routes, mutators and compose templates are added and changed.
 export * from './contract/composeTemplates.js';
-export { isMutatorName, mutatorContracts } from './contract/mutators.js';
+export { canvasBlobSchema, canvasStoredContentSchema, isMutatorName, mutatorContracts } from './contract/mutators.js';
 export { GATEWAY_ANSWERS } from './contract/gateway-answers.js';
 export type { GatewayAnswerName } from './contract/gateway-answers.js';
 export type { MutatorName } from './contract/mutators.js';

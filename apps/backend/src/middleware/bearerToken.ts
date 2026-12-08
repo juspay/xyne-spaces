@@ -3,8 +3,8 @@ import jwt from 'jsonwebtoken';
 
 /**
  * The token of an `Authorization: Bearer <token>` header, if the request has one. The one parser
- * for every login that reads a Bearer (the SDK login, the session login on the SDK API, the
- * framework's user-or-app login), so they always agree on whether there is one.
+ * for every login that reads a Bearer (the SDK login, the session login on the SDK API), so they
+ * always agree on whether there is one.
  */
 export function bearerToken(req: Request): string | undefined {
   const header = req.headers.authorization;

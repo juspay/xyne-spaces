@@ -6,7 +6,9 @@ set -euo pipefail
 # git is the source of truth when it can answer, but this also runs inside the Docker build,
 # where .dockerignore keeps .git out of the image — so fall back to the parent of scripts/.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "${SCRIPT_DIR%/*}")"
+# scripts/ sits at the repo root. Not git rev-parse: in a worktree hook GIT_DIR is set, so it
+# answers the cwd and the scan finds no files.
+REPO_ROOT="${SCRIPT_DIR%/*}"
 ROOT="$REPO_ROOT/apps/backend/src"
 ALLOWED_DIR="apps/backend/src/bypassAcl/"
 EXCLUDED_RE='(^|/)(node_modules|dist|build|generated)/'

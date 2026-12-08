@@ -20,6 +20,7 @@ import { applyCustomEmojis, type CustomEmojiRef } from './utils/customEmoji.js';
 import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/llmPromptText.js';
 import { buildMailMime, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
+import { buildCallSummary } from './utils/callSummary.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, reveal, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
 import type { z } from 'zod';
@@ -27,6 +28,8 @@ import type { z } from 'zod';
 type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => string };
 
 export const COMPOSE_BUILDERS: ComposeBuilders = {
+  canvasMarkdown: inputs => JSON.stringify({ markdown: inputs.markdown }),
+  callSummary: inputs => JSON.stringify(buildCallSummary(inputs)),
   // ─── compose ─────────────────────────────────────────────────────────────────────────────────
   forwardedMessage: inputs =>
     buildForwardedMessageContent({

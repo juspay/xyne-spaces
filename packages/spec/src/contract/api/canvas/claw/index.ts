@@ -16,7 +16,8 @@ export const claw = route('/claw', {
    * A canvas from markdown. `title` is encrypted (canvases.title is encrypted at rest; claw sends
    * it through the apps transit proxy, which encrypts it); no facts, the backend only stores it
    * and echoes it back. `markdown` becomes the canvas document in Y-Sweet, not a DB column, so it
-   * stays plain. Title and markdown are required by the backend, which answers its own 400.
+   * stays plain. The backend requires the title and answers its own 400; claw-auth sends no markdown
+   * and writes the content itself after this call.
    */
   create: {
     method: 'POST',
@@ -35,6 +36,7 @@ export const claw = route('/claw', {
       url: z.string(),
       visibility: z.enum(['PUBLIC', 'PRIVATE']),
       channelId: z.string().nullable(),
+      viewAccessId: z.string(),
     }),
   },
   /**

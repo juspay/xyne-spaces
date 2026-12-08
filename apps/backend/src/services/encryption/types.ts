@@ -21,12 +21,6 @@ export type TransitServerKeys = {
   keys: TransitServerKey[];
 };
 
-export type YSweetSocketKey = {
-  nonce: string;
-  keyVersion: number;
-  wrappedKey: string;
-};
-
 /** A canvas doc's storage key sealed to y-sweet (`grant`), and its wrapped form to store. */
 export type YSweetDocKey = {
   wrappedKey: string;
@@ -45,6 +39,8 @@ export type SealYSweetDocKeyInput = {
   keySha256?: string;
   /** The doc's stored wrapped key (`enc-wdek`), used only when its key has no record yet. */
   wrappedKey?: string;
+  /** No object in GCS yet: make a new key. Without it an unknown doc gets 404. */
+  create?: boolean;
 };
 
 export type EncryptBatchItem = {
@@ -121,7 +117,24 @@ export type SealEventTarget =
       method?: string;
       headers?: Record<string, string>;
       timeoutSecs?: number;
-    };
+    }
+  /** Graph sendMail / Gmail upload send with the user's token; `body` is the provider message (MIME for Gmail). */
+  | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string };
+
+/**
+ * A canvas whose text the egress proxy puts in place of `{{canvasRef:<nonce>:N}}` in `body`. `content` is
+ * the DB blob; the proxy decrypts it with its own grant, the backend never sees the text.
+ */
+export type CanvasRef = {
+  canvasId: string;
+  workspaceId: string;
+  content: CanvasBlobEnvelope;
+  maxChars?: number;
+  keep?: 'head' | 'tail';
+  encode?: 'json' | 'base64' | 'base64-mime' | 'raw';
+  /** `raw`: `content` is the call's raw-summary blob (AAD `canvas-raw/v1|<canvasId>`). */
+  aad?: 'content' | 'raw';
+};
 
 export type SealEventInput = {
   proxyClient: { role: 'egress'; version: number };
@@ -130,6 +143,53 @@ export type SealEventInput = {
   /** Whose workspace-DEK values `body` may carry; they are decrypted inside the seal. */
   workspaceId?: string;
   target: SealEventTarget;
+  canvasRefs?: CanvasRef[];
+  /** required with `canvasRefs`; the proxy fills in only `{{canvasRef:<nonce>:N}}` tokens. */
+  canvasRefNonce?: string;
+  replyCanvas?: ReplyCanvas;
+};
+
+/**
+ * call-litellm only: the egress proxy seals the LLM reply under this canvas's key (the
+ * grant Enc put in the seal); `/deliver` returns only that `rawSummary` blob. The backend hands it
+ * to Enc `canvas/reply`, which composes it through the transformer and seals the canvas.
+ */
+export type CanvasReplyCompose = { template: 'callSummary'; inputs: Record<string, unknown> };
+
+export type ReplyCanvas = {
+  canvasId: string;
+  workspaceId: string;
+  compose: CanvasReplyCompose;
+};
+
+/** only `text` is sealed (AAD `canvas-marked/v1|<canvasId>|<id>`); stored as-is in `calls.markedItems`. */
+export type SealedMarkedItem = {
+  type: 'decision' | 'action';
+  timestampSeconds: number;
+  canvasId: string;
+  id: number;
+  text: CanvasBlobEnvelope;
+};
+
+/** An SDK write's sealed canvas content, whose markdown replaces the live doc. */
+export type ApplyCanvasMarkdownInput = { workspaceId: string; canvasId: string; content: CanvasBlobEnvelope };
+
+export type BuildCanvasReplyInput = {
+  workspaceId: string;
+  canvasId: string;
+  /** The egress proxy's `rawSummary` blob (AAD `canvas-raw/v1|<canvasId>`). */
+  reply: CanvasBlobEnvelope;
+  compose: CanvasReplyCompose;
+};
+
+/** `rawSummary`: the untouched reply, for a bot call's webhook as a `raw` canvasRef. */
+export type SealedCanvasReply = {
+  content: CanvasBlobEnvelope;
+  facts: { mentions: string[] };
+  markedItems: SealedMarkedItem[];
+  rawSummary: CanvasBlobEnvelope;
+  /** The live doc's change to the summary, encrypted (Yjs v1, base64), to push to Y-Sweet. */
+  update?: string;
 };
 
 /** Whom a transit operation is for: `authToken` names the auth session whose registered key the encryption service uses. */
@@ -169,6 +229,53 @@ export type GenerateKeyInput = {
  * as it is; `transformResponse` re-encrypts it to the caller's transit key.
  */
 export type WrappedKey = { wrappedKey: string };
+
+/** CanvasContentKey `{"canvasId","key"}` transit-encrypted to the `authToken` session's key; `null`: the canvas has none. */
+export type OpenCanvasContentKeyResult = { wrappedKey: string | null };
+
+export type GrantCanvasKeyToIngressInput = { workspaceId: string; canvasId: string; version: number };
+/** Wrapped to the ingress proxy's pinned key: the backend relays it and cannot open it. */
+export type CanvasProxyGrant = { canvasId: string; grant: string; keyVersion: number };
+
+export type OpenCanvasContentKeyInput = {
+  workspaceId: string;
+  canvasId: string;
+  /** Make the key when the canvas has none (CANVAS_CONTENT_ENCRYPTION_ENABLED only). */
+  create: boolean;
+  /** With `create`: the workspace's org, so Enc can make the workspace canvas DEK when it is missing. */
+  orgId?: string;
+  authToken: string;
+};
+
+/** envelope of a canvas content blob (a version is a copy of one), sealed with CanvasContentKey. */
+export type CanvasBlobEnvelope = {
+  _enc: 'v1';
+  keyVersion: number;
+  data: string;
+  stateHash?: string;
+  contentHash?: string;
+  apply?: 'markdown';
+};
+
+/** A Yjs v1 diff the backend built from its own data, for the encryption service to encrypt. */
+export type EncryptCanvasUpdateInput = {
+  workspaceId: string;
+  canvasId: string;
+  create: boolean;
+  /** With `create`: the workspace's org, so Enc can make the workspace canvas DEK when it is missing. */
+  orgId?: string;
+  update: Uint8Array;
+  document: { blocks: unknown[] | null; markdown: string };
+};
+
+/** `encrypted: false`: the canvas has no key, so its content stays plain. */
+export type EncryptCanvasUpdateResult =
+  | { encrypted: false }
+  | {
+      encrypted: true;
+      update: Uint8Array;
+      content: CanvasBlobEnvelope;
+    };
 
 /** One chunk of a chunked encrypted file container (`@xyne/shared` file-container). */
 export type FileChunk = {
@@ -302,11 +409,6 @@ export interface EncryptionProvider {
   registerTransitClientKey(sessionId: string, clientKey: string): Promise<TransitServerKeys>;
   /** The transit public key the auth session's client registered; `undefined` when none. */
   transitClientKey(sessionId: string): Promise<string | undefined>;
-  /**
-   * A canvas socket key for the session's registered client key: the client derives it from
-   * `nonce` and `keyVersion`, y-sweet unwraps `wrappedKey`. The backend can read neither.
-   */
-  mintYSweetSocketKey(sessionId: string, docId: string): Promise<YSweetSocketKey>;
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
   decryptBatch(values: string[]): Promise<string[]>;
   /**
@@ -389,4 +491,17 @@ export interface EncryptionProvider {
    * same for every later one.
    */
   generateKey(input: GenerateKeyInput): Promise<WrappedKey>;
+  /**
+   * the canvas's CanvasContentKey, transit-encrypted to the browser session of
+   * `authToken`. The backend can't open it.
+   */
+  openCanvasContentKey(input: OpenCanvasContentKeyInput): Promise<OpenCanvasContentKeyResult>;
+  /** encrypts a diff and seals the doc the backend built; never returns the key or stored plaintext. */
+  encryptCanvasUpdate(input: EncryptCanvasUpdateInput): Promise<EncryptCanvasUpdateResult>;
+  /** The ingress proxy's `canvas/service-key` grant, sent with `canvasRefs` in a reply; `null`: the canvas has no key. */
+  grantCanvasKeyToIngress(input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null>;
+  /** Enc opens the proxy's sealed reply, composes the summary canvas through the transformer and seals it. */
+  buildCanvasReply(input: BuildCanvasReplyInput): Promise<Omit<SealedCanvasReply, 'rawSummary'>>;
+  /** The live doc's change to an SDK write's markdown, encrypted (Yjs v1, base64), to push to Y-Sweet. */
+  applyCanvasMarkdown(input: ApplyCanvasMarkdownInput): Promise<{ update: string }>;
 }

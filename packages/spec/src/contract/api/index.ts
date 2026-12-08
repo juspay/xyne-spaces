@@ -522,6 +522,8 @@ export const auth = defineAuth(api, {
   sdlc: 'session',
   canvas: {
     claw: 'app',
+    open: 'session',
+    key: 'session',
     labelSuggestions: 'session',
     labels: 'session',
     addLabels: 'session',
@@ -563,7 +565,6 @@ export const auth = defineAuth(api, {
     review: 'session',
   },
   ysweet: {
-    auth: 'session',
     validate: 'ysweet-token',
   },
   formFieldValues: 'session',
