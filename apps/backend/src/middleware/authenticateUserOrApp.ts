@@ -5,7 +5,8 @@ import { authMiddleware } from './auth';
 import { decrypt } from '@/services/encryptionService';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
-import { clawTransitLane, isAgentAppToken, isAgentBotUser, verifyAgentAppToken } from '@/claw/agentApps';
+import { UserType } from '@xyne/shared';
+import { clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
 
 /**
  * Dual-auth middleware: accepts both regular user auth and app auth.
@@ -112,12 +113,6 @@ async function handleAppAuth(
         res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
         return;
       }
-      // A Claw agent never uses the app's long-lived JWT: only its short-lived Spaces token.
-      if (await isAgentBotUser(verifiedResult.data.userId)) {
-        logger.warn('[AUTH] Long-lived app token refused for a Claw agent');
-        res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
-        return;
-      }
       userId = verifiedResult.data.userId;
       appId = verifiedResult.data.appId;
     }
@@ -125,6 +120,12 @@ async function handleAppAuth(
     const user = await repositories.users.findById(userId);
     if (!user) {
       logger.warn('[AUTH] User not found for app token');
+      res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
+      return;
+    }
+    // A Claw agent never uses the app's long-lived JWT: only its short-lived Spaces token.
+    if (!agent && user.userType === UserType.AGENT) {
+      logger.warn('[AUTH] Long-lived app token refused for a Claw agent');
       res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
       return;
     }

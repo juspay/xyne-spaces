@@ -1,6 +1,5 @@
-import { Prisma } from '@prisma/client'
+import { Prisma, PrismaClient } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import type { Db } from '@/database/db';
 
 /**
  * A Claw user binding (claw/passkeyVouch.ts) belongs to one person (org member), not to a
@@ -11,7 +10,7 @@ export class ClawUserBindingsACL extends BaseQueryACL<
   Prisma.ClawUserBindingWhereInput,
   Prisma.ClawUserBindingUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: Db) {
+  constructor(ctx: ACLContext, prisma: PrismaClient) {
     super(ctx, prisma)
   }
 
