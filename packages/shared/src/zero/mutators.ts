@@ -6158,8 +6158,6 @@ export const mutators = defineMutators({
         content: z.any().optional(),
         timestamp: z.number(),
         participantId: z.string(),
-        // Supply a caller-generated UUID to share with the channel; omit for private copies.
-        channelParticipantId: z.string().optional(),
         // Slack Connect (Phase 1): caller-generated so the optimistic client run and the
         // authoritative server run write the SAME value (a uuid minted inside the mutator
         // would diverge across the two runs). Optional for rolling-deploy safety — when
@@ -6186,7 +6184,6 @@ export const mutators = defineMutators({
           content,
           timestamp,
           participantId,
-          channelParticipantId,
           connectId,
         },
       }) => {
@@ -6243,7 +6240,7 @@ export const mutators = defineMutators({
           });
         }
 
-        // Add creator as participant with OWNER role
+        // Add only the creator; preserving a copy's channel does not grant channel access.
         await tx.mutate.canvas_participants.insert({
           workspaceId: ctx.workspaceId,
           id: participantId,
@@ -6254,20 +6251,6 @@ export const mutators = defineMutators({
           updatedAt: now,
           ...(connectId ? { canvasConnectId: connectId } : {}),
         });
-
-        // Sharing is explicit: preserving a copy's channel is not a sharing grant.
-        if (resolvedChannelId && channelParticipantId) {
-          await tx.mutate.canvas_participants.insert({
-            workspaceId: ctx.workspaceId,
-            id: channelParticipantId,
-            canvasId: id,
-            channelId: resolvedChannelId,
-            role: CanvasRole.VIEWER,
-            joinedAt: now,
-            updatedAt: now,
-            ...(connectId ? { canvasConnectId: connectId } : {}),
-          });
-        }
       },
     ),
     update: defineMutator(

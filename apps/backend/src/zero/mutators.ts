@@ -9486,7 +9486,7 @@ export function createMutators(
     canvas: {
       create: defineContractMutator(
         'canvas.create',
-        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId, channelParticipantId, connectId } }) => {
+        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId, connectId } }) => {
           const now = timestamp;
           const {
             projectId: resolvedProjectId,
@@ -9537,7 +9537,7 @@ export function createMutators(
             });
           }
 
-          // Add creator as participant with OWNER role
+          // Add only the creator; preserving a copy's channel does not grant channel access.
           await tx.mutate.canvas_participants.insert({
             workspaceId: authData.workspaceId,
             id: participantId,
@@ -9549,19 +9549,6 @@ export function createMutators(
             ...(connectId ? { canvasConnectId: connectId } : {}),
           });
 
-          // Sharing is explicit: preserving a copy's channel is not a sharing grant.
-          if (resolvedChannelId && channelParticipantId) {
-            await tx.mutate.canvas_participants.insert({
-              workspaceId: authData.workspaceId,
-              id: channelParticipantId,
-              canvasId: id,
-              channelId: resolvedChannelId,
-              role: CanvasRole.VIEWER,
-              joinedAt: now,
-              updatedAt: now,
-              ...(connectId ? { canvasConnectId: connectId } : {}),
-            });
-          }
           asyncTasks.push(async () => {
             try {
               logger.info('analytics_event', {
