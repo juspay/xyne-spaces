@@ -189,6 +189,13 @@ export type OpenFileChunksInput = TransitCaller & {
   chunks: FileChunk[];
 };
 
+export type OpenPlaintextFileChunksInput = {
+  workspaceId: string;
+  /** The stored file's header (base64). */
+  header: string;
+  chunks: FileChunk[];
+};
+
 /** Re-encrypted chunks, in request order, and the header of the container they belong to. */
 export type FileChunksResult = {
   header: string;
@@ -310,6 +317,11 @@ export interface EncryptionProvider {
   sealFileChunks(input: SealFileChunksInput): Promise<FileChunksResult>;
   /** Chunks of a stored file re-encrypted for the caller's transit key. */
   openFileChunksForTransit(input: OpenFileChunksInput): Promise<FileChunksResult>;
+  /**
+   * Chunks of a stored file as plaintext, for reads while API client encryption is off (clients
+   * then send and receive files as plaintext). The encryption service refuses it otherwise.
+   */
+  decryptFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
   /**
    * The manifest for a client, encrypted with its transit key, as a string to send as is.
    * `null` when there is no manifest (404).
