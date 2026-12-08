@@ -91,7 +91,10 @@ export function requestClawAgentCancel(params: {
       headers: {
         'Content-Type': 'application/json',
         // The user comes from the delegation token; claw-auth ignores x-user-id.
-        ...clawDelegationHeaders(params.userId, { method: 'POST', url, body }),
+        // 'chat' is the purpose claw-auth's cancel contract accepts (T-02), and
+        // this is a chat run's cancel. Declared so a captured token cannot be
+        // replayed against a route that wants a different purpose.
+        ...clawDelegationHeaders(params.userId, { method: 'POST', url, body }, undefined, 'chat'),
         ...serviceAuthHeaders('xyne-claw-auth', 'POST', url),
       },
       body,

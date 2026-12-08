@@ -6,7 +6,7 @@ export interface ClawAgentPrincipal {
   clawAgentId: string;
   name: string;
   botUserId: string;
-  status: 'ACTIVE' | 'DISABLED' | string;
+  status: 'ACTIVE' | 'DISABLED' | (string & {});
 }
 
 /** Claw agents added to the current workspace (Spaces decides; one request for the whole list). */

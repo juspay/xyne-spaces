@@ -84,7 +84,25 @@ export async function startArtifactAppAgentRun(
     key?: string | undefined;
   },
 ): Promise<{ run: ArtifactAppAgentRun }> {
-  return clawRequest(`${BASE}/runs`, { method: 'POST', body: JSON.stringify(input) });
+  // The canonical run-start door (T-01). Identity rides the credential; the
+  // body names only the app (source), the prompt and the agent. Server-side it
+  // is the SAME app flow as before — declared-agent list, one-in-flight per
+  // (viewer, app, key), quota — reached through the one run-start contract, and
+  // the answer keeps the app-run payload (reads and cancel still use the
+  // app-run row id below).
+  return clawRequest(`/api/v2/runs`, {
+    method: 'POST',
+    body: JSON.stringify({
+      input: { text: input.prompt },
+      ...(input.agentSlug ? { agent: input.agentSlug } : {}),
+      source: {
+        type: 'app',
+        ...(input.appId ? { appId: input.appId } : {}),
+        ...(input.attachmentId ? { attachmentId: input.attachmentId } : {}),
+        ...(input.key ? { key: input.key } : {}),
+      },
+    }),
+  });
 }
 
 /**
