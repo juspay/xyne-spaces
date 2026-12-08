@@ -8,7 +8,7 @@ import { haptics } from '@/src/utils/haptics';
 import { openBaseChatRoute } from '@/src/utils/openChatRoute';
 
 import { effectiveVisibility, isUsableHandle } from '../model/channel-fields';
-import { createChannelDraft$ } from '../state/draft-store';
+import { channelPeople, createChannelDraft$ } from '../state/draft-store';
 import { rememberChannelProject } from './use-channel-project';
 import type { HandleStatus } from './use-handle-check';
 
@@ -103,6 +103,7 @@ async function submitChannel(
   isKnownFree: boolean,
 ): Promise<SubmitResult> {
   const draft = createChannelDraft$.peek();
+  const participants = channelPeople.state$.order.peek();
   try {
     if (!isKnownFree) {
       const check = await service.checkDuplicateChannel(handle, projectId);
@@ -111,10 +112,10 @@ async function submitChannel(
     const response = await service.createChannel({
       name: handle,
       description: draft.description.trim(),
-      visibility: effectiveVisibility(draft.visibility, draft.order.length),
+      visibility: effectiveVisibility(draft.visibility, participants.length),
       projectId,
       topicTags: draft.tags,
-      participants: draft.order,
+      participants,
     });
     return { kind: 'created', channelId: response.id };
   } catch (error) {
