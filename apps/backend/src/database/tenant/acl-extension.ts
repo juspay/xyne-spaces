@@ -14,7 +14,8 @@ import { ACLFactory } from '@/database/acl';
 import type { Db } from '@/database/db';
 import { logger } from '@/utils/logger';
 
-type TransactionFrame = { tx: Prisma.TransactionClient; open: boolean };
+/** `denied` holds the first refusal raised inside it; the transaction rolls back on it. */
+type TransactionFrame = { tx: Prisma.TransactionClient; open: boolean; denied?: Error };
 const txStorage = new AsyncLocalStorage<TransactionFrame>();
 
 /**
@@ -26,6 +27,18 @@ export function currentTransactionClient(): Prisma.TransactionClient | undefined
   const frame = txStorage.getStore();
   return frame?.open ? frame.tx : undefined;
 }
+
+/**
+ * Queries inside an interactive transaction are scoped and checked exactly as outside one.
+ * A refusal throws and rolls the whole transaction back, even if the caller catches it.
+ *
+ * Set while the extension runs its own lookups on a transaction client. That client is the
+ * extended one, so without this the lookups would re-enter the hook and recurse.
+ */
+const internalLookup = new AsyncLocalStorage<true>();
+
+/** A refusal raised by this file, as opposed to a database or caller error. */
+export class AclDeniedError extends Error {}
 
 /** Model names (lowercased) with a scalar workspaceId column. */
 const WORKSPACE_MODELS = new Set(
@@ -87,12 +100,12 @@ function notePattern(tag: string, model: string | undefined, operation: string, 
  */
 function deny(model: string, operation: string, reason: string): Error {
   logger.warn('[acl] blocked', { model, operation, reason });
-  return new Error(`No ${model} found for the current workspace`);
+  return new AclDeniedError(`No ${model} found for the current workspace`);
 }
 
 function denyCreate(model: string, operation: string): Error {
   logger.warn('[acl] blocked create', { model, operation, reason: 'canCreate returned false' });
-  return new Error(`Not authorized to create ${model}`);
+  return new AclDeniedError(`Not authorized to create ${model}`);
 }
 
 /**
@@ -199,11 +212,20 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
     query: {
       $allModels: {
         async $allOperations({ model, operation, args, query }) {
-          if (txStorage.getStore()?.open) {
-            // Interactive transactions run on the base client; record what goes through.
-            notePattern('[acl] ran inside a transaction', model, operation);
-            return query(args);
-          }
+          // One of our own lookups, already inside a transaction: let it through untouched.
+          if (internalLookup.getStore()) return query(args);
+
+          const frame = txStorage.getStore();
+          const inTx = !!frame?.open;
+          // Inside a transaction every lookup has to run on the transaction's own connection:
+          // another connection cannot see its uncommitted rows.
+          const lookup = inTx ? (frame!.tx as unknown as PrismaClient) : base;
+          // Async on purpose: a Prisma promise only fires when awaited, and that has to happen
+          // inside the guarded scope.
+          const internal = <R>(fn: () => PromiseLike<R>): Promise<R> =>
+            inTx ? internalLookup.run(true, async () => await fn()) : Promise.resolve(fn());
+
+          const scoped = async () => {
           const ctx = getContextOrNull();
           const ws = currentWorkspaceId();
           // Raw queries carry no model and are handled by their call sites.
@@ -240,14 +262,14 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
                   orgRole: ctx!.orgRole,
                   memberId: ctx!.memberId,
                 },
-                base,
+                lookup,
               );
 
           if (isRead) {
             // Hand the caller's own `where` to the ACL so a single-entity read can scope by the
             // query's connectId/canvasId (Slack Connect canvas-child gate); most ACLs ignore it.
             const queryWhere = (args as { where?: Record<string, unknown> } | undefined)?.where;
-            let aclWhere = acl ? ((await acl.getWhereClause(queryWhere)) as Record<string, unknown> | null) : null;
+            let aclWhere = acl ? ((await internal(() => acl.getWhereClause(queryWhere))) as Record<string, unknown> | null) : null;
             if (!aclWhere) {
               // Reached when the table's ACL expressed no opinion, or the caller is a
               // service actor: fall back to plain workspace scope.
@@ -315,11 +337,11 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             // findFirst on the base client.
             const a = (args ?? {}) as Record<string, unknown> & { where?: object };
             const where = a.where ? { AND: [toWhereInput(model, a.where), aclWhere] } : aclWhere;
-            const delegate = (base as unknown as Record<
+            const delegate = (lookup as unknown as Record<
               string,
               { findFirst: (x: unknown) => Promise<unknown> }
             >)[camel];
-            const row = await delegate.findFirst({ ...a, where });
+            const row = await internal(() => delegate.findFirst({ ...a, where }));
             if (!row && operation === 'findUniqueOrThrow') {
               throw deny(model, operation, 'no row matched the relational ACL');
             }
@@ -333,7 +355,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             for (const row of rows) {
               reportForeignWorkspace(model, operation, row, ws);
               if (acl) {
-                const ok = await acl.canCreate(row as Record<string, unknown>);
+                const ok = await internal(() => acl.canCreate(row as Record<string, unknown>));
                 if (!ok) throw denyCreate(model, operation);
               }
             }
@@ -349,7 +371,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           // Hand the caller's own `where` to the ACL so a single-entity write can scope by the
           // query's connectId/canvasId (Slack Connect canvas-child gate); most ACLs ignore it.
           const mutateQueryWhere = (args as { where?: Record<string, unknown> } | undefined)?.where;
-          let mutateWhere = acl ? ((await acl.getMutateWhere(mutateQueryWhere)) as Record<string, unknown> | null) : null;
+          let mutateWhere = acl ? ((await internal(() => acl.getMutateWhere(mutateQueryWhere))) as Record<string, unknown> | null) : null;
           if (!mutateWhere) {
             // Service actors only — see the read branch.
             if (!isWorkspaceScopedModel(model)) {
@@ -375,7 +397,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             return query({ ...a, where } as typeof args);
           }
 
-          const delegate = (base as unknown as Record<string, ModelDelegate>)[camel];
+          const delegate = (lookup as unknown as Record<string, ModelDelegate>)[camel];
 
           // Upsert: create-or-update — authorize whichever branch will actually run.
           if (isUpsert) {
@@ -385,10 +407,10 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             if (ctx?.actor !== 'system' && isWorkspaceScopedModel(model)) {
               reportWorkspaceReassignment(model, operation, a.update, ws);
             }
-            const scoped = toWhereInput(model, a.where);
-            const inScope = await delegate.count({ where: { AND: [scoped, mutateWhere] } });
+            const target = toWhereInput(model, a.where);
+            const inScope = await internal(() => delegate.count({ where: { AND: [target, mutateWhere] } }));
             if (inScope === 0) {
-              const exists = await delegate.count({ where: scoped });
+              const exists = await internal(() => delegate.count({ where: target }));
               if (exists > 0) {
                 // The row exists, but not in the caller's scope — an upsert would update it.
                 throw deny(model, operation, 'upsert target in another workspace');
@@ -396,7 +418,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
               // Row doesn't exist → this upsert will insert; gate it like a create.
               reportForeignWorkspace(model, operation, a.create, ws);
               if (acl) {
-                const ok = await acl.canCreate((a.create ?? {}) as Record<string, unknown>);
+                const ok = await internal(() => acl.canCreate((a.create ?? {}) as Record<string, unknown>));
                 if (!ok) throw denyCreate(model, operation);
               }
             }
@@ -406,11 +428,22 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           // Single update/delete by unique key: Prisma forbids a non-unique/relational where
           // here, so pre-authorize the target row with a scoped count on the base client.
           const a = (args ?? {}) as { where?: object };
-          const n = await delegate.count({ where: { AND: [toWhereInput(model, a.where), mutateWhere] } });
+          const n = await internal(() => delegate.count({ where: { AND: [toWhereInput(model, a.where), mutateWhere] } }));
           if (n === 0) {
             throw deny(model, operation, 'target row not in the caller\'s scope');
           }
           return query(args);
+          };
+
+          if (!inTx) return scoped();
+          try {
+            return await scoped();
+          } catch (err) {
+            // Remember the refusal on the transaction so it rolls back even if the caller
+            // swallows this error.
+            if (err instanceof AclDeniedError) frame!.denied ??= err;
+            throw err;
+          }
         },
       },
     },
@@ -425,7 +458,10 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           return runTransaction(async (tx: Prisma.TransactionClient) => {
             const frame: TransactionFrame = { tx, open: true };
             try {
-              return await txStorage.run(frame, () => fn(tx));
+              const result = await txStorage.run(frame, () => fn(tx));
+              // A refusal the callback caught must not commit: throwing here rolls back.
+              if (frame.denied) throw frame.denied;
+              return result;
             } finally {
               frame.open = false;
             }
