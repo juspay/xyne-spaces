@@ -1,5 +1,4 @@
-import { useValue } from '@legendapp/state/react';
-import { Activity, useCallback, useMemo, type ReactElement } from 'react';
+import { useCallback, useMemo, type ReactElement } from 'react';
 import { Redirect, Tabs } from 'expo-router';
 import { Platform, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -9,7 +8,6 @@ import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-
 import { WorkspaceDrawer } from '@/src/components/workspace-drawer';
 import { AppTabBar, TabScreens, useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
 import { TabBarMetricsContext } from '@/src/hooks/tabBarMetrics';
-import { tabsSetAside$ } from '@/src/features/settings/theme-screen-open';
 import { CustomizeTrayView } from '@/src/features/tab-customization';
 import { Tray, useTray } from '@/src/ui/tray';
 import { isFlagOn } from '@/src/flags';
@@ -91,10 +89,6 @@ export default function SpacesLayout(): ReactElement {
     () => ({ flex: 1, backgroundColor: sceneBackground }),
     [sceneBackground],
   );
-  // Covered by Settings › Theme after a theme change: hidden, so a switch
-  // doesn't re-render every tab behind it. It catches up once, after the Theme
-  // screen has closed.
-  const setAside = useValue(tabsSetAside$);
 
   // The mirror of the guard in `(tabs)/_layout.tsx`. One flag decides, so the
   // two can never both redirect. Below the hooks, not above: an early return
@@ -104,9 +98,8 @@ export default function SpacesLayout(): ReactElement {
   }
 
   return (
-    <Activity mode={setAside ? 'hidden' : 'visible'}>
-      <WorkspaceDrawer>
-        {/*
+    <WorkspaceDrawer>
+      {/*
         Paints the shell's own background, so a frame with no scene attached
         still has something to show.
 
@@ -121,35 +114,34 @@ export default function SpacesLayout(): ReactElement {
         Inside the drawer content on purpose: this translates with the content
         under 'slide', so the drawer's corners still reveal the wrapper.
       */}
-        <View style={shellStyle}>
-          <SpacesHeaderProvider>
-            <Tray.Root defaultView='customize'>
-              <SpacesTabs screenOptions={screenOptions} />
-              {/*
+      <View style={shellStyle}>
+        <SpacesHeaderProvider>
+          <Tray.Root defaultView='customize'>
+            <SpacesTabs screenOptions={screenOptions} />
+            {/*
               List FABs and their dim render through this host so they can cover
               the header and the bar, which they cannot do from inside a scene.
               After <Tabs> so it paints above the bar. The tray below is a native
               presentation, so it covers the FABs on its own.
             */}
-              <PortalHost name={TAB_OVERLAY_PORTAL_HOST} />
-              {/*
+            <PortalHost name={TAB_OVERLAY_PORTAL_HOST} />
+            {/*
               The surfaces the quick-action button opens. One copy for the
               shell, not one per tab — see `QuickActionSheets`.
             */}
-              <QuickActionSheets />
-              {/*
+            <QuickActionSheets />
+            {/*
               Not draggable. Morphlet's card pans as one native gesture, which
               wins over the list's own press-and-hold reorder, so holding a row
               moved the tray instead. Dismissal is the close button, Save and
               the backdrop.
             */}
-              <Tray.Content draggable={false}>
-                <CustomizeTrayView />
-              </Tray.Content>
-            </Tray.Root>
-          </SpacesHeaderProvider>
-        </View>
-      </WorkspaceDrawer>
-    </Activity>
+            <Tray.Content draggable={false}>
+              <CustomizeTrayView />
+            </Tray.Content>
+          </Tray.Root>
+        </SpacesHeaderProvider>
+      </View>
+    </WorkspaceDrawer>
   );
 }

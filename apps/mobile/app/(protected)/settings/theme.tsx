@@ -3,7 +3,6 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useRef,
   type ReactElement,
@@ -37,10 +36,6 @@ import {
   SettingsSectionHeader,
 } from '@/src/features/settings/settings-list';
 import { SettingsScreen } from '@/src/features/settings/settings-screen';
-import {
-  releaseTabsAfterTransition,
-  setTabsAside,
-} from '@/src/features/settings/theme-screen-open';
 import { Radio } from '@/src/ui/radio';
 import { SelectionOutline } from '@/src/ui/selection-outline';
 import { cn } from '@/src/utils/cn';
@@ -61,10 +56,7 @@ const LastTouchContext = createContext<RefObject<Point> | null>(null);
 function useRevealChange(): (towardsLight: boolean, change: () => void) => void {
   const lastTouch = useContext(LastTouchContext);
   return (towardsLight: boolean, change: () => void): void => {
-    void revealThemeChange(lastTouch?.current ?? { x: 0, y: 0 }, !towardsLight, () => {
-      setTabsAside();
-      change();
-    });
+    void revealThemeChange(lastTouch?.current ?? { x: 0, y: 0 }, !towardsLight, change);
   };
 }
 
@@ -299,7 +291,7 @@ function AppearanceRows(): ReactElement {
               const from = theme$.mode.peek();
               const to = resolvePreference(option.value);
               // The same mode on screen (System while the device matches):
-              // nothing to reveal or set aside.
+              // nothing to reveal.
               if (from === to) {
                 setThemeMode(option.value);
                 return;
@@ -316,10 +308,6 @@ function AppearanceRows(): ReactElement {
 
 export default function ThemeSettingsScreen(): ReactElement {
   const lastTouch = useRef<Point>({ x: 0, y: 0 });
-
-  // Only a theme change sets the tabs aside; they come back once this
-  // screen's closing animation is over, so their catch-up never holds up Back.
-  useEffect(() => releaseTabsAfterTransition, []);
 
   return (
     <LastTouchContext.Provider value={lastTouch}>

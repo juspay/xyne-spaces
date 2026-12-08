@@ -1,18 +1,9 @@
 import { Stack } from 'expo-router';
 import type { ReactElement } from 'react';
 
-import { onScreenAppeared } from '@/src/features/settings/theme-screen-open';
-
-// A screen here that has finished appearing: whatever closed over it is gone.
-const SCREEN_LISTENERS = {
-  transitionEnd: (event: { data?: { closing?: boolean } }): void => {
-    if (event.data?.closing === false) onScreenAppeared();
-  },
-};
-
 export default function SettingsLayout(): ReactElement {
   return (
-    <Stack screenOptions={{ headerShown: false }} screenListeners={SCREEN_LISTENERS}>
+    <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name='index' options={{ title: 'Settings' }} />
       <Stack.Screen name='theme' options={{ title: 'Theme' }} />
       <Stack.Screen name='online-status' options={{ title: 'Online status' }} />
