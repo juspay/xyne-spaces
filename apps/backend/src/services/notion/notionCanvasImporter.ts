@@ -9,8 +9,7 @@
  * page's Notion creator. Every canvas is private: owned by its Notion creator, mapped to a Spaces user
  * by email. A page whose creator isn't on Spaces goes to an importer with full access to it (they own
  * it until the creator joins and imports); otherwise it isn't imported. The importer joins others' pages
- * with their Notion level: full access → owner, can edit → editor, otherwise viewer (can comment too, until the
- * Commenter role, #3951, lands).
+ * with their Notion level: full access → owner, can edit → editor, can comment → commenter, otherwise viewer.
  *
  * Re-runnable: each canvas is keyed by its Notion page id (metadata.notionImport.key), so a later
  * run updates the same canvas — never a second copy.
@@ -86,7 +85,7 @@ export type NotionPageAccess = 'full' | 'edit' | 'comment' | 'view';
  */
 export interface NotionImportPlan {
   userId: string;
-  /** Per page key the importer didn't create: full → owner, edit → editor, comment/view → viewer (Commenter: #3951). */
+  /** Per page key the importer didn't create: full → owner, edit → editor, comment → commenter, view → viewer. */
   access?: Record<string, NotionPageAccess>;
   notionWorkspaceId?: string;
   /** From Organise, per page key. Pages left out keep their place (or go to My Canvases when new). */
@@ -146,6 +145,7 @@ interface Placement {
   projectId: string | null;
   ownerIds: string[]; // first one is the canvas creator; then the importer, when they have full access in Notion
   editorIds: string[]; // the importer, on others' pages they can edit in Notion
+  commenterIds: string[]; // the importer, on others' pages they can comment on (not edit) in Notion
   viewerIds: string[]; // the importer, on others' pages they can only view in Notion
   creatorKnown: boolean; // ownerIds[0] is the page's Notion creator; false: the importer (full access, creator not on Spaces)
   placed?: boolean; // chosen on Organise by someone allowed to place it (applies to an existing canvas too)
@@ -395,12 +395,13 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
     // in Notion too), can view → viewer, anything else → editor. The creator stays the canvas's creator.
     const level = joins ? plan.access?.[node.key] : undefined;
     const coOwner = joins && level === 'full';
-    // Can comment → viewer for now: Spaces' Commenter role is its own PR (#3951); then comment → commenter.
-    const viewOnly = joins && (level === 'view' || level === 'comment');
+    const commentOnly = joins && level === 'comment';
+    const viewOnly = joins && level === 'view';
     const base: Placement = {
       channelId: null, projectId: null,
       ownerIds: coOwner ? [owner, userId] : [owner],
-      editorIds: joins && !coOwner && !viewOnly ? [userId] : [],
+      editorIds: joins && !coOwner && !commentOnly && !viewOnly ? [userId] : [],
+      commenterIds: commentOnly ? [userId] : [],
       viewerIds: viewOnly ? [userId] : [],
       creatorKnown: Boolean(creator),
     };
@@ -666,7 +667,7 @@ interface StoredNotionMeta {
 function importMeta(placement: Placement, plan: NotionImportPlan): Pick<StoredNotionMeta, 'seenBy' | 'granted' | 'notionWorkspaceId'> {
   return {
     seenBy: [plan.userId],
-    granted: uniqueIds([...placement.ownerIds, ...placement.editorIds, ...placement.viewerIds]),
+    granted: uniqueIds([...placement.ownerIds, ...placement.editorIds, ...placement.commenterIds, ...placement.viewerIds]),
     ...(plan.notionWorkspaceId ? { notionWorkspaceId: plan.notionWorkspaceId } : {}),
   };
 }
@@ -1160,7 +1161,8 @@ async function findOrCreateCanvasLocked(
     if (p.ownerIds[0] !== t.userId) {
       const role = p.ownerIds.includes(t.userId)
         ? CanvasRole.OWNER
-        : p.viewerIds.includes(t.userId) ? CanvasRole.VIEWER : CanvasRole.EDITOR;
+        : p.viewerIds.includes(t.userId) ? CanvasRole.VIEWER
+          : p.commenterIds.includes(t.userId) ? CanvasRole.COMMENTER : CanvasRole.EDITOR;
       await ensureOwners(existing.id, [t.userId], t.workspaceId, role);
     }
     return { id: existing.id, created: false };
@@ -1198,6 +1200,7 @@ async function findOrCreateCanvasLocked(
   );
   await ensureOwners(canvasId, p.ownerIds, t.workspaceId);
   await ensureOwners(canvasId, p.editorIds, t.workspaceId, CanvasRole.EDITOR);
+  await ensureOwners(canvasId, p.commenterIds, t.workspaceId, CanvasRole.COMMENTER);
   await ensureOwners(canvasId, p.viewerIds, t.workspaceId, CanvasRole.VIEWER);
   return { id: canvasId, created: true };
 }
