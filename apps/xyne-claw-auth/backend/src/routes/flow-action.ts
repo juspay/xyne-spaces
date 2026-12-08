@@ -28,7 +28,7 @@ import { EVENT_HEADER } from "../lib/spaces-delegation.js";
 import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import { goalRunPayloadForPersist } from "../lib/goal-run-payload.js";
-import { actorFromFlowClick, isVerifiedActor, type VerifiedActor } from "../lib/run-actor.js";
+import { actorForAgentCall, actorFromFlowClick, isVerifiedActor, type VerifiedActor } from "../lib/run-actor.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
 import type { FlowDefinition } from "xyne-claw-shared";
@@ -2020,7 +2020,41 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         fastMode: fastModeEnabled,
       };
 
-      const run = await runFor(dispatchPayload, { userId: callerUserId, ...(flowActor ? { actor: flowActor } : {}) });
+      // This run needs `eventType: APP_MENTIONED` — the runtime gates the spaces
+      // subagent and the thread presentation tools on it — and flowCard is
+      // granted no event type. So mint the narrower agentCall actor, which is
+      // reached only here: after the HMAC check, the actionId check, the
+      // one-shot claim, and the enabled + visibility-filtered target lookup
+      // above have ALL passed. The minter re-derives the signed payload from
+      // these arguments, so it cannot be handed a card verified for another
+      // target.
+      const agentCallActor = actorForAgentCall({
+        clickActor: flowActor,
+        callerUserId,
+        targetAgentSlug: targetAgent.slug,
+        targetAgentOrgId: targetAgent.orgId,
+        card: { proposerAgentSlug, conversationId: proposalConversationId, task, signature },
+        verifyCardSignature: verifyActionSignature,
+      });
+      if (flowActor && !agentCallActor.ok) {
+        // A verified click that still could not mint: a real divergence worth
+        // seeing. No click token at all is the legacy route, not a divergence.
+        log.warn(`[flow-action] agent-call stayed on the direct call (${agentCallActor.error})`);
+      }
+      // The subject is the TOKEN's user and org. Never targetAgent.orgId: that
+      // descends from the card's UNSIGNED spacesAppId (the proposer lookup takes
+      // no org argument), and the equality the minter enforces is what keeps it
+      // out of the run's authority instead of promoting it into it.
+      const clickUserId = flowActor?.userId;
+      const clickOrgId = flowActor?.orgId;
+      const run =
+        agentCallActor.ok && clickUserId && clickOrgId
+          ? await dispatchSpacesRun({
+              actor: agentCallActor.actor,
+              subject: { userId: clickUserId, orgId: clickOrgId },
+              body: stripIdentityFields(dispatchPayload),
+            })
+          : await runFor(dispatchPayload, { userId: callerUserId, ...(flowActor ? { actor: flowActor } : {}) });
       if (!run.ok) {
         const { drainNextQueued } = await import("./webhook.js");
         await drainNextQueued(proposalConversationId, targetAgent.slug, slotToken).catch(() => {});

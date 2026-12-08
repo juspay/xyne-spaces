@@ -45,6 +45,7 @@ export type SpacesActor =
   | { kind: "automation"; userId: string; orgId: string; agentSlug: string }
   | { kind: "continuation"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
   | { kind: "goalRefire"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
+  | { kind: "chainHandoff"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
   | { kind: "artifactApp"; userId: string; orgId: string; agentSlug: string }
   | { kind: "spacesMention"; userId: string; orgId: string; agentSlug: string; verifiedSenderId: string }
   | { kind: "flowCard"; userId: string; orgId?: string; agentSlug: string | undefined }
@@ -254,6 +255,32 @@ export function capabilitiesForKind(kind: SpacesActorKind): ActorCapabilities {
         skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: [...MENTION_EVENTS],
+        triggerSources: [],
+      };
+    /**
+     * The next agent in a chain workflow, handed off when the previous one
+     * finished (routes/webhook.ts, selectNextWorkflowEdge).
+     *
+     * Separate from `agentTrigger` — which the failure chain also holds —
+     * because the two need different things and one grant would have to be the
+     * union. A handoff runs in the SAME thread as a thread mention, so it needs
+     * EVENT_TYPE (the runtime gates the spaces subagent and the presentation
+     * catalog on APP_MENTIONED) and PROGRESS (without it progressTargetOf
+     * yields nothing and the handed-off agent reports no live progress). The
+     * failure chain sends neither, so widening agentTrigger would hand it an
+     * event type it never uses.
+     *
+     * skipOwnershipBackstop stays FALSE. Unlike the failure chain a handoff DOES
+     * send a conversationId, so the backstop genuinely runs for it today; this
+     * kind exists to carry two body fields, not to buy an exemption from it.
+     */
+    case "chainHandoff":
+      return {
+        runShaping: true,
+        bodyTrust: true,
+        skipOwnershipBackstop: false,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
+        eventTypes: ["APP_MENTIONED"],
         triggerSources: [],
       };
     case "artifactApp":
@@ -545,6 +572,90 @@ export async function actorFromFlowClick(args: RawEventInput): Promise<FlowClick
 }
 
 /**
+ * The actor for an agent-call card click — a `flowCard` click upgraded to the
+ * one capability that operation needs, and nothing else.
+ *
+ * WHY AN UPGRADE AT ALL. The run this dispatches must carry
+ * `eventType: APP_MENTIONED`, which the runtime reads twice: it gates injecting
+ * the `spaces` subagent (xyne-claw routes/run.ts) and the thread presentation
+ * tools (xyne-claw presentation-catalog.ts, an explicit allowlist). Without it
+ * the called agent cannot read the room and cannot post cards. `flowCard` is
+ * granted no event type at all, so the capability has to come from somewhere —
+ * and widening `flowCard` would hand it to every other card click too.
+ *
+ * WHAT JUSTIFIES IT. Not "the clicker could have @-mentioned the agent
+ * instead" — that was investigated and is FALSE in both directions: the mention
+ * path authorises on Spaces app installation and the agent's own invocation
+ * whitelist, with no scope/owner/shares predicate and no admin bypass, while
+ * this path authorises on scope/owner/shares with an unrestricted predicate for
+ * CLAW_ADMINs. Neither is a subset of the other, so equivalence proves nothing.
+ *
+ * What justifies it is the card's own provenance: an ES256 Spaces click token
+ * whose purpose is `event:flow_action`, whose jti is claimed so it cannot be
+ * replayed, from an ACTIVE principal in the token's workspace (all above, in
+ * actorFromFlowClick) — plus claw-auth's OWN hmac over the card payload, which
+ * proves the target slug and task were minted by propose-agent-call rather than
+ * composed by a caller. What the grant buys is narrow: one field with one legal
+ * value, changing how the run is TOOLED, never who may run it or which agent
+ * runs. Those stay with the run layer's unconditional invocation whitelist and
+ * `(org, slug)` resolution (lib/start-run.ts), which no actor can influence.
+ *
+ * The signed payload is rebuilt HERE from these arguments rather than accepted
+ * ready-made, so a caller cannot verify one card and mint for another target.
+ * `verifyCardSignature` is injected because the hmac lives in routes/mcp.ts and
+ * this module must not import a route; the single call site is what keeps the
+ * ordering honest, and a mutation control proves removing it is detected.
+ */
+export function actorForAgentCall(args: {
+  /** The actor this click already produced. Re-checked, not assumed. */
+  clickActor: unknown;
+  /** The route's own resolution of the clicker, from the click context. */
+  callerUserId: string | undefined;
+  /** Slug + org of the server-resolved, enabled, visibility-filtered target row. */
+  targetAgentSlug: string;
+  targetAgentOrgId: string;
+  card: { proposerAgentSlug: string; conversationId: string; task: string; signature: string };
+  verifyCardSignature: (payload: Record<string, unknown>, signature: string) => boolean;
+}): SpacesActorResult {
+  const click = args.clickActor;
+  if (!isVerifiedActor(click) || click.kind !== "flowCard") {
+    return { ok: false, status: 401, error: "agent-call requires a verified flow click" };
+  }
+  // The clicker resolved two ways — workspace-scoped in the click token
+  // (clawUserFor) and unscoped from the click context — must agree. A divergence
+  // is not something to pick a winner from.
+  if (!args.callerUserId || click.userId !== args.callerUserId) {
+    return { ok: false, status: 403, error: "the click does not belong to this caller" };
+  }
+  // The token-proven org must be the org the target was resolved in. The target's
+  // org is NOT used as the subject: it descends from the card's unsigned
+  // spacesAppId, so this comparison is what keeps that field out of the run's
+  // authority rather than promoting it into it.
+  if (!click.orgId || !args.targetAgentOrgId || click.orgId !== args.targetAgentOrgId) {
+    return { ok: false, status: 403, error: "the click's org is not the target agent's" };
+  }
+  const signed = {
+    actionType: "agent-call",
+    targetAgentSlug: args.targetAgentSlug,
+    task: args.card.task,
+    proposerAgentSlug: args.card.proposerAgentSlug,
+    conversationId: args.card.conversationId,
+  };
+  if (!args.card.signature || !args.verifyCardSignature(signed, args.card.signature)) {
+    return { ok: false, status: 401, error: "agent-call card signature does not cover this run" };
+  }
+  return {
+    ok: true,
+    actor: seal({
+      kind: "agentCall",
+      userId: click.userId,
+      orgId: click.orgId,
+      agentSlug: args.targetAgentSlug,
+    }),
+  };
+}
+
+/**
  * What a verified Spaces event yields at the mention surface.
  *
  * Three outcomes, because the route has always had three answers and this moves
@@ -642,7 +753,7 @@ function purposeMatchesBody(purpose: string | undefined, rawBody: Buffer): boole
  */
 export async function actorFromResultCallback(
   sessionId: string,
-  kind: "continuation" | "agentTrigger" | "goalRefire",
+  kind: "continuation" | "agentTrigger" | "goalRefire" | "chainHandoff",
 ): Promise<SpacesActorResult> {
   if (!sessionId) return { ok: false, status: 400, error: "sessionId is required" };
   let run: Awaited<ReturnType<typeof agentRunRepository.findBySessionId>>;

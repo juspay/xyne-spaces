@@ -616,7 +616,7 @@ import {
  */
 export async function resultCallbackActor(
   sessionId: string,
-  kind: "continuation" | "agentTrigger",
+  kind: "continuation" | "agentTrigger" | "chainHandoff",
 ): Promise<VerifiedActor | undefined> {
   const resolved = await actorFromResultCallback(sessionId, kind);
   if (resolved.ok) return resolved.actor;
@@ -2947,8 +2947,8 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           });
           const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, payload.attachments ?? []);
 
-          const handoffActor = await resultCallbackActor(sessionId, "agentTrigger");
-          const run = await runFor({
+          const handoffActor = await resultCallbackActor(sessionId, "chainHandoff");
+          const handoffBody = {
             userId: ctx.senderId,
             task: interpolatedTask,
             context: handoffContext,
@@ -2960,7 +2960,33 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
             callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
             progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-          }, { userId: ctx.senderId, ...(handoffActor ? { actor: handoffActor } : {}) });
+          };
+          // The hop acts for the SENDER, in the org the finishing run ran in —
+          // never the target agent's own org, which is why the subject is built
+          // from ctx and the target row only supplies a slug. Both are compared
+          // against the actor first: the actor's identity is the AgentRun row of
+          // the run that just finished, and a chain that no longer agrees with
+          // its own session is not something to pick a winner from.
+          //
+          // chainHandoff rather than agentTrigger because this body carries
+          // eventType and progressUrl, which agentTrigger is not granted and
+          // must not be — the failure chain holds that kind and sends neither.
+          const handoffEligible =
+            handoffActor &&
+            isVerifiedActor(handoffActor) &&
+            handoffActor.userId === ctx.senderId &&
+            !!ctx.agentOrgId &&
+            handoffActor.orgId === ctx.agentOrgId;
+          const run = handoffEligible
+            ? await dispatchSpacesRun({
+                actor: handoffActor,
+                subject: { userId: ctx.senderId, orgId: ctx.agentOrgId },
+                body: stripIdentityFields(handoffBody),
+              })
+            : await runFor(handoffBody, {
+                userId: ctx.senderId,
+                ...(handoffActor ? { actor: handoffActor } : {}),
+              });
 
           if (!run.ok) { log.error(`Chain trigger HTTP ${run.status}: ${run.error}`); return; }
 

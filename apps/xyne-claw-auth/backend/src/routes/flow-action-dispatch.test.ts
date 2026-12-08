@@ -32,6 +32,8 @@ const probes = vi.hoisted(() => ({
   startRun: [] as Array<Record<string, unknown>>,
   /** What persistGoalStart stored — the ActiveGoal payload a refire replays. */
   persistedGoals: [] as Array<Record<string, unknown>>,
+  /** registerRunRecovery calls — recorded, not swallowed, so run durability is asserted. */
+  recovery: [] as Array<Record<string, unknown>>,
 }));
 const state = vi.hoisted(() => ({
   /** The server-side question record `getQuestion` returns. */
@@ -42,6 +44,8 @@ const state = vi.hoisted(() => ({
   scopedSuffix: "",
   /** Non-empty => the subject's org differs from the actor's. */
   subjectOrg: "",
+  /** Set => the run layer refuses, to prove a boundary refusal is terminal. */
+  startRunRefusal: null as null | Record<string, unknown>,
   /** The outstanding plan card `getActivePlanCard` returns. */
   activePlan: null as null | Record<string, unknown>,
   /** The conversation session, whose senderId owns the plan. */
@@ -57,6 +61,9 @@ vi.mock("../config.js", () => ({
     spacesAppUrl: "https://spaces.invalid",
     encryptionKey: "test-encryption-key-32-bytes-aaaaaa",
     xyneClawS2sKey: "k",
+    runRecoveryMaxRetries: 1,
+    runRecoveryTimeoutMs: 1000,
+    runRecoveryBackoffMs: 10,
     get spacesDelegationPublicKeys() {
       return state.keys;
     },
@@ -134,7 +141,10 @@ vi.mock("../lib/run-control.js", () => ({
 vi.mock("../lib/start-run.js", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   startRun: vi.fn(async (input: Record<string, unknown>) => {
+    // Recorded BEFORE the refusal check, so "it reached the boundary and was
+    // refused" is distinguishable from "it never reached the boundary".
     probes.startRun.push(input);
+    if (state.startRunRefusal) return state.startRunRefusal;
     return { ok: true, sessionId: `sess-b${probes.startRun.length}` };
   }),
 }));
@@ -177,6 +187,16 @@ vi.mock("./mcp.js", () => ({
   verifyActionSignature: vi.fn(() => state.signatureOk),
   verifyActionSignatureAny: vi.fn(() => state.signatureOk),
   writeActionPayload: vi.fn(() => ({})),
+}));
+
+// Background run-durability bookkeeping the agent-call tail awaits. It is a
+// queue-backed worker module, not part of the authorization path under test,
+// and left real it never settles here.
+vi.mock("../queue/run-recovery-worker.js", () => ({
+  registerRunRecovery: vi.fn(async (params: Record<string, unknown>) => {
+    probes.recovery.push(params);
+  }),
+  runRecoveryWorker: null,
 }));
 
 vi.mock("./pending-questions.js", () => ({
@@ -370,9 +390,11 @@ beforeEach(() => {
   probes.runFor.length = 0;
   probes.startRun.length = 0;
   probes.persistedGoals.length = 0;
+  probes.recovery.length = 0;
   state.signatureOk = true;
   state.scopedSuffix = "";
   state.subjectOrg = "";
+  state.startRunRefusal = null;
   state.activePlan = null;
   state.priorCtx = null;
   // The server-side record agrees with the card by default.
@@ -749,5 +771,236 @@ describe("site 13: the plan card goes through the shared boundary", () => {
     expect(viaBoundary).toHaveLength(0);
     expect(runs).toHaveLength(1);
     expect(runs[0]!.body["orgId"]).toBe("org-OTHER");
+  });
+});
+
+/**
+ * Site 11 — the agent-call card. One agent proposes running another; a user
+ * clicks Run. This is the only flow path that needs `eventType: APP_MENTIONED`,
+ * which `flowCard` is granted none of, so it mints the narrower `agentCall`
+ * actor from the same verified click plus the card's own hmac.
+ */
+async function clickAgentCall(
+  opts: { actionId?: string; messageId?: string; envelopeUserId?: string; targetSlug?: string } = {},
+) {
+  probes.runFor.length = 0;
+  probes.startRun.length = 0;
+  const n = ++jtiSeq;
+  const conv = `conv-${n}`;
+  const body = {
+    actionId: opts.actionId ?? "agent-call-run",
+    context: {
+      flowJSON: {
+        data: {
+          actionType: "agent-call",
+          targetAgentSlug: opts.targetSlug ?? "helper",
+          targetAgentName: "Helper",
+          proposerAgentSlug: "proposer",
+          spacesAppId: "app-1",
+          conversationId: conv,
+          channelId: "c-1",
+          task: "run the thing",
+          signature: "card-hmac",
+        },
+      },
+      messageId: opts.messageId ?? `m-call-${n}`,
+      conversationId: conv,
+      userId: opts.envelopeUserId ?? "spaces-clicker",
+    },
+  };
+  const bytes = Buffer.from(JSON.stringify(body), "utf8");
+  const res = await fetch(`${baseUrl}/flow/agent/p-1/action`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-spaces-event": await clickToken(bytes) },
+    body: bytes,
+  });
+  const mine = <T extends { body?: Record<string, unknown> }>(xs: T[]) =>
+    xs.filter((x) => x.body?.["conversationId"] === conv);
+  const count = () => mine(probes.runFor).length + mine(probes.startRun as Array<{ body?: Record<string, unknown> }>).length;
+  for (let quiet = 0, waited = 0; quiet < 4 && waited < 2500; waited += 25) {
+    const before = count();
+    await new Promise((r) => setTimeout(r, 25));
+    quiet = count() === before ? quiet + 1 : 0;
+  }
+  return {
+    status: res.status,
+    conv,
+    runs: mine(probes.runFor),
+    viaBoundary: mine(probes.startRun as Array<{ body?: Record<string, unknown> }>) as Array<Record<string, unknown>>,
+  };
+}
+
+describe("site 11: the agent-call card goes through the shared boundary", () => {
+  it("dispatches via dispatchSpacesRun, not the direct call", async () => {
+    const { status, runs, viaBoundary } = await clickAgentCall();
+    expect(status).toBe(200);
+    expect(viaBoundary).toHaveLength(1);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("carries eventType APP_MENTIONED — the capability this site exists for", async () => {
+    // flowCard is granted no event type, so this field surviving the boundary
+    // IS the proof that the narrower agentCall actor was the one used.
+    const { viaBoundary } = await clickAgentCall();
+    expect((viaBoundary[0]!["body"] as Record<string, unknown>)["eventType"]).toBe("APP_MENTIONED");
+  });
+
+  it("acts for the token's clicker, in the token's org", async () => {
+    const { viaBoundary } = await clickAgentCall();
+    expect(viaBoundary[0]).toMatchObject({ authenticatedUserId: "u-clicker", headerOrgId: "org-1" });
+  });
+
+  it("carries a sealed agentCall actor naming the TARGET agent", async () => {
+    const { viaBoundary } = await clickAgentCall();
+    expect(viaBoundary[0]!["actor"]).toMatchObject({
+      kind: "agentCall",
+      userId: "u-clicker",
+      orgId: "org-1",
+      agentSlug: "helper",
+    });
+  });
+
+  it("sends no userId or orgId in the body", async () => {
+    const { viaBoundary } = await clickAgentCall();
+    const body = viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body["userId"]).toBeUndefined();
+    expect(body["orgId"]).toBeUndefined();
+  });
+
+  it("keeps the delivery and idempotency fields the card dispatch relies on", async () => {
+    const { viaBoundary } = await clickAgentCall();
+    expect(viaBoundary[0]!["body"]).toMatchObject({
+      task: "run the thing",
+      channelId: "c-1",
+      agentSlug: "helper",
+      callbackUrl: "http://claw.invalid/claw/api/v1/webhook/result",
+      progressUrl: "http://claw.invalid/claw/api/v1/webhook/progress",
+      fastMode: false,
+    });
+    const body = viaBoundary[0]!["body"] as Record<string, unknown>;
+    // Both derive from the card's messageId and keep the run idempotent.
+    expect(typeof body["traceId"]).toBe("string");
+    expect(body["idempotencyKey"]).toBe(body["traceId"]);
+  });
+
+  it("is still an internal run, as the direct call was", async () => {
+    const { viaBoundary } = await clickAgentCall();
+    expect(viaBoundary[0]!["isInternalRun"]).toBe(true);
+  });
+
+  it("registers run recovery for the session the BOUNDARY started", async () => {
+    // Run durability is the one effect of this tail that nothing else asserts,
+    // and the migration changed which call produced `run`. Mocked so the
+    // queue-backed worker does not run here, but RECORDED so a regression that
+    // skipped registration, or registered the wrong session, fails.
+    const { conv } = await clickAgentCall();
+    const mine = probes.recovery.filter(
+      (r) => (r["dispatchPayload"] as Record<string, unknown> | undefined)?.["conversationId"] === conv,
+    );
+    expect(mine).toHaveLength(1);
+    // sess-b* is the boundary's session; sess-* is runFor's. Registering the
+    // latter would mean recovery tracked a run that never started.
+    expect(String(mine[0]!["rootSessionId"])).toMatch(/^sess-b/);
+  });
+
+  it("recovery keeps the full dispatch payload, identity included", async () => {
+    // Deliberately NOT the identity-stripped body the boundary received: the
+    // recovery worker re-dispatches this payload itself, so it still carries
+    // what that path needs. Pinned here because that retry path is a separate
+    // run-start that does not go through the boundary (follow-up, not this PR).
+    const { conv } = await clickAgentCall();
+    const reg = probes.recovery.find(
+      (r) => (r["dispatchPayload"] as Record<string, unknown> | undefined)?.["conversationId"] === conv,
+    );
+    expect(reg).toBeDefined();
+    expect(reg!["dispatchPayload"]).toMatchObject({
+      task: "run the thing",
+      agentSlug: "helper",
+      channelId: "c-1",
+      eventType: "APP_MENTIONED",
+      userId: "u-clicker",
+      orgId: "org-1",
+    });
+    expect(reg!["sessionContext"]).toMatchObject({
+      agentSlug: "helper",
+      agentOrgId: "org-1",
+      senderId: "u-clicker",
+      conversationId: conv,
+    });
+  });
+});
+
+describe("site 11: the subject never comes from the card's unsigned fields", () => {
+  it("falls back to today's direct call when the target's org is not the click's", async () => {
+    // The target row is resolved in the PROPOSER's org, and the proposer is
+    // looked up from the card's UNSIGNED spacesAppId. When that org is not the
+    // token-proven one, the boundary is not used at all — so the unsigned field
+    // can never become the run's authority.
+    state.subjectOrg = "org-OTHER";
+    const { runs, viaBoundary } = await clickAgentCall();
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.who).toMatchObject({ userId: "u-clicker" });
+  });
+
+  it("falls back when the click's user and the caller resolve differently", async () => {
+    // Workspace-scoped (token) vs unscoped (click context) resolution can
+    // disagree; a divergence keeps today's call rather than picking a winner.
+    state.scopedSuffix = "-scoped";
+    const { runs, viaBoundary } = await clickAgentCall();
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+  });
+
+  it("dispatches with the org the click proved, not whatever the card selected", async () => {
+    // Under the equality gate both sources hold the same value, so this pins the
+    // observable rather than distinguishing the two sources. The divergence test
+    // above is what detects sourcing the subject from the target row.
+    const { viaBoundary } = await clickAgentCall();
+    expect(viaBoundary[0]!["headerOrgId"]).toBe("org-1");
+  });
+});
+
+describe("site 11: every upstream check still blocks the dispatch", () => {
+  it("runs nothing when the card hmac does not verify", async () => {
+    state.signatureOk = false;
+    const { status, runs, viaBoundary } = await clickAgentCall();
+    expect(status).toBe(422);
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("runs nothing for Dismiss", async () => {
+    const { runs, viaBoundary } = await clickAgentCall({ actionId: "agent-call-dismiss" });
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("runs nothing for an unknown agent-call action", async () => {
+    const { status, runs, viaBoundary } = await clickAgentCall({ actionId: "agent-call-whatever" });
+    expect(status).toBe(400);
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("runs nothing on a second click of the same card", async () => {
+    const messageId = "m-call-once";
+    const first = await clickAgentCall({ messageId });
+    expect(first.viaBoundary).toHaveLength(1);
+    const second = await clickAgentCall({ messageId });
+    expect(second.viaBoundary).toHaveLength(0);
+    expect(second.runs).toHaveLength(0);
+  });
+});
+
+describe("site 11: a boundary refusal is terminal", () => {
+  it("does not retry through runFor when the boundary refuses", async () => {
+    state.startRunRefusal = { ok: false, status: 403, error: "subject mismatch" };
+    const { status, runs, viaBoundary } = await clickAgentCall();
+    // It reached the boundary once, was refused, and stopped there.
+    expect(viaBoundary).toHaveLength(1);
+    expect(runs).toHaveLength(0);
+    // The existing failure path still reports it to the clicker.
+    expect(status).toBe(422);
   });
 });

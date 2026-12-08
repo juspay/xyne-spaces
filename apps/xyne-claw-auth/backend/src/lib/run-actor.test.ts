@@ -44,6 +44,7 @@ vi.mock("./users-jit.js", () => ({
 }));
 
 const {
+  actorForAgentCall,
   actorFromFlowClick,
   actorFromResultCallback,
   actorFromSpacesEvent,
@@ -94,6 +95,7 @@ const ALL_KINDS = [
   "automation",
   "continuation",
   "goalRefire",
+  "chainHandoff",
   "artifactApp",
   "spacesMention",
   "flowCard",
@@ -114,9 +116,9 @@ const _everyKindIsListed: [MissingFromList] extends [never] ? true : false = tru
 void _everyKindIsListed;
 
 describe("the policy table covers every caller kind", () => {
-  it("lists all 18, and the type system agrees none is missing", () => {
-    expect(ALL_KINDS).toHaveLength(18);
-    expect(new Set(ALL_KINDS).size).toBe(18);
+  it("lists all 19, and the type system agrees none is missing", () => {
+    expect(ALL_KINDS).toHaveLength(19);
+    expect(new Set(ALL_KINDS).size).toBe(19);
   });
 
   it.each(ALL_KINDS)("%s has a complete, well-formed grant", (kind) => {
@@ -480,6 +482,195 @@ describe("flow-click: verified once, and only once", () => {
     verifyEvent.mockResolvedValue({ ...goodEvent, purpose: "event:something-else" });
     await actorFromFlowClick(rawEvent);
     expect(claimJti).not.toHaveBeenCalled();
+  });
+});
+
+describe("the chainHandoff grant is the two fields a handoff needs, and no exemption", () => {
+  it("grants callbackUrl, progressUrl and eventType, and no other field", () => {
+    const caps = capabilitiesForKind("chainHandoff");
+    expect([...caps.privilegedFields].sort()).toEqual(["callbackUrl", "eventType", "progressUrl"]);
+  });
+
+  it("grants APP_MENTIONED and no other event type", () => {
+    // A handoff is always a thread mention. The goal refire is the kind that
+    // needs all three, because a goal may have started from any of them.
+    expect(capabilitiesForKind("chainHandoff").eventTypes).toEqual(["APP_MENTIONED"]);
+  });
+
+  it("does NOT skip the ownership backstop", () => {
+    // The whole point of a separate kind was two body fields, not an exemption:
+    // a handoff sends a conversationId, so the backstop really runs for it.
+    expect(capabilitiesForKind("chainHandoff").skipOwnershipBackstop).toBe(false);
+  });
+
+  it("grants no triggerSource", () => {
+    expect(capabilitiesForKind("chainHandoff").triggerSources).toHaveLength(0);
+  });
+
+  it("is strictly agentTrigger's grant plus progressUrl and eventType", () => {
+    // Stated as a difference so a widening of agentTrigger — which the failure
+    // chain still holds and which must stay at callbackUrl only — fails here.
+    const trigger = capabilitiesForKind("agentTrigger");
+    const handoff = capabilitiesForKind("chainHandoff");
+    expect([...trigger.privilegedFields]).toEqual(["callbackUrl"]);
+    expect(trigger.eventTypes).toHaveLength(0);
+    const added = handoff.privilegedFields.filter((f) => !trigger.privilegedFields.includes(f));
+    expect([...added].sort()).toEqual(["eventType", "progressUrl"]);
+  });
+
+  it("is sealed by the result-callback resolver, with identity from the run row", async () => {
+    findRun.mockResolvedValue({ userId: "u-7", orgId: "org-7", agentSlug: "previous" });
+    const r = await actorFromResultCallback("s-7", "chainHandoff");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.actor).toMatchObject({
+      kind: "chainHandoff",
+      userId: "u-7",
+      orgId: "org-7",
+      agentSlug: "previous",
+      parentSessionId: "s-7",
+    });
+    expect(capabilitiesFor(r.actor)).toEqual(capabilitiesForKind("chainHandoff"));
+  });
+
+  it("fails closed when the finishing run has no owner", async () => {
+    findRun.mockResolvedValue({ userId: "", orgId: "org-7", agentSlug: "previous" });
+    expect(await actorFromResultCallback("s-7", "chainHandoff")).toMatchObject({ ok: false, status: 403 });
+  });
+});
+
+describe("the agentCall grant is exactly one event type and nothing more", () => {
+  // The kind existed with a grant and no minter and no assertion. These pin the
+  // grant itself, so a later widening is a failing test rather than a silent
+  // capability change.
+  it("grants callbackUrl, progressUrl and eventType, and no other field", () => {
+    const caps = capabilitiesForKind("agentCall");
+    expect([...caps.privilegedFields].sort()).toEqual(["callbackUrl", "eventType", "progressUrl"]);
+  });
+
+  it("grants APP_MENTIONED and no other event type", () => {
+    expect(capabilitiesForKind("agentCall").eventTypes).toEqual(["APP_MENTIONED"]);
+  });
+
+  it("grants no triggerSource", () => {
+    expect(capabilitiesForKind("agentCall").triggerSources).toHaveLength(0);
+  });
+
+  it("is strictly flowCard's grant plus eventType", () => {
+    // The whole point of the separate kind: the upgrade is ONE field, so a
+    // flowCard click cannot reach anything else through it.
+    const flow = capabilitiesForKind("flowCard");
+    const call = capabilitiesForKind("agentCall");
+    const added = call.privilegedFields.filter((f) => !flow.privilegedFields.includes(f));
+    expect(added).toEqual(["eventType"]);
+    expect(flow.eventTypes).toHaveLength(0);
+  });
+});
+
+describe("actorForAgentCall: the card's provenance is the authorization", () => {
+  const card = {
+    proposerAgentSlug: "proposer",
+    conversationId: "conv-1",
+    task: "do the thing",
+    signature: "sig",
+  };
+  const base = async () => ({
+    clickActor: await sealedFlowCard(),
+    callerUserId: "u-1",
+    targetAgentSlug: "target",
+    targetAgentOrgId: "org-1",
+    card,
+    verifyCardSignature: vi.fn(() => true),
+  });
+
+  it("mints a sealed agentCall actor when every check passes", async () => {
+    const r = actorForAgentCall(await base());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.actor).toMatchObject({ kind: "agentCall", userId: "u-1", orgId: "org-1", agentSlug: "target" });
+    // Sealed, so it actually carries the grant.
+    expect(capabilitiesFor(r.actor)).toEqual(capabilitiesForKind("agentCall"));
+  });
+
+  it("names the TARGET agent, not the proposer whose click it came from", async () => {
+    const r = actorForAgentCall(await base());
+    if (!r.ok) throw new Error(r.error);
+    expect(r.actor).toMatchObject({ agentSlug: "target" });
+  });
+
+  it("verifies the signature over the payload it rebuilds, not one it was handed", async () => {
+    // A caller cannot verify a card for one target and mint for another: the
+    // payload passed to the verifier is derived from these arguments.
+    const args = await base();
+    actorForAgentCall(args);
+    expect(args.verifyCardSignature).toHaveBeenCalledWith(
+      {
+        actionType: "agent-call",
+        targetAgentSlug: "target",
+        task: "do the thing",
+        proposerAgentSlug: "proposer",
+        conversationId: "conv-1",
+      },
+      "sig",
+    );
+  });
+
+  it("refuses when the card signature does not verify", async () => {
+    const r = actorForAgentCall({ ...(await base()), verifyCardSignature: () => false });
+    expect(r).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("refuses an empty signature without even asking the verifier", async () => {
+    const verifyCardSignature = vi.fn(() => true);
+    const r = actorForAgentCall({ ...(await base()), card: { ...card, signature: "" }, verifyCardSignature });
+    expect(r.ok).toBe(false);
+    expect(verifyCardSignature).not.toHaveBeenCalled();
+  });
+
+  it("refuses without a verified flow click", async () => {
+    for (const clickActor of [undefined, null, {}, { kind: "flowCard", userId: "u-1", orgId: "org-1" }]) {
+      const r = actorForAgentCall({ ...(await base()), clickActor });
+      expect(r).toMatchObject({ ok: false, status: 401 });
+    }
+  });
+
+  it("refuses a sealed actor of the wrong kind", async () => {
+    // A continuation actor is sealed and real, but it is not evidence of a click.
+    findRun.mockResolvedValue({ userId: "u-1", orgId: "org-1", agentSlug: "helper" });
+    const other = await actorFromResultCallback("s-1", "continuation");
+    if (!other.ok) throw new Error(other.error);
+    const r = actorForAgentCall({ ...(await base()), clickActor: other.actor });
+    expect(r).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("refuses when the click's user is not the caller", async () => {
+    const r = actorForAgentCall({ ...(await base()), callerUserId: "u-OTHER" });
+    expect(r).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("refuses when there is no caller to compare against", async () => {
+    const r = actorForAgentCall({ ...(await base()), callerUserId: undefined });
+    expect(r).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("refuses when the click's org is not the target agent's", async () => {
+    // The target's org descends from the card's UNSIGNED spacesAppId, so this is
+    // the comparison that keeps it out of the run's authority.
+    const r = actorForAgentCall({ ...(await base()), targetAgentOrgId: "org-OTHER" });
+    expect(r).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("refuses when the target carries no org at all", async () => {
+    const r = actorForAgentCall({ ...(await base()), targetAgentOrgId: "" });
+    expect(r).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("never mints for a different user or org than the click proved", async () => {
+    const r = actorForAgentCall(await base());
+    if (!r.ok) throw new Error(r.error);
+    const click = await sealedFlowCard();
+    expect(r.actor.userId).toBe(click.userId);
+    expect(r.actor.orgId).toBe(click.orgId);
   });
 });
 
