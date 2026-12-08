@@ -1,3 +1,6 @@
+// The enums the definitions in contract/ use (route and mutator schemas), and only those. A new enum
+// goes here only when a definition needs it; enums only the clients use stay in @xyne/shared, which
+// re-exports this file.
 
 // @ts-ignore TS1294
 export enum TicketStatusV2 {

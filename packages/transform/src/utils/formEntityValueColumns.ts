@@ -1,3 +1,6 @@
+// A form field's value split into its form_entity_values columns, and the text normalization the
+// textHash extractor (src/extract.ts) hashes. @xyne/shared re-exports it so the client's optimistic
+// write and the server's agree.
 import { FormFieldType } from '@xyne/spec';
 import { v5 as uuidv5 } from 'uuid';
 

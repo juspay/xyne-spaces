@@ -1,3 +1,7 @@
+// UnreadableString: the box a sealed value travels in through the backend. It prints and serializes
+// as "<redacted>" and only reveal() opens it; reveal() is allowed in a few backend files
+// (scripts/validate-unreadable-boundaries.sh, backend ESLint). unreadableString() marks a schema field
+// as one.
 import { z } from 'zod';
 
 const REDACTED = '<redacted>';

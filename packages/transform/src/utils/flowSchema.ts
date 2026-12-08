@@ -1,3 +1,5 @@
+// FlowJSON zod schemas and validateFlowDefinition. Used by the compose builds (composeHelpers.ts) and
+// slashCommandArtifact.ts; @xyne/shared re-exports it for the clients. Types are in flowUI.ts.
 import { z } from 'zod';
 
 // ============================================================================

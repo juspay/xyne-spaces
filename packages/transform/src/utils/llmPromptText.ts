@@ -1,7 +1,7 @@
 /**
- * Pure text helpers for AI prompts built from sealed values (compose templates in
- * compose/templates/aiPrompts.ts). They run next to the plaintext, inside the encryption
- * service, so the backend never reads the text they shape.
+ * Pure text helpers for AI prompts built from sealed values: the AI prompt builds in
+ * src/compose.ts (and composeHelpers.ts) use them. They run next to the plaintext, inside the
+ * encryption service, so the backend never reads the text they shape.
  */
 
 /**

@@ -1,3 +1,6 @@
+// The YAML frontmatter at the start of a message (ticket suggestions, pulse items, app actions):
+// parse and update. Used by the compose builds (src/compose.ts: ticketSuggestionCreated,
+// pulseItemSent, pulseMerchant, ...); @xyne/shared re-exports it for the clients.
 import remarkFrontmatter from 'remark-frontmatter';
 import remarkParse from 'remark-parse';
 import { dump as yamlDump, load as yamlLoad } from 'js-yaml';

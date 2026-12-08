@@ -1,3 +1,5 @@
+// The forwarded-message XML stored as a message's content: build and parse. Used by the extractors
+// (src/extract.ts) and the compose builds (src/compose.ts); @xyne/shared re-exports it for the clients.
 import { MessageType } from '@xyne/spec';
 import { XMLBuilder, XMLParser } from 'fast-xml-parser';
 

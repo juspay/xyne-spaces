@@ -1,3 +1,6 @@
+// The route-contract builders (route(), defineRoute(), defineAuth(), ...) that contract/api and
+// contract/internal-api are written with, and the helpers that read a route tree (routeContracts,
+// unreadableResponsePaths, ...).
 import type { z } from 'zod';
 import type { DerivedSpec, RequestContract, RequestDerived, SourceToDerived } from './define.js';
 import { isUnreadableSchema, type UnreadableString } from './unreadable-string.js';

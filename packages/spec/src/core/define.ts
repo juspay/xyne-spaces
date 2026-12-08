@@ -1,3 +1,5 @@
+// defineRequestContract(): a contract = a zod schema + the facts wanted from each unreadable field
+// (`sourceToDerived`). Mutators, API routes and gateway answers are all written with it.
 import type { z } from 'zod';
 import type { Derivable, ExtractorName, ExtractorOutput } from './extractors.js';
 import { UnreadableString, isUnreadableSchema } from './unreadable-string.js';

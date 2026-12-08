@@ -1,8 +1,8 @@
 
 /**
- * A deeply readonly JSON value: the same definition as `ReadonlyJSONValue` in `@rocicorp/zero`
- * (shared/src/json.ts), kept here so contracts does not depend on Zero. Types are structural, so
- * values typed with either are interchangeable.
+ * A deeply readonly JSON value: the same definition as `ReadonlyJSONValue` in `@rocicorp/zero`,
+ * copied here so @xyne/transform does not depend on Zero (@xyne/shared keeps its own copy in
+ * src/json.ts). Types are structural, so values typed with either are interchangeable.
  */
 export type ReadonlyJSONValue =
   | null

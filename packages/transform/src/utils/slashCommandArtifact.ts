@@ -1,3 +1,6 @@
+// Slash-command artifacts (sev2, call cards, ...) stored as flow messages: definitions, parse and
+// update. Used by the extractors (src/extract.ts) and the compose builds (src/compose.ts); @xyne/shared
+// re-exports it for the clients.
 import { FlowComponent, FlowDefinition } from './flowUI.js';
 import { ReadonlyJSONValue } from './json.js';
 import { SlashCommandArtifactClosed, SlashCommandArtifactEndedCall, SlashCommandArtifactProps, flowDefinitionSchema, slashCommandArtifactClosedSchema, slashCommandArtifactPropsSchema } from './flowSchema.js';

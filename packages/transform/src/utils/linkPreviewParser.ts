@@ -1,3 +1,6 @@
+// The stored link_preview_md format (internal message previews and external link previews): parse
+// and serialize. Used by the compose builds (src/compose.ts); @xyne/shared re-exports it for the
+// clients, which render it.
 
 // ==========================================================================
 // MESSAGE PREVIEW (internal link preview)

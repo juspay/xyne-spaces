@@ -1,3 +1,6 @@
+// User and group mention spans in message HTML (code blocks ignored). Used by the
+// spanMentionUserIds / spanMentionGroupIds extractors (src/extract.ts); @xyne/shared re-exports it for
+// the clients.
 
 /**
  * Extract user IDs from HTML content containing user mentions

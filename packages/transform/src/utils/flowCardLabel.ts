@@ -1,3 +1,6 @@
+// A flow card's (FlowJSON message's) type, label and visible text, read from the card. The compose
+// builds (composeHelpers.ts) use flowFallbackLabel for the text stored next to a card; @xyne/shared
+// re-exports the rest for previews in the clients and the backend.
 
 export interface FlowCardLike {
   title?: unknown;

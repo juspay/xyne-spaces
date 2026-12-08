@@ -1,3 +1,5 @@
+// Every Zero mutator's contract (`mutatorContracts`, keyed by mutator name). A new or changed mutator
+// is defined here first; the backend implements it with defineContractMutator('<name>', ...).
 import { z } from 'zod';
 import { FlowPlanSchema } from './types.js';
 import { createSdlcLinkSchema, entityLinkContextSchema, sdlcIconNameSchema, sdlcTrackStatusSchema } from './types.js';

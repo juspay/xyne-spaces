@@ -1,20 +1,50 @@
 # @xyne/spec
 
-Two folders:
+What comes into the backend, and which parts of it are unreadable. Definitions only: no code that
+reads a value, no I/O. The code that runs on the plaintext is in `@xyne/transform`.
 
-| Folder | Holds | Who changes it |
+## Layout
+
+| Folder | File | Holds |
 |---|---|---|
-| `src/contract/` | `api/` and `internal-api/` (every API route's contract), `mutators.ts` (every Zero mutator's contract), `composeTemplates.ts` (every compose template's name and inputs; builds are in `@xyne/transform`), `gateway-answers.ts`, and what they are built from: `enums.ts` and `types.ts` (schemas, types and constants, one section per area) | Everyone adding or changing a route or mutator |
-| `src/core/` | `unreadable-string.ts`, `define.ts` (contract builders), `api-route.ts` (route builders), `extractors.ts` (fact names), `columns.ts` (unreadable column maps), `compose.ts` (`declareComposeTemplate`, compose types) | Rarely: the machinery |
+| `src/contract/` | `api/` | Every public API route (`/api/...`), called by the clients (dashboard, mobile, electron, SDK/CLI). One folder per URL segment. |
+| | `internal-api/` | Every internal route (`/internal/...`), called only by our own services inside the cluster, with service logins. |
+| | `mutators.ts` | Every Zero mutator's contract. |
+| | `composeTemplates.ts` | Every compose template's declaration (name and inputs). The builds are in `@xyne/transform` `src/compose.ts`. |
+| | `gateway-answers.ts` | Replies from outside services (calendar, Slack, mail, LLMs) that come back through the egress gateway: what is unreadable and which facts the backend gets. |
+| | `enums.ts`, `types.ts` | Only the enums, schemas, types and constants the definitions above use (`types.ts` has one section per area). |
+| `src/core/` | `unreadable-string.ts` | `UnreadableString`, `reveal()`, `unreadableString()`. |
+| | `define.ts` | `defineRequestContract()`: a zod schema plus the facts wanted from each unreadable field. |
+| | `api-route.ts` | The route builders (`route()`, `defineAuth()`, ...). |
+| | `extractors.ts` | Fact names, output types, `derive.<fact>`. The extractor code is in `@xyne/transform` `src/extract.ts`. |
+| | `columns.ts` | Sealed database columns: `UNREADABLE_COLUMNS` (Zero), `SEALED_COLUMNS` (Prisma), `*_ON_ROW`. |
+| | `compose.ts` | `declareComposeTemplate()` and the compose types. |
 
-Rules:
+`contract/` is what people change. `core/` is the machinery and rarely changes.
 
-- `core/` imports nothing from `contract/`; the package imports nothing from the workspace (only `zod`).
-  Every build runs `scripts/check-boundaries.mjs` first.
-- Every new mutator or API route is defined in `contract/`. Something goes into `contract/enums.ts` or
-  `contract/types.ts` only if a definition uses it; client-only code lives in `@xyne/shared`, stored
-  formats in `@xyne/transform`.
+## Where new code goes
 
-`@xyne/shared` re-exports the parts clients use through `@xyne/spec/contract/<file>` subpaths.
+| Adding | Goes in |
+|---|---|
+| An API route | `contract/api/<segment>/index.ts` |
+| An internal service route | `contract/internal-api/<segment>/index.ts` |
+| A Zero mutator | `contract/mutators.ts` |
+| A compose template | declaration in `contract/composeTemplates.ts`, build in `@xyne/transform` `src/compose.ts` |
+| A reply from an outside service | `contract/gateway-answers.ts` |
+| An extractor (fact) | name and output type in `core/extractors.ts`, code in `@xyne/transform` `src/extract.ts` |
+| A sealed column | `core/columns.ts` |
+| An enum or type a definition uses | `contract/enums.ts` / `contract/types.ts` |
+| An enum, type or helper only clients use | `@xyne/shared`, not here |
+| A stored format, parser or other helper | `@xyne/transform` `src/utils/`, not here |
+
+## Rules
+
+- Imports nothing from the workspace, only `zod`. Every build runs `scripts/check-boundaries.mjs` first.
+- `core/` imports nothing from `contract/`.
+- Something goes into `contract/enums.ts` or `contract/types.ts` only if a definition uses it.
+- `reveal()` is defined here, but backend code may call it only in the files listed in
+  `scripts/validate-unreadable-boundaries.sh` (and the backend ESLint rule).
+- `@xyne/shared` re-exports what the clients use through `@xyne/spec/contract/<file>` subpaths, so
+  their old import paths keep working.
 
 Tests: `pnpm --filter @xyne/spec test` (builds, then `node --test test/*.test.mjs` on `dist`).

@@ -1,4 +1,9 @@
-// @xyne/transform: plaintext logic for encrypted fields. See README.md.
+// @xyne/transform: the code that runs on the plaintext of sealed values, inside the encryption
+// service (through the backend's /internal/content/* routes) or in the backend when client
+// encryption is off. Pure: no keys, no ciphertext, no I/O. Imports only @xyne/spec. See README.md.
+//
+// extract.ts: every extractor (plaintext -> facts). compose.ts: every compose template's build.
+// utils/: the helpers they use. Nothing else lives at the top level.
 // Extraction: plaintext -> facts.
 export * from './extract.js';
 // Compose: each declared template's build (declarations are in @xyne/spec).

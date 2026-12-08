@@ -1,7 +1,10 @@
-// @xyne/spec.
+// @xyne/spec: what comes into the backend and what of it is unreadable. Definitions only: no logic
+// that reads a value, no I/O. Imports nothing from the workspace (zod only). See README.md.
 //
-// contract/: the API route and Zero mutator definitions, and the enums and types they are built from.
-// This is where routes, mutators and compose templates are added and changed.
+// contract/: the definitions. API routes (api/), internal service routes (internal-api/), Zero
+// mutators (mutators.ts), compose template declarations (composeTemplates.ts), replies from outside
+// services (gateway-answers.ts), and only the enums and types those definitions use (enums.ts,
+// types.ts). This is where routes, mutators and compose templates are added and changed.
 export * from './contract/composeTemplates.js';
 export { isMutatorName, mutatorContracts } from './contract/mutators.js';
 export { GATEWAY_ANSWERS } from './contract/gateway-answers.js';
@@ -20,13 +23,15 @@ export { TagMethodSchema, CreateTagBodySchema, UpdateTagBodySchema, DeleteTagBod
 export * from './contract/enums.js';
 export * from './contract/types.js';
 
-// core/: the machinery the definitions use (UnreadableString, the contract builders, fact names, the
-// unreadable column maps). Rarely changed.
+// core/: the building blocks the definitions are written with: UnreadableString, the contract and
+// route builders, fact names, the sealed column maps, the compose template type. Imports nothing
+// from contract/. Rarely changed.
 export { EXTRACTORS, derive, derivedFactsSchema, fieldFactsSchema } from './core/extractors.js';
 export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts } from './core/extractors.js';
 export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames } from './core/define.js';
 export { UnreadableString, UnreadableStringMisuse, hasText, redactUnreadable, reveal, unreadableString } from './core/unreadable-string.js';
-// Used by @xyne/transform's compose (it imported the file directly while both lived in @xyne/shared).
+// Whether a schema has an unreadableString() anywhere inside. core/compose.ts uses it to find a
+// template's unreadable inputs; nothing outside this package imports it today.
 export { holdsUnreadableSchema } from './core/unreadable-string.js';
 export type { DerivedSpec, Encrypted, FieldDerived, RequestContract, RequestBody, RequestDerived, RequestOf, SourceToDerived, UnreadableBody } from './core/define.js';
 export { SEALED_COLUMNS, SEALED_ON_ROW, UNREADABLE_COLUMNS, UNREADABLE_ON_ROW } from './core/columns.js';
