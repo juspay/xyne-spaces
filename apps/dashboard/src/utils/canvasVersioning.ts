@@ -432,6 +432,7 @@ export const useCanvasVersionCopy = <TVersion extends CopyableCanvasVersion>({
             ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
             timestamp,
             participantId: uuidv4(),
+            channelParticipantId: uuidv4(),
             connectId: uuidv4(),
           }),
         );

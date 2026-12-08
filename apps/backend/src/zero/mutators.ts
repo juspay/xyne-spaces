@@ -9486,7 +9486,7 @@ export function createMutators(
     canvas: {
       create: defineContractMutator(
         'canvas.create',
-        async ({ tx, args: { id, title, channelId, shareWithChannel, folderId, projectId, visibility, content, timestamp, participantId, connectId } }) => {
+        async ({ tx, args: { id, title, channelId, shareWithChannel, folderId, projectId, visibility, content, timestamp, participantId, channelParticipantId, connectId } }) => {
           const now = timestamp;
           const {
             projectId: resolvedProjectId,
@@ -9553,7 +9553,7 @@ export function createMutators(
           if (resolvedChannelId && shareWithChannel === true) {
             await tx.mutate.canvas_participants.insert({
               workspaceId: authData.workspaceId,
-              id: `${participantId}-channel`,
+              id: channelParticipantId ?? `${participantId}-channel`,
               canvasId: id,
               channelId: resolvedChannelId,
               role: CanvasRole.VIEWER,

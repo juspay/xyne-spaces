@@ -6160,6 +6160,8 @@ export const mutators = defineMutators({
         content: z.any().optional(),
         timestamp: z.number(),
         participantId: z.string(),
+        // Minted once by the caller so optimistic and server rows use the same UUID.
+        channelParticipantId: z.string().optional(),
         // Slack Connect (Phase 1): caller-generated so the optimistic client run and the
         // authoritative server run write the SAME value (a uuid minted inside the mutator
         // would diverge across the two runs). Optional for rolling-deploy safety — when
@@ -6187,6 +6189,7 @@ export const mutators = defineMutators({
           content,
           timestamp,
           participantId,
+          channelParticipantId,
           connectId,
         },
       }) => {
@@ -6259,7 +6262,7 @@ export const mutators = defineMutators({
         if (resolvedChannelId && shareWithChannel === true) {
           await tx.mutate.canvas_participants.insert({
             workspaceId: ctx.workspaceId,
-            id: `${participantId}-channel`,
+            id: channelParticipantId ?? `${participantId}-channel`,
             canvasId: id,
             channelId: resolvedChannelId,
             role: CanvasRole.VIEWER,

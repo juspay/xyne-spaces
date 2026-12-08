@@ -484,6 +484,7 @@ export const mutatorContracts = {
       content: z.any().optional(),
       timestamp: z.number(),
       participantId: z.string(),
+      channelParticipantId: z.string().optional(),
       connectId: z.string().optional(),
       viewAccessId: z.string().optional(),
       editAccessId: z.string().optional(),
