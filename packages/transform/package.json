@@ -42,7 +42,7 @@
     "@clearfeed-ai/slack-to-html": "1.2.7",
     "@noble/hashes": "1.8.0",
     "@xyne/spec": "workspace:*",
-    "fast-xml-parser": "5.10.1",
+    "fast-xml-parser": "5.12.1",
     "isomorphic-dompurify": "2.36.0",
     "js-yaml": "4.3.2",
     "remark-frontmatter": "5.0.0",
