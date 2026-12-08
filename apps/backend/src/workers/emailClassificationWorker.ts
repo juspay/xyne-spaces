@@ -217,7 +217,9 @@ export class EmailClassificationWorker {
       effectiveGroupId = ticket.userGroupId;
     }
 
-    const groupChanged = effectiveGroupId !== null && effectiveGroupId !== ticket.userGroupId;
+    // runAssignment=false means the caller set the group and assignee itself (an app
+    // passing an assignee to appDeskInbound) — classify, but leave both alone.
+    const groupChanged = runAssignment && effectiveGroupId !== null && effectiveGroupId !== ticket.userGroupId;
     const ticketIsUnassigned = !ticket.assignedTo;
 
     // The sweep selected this ticket because nobody owned it, then it sat in the stagger
@@ -234,7 +236,7 @@ export class EmailClassificationWorker {
       classificationData?.result?.priority &&
       classificationData.result.priority.confidence >= (classificationData.config.priorityClassificationThreshold ?? 0.5);
 
-    const shouldAssignPerson = shouldAssignTicketPerson(
+    const shouldAssignPerson = runAssignment && shouldAssignTicketPerson(
       ticket.boardId,
       groupChanged,
       ticketIsUnassigned,
