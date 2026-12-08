@@ -61,6 +61,9 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, '../dashboard/src'),
       '@xyne/shared': path.resolve(__dirname, '../../packages/shared/dist'),
+      // The shared Claw browser code (packages/xyne-claw-shared/browser), reached through the dashboard's stream
+      // worker, uses the dashboard's zod; the worker bundle doesn't run this config's resolver plugin.
+      zod: path.resolve(__dirname, '../dashboard/node_modules/zod'),
       'react-router-dom': path.resolve(__dirname, 'node_modules/react-router-dom'),
       'react-router-dom-actual': path.resolve(__dirname, 'node_modules/react-router-dom'),
       // Stub out heavy editor deps — ThreadMessages is never rendered in the external app
