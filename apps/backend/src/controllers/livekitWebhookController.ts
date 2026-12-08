@@ -14,6 +14,7 @@ import {
   livekitService,
   getHostControls,
   hasTurnedOffHostControl,
+  isVoiceAgentIdentity,
 } from '@/services/liveKitService';
 import { callHostControlService } from '@/services/callHostControlService';
 import { isTrackTurnedOffByHostControls } from '@/services/callHostControlUtils';
@@ -236,7 +237,7 @@ export class LiveKitWebhookController {
 
   /**
    * Handle room_finished event - MOST IMPORTANT
-   * 
+   *
    * This is the authoritative signal that the room has closed.
    * Called when all participants have left and the room is being cleaned up.
    * This is guaranteed to fire AFTER the room is actually closed.
@@ -354,8 +355,10 @@ export class LiveKitWebhookController {
     // Skip agent participants — but record that this call's dispatched agent actually
     // joined, so dispatchStatus reflects reality (and the ~9s unclaimed-job check
     // doesn't fire a needless redispatch for a dispatch that in fact succeeded).
+    // A voice agent isn't the dispatched transcription agent, so it doesn't count.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
+      if (isVoiceAgentIdentity(participant.identity)) return;
       const existingCall = await repositories.calls.findByExternalId(roomName).catch(() => null);
       if (existingCall) {
         await repositories.calls.update(existingCall.id, {
@@ -507,9 +510,12 @@ export class LiveKitWebhookController {
     // Skip agent participants early — but trigger recovery: the agent leaving mid-call
     // needs a redispatch to the SAME pinned agent, not a silent skip. This is what keeps
     // a call transcribed through a worker crash once explicit dispatch has replaced the
-    // ambient automatic-dispatch pool.
+    // ambient automatic-dispatch pool. A voice agent leaving needs no recovery.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
+      // Xyne Colleague's job ends with the room; leaving a call that's still going means its
+      // worker died, so it's dispatched again (only if people are there and no colleague is).
+      if (isVoiceAgentIdentity(participant.identity)) return void livekitService.dispatchColleagueForCall(callId, { ifAbsent: true });
       const leftCall = await repositories.calls.findByExternalId(callId).catch(() => null);
       const pinnedAgentName = (leftCall?.metadata as { agentName?: string } | null)?.agentName;
       if (pinnedAgentName) {
