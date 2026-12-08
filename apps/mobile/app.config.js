@@ -139,7 +139,6 @@ module.exports = ({ config }) => {
       './plugins/withScreenShareAndroid.cjs',
       './plugins/withDeepLinks.cjs',
       './plugins/withAppStartupTimingsAndroid.cjs',
-      './plugins/withReactNativeShadowTreeFixAndroid.cjs',
       ['@react-native-google-signin/google-signin', { iosUrlScheme: v.googleSignInIosUrlScheme }],
       './plugins/withShareTargetAndroid.cjs',
       './plugins/withShareTargetIOS.cjs',
