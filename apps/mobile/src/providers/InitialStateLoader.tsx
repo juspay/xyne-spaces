@@ -10,7 +10,7 @@ import {
 import { useSelector } from '@xstate/react';
 import { useConnectionState } from '@rocicorp/zero/react';
 import { AccessType } from '@xyne/shared';
-import { AppState, InteractionManager } from 'react-native';
+import { AppState } from 'react-native';
 import { useQuery as useTanStackQuery } from '@tanstack/react-query';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useZero } from '@/src/hooks/useZero';
@@ -54,6 +54,7 @@ import {
 import { useStartupZeroConnection } from './useStartupZeroConnection';
 import { UserGroupsProvider } from './UserGroupsProvider';
 import { FlowNormalizationOptionsProvider } from './FlowNormalizationOptionsProvider';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 interface InitialStateLoaderProps {
   children: ReactNode;
@@ -291,7 +292,7 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     if (isWorkspaceSwitchStartup) {
       enableRootLiveQueries();
     } else {
-      task = InteractionManager.runAfterInteractions(enableRootLiveQueries);
+      task = deferToNextTask(enableRootLiveQueries);
     }
 
     return (): void => {

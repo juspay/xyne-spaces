@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Directory, File, Paths } from 'expo-file-system';
-import { InteractionManager } from 'react-native';
 import { createMMKV } from 'react-native-mmkv';
 
 import {
@@ -10,6 +9,7 @@ import {
 } from '@/src/components/ui/avatar/avatar.utils';
 import CallNotificationDataModule from '@/src/modules/CallNotificationDataModule';
 import { cacheMtlsRemoteFileByType } from '@/src/utils/mtlsDiskCache';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 type CacheEntry = {
   uri: string;
@@ -244,7 +244,7 @@ export function useProfilePictureUri(
 
     let cancelled = false;
 
-    const hydrationTask = InteractionManager.runAfterInteractions(() => {
+    const hydrationTask = deferToNextTask(() => {
       if (cancelled) return;
 
       void fetchProtectedProfilePictureUri(userId, trimmedPath)
