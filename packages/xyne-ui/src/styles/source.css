@@ -1,0 +1,5 @@
+/*
+ * Lets Tailwind see the classes used inside @xyne/ui components.
+ * Import it from the host's global CSS, after `@import "tailwindcss";`.
+ */
+@source "../components";
