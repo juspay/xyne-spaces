@@ -564,9 +564,10 @@ describe("the user grant stays empty — the credential door may not shape a run
 });
 
 describe("the queueDrain grant replays a record without buying an exemption", () => {
-  it("grants callbackUrl, progressUrl, eventType and recordingRefs, and nothing else", () => {
+  it("grants agentConfig, callbackUrl, progressUrl, eventType and recordingRefs, and nothing else", () => {
     const caps = capabilitiesForKind("queueDrain");
     expect([...caps.privilegedFields].sort()).toEqual([
+      "agentConfig",
       "callbackUrl",
       "eventType",
       "progressUrl",
@@ -590,11 +591,23 @@ describe("the queueDrain grant replays a record without buying an exemption", ()
     expect(capabilitiesForKind("queueDrain").skipOwnershipBackstop).toBe(false);
   });
 
-  it("grants no triggerSource, no agentConfig and no providerConfigs", () => {
+  it("grants no triggerSource and no providerConfigs", () => {
+    // providerConfigs is the load-bearing absence: a stored blob may no longer
+    // carry decrypted credentials at all (lib/queued-run-payload.ts drops them),
+    // so a record that still does has to be refused rather than replayed.
+    // triggerSource stays ungranted because two isInternalS2SCaller gates in
+    // start-run.ts key off it, and no drain has provenance for that.
     const caps = capabilitiesForKind("queueDrain");
     expect(caps.triggerSources).toHaveLength(0);
-    expect(caps.privilegedFields).not.toContain("agentConfig");
     expect(caps.privilegedFields).not.toContain("providerConfigs");
+    expect(caps.privilegedFields).not.toContain("triggerSource");
+  });
+
+  it("agentConfig is granted for the VERBATIM drain, which replays a stored blob", () => {
+    // The messaging writer stores channelAgentConfig(...) — a channel-specific
+    // transform, not the raw agent row — so the run layer cannot rebuild it.
+    // Pinned so the grant is read as deliberate rather than incidental.
+    expect(capabilitiesForKind("queueDrain").privilegedFields).toContain("agentConfig");
   });
 });
 

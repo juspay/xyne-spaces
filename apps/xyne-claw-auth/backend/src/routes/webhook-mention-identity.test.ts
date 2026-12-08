@@ -141,8 +141,12 @@ vi.mock("../services/twinMentionIntake.js", () => ({ twinGateAllowsDispatch: vi.
 
 vi.mock("../lib/provider-resolution.js", () => ({
   resolveProvidersForDispatch: vi.fn(async () => ({
-    runtimeProviderOrder: [],
-    providerConfigs: {},
+    runtimeProviderOrder: ["claude"],
+    resolvedParentProvider: "claude",
+    // Real-looking credential material on purpose: with an empty object the
+    // writer's spread omits providerConfigs entirely and every "no credential
+    // was stored" assertion below would pass without anything being stripped.
+    providerConfigs: { claude: { apiKey: "sk-RESOLVED-AT-DISPATCH" } },
     providerScope: {},
     subagentProviderMode: "inherit",
     userDeferredToAgent: false,
@@ -408,6 +412,9 @@ describe("the twin drain takes identity from the queue record, not its payload",
     orgId: "org-1",
     workspaceId: "ws-1",
     twinUserScopeId: "u-queue",
+    // Every real twin record carries one (the writer sets it from the mention),
+    // and it is what the drain mints its actor against.
+    eventType: "APP_MENTIONED",
     // The blob a previous turn stored in Redis. Whatever wrote it must not get
     // to decide who the run acts as.
     dispatchPayload: { userId: "payload-impostor", orgId: "org-IMPOSTOR", task: "do the thing" },
@@ -418,21 +425,48 @@ describe("the twin drain takes identity from the queue record, not its payload",
   it("dispatches as the queue record's user, not the payload's", async () => {
     state.queued = storedRecord();
     await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
-    expect(probes.runFor).toHaveLength(1);
-    expect(probes.runFor[0]!.dispatch["userId"]).toBe("u-queue");
-    expect(probes.runFor[0]!.opts["userId"]).toBe("u-queue");
+    expect(probes.startRun).toHaveLength(1);
+    expect(probes.startRun[0]!["authenticatedUserId"]).toBe("u-queue");
+    expect(probes.startRun[0]!["headerOrgId"]).toBe("org-1");
+  });
+
+  it("goes through the shared boundary rather than calling runFor directly", async () => {
+    state.queued = storedRecord();
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.runFor).toHaveLength(0);
+    expect(probes.startRun).toHaveLength(1);
+  });
+
+  it("carries a sealed queueDrain actor built from the record's own fields", async () => {
+    state.queued = storedRecord();
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.startRun[0]!["actor"]).toMatchObject({
+      kind: "queueDrain",
+      userId: "u-queue",
+      orgId: "org-1",
+      agentSlug: "digital-twin",
+    });
   });
 
   it("lets the payload's identity reach nothing", async () => {
     state.queued = storedRecord();
     await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
-    expect(JSON.stringify(probes.runFor)).not.toContain("payload-impostor");
-    expect(JSON.stringify(probes.runFor)).not.toContain("org-IMPOSTOR");
+    expect(JSON.stringify(probes.startRun)).not.toContain("payload-impostor");
+    expect(JSON.stringify(probes.startRun)).not.toContain("org-IMPOSTOR");
+  });
+
+  it("sends no userId or orgId in the body — identity is an argument", async () => {
+    state.queued = storedRecord();
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    const body = probes.startRun[0]!["body"] as Record<string, unknown>;
+    expect(body["userId"]).toBeUndefined();
+    expect(body["orgId"]).toBeUndefined();
   });
 
   it("refuses a queue record with no user rather than dispatching as nobody", async () => {
     state.queued = storedRecord({ userId: undefined });
     await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.startRun).toHaveLength(0);
     expect(probes.runFor).toHaveLength(0);
     // The drain's failure path: hand the slot back and say the message dropped.
     expect(probes.releasedSlots.length).toBeGreaterThan(0);
@@ -445,25 +479,20 @@ describe("the twin drain takes identity from the queue record, not its payload",
     // closed, which is the last place nested identity could decide anything.
     state.queued = storedRecord({ orgId: undefined });
     await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.startRun).toHaveLength(0);
     expect(probes.runFor).toHaveLength(0);
-    expect(JSON.stringify(probes.runFor)).not.toContain("org-IMPOSTOR");
+    expect(JSON.stringify(probes.startRun)).not.toContain("org-IMPOSTOR");
     expect(probes.releasedSlots.length).toBeGreaterThan(0);
     expect(probes.droppedNotices.length).toBeGreaterThan(0);
   });
 
-  it("strips identity from the blob without taking the replay's payload with it", async () => {
-    // Named for what it actually proves. That `userId`/`orgId` end up correct is
-    // guaranteed by the explicit assignment after the spread, NOT by the strip —
-    // so the claim here is the other half: the strip must be narrow. Test 3
-    // below is what proves the strip itself happens.
+  it("keeps the replay's own payload while dropping identity from it", async () => {
     state.queued = storedRecord();
     await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
-    expect(probes.runFor).toHaveLength(1);
-    const dispatch = probes.runFor[0]!.dispatch;
-    expect(dispatch["task"]).toBe("do the thing");
-    expect(dispatch["traceId"]).toBeTruthy();
-    expect(dispatch["userId"]).toBe("u-queue");
-    expect(dispatch["orgId"]).toBe("org-1");
+    expect(probes.startRun).toHaveLength(1);
+    const body = probes.startRun[0]!["body"] as Record<string, unknown>;
+    expect(body["task"]).toBe("do the thing");
+    expect(body["traceId"]).toBeTruthy();
   });
 
   it("cannot be overridden by a blob that carries every identity field", async () => {
@@ -480,11 +509,84 @@ describe("the twin drain takes identity from the queue record, not its payload",
       },
     });
     await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
-    expect(probes.runFor).toHaveLength(1);
+    expect(probes.startRun).toHaveLength(1);
     for (const forged of ["payload-impostor", "org-IMPOSTOR", "ws-IMPOSTOR", "Impostor",
       "impostor@example.invalid", "sender-IMPOSTOR", "spaces-IMPOSTOR"]) {
-      expect(JSON.stringify(probes.runFor)).not.toContain(forged);
+      expect(JSON.stringify(probes.startRun)).not.toContain(forged);
     }
+    expect(probes.startRun[0]!["authenticatedUserId"]).toBe("u-queue");
+  });
+});
+
+describe("a drained twin replays no credential and re-resolves its own", () => {
+  const withBlob = (payload: Record<string, unknown>) => ({
+    conversationId: "conv-q",
+    agentSlug: "digital-twin",
+    userId: "u-queue",
+    orgId: "org-1",
+    eventType: "APP_MENTIONED",
+    twinUserScopeId: "u-queue",
+    dispatchPayload: payload,
+    sessionContext: { agentSlug: "digital-twin", agentOrgId: "org-1" },
+  });
+
+  it("drops a stored providerConfigs instead of replaying it", async () => {
+    // The D1 decision: a record written before the writers stopped storing
+    // credentials still has them, so the READ side has to drop them too.
+    state.queued = withBlob({
+      task: "t",
+      provider: "claude",
+      providerConfigs: { claude: { apiKey: "sk-LEAKED-FROM-REDIS" } },
+    });
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.startRun).toHaveLength(1);
+    expect(JSON.stringify(probes.startRun)).not.toContain("sk-LEAKED-FROM-REDIS");
+    expect((probes.startRun[0]!["body"] as Record<string, unknown>)["providerConfigs"]).toBeUndefined();
+  });
+
+  it("keeps the provider SELECTION, which is not credential material", async () => {
+    state.queued = withBlob({
+      task: "t",
+      provider: "claude",
+      providerOrder: ["claude", "codex"],
+      providerConfigs: { claude: { apiKey: "sk-LEAKED-FROM-REDIS" } },
+    });
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    const body = probes.startRun[0]!["body"] as Record<string, unknown>;
+    expect(body["provider"]).toBe("claude");
+    expect(body["providerOrder"]).toEqual(["claude", "codex"]);
+  });
+
+  it("asks the run layer to re-resolve credentials for the record's own user", async () => {
+    // Without this the run layer falls back to AGENT-scoped resolution, which is
+    // not what the twin writer resolved (resolveProvidersForDispatch, user
+    // ladder) — so the drained turn could run on different credentials.
+    state.queued = withBlob({ task: "t", provider: "claude" });
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.startRun[0]!["resolveProvidersForUserId"]).toBe("u-queue");
+  });
+
+  it("refuses a record carrying a field the contract does not know", async () => {
+    // Fails CLOSED: a writer that starts stashing something new gets a loud
+    // refusal rather than a run that silently lost it.
+    state.queued = withBlob({ task: "t", somethingNobodyVouchedFor: true });
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.startRun).toHaveLength(0);
+    expect(probes.runFor).toHaveLength(0);
+    expect(probes.droppedNotices.length).toBeGreaterThan(0);
+  });
+
+  it("keeps a messaging-channel blob on the legacy path rather than refusing it", async () => {
+    // triggerSource and channelDelivery are granted to NO actor, so a channel
+    // record cannot go through the boundary yet. It must keep working.
+    state.queued = withBlob({
+      task: "t",
+      triggerSource: "whatsapp",
+      channelDelivery: { channel: "whatsapp", chatId: "chat-1", connectedSurfaceId: "acc-1" },
+    });
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.startRun).toHaveLength(0);
+    expect(probes.runFor).toHaveLength(1);
     expect(probes.runFor[0]!.dispatch["userId"]).toBe("u-queue");
   });
 });
@@ -667,6 +769,32 @@ describe("a queue record is written without a second copy of identity", () => {
     const rec = probes.enqueued[0]!;
     expect(rec["userId"]).toBe("u-mentioned");
     expect(typeof rec["orgId"]).toBe("string");
+  });
+
+  it("stores no decrypted provider credential — the D1 decision", async () => {
+    // The live dispatch resolves real credentials; the RECORD must not keep
+    // them. The queue list has no TTL, so a stored credential would sit in
+    // Redis for as long as the list lives.
+    state.slotToken = null;
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-mentioned"] }));
+    const rec = probes.enqueued[0]!;
+    const blob = rec["dispatchPayload"] as Record<string, unknown>;
+    expect(blob["providerConfigs"]).toBeUndefined();
+    expect(JSON.stringify(rec)).not.toContain("sk-RESOLVED-AT-DISPATCH");
+  });
+
+  it("keeps the provider SELECTION on the record, so the drain re-resolves the same one", async () => {
+    state.slotToken = null;
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-mentioned"] }));
+    const blob = probes.enqueued[0]!["dispatchPayload"] as Record<string, unknown>;
+    expect(blob["provider"]).toBe("claude");
+  });
+
+  it("stores no agent skills, which the run layer loads from the agent itself", async () => {
+    state.slotToken = null;
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-mentioned"] }));
+    const blob = probes.enqueued[0]!["dispatchPayload"] as Record<string, unknown>;
+    expect(blob["skills"]).toBeUndefined();
   });
 
   it("still stores everything the replay legitimately needs", async () => {

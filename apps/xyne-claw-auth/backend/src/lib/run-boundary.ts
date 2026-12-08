@@ -60,6 +60,25 @@ export const GATED_BODY_FIELDS: readonly string[] = [
 ];
 
 /**
+ * The gated fields this body carries that this actor was not granted.
+ *
+ * Exported so a caller that REPLAYS a stored body can ask the question before
+ * dispatching, and route a record it cannot carry down its legacy path instead
+ * of learning about it from a refusal. It is the boundary's own expression —
+ * `refuseBody` below calls this — so a pre-check cannot drift from the check.
+ *
+ * This is not a second enforcement point: a caller that skips the question
+ * still meets `refuseBody`. It only lets a caller tell "this actor may not
+ * carry this field" apart from "this run is unauthorized".
+ */
+export function ungrantedGatedFields(
+  caps: ActorCapabilities,
+  body: Record<string, unknown>,
+): string[] {
+  return GATED_BODY_FIELDS.filter((f) => body[f] !== undefined && !caps.privilegedFields.includes(f));
+}
+
+/**
  * Who a run is FOR, as distinct from who started it.
  *
  * The actor is the principal — the caller whose evidence we verified. The
@@ -157,9 +176,7 @@ function refuseBody(input: BoundedRunInput, caps: ActorCapabilities): { status: 
     return { status: rejected.status, error: rejected.error };
   }
 
-  const overreach = GATED_BODY_FIELDS.filter(
-    (f) => input.body[f] !== undefined && !caps.privilegedFields.includes(f),
-  );
+  const overreach = ungrantedGatedFields(caps, input.body);
   if (overreach.length > 0) {
     log.warn(`[run-boundary] ${input.actor.kind} actor sent privileged fields it is not granted: ${overreach.join(", ")}`);
     return {

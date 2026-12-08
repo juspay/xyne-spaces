@@ -37,7 +37,9 @@ import { resolveProvidersForDispatch } from "../../lib/provider-resolution.js";
 import { postDroppedNotice, publishQueueNotice, queueEventFor, queueNoticeTargetFor, refreshQueueNotice } from "../../lib/queue-notice.js";
 import { toResolvedAgent } from "../../lib/resolved-agent.js";
 import type { ResolvedAgent } from "../../lib/resolved-agent.js";
-import { actorForQueueDrain, isVerifiedActor } from "../../lib/run-actor.js";
+import { actorForQueueDrain, capabilitiesFor, isVerifiedActor } from "../../lib/run-actor.js";
+import { ungrantedGatedFields } from "../../lib/run-boundary.js";
+import { normalizeQueuedRunPayload, queuedRunPayloadForPersist } from "../../lib/queued-run-payload.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../../lib/run-attachment-store.js";
 import { cancelRun, runFor } from "../../lib/run-control.js";
 import { callerService } from "../../lib/service-assertion.js";
@@ -736,13 +738,14 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
           eventType,
           ...(twinUserScope ? { twinUserScopeId: twinUserScope } : {}),
           responseMode: "approval" as const,
-          // Identity is NOT copied into the record. The queue row's own
-          // top-level userId/orgId above are the authority; a replayed blob must
-          // not carry a second, editable copy of who the run acts as. Stripped
-          // here rather than in the builder because the LIVE fallback below
-          // (startRun with no authenticatedUserId) still resolves identity from
-          // this body.
-          dispatchPayload: stripIdentityFields(dispatchPayload as unknown as Record<string, unknown>),
+          // Only what a drain may replay is persisted (lib/queued-run-payload.ts),
+          // which leaves out two things on purpose. Identity: the queue row's
+          // own top-level userId/orgId above are the authority, and a replayed
+          // blob must not carry a second, editable copy of who the run acts as.
+          // And the resolved providerConfigs, so no decrypted credential is
+          // written to Redis. Filtered here rather than in the builder because
+          // the LIVE dispatch below still reads both from this body.
+          dispatchPayload: queuedRunPayloadForPersist(dispatchPayload as unknown as Record<string, unknown>),
           sessionContext: sessionContext as unknown as Record<string, unknown>,
           ts: Date.now(),
         };
@@ -1465,37 +1468,95 @@ async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> 
       `queued twin redispatch has no org conv=${msg.conversationId} agent=${msg.agentSlug} user=${msg.userId}`,
     );
   }
-  const dispatch: Record<string, unknown> = {
-    // Unconditional strip: records written before the writer stopped copying
-    // identity still carry it, and a replay must not inherit either field.
-    ...stripIdentityFields(msg.dispatchPayload as Record<string, unknown>),
-    traceId,
+  // The stored blob is normalised against the replay allowlist
+  // (lib/queued-run-payload.ts), which is what drops identity and credentials
+  // from records written before the writers stopped storing them. A key in
+  // NEITHER list means the record disagrees with the contract, so this refuses
+  // rather than replaying something nobody vouched for — drainNextQueued's
+  // catch releases the slot and posts the dropped-message notice.
+  const replay = normalizeQueuedRunPayload(msg.dispatchPayload);
+  if (!replay.ok) {
+    throw new Error(
+      `queued twin redispatch: stored payload has unsupported field(s) ${replay.unsupported.join(", ")} conv=${msg.conversationId} agent=${msg.agentSlug}`,
+    );
+  }
+  if (replay.dropped.length > 0) {
+    clog.info(
+      `[msg-queue] drain dropped ${replay.dropped.join(", ")} from the stored payload conv=${msg.conversationId} agent=${msg.agentSlug}`,
+    );
+  }
+  const dispatch: Record<string, unknown> = { ...replay.body, traceId };
+
+  // Identity for the actor comes from the record's own top-level fields, never
+  // from the blob it carries. The kind is the LITERAL `queueDrain` — the same
+  // one the rebuilding drain mints — so nothing here reads an actor out of
+  // stored text or infers one from the blob's shape.
+  const drainActor = actorForQueueDrain({
     userId: msg.userId,
     orgId: msg.orgId,
-  };
-  const body = await runFor(dispatch, { userId: msg.userId });
-  if (!body.ok) {
-    throw new Error(`run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: ${body.error}`);
+    agentSlug: msg.agentSlug,
+    eventType: msg.eventType,
+  });
+  // Asked with the boundary's OWN predicate, so this cannot drift from it: a
+  // messaging-channel blob carries `triggerSource` and `channelDelivery`, which
+  // no actor is granted, so those records keep the legacy path instead of
+  // meeting a refusal they have no way to satisfy. A twin blob carries neither.
+  // This is eligibility, not a fallback from a refusal — once the boundary is
+  // entered its answer is final below.
+  const ungranted = drainActor.ok ? ungrantedGatedFields(capabilitiesFor(drainActor.actor), dispatch) : [];
+
+  let sessionId: string;
+  if (drainActor.ok && ungranted.length === 0) {
+    const res = await dispatchSpacesRun({
+      actor: drainActor.actor,
+      subject: { userId: msg.userId, orgId: msg.orgId },
+      body: dispatch,
+      // The blob no longer carries the credentials its first dispatch resolved,
+      // and the twin writer resolved them for the OWNER (resolveProvidersForDispatch
+      // with targetUserId), so the run layer re-resolves on the same ladder for
+      // the same user. refuseLostProviderIntent then ends a drain whose stored
+      // provider is gone rather than silently substituting another.
+      resolveProvidersForSubject: true,
+    });
+    if (!res.ok) {
+      throw new Error(
+        `run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: HTTP ${res.status}: ${res.error}`,
+      );
+    }
+    sessionId = res.sessionId;
+  } else {
+    // Legacy path, for a blob this actor may not carry. Identity is restated
+    // here because `runFor` resolves it from the body rather than taking it as
+    // an argument.
+    const reason = drainActor.ok ? `ungranted ${ungranted.join(", ")}` : drainActor.error;
+    clog.info(
+      `[msg-queue] drain keeping the legacy path (${reason}) conv=${msg.conversationId} agent=${msg.agentSlug}`,
+    );
+    const legacy = await runFor({ ...dispatch, userId: msg.userId, orgId: msg.orgId }, { userId: msg.userId });
+    if (!legacy.ok) {
+      throw new Error(`run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: ${legacy.error}`);
+    }
+    sessionId = legacy.sessionId;
   }
   const sessionContext = { ...(msg.sessionContext as unknown as SessionContext), traceId };
-  await setSession(body.sessionId, sessionContext);
+  await setSession(sessionId, sessionContext);
   if (sessionContext.channelDelivery) {
     const target = sessionContext.channelDelivery;
-    await attachSlotSession(msg.conversationId, msg.agentSlug, body.sessionId).catch(() => {});
+    await attachSlotSession(msg.conversationId, msg.agentSlug, sessionId).catch(() => {});
     const { rememberActiveRun } = await import("../../surfaces/messaging/commands.js");
-    await rememberActiveRun(target.connectedSurfaceId, target.chatId, { sessionId: body.sessionId, agentSlug: msg.agentSlug, startedAt: Date.now() });
-    clog.info(`[msg-queue] redispatched queued ${target.channel} message sessionId=${body.sessionId} conv=${msg.conversationId}`);
+    await rememberActiveRun(target.connectedSurfaceId, target.chatId, { sessionId, agentSlug: msg.agentSlug, startedAt: Date.now() });
+    clog.info(`[msg-queue] redispatched queued ${target.channel} message sessionId=${sessionId} conv=${msg.conversationId}`);
     return;
   }
   await registerRunRecovery({
-    rootSessionId: body.sessionId,
+    rootSessionId: sessionId,
     maxRetries: CONFIG.runRecoveryMaxRetries,
     timeoutMs: CONFIG.runRecoveryTimeoutMs,
     retryBackoffMs: CONFIG.runRecoveryBackoffMs,
     dispatchPayload: dispatch as unknown as Parameters<typeof registerRunRecovery>[0]["dispatchPayload"],
     sessionContext,
   });
-  clog.info(`[twin-queue] redispatched queued twin sessionId=${body.sessionId} conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}`);
+  clog.info(`[twin-queue] redispatched queued twin sessionId=${sessionId} conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}`);
 }
 
 // ── Automation webhook handler (its /webhook/:agentSlug route is off) ───────

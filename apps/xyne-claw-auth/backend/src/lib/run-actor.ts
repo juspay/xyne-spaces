@@ -347,7 +347,17 @@ export function capabilitiesForKind(kind: SpacesActorKind): ActorCapabilities {
         runShaping: true,
         bodyTrust: true,
         skipOwnershipBackstop: false,
-        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, RECORDING],
+        // AGENT_CONFIG is here for the VERBATIM drain, which replays a stored
+        // blob: the messaging writer stores a channel-specific transform of the
+        // agent's config (channelAgentConfig), so the run layer cannot rebuild
+        // it from the agent row. The rebuilding drain sends a thin body and
+        // carries none of these beyond the two URLs and its event type.
+        //
+        // PROVIDER_CONFIGS is deliberately absent, and that is load-bearing: a
+        // stored blob may no longer carry decrypted credentials at all
+        // (lib/queued-run-payload.ts drops them), so a record that still does
+        // must be refused rather than replayed.
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, RECORDING, AGENT_CONFIG],
         eventTypes: [...QUEUE_DRAIN_EVENTS],
         triggerSources: [],
       };

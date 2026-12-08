@@ -93,6 +93,49 @@ describe("dispatchOrQueueChannelRun", () => {
     expect(message["userId"]).toBe("user-1");
     expect(message["orgId"]).toBe("org-1");
   });
+
+  it("queues no decrypted provider credential — the D1 decision", async () => {
+    // buildChannelRun resolves real credentials for the LIVE dispatch
+    // (postChannelRun sends them). The RECORD must not keep them: the queue
+    // list has no TTL, so a stored credential sits in Redis as long as it does.
+    buildChannelRun.mockResolvedValueOnce({
+      body: {
+        task: "hi",
+        provider: "claude",
+        providerOrder: ["claude"],
+        providerConfigs: { claude: { apiKey: "sk-RESOLVED-AT-DISPATCH" } },
+        agentConfig: { channel: "whatsapp-cloud" },
+        channelDelivery: { channel: "whatsapp-cloud" },
+      },
+      sessionContext: { conversationId: "conv-1", channelDelivery: { channel: "whatsapp-cloud" } },
+    } as never);
+    claimOrQueue.mockResolvedValueOnce({ kind: "queued", accepted: true, interrupted: false, notice: "q" } as never);
+    await dispatchOrQueueChannelRun(input);
+    const message = (claimOrQueue.mock.calls[0]?.[0] as { message: Record<string, unknown> }).message;
+    const blob = message["dispatchPayload"] as Record<string, unknown>;
+    expect(blob["providerConfigs"]).toBeUndefined();
+    expect(JSON.stringify(message)).not.toContain("sk-RESOLVED-AT-DISPATCH");
+    // Selection survives, so the drain re-resolves the same provider; and the
+    // channel-specific agentConfig survives, because the run layer cannot
+    // rebuild that from the agent row.
+    expect(blob["provider"]).toBe("claude");
+    expect(blob["providerOrder"]).toEqual(["claude"]);
+    expect(blob["agentConfig"]).toMatchObject({ channel: "whatsapp-cloud" });
+  });
+
+  it("drops a field the replay contract does not know, rather than storing it", async () => {
+    // The write side is permissive by design (an unrelated dispatch field must
+    // not fail a person's message); the READ side is where an unknown key is an
+    // error. This pins that the write side really is an allowlist.
+    buildChannelRun.mockResolvedValueOnce({
+      body: { task: "hi", somethingNobodyVouchedFor: true, channelDelivery: { channel: "whatsapp-cloud" } },
+      sessionContext: { conversationId: "conv-1", channelDelivery: { channel: "whatsapp-cloud" } },
+    } as never);
+    claimOrQueue.mockResolvedValueOnce({ kind: "queued", accepted: true, interrupted: false, notice: "q" } as never);
+    await dispatchOrQueueChannelRun(input);
+    const message = (claimOrQueue.mock.calls[0]?.[0] as { message: Record<string, unknown> }).message;
+    expect((message["dispatchPayload"] as Record<string, unknown>)["somethingNobodyVouchedFor"]).toBeUndefined();
+  });
 });
 
 describe("notifyChannelRunLocked", () => {
