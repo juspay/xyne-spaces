@@ -51,7 +51,7 @@ type ScreenHeaderProps = {
  */
 export function ScreenHeader({ title, searchTab }: ScreenHeaderProps): ReactElement {
   const insets = useSafeAreaInsets();
-  const background = useCSSVariable('--color-spaces-background') as string;
+  const background = useCSSVariable('--color-spaces-surface-default') as string;
 
   return (
     // Takes its own touches: rows scroll under it now, and a tap on an empty
@@ -67,7 +67,7 @@ export function ScreenHeader({ title, searchTab }: ScreenHeaderProps): ReactElem
           <AppHeader.WorkspaceSwitcher />
           <Text
             numberOfLines={1}
-            className='shrink text-[28px] font-semibold text-spaces-foreground'
+            className='shrink text-[28px] font-semibold text-spaces-text-default'
           >
             {title}
           </Text>
@@ -85,7 +85,7 @@ export function ScreenHeader({ title, searchTab }: ScreenHeaderProps): ReactElem
 /** Opens global search, the same pushed screen the classic search bar opens. */
 function SearchButton({ tab }: { tab: GlobalSearchTab }): ReactElement {
   const router = useRouter();
-  const foreground = useCSSVariable('--color-spaces-foreground') as string;
+  const foreground = useCSSVariable('--color-spaces-text-default') as string;
 
   return (
     <Pressable

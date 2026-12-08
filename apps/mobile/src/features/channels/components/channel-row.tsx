@@ -3,13 +3,13 @@ import { AtSign, Lock } from 'lucide-react-native';
 import { memo, useCallback, useMemo, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useCSSVariable } from 'uniwind';
 
 import { StarIcon } from '@/src/features/dms/icons';
 import { formatDmTimestamp } from '@/src/features/dms/model/timestamp';
 import { todayStart$ } from '@/src/features/dms/state/day-clock';
 import { ContextMenu } from '@/src/ui/context-menu';
 import { HashIcon } from '@/src/ui/icons';
+import { ThemedIcon } from '@/src/ui/themed-icon';
 import { cn } from '@/src/utils/cn';
 import { formatCountLabel } from '@/src/utils/countLabel';
 import { haptics } from '@/src/utils/haptics';
@@ -39,15 +39,19 @@ import { ChannelRowMenu } from './channel-row-menu';
  */
 function IconSlot({ id }: { id: string }): ReactElement {
   const isPrivate = useValue(() => channelRow$(id).isPrivate.get());
-  const muted = useCSSVariable('--color-spaces-muted') as string;
   const Glyph = isPrivate ? Lock : HashIcon;
 
   return (
     <View
-      className='items-center justify-center rounded-xl bg-spaces-surface'
+      className='items-center justify-center rounded-xl bg-spaces-container-surface'
       style={{ width: CHANNEL_ICON_SLOT, height: CHANNEL_ICON_SLOT }}
     >
-      <Glyph size={CHANNEL_ICON_GLYPH} color={muted} strokeWidth={2} />
+      <ThemedIcon
+        icon={Glyph}
+        colorVariable='--color-spaces-text-low'
+        size={CHANNEL_ICON_GLYPH}
+        strokeWidth={2}
+      />
     </View>
   );
 }
@@ -64,8 +68,8 @@ function Name({ id }: { id: string }): ReactElement {
       style={{ fontSize: CHANNEL_NAME_SIZE }}
       className={cn(
         hasUnread === true
-          ? 'font-semibold text-spaces-foreground'
-          : 'font-medium text-spaces-muted',
+          ? 'font-semibold text-spaces-text-default'
+          : 'font-medium text-spaces-text-low',
       )}
     >
       {name ?? ''}
@@ -87,7 +91,7 @@ function Timestamp({ id }: { id: string }): ReactElement {
   return (
     <Text
       style={{ fontSize: CHANNEL_TIMESTAMP_SIZE }}
-      className={cn(isUnread ? 'font-semibold text-spaces-accent' : 'text-spaces-muted')}
+      className={cn(isUnread ? 'font-semibold text-spaces-accent-text' : 'text-spaces-text-lowest')}
     >
       {formatDmTimestamp(activityAt ?? 0, todayStart)}
     </Text>
@@ -102,9 +106,16 @@ function Starred({ id }: { id: string }): ReactElement | null {
 
 function Mention({ id }: { id: string }): ReactElement | null {
   const isMentioned = useValue(() => channelRow$(id).isMentioned.get());
-  const accent = useCSSVariable('--color-spaces-accent') as string;
+  // @-you is orange, whatever the theme's accent.
   if (isMentioned !== true) return null;
-  return <AtSign size={CHANNEL_META_ICON_SIZE} color={accent} strokeWidth={2.4} />;
+  return (
+    <ThemedIcon
+      icon={AtSign}
+      colorVariable='--color-spaces-text-orange'
+      size={CHANNEL_META_ICON_SIZE}
+      strokeWidth={2.4}
+    />
+  );
 }
 
 function UnreadBadge({ id }: { id: string }): ReactElement | null {
@@ -113,7 +124,7 @@ function UnreadBadge({ id }: { id: string }): ReactElement | null {
 
   return (
     <View
-      className='items-center justify-center rounded-full bg-spaces-accent'
+      className='items-center justify-center rounded-full bg-spaces-accent-container-fill'
       style={{
         minWidth: CHANNEL_BADGE_SIZE,
         height: CHANNEL_BADGE_SIZE,
@@ -122,7 +133,7 @@ function UnreadBadge({ id }: { id: string }): ReactElement | null {
     >
       <Text
         style={{ fontSize: CHANNEL_BADGE_TEXT_SIZE }}
-        className='font-semibold text-spaces-accent-foreground'
+        className='font-semibold text-spaces-text-on-accent'
       >
         {formatCountLabel(count)}
       </Text>

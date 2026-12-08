@@ -3,7 +3,16 @@ import { Appearance, Platform } from 'react-native';
 import { Uniwind } from 'uniwind';
 
 import { readStoredThemePreference } from '@/src/services/themePreferenceStorage';
-import type { Theme } from '../tokens/palettes';
+import {
+  DEFAULT_THEME_ID,
+  THEMES,
+  isThemeId,
+  type Theme,
+  type ThemeId,
+  type ThemeMode,
+} from '../tokens/palettes';
+import { ACCENT_ROLES, cssVar, resolveRoles } from '../tokens/roles';
+import { installNativeColours } from '../engine/native-colours';
 import { theme$, type ModePreference } from './store';
 
 /** Uniwind's adaptive names. Only these two carry its `prefers-color-scheme`
@@ -35,6 +44,40 @@ function applyTheme(theme: Theme, preferred: ModePreference): void {
 }
 
 /**
+ * Which accent each mode's variables carry. The generated CSS starts both on
+ * the default theme.
+ */
+const writtenAccent: Record<ThemeMode, ThemeId> = {
+  light: DEFAULT_THEME_ID,
+  dark: DEFAULT_THEME_ID,
+};
+
+/**
+ * Writes a theme's accent roles over one mode, unless that mode already has them.
+ *
+ * Only the mode on screen is written when the accent changes: every write wakes
+ * every element styled from a variable, so writing both modes would wake them
+ * twice for one tap. The other mode gets the accent just before it comes on
+ * screen, from the mode writer.
+ *
+ * The generated CSS carries the default theme; a theme differs from it only in
+ * the roles that point to its accent, so those are all that is written.
+ *
+ * Uniwind keeps these in its variable store, which its stylesheet reload in
+ * development rebuilds from CSS: after a hot reload of `global.css`, the
+ * accent shows the default until the theme is next changed.
+ */
+function applyAccent(mode: ThemeMode, themeId: ThemeId): void {
+  if (writtenAccent[mode] === themeId) return;
+  const roles = resolveRoles(THEMES[themeId], mode);
+  Uniwind.updateCSSVariables(
+    mode,
+    Object.fromEntries(ACCENT_ROLES.map(role => [cssVar(role), roles[role]])),
+  );
+  writtenAccent[mode] = themeId;
+}
+
+/**
  * Carries a theme chosen before this store existed.
  *
  * The legacy key is left in place: someone who installs an older build still
@@ -50,6 +93,17 @@ function migrateLegacyPreference(): void {
   theme$.preference.migrated.set(true);
 }
 
+/**
+ * A stored id this build does not know — the single palette's old name,
+ * `default`, or one from a newer build — becomes the default, so the picker
+ * shows a selection rather than none.
+ */
+function normaliseThemeId(): void {
+  if (!isThemeId(theme$.preference.themeId.peek())) {
+    theme$.preference.themeId.set(theme$.active.peek().id);
+  }
+}
+
 let dispose: (() => void) | null = null;
 
 /**
@@ -62,13 +116,29 @@ let dispose: (() => void) | null = null;
 export function initTheme(): void {
   if (dispose !== null) return;
 
+  // Before the first render and the first theme write, so every component
+  // mounts already handing its theme colours to the engine.
+  installNativeColours();
   migrateLegacyPreference();
+  normaliseThemeId();
 
   Appearance.addChangeListener(({ colorScheme }) => {
     theme$.systemScheme.set(colorScheme === 'dark' ? 'dark' : 'light');
   });
 
-  dispose = observe(() => {
-    applyTheme(theme$.active.get(), theme$.preference.mode.get());
+  // Follows the mode alone, so an accent change never re-applies it. The
+  // incoming mode takes the accent before it is shown.
+  const disposeMode = observe(() => {
+    const mode = theme$.mode.get();
+    const preferred = theme$.preference.mode.get();
+    applyAccent(mode, theme$.active.id.peek());
+    applyTheme(theme$.active.peek(), preferred);
   });
+  const disposeAccent = observe(() => {
+    applyAccent(theme$.mode.get(), theme$.active.id.get());
+  });
+  dispose = (): void => {
+    disposeMode();
+    disposeAccent();
+  };
 }

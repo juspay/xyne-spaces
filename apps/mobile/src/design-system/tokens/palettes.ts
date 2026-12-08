@@ -1,81 +1,28 @@
 import type { ThemeName } from 'uniwind';
 
-import { black, coral, neutral, white } from './primitives';
-import type { RoleValues } from './roles';
+import { resolveRoles, type RoleValues } from './roles';
+import { DEFAULT_THEME_ID, THEMES, THEME_IDS, isThemeId, type ThemeId } from './themes';
 
 export type ThemeMode = 'light' | 'dark';
 
-type Palette = {
-  /**
-   * Which uniwind theme each side resolves to. Uniwind holds one flat list of theme names, so an identity and a mode together pick exactly one.
-   *
-   * The default identity claims `light`/`dark` deliberately: those are the only names Uniwind wires to `prefers-color-scheme`, so it follows the OS for free. A second identity needs its own names registered as `extraThemes`.
-   */
-  variant: Record<ThemeMode, ThemeName>;
-  light: RoleValues;
-  dark: RoleValues;
-};
+/**
+ * The Uniwind theme each mode resolves to.
+ *
+ * Every theme shares Uniwind's `light` and `dark`: those are the only names it
+ * wires to `prefers-color-scheme`, so the app follows the OS for free whatever
+ * accent is picked. A theme differs only in its accent roles, which are
+ * written over these two at runtime — see `state/apply.ts`.
+ */
+const VARIANT: Record<ThemeMode, ThemeName> = { light: 'light', dark: 'dark' };
 
-const PALETTES = {
-  default: {
-    variant: { light: 'light', dark: 'dark' },
-    light: {
-      /**
-       * Off-white, not white, so a floating surface can be whiter than the
-       * page it floats over. Elevation in a light theme is carried by the
-       * card being brighter than its background; with a white page there is
-       * nowhere brighter to go and a menu can only be told apart by its
-       * shadow.
-       */
-      background: neutral[0],
-      foreground: neutral[900],
-      muted: neutral[600],
-      surface: neutral[100],
-      'surface-raised': neutral[0],
-      accent: coral[500],
-      'accent-foreground': neutral[0],
-      glass: neutral[0],
-      'glass-shadow': black[12],
-      highlight: black[6],
-      scrim: black[100],
-      'grouped-background': neutral[100],
-      'grouped-surface': neutral[0],
-    },
-    dark: {
-      background: neutral[900],
-      foreground: neutral[0],
-      muted: neutral[400],
-      surface: neutral[800],
-      /**
-       * Lighter than both the page and `surface`, which is the dark-theme
-       * elevation model: the further from the page a thing floats, the
-       * lighter it gets. A chip sits in the page; a menu hovers over it.
-       */
-      'surface-raised': neutral[700],
-      accent: coral[500],
-      'accent-foreground': neutral[0],
-      glass: neutral[900],
-      /** Barely there: in the dark, a lighter edge does what a shadow can't. */
-      'glass-shadow': white[2],
-      highlight: white[8],
-      scrim: black[100],
-      'grouped-background': neutral[950],
-      'grouped-surface': neutral[900],
-    },
-  },
-} satisfies Record<string, Palette>;
-
-export type ThemeId = keyof typeof PALETTES;
-
-export const DEFAULT_THEME_ID: ThemeId = 'default';
-
-export const THEME_IDS = Object.keys(PALETTES) as readonly ThemeId[];
+export { DEFAULT_THEME_ID, THEME_IDS, THEMES, isThemeId, type ThemeId };
 
 /** A resolved theme: what is on screen, as data */
 export type Theme = {
   id: ThemeId;
   /**
-   * Read this for "is the UI dark right now?" - status bar style, keyboard appearance, a palette injected into a WebView. Recognising a theme by its name breaks the moment a second identity exists.
+   * Read this for "is the UI dark right now?" - status bar style, keyboard
+   * appearance, a palette injected into a WebView.
    */
   mode: ThemeMode;
   variant: ThemeName;
@@ -83,22 +30,23 @@ export type Theme = {
 };
 
 /**
- * Falls back to the default identity rather than throwing.
+ * Falls back to the default theme rather than throwing.
  *
- * A stored id outlives the build that wrote it. someone who picks a palette and then installs an older build must still be able to launch.
+ * A stored id outlives the build that wrote it: someone who picks a theme and
+ * then installs an older build must still be able to launch — and so must one
+ * whose stored id is the single palette's old name, `default`.
  */
 export function resolveTheme(id: ThemeId, mode: ThemeMode): Theme {
-  const palette = PALETTES[id] ?? PALETTES[DEFAULT_THEME_ID];
-
+  const themeId = isThemeId(id) ? id : DEFAULT_THEME_ID;
   return {
-    id,
+    id: themeId,
     mode,
-    variant: palette.variant[mode],
-    roles: palette[mode],
+    variant: VARIANT[mode],
+    roles: resolveRoles(THEMES[themeId], mode),
   };
 }
 
-/** Every variant the design ships, for the generator and its tests. */
+/** Every theme in both modes, for tests and previews. */
 export function allThemes(): readonly Theme[] {
   return THEME_IDS.flatMap(id => [resolveTheme(id, 'light'), resolveTheme(id, 'dark')]);
 }

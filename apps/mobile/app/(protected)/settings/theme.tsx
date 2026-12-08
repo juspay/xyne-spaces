@@ -1,78 +1,296 @@
-import { Fragment, type ComponentType, type ReactElement } from 'react';
-import { Pressable, Text, View } from 'react-native';
-import { Check, Moon, Smartphone, Sun, type LucideProps } from 'lucide-react-native';
+import { Moon, Smartphone, Sun, type LucideIcon } from 'lucide-react-native';
+import { useCallback, useMemo, useRef, type ReactElement } from 'react';
+import { Pressable, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { revealThemeChange } from '@/modules/xyne-theme-reveal';
+import {
+  THEMES,
+  THEME_IDS,
+  cssVar,
+  resolveTheme,
+  setThemeId,
+  setThemeMode,
+  theme$,
+  useResolvedMode,
+  useThemeId,
+  useThemeMode,
+  type ModePreference,
+  type ThemeId,
+  type ThemeMode,
+  type TileGradient,
+} from '@/src/design-system';
+import { SETTINGS_ROW_INSET } from '@/src/features/settings/constants';
+import {
+  SettingsCard,
+  SettingsIconTile,
+  SettingsRow,
+  SettingsSectionHeader,
+} from '@/src/features/settings/settings-list';
 import { SettingsScreen } from '@/src/features/settings/settings-screen';
+import { Radio } from '@/src/ui/radio';
+import { SelectionOutline } from '@/src/ui/selection-outline';
+import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
-import { setThemeMode, useThemeMode, type ModePreference } from '@/src/design-system';
+// ─── Theme cards ─────────────────────────────────────────────────────────────
 
-const OPTIONS: readonly {
+/** The preview inside the outline. */
+const CARD_WIDTH = 76;
+const CARD_HEIGHT = 92;
+const CARD_RADIUS = 10;
+/** The outline sits this far outside the preview, and grows in from it. */
+const OUTLINE_GAP = 4;
+const OUTLINE_STROKE = 2;
+const OUTLINE_RADIUS = CARD_RADIUS + OUTLINE_GAP;
+const CELL_WIDTH = CARD_WIDTH + OUTLINE_GAP * 2;
+const CELL_GAP = 6;
+/** The first preview lines up with the rows' tiles; its outline takes the rest. */
+const LIST_PADDING = SETTINGS_ROW_INSET - OUTLINE_GAP;
+
+/**
+ * One theme, as a little screen in it: a message of yours in the accent, one
+ * from someone else in grey, and accent words on an accent plate — the three
+ * places a theme shows.
+ */
+function ThemePreview({ id, mode }: { id: ThemeId; mode: ThemeMode }): ReactElement {
+  const { roles } = useMemo(() => resolveTheme(id, mode), [id, mode]);
+
+  return (
+    <View
+      style={{
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
+        borderRadius: CARD_RADIUS,
+        borderCurve: 'continuous',
+        backgroundColor: roles['surface-default'],
+        borderColor: roles['outline-low'],
+        borderWidth: 1,
+        padding: 8,
+        justifyContent: 'space-between',
+      }}
+    >
+      <View
+        style={{
+          alignSelf: 'flex-end',
+          width: 40,
+          height: 18,
+          borderRadius: 9,
+          backgroundColor: roles['accent-container-fill'],
+        }}
+      />
+      <View
+        style={{
+          alignSelf: 'flex-start',
+          width: 46,
+          height: 18,
+          borderRadius: 9,
+          backgroundColor: roles['container-surface-high'],
+        }}
+      />
+      <View
+        style={{
+          alignSelf: 'center',
+          paddingHorizontal: 8,
+          height: 22,
+          borderRadius: 6,
+          justifyContent: 'center',
+          backgroundColor: roles['accent-container-low'],
+        }}
+      >
+        <Text style={{ fontSize: 13, fontWeight: '600', color: roles['accent-text'] }}>Aa</Text>
+      </View>
+    </View>
+  );
+}
+
+function ThemeCard({
+  id,
+  mode,
+  selected,
+  onSelect,
+}: {
+  id: ThemeId;
+  mode: ThemeMode;
+  selected: boolean;
+  onSelect: (id: ThemeId) => void;
+}): ReactElement {
+  const outlineColor = useCSSVariable(cssVar('accent-container-fill')) as string;
+  const label = THEMES[id].label;
+
+  return (
+    <Pressable
+      accessibilityRole='radio'
+      accessibilityState={{ checked: selected }}
+      accessibilityLabel={`${label} theme`}
+      onPress={() => onSelect(id)}
+      style={({ pressed }) => ({
+        width: CELL_WIDTH,
+        alignItems: 'center',
+        opacity: pressed ? 0.85 : 1,
+      })}
+    >
+      <View style={{ padding: OUTLINE_GAP }}>
+        <ThemePreview id={id} mode={mode} />
+        <SelectionOutline
+          selected={selected}
+          color={outlineColor}
+          strokeWidth={OUTLINE_STROKE}
+          cornerRadius={OUTLINE_RADIUS}
+          gap={OUTLINE_GAP}
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+        />
+      </View>
+      <Text
+        numberOfLines={1}
+        className={cn(
+          'mt-1.5 text-[13px]',
+          selected ? 'font-semibold text-spaces-accent-text' : 'text-spaces-text-low',
+        )}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/**
+ * The themes side by side, scrolling sideways. Choosing one applies it at
+ * once — the whole app recolours behind the list — and brings it into view,
+ * so a card half off the edge is never the selected one.
+ */
+function ColorThemeList(): ReactElement {
+  const selected = useThemeId();
+  const mode = useResolvedMode();
+  const scrollRef = useRef<ScrollView>(null);
+  const viewportWidth = useRef(0);
+
+  const cellX = (index: number): number => LIST_PADDING + index * (CELL_WIDTH + CELL_GAP);
+
+  const reveal = useCallback((id: ThemeId, animated: boolean) => {
+    const index = THEME_IDS.indexOf(id);
+    if (index < 0 || viewportWidth.current === 0) return;
+    const centred = cellX(index) - (viewportWidth.current - CELL_WIDTH) / 2;
+    scrollRef.current?.scrollTo({ x: Math.max(0, centred), animated });
+  }, []);
+
+  const onLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const first = viewportWidth.current === 0;
+      viewportWidth.current = event.nativeEvent.layout.width;
+      if (first) reveal(selected, false);
+    },
+    [reveal, selected],
+  );
+
+  const onSelect = useCallback(
+    (id: ThemeId) => {
+      if (id === selected) return;
+      void haptics.selection();
+      // Straight away: the dissolve is for a change of mode, and an accent
+      // only recolours its few roles.
+      setThemeId(id);
+      reveal(id, true);
+    },
+    [reveal, selected],
+  );
+
+  return (
+    <ScrollView
+      ref={scrollRef}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      onLayout={onLayout}
+      contentContainerStyle={{ paddingHorizontal: LIST_PADDING, paddingBottom: 14, gap: CELL_GAP }}
+      accessibilityRole='radiogroup'
+      accessibilityLabel='Color theme'
+    >
+      {THEME_IDS.map(id => (
+        <ThemeCard key={id} id={id} mode={mode} selected={id === selected} onSelect={onSelect} />
+      ))}
+    </ScrollView>
+  );
+}
+
+// ─── Appearance ──────────────────────────────────────────────────────────────
+
+const MODES: readonly {
   value: ModePreference;
   label: string;
   description: string;
-  icon: ComponentType<LucideProps>;
+  icon: LucideIcon;
+  tile: TileGradient;
 }[] = [
   {
     value: 'system',
     label: 'System',
-    description: 'Match your device appearance',
+    description: 'Match your device',
     icon: Smartphone,
+    tile: 'gray',
   },
-  { value: 'light', label: 'Light', description: 'Always use the light theme', icon: Sun },
-  { value: 'dark', label: 'Dark', description: 'Always use the dark theme', icon: Moon },
+  { value: 'light', label: 'Light', description: 'Always light', icon: Sun, tile: 'orange' },
+  { value: 'dark', label: 'Dark', description: 'Always dark', icon: Moon, tile: 'blueDeep' },
 ];
 
-export default function ThemeSettingsScreen(): ReactElement {
-  const selected = useThemeMode();
-  const sectionBg = useCSSVariable('--color-settings-section-bg') as string;
-  const divider = useCSSVariable('--color-settings-row-divider') as string;
-  const label = useCSSVariable('--color-settings-label') as string;
-  const description = useCSSVariable('--color-settings-description') as string;
-  const blue = useCSSVariable('--color-settings-icon-blue') as string;
+/**
+ * Settings › Theme: the accent, and light or dark.
+ *
+ * Both apply as they are tapped, with nothing to save — the screen recolours
+ * under the finger, which is the preview.
+ */
+/** The mode a preference puts on screen. */
+function resolvePreference(preference: ModePreference): ThemeMode {
+  return preference === 'system' ? theme$.systemScheme.peek() : preference;
+}
+
+function AppearanceRows(): ReactElement {
+  const selectedMode = useThemeMode();
 
   return (
+    <>
+      {MODES.map(option => {
+        const isSelected = selectedMode === option.value;
+        return (
+          <SettingsRow
+            key={option.value}
+            leading={<SettingsIconTile icon={option.icon} color={option.tile} />}
+            title={option.label}
+            subtitle={option.description}
+            checked={isSelected}
+            onPress={() => {
+              // No haptic here: the row plays its own on press-in.
+              if (isSelected) return;
+              const from = theme$.mode.peek();
+              const to = resolvePreference(option.value);
+              // The same mode on screen (System while the device matches):
+              // nothing to slide away.
+              if (from === to) {
+                setThemeMode(option.value);
+                return;
+              }
+              // Under a picture of the screen, slid away once the new mode is on it.
+              void revealThemeChange(() => setThemeMode(option.value));
+            }}
+            trailing={<Radio checked={isSelected} />}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+export default function ThemeSettingsScreen(): ReactElement {
+  return (
     <SettingsScreen title='Theme'>
-      <View className='pt-4'>
-        <View className='overflow-hidden rounded-2xl' style={{ backgroundColor: sectionBg }}>
-          {OPTIONS.map((option, index) => {
-            const Icon = option.icon;
-            const isSelected = selected === option.value;
-            return (
-              <Fragment key={option.value}>
-                <Pressable
-                  onPress={() => {
-                    if (!isSelected) void haptics.selection();
-                    setThemeMode(option.value);
-                  }}
-                  accessibilityRole='radio'
-                  accessibilityState={{ checked: isSelected }}
-                  accessibilityLabel={option.label}
-                  android_ripple={{ color: divider }}
-                  style={({ pressed }) => ({ opacity: pressed ? 0.58 : 1 })}
-                >
-                  <View className='min-h-[68px] flex-row items-center gap-3 px-4 py-3'>
-                    <Icon size={23} color={isSelected ? blue : description} strokeWidth={2.2} />
-                    <View className='min-w-0 flex-1'>
-                      <Text className='text-[17px]' style={{ color: label }}>
-                        {option.label}
-                      </Text>
-                      <Text className='mt-0.5 text-[13px]' style={{ color: description }}>
-                        {option.description}
-                      </Text>
-                    </View>
-                    {isSelected ? <Check size={22} color={blue} strokeWidth={2.7} /> : null}
-                  </View>
-                </Pressable>
-                {index < OPTIONS.length - 1 ? (
-                  <View className='ml-[52px] h-px' style={{ backgroundColor: divider }} />
-                ) : null}
-              </Fragment>
-            );
-          })}
-        </View>
-      </View>
+      <SettingsCard>
+        <SettingsSectionHeader>Color theme</SettingsSectionHeader>
+        <ColorThemeList />
+      </SettingsCard>
+
+      <SettingsCard>
+        <SettingsSectionHeader>Appearance</SettingsSectionHeader>
+        <AppearanceRows />
+      </SettingsCard>
     </SettingsScreen>
   );
 }

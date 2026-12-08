@@ -1,7 +1,7 @@
 import { useCallback, useMemo, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
-import { useCSSVariable, useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
 import { X } from 'lucide-react-native';
 
 import {
@@ -11,20 +11,9 @@ import {
   toDragOrder,
 } from '@/src/features/bottom-navigation';
 import { Tray, useTray, useTrayBodySpace } from '@/src/ui/tray';
-import { withAlpha } from '@/src/utils/color';
 import { haptics } from '@/src/utils/haptics';
 
 import { CustomizeList, type CustomizeListPalette } from './customize-list';
-
-/**
- * Row fills, fixed rather than themed.
- *
- * A resting row has to read as a solid block against the sheet, and a lifted one
- * as clearly picked up off it. Tinting the foreground by an alpha gave neither —
- * the lift was see-through and the rows underneath showed through.
- */
-const ROW_FILL = { light: '#F4F4F6', dark: '#242426' } as const;
-const ROW_FILL_LIFTED = { light: '#E3E3E8', dark: '#3A3A3E' } as const;
 
 const VIEW_ID = 'customize';
 
@@ -49,21 +38,23 @@ const CHROME_HEIGHT = HEADER_HEIGHT + FOOTER_BUTTON_HEIGHT + FOOTER_PADDING * 2;
  */
 export function CustomizeTrayView(): ReactElement {
   const { close } = useTray();
-  const { theme } = useUniwind();
-  const isDark = theme === 'dark';
-
-  const accent = useCSSVariable('--color-spaces-accent') as string;
-  const accentForeground = useCSSVariable('--color-spaces-accent-foreground') as string;
-  const foreground = useCSSVariable('--color-foreground') as string;
-  const muted = useCSSVariable('--color-secondary-text') as string;
-
-  const rowFill = isDark ? ROW_FILL.dark : ROW_FILL.light;
+  const accent = useCSSVariable('--color-spaces-accent-container-fill') as string;
+  const accentForeground = useCSSVariable('--color-spaces-text-on-accent') as string;
+  const foreground = useCSSVariable('--color-spaces-text-default') as string;
+  const muted = useCSSVariable('--color-spaces-text-low') as string;
+  const separator = useCSSVariable('--color-spaces-outline-lowest') as string;
+  // Solid plates, not washes: a resting row has to read as a block against the
+  // sheet, and a lifted one as picked up off it — a see-through lift let the
+  // rows beneath show through. `high`, not the plain plate, because in the
+  // dark mode the plain plate is the sheet's own colour.
+  const rowFill = useCSSVariable('--color-spaces-container-surface-high') as string;
+  const liftedFill = useCSSVariable('--color-spaces-container-surface-highest') as string;
 
   const palette: CustomizeListPalette = useMemo(
     () => ({
       groupBackground: rowFill,
-      liftedBackground: isDark ? ROW_FILL_LIFTED.dark : ROW_FILL_LIFTED.light,
-      separator: withAlpha(foreground, isDark ? 0.1 : 0.07),
+      liftedBackground: liftedFill,
+      separator,
       label: foreground,
       icon: foreground,
       handle: foreground,
@@ -71,7 +62,7 @@ export function CustomizeTrayView(): ReactElement {
       emptyGroupBackground: rowFill,
       emptyGroupLabel: muted,
     }),
-    [foreground, isDark, muted, rowFill],
+    [foreground, liftedFill, muted, rowFill, separator],
   );
 
   /**

@@ -36,8 +36,8 @@ function DropdownMenuItem(props: DropdownMenuItemProps): ReactElement {
   const { highlighted, itemSpans } = motion;
   const id = useId();
   const colors = useGlassColors();
-  const accent = useCSSVariable(cssVar('accent')) as string;
-  const color = destructive ? accent : colors.foreground;
+  const error = useCSSVariable(cssVar('error-text')) as string;
+  const color = destructive ? error : colors.foreground;
 
   useEffect(() => {
     if (disabled) return;

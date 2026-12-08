@@ -18,10 +18,10 @@ import { ChannelsFilterBar } from './channels-filter-bar';
 function EmptyState({ isFiltering }: { isFiltering: boolean }): ReactElement {
   return (
     <View className='items-center justify-center px-8 py-16'>
-      <Text className='text-base font-medium text-spaces-foreground mb-1'>
+      <Text className='text-base font-medium text-spaces-text-default mb-1'>
         {isFiltering ? 'Nothing here' : 'No channels yet'}
       </Text>
-      <Text className='text-sm text-spaces-muted text-center'>
+      <Text className='text-sm text-spaces-text-low text-center'>
         {isFiltering ? 'No channels match this filter.' : 'Channels you join will show up here.'}
       </Text>
     </View>
@@ -63,7 +63,7 @@ export function ChannelsList(): ReactElement {
   const hasRows = groups.some(group => group.channelIds.length > 0 || group.kind === 'section');
 
   return (
-    <View className='flex-1 bg-spaces-background'>
+    <View className='flex-1 bg-spaces-surface-default'>
       <Animated.ScrollView
         ref={scrollRef}
         keyboardDismissMode='on-drag'

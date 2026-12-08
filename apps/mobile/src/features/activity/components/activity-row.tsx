@@ -94,7 +94,7 @@ function Actor(): ReactElement {
     <Text
       numberOfLines={1}
       style={{ fontSize: ACTIVITY_ACTOR_SIZE, lineHeight: ACTIVITY_ACTOR_LINE_HEIGHT }}
-      className={cn('flex-1 text-spaces-foreground', isUnread ? 'font-semibold' : 'font-medium')}
+      className={cn('flex-1 text-spaces-text-default', isUnread ? 'font-semibold' : 'font-medium')}
     >
       {name ?? ''}
     </Text>
@@ -112,7 +112,7 @@ function Time(): ReactElement {
   const todayStart = useValue(todayStart$);
 
   return (
-    <Text style={{ fontSize: ACTIVITY_TIME_SIZE }} className='text-spaces-muted'>
+    <Text style={{ fontSize: ACTIVITY_TIME_SIZE }} className='text-spaces-text-lowest'>
       {formatDmTimestamp(timeMs ?? 0, todayStart)}
     </Text>
   );
@@ -139,7 +139,7 @@ function Summary(): ReactElement {
       <Text
         numberOfLines={1}
         style={{ fontSize: ACTIVITY_SUMMARY_SIZE }}
-        className='shrink text-spaces-muted'
+        className='shrink text-spaces-text-low'
       >
         {verb ?? ''}
       </Text>
@@ -147,13 +147,14 @@ function Summary(): ReactElement {
         <View
           className={cn(
             'shrink rounded-md px-1.5',
-            isUnread ? 'bg-spaces-accent/14' : 'bg-spaces-surface',
+            // An accent plate takes accent words; a grey one, grey words.
+            isUnread ? 'bg-spaces-accent-container-low' : 'bg-spaces-container-surface',
           )}
         >
           <Text
             numberOfLines={1}
             style={{ fontSize: ACTIVITY_CHIP_SIZE, lineHeight: ACTIVITY_SUMMARY_LINE_HEIGHT - 4 }}
-            className='text-spaces-muted'
+            className={isUnread ? 'text-spaces-accent-text' : 'text-spaces-text-low'}
           >
             {label}
           </Text>
@@ -188,7 +189,7 @@ function Body(): ReactElement | null {
           numberOfLines={2}
           ellipsizeMode='tail'
           style={{ fontSize: ACTIVITY_BODY_SIZE, lineHeight: ACTIVITY_BODY_LINE_HEIGHT }}
-          className='text-spaces-foreground'
+          className='text-spaces-text-default'
         >
           {body.text}
         </Text>
@@ -216,12 +217,12 @@ function Surface({
       accessibilityRole='button'
       onPress={onPress}
       className={cn(
-        'flex-row border-spaces-muted/15',
+        'flex-row border-spaces-outline-lowest',
         // Pressing deepens the row's own background, so the tap is shown as a
         // surface being pressed rather than as the content fading.
         isUnread
-          ? 'bg-spaces-accent/8 active:bg-spaces-accent/18'
-          : 'bg-spaces-background active:bg-spaces-surface',
+          ? 'bg-spaces-accent-container-lowest active:bg-spaces-accent-container-low'
+          : 'bg-spaces-surface-default active:bg-spaces-state-pressed',
       )}
       style={{
         paddingHorizontal: ACTIVITY_ROW_PADDING_X,

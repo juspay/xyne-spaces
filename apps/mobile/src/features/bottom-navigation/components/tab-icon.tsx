@@ -282,14 +282,14 @@ export const TabIcon = memo(function TabIcon({
             <View
               pointerEvents='none'
               style={styles.badge}
-              className='bg-spaces-accent'
+              className='bg-spaces-accent-container-fill'
               onLayout={event => setBadgeWidth(event.nativeEvent.layout.width)}
             >
               <Text
                 numberOfLines={1}
                 allowFontScaling={false}
                 style={styles.badgeLabel}
-                className='text-spaces-accent-foreground'
+                className='text-spaces-text-on-accent'
               >
                 {badgeLabel}
               </Text>

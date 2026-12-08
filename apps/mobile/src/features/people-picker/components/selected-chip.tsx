@@ -49,9 +49,9 @@ export function SelectedChip({
 }): ReactElement {
   const person = useUser(id);
   const armed = useValue(() => selection.state$.armedChipId.get() === id);
-  const surface = useCSSVariable(cssVar('surface')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
-  const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
+  const surface = useCSSVariable(cssVar('container-surface')) as string;
+  const accent = useCSSVariable(cssVar('accent-container-fill')) as string;
+  const onAccent = useCSSVariable(cssVar('text-on-accent')) as string;
   const name = person?.name ?? '';
 
   // Each its own style: a colour fade restarted by anything else moving would crawl.
@@ -90,7 +90,7 @@ export function SelectedChip({
           <Text
             numberOfLines={1}
             style={[styles.name, armed ? { color: onAccent } : null]}
-            className='text-[14px] text-spaces-foreground'
+            className='text-[14px] text-spaces-text-default'
           >
             {name}
           </Text>

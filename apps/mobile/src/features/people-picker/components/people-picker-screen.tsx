@@ -82,7 +82,7 @@ export function PeoplePickerScreen({
   );
 
   return (
-    <View className='flex-1 bg-spaces-background'>
+    <View className='flex-1 bg-spaces-surface-default'>
       {/* The list is what the header frosts; the header floats over it. */}
       <BlurTarget style={styles.fill}>
         <Animated.View style={[styles.fill, listAnimatedStyle]}>
@@ -130,10 +130,10 @@ export function PeoplePickerScreen({
 function NoPeople({ searching }: { searching: boolean }): ReactElement {
   return (
     <View className='flex-1 items-center px-8 pt-16'>
-      <Text className='mb-1 text-base font-medium text-spaces-foreground'>
+      <Text className='mb-1 text-base font-medium text-spaces-text-default'>
         {searching ? 'No one found' : 'No one to add yet'}
       </Text>
-      <Text className='text-center text-sm text-spaces-muted'>
+      <Text className='text-center text-sm text-spaces-text-low'>
         {searching ? 'Try another name or email.' : 'People in your workspace will show up here.'}
       </Text>
     </View>

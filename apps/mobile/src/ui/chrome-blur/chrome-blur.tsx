@@ -104,7 +104,7 @@ function BlurredChrome({
   const { theme } = useUniwind();
   const scheme = theme === 'dark' ? 'dark' : 'light';
   // What goes under the content: the screen's own background.
-  const base = useCSSVariable('--color-spaces-background') as string;
+  const base = useCSSVariable('--color-spaces-surface-default') as string;
 
   // An animating radius reaches the native view on the UI thread, without a
   // React render per frame.

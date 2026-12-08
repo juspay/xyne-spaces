@@ -82,9 +82,9 @@ export function Checkbox({
   style,
 }: CheckboxProps): ReactElement {
   const { theme } = useUniwind();
-  const accent = useCSSVariable('--color-spaces-accent') as string;
+  const accent = useCSSVariable('--color-spaces-accent-container-fill') as string;
   const onAccent =
-    (useCSSVariable('--color-spaces-accent-foreground') as string | undefined) ?? '#FFFFFF';
+    (useCSSVariable('--color-spaces-text-on-accent') as string | undefined) ?? '#FFFFFF';
 
   const progress = useSharedValue(checked ? 1 : 0);
 

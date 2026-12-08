@@ -38,7 +38,7 @@ export function NameInput({
   error = null,
   focusOnArrive = false,
 }: NameInputProps): ReactElement {
-  const placeholderColor = useCSSVariable('--color-spaces-muted') as string;
+  const placeholderColor = useCSSVariable('--color-spaces-text-lowest') as string;
   const inputRef = useRef<TextInput>(null);
 
   // A tray mounts a view only while it is showing, so mounting is arriving.
@@ -63,10 +63,10 @@ export function NameInput({
         returnKeyType='done'
         onSubmitEditing={onSubmitEditing}
         accessibilityLabel={placeholder}
-        className='h-11 rounded-full bg-spaces-surface px-4 text-[16px] text-spaces-foreground'
+        className='h-11 rounded-full bg-spaces-container-surface px-4 text-[16px] text-spaces-text-default'
       />
       {error !== null ? (
-        <Text className='px-4 pt-2 text-[13px] text-spaces-accent'>{error}</Text>
+        <Text className='px-4 pt-2 text-[13px] text-spaces-error-text'>{error}</Text>
       ) : null}
     </View>
   );
@@ -87,7 +87,7 @@ export function PillButton({
   disabled = false,
   tone = 'accent',
 }: ButtonProps): ReactElement {
-  const onAccent = useCSSVariable('--color-spaces-accent-foreground') as string;
+  const onAccent = useCSSVariable('--color-spaces-text-on-accent') as string;
   const isAccent = tone === 'accent' && !disabled;
 
   return (
@@ -99,14 +99,14 @@ export function PillButton({
       onPress={onPress}
       className={cn(
         'items-center justify-center rounded-full',
-        isAccent ? 'bg-spaces-accent' : 'bg-spaces-surface',
+        isAccent ? 'bg-spaces-accent-container-fill' : 'bg-spaces-container-surface-high',
       )}
       style={{ height: BUTTON_HEIGHT }}
     >
       <Text
         className={cn(
           'text-[16px] font-semibold',
-          !isAccent && (disabled ? 'text-spaces-muted' : 'text-spaces-foreground'),
+          !isAccent && (disabled ? 'text-spaces-text-lowest' : 'text-spaces-text-default'),
         )}
         style={isAccent ? { color: onAccent } : undefined}
       >
@@ -126,7 +126,7 @@ type ChannelOptionProps = {
 export function ChannelOption({ id, checked, onToggle }: ChannelOptionProps): ReactElement {
   const name = useValue(() => channelRow$(id).name.get());
   const isPrivate = useValue(() => channelRow$(id).isPrivate.get());
-  const muted = useCSSVariable('--color-spaces-muted') as string;
+  const muted = useCSSVariable('--color-spaces-text-low') as string;
 
   return (
     <OptionRow

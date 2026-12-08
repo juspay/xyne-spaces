@@ -58,7 +58,7 @@ export function Account(): ReactElement | null {
   const zero = useZero();
   const employeeLocation = useEmployeeDetails(user?.email);
   const manager = useUser(profile?.manager ?? '');
-  const muted = useCSSVariable(cssVar('muted')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
 
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [isNameFocused, setIsNameFocused] = useState(false);

@@ -5,7 +5,7 @@ import test from 'node:test';
 
 import { GENERATED_CSS_PATH, generateCss } from '../../../src/design-system/generate';
 import { allThemes, resolveTheme } from '../../../src/design-system/tokens/palettes';
-import { SEMANTIC_ROLES, cssVar } from '../../../src/design-system/tokens/roles';
+import { ACCENT_ROLES, SEMANTIC_ROLES, cssVar } from '../../../src/design-system/tokens/roles';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..', '..');
 
@@ -64,4 +64,26 @@ test('an unknown stored theme id falls back instead of throwing', () => {
 
   assert.equal(theme.variant, 'dark');
   assert.equal(theme.mode, 'dark');
+});
+
+test('a theme changes its accent roles and nothing else', () => {
+  // The runtime writes only the accent roles over the generated default, so a
+  // role that differed between themes without being one would go unwritten.
+  const reference = resolveTheme('coral', 'light');
+  for (const theme of allThemes()) {
+    const base = theme.mode === 'light' ? reference : resolveTheme('coral', 'dark');
+    for (const role of SEMANTIC_ROLES) {
+      if (ACCENT_ROLES.includes(role)) continue;
+      assert.equal(
+        theme.roles[role],
+        base.roles[role],
+        `'${theme.id}' (${theme.mode}) changes '${role}'`,
+      );
+    }
+  }
+  assert.ok(ACCENT_ROLES.includes('accent-container-fill'));
+});
+
+test('the old palette id resolves to the default theme', () => {
+  assert.equal(resolveTheme('default' as never, 'light').id, 'coral');
 });

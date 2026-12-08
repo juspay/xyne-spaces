@@ -28,7 +28,7 @@ type Gradient = {
 export const TabBarBackdrop = memo(function TabBarBackdrop({
   height,
 }: TabBarBackdropProps): ReactElement | null {
-  const background = useCSSVariable('--color-spaces-background') as string;
+  const background = useCSSVariable('--color-spaces-surface-default') as string;
 
   const gradient = useMemo((): Gradient => {
     const span = height > 0 ? Math.min(TAB_BAR_FADE_HEIGHT / height, 1) : 1;

@@ -44,7 +44,7 @@ function buildMentionPalette(theme: string, tokens: MentionPalette): MentionPale
  * not one per mounted row.
  */
 export function ActivityBodyEnvironment({ children }: { children: ReactNode }): ReactElement {
-  const foreground = useCSSVariable('--color-spaces-foreground') as string;
+  const foreground = useCSSVariable('--color-spaces-text-default') as string;
   const cardBg = useCSSVariable('--color-card') as string;
   const brand = useCSSVariable('--color-brand') as string;
   const { theme } = useUniwind();

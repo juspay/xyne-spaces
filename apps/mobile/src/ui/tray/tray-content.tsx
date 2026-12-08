@@ -32,7 +32,8 @@ export function TrayContent({
   children,
   ...rest
 }: TrayContentProps): ReactElement {
-  const surface = useCSSVariable('--color-spaces-background') as string;
+  // The grouped cards' colour, so a tray of rows reads as one of those cards lifted off the page.
+  const surface = useCSSVariable('--color-spaces-grouped-surface') as string;
   const borderColor = useOverlayBorderColor();
 
   return (

@@ -43,7 +43,10 @@ export function OptionRow({
         void haptics.buttonTap();
         onPress();
       }}
-      className={cn('flex-row items-center rounded-2xl px-3', highlighted && 'bg-spaces-surface')}
+      className={cn(
+        'flex-row items-center rounded-2xl px-3',
+        highlighted && 'bg-spaces-state-selected',
+      )}
       style={{ height: TRAY_ROW_HEIGHT }}
     >
       {leading !== undefined ? (
@@ -54,13 +57,13 @@ export function OptionRow({
           numberOfLines={1}
           className={cn(
             'text-[16px] font-medium',
-            emphasis ? 'text-spaces-accent' : 'text-spaces-foreground',
+            emphasis ? 'text-spaces-accent-text' : 'text-spaces-text-default',
           )}
         >
           {label}
         </Text>
         {description !== undefined ? (
-          <Text numberOfLines={1} className='text-[13px] text-spaces-muted'>
+          <Text numberOfLines={1} className='text-[13px] text-spaces-text-low'>
             {description}
           </Text>
         ) : null}
@@ -73,7 +76,7 @@ export function OptionRow({
 /** The small muted line that opens a view: "Move #x to", "Native App". */
 export function TrayTitle({ children }: { children: string }): ReactElement {
   return (
-    <Text numberOfLines={1} className='px-3 pb-2 text-[14px] text-spaces-muted'>
+    <Text numberOfLines={1} className='px-3 pb-2 text-[14px] text-spaces-text-low'>
       {children}
     </Text>
   );
@@ -83,7 +86,7 @@ export function TrayTitle({ children }: { children: string }): ReactElement {
  * Back arrow and the view's title, for the views that sit one level in.
  */
 export function BackHeader({ title, onBack }: { title: string; onBack: () => void }): ReactElement {
-  const foreground = useCSSVariable('--color-spaces-foreground') as string;
+  const foreground = useCSSVariable('--color-spaces-text-default') as string;
 
   return (
     <View className='flex-row items-center pb-3'>
@@ -95,11 +98,11 @@ export function BackHeader({ title, onBack }: { title: string; onBack: () => voi
           void haptics.buttonTap();
           onBack();
         }}
-        className='h-9 w-9 items-center justify-center rounded-full bg-spaces-surface'
+        className='h-9 w-9 items-center justify-center rounded-full bg-spaces-container-surface-high'
       >
         <ChevronLeft size={20} color={foreground} strokeWidth={2} />
       </Pressable>
-      <Text numberOfLines={1} className='flex-1 pl-3 text-[14px] text-spaces-muted'>
+      <Text numberOfLines={1} className='flex-1 pl-3 text-[14px] text-spaces-text-low'>
         {title}
       </Text>
     </View>

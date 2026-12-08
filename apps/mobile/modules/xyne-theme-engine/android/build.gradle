@@ -1,0 +1,49 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.xyne.spaces'
+version = '1.0.0'
+
+// The engine compiles against React Native's C++ (Fabric renderer, JSI).
+def reactNativeDir = new File(
+  ["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootDir).text.trim()
+).getParentFile().absolutePath
+
+def architectures = (findProperty('reactNativeArchitectures') ?: 'arm64-v8a').split(',')
+
+android {
+  namespace "expo.modules.xynethemeengine"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+    externalNativeBuild {
+      cmake {
+        arguments "-DANDROID_STL=c++_shared", "-DREACT_NATIVE_DIR=${reactNativeDir}"
+        abiFilters(*architectures)
+      }
+    }
+  }
+  buildFeatures {
+    prefab true
+  }
+  externalNativeBuild {
+    cmake {
+      path "CMakeLists.txt"
+    }
+  }
+  packagingOptions {
+    // React Native ships these; only this module's own library is ours.
+    excludes += [
+      "**/libc++_shared.so",
+      "**/libfbjni.so",
+      "**/libjsi.so",
+      "**/libreactnative.so",
+    ]
+  }
+}
+
+dependencies {
+  implementation "com.facebook.react:react-android"
+}

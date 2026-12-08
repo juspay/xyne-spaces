@@ -16,10 +16,9 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { useCSSVariable } from 'uniwind';
+import { useCSSVariable, useNativeCSSVariable } from 'uniwind';
 import { ChevronRight } from 'lucide-react-native';
 
-import { useIsDark } from '@/src/design-system';
 import Animated, { Easing, FadeInUp } from 'react-native-reanimated';
 
 import { useCloseOnScreenBlur } from '@/src/hooks/useCloseOnScreenBlur';
@@ -69,9 +68,6 @@ function Root({ children }: { children: ReactNode }): ReactElement {
   return <ContextMenuProvider value={value}>{children}</ContextMenuProvider>;
 }
 
-const RIPPLE_LIGHT = 'rgba(18, 20, 28, 0.08)';
-const RIPPLE_DARK = 'rgba(255, 255, 255, 0.10)';
-
 export type ContextMenuTriggerProps = {
   onPress?: (() => void) | undefined;
   /** Held this long before the menu opens. Telegram's own default is 250ms. */
@@ -100,9 +96,23 @@ function Trigger({
   const { open, isOpen } = useContextMenuState('ContextMenu.Trigger');
   const ref = useRef<View>(null);
 
-  const isDark = useIsDark();
-  const highlight = useCSSVariable('--color-spaces-surface') as string;
-  const ripple = isDark ? RIPPLE_DARK : RIPPLE_LIGHT;
+  // A list mounts one per row, so a theme change recolours the ripple
+  // natively rather than rendering every row.
+  const pressed = useNativeCSSVariable('--color-spaces-state-pressed', 'rippleColor');
+  const highlight = pressed.value as string;
+  const ripple = highlight;
+  const pressedRef = pressed.ref;
+  const setRef = useCallback(
+    (node: View | null) => {
+      ref.current = node;
+      const release = pressedRef(node);
+      return (): void => {
+        ref.current = null;
+        release?.();
+      };
+    },
+    [pressedRef],
+  );
 
   const handleLongPress = useCallback(() => {
     ref.current?.measureInWindow((x, y, width, height) => {
@@ -113,7 +123,7 @@ function Trigger({
 
   return (
     <Pressable
-      ref={ref}
+      ref={setRef}
       disabled={disabled}
       /*
        * Android draws a ripple; iOS has none, so it gets the same wash as a
@@ -195,9 +205,8 @@ function Item({
   disabled = false,
 }: ContextMenuItemProps): ReactElement {
   const { close } = useContextMenuState('ContextMenu.Item');
-  const isDark = useIsDark();
-  const ripple = isDark ? RIPPLE_DARK : RIPPLE_LIGHT;
-  const chevronColor = useCSSVariable('--color-spaces-muted') as string;
+  const ripple = useCSSVariable('--color-spaces-state-pressed') as string;
+  const chevronColor = useCSSVariable('--color-spaces-text-low') as string;
 
   return (
     <Pressable
@@ -219,12 +228,12 @@ function Item({
       <Text
         numberOfLines={1}
         style={[styles.itemLabel, disabled ? styles.disabled : null]}
-        className={destructive ? 'text-spaces-accent' : 'text-spaces-foreground'}
+        className={destructive ? 'text-spaces-accent-text' : 'text-spaces-text-default'}
       >
         {label}
       </Text>
       {value !== undefined ? (
-        <Text numberOfLines={1} style={styles.value} className='text-spaces-muted'>
+        <Text numberOfLines={1} style={styles.value} className='text-spaces-text-lowest'>
           {value}
         </Text>
       ) : null}
@@ -236,7 +245,7 @@ function Item({
 }
 
 function Separator(): ReactElement {
-  return <View style={styles.separator} className='bg-spaces-surface' />;
+  return <View style={styles.separator} className='bg-spaces-outline-lowest' />;
 }
 
 export const ContextMenu = Object.assign(Root, {

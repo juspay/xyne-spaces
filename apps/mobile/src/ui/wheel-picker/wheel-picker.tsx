@@ -55,7 +55,7 @@ type WheelPickerProps = {
  * ```
  */
 function WheelPickerRoot({ children }: WheelPickerProps): ReactElement {
-  const accent = useCSSVariable(cssVar('accent')) as string;
+  const accent = useCSSVariable(cssVar('accent-container-fill')) as string;
   return (
     <View style={styles.root}>
       {children}
@@ -243,7 +243,7 @@ type WheelRowProps = {
 };
 
 function WheelRow({ index, label, offset, textOffset }: WheelRowProps): ReactElement {
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
 
   const rowAnimatedStyle = useAnimatedStyle(() => {
     const centreY = rowCentreY(index, offset.get());

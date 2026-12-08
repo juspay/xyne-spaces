@@ -44,11 +44,11 @@ export function useManagedSection(): { id: string; name: string } | null {
 
 /** The current choice, then a chevron: this row opens a list of its own. */
 function CurrentChoice({ label }: { label: string }): ReactElement {
-  const muted = useCSSVariable('--color-spaces-muted') as string;
+  const muted = useCSSVariable('--color-spaces-text-lowest') as string;
 
   return (
     <View className='flex-row items-center gap-1'>
-      <Text numberOfLines={1} className='text-[15px] text-spaces-muted'>
+      <Text numberOfLines={1} className='text-[15px] text-spaces-text-low'>
         {label}
       </Text>
       <ChevronRight size={18} color={muted} strokeWidth={2} />
@@ -67,8 +67,8 @@ export function SectionOptionsView(): ReactElement {
   const { setView } = useTray();
   const group = useGroupPreference();
 
-  const foreground = useCSSVariable('--color-spaces-foreground') as string;
-  const accent = useCSSVariable('--color-spaces-accent') as string;
+  const foreground = useCSSVariable('--color-spaces-text-default') as string;
+  const accent = useCSSVariable('--color-spaces-accent-text') as string;
 
   const isSection = group?.isSection === true;
   const filterLabel =
@@ -92,7 +92,7 @@ export function SectionOptionsView(): ReactElement {
             leading={<ListChecks size={ICON_SIZE} color={foreground} strokeWidth={1.8} />}
             onPress={() => setView(MANAGE_CHANNELS_VIEW)}
           />
-          <View className='mx-3 my-2 h-px bg-spaces-surface' />
+          <View className='mx-3 my-2 h-px bg-spaces-outline-lowest' />
         </>
       ) : null}
 
@@ -112,7 +112,7 @@ export function SectionOptionsView(): ReactElement {
 
       {isSection ? (
         <>
-          <View className='mx-3 my-2 h-px bg-spaces-surface' />
+          <View className='mx-3 my-2 h-px bg-spaces-outline-lowest' />
           <OptionRow
             label='Delete section'
             emphasis

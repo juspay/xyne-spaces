@@ -50,7 +50,7 @@ function useRowsMounted(isCollapsed: boolean): boolean {
 
 function Header({ group }: { group: ChannelGroup }): ReactElement {
   const { toggleGroup } = useChannelActions();
-  const muted = useCSSVariable('--color-spaces-muted') as string;
+  const muted = useCSSVariable('--color-spaces-text-lowest') as string;
 
   const isCollapsed = group.isCollapsed;
   const chevronStyle = useAnimatedStyle(() => ({
@@ -61,7 +61,7 @@ function Header({ group }: { group: ChannelGroup }): ReactElement {
     <Text
       numberOfLines={1}
       style={{ fontSize: SECTION_TITLE_SIZE, fontWeight: '500' }}
-      className='shrink text-spaces-muted'
+      className='shrink text-spaces-text-low'
     >
       {group.title}
     </Text>

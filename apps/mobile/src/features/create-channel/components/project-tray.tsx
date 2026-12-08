@@ -49,9 +49,9 @@ function ProjectTrayView({
 }: Omit<ProjectTrayProps, 'open' | 'onOpenChange'>): ReactElement {
   const { close } = useTray();
   const [query, setQuery] = useState('');
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const accent = useCSSVariable(cssVar('accent-container-fill')) as string;
 
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -66,7 +66,7 @@ function ProjectTrayView({
 
       {projects.length > SEARCH_FROM_PROJECT_COUNT ? (
         <View
-          className='mx-3 mb-2 flex-row items-center rounded-full bg-spaces-surface px-3.5'
+          className='mx-3 mb-2 flex-row items-center rounded-full bg-spaces-container-surface px-3.5'
           style={styles.search}
         >
           <Search size={16} color={muted} strokeWidth={2} />

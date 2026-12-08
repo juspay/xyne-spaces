@@ -20,9 +20,9 @@ const MAX_HEIGHT = 132;
  */
 export function MessageCard(): ReactElement {
   const message = useValue(groupMessage$);
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
+  const accent = useCSSVariable(cssVar('accent-container-fill')) as string;
 
   return (
     <SettingsCard>

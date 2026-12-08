@@ -128,7 +128,7 @@ function GlassHeaderTitle({
   return (
     <Animated.View pointerEvents='none' style={[styles.title, titleAnimatedStyle]}>
       <Text
-        className='font-semibold text-spaces-foreground'
+        className='font-semibold text-spaces-text-default'
         style={styles.titleText}
         numberOfLines={1}
         accessibilityRole='header'

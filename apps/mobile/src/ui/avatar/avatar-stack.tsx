@@ -66,7 +66,7 @@ export const AvatarStack = memo(function AvatarStack({
 
       {countBubble ? (
         <View
-          className='items-center justify-center rounded-full bg-spaces-surface'
+          className='items-center justify-center rounded-full bg-spaces-container-surface-high'
           style={{
             position: 'absolute',
             left: countBubble.x,
@@ -76,7 +76,7 @@ export const AvatarStack = memo(function AvatarStack({
           }}
         >
           <Text
-            className='text-spaces-foreground'
+            className='text-spaces-text-low'
             style={{ fontSize: Math.max(9, Math.round(size * 0.26)), fontWeight: '600' }}
           >
             {memberCount}

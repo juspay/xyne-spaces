@@ -1,0 +1,92 @@
+diff --git a/dist/cjs/Icon.js b/dist/cjs/Icon.js
+index 717e70bf2f256d8a4e49b0140ee078c8deaea9c7..fbfa8c3fb7c96df21cc5342be8e06f234dcc3387 100644
+--- a/dist/cjs/Icon.js
++++ b/dist/cjs/Icon.js
+@@ -42,7 +42,7 @@ const Icon = react.forwardRef(
+     ...rest
+   }, ref) => {
+     const customAttrs = {
+-      stroke: color,
++      stroke: "currentColor",
+       strokeWidth: absoluteStrokeWidth ? Number(strokeWidth) * 24 / Number(size) : strokeWidth,
+       ...rest
+     };
+@@ -54,6 +54,9 @@ const Icon = react.forwardRef(
+         className,
+         width: size,
+         height: size,
++        // Shapes take the root's colour as currentColor, so a colour change is
++        // one prop on the root.
++        color: color === "currentColor" ? undefined : color,
+         ...customAttrs
+       },
+       [
+diff --git a/dist/cjs/createLucideIcon.js b/dist/cjs/createLucideIcon.js
+index 083140849df3bf148dc2822266b91b20700d4d79..627ec82a51e32aab3f753683d0c149219dd39d5e 100644
+--- a/dist/cjs/createLucideIcon.js
++++ b/dist/cjs/createLucideIcon.js
+@@ -42,7 +42,7 @@ const createLucideIcon = (iconName, iconNode) => {
+       ...rest
+     }, ref) => {
+       const customAttrs = {
+-        stroke: color,
++        stroke: "currentColor",
+         strokeWidth: absoluteStrokeWidth ? Number(strokeWidth) * 24 / Number(size) : strokeWidth,
+         ...rest
+       };
+@@ -54,6 +54,9 @@ const createLucideIcon = (iconName, iconNode) => {
+           width: size,
+           height: size,
+           "data-testid": dataTestId,
++          // Shapes take the root's colour as currentColor, so a colour change is
++          // one prop on the root.
++          color: color === "currentColor" ? undefined : color,
+           ...customAttrs
+         },
+         [
+diff --git a/dist/esm/Icon.js b/dist/esm/Icon.js
+index 7de40edb48cac81ea5fea26394551fb927152819..39798b9559fdfe512b656533ce18affca8898b22 100644
+--- a/dist/esm/Icon.js
++++ b/dist/esm/Icon.js
+@@ -21,7 +21,7 @@ const Icon = forwardRef(
+     ...rest
+   }, ref) => {
+     const customAttrs = {
+-      stroke: color,
++      stroke: "currentColor",
+       strokeWidth: absoluteStrokeWidth ? Number(strokeWidth) * 24 / Number(size) : strokeWidth,
+       ...rest
+     };
+@@ -33,6 +33,9 @@ const Icon = forwardRef(
+         className,
+         width: size,
+         height: size,
++        // Shapes take the root's colour as currentColor, so a colour change is
++        // one prop on the root.
++        color: color === "currentColor" ? undefined : color,
+         ...customAttrs
+       },
+       [
+diff --git a/dist/esm/createLucideIcon.js b/dist/esm/createLucideIcon.js
+index 937f96373ad2ce3064de324a04b8648485ec0e9c..d41cc8e27de92589dc1c73dc345b6c28e9f79f8a 100644
+--- a/dist/esm/createLucideIcon.js
++++ b/dist/esm/createLucideIcon.js
+@@ -21,7 +21,7 @@ const createLucideIcon = (iconName, iconNode) => {
+       ...rest
+     }, ref) => {
+       const customAttrs = {
+-        stroke: color,
++        stroke: "currentColor",
+         strokeWidth: absoluteStrokeWidth ? Number(strokeWidth) * 24 / Number(size) : strokeWidth,
+         ...rest
+       };
+@@ -33,6 +33,9 @@ const createLucideIcon = (iconName, iconNode) => {
+           width: size,
+           height: size,
+           "data-testid": dataTestId,
++          // Shapes take the root's colour as currentColor, so a colour change is
++          // one prop on the root.
++          color: color === "currentColor" ? undefined : color,
+           ...customAttrs
+         },
+         [

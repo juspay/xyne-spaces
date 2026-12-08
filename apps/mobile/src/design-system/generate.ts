@@ -1,8 +1,14 @@
-import { allThemes } from './tokens/palettes';
+import { DEFAULT_THEME_ID, resolveTheme } from './tokens/palettes';
 import { SEMANTIC_ROLES, cssVar } from './tokens/roles';
 
 /**
- * Emits the Spaces roles as one Uniwind theme block per variant.
+ * Emits the Spaces roles, for the default theme, as one Uniwind theme block
+ * per mode.
+ *
+ * Only the default theme is written: the other themes differ in their accent
+ * roles alone, which `state/apply.ts` writes over these at runtime. Every role
+ * still has to be declared here — a variable Uniwind never saw in CSS gets no
+ * utility class and cannot be overridden.
  *
  * Written to its own file and imported by `global.css`, so not one line of the
  * classic design's CSS changes: Uniwind accumulates `@variant` blocks across
@@ -10,7 +16,8 @@ import { SEMANTIC_ROLES, cssVar } from './tokens/roles';
  * existing `light` and `dark` themes instead of shadowing them.
  */
 export function generateCss(): string {
-  const blocks = allThemes().map(theme => {
+  const blocks = (['light', 'dark'] as const).map(mode => {
+    const theme = resolveTheme(DEFAULT_THEME_ID, mode);
     const declarations = SEMANTIC_ROLES.map(role => `      ${cssVar(role)}: ${theme.roles[role]};`);
 
     return [`    @variant ${theme.variant} {`, ...declarations, '    }'].join('\n');

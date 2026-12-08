@@ -85,7 +85,7 @@ export function NewMessageScreen(): ReactElement {
   );
 
   return (
-    <View className='flex-1 bg-spaces-background'>
+    <View className='flex-1 bg-spaces-surface-default'>
       {/* The list is what the header frosts; the header floats over it. */}
       <BlurTarget style={styles.fill}>
         <AnimatedLegendList
@@ -160,7 +160,7 @@ function StartRows({
         <Text
           accessibilityRole='header'
           style={styles.section}
-          className='text-[13px] font-semibold text-spaces-muted'
+          className='text-[13px] font-semibold text-spaces-text-low'
         >
           Suggested
         </Text>
@@ -178,7 +178,7 @@ type StartRowProps = {
 
 function StartRow({ icon, color, title, onPress }: StartRowProps): ReactElement {
   const Icon = icon;
-  const highlight = useCSSVariable(cssVar('highlight')) as string;
+  const highlight = useCSSVariable(cssVar('state-pressed')) as string;
   const [top, bottom] = tileGradient[color];
   return (
     <Pressable
@@ -196,7 +196,7 @@ function StartRow({ icon, color, title, onPress }: StartRowProps): ReactElement 
       <Text
         numberOfLines={1}
         style={styles.rowTitle}
-        className='text-[16px] font-medium text-spaces-foreground'
+        className='text-[16px] font-medium text-spaces-text-default'
       >
         {title}
       </Text>
@@ -216,7 +216,7 @@ const ContactRow = memo(function ContactRow({
   pending,
   onOpen,
 }: ContactRowProps): ReactElement {
-  const muted = useCSSVariable(cssVar('muted')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
   return (
     <PersonRowFrame
       person={person}
@@ -234,8 +234,8 @@ const ContactRow = memo(function ContactRow({
 function NoOneFound(): ReactElement {
   return (
     <View className='flex-1 items-center px-8 pt-16'>
-      <Text className='mb-1 text-base font-medium text-spaces-foreground'>No one found</Text>
-      <Text className='text-center text-sm text-spaces-muted'>Try another name or email.</Text>
+      <Text className='mb-1 text-base font-medium text-spaces-text-default'>No one found</Text>
+      <Text className='text-center text-sm text-spaces-text-low'>Try another name or email.</Text>
     </View>
   );
 }

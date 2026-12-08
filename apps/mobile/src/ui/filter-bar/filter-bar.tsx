@@ -47,7 +47,7 @@ const ChipCount = memo(function ChipCount({
     <Text
       className={cn(
         'text-[13px] font-medium',
-        isActive ? 'text-spaces-foreground' : 'text-spaces-muted',
+        isActive ? 'text-spaces-text-default' : 'text-spaces-text-low',
       )}
     >
       {count}
@@ -83,13 +83,13 @@ const Chip = memo(function Chip({ id, label, active$, count$, onSelect }: ChipPr
       }}
       className={cn(
         'flex-row items-center gap-1.5 px-3 py-2 rounded-xl',
-        isActive ? 'bg-spaces-surface' : '',
+        isActive ? 'bg-spaces-container-surface-high' : '',
       )}
     >
       <Text
         className={cn(
           'text-[15px] font-medium',
-          isActive ? 'text-spaces-foreground' : 'text-spaces-muted',
+          isActive ? 'text-spaces-text-default' : 'text-spaces-text-low',
         )}
       >
         {label}
@@ -121,7 +121,7 @@ export function FilterBar<Id extends string>({
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps='handled'
       contentContainerStyle={{ gap: 4 }}
-      className='py-3 px-4 bg-spaces-background'
+      className='py-3 px-4 bg-spaces-surface-default'
     >
       {filters.map(filter => (
         <Chip

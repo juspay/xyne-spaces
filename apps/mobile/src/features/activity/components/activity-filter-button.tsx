@@ -3,6 +3,7 @@ import { useIsFocused } from 'expo-router/react-navigation';
 import { SlidersHorizontal } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCSSVariable } from 'uniwind';
 
 import { Portal } from '@/src/components/primitives/portal';
 import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-portal';
@@ -28,8 +29,8 @@ function ActiveCount(): ReactElement | null {
   if (count === 0) return null;
 
   return (
-    <View className='absolute -right-1 -top-1 h-5 min-w-5 items-center justify-center rounded-full border-2 border-spaces-background bg-spaces-foreground px-1'>
-      <Text className='text-[11px] font-semibold text-spaces-background'>{count}</Text>
+    <View className='absolute -right-1 -top-1 h-5 min-w-5 items-center justify-center rounded-full border-2 border-spaces-surface-default bg-spaces-text-default px-1'>
+      <Text className='text-[11px] font-semibold text-spaces-surface-default'>{count}</Text>
     </View>
   );
 }
@@ -46,6 +47,7 @@ function ActiveCount(): ReactElement | null {
 export function ActivityFilterButton(): ReactElement | null {
   const isFocused = useIsFocused();
   const barHeight = useSpacesTabBarHeight();
+  const onAccent = useCSSVariable('--color-spaces-text-on-accent') as string;
 
   if (!isFocused) return null;
 
@@ -59,7 +61,7 @@ export function ActivityFilterButton(): ReactElement | null {
             void haptics.buttonTap();
             openActivityTray();
           }}
-          className='absolute items-center justify-center bg-spaces-accent'
+          className='absolute items-center justify-center bg-spaces-accent-container-fill'
           style={{
             width: ACTION_BUTTON_SIZE,
             height: ACTION_BUTTON_SIZE,
@@ -68,7 +70,7 @@ export function ActivityFilterButton(): ReactElement | null {
             right: TAB_BAR_HORIZONTAL_PADDING,
           }}
         >
-          <SlidersHorizontal size={ICON_SIZE} color='#FFFFFF' strokeWidth={2} />
+          <SlidersHorizontal size={ICON_SIZE} color={onAccent} strokeWidth={2} />
           <ActiveCount />
         </Pressable>
       </View>

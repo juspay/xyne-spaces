@@ -4,7 +4,7 @@ import { type LegendListRef } from '@legendapp/list/react-native';
 import { useCallback, useMemo, useRef, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
-import { useUniwind } from 'uniwind';
+import { useRecycledRowsThemeKey } from '@/src/design-system';
 
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
 
@@ -89,7 +89,7 @@ e
 
   useReportTabReady('dms', !(isLoading && isEmpty));
 
-  const { theme } = useUniwind();
+  const themeKey = useRecycledRowsThemeKey();
   const bottomInset = useFabClearance();
   // The header floats over the list, so the first row starts below it.
   const headerHeight = useScreenHeaderHeight();
@@ -139,10 +139,10 @@ e
     if (hasLoadError && isEmpty) {
       return (
         <View className='flex-1 items-center justify-center px-8 py-16'>
-          <Text className='text-base font-medium text-spaces-foreground mb-1'>
+          <Text className='text-base font-medium text-spaces-text-default mb-1'>
             Couldn&apos;t load conversations
           </Text>
-          <Text className='text-sm text-spaces-muted text-center'>
+          <Text className='text-sm text-spaces-text-low text-center'>
             Check your connection and try again.
           </Text>
         </View>
@@ -151,10 +151,10 @@ e
     if (isEmpty) {
       return (
         <View className='flex-1 items-center justify-center px-8 py-16'>
-          <Text className='text-base font-medium text-spaces-foreground mb-1'>
+          <Text className='text-base font-medium text-spaces-text-default mb-1'>
             {isFiltering ? 'Nothing here' : 'No conversations yet'}
           </Text>
-          <Text className='text-sm text-spaces-muted text-center'>
+          <Text className='text-sm text-spaces-text-low text-center'>
             {isFiltering
               ? 'No conversations match this filter.'
               : 'Start a new chat with your team members.'}
@@ -183,14 +183,14 @@ e
     if (hasMore) return null;
     return (
       <View
-        className='bg-spaces-surface justify-center'
+        className='bg-spaces-container-surface-low justify-center'
         style={{
           minHeight: 48,
           paddingLeft: DM_ROW_PADDING_LEFT,
           paddingRight: DM_ROW_PADDING_RIGHT,
         }}
       >
-        <Text className='text-sm text-spaces-muted'>Tap on the button to start a new DM</Text>
+        <Text className='text-sm text-spaces-text-low'>Tap on the button to start a new DM</Text>
       </View>
     );
   }, [hasMore, isLoadingMore, order.length]);
@@ -212,7 +212,7 @@ e
         drawDistance={700}
         // Recycled rows keep their component instance, so a theme switch would
         // otherwise leave resolved colors from the old theme on screen.
-        extraData={theme}
+        extraData={themeKey}
         ListHeaderComponent={<DmsFilterBar />}
         ListEmptyComponent={empty}
         ListFooterComponent={footer}
@@ -227,7 +227,7 @@ e
           paddingBottom: bottomInset,
           flexGrow: order.length === 0 ? 1 : undefined,
         }}
-        className='bg-spaces-background'
+        className='bg-spaces-surface-default'
       />
       <ScrollToTopButton offset={scrollOffset} onPress={scrollToTop} topInset={headerHeight} />
     </View>
