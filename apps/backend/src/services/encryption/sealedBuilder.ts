@@ -1,7 +1,7 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { runComposeTemplate } from '@xyne/transform';
 import { type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
-import { UnreadableString, reveal } from '@xyne/spec';
+import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from './provider';
 import type { ComposeItemResult } from './types';
@@ -48,7 +48,7 @@ export async function composeBatch(
   const items = requests.map(({ template, inputs, current }) => ({
     template: template.name,
     inputs: heldInputs(template, inputs as Record<string, unknown>),
-    current: current ? reveal(current) : null,
+    current: current ? openForEncryptionService(current) : null,
   }));
   const source: MetricSource = config.enc.apiClientEncryptionEnabled ? 'enc-rust' : 'local';
 
@@ -96,7 +96,7 @@ function heldInputs(template: ComposeTemplate, inputs: Record<string, unknown>):
 
 /** `value` with every UnreadableString in it (at any depth: a list of attachment names) as the value it holds. */
 function heldValue(value: unknown): { value: unknown; hadBox: boolean } {
-  if (value instanceof UnreadableString) return { value: reveal(value), hadBox: true };
+  if (value instanceof UnreadableString) return { value: openForEncryptionService(value), hadBox: true };
   if (Array.isArray(value)) {
     const items = value.map(heldValue);
     return { value: items.map((item) => item.value), hadBox: items.some((item) => item.hadBox) };

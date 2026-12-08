@@ -11,7 +11,7 @@ import type {
   UpsertValue,
 } from '@rocicorp/zero';
 import { isCiphertextValue } from '@xyne/shared';
-import { UnreadableString, reveal } from '@xyne/spec';
+import { UnreadableString, openForZeroWrite, type Door } from '@xyne/spec';
 import type { DerivedSpec, FieldDerived, FieldFacts } from '@xyne/spec';
 import { UNREADABLE_ON_ROW, type UnreadableColumn, unreadableColumnsOf, unreadableOnRowColumn } from './unreadableColumns';
 import { recordUnreadableWrapped } from './zeroMetrics';
@@ -166,16 +166,16 @@ function nestedUnreadablePath(value: unknown, path: string, seen = new Set<objec
  */
 export function unwrapForWrite(table: string, value: unknown): unknown {
   const onRow = UNREADABLE_ON_ROW[table]?.column;
-  return unwrapColumns(table, new Set(onRow ? [...unreadableColumnsOf(table), onRow] : unreadableColumnsOf(table)), value);
+  return unwrapColumns(table, new Set(onRow ? [...unreadableColumnsOf(table), onRow] : unreadableColumnsOf(table)), value, openForZeroWrite);
 }
 
 /**
  * unwrapForWrite's rule for any list: `value` (one record about to be written; `name`, its table
  * or model, is for errors) with each UnreadableString in `columns` replaced by the value it holds.
  * The Prisma unreadableLayer (database/unreadableLayer.ts) calls it with SEALED_COLUMNS, so this
- * module stays the one place that unwraps.
+ * module stays the one place that unwraps; `open` is the door of the write (@xyne/spec).
  */
-export function unwrapColumns(name: string, columns: ReadonlySet<string>, value: unknown): unknown {
+export function unwrapColumns(name: string, columns: ReadonlySet<string>, value: unknown, open: Door): unknown {
   if (!value || typeof value !== 'object') return value;
   let unwrapped: Record<string, unknown> | undefined;
   for (const [column, field] of Object.entries(value as Record<string, unknown>)) {
@@ -189,7 +189,7 @@ export function unwrapColumns(name: string, columns: ReadonlySet<string>, value:
       throw new Error(`${name}.${column} is not an unreadable column; it cannot be written from an UnreadableString`);
     }
     unwrapped ??= { ...(value as Record<string, unknown>) };
-    unwrapped[column] = reveal(field);
+    unwrapped[column] = open(field);
   }
   return unwrapped ?? value;
 }

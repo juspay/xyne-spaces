@@ -93,7 +93,7 @@ type Unreadable<T> = UnreadableString | Extract<T, null | undefined>;
 /**
  * The body as the client sends it (the schema's input type, before transforms such as
  * `'true'` → `true`), with the `unreadableString()` fields wrapped in `UnreadableString` so a handler
- * cannot read them without `reveal()`, and the other source fields branded as ciphertext. Handlers see
+ * cannot read them except through a door (openForZeroWrite, ...), and the other source fields branded as ciphertext. Handlers see
  * this type because the body is validated against the schema only while API client encryption
  * is on and is never replaced by the parsed value; `makeUnreadable` does the wrapping.
  */
