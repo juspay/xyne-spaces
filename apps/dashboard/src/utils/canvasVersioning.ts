@@ -424,7 +424,6 @@ export const useCanvasVersionCopy = <TVersion extends CopyableCanvasVersion>({
             id: newCanvasId,
             title,
             // A copy keeps its location without automatically sharing its content.
-            shareWithChannel: false,
             content: version.content as ReadonlyJSONValue,
             ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
             ...(canvas.channelId ? { channelId: canvas.channelId } : {}),
@@ -432,7 +431,6 @@ export const useCanvasVersionCopy = <TVersion extends CopyableCanvasVersion>({
             ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
             timestamp,
             participantId: uuidv4(),
-            channelParticipantId: uuidv4(),
             connectId: uuidv4(),
           }),
         );

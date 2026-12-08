@@ -477,7 +477,6 @@ export const mutatorContracts = {
       id: z.string(),
       title: unreadableString(),
       channelId: z.string().optional(),
-      shareWithChannel: z.boolean().optional(),
       folderId: z.string().optional(),
       projectId: z.string().optional(),
       visibility: z.nativeEnum(CanvasVisibility).optional(),

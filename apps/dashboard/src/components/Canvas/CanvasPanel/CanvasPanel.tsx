@@ -322,7 +322,6 @@ const CanvasPanel = (): ReactElement => {
             id: newCanvasId,
             title: `${originalCanvas.title} (Copy)`,
             // A copy keeps its location without automatically sharing its content.
-            shareWithChannel: false,
             content: originalCanvas.content as ReadonlyJSONValue,
             visibility: originalCanvas.visibility,
             ...(originalCanvas.channelId ? { channelId: originalCanvas.channelId } : {}),
@@ -330,7 +329,6 @@ const CanvasPanel = (): ReactElement => {
             ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
             timestamp: Date.now(),
             participantId: uuidv4(),
-            channelParticipantId: uuidv4(),
             connectId: uuidv4(),
           }),
         );

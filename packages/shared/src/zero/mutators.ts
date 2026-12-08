@@ -6152,15 +6152,13 @@ export const mutators = defineMutators({
         id: z.string(),
         title: z.string(),
         channelId: z.string().optional(),
-        // Location alone must not grant channel access to duplicates/version copies.
-        shareWithChannel: z.boolean().optional(),
         folderId: z.string().optional(),
         projectId: z.string().optional(),
         visibility: z.nativeEnum(CanvasVisibility).optional(),
         content: z.any().optional(),
         timestamp: z.number(),
         participantId: z.string(),
-        // Minted once by the caller so optimistic and server rows use the same UUID.
+        // Supply a caller-generated UUID to share with the channel; omit for private copies.
         channelParticipantId: z.string().optional(),
         // Slack Connect (Phase 1): caller-generated so the optimistic client run and the
         // authoritative server run write the SAME value (a uuid minted inside the mutator
@@ -6182,7 +6180,6 @@ export const mutators = defineMutators({
           id,
           title,
           channelId,
-          shareWithChannel,
           folderId,
           projectId,
           visibility,
@@ -6259,10 +6256,10 @@ export const mutators = defineMutators({
         });
 
         // Sharing is explicit: preserving a copy's channel is not a sharing grant.
-        if (resolvedChannelId && shareWithChannel === true) {
+        if (resolvedChannelId && channelParticipantId) {
           await tx.mutate.canvas_participants.insert({
             workspaceId: ctx.workspaceId,
-            id: channelParticipantId ?? `${participantId}-channel`,
+            id: channelParticipantId,
             canvasId: id,
             channelId: resolvedChannelId,
             role: CanvasRole.VIEWER,
