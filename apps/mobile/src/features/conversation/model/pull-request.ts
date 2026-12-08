@@ -5,7 +5,7 @@ import {
   PULL_REQUEST_META_LINE_HEIGHT,
   PULL_REQUEST_TITLE_LINE_HEIGHT,
   PULL_REQUEST_TITLE_MAX_LINES,
-} from '../constants';
+} from '../constants/message-rows';
 
 /** A GitHub pull request named by its link. */
 export type PullRequestRef = { owner: string; repo: string; number: number };
@@ -36,6 +36,11 @@ export function parsePullRequestUrl(url: string): PullRequestRef | null {
   } catch {
     return null;
   }
+  return pullRequestOf(parsed);
+}
+
+/** `parsePullRequestUrl` for a link already parsed. */
+export function pullRequestOf(parsed: URL): PullRequestRef | null {
   if (!GITHUB_HOSTS.has(parsed.hostname.toLowerCase())) return null;
   const match = PULL_PATH.exec(parsed.pathname);
   if (!match?.[1] || !match[2] || !match[3]) return null;

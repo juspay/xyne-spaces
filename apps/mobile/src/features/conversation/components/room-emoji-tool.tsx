@@ -1,5 +1,5 @@
 import { Smile } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, type ReactElement } from 'react';
+import { useCallback, useRef, type ReactElement } from 'react';
 
 import { useChatInputActions, useChatInputHandlers } from '@/src/components/input-composer';
 import { dismissKeyboardForSheet } from '@/src/utils/dismiss-keyboard-for-sheet';
@@ -9,7 +9,7 @@ import {
   TYPING_BAR_ICON_SIZE,
   TYPING_BAR_TOOL_HIT_SLOP,
   TYPING_BAR_TOOL_SIZE,
-} from '../constants';
+} from '../constants/composer';
 import { IconButton } from './icon-button';
 
 /**
@@ -33,7 +33,8 @@ export function RoomEmojiTool({
     if (capTimerRef.current !== null) clearTimeout(capTimerRef.current);
     capTimerRef.current = null;
   }, []);
-  useEffect(() => clearCapTimer, [clearCapTimer]);
+  // No unmount cleanup: the blur below unmounts this tool, and the cap must
+  // still fire. It only opens the picker, whose state lives in the composer above.
 
   const open = useCallback((): void => {
     if (openingRef.current) return;

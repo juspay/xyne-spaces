@@ -3,7 +3,7 @@ import { Alert } from 'react-native';
 import { router } from 'expo-router';
 
 import { useQuery } from '@/src/hooks/useQuery';
-import { useCurrentCallExternalId, useIsInCall } from '@/src/hooks/useRoomMachine';
+import { isInCallState, useCurrentCallExternalId, useIsInCall } from '@/src/hooks/useRoomMachine';
 import { roomActor } from '@/src/machines/roomMachine';
 import { queries } from '@/src/zero/queries';
 
@@ -12,7 +12,6 @@ import {
   callPeopleIds,
   callTitleOf,
   isCallActive,
-  isRoomInCall,
   selfJoinedCall,
   type CallCardModel,
   type CallCardState,
@@ -66,7 +65,7 @@ export function useCallCard(model: CallCardModel | null, createdAt: number): Cal
   const openCall = useCallback((): void => {
     if (!callId || !callType) return;
     const room = roomActor.getSnapshot();
-    if (isRoomInCall(room.value) && room.context.externalId !== callId) {
+    if (isInCallState(room.value) && room.context.externalId !== callId) {
       Alert.alert(
         'Already in a call',
         'You are already in a call. Please leave your current call first.',

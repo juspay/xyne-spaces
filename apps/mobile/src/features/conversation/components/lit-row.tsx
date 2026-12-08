@@ -10,7 +10,7 @@ import { useUniwind } from 'uniwind';
 
 import type { ChatTargetHighlightProps } from '@/src/features/chat/v2/components/chat/chat-renderers';
 
-import { LIT_ROW_FADE_MS, LIT_ROW_FILL } from '../constants';
+import { LIT_ROW_FADE_MS, LIT_ROW_FILL } from '../constants/reactions';
 import { ConversationPaletteProvider } from './conversation-palette';
 
 const FADE = { duration: LIT_ROW_FADE_MS, reduceMotion: ReduceMotion.System } as const;

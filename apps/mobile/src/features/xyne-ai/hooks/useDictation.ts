@@ -43,7 +43,7 @@ export interface Dictation {
 const DEFAULT_PERMISSION_MESSAGE =
   'Allow microphone and speech recognition access in Settings to dictate to Xyne AI.';
 
-export interface DictationOptions {
+interface DictationOptions {
   /** Body of the alert shown when microphone access is off. Unset keeps the Xyne AI wording. */
   permissionMessage?: string;
 }
@@ -112,13 +112,14 @@ export function useDictation(
     }
     let end = (): void => undefined;
     const ended = new Promise<void>(resolve => (end = resolve));
-    session.current = {
+    const current: Session = {
       base: latestText.current,
       transcript: EMPTY_TRANSCRIPT,
       writes: true,
       ended,
       end,
     };
+    session.current = current;
     setStatus('listening');
 
     const { granted, canAskAgain } = await Speech.requestPermissionsAsync();
@@ -126,6 +127,14 @@ export function useDictation(
       session.current = null;
       setStatus('idle');
       if (!canAskAgain) showPermissionAlert(permissionMessage);
+      return;
+    }
+    // Stopped or cancelled while the permission prompt was up: the recogniser
+    // never started, so no `end` event will reset the session.
+    if (!current.writes) {
+      current.end();
+      session.current = null;
+      setStatus('idle');
       return;
     }
     Speech.start({

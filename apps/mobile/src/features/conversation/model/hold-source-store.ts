@@ -1,13 +1,13 @@
 import type { ReactElement } from 'react';
 
-import type { HoldRect } from './hold-menu';
+import type { WindowRect } from './window-rect';
 
 /**
  * What the hold menu needs to lift a row: a way to read where the row is on
  * screen right now, and the element that draws its copy.
  */
 type HoldSource = {
-  measure: (onMeasured: (rect: HoldRect | null) => void) => void;
+  measure: (onMeasured: (rect: WindowRect | null) => void) => void;
   content: ReactElement;
 };
 

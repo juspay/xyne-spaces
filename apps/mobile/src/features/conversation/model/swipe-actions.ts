@@ -4,8 +4,17 @@ import {
   SWIPE_REPLY_THRESHOLD,
   SWIPE_RUBBER_BAND_FACTOR,
   SWIPE_RUBBER_BAND_MAX,
-} from '../constants';
-import { rubberBand } from './thread-card-motion';
+} from '../constants/message-rows';
+
+/**
+ * iOS's rubber band: past an edge a drag moves less the further it goes, and
+ * never more than `limit`. `offset` is how far past the edge the finger is.
+ */
+export function rubberBand(offset: number, limit: number, coefficient: number): number {
+  'worklet';
+  if (offset <= 0 || limit <= 0) return 0;
+  return (1 - 1 / ((offset * coefficient) / limit + 1)) * limit;
+}
 
 /** The hold-menu actions a swipe runs, by their `MessageAction` ids. */
 export type SwipeActionId = 'reply-in-thread' | 'ask-ai';

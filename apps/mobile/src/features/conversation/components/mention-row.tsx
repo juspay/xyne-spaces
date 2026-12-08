@@ -12,7 +12,7 @@ import {
   MENTIONS_CARD_ROW_HEIGHT,
   MENTIONS_CARD_ROW_PADDING_X,
   MENTIONS_CARD_ROW_RADIUS,
-} from '../constants';
+} from '../constants/composer';
 import {
   mentionAccessibilityLabel,
   mentionLeading,

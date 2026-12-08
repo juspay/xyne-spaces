@@ -34,16 +34,17 @@ import {
   TYPING_BAR_STRIP_ENTER_MS,
   TYPING_BAR_STRIP_EXIT_MS,
   TYPING_BAR_STRIP_SCALE,
-} from '../constants';
+} from '../constants/composer';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/shared';
 import {
   composerAttachmentKind,
   composerAttachmentLabel,
   composerAttachmentPhase,
+  fileCardSubtitle,
   type ComposerAttachmentKind,
   type ComposerAttachmentPhase,
 } from '../model/composer-attachments';
 import { fadeScaleTransition } from '../model/fade-scale-transition';
-import { fileCardSubtitle } from '../model/file-card';
 import { colorOf } from '../model/token-color';
 
 const MEDIA_STYLE = {
@@ -167,10 +168,15 @@ function FilePreview({ attachment }: { attachment: ComposerAttachment }): ReactE
           className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-foreground'
           numberOfLines={1}
           ellipsizeMode='middle'
+          maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
         >
           {attachment.originalFilename}
         </Text>
-        <Text className='text-[12px] leading-4 text-spaces-subtle' numberOfLines={1}>
+        <Text
+          className='text-[12px] leading-4 text-spaces-subtle'
+          numberOfLines={1}
+          maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+        >
           {fileCardSubtitle(typeLabel, attachment.size, '')}
         </Text>
       </View>

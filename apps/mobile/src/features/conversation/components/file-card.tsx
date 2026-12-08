@@ -12,9 +12,18 @@ import {
   FILE_CARD_RADIUS,
   FILE_CARD_SHADOW,
   FILE_CARD_TEXT_GAP,
-} from '../constants';
-import { fileCardSubtitle } from '../model/file-card';
+} from '../constants/message-rows';
+import { fileCardSubtitle } from '../model/composer-attachments';
 import { useConversationPalette } from './conversation-palette';
+
+const CARD_STYLE = {
+  boxShadow: FILE_CARD_SHADOW,
+  minHeight: FILE_CARD_MIN_HEIGHT,
+  borderRadius: FILE_CARD_RADIUS,
+  padding: FILE_CARD_PADDING,
+  gap: FILE_CARD_PADDING,
+} as const;
+const TEXT_STYLE = { rowGap: FILE_CARD_TEXT_GAP } as const;
 
 type FileCardProps = {
   attachmentId: string;
@@ -46,16 +55,10 @@ export const FileCard = memo(function FileCard({
       accessibilityLabel={`Open ${fileName}`}
       onPress={handlePress}
       className='flex-row items-center border border-spaces-outline bg-spaces-background'
-      style={{
-        boxShadow: FILE_CARD_SHADOW,
-        minHeight: FILE_CARD_MIN_HEIGHT,
-        borderRadius: FILE_CARD_RADIUS,
-        padding: FILE_CARD_PADDING,
-        gap: FILE_CARD_PADDING,
-      }}
+      style={CARD_STYLE}
     >
       <File size={FILE_CARD_ICON_SIZE} color={muted} />
-      <View className='min-w-0 flex-1' style={{ rowGap: FILE_CARD_TEXT_GAP }}>
+      <View className='min-w-0 flex-1' style={TEXT_STYLE}>
         <Text
           className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-foreground'
           numberOfLines={1}

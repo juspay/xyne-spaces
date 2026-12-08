@@ -27,7 +27,7 @@ import {
   PLAN_TOP_GAP,
   PLAN_TOP_PADDING_BOTTOM,
   PLAN_TOP_PADDING_TOP,
-} from '../constants';
+} from '../constants/message-rows';
 import {
   planNote,
   planStartsFolded,
@@ -59,6 +59,25 @@ const NOTE_STYLE = {
   paddingBottom: PLAN_NOTE_PADDING_BOTTOM,
   paddingHorizontal: PLAN_NOTE_PADDING_X,
 } as const;
+const TOP_STYLE = {
+  paddingTop: PLAN_TOP_PADDING_TOP,
+  paddingBottom: PLAN_TOP_PADDING_BOTTOM,
+  paddingHorizontal: PLAN_PADDING_X,
+  columnGap: PLAN_TOP_GAP,
+} as const;
+const TOP_FOLDED_STYLE = { ...TOP_STYLE, paddingBottom: PLAN_FOLDED_PADDING_BOTTOM } as const;
+const TAG_STYLE = {
+  borderRadius: PLAN_TAG_RADIUS,
+  paddingHorizontal: PLAN_TAG_PADDING_X,
+  paddingVertical: PLAN_TAG_PADDING_Y,
+} as const;
+const STEPS_STYLE = {
+  paddingTop: PLAN_STEPS_PADDING_TOP,
+  paddingBottom: PLAN_STEPS_PADDING_BOTTOM,
+  paddingHorizontal: PLAN_PADDING_X,
+  rowGap: PLAN_STEP_GAP,
+} as const;
+const MARK_COLUMN_STYLE = { paddingTop: PLAN_MARK_TOP } as const;
 
 /** Done is the only state Figma colours; the rest stay on the quiet surface. */
 const TAG_CLASS: Readonly<Record<AgentPlanState, { box: string; text: string }>> = {
@@ -131,15 +150,7 @@ export const AgentPlanCard = memo(function AgentPlanCard({
         )
       }
     >
-      <View
-        className='flex-row items-start'
-        style={{
-          paddingTop: PLAN_TOP_PADDING_TOP,
-          paddingBottom: showSteps ? PLAN_TOP_PADDING_BOTTOM : PLAN_FOLDED_PADDING_BOTTOM,
-          paddingHorizontal: PLAN_PADDING_X,
-          columnGap: PLAN_TOP_GAP,
-        }}
-      >
+      <View className='flex-row items-start' style={showSteps ? TOP_STYLE : TOP_FOLDED_STYLE}>
         <View className='min-w-0 flex-1'>
           <Text
             accessibilityRole='header'
@@ -153,14 +164,7 @@ export const AgentPlanCard = memo(function AgentPlanCard({
             </Text>
           ) : null}
         </View>
-        <View
-          className={tag.box}
-          style={{
-            borderRadius: PLAN_TAG_RADIUS,
-            paddingHorizontal: PLAN_TAG_PADDING_X,
-            paddingVertical: PLAN_TAG_PADDING_Y,
-          }}
-        >
+        <View className={tag.box} style={TAG_STYLE}>
           <Text className={`text-[12px] font-medium leading-4 ${tag.text}`}>
             {planTagLabel(plan)}
           </Text>
@@ -168,14 +172,7 @@ export const AgentPlanCard = memo(function AgentPlanCard({
       </View>
 
       {showSteps ? (
-        <View
-          style={{
-            paddingTop: PLAN_STEPS_PADDING_TOP,
-            paddingBottom: PLAN_STEPS_PADDING_BOTTOM,
-            paddingHorizontal: PLAN_PADDING_X,
-            rowGap: PLAN_STEP_GAP,
-          }}
-        >
+        <View style={STEPS_STYLE}>
           {plan.steps.map(step => (
             <PlanStep key={step.id} step={step} tickColor={tickColor} />
           ))}
@@ -202,7 +199,7 @@ function PlanStep({ step, tickColor }: { step: AgentPlanStep; tickColor: string 
       accessible
       accessibilityLabel={`${step.text}, ${STEP_STATE_LABEL[step.state]}`}
     >
-      <View style={{ paddingTop: PLAN_MARK_TOP }}>
+      <View style={MARK_COLUMN_STYLE}>
         <StepMark state={step.state} tickColor={tickColor} />
       </View>
       <Text

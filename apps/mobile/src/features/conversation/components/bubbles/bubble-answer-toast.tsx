@@ -1,5 +1,12 @@
-import { memo, useEffect, type ReactElement } from 'react';
-import { AccessibilityInfo, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { memo, useEffect, useMemo, type ReactElement } from 'react';
+import {
+  AccessibilityInfo,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import Animated from 'react-native-reanimated';
 import Svg, { Defs, Ellipse, RadialGradient, Stop } from 'react-native-svg';
 import { ChevronRight } from 'lucide-react-native';
@@ -24,8 +31,8 @@ import {
   BUBBLE_TOAST_LINGER_MS,
   BUBBLE_TOAST_OPEN_SIZE,
   BUBBLE_TOAST_PADDING_X,
-  MIN_TOUCH_TARGET,
-} from '../../constants';
+} from '../../constants/bubbles';
+import { MIN_TOUCH_TARGET } from '../../constants/shared';
 import { useSelfFace } from '../../hooks/use-self-face';
 import type { BubbleToast } from '../../model/bubble-store';
 import { fadeScaleTransition } from '../../model/fade-scale-transition';
@@ -47,16 +54,7 @@ const AgentGlow = memo(function AgentGlow({ width }: { width: number }): ReactEl
   const glowWidth = width + BUBBLE_TOAST_GLOW_SPREAD * 2;
   const glowHeight = BUBBLE_TOAST_HEIGHT + BUBBLE_TOAST_GLOW_SPREAD * 2;
   return (
-    <Svg
-      pointerEvents='none'
-      width={glowWidth}
-      height={glowHeight}
-      style={{
-        position: 'absolute',
-        left: -BUBBLE_TOAST_GLOW_SPREAD,
-        top: BUBBLE_TOAST_GLOW_SPREAD / 2,
-      }}
-    >
+    <Svg pointerEvents='none' width={glowWidth} height={glowHeight} style={styles.glow}>
       <Defs>
         {BUBBLE_TOAST_GLOW_COLORS.map((color, index) => (
           <RadialGradient key={color} id={`bubble-glow-${index}`}>
@@ -81,6 +79,8 @@ const AgentGlow = memo(function AgentGlow({ width }: { width: number }): ReactEl
 
 type BubbleAnswerToastProps = {
   toast: BubbleToast;
+  /** The parked thread's title, read live. */
+  title: string;
   top: number;
   onOpen: (threadId: string) => void;
   onDismiss: (threadId: string) => void;
@@ -93,6 +93,7 @@ type BubbleAnswerToastProps = {
  */
 export const BubbleAnswerToast = memo(function BubbleAnswerToast({
   toast,
+  title,
   top,
   onOpen,
   onDismiss,
@@ -102,12 +103,16 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
   const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
   const width = screenWidth - BUBBLE_TOAST_INSET_X * 2;
   const who = `${toast.agentName ?? 'Agent'} answered`;
-  const faceIds = self ? [...toast.agentIds, self.id] : toast.agentIds;
+  const selfId = self?.id;
+  const faceIds = useMemo(
+    () => (selfId ? [...toast.agentIds, selfId] : toast.agentIds),
+    [toast.agentIds, selfId],
+  );
   const { threadId } = toast;
 
   useEffect(() => {
-    AccessibilityInfo.announceForAccessibility(`${who}: ${toast.title}`);
-  }, [toast.title, who]);
+    AccessibilityInfo.announceForAccessibility(`${who}: ${title}`);
+  }, [title, who]);
   // It drops once: unmounted early (the screen it floats over goes), it is
   // dismissed too, so it never comes back to announce again.
   useEffect(() => {
@@ -122,25 +127,16 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
     <Animated.View
       entering={TRANSITION.entering}
       exiting={TRANSITION.exiting}
-      style={{ position: 'absolute', top, left: BUBBLE_TOAST_INSET_X, width }}
+      style={[styles.toast, { top, width }]}
     >
       <AgentGlow width={width} />
-      <View
-        className='flex-row items-center bg-spaces-surface-raised'
-        style={{
-          height: BUBBLE_TOAST_HEIGHT,
-          borderRadius: BUBBLE_TOAST_HEIGHT / 2,
-          paddingHorizontal: BUBBLE_TOAST_PADDING_X,
-          columnGap: BUBBLE_TOAST_GAP,
-          boxShadow: BUBBLE_SHADOW,
-        }}
-      >
+      <View className='flex-row items-center bg-spaces-surface-raised' style={styles.pill}>
         <Pressable
           accessibilityRole='button'
-          accessibilityLabel={`${who}. ${toast.title}. Open thread`}
+          accessibilityLabel={`${who}. ${title}. Open thread`}
           onPress={() => onOpen(threadId)}
           className='min-w-0 flex-1 flex-row items-center active:opacity-60'
-          style={{ columnGap: BUBBLE_TOAST_GAP, alignSelf: 'stretch' }}
+          style={styles.body}
         >
           <OverlappingAvatars
             userIds={faceIds}
@@ -156,7 +152,7 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
               {who}
             </Text>
             <Text className='text-[12px] leading-4 text-spaces-muted' numberOfLines={1}>
-              {toast.title}
+              {title}
             </Text>
           </View>
         </Pressable>
@@ -164,6 +160,8 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
           label='Open thread'
           size={BUBBLE_TOAST_OPEN_SIZE}
           hitSlop={OPEN_HIT_SLOP}
+          // The body already opens the thread for a screen reader.
+          hiddenFromAccessibility
           onPress={() => onOpen(threadId)}
           className='bg-spaces-surface'
         >
@@ -172,4 +170,21 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
       </View>
     </Animated.View>
   );
+});
+
+const styles = StyleSheet.create({
+  glow: {
+    position: 'absolute',
+    left: -BUBBLE_TOAST_GLOW_SPREAD,
+    top: BUBBLE_TOAST_GLOW_SPREAD / 2,
+  },
+  toast: { position: 'absolute', left: BUBBLE_TOAST_INSET_X },
+  pill: {
+    height: BUBBLE_TOAST_HEIGHT,
+    borderRadius: BUBBLE_TOAST_HEIGHT / 2,
+    paddingHorizontal: BUBBLE_TOAST_PADDING_X,
+    columnGap: BUBBLE_TOAST_GAP,
+    boxShadow: BUBBLE_SHADOW,
+  },
+  body: { columnGap: BUBBLE_TOAST_GAP, alignSelf: 'stretch' },
 });

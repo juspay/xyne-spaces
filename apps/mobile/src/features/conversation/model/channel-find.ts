@@ -6,7 +6,7 @@ import {
   type SearchRequest,
 } from '@/src/features/global-search/utils/search-request';
 
-import { clockLabel, dayMonthOf } from './message-time';
+import { clockLabel, dayMonthOf, dayMonthYearOf } from './message-time';
 
 /**
  * The request "Find in this channel" sends: the global search's own request,
@@ -66,11 +66,9 @@ export function findResultTime(timestampMs: number | undefined, nowMs: number): 
   if (timestampMs === undefined || !Number.isFinite(timestampMs) || timestampMs <= 0) return '';
   const date = new Date(timestampMs);
   const now = new Date(nowMs);
-  const day = dayMonthOf(date);
-
-  if (date.getFullYear() !== now.getFullYear()) return `${day} ${date.getFullYear()}`;
+  if (date.getFullYear() !== now.getFullYear()) return dayMonthYearOf(date, now);
   if (date.getMonth() === now.getMonth() && date.getDate() === now.getDate()) {
     return clockLabel(date);
   }
-  return `${day}, ${clockLabel(date)}`;
+  return `${dayMonthOf(date)}, ${clockLabel(date)}`;
 }

@@ -8,8 +8,14 @@ import type {
   ChatPaintRow,
 } from '@/src/features/chat/v2/paint/chatPaint.types';
 
-import { COLLAPSED_LINES, MESSAGE_BODY_CHAR_WIDTH } from '../constants';
-import { partLineCount, proseLineCount, splitBodyParts, type BodyPart } from './code-block';
+import { COLLAPSED_LINES, MESSAGE_BODY_CHAR_WIDTH } from '../constants/message-rows';
+import {
+  bodyPartsOf,
+  partLineCount,
+  proseLineCount,
+  splitBodyParts,
+  type BodyPart,
+} from './code-block';
 
 const NOT_COLLAPSIBLE: ChatPaintCollapseModel = {
   isCollapsible: false,
@@ -51,4 +57,30 @@ export function flatCollapse(
     isCollapsible: shouldCollapseMessageBody(model, row.rowKind),
     collapsedLines: COLLAPSED_LINES,
   };
+}
+
+// Per paint row, by the width and the parts it was split into (see `bodyPartsOf`).
+const collapseByPaint = new WeakMap<ChatPaintRow, Map<string, ChatPaintCollapseModel>>();
+
+/**
+ * `flatCollapse` of a paint row at `bodyWidth`, over its parts as `bodyPartsOf`
+ * splits them, worked out once per row and width for the row and its estimate.
+ */
+export function collapseOf(
+  row: ChatPaintRow,
+  bodyWidth: number,
+  chips = true,
+): ChatPaintCollapseModel {
+  let byWidth = collapseByPaint.get(row);
+  if (!byWidth) {
+    byWidth = new Map();
+    collapseByPaint.set(row, byWidth);
+  }
+  const key = `${chips ? 'chips' : 'fences'}:${bodyWidth}`;
+  let collapse = byWidth.get(key);
+  if (!collapse) {
+    collapse = flatCollapse(row, bodyWidth, bodyPartsOf(row, chips));
+    byWidth.set(key, collapse);
+  }
+  return collapse;
 }

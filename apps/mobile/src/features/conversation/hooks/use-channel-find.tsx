@@ -1,4 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { BackHandler, Keyboard } from 'react-native';
 import { useIsFocused } from 'expo-router/react-navigation';
 
@@ -66,7 +75,7 @@ export function useChannelFind(
   const { openResult } = useSearchNavigation(leave);
 
   // Android back closes find before it leaves the room. Only while the room is
-  // in front: a thread card over it takes back for itself, and the listener is
+  // in front: a thread over it takes back for itself, and the listener is
   // added again (so it is the newest) when the room comes back to the front.
   const isFocused = useIsFocused();
   useEffect(() => {
@@ -96,8 +105,8 @@ export function useChannelFind(
  * Split so the header re-renders only as find opens and closes, and only the
  * results follow each query, page and status; the room and its list read neither.
  */
-export const ChannelFindControlsContext = createContext<ChannelFindControls | null>(null);
-export const ChannelFindMatchesContext = createContext<ChannelFindMatches | null>(null);
+const ChannelFindControlsContext = createContext<ChannelFindControls | null>(null);
+const ChannelFindMatchesContext = createContext<ChannelFindMatches | null>(null);
 
 export function useChannelFindControls(): ChannelFindControls {
   const controls = useContext(ChannelFindControlsContext);
@@ -113,4 +122,31 @@ export function useChannelFindMatches(): ChannelFindMatches {
     throw new Error('useChannelFindMatches must be used within <ChannelFindProvider>');
   }
   return matches;
+}
+
+type ChannelFindProviderProps = {
+  channelId: string;
+  /** The room's name, for the search scope. */
+  channelLabel: string;
+  children: ReactNode;
+};
+
+/**
+ * Owns find in this channel. Opening, each committed query and every page
+ * re-render only this provider; `children` keeps its identity, so only the
+ * header and the results, which read it, update.
+ */
+export function ChannelFindProvider({
+  channelId,
+  channelLabel,
+  children,
+}: ChannelFindProviderProps): ReactElement {
+  const { controls, matches } = useChannelFind(channelId, channelLabel);
+  return (
+    <ChannelFindControlsContext.Provider value={controls}>
+      <ChannelFindMatchesContext.Provider value={matches}>
+        {children}
+      </ChannelFindMatchesContext.Provider>
+    </ChannelFindControlsContext.Provider>
+  );
 }

@@ -46,7 +46,7 @@ import {
   REACTIONS_TAB_RADIUS,
   REACTIONS_TABS_GAP,
   REACTIONS_TABS_PADDING_X,
-} from '../constants';
+} from '../constants/reactions';
 import { colorOf } from '../model/token-color';
 import { IconButton } from './icon-button';
 import { PersonFace } from './person-face';

@@ -249,42 +249,51 @@ const Content = memo((props: ContentProps): ReactElement | null => {
   if (summary.visibleTo && summary.visibleTo !== currentUser?.id) return null;
   if (!previewMarkdown.trim() && !hasFlowJson) return null;
 
+  // The rich Flow renderer has no line-clamp contract. Use its Markdown
+  // projection for the collapsed preview, then mount the rich tree after
+  // the user expands it.
+  const bodyEl =
+    hasFlowJson && !isCollapsed ? (
+      <FlowJsonMessageParts
+        parts={flowParts}
+        markdownStyle={markdownStyle}
+        containerStyle={{ maxWidth: markdownMaxWidth }}
+        onLinkPress={url => {
+          void handleMentionPress(url);
+        }}
+        {...(currentUser?.id ? { currentUserId: currentUser.id } : {})}
+        isOwnMessage={isCurrentUser}
+        selectable={false}
+        hydrateInlineEmoji={allowInlineEmojiHydration}
+      />
+    ) : (
+      <MarkdownBody
+        markdown={previewMarkdown}
+        markdownStyle={markdownStyle}
+        containerStyle={{ maxWidth: markdownMaxWidth }}
+        onLinkPress={({ url }) => {
+          void handleMentionPress(url);
+        }}
+        selectable={false}
+        {...(currentUser?.id ? { currentUserId: currentUser.id } : {})}
+        isOwnMessage={isCurrentUser}
+        hydrateInlineEmoji={allowInlineEmojiHydration}
+        {...(markdownFlavor ? { flavor: markdownFlavor } : {})}
+        {...(isCollapsed ? { collapsedNumberOfLines } : {})}
+      />
+    );
+  // Only screens with a fade pay for the wrapper.
+  const fadedBodyEl = presentation?.fade ? (
+    <FadedBody fade={presentation.fade} collapsed={isCollapsed}>
+      {bodyEl}
+    </FadedBody>
+  ) : (
+    bodyEl
+  );
+
   const markdownEl = (
     <View>
-      {/* The rich Flow renderer has no line-clamp contract. Use its Markdown
-          projection for the collapsed preview, then mount the rich tree after
-          the user expands it. */}
-      <FadedBody fade={presentation?.fade} collapsed={isCollapsed}>
-        {hasFlowJson && !isCollapsed ? (
-          <FlowJsonMessageParts
-            parts={flowParts}
-            markdownStyle={markdownStyle}
-            containerStyle={{ maxWidth: markdownMaxWidth }}
-            onLinkPress={url => {
-              void handleMentionPress(url);
-            }}
-            {...(currentUser?.id ? { currentUserId: currentUser.id } : {})}
-            isOwnMessage={isCurrentUser}
-            selectable={false}
-            hydrateInlineEmoji={allowInlineEmojiHydration}
-          />
-        ) : (
-          <MarkdownBody
-            markdown={previewMarkdown}
-            markdownStyle={markdownStyle}
-            containerStyle={{ maxWidth: markdownMaxWidth }}
-            onLinkPress={({ url }) => {
-              void handleMentionPress(url);
-            }}
-            selectable={false}
-            {...(currentUser?.id ? { currentUserId: currentUser.id } : {})}
-            isOwnMessage={isCurrentUser}
-            hydrateInlineEmoji={allowInlineEmojiHydration}
-            {...(markdownFlavor ? { flavor: markdownFlavor } : {})}
-            {...(isCollapsed ? { collapsedNumberOfLines } : {})}
-          />
-        )}
-      </FadedBody>
+      {fadedBodyEl}
       {hasFlowJson && isCollapsed
         ? flowParts.map((part, index) =>
             part.type === 'flow' ? (

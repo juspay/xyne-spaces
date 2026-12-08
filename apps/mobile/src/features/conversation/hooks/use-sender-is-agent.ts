@@ -1,8 +1,7 @@
 import { useSelector } from '@xstate/react';
 
+import { AGENT_ACTOR_TYPES } from '@/src/features/activity/domain/activityActorFilter';
 import { stateMachineActor } from '@/src/machines/stateMachine';
-
-import { isAgentUserType } from '../model/agent';
 
 type Users = ReadonlyArray<{ id: string; userType?: string | null | undefined }>;
 
@@ -10,10 +9,12 @@ type Users = ReadonlyArray<{ id: string; userType?: string | null | undefined }>
 // change, and a lookup per row stays constant instead of a scan of the list.
 const agentIdsByUsers = new WeakMap<Users, ReadonlySet<string>>();
 
-function agentIdsOf(users: Users): ReadonlySet<string> {
+/** The ids of the bots, apps and agents among `users`, built once per array. */
+export function agentIdsOf(users: Users): ReadonlySet<string> {
   let ids = agentIdsByUsers.get(users);
   if (!ids) {
-    ids = new Set(users.filter(user => isAgentUserType(user.userType)).map(user => user.id));
+    const agentTypes: readonly (string | null | undefined)[] = AGENT_ACTOR_TYPES;
+    ids = new Set(users.filter(user => agentTypes.includes(user.userType)).map(user => user.id));
     agentIdsByUsers.set(users, ids);
   }
   return ids;

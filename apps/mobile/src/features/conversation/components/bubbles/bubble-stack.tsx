@@ -4,6 +4,8 @@ import {
   StyleSheet,
   useWindowDimensions,
   View,
+  type AccessibilityActionEvent,
+  type AccessibilityActionInfo,
   type LayoutChangeEvent,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -45,7 +47,7 @@ import {
   BUBBLE_TAB_PULL_DISTANCE,
   BUBBLE_TOAST_TOP_GAP,
   BUBBLE_TRAIL_FOLLOW,
-} from '../../constants';
+} from '../../constants/bubbles';
 import {
   clearParked,
   dismissBubbleToast,
@@ -53,8 +55,10 @@ import {
   type BubbleState,
 } from '../../model/bubble-store';
 import {
+  LOADING_LOOK,
   RESTING,
   behindDirection,
+  bubbleLabel,
   bubbleListPlacement,
   bubbleRestX,
   bubbleKeyboardLift,
@@ -69,12 +73,10 @@ import {
   type BubbleListPlacement,
   type BubbleSide,
   type ParkedThread,
-  type ScreenRect,
 } from '../../model/bubbles';
 import { fadeScaleTransition } from '../../model/fade-scale-transition';
 import { floatingCardBottom } from '../../model/floating-card';
-import { setThreadCardSource } from '../../model/thread-card-source-store';
-import { THREAD_CARD_ROUTE } from '../../thread-route';
+import type { WindowRect } from '../../model/window-rect';
 import { ConversationOverlayLayer } from '../conversation-overlay-layer';
 import { BubbleAnswerToast } from './bubble-answer-toast';
 import { BubbleBehind } from './bubble-behind';
@@ -85,12 +87,17 @@ import { BubbleThread } from './bubble-thread';
 
 const SPRING = { ...BUBBLE_SPRING, reduceMotion: ReduceMotion.System } as const;
 const FOLD = { duration: BUBBLE_FOLD_MS, reduceMotion: ReduceMotion.System } as const;
-/** The bubble pops in where it lands as the thread card collapses. */
+/** The bubble pops in where it lands as its thread is left. */
 const BUBBLE_TRANSITION = fadeScaleTransition({
   enterMs: BUBBLE_LIST_ENTER_MS,
   exitMs: BUBBLE_LIST_EXIT_MS,
   scale: BUBBLE_POP_SCALE,
 });
+
+const BUBBLE_ACTIONS: AccessibilityActionInfo[] = [
+  { name: 'activate' },
+  { name: 'clear', label: 'Close all parked threads' },
+];
 
 /** The trail's resting shape: every card gathered one step past the bubble. */
 function foldedTrail(x: number, y: number, direction: 1 | -1): number[] {
@@ -104,7 +111,7 @@ function foldedTrail(x: number, y: number, direction: 1 | -1): number[] {
 
 type BubbleStackProps = {
   bubbles: BubbleState;
-  /** False while the room is covered (a thread card, another screen): it hides but keeps its place. */
+  /** False while the room is covered (a thread, another screen): it hides but keeps its place. */
   visible: boolean;
 };
 
@@ -114,10 +121,10 @@ type BubbleStackProps = {
  * the UI thread with the rest trailing; let go it snaps to a side, past an
  * edge it tucks into a tab, and dropped on Close it puts everything down.
  * A tap opens the only thread, or lists them all; an agent's answer drops a
- * toast. Drawn in its own layer above the screens and the thread card.
+ * toast. Drawn in its own layer above the screens.
  */
 export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElement {
-  const { parked, agents, toast } = bubbles;
+  const { parked, agents, looks, toast } = bubbles;
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -142,7 +149,7 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
   const over = useSharedValue(0);
   const spread = useSharedValue(0);
   const closeShown = useSharedValue(0);
-  const closeRect = useSharedValue<ScreenRect>({ x: 0, y: 0, width: 0, height: 0 });
+  const closeRect = useSharedValue<WindowRect>({ x: 0, y: 0, width: 0, height: 0 });
   const trail = useSharedValue(
     foldedTrail(bubbleRestX('right', width), landY, behindDirection(landY, height)),
   );
@@ -187,33 +194,22 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
 
   const closeList = useCallback((): void => setList(null), []);
 
-  // The card opens over wherever you are, as the bubbles float over every
-  // screen; tapped straight from the bubble, it grows out of the bubble.
+  // The root route: the thread opens over wherever you are, as the bubbles float over every screen.
   const openedAtRef = useRef(0);
   const keyboard = useReanimatedKeyboardAnimation();
   const open = useCallback(
-    (thread: ParkedThread, fromBubble: boolean): void => {
+    (thread: ParkedThread): void => {
       const now = Date.now();
       if (now - openedAtRef.current < BUBBLE_OPEN_GUARD_MS) return;
       openedAtRef.current = now;
       setList(null);
-      if (fromBubble) {
-        // Where the bubble shows, lifted over the keyboard if it is up.
-        setThreadCardSource({
-          x: x.get(),
-          y: y.get() + bubbleKeyboardLift(y.get(), height, -keyboard.height.get()),
-          width: BUBBLE_SIZE,
-          height: BUBBLE_SIZE,
-          radius: BUBBLE_SIZE / 2,
-        });
-      }
       router.push({
-        pathname: THREAD_CARD_ROUTE,
+        pathname: '/thread/[channelId]/[threadId]',
         params: {
           channelId: thread.channelId,
           threadId: thread.threadId,
           from: 'channel_thread',
-          // Keeps it parked: collapsing the card puts it back in its bubble.
+          // Keeps it parked: leaving the thread puts it back in its bubble.
           bubble: '1',
           openStartedAtMs: String(now),
           ...(thread.surface ? { surface: thread.surface } : {}),
@@ -221,15 +217,13 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
         },
       });
     },
-    [router, x, y, height, keyboard],
+    [router],
   );
-
-  const openFromList = useCallback((thread: ParkedThread): void => open(thread, false), [open]);
 
   const openById = useCallback(
     (threadId: string): void => {
       const thread = parked.find(entry => entry.threadId === threadId);
-      if (thread) open(thread, false);
+      if (thread) open(thread);
     },
     [open, parked],
   );
@@ -238,7 +232,7 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
     void haptics.buttonTap();
     const [only] = parked;
     if (parked.length === 1 && only) {
-      open(only, true);
+      open(only);
       return;
     }
     setList(current =>
@@ -412,6 +406,14 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
     [closeBottom, closeRect, height, width],
   );
 
+  const handleBubbleAction = useCallback(
+    (event: AccessibilityActionEvent): void => {
+      if (event.nativeEvent.actionName === 'activate') tapBubble();
+      if (event.nativeEvent.actionName === 'clear') putAllDown();
+    },
+    [putAllDown, tapBubble],
+  );
+
   // The list folds when the room is covered, and Android's back folds it first.
   const listShown = list !== null && visible;
   useEffect(() => {
@@ -421,10 +423,11 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
   const front = parked[0];
   const behindCount = Math.min(parked.length - 1, BUBBLE_BEHIND_MAX);
   const frontAgent = front ? (agents[front.threadId] ?? RESTING) : RESTING;
+  const frontLook = (front && looks[front.threadId]) ?? LOADING_LOOK;
   const label = front
     ? parked.length === 1
-      ? `Parked thread ${front.title}, ${front.channelName}`
-      : `${parked.length} parked threads, newest ${front.title}`
+      ? `Parked thread ${bubbleLabel(frontLook)}`
+      : `${parked.length} parked threads, newest ${frontLook.title}`
     : '';
   const status =
     frontAgent.kind === 'working'
@@ -460,9 +463,10 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
             {listShown ? (
               <BubbleList
                 parked={parked}
+                looks={looks}
                 placement={list}
                 screenWidth={width}
-                onOpen={openFromList}
+                onOpen={open}
                 onRemove={removeOne}
                 onClearAll={putAllDown}
                 onClose={closeList}
@@ -478,20 +482,14 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
                     parked.length === 1 ? 'Opens the thread' : 'Lists the parked threads'
                   }
                   accessibilityState={parked.length > 1 ? { expanded: listShown } : {}}
-                  accessibilityActions={[
-                    { name: 'activate' },
-                    { name: 'clear', label: 'Close all parked threads' },
-                  ]}
-                  onAccessibilityAction={event => {
-                    if (event.nativeEvent.actionName === 'activate') tapBubble();
-                    if (event.nativeEvent.actionName === 'clear') putAllDown();
-                  }}
+                  accessibilityActions={BUBBLE_ACTIONS}
+                  onAccessibilityAction={handleBubbleAction}
                   style={[styles.bubble, bubbleStyle]}
                 >
                   {/* Its own view: the entering scale would replace the position's transform.
                     Keyed by the front thread, so every newly parked thread pops in. */}
                   <Animated.View key={front.threadId} entering={BUBBLE_TRANSITION.entering}>
-                    <BubbleThread faceIds={front.faceIds} agent={frontAgent} />
+                    <BubbleThread faceIds={frontLook.faceIds} agent={frontAgent} />
                   </Animated.View>
                 </Animated.View>
               </GestureDetector>
@@ -509,6 +507,7 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
             <BubbleAnswerToast
               key={toast.threadId}
               toast={toast}
+              title={(looks[toast.threadId] ?? LOADING_LOOK).title}
               top={insets.top + BUBBLE_TOAST_TOP_GAP}
               onOpen={openById}
               onDismiss={dismissBubbleToast}

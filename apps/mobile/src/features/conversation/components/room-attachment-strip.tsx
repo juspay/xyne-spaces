@@ -10,7 +10,7 @@ import {
   TYPING_BAR_FIELD_PADDING_LEFT,
   TYPING_BAR_FIELD_PADDING_RIGHT,
   TYPING_BAR_FIELD_PADDING_Y,
-} from '../constants';
+} from '../constants/composer';
 import { useComposerAttachmentActions } from '../hooks/use-composer-attachment-actions';
 import { RoomAttachmentTile } from './room-attachment-tile';
 

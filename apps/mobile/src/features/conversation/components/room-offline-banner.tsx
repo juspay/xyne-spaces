@@ -14,7 +14,7 @@ import {
   OFFLINE_BANNER_PADDING_X,
   OFFLINE_BANNER_PADDING_Y,
   OFFLINE_BANNER_RADIUS,
-} from '../constants';
+} from '../constants/room';
 import { colorOf } from '../model/token-color';
 
 const BANNER_STYLE = {

@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { useUniwind } from 'uniwind';
 
-import { BUBBLE_GLASS_BLUR } from '../../constants';
+import { BUBBLE_GLASS_BLUR } from '../../constants/bubbles';
 
 type BubbleGlassProps = {
   /** The tint's class (`bg-spaces-foreground`, `bg-spaces-negative`). */

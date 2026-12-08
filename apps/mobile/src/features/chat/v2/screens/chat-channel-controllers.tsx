@@ -1,6 +1,5 @@
 import {
   ReactElement,
-  type ComponentType,
   forwardRef,
   memo,
   useCallback,
@@ -14,10 +13,8 @@ import {
 import type { SharedValue } from 'react-native-reanimated';
 import type { ChannelScopeType } from '@xyne/shared';
 
-import {
-  ChatComposerScrollToBottomButton,
-  type ChatComposerScrollToBottomButtonProps,
-} from '@/src/features/chat/v2/components/chat/chat-composer-dock';
+import { ChatComposerScrollToBottomButton } from '@/src/features/chat/v2/components/chat/chat-composer-dock';
+import type { ChatSurfaceSkin } from '@/src/features/chat/v2/components/chat/chat-renderers';
 import { type ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
 import type { ChatInputEditingMessage } from '@/src/components/input-composer/input-composer.types';
 import {
@@ -26,7 +23,6 @@ import {
   type MessageActionsSheetHandle,
   MessageReminderOptionsSheet,
   type MessageActionsTarget,
-  type MessageActionsViewProps,
   useMessageActions,
 } from '@/src/features/chat/v2/components/message-actions-sheet';
 
@@ -34,22 +30,22 @@ export type ScrollToBottomButtonControllerHandle = {
   setVisible: (visible: boolean) => void;
 };
 
-export type ScrollToBottomButtonControllerProps = {
+type ScrollToBottomButtonControllerProps = {
   composerHeight: SharedValue<number>;
   enabled: boolean;
   onPress: () => void;
-  /** Optional replacement for the button this controller shows. Unset keeps the classic one. */
-  button?: ComponentType<ChatComposerScrollToBottomButtonProps> | undefined;
+  /** A redesigned room's look; its `ScrollToBottomButton` replaces the classic button. */
+  skin?: ChatSurfaceSkin | undefined;
 };
 
 export const ScrollToBottomButtonController = forwardRef<
   ScrollToBottomButtonControllerHandle,
   ScrollToBottomButtonControllerProps
 >(function ScrollToBottomButtonController(
-  { composerHeight, enabled, onPress, button },
+  { composerHeight, enabled, onPress, skin },
   ref,
 ): ReactElement | null {
-  const Button = button ?? ChatComposerScrollToBottomButton;
+  const Button = skin?.ScrollToBottomButton ?? ChatComposerScrollToBottomButton;
   const [visible, setVisible] = useState(false);
   useImperativeHandle(
     ref,
@@ -72,7 +68,7 @@ export type ChatChannelMessageActionsControllerHandle = {
   open: (conversation: ConversationItem) => void;
 };
 
-export type ChatChannelMessageActionsControllerProps = {
+type ChatChannelMessageActionsControllerProps = {
   currentUserId: string | undefined;
   isChannelArchived: boolean;
   channelName?: string | undefined;
@@ -83,8 +79,8 @@ export type ChatChannelMessageActionsControllerProps = {
   onMarkUnreadFailure: () => void;
   onActionsOpenChange?: (open: boolean) => void;
   onActionsDismiss?: () => void;
-  /** Optional replacement for the bottom-sheet actions view. Unset keeps the classic sheet. */
-  actionsView?: ComponentType<MessageActionsViewProps> | undefined;
+  /** A redesigned room's look: its `ActionsView` and `onActionsDismiss`. */
+  skin?: ChatSurfaceSkin | undefined;
 };
 
 type MountedMessageActionsProps = Omit<ChatChannelMessageActionsControllerProps, 'disabled'> & {
@@ -105,7 +101,7 @@ const MountedMessageActions = memo(function MountedMessageActions({
   onBeforeMarkUnread,
   onMarkUnreadFailure,
   onActionsDismiss,
-  actionsView,
+  skin,
 }: MountedMessageActionsProps): ReactElement {
   const sheetRef = useRef<MessageActionsSheetHandle>(null);
   const [reminderTarget, setReminderTarget] = useState<MessageActionsTarget | null>(null);
@@ -126,6 +122,17 @@ const MountedMessageActions = memo(function MountedMessageActions({
     [],
   );
   const openForward = useCallback((): void => sheetRef.current?.openForward(), []);
+  const onSkinActionsDismiss = skin?.onActionsDismiss;
+  const handleDismiss = useMemo(
+    () =>
+      onSkinActionsDismiss
+        ? (): void => {
+            onSkinActionsDismiss();
+            onActionsDismiss?.();
+          }
+        : onActionsDismiss,
+    [onActionsDismiss, onSkinActionsDismiss],
+  );
   const openReminderOptions = useCallback((nextTarget: MessageActionsTarget): void => {
     setReminderTarget(nextTarget);
     setIsReminderSheetOpen(true);
@@ -154,9 +161,9 @@ const MountedMessageActions = memo(function MountedMessageActions({
         actions={actions}
         isOpen={isOpen}
         onOpenChange={onOpenChange}
-        onDismiss={onActionsDismiss}
+        onDismiss={handleDismiss}
         currentUserId={currentUserId}
-        {...(actionsView ? { actionsView } : {})}
+        {...(skin?.ActionsView ? { actionsView: skin.ActionsView } : {})}
       />
       <MessageReminderOptionsSheet
         target={reminderTarget}

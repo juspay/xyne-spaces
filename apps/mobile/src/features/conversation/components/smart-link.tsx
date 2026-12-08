@@ -16,17 +16,17 @@ import { parseTicketDeepLink } from '@/src/utils/ticketDeepLink';
 import { queries } from '@/src/zero/queries';
 
 import {
-  LONG_PRESS_DELAY_MS,
   SMART_LINK_DETAIL_TEXT_STYLE,
   SMART_LINK_GAP,
   SMART_LINK_NAME_TEXT_STYLE,
   SMART_LINK_STYLE,
-} from '../constants';
+} from '../constants/message-rows';
+import { LONG_PRESS_DELAY_MS } from '../constants/shared';
 import { pullRequestTitle } from '../model/pull-request';
 import type { SmartLink, SmartLinkSegment } from '../model/smart-link';
 import { ticketStatusGlyph } from '../model/ticket-card';
 import { colorOf } from '../model/token-color';
-import { FigmaIcon, GitPullRequestIcon } from './call-icons';
+import { FigmaIcon, GitPullRequestIcon } from './conversation-icons';
 import { useConversationPalette } from './conversation-palette';
 import { StatusGlyph } from './ticket-card';
 

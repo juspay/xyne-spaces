@@ -6,7 +6,7 @@ import { useInputComposerMentions } from '@/src/components/input-composer/hooks/
 import type { MentionListItem } from '@/src/components/input-composer/utils/mentions';
 import { haptics } from '@/src/utils/haptics';
 
-import { MENTIONS_CARD_ANNOUNCE_DELAY_MS } from '../constants';
+import { MENTIONS_CARD_ANNOUNCE_DELAY_MS } from '../constants/composer';
 import type { BarAnchor } from '../hooks/use-bar-anchor';
 import { mentionsCardAnnouncement } from '../model/mentions-card';
 import { MentionsCard } from './mentions-card';

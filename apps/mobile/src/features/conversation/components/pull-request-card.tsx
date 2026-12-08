@@ -16,7 +16,7 @@ import {
   PULL_REQUEST_META_LINE_HEIGHT,
   PULL_REQUEST_TITLE_LINE_HEIGHT,
   PULL_REQUEST_TITLE_MAX_LINES,
-} from '../constants';
+} from '../constants/message-rows';
 import { pullRequestCardModel, type PullRequestRef } from '../model/pull-request';
 import { MessageCardFrame } from './message-card-frame';
 

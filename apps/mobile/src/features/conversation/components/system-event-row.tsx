@@ -8,7 +8,7 @@ import {
   SYSTEM_EVENT_PADDING_X,
   SYSTEM_EVENT_PADDING_Y,
   SYSTEM_GROUP_GAP,
-} from '../constants';
+} from '../constants/message-rows';
 import { lowerMeridiem } from '../model/message-time';
 import {
   groupedEventSegments,
@@ -16,7 +16,7 @@ import {
   systemEventSegments,
   type SystemEventSegment,
 } from '../model/system-event';
-import { ChevronDownIcon } from './call-icons';
+import { ChevronDownIcon } from './conversation-icons';
 import { useConversationPalette } from './conversation-palette';
 
 const ROW_STYLE = {
@@ -39,7 +39,7 @@ type SystemEventRowProps = {
  * quiet line between messages, the people in it a step stronger, the time
  * after a dot. It is not a message, so it has no avatar, header or actions.
  */
-export const SystemEventRow = memo(function SystemEventRow({
+const SystemEventRow = memo(function SystemEventRow({
   paintRow,
   metadata,
 }: SystemEventRowProps): ReactElement {

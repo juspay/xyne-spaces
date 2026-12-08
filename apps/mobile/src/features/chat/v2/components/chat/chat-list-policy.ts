@@ -1,8 +1,14 @@
 import type { ViewStyle } from 'react-native';
-import { parseInitialMessageMd } from '@xyne/shared';
 
 import type { ChatOpenPaintSource } from '@/src/features/chat/v2/chatOpenTimingLogger';
 import type { ChatRow } from '@/src/features/chat/v2/components/chat/chat-list-rows';
+import type {
+  ChatMessageRun,
+  ChatRowRenderers,
+} from '@/src/features/chat/v2/components/chat/chat-renderers';
+import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
+import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 export type ChatOpenPhase = 'paintOnly' | 'liveHydrating' | 'liveFresh';
 export type ChatOpenCase = 'seeded-target' | 'seeded-tail' | 'empty';
@@ -624,7 +630,7 @@ type ChatConversationIdentity = {
 };
 
 const isServerAuthoritativeConversation = (conversation: ChatConversationIdentity): boolean =>
-  parseInitialMessageMd(conversation.initial_message_md)?.isSent !== false;
+  parseInitialMessageMdCached(conversation.initial_message_md)?.isSent !== false;
 
 /**
  * Last-mile mobile protection for the data handed to the paint pipeline.
@@ -734,13 +740,172 @@ export const shouldConcealChatListForOpenIdentity = ({
 }): boolean =>
   revealedIdentityKey !== identityKey && (shouldBlockListReveal || shouldWaitForRevealSettle);
 
+/** The message row directly above a row, as a custom message row reads it (see `chatRowNeighbour`). */
+export type ChatRowNeighbour = {
+  readonly paint: ChatPaintRow;
+  readonly conversation: ConversationItem | undefined;
+};
+
+/** A list row; with a custom message row, a message row also carries its neighbour. */
+export type ChatListRow = ChatRow & { readonly neighbour?: ChatRowNeighbour | undefined };
+
+// What a custom row's grouping reads of the row above (the flat layout's
+// `isContinuationRow`): which message it is, who sent it and when, its kind and
+// the cards that keep it classic, and whether it is deleted or has replies.
+const neighbourFacts = (paint: ChatPaintRow): string =>
+  [
+    paint.conversationId,
+    paint.senderPaintModel.senderId,
+    paint.rowKind,
+    paint.createdAt,
+    paint.isDeleted ? 1 : 0,
+    (paint.replyPreview?.count ?? paint.replyCount) > 0 ? 1 : 0,
+    paint.ticketPreview ? 1 : 0,
+    paint.recordingPreview ? 1 : 0,
+    paint.isTicketActivity ? 1 : 0,
+  ].join('|');
+
+const neighbourByPaint = new WeakMap<
+  ChatPaintRow,
+  { facts: string; neighbour: ChatRowNeighbour }
+>();
+
+/**
+ * The neighbour the row painting `paint` is drawn under. It keeps its identity
+ * (the objects first given) while the row above keeps the facts grouping reads
+ * and its first message (only that tells a flow card), so an update above that
+ * changes neither, a reaction or a read state, leaves this row's props as they were.
+ */
+export const chatRowNeighbour = (
+  paint: ChatPaintRow,
+  previous: ChatPaintRow,
+  previousConversation: ConversationItem | undefined,
+): ChatRowNeighbour => {
+  const facts = neighbourFacts(previous);
+  const cached = neighbourByPaint.get(paint);
+  const cachedConversation = cached?.neighbour.conversation;
+  if (
+    cached?.facts === facts &&
+    (cachedConversation === undefined) === (previousConversation === undefined) &&
+    cachedConversation?.initial_message_md === previousConversation?.initial_message_md
+  ) {
+    return cached.neighbour;
+  }
+  const neighbour = { paint: previous, conversation: previousConversation };
+  neighbourByPaint.set(paint, { facts, neighbour });
+  return neighbour;
+};
+
+const rowWithNeighbour = new WeakMap<ChatRow, ChatListRow>();
+
+/**
+ * `rows` with each message row under another message row carrying that
+ * neighbour (see `chatRowNeighbour`). A row keeps its object while its
+ * neighbour does, and `areChatRowsEqual` compares neighbours, so the list
+ * redraws a row exactly when the row above changes in a way it reads.
+ */
+export const withChatRowNeighbours = (
+  rows: readonly ChatRow[],
+  conversationsById: ReadonlyMap<string, ConversationItem>,
+): ChatListRow[] =>
+  rows.map((row, index) => {
+    const previous = rows[index - 1];
+    if (row.type !== 'message' || previous?.type !== 'message') return row;
+    const neighbour = chatRowNeighbour(
+      row.paint,
+      previous.paint,
+      conversationsById.get(previous.paint.conversationId),
+    );
+    const cached = rowWithNeighbour.get(row);
+    if (cached?.neighbour === neighbour) return cached;
+    const next = { ...row, neighbour };
+    rowWithNeighbour.set(row, next);
+    return next;
+  });
+
+const itemByNeighbour = new WeakMap<
+  object,
+  { facts: string; md: string | null | undefined; item: object }
+>();
+
+/**
+ * List items for a list that redraws a cell only when its item changes
+ * (LegendList) while a custom row draws from the row above it: an item whose
+ * neighbour changed in a way grouping reads (see `chatRowNeighbour`) comes back
+ * as a fresh copy, so its cell redraws; every other item keeps its object.
+ */
+export const withNeighbourRedraws = <Item extends object>(
+  items: readonly Item[],
+  rowAt: (index: number) => ChatRowNeighbour | undefined,
+): Item[] =>
+  items.map((item, index) => {
+    const neighbour = index > 0 ? rowAt(index - 1) : undefined;
+    if (!neighbour) return item;
+    const facts = neighbourFacts(neighbour.paint);
+    const md = neighbour.conversation?.initial_message_md;
+    const cached = itemByNeighbour.get(item);
+    if (cached?.facts === facts && cached.md === md) return cached.item as Item;
+    // First seen, the item draws fresh anyway; later, only a copy redraws it.
+    const next = cached ? { ...item } : item;
+    itemByNeighbour.set(item, { facts, md, item: next });
+    return next;
+  });
+
+type ChatGroupKey = NonNullable<ChatRowRenderers['groupKey']>;
+const groupKeyByPaint = new WeakMap<
+  ChatPaintRow,
+  { groupKey: ChatGroupKey; conversation: ConversationItem | undefined; key: string | null }
+>();
+
+/** `groupKey` of a row, worked out once per paint row and conversation (it may parse the message). */
+export const cachedChatGroupKey = (
+  groupKey: ChatGroupKey,
+  paint: ChatPaintRow,
+  conversation: ConversationItem | undefined,
+): string | null => {
+  const cached = groupKeyByPaint.get(paint);
+  if (cached?.groupKey === groupKey && cached.conversation === conversation) return cached.key;
+  const key = groupKey(paint, conversation);
+  groupKeyByPaint.set(paint, { groupKey, conversation, key });
+  return key;
+};
+
+const runByPaint = new WeakMap<ChatPaintRow, ChatMessageRun>();
+
+/**
+ * The run a row is at `index` of, as the row was last given it while its
+ * members are the same rows, so a run left as it was keeps the row's props.
+ */
+export const stableChatMessageRun = (
+  paint: ChatPaintRow,
+  members: ChatMessageRun['members'],
+  index: number,
+): ChatMessageRun => {
+  const cached = runByPaint.get(paint);
+  if (
+    cached?.index === index &&
+    cached.members.length === members.length &&
+    cached.members.every(
+      (member, position) =>
+        member.paint === members[position]?.paint &&
+        member.conversation === members[position]?.conversation,
+    )
+  ) {
+    return cached;
+  }
+  const run = { members, index };
+  runByPaint.set(paint, run);
+  return run;
+};
+
 // Row wrapper objects are rebuilt when date/unread/notification overlays change. Preserve
 // LegendList's measured geometry when the logical row and immutable paint object are unchanged.
-export const areChatRowsEqual = (previous: ChatRow, next: ChatRow): boolean => {
+export const areChatRowsEqual = (previous: ChatListRow, next: ChatListRow): boolean => {
   if (previous === next) return true;
   if (previous.type !== next.type || previous.id !== next.id) return false;
   if (previous.type === 'message' && next.type === 'message') {
-    return previous.paint === next.paint;
+    // A custom row also draws from the row above it (see `withChatRowNeighbours`).
+    return previous.paint === next.paint && previous.neighbour === next.neighbour;
   }
   if (previous.type === 'date' && next.type === 'date') {
     return previous.date === next.date;

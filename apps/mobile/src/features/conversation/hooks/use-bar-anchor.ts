@@ -3,7 +3,7 @@ import type { View } from 'react-native';
 import { useKeyboardHandler } from 'react-native-keyboard-controller';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { sameWindowRect, type WindowRect } from '../model/mentions-card';
+import { sameWindowRect, type WindowRect } from '../model/window-rect';
 
 /**
  * Where the typing bar is in the window, for a card drawn in a layer above it.

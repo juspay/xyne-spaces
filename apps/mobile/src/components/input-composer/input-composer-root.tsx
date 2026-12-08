@@ -349,18 +349,14 @@ const RootComponent = ({
     [scheduleDraftPersist, syncSendUi],
   );
 
-  // Leaving while a clear is still deferred keeps the clear: it is committed
-  // and saved now rather than dropped with the timer. Only `paintsDraft`
-  // defers, so for every other composer nothing is ever pending here.
-  const commitTextRef = useLatestRef(commitText);
-  const flushDraftPersistRef = useLatestRef(flushDraftPersist);
+  // Leaving drops a still-deferred empty report rather than committing it: it
+  // may be a native echo, and a missed clear is recoverable where a wiped
+  // draft is not. Only `paintsDraft` defers, so other composers never get here.
   useEffect(
     () => (): void => {
-      if (!cancelPendingEmptyText()) return;
-      commitTextRef.current('');
-      flushDraftPersistRef.current();
+      cancelPendingEmptyText();
     },
-    [cancelPendingEmptyText, commitTextRef, flushDraftPersistRef],
+    [cancelPendingEmptyText],
   );
 
   const setText = useCallback(

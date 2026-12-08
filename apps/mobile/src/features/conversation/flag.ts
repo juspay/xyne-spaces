@@ -1,10 +1,16 @@
+import { useState } from 'react';
+
 import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
 import { isFlagOn } from '@/src/flags';
 
 /**
- * Whether threads open as the redesigned card over the room: the
- * `ui.conversation` screens, which chat v3 takes precedence over. Pinned per
- * mount like the flags it reads, so call it once (store in a ref).
+ * Whether the redesigned conversation screens (`ui.conversation`) show. Chat
+ * v3 takes precedence. Pinned per mount like the flags it reads: components
+ * use `useConversationUi`.
  */
-export const isConversationThreadCard = (): boolean =>
-  isFlagOn('ui.conversation') && !isChatV3Enabled();
+export const isConversationUi = (): boolean => isFlagOn('ui.conversation') && !isChatV3Enabled();
+
+/** `isConversationUi`, read once and pinned for the component's mount. */
+export function useConversationUi(): boolean {
+  return useState(isConversationUi)[0];
+}

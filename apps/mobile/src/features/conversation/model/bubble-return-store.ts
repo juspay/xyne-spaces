@@ -1,5 +1,5 @@
 /**
- * A thread card opened from a bubble (or the bubble list) is leaving: the
+ * A thread opened from a bubble (or the bubble list) is leaving: the
  * bubbles were showing under it, so they come back as its exit starts rather
  * than once the route is gone and the shell has its focus back.
  */

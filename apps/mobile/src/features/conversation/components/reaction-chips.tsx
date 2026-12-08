@@ -2,16 +2,18 @@ import { memo, useCallback, useMemo, type ReactElement } from 'react';
 import { View } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
 import type { User } from '@xyne/shared';
-import { usePendingByMessageId } from '@xyne/shared/messages';
 
+import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import { groupReactionsForPill } from '@/src/components/chat/message/reactions/reaction-pill.utils';
 import { useChatRenderTokens } from '@/src/features/chat/v2/components/chat/message-row';
 import { toggleReaction } from '@/src/features/chat/v3/overlays/toggleReaction';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import { useZero } from '@/src/hooks/useZero';
 import { haptics } from '@/src/utils/haptics';
+import { showMessageToast } from '@/src/utils/toast';
+import { subscribeMutationRestore } from '@/src/zero/awaitMutation';
 
-import { REACTION_CHIP_GAP } from '../constants';
+import { REACTION_CHIP_GAP } from '../constants/reactions';
 import { useTransientSheet } from '../hooks/use-transient-sheet';
 import { AddReactionSheet } from './add-reaction-sheet';
 import { useConversationCanReact } from './conversation-palette';
@@ -22,6 +24,8 @@ const ROW_STYLE = { gap: REACTION_CHIP_GAP } as const;
 
 type ReactionChipsProps = {
   paintRow: ChatPaintRow;
+  /** The message is still being sent (the row reads the pending store once for its parts). */
+  isPending: boolean;
   currentUser: User | undefined;
   hydrateCustomEmoji: boolean;
 };
@@ -36,6 +40,7 @@ type ReactionChipsProps = {
  */
 export const ReactionChips = memo(function ReactionChips({
   paintRow,
+  isPending,
   currentUser,
   hydrateCustomEmoji,
 }: ReactionChipsProps): ReactElement | null {
@@ -45,8 +50,7 @@ export const ReactionChips = memo(function ReactionChips({
   const reactions = paintRow.reactionPreview?.reactions;
   const { messageId } = paintRow;
   const canReact = useConversationCanReact();
-  const pendingEntry = usePendingByMessageId(messageId ?? '');
-  const reactableMessageId = canReact && !pendingEntry ? messageId : undefined;
+  const reactableMessageId = canReact && !isPending ? messageId : undefined;
   const groups = useMemo(() => groupReactionsForPill(reactions ?? []), [reactions]);
 
   const { open: openDetails } = details;
@@ -55,23 +59,37 @@ export const ReactionChips = memo(function ReactionChips({
     openDetails();
   }, [openDetails]);
 
-  const zero = useZero();
+  // A ref: `useZero()` is a new proxy every render and would churn `handleToggle`.
+  const zeroRef = useLatestRef(useZero());
   const currentUserId = currentUser?.id;
+  const mine = useMemo(
+    () =>
+      new Set(
+        (reactions ?? [])
+          .filter(reaction => reaction.userId === currentUserId)
+          .map(reaction => reaction.emojiName),
+      ),
+    [currentUserId, reactions],
+  );
   const handleToggle = useCallback(
     (emojiName: string): void => {
       if (!reactableMessageId || !currentUserId) return;
       void haptics.buttonTap();
-      const hasReacted = (reactions ?? []).some(
-        reaction => reaction.emojiName === emojiName && reaction.userId === currentUserId,
-      );
+      // Zero rolls a rejected reaction back; the toast says why it went.
+      const zero = {
+        mutate: (mutation: Parameters<typeof zeroRef.current.mutate>[0]) =>
+          subscribeMutationRestore(zeroRef.current.mutate(mutation), () =>
+            showMessageToast("Couldn't react", 'error'),
+          ),
+      };
       toggleReaction(zero, {
         messageId: reactableMessageId,
         emojiName,
-        hasReacted,
+        hasReacted: mine.has(emojiName),
         createId: uuidv4,
       });
     },
-    [currentUserId, reactableMessageId, reactions, zero],
+    [currentUserId, mine, reactableMessageId, zeroRef],
   );
   const canToggle = !!reactableMessageId && !!currentUserId;
 
@@ -94,14 +112,7 @@ export const ReactionChips = memo(function ReactionChips({
           hydrateCustomEmoji={hydrateCustomEmoji}
           accessibilityLabel={`${group.count} ${emojiSpokenName(group.emojiName)} ${group.count === 1 ? 'reaction' : 'reactions'}`}
           accessibilityHint={canToggle ? 'Adds or removes your reaction' : 'Shows who reacted'}
-          {...(currentUserId
-            ? {
-                selected: reactions.some(
-                  reaction =>
-                    reaction.emojiName === group.emojiName && reaction.userId === currentUserId,
-                ),
-              }
-            : {})}
+          {...(currentUserId ? { selected: mine.has(group.emojiName) } : {})}
           onPress={canToggle ? handleToggle : handleOpenDetails}
           onLongPress={handleOpenDetails}
         />
@@ -112,7 +123,7 @@ export const ReactionChips = memo(function ReactionChips({
       {details.mounted ? (
         <ReactionsSheet
           reactions={reactions}
-          currentUserId={currentUser?.id}
+          currentUserId={currentUserId}
           // Your row in who-reacted takes back that reaction with the chips' own toggle.
           onRemove={canToggle ? handleToggle : undefined}
           hydrateCustomEmoji={hydrateCustomEmoji}
@@ -125,7 +136,7 @@ export const ReactionChips = memo(function ReactionChips({
         <AddReactionSheet
           messageId={reactableMessageId}
           reactions={reactions}
-          currentUserId={currentUser?.id}
+          currentUserId={currentUserId}
           isOpen={picker.isOpen}
           onOpenChange={picker.onOpenChange}
           onDismiss={picker.onDismiss}

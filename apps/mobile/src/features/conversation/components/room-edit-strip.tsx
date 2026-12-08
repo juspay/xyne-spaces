@@ -15,7 +15,7 @@ import {
   TYPING_BAR_STRIP_HIT_SLOP,
   TYPING_BAR_STRIP_ICON_SIZE,
   TYPING_BAR_STRIP_SCALE,
-} from '../constants';
+} from '../constants/composer';
 import { fadeScaleTransition } from '../model/fade-scale-transition';
 import { colorOf } from '../model/token-color';
 

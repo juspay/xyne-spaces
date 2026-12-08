@@ -21,7 +21,7 @@ import {
   TYPING_BAR_SEND_SIZE,
   TYPING_BAR_STOP_ICON_SIZE,
   TYPING_BAR_TRAILING_DROP,
-} from '../constants';
+} from '../constants/composer';
 import { useRoomDictationControls, useRoomDictationStatus } from '../hooks/use-room-dictation';
 import { fadeScaleTransition } from '../model/fade-scale-transition';
 import { colorOf } from '../model/token-color';

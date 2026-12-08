@@ -1,7 +1,9 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { useLocalSearchParams, useNavigation } from 'expo-router';
 
 import { useAuth } from '@/src/contexts/AuthContext';
 
+import { setBubblesReturning } from '../model/bubble-return-store';
 import { bubblesFor, getBubbles, subscribeBubbles, type BubbleState } from '../model/bubble-store';
 
 /** Whose parked threads are showing: the signed-in user in the active workspace. */
@@ -14,4 +16,25 @@ export function useBubbleScope(): string | null {
 export function useBubbles(scope: string | null): BubbleState {
   const current = useSyncExternalStore(subscribeBubbles, getBubbles, getBubbles);
   return bubblesFor(current, scope);
+}
+
+/**
+ * For the thread screen: when it was opened from a bubble, the bubbles reappear
+ * as soon as it starts to leave (a swap for another screen does not count).
+ */
+export function useBubbleReturn(): void {
+  const navigation = useNavigation();
+  const { bubble } = useLocalSearchParams<{ bubble?: string }>();
+  const fromBubble = bubble === '1';
+
+  useEffect(() => {
+    if (!fromBubble) return undefined;
+    const unsubscribe = navigation.addListener('beforeRemove', event => {
+      if (event.data.action.type !== 'REPLACE') setBubblesReturning(true);
+    });
+    return (): void => {
+      unsubscribe();
+      setBubblesReturning(false);
+    };
+  }, [fromBubble, navigation]);
 }

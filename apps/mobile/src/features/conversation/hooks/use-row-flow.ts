@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { parseInitialMessageMd } from '@xyne/shared';
 
 import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
 import type { useInitialMessageFacts } from '@/src/features/chat/v2/components/chat/chat-message-list-row';
@@ -13,6 +12,7 @@ import {
   type AgentPlan,
 } from '../model/agent-plan';
 import { isContinuationRow, type ContinuationOptions } from '../model/grouping';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 type MessageFacts = ReturnType<typeof useInitialMessageFacts>;
 
@@ -60,7 +60,8 @@ export function useIsContinuation(
   const couldJoin = isContinuationRow(previousPaint, paint, options);
   const previousMd = couldJoin ? previousConversation?.initial_message_md : undefined;
   const previousIsClassicFlow = useMemo(
-    () => (previousMd ? isClassicFlowContent(parseInitialMessageMd(previousMd)?.content) : false),
+    () =>
+      previousMd ? isClassicFlowContent(parseInitialMessageMdCached(previousMd)?.content) : false,
     [previousMd],
   );
   return couldJoin && !previousIsClassicFlow;

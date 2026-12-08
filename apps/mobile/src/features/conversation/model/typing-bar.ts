@@ -8,10 +8,9 @@ import {
   TYPING_BAR_FIELD_PADDING_RIGHT,
   TYPING_BAR_MIC_SIZE,
   TYPING_BAR_PADDING_TOP,
-  TYPING_BAR_REPLY_PADDING_Y,
   TYPING_BAR_SEND_SIZE,
   TYPING_BAR_TRAILING_GUTTER,
-} from '../constants';
+} from '../constants/composer';
 
 type TypingBarAction = 'mic' | 'send' | 'dictating';
 
@@ -69,18 +68,6 @@ export function getRoomTypingBarMinimumHeight(
   );
 }
 
-/**
- * Figma "Typing bar · Reply": the thread card's bar has its own padding and no
- * safe area. On a full screen (with the safe area) it is the room's bar.
- */
-export function getThreadTypingBarMinimumHeight(
-  safeAreaBottom = 0,
-  includeBottomSafeArea = false,
-): number {
-  if (includeBottomSafeArea) return getRoomTypingBarMinimumHeight(safeAreaBottom);
-  return TYPING_BAR_REPLY_PADDING_Y * 2 + TYPING_BAR_CARD_HEIGHT;
-}
-
 /** The screen's placeholder wins; a thread without one reads "Reply…". */
 export function typingBarPlaceholder(
   placeholder: string | undefined,
@@ -127,4 +114,17 @@ export function queueDictationWrite(
   written: string,
 ): readonly string[] {
   return [...pending, written].slice(-MAX_PENDING_WRITES);
+}
+
+/** What the focused card's tool row shows left of mic / Send. */
+type ToolRowLeading = 'tools' | 'formatting' | 'none';
+
+/**
+ * Aa swaps the tools for the formatting strip. While dictating, the row gives
+ * its width to the dictation controls: neither the tools nor the strip fit
+ * beside them, and typing tools have nothing to act on yet.
+ */
+export function toolRowLeading(state: { formatting: boolean; dictating: boolean }): ToolRowLeading {
+  if (state.dictating) return 'none';
+  return state.formatting ? 'formatting' : 'tools';
 }

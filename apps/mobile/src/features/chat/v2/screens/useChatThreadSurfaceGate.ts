@@ -17,7 +17,7 @@ import { useReportNotificationPhase } from '@/src/observability/logging/hooks/no
 /** Entry points whose surface is not known until the target conversation is read. */
 const EXTERNAL_ENTRY_POINTS = new Set(['notification', 'deeplink', 'activity']);
 
-export type ChatThreadSurfaceGate = {
+type ChatThreadSurfaceGate = {
   resolvedChannelId: string;
   resolvedThreadId: string;
   isTranscript: string | undefined;

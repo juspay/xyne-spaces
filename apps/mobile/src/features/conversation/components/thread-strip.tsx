@@ -1,12 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type ReactElement } from 'react';
-import { Pressable, Text, type View } from 'react-native';
+import { memo, useMemo, type ReactElement } from 'react';
+import { Pressable, Text } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 
 import {
-  FIXED_ROW_MAX_FONT_SCALE,
-  ROW_SHADOW,
   THREAD_STRIP_AVATAR_OVERLAP,
   THREAD_STRIP_AVATAR_SIZE,
   THREAD_STRIP_CHEVRON_SIZE,
@@ -15,11 +13,12 @@ import {
   THREAD_STRIP_MAX_AVATARS,
   THREAD_STRIP_PADDING,
   THREAD_STRIP_RADIUS,
-} from '../constants';
+} from '../constants/room';
+import { FIXED_ROW_MAX_FONT_SCALE, ROW_SHADOW } from '../constants/shared';
 import { useNow } from '../hooks/use-now';
 import { useSelfFace } from '../hooks/use-self-face';
-import { replyCountLabel, stripRepliers, stripTime } from '../model/thread-strip';
-import { openFromThreadCardSource, registerThreadCardOpener } from '../thread-card-source';
+import { formatShortRelative } from '../model/message-time';
+import { replyCountLabel, stripRepliers } from '../model/thread-strip';
 import { useConversationPalette } from './conversation-palette';
 import { OverlappingAvatars } from './overlapping-avatars';
 
@@ -53,27 +52,14 @@ export const ThreadStrip = memo(function ThreadStrip({
     [replierIds],
   );
 
-  const time = stripTime(lastActivityAt, useNow());
-
-  // The thread card grows out of the strip, so it notes where it is before
-  // opening the thread.
-  const stripRef = useRef<View>(null);
-  const threadId = paintRow.conversationId;
-  useEffect(() => {
-    const node = stripRef.current;
-    return node ? registerThreadCardOpener(threadId, node) : undefined;
-  }, [threadId]);
-  const handlePress = useCallback(
-    (): void => openFromThreadCardSource(stripRef.current, onPress, THREAD_STRIP_RADIUS),
-    [onPress],
-  );
+  // When the thread last moved ("10m ago"); empty without one.
+  const time = formatShortRelative(lastActivityAt, useNow());
 
   return (
     <Pressable
       accessibilityRole='button'
-      ref={stripRef}
       accessibilityLabel={`Open thread, ${replyCountLabel(count)}`}
-      onPress={handlePress}
+      onPress={onPress}
       className='flex-row items-center border border-spaces-outline bg-spaces-background'
       style={STRIP_STYLE}
     >

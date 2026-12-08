@@ -83,6 +83,7 @@ import { useTrackNotificationOpen } from '@/src/observability/logging/hooks/noti
 import { lotusInstrumentation } from '@/src/observability/zero/lotusInstrumentation';
 import { useNotificationNavigation } from '@/src/notifications';
 import { initTheme } from '@/src/design-system';
+import { useAnyTrayOpen } from '@/src/features/conversation/model/open-trays';
 
 const isHandledDeepLinkUrl = (url: string): boolean =>
   parseTicketDeepLink(url) !== null ||
@@ -133,6 +134,28 @@ function AttachmentViewerModals(): ReactElement {
     </>
   );
 }
+
+/**
+ * The app under the root portal host. Android draws the conversation's trays
+ * in that host, beside this rather than in a window over it, so while one is
+ * up screen readers skip everything here and stay in the tray. Re-renders only
+ * as the first tray opens and the last closes.
+ */
+function BehindTrays({ children }: { children: React.ReactNode }): ReactElement {
+  const trayOpen = useAnyTrayOpen();
+  return (
+    <View
+      style={BEHIND_TRAYS_STYLE}
+      collapsable={false}
+      importantForAccessibility={trayOpen ? 'no-hide-descendants' : 'auto'}
+    >
+      {children}
+    </View>
+  );
+}
+
+const BEHIND_TRAYS_STYLE = { flex: 1 } as const;
+
 function SharedAuthBridge({ children }: { children: React.ReactNode }): ReactElement | null {
   const { user } = useAuth();
   if (!user) {
@@ -867,8 +890,10 @@ export default function RootLayout(): ReactElement {
                             <BubbleAccentProvider>
                               <AttachmentViewerProvider>
                                 <StartupPhaseProvider>
-                                  <RootLayoutNav />
-                                  <AttachmentViewerModals />
+                                  <BehindTrays>
+                                    <RootLayoutNav />
+                                    <AttachmentViewerModals />
+                                  </BehindTrays>
                                 </StartupPhaseProvider>
                               </AttachmentViewerProvider>
                               <PortalHost name={DEFAULT_PORTAL_HOST} />

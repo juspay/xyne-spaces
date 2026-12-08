@@ -1,7 +1,6 @@
 import {
   MessageType,
   isForwardedMessageXml,
-  parseInitialMessageMd,
   parseParentMessageMd,
   parseForwardedMessageXml,
   parseReactionsMd,
@@ -14,6 +13,7 @@ import type { QueryResultType } from '@rocicorp/zero';
 import { queries } from '@/src/zero/queries';
 import type { MessageForRender } from '@/src/components/chat/message/message.types';
 import type { RawReaction } from '@/src/components/chat/message/reactions/reaction-pill.utils';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 /**
  * Convert a parsed InitialMessageSummary to a UI message shape (denormalized MD path).
@@ -89,7 +89,7 @@ export function getInitialMessageFromConversation(
   conversation: { initial_message_md?: string | null },
   userId?: string,
 ): ReturnType<typeof initialMessageSummaryToMessage> | null {
-  const summary = parseInitialMessageMd(conversation.initial_message_md);
+  const summary = parseInitialMessageMdCached(conversation.initial_message_md);
   if (!summary) return null;
 
   if (userId && summary.visibleTo && summary.visibleTo !== userId) {

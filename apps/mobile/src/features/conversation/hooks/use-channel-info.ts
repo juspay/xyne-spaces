@@ -1,8 +1,10 @@
 import { useCallback, useMemo } from 'react';
+import { Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ChannelScopeType } from '@xyne/shared';
 import { useCanReadTicket, useUser, useUsersById } from '@xyne/shared/hooks';
 
+import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { canShowChannelTickets } from '@/src/features/channel-tickets/gate';
 import { useChannelTicketsWarmup } from '@/src/features/channel-tickets/load';
@@ -16,10 +18,11 @@ import { useGetChannelUserStatus } from '@/src/hooks/useChannels';
 import { useConversationHeaderData } from '@/src/hooks/useConversationHeaderData';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useZero } from '@/src/hooks/useZero';
+import { subscribeMutationRestore } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
-import { CHANNEL_INFO_MAX_FACES } from '../constants';
+import { CHANNEL_INFO_MAX_FACES } from '../constants/channel-info';
 import {
   canPickSection,
   channelInfoActions,
@@ -82,9 +85,8 @@ type ChannelInfoModel = {
   currentSectionId: string | null;
   sections: readonly { id: string; name: string }[];
   onSearch: () => void;
+  /** Starts the call; the call tray has already asked. */
   onCall: () => void;
-  /** A group call asks first, with the classic header's confirmation. */
-  callConfirmation: { isOpen: boolean; onClose: () => void; onConfirm: () => void };
   onToggleMute: () => void;
   onToggleStar: () => void;
   onMoveToSection: (sectionId: string | null) => void;
@@ -104,7 +106,7 @@ type ChannelInfoModel = {
  */
 export function useChannelInfo(channelId: string): ChannelInfoModel {
   const router = useRouter();
-  const zero = useZero();
+  const zeroRef = useLatestRef(useZero());
   const { userID: currentUserId } = useAuthContextValues();
   const header = useConversationHeaderData(channelId);
   const {
@@ -166,15 +168,21 @@ export function useChannelInfo(channelId: string): ChannelInfoModel {
   const onToggleMute = useCallback((): void => {
     // Unmuting returns both deliveries to the user's defaults, as the Settings switches do.
     const level = nextChannelOverrideLevel(isMuted);
-    void zero.mutate(
-      mutators.notificationSettings.setChannelNotificationLevel({
-        channelId,
-        desktopNotificationLevel: level,
-        mobileNotificationLevel: level,
-        timestamp: Date.now(),
-      }),
+    // Optimistic: Zero rolls the switch back on a rejected write, so only the alert remains.
+    subscribeMutationRestore(
+      zeroRef.current.mutate(
+        mutators.notificationSettings.setChannelNotificationLevel({
+          channelId,
+          desktopNotificationLevel: level,
+          mobileNotificationLevel: level,
+          timestamp: Date.now(),
+        }),
+      ),
+      () => {
+        Alert.alert(isMuted ? 'Failed to unmute' : 'Failed to mute', 'Please try again.');
+      },
     );
-  }, [channelId, isMuted, zero]);
+  }, [channelId, isMuted, zeroRef]);
 
   const onMoveToSection = useCallback(
     (sectionId: string | null): void => {
@@ -201,7 +209,7 @@ export function useChannelInfo(channelId: string): ChannelInfoModel {
   }, [dmProfileUserId, router]);
 
   const onCall = useCallback((): void => {
-    void handleCallPress();
+    void handleCallPress({ confirmed: true });
   }, [handleCallPress]);
   const onOpenContent = useCallback(
     (id: ChannelInfoContentRowId): void => push(CONTENT_ROUTES[id]),
@@ -233,18 +241,13 @@ export function useChannelInfo(channelId: string): ChannelInfoModel {
     memberFaces: isDM ? [] : memberFaces,
     membersLabel: membersSummary(memberNames, memberCount),
     contentRows: channelInfoContentRows(showTickets),
-    created: createdLine(channel?.createdAt, creator?.name),
+    created: createdLine(channel?.createdAt, creator?.name, new Date()),
     canPromoteToChannel: header.canPromoteToChannel,
     canLeaveChannel: header.canLeaveChannel,
     currentSectionId: status?.sectionId ?? null,
     sections,
     onSearch,
     onCall,
-    callConfirmation: {
-      isOpen: header.isCallConfirmationOpen,
-      onClose: header.closeCallConfirmation,
-      onConfirm: header.confirmGroupCall,
-    },
     onToggleMute,
     onToggleStar: header.handleStarToggle,
     onMoveToSection,

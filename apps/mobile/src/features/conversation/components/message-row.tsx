@@ -7,7 +7,6 @@ import {
   type PressableProps,
 } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
-import { parseInitialMessageMd } from '@xyne/shared';
 import { getStatus, usePendingByMessageId } from '@xyne/shared/messages';
 
 import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
@@ -17,18 +16,24 @@ import {
   ChatMessageListRow,
   ChatMessageRowShell,
   useChatMessageRowInteractions,
+  useChatMessageRowInteractionsWithPending,
   useChatMessageRowState,
   useInitialMessageFacts,
   type ChatMessageListRowProps,
 } from '@/src/features/chat/v2/components/chat/chat-message-list-row';
 
-import { LONG_PRESS_DELAY_MS } from '../constants';
-import { useIsContinuation, useRowFlow } from '../hooks/use-agent-plan';
+import { LONG_PRESS_DELAY_MS } from '../constants/shared';
+import { useIsContinuation, useRowFlow } from '../hooks/use-row-flow';
 import { useCallCard, type CallCardView } from '../hooks/use-call-card';
 import { useFlatHoldCopy } from '../hooks/use-flat-hold-copy';
 import { useHoldSource } from '../hooks/use-hold-source';
 import type { AgentPlan } from '../model/agent-plan';
-import { callCardModel, callPeopleLabel, parseCallMetadata } from '../model/call-card';
+import {
+  callCardModel,
+  callPeopleLabel,
+  parseCallMetadata,
+  type CallCardModel,
+} from '../model/call-card';
 import { isRestyledRow, isUnreadableMessage } from '../model/row-policy';
 import { runRowRole } from '../model/system-event';
 import { systemRowKind } from '../model/system-row';
@@ -40,6 +45,7 @@ import { getMessageRowStyle, MESSAGE_ROW_STYLE } from './message-row-style';
 import { SwipeActions } from './swipe-actions';
 import { useRunSwipeAction } from './swipe-action-runner';
 import { SystemEventGroup } from './system-event-row';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 /**
  * The channel list's message row in the redesigned layout.
@@ -167,6 +173,7 @@ function FlatRow({
     hydrateInlineEmoji: isRichRenderingEnabled || item.paint.body.customEmojiIds.length > 0,
     isContinuation,
     plan,
+    pending,
   };
   const { rowRef, registerHold } = useFlatHoldCopy(flatProps);
   // The hold menu takes the touch from here; a drag that follows must not swipe the row.
@@ -179,11 +186,12 @@ function FlatRow({
     },
     [item.paint.messageId, onMessageLongPress, registerHold, swipeHeld],
   );
-  const { handlePress, handleLongPress } = useChatMessageRowInteractions({
+  const { handlePress, handleLongPress } = useChatMessageRowInteractionsWithPending({
     item,
     conversation,
     onMessageLongPress: handleHold,
     onMessagePress,
+    pending,
   });
 
   const handleThreadPress = useCallback((): void => {
@@ -229,7 +237,12 @@ function FlatRow({
       animateEntrance={animateEntrance}
       handleTargetRowReady={handleTargetRowReady}
     >
-      <SwipeActions directions={directions} onCommit={handleSwipeAction} held={swipeHeld}>
+      <SwipeActions
+        rowKey={item.id}
+        directions={directions}
+        onCommit={handleSwipeAction}
+        held={swipeHeld}
+      >
         <FlatMessage
           {...flatProps}
           rowRef={rowRef}
@@ -260,35 +273,69 @@ type SystemRowProps = Omit<ChatMessageListRowProps, 'conversation'> & {
  * message from whoever started it (the call message's own sender is
  * "system"), its card in the body column, so it lines up with the messages
  * around it; its hold opens the same menu the classic call card did, lifting
- * a copy of the row.
+ * a copy of the row. Only a call row loads its call (`useCallCard`); a call
+ * message whose metadata does not read as a call is drawn as an event.
  */
-function SystemRow({
+function SystemRow({ kind, metadata, run, ...props }: SystemRowProps): ReactElement {
+  const { createdAt } = props.item.paint;
+  const callModel = useMemo(() => {
+    const callMetadata = kind === 'call' ? parseCallMetadata(metadata) : null;
+    return callMetadata ? callCardModel(callMetadata, createdAt) : null;
+  }, [createdAt, kind, metadata]);
+  return callModel ? (
+    <CallSystemRow {...props} model={callModel} />
+  ) : (
+    <EventSystemRow {...props} metadata={metadata} run={run} />
+  );
+}
+
+type SystemRowShellProps = Omit<SystemRowProps, 'kind' | 'metadata' | 'run'>;
+
+/** A run of joins, or any other event, as one quiet line. */
+function EventSystemRow({
   item,
-  conversation,
-  kind,
   metadata,
   run,
   targetConversationId,
   animateEntrance,
   handleTargetRowReady,
-  onMessageLongPress,
-  onMessagePress,
-}: SystemRowProps): ReactElement {
-  const callModel = useMemo(() => {
-    const callMetadata = kind === 'call' ? parseCallMetadata(metadata) : null;
-    return callMetadata ? callCardModel(callMetadata, item.paint.createdAt) : null;
-  }, [item.paint.createdAt, kind, metadata]);
-  const call = useCallCard(callModel, item.paint.createdAt);
+}: SystemRowShellProps & Pick<SystemRowProps, 'metadata' | 'run'>): ReactElement {
   const events = useMemo(
     () =>
       run
         ? run.members.map(member => ({
             paint: member.paint,
-            metadata: parseInitialMessageMd(member.conversation?.initial_message_md)?.metadata,
+            metadata: parseInitialMessageMdCached(member.conversation?.initial_message_md)
+              ?.metadata,
           }))
         : [{ paint: item.paint, metadata }],
     [item.paint, metadata, run],
   );
+  return (
+    <ChatMessageRowShell
+      rowId={item.id}
+      targetConversationId={targetConversationId}
+      animateEntrance={animateEntrance}
+      handleTargetRowReady={handleTargetRowReady}
+    >
+      <SystemEventGroup events={events} />
+    </ChatMessageRowShell>
+  );
+}
+
+/** A call, drawn as a message from whoever started it. */
+function CallSystemRow({
+  item,
+  conversation,
+  model,
+  targetConversationId,
+  animateEntrance,
+  handleTargetRowReady,
+  onMessageLongPress,
+  onMessagePress,
+}: SystemRowShellProps & { model: CallCardModel }): ReactElement {
+  // Null only without a model (see `useCallCard`), which this row always has.
+  const call = useCallCard(model, item.paint.createdAt);
   const { handlePress, handleLongPress } = useChatMessageRowInteractions({
     item,
     conversation,
@@ -341,9 +388,7 @@ function SystemRow({
         >
           {content}
         </Pressable>
-      ) : (
-        <SystemEventGroup events={events} />
-      )}
+      ) : null}
     </ChatMessageRowShell>
   );
 }

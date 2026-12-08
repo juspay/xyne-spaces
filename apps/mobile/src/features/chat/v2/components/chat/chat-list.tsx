@@ -71,6 +71,7 @@ import {
   ANCHOR_MESSAGE_VIEW_POSITION,
   ANCHOR_TOP_GAP,
   areChatRowsEqual,
+  cachedChatGroupKey,
   CHAT_OPEN_STABLE_WINDOW_MS,
   CHAT_OPEN_SYNC_TIMEOUT_MS,
   CONTENT_EXPANSION_ANCHOR_RELEASE_MS,
@@ -108,6 +109,9 @@ import {
   resolveAnchorLandingPass,
   shouldSkipChatListRestoreForLocalSend,
   shouldFollowChatListTail,
+  stableChatMessageRun,
+  withChatRowNeighbours,
+  type ChatListRow,
   shouldSuspendVisibleContentAnchoringForTailOpen,
   areChatViewportAnchorsEqual,
   getLatestPendingSend,
@@ -312,7 +316,8 @@ type ChatListProps = {
 
 export type ChatInitialLoadState = 'loading' | 'ready' | 'error';
 
-const NO_PREVIOUS_PAINT: ReadonlyMap<string, ChatPaintRow> = new Map();
+// A custom row's open estimate reads only the newest rows: the ones a tail open paints first.
+const OPEN_ESTIMATE_TAIL_ROWS = 20;
 const NO_RUNS: ReadonlyMap<string, ChatMessageRun> = new Map();
 
 const getRowPromotionPassKey = ({
@@ -1003,7 +1008,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     if (displayRows.length === 0) return 72;
 
     const estimate = getChatListEstimatedItemSize(
-      displayRows,
+      estimateMessageHeight ? displayRows.slice(-OPEN_ESTIMATE_TAIL_ROWS) : displayRows,
       estimateCharsPerLine(Math.max(120, windowWidth * 0.78 - 12)),
       estimateMessageHeight,
     );
@@ -1077,10 +1082,14 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   const hasPaintedConversation = useCallback((conversationId: string): boolean => {
     return displayRowIndexesRef.current.byConversationId.has(conversationId);
   }, []);
-  const isAtEnd = useCallback(
-    (): boolean => scrollStateRef.current.distanceFromBottom <= NEAR_END_AUTO_SCROLL_THRESHOLD,
-    [],
-  );
+  // Read from the list, not the last scroll event: rows and the end space can
+  // grow without one (a room opened on its unread divider, say).
+  const isAtEnd = useCallback((): boolean => {
+    const state = listRef.current?.getState();
+    if (!state) return false;
+    const distanceFromBottom = state.contentLength - (state.scroll + state.scrollLength);
+    return distanceFromBottom <= NEAR_END_AUTO_SCROLL_THRESHOLD;
+  }, []);
   useImperativeHandle(
     ref,
     () => ({
@@ -1234,7 +1243,14 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   // Hold them until an unread open has decided where to land.
   const isListRowsWithheld =
     shouldAnchorToUnreadBoundary && initialScrollMode === null && displayRows.length > 0;
-  const listRows = isListRowsWithheld ? EMPTY_CHAT_ROWS : displayRows;
+  // Only a custom MessageRow wants the row above, so the classic row never pays for this.
+  const hasCustomMessageRow = renderers?.MessageRow !== undefined;
+  const neighbourRows = useMemo<readonly ChatListRow[]>(
+    () =>
+      hasCustomMessageRow ? withChatRowNeighbours(displayRows, conversationsById) : displayRows,
+    [conversationsById, displayRows, hasCustomMessageRow],
+  );
+  const listRows = isListRowsWithheld ? EMPTY_CHAT_ROWS : neighbourRows;
   // Keep the shimmer up until the list reports it has loaded at its initial
   // position; LegendList places the divider itself and keeps it there. With no
   // rows there is nothing to place, so the regular empty/loading states apply.
@@ -2368,22 +2384,6 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     [dateRowHeight, unreadDividerHeight],
   );
 
-  // Only a custom MessageRow wants the row above, so the classic row never pays for this.
-  const hasCustomMessageRow = renderers?.MessageRow !== undefined;
-  const previousPaintByRowId = useMemo(() => {
-    // Shared and stable when unused, so the classic row callback never sees a new dependency.
-    if (!hasCustomMessageRow) return NO_PREVIOUS_PAINT;
-    const byId = new Map<string, ChatPaintRow>();
-    for (let index = 1; index < displayRows.length; index += 1) {
-      const row = displayRows[index];
-      const previous = displayRows[index - 1];
-      if (row?.type === 'message' && previous?.type === 'message') {
-        byId.set(row.id, previous.paint);
-      }
-    }
-    return byId;
-  }, [displayRows, hasCustomMessageRow]);
-
   const groupKey = hasCustomMessageRow ? renderers?.groupKey : undefined;
   const runByRowId = useMemo(() => {
     if (!groupKey) return NO_RUNS;
@@ -2396,10 +2396,16 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       const row = displayRows[index];
       const conversation =
         row?.type === 'message' ? conversationsById.get(row.paint.conversationId) : undefined;
-      const key = row?.type === 'message' ? groupKey(row.paint, conversation) : null;
+      const key =
+        row?.type === 'message' ? cachedChatGroupKey(groupKey, row.paint, conversation) : null;
       if (key === null || key !== runKey) {
         const run = members;
-        if (run.length > 1) ids.forEach((id, index) => byId.set(id, { members: run, index }));
+        // A run left as it was keeps its objects, so its rows keep their props.
+        if (run.length > 1)
+          ids.forEach((id, position) => {
+            const paint = run[position]?.paint;
+            if (paint) byId.set(id, stableChatMessageRun(paint, run, position));
+          });
         ids = [];
         members = [];
       }
@@ -2424,7 +2430,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   );
 
   const renderRow = useCallback(
-    ({ item }: { item: ChatRow }): ReactElement => {
+    ({ item }: { item: ChatListRow }): ReactElement => {
       if (item.type === 'date') {
         const dateText = formatDatePill(item.date);
         const DateRowComponent = renderers?.DateRow ?? DatePill;
@@ -2443,7 +2449,6 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       }
       const animateEntrance = rowEntranceController.getPending().has(item.id);
       const MessageRowComponent = renderers?.MessageRow ?? ChatMessageListRow;
-      const previousPaint = hasCustomMessageRow ? previousPaintByRowId.get(item.id) : undefined;
       return (
         <MessageRowComponent
           item={item}
@@ -2454,10 +2459,9 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
           conversation={conversationsById.get(item.paint.conversationId)}
           {...(hasCustomMessageRow
             ? {
-                previousPaint,
-                previousConversation: previousPaint
-                  ? conversationsById.get(previousPaint.conversationId)
-                  : undefined,
+                // The objects the row's grouping was last read from while it reads the same (see `chatRowNeighbour`).
+                previousPaint: item.neighbour?.paint,
+                previousConversation: item.neighbour?.conversation,
                 run: runByRowId.get(item.id),
               }
             : {})}
@@ -2487,7 +2491,6 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       onMessageLongPress,
       handleTargetRowReady,
       hasCustomMessageRow,
-      previousPaintByRowId,
       recordDateSeparatorLayout,
       runByRowId,
       renderers,
@@ -2813,11 +2816,17 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       style={LIST_FLEX_STYLE}
     />
   );
+  // Renderers are fixed for a mount, so the provider is there from the start or never.
+  const TargetHighlight = renderers?.TargetHighlight;
   const chatList = (
     <ChatRenderProvider value={chatRenderTokens}>
-      <ChatTargetHighlightProvider value={renderers?.TargetHighlight}>
-        {keyboardAwareList}
-      </ChatTargetHighlightProvider>
+      {TargetHighlight ? (
+        <ChatTargetHighlightProvider value={TargetHighlight}>
+          {keyboardAwareList}
+        </ChatTargetHighlightProvider>
+      ) : (
+        keyboardAwareList
+      )}
     </ChatRenderProvider>
   );
 

@@ -6,7 +6,8 @@ import {
   HOLD_MENU_ROW_HEIGHT,
   HOLD_MIN_MENU_ROWS,
   HOLD_RAIL_HEIGHT,
-} from '../constants';
+} from '../constants/reactions';
+import type { WindowRect } from './window-rect';
 
 /** The slice of the classic `MessageAction` the menu orders and relabels. */
 export type HoldMenuActionInput = {
@@ -75,15 +76,30 @@ function sentenceCase(label: string): string {
     .join(' ');
 }
 
-/** What the menu confirms after a copy row, which otherwise only buzzes. */
+/**
+ * What the menu confirms after a copy row, which otherwise only buzzes. Only
+ * synchronous copies: copying an image is async and can fail, so its row
+ * keeps the classic success buzz and failure alert.
+ */
 const COPIED_NOTICES = new Map<string, string>([
   ['copy-message', 'Copied'],
   ['copy-link', 'Link copied'],
-  ['copy-image', 'Image copied'],
 ]);
 
 export function holdMenuCopiedNotice(id: string): string | null {
   return COPIED_NOTICES.get(id) ?? null;
+}
+
+/** A row the redesign answers with its own tray, in place of the classic sheet it would open. */
+export type HoldMenuTray = 'remind' | 'forward';
+
+const TRAYS = new Map<string, HoldMenuTray>([
+  ['remind-me', 'remind'],
+  ['forward-message', 'forward'],
+]);
+
+export function holdMenuTray(id: string): HoldMenuTray | null {
+  return TRAYS.get(id) ?? null;
 }
 
 export function holdMenuLabel(id: string, classicLabel: string): string {
@@ -118,14 +134,12 @@ export function orderHoldMenuActions<T extends HoldMenuActionInput>(
     .map(({ action }) => ({ ...action, menuLabel: holdMenuLabel(action.id, action.label) }));
 }
 
-export type HoldRect = { x: number; y: number; width: number; height: number };
-
 type HoldLayoutInput = {
   windowHeight: number;
   insetTop: number;
   insetBottom: number;
   /** Where the held row sits, relative to the overlay; null when it could not be measured. */
-  rect: Pick<HoldRect, 'y' | 'height'> | null;
+  rect: Pick<WindowRect, 'y' | 'height'> | null;
   showRail: boolean;
   menuRowCount: number;
 };

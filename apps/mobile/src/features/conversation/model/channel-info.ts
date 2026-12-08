@@ -1,7 +1,7 @@
 import { ChannelScopeType, NotificationLevel } from '@xyne/shared';
 
-import { dayMonthOf } from './message-time';
-import type { RoomKind } from './room-title';
+import { dayMonthYearOf } from './message-time';
+import { firstNameOf, type RoomKind } from './room-title';
 
 /** The quick actions under the name, in Figma's order. */
 export type ChannelInfoActionId = 'search' | 'call' | 'mute' | 'add';
@@ -34,7 +34,7 @@ export function channelInfoSubtitle(
  */
 export function membersSummary(names: readonly string[], total: number): string {
   const firstNames = names
-    .map(name => name.trim().split(/\s+/)[0] ?? '')
+    .map(firstNameOf)
     .filter(name => name.length > 0)
     .slice(0, 2);
   if (firstNames.length === 0) return memberCountLabel(total);
@@ -50,12 +50,10 @@ export function membersSummary(names: readonly string[], total: number): string 
 export function createdLine(
   createdAt: number | null | undefined,
   creatorName: string | null | undefined,
-  now: Date = new Date(),
+  now: Date,
 ): string | null {
   if (!createdAt) return null;
-  const date = new Date(createdAt);
-  const day = dayMonthOf(date);
-  const when = date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear()}`;
+  const when = dayMonthYearOf(new Date(createdAt), now);
   const by = creatorName?.trim();
   return by ? `Created ${when} by ${by}` : `Created ${when}`;
 }

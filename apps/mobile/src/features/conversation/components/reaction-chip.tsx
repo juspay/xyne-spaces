@@ -8,8 +8,6 @@ import { parseCustomEmoji } from '@/src/utils/customEmoji';
 import {
   ADD_REACTION_CHIP_WIDTH,
   ADD_REACTION_ICON_SIZE,
-  FIXED_ROW_MAX_FONT_SCALE,
-  MIN_TOUCH_TARGET,
   REACTION_CHIP_GAP,
   REACTION_CHIP_HEIGHT,
   REACTION_CHIP_INNER_GAP,
@@ -17,7 +15,8 @@ import {
   REACTION_CHIP_RADIUS,
   REACTION_EMOJI_LINE_HEIGHT,
   REACTION_EMOJI_SIZE,
-} from '../constants';
+} from '../constants/reactions';
+import { FIXED_ROW_MAX_FONT_SCALE, MIN_TOUCH_TARGET } from '../constants/shared';
 
 const CHIP_STYLE = {
   height: REACTION_CHIP_HEIGHT,

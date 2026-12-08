@@ -7,7 +7,11 @@ import {
 } from '@/src/components/input-composer';
 import { FORMAT_BUTTONS } from '@/src/components/input-composer/input-composer-format-button';
 
-import { TYPING_BAR_ICON_SIZE, TYPING_BAR_TOOL_HIT_SLOP, TYPING_BAR_TOOL_SIZE } from '../constants';
+import {
+  TYPING_BAR_ICON_SIZE,
+  TYPING_BAR_TOOL_HIT_SLOP,
+  TYPING_BAR_TOOL_SIZE,
+} from '../constants/composer';
 import { IconButton } from './icon-button';
 
 type RoomFormatButtonProps = {

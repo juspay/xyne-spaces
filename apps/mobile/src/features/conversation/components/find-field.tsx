@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Search } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
@@ -8,8 +8,10 @@ import {
   SEARCH_COMMIT_MAX_WAIT_MS,
   SEARCH_COMMIT_WAIT_MS,
 } from '@/src/features/global-search/utils/debounced-commit';
+import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
+import { MESSAGE_BODY_LINE_HEIGHT } from '../constants/message-rows';
 import {
   FIND_ANDROID_FOCUS_DELAY_MS,
   FIND_CANCEL_PADDING_X,
@@ -19,10 +21,66 @@ import {
   FIND_FIELD_ICON_SIZE,
   FIND_FIELD_LETTER_SPACING,
   FIND_FIELD_PADDING_X,
-  FIXED_ROW_MAX_FONT_SCALE,
-  MESSAGE_BODY_LINE_HEIGHT,
-} from '../constants';
+} from '../constants/room';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/shared';
 import { colorOf } from '../model/token-color';
+
+type SearchPillProps = {
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder: string;
+  maxLength?: number | undefined;
+  inputRef?: RefObject<TextInput | null> | undefined;
+  onSubmitEditing?: (() => void) | undefined;
+  /** For the pill's place in its parent. */
+  className?: string | undefined;
+};
+
+/** Find in channel's search pill, which the tool trays' lists share. */
+export function SearchPill({
+  value,
+  onChangeText,
+  placeholder,
+  maxLength,
+  inputRef,
+  onSubmitEditing,
+  className,
+}: SearchPillProps): ReactElement {
+  const [foreground, subtle, accent] = useCSSVariable([
+    '--color-spaces-foreground',
+    '--color-spaces-subtle',
+    '--color-spaces-accent',
+  ]);
+  return (
+    <View
+      className={cn(
+        'flex-row items-center overflow-hidden rounded-full bg-spaces-surface',
+        className,
+      )}
+      style={styles.pill}
+    >
+      <Search size={FIND_FIELD_ICON_SIZE} color={colorOf(subtle)} />
+      <TextInput
+        {...(inputRef === undefined ? {} : { ref: inputRef })}
+        value={value}
+        onChangeText={onChangeText}
+        {...(onSubmitEditing === undefined ? {} : { onSubmitEditing })}
+        accessibilityLabel={placeholder}
+        placeholder={placeholder}
+        placeholderTextColor={colorOf(subtle)}
+        selectionColor={colorOf(accent)}
+        returnKeyType='search'
+        autoCorrect={false}
+        autoCapitalize='none'
+        clearButtonMode='while-editing'
+        {...(maxLength === undefined ? {} : { maxLength })}
+        // The field is a fixed 36 tall, so the largest text sizes would clip its words.
+        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+        style={[styles.input, { color: colorOf(foreground) }]}
+      />
+    </View>
+  );
+}
 
 type FindFieldProps = {
   placeholder: string;
@@ -37,9 +95,6 @@ type FindFieldProps = {
  * with a ceiling), so a keystroke never re-renders the room and its list.
  */
 export function FindField({ placeholder, onQueryCommit, onCancel }: FindFieldProps): ReactElement {
-  const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
-  const subtle = colorOf(useCSSVariable('--color-spaces-subtle'));
-  const accent = colorOf(useCSSVariable('--color-spaces-accent'));
   const inputRef = useRef<TextInput>(null);
   const [text, setText] = useState('');
   const [committer] = useState(() =>
@@ -77,33 +132,14 @@ export function FindField({ placeholder, onQueryCommit, onCancel }: FindFieldPro
 
   return (
     <>
-      <View
-        className='min-w-0 flex-1 flex-row items-center overflow-hidden rounded-full bg-spaces-surface'
-        style={{
-          height: FIND_FIELD_HEIGHT,
-          paddingHorizontal: FIND_FIELD_PADDING_X,
-          columnGap: FIND_FIELD_GAP,
-        }}
-      >
-        <Search size={FIND_FIELD_ICON_SIZE} color={subtle} />
-        <TextInput
-          ref={inputRef}
-          value={text}
-          onChangeText={handleChangeText}
-          onSubmitEditing={committer.flush}
-          accessibilityLabel={placeholder}
-          placeholder={placeholder}
-          placeholderTextColor={subtle}
-          selectionColor={accent}
-          returnKeyType='search'
-          autoCorrect={false}
-          autoCapitalize='none'
-          clearButtonMode='while-editing'
-          // The field is a fixed 36 tall, so the largest text sizes would clip its words.
-          maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
-          style={[styles.input, { color: foreground }]}
-        />
-      </View>
+      <SearchPill
+        inputRef={inputRef}
+        value={text}
+        onChangeText={handleChangeText}
+        onSubmitEditing={committer.flush}
+        placeholder={placeholder}
+        className='min-w-0 flex-1'
+      />
       <Pressable
         accessibilityRole='button'
         accessibilityLabel='Cancel find'
@@ -126,6 +162,11 @@ export function FindField({ placeholder, onQueryCommit, onCancel }: FindFieldPro
 }
 
 const styles = StyleSheet.create({
+  pill: {
+    height: FIND_FIELD_HEIGHT,
+    paddingHorizontal: FIND_FIELD_PADDING_X,
+    columnGap: FIND_FIELD_GAP,
+  },
   // Figma Type/Body. A line height on a one-line iOS field shifts the words off
   // centre, so only Android, which needs it to drop its font padding, gets one.
   input: {

@@ -5,7 +5,7 @@ import {
   PHOTO_MAX_ASPECT,
   PHOTO_MIN_ASPECT,
   PHOTO_UNKNOWN_ASPECT,
-} from '../constants';
+} from '../constants/message-rows';
 import { isRecord } from './json-record';
 
 /** Where one photo sits inside the grid, in points from its top left. */

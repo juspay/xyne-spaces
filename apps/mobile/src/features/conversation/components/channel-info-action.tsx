@@ -1,6 +1,7 @@
 import { ChevronDown } from 'lucide-react-native';
 import { memo, type ReactElement, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCSSVariable } from 'uniwind';
 
 import { haptics } from '@/src/utils/haptics';
 
@@ -11,14 +12,13 @@ import {
   CHANNEL_INFO_ACTION_PADDING_X,
   CHANNEL_INFO_ACTION_PADDING_Y,
   CHANNEL_INFO_ACTION_RADIUS,
-} from '../constants';
+} from '../constants/channel-info';
+import { colorOf } from '../model/token-color';
 
 type ChannelInfoActionProps = {
   /** The 20 icon, drawn by the caller. */
   icon: ReactNode;
   label: string;
-  /** Text/Default, for the Call plate's chevron. */
-  color: string;
   /** Call carries the header's chevron, so the two read as the same control. */
   chevron?: boolean;
   /** For a toggle (Mute): whether it is on. */
@@ -30,11 +30,11 @@ type ChannelInfoActionProps = {
 export const ChannelInfoAction = memo(function ChannelInfoAction({
   icon,
   label,
-  color,
   chevron = false,
   selected,
   onPress,
 }: ChannelInfoActionProps): ReactElement {
+  const chevronColor = colorOf(useCSSVariable('--color-spaces-foreground'));
   return (
     <Pressable
       accessibilityRole='button'
@@ -52,7 +52,9 @@ export const ChannelInfoAction = memo(function ChannelInfoAction({
         <Text numberOfLines={1} className='text-[12px] leading-4 text-spaces-foreground'>
           {label}
         </Text>
-        {chevron ? <ChevronDown size={CHANNEL_INFO_ACTION_CHEVRON_SIZE} color={color} /> : null}
+        {chevron ? (
+          <ChevronDown size={CHANNEL_INFO_ACTION_CHEVRON_SIZE} color={chevronColor} />
+        ) : null}
       </View>
     </Pressable>
   );

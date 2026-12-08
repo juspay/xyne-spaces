@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   type ComponentRef,
@@ -7,23 +8,27 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { X } from 'lucide-react-native';
 import {
   AccessibilityInfo,
+  Keyboard,
   Platform,
   StyleSheet,
+  Text,
   View,
   useWindowDimensions,
   type HostInstance,
   type LayoutChangeEvent,
-  type Text,
   type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
   ReduceMotion,
   useAnimatedRef,
   useAnimatedStyle,
+  useDerivedValue,
   useScrollOffset,
   useSharedValue,
   withTiming,
@@ -31,30 +36,40 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
+import { useCSSVariable } from 'uniwind';
 
 import {
-  PLUS_TRAY_BODY_PADDING_TOP,
-  PLUS_TRAY_BODY_PADDING_X,
-  PLUS_TRAY_BOTTOM_GAP,
-  PLUS_TRAY_DRAG_ACTIVATION,
-  PLUS_TRAY_LAST_SECTION_RADIUS,
-  PLUS_TRAY_MOTION_MS,
-  PLUS_TRAY_PADDING_BOTTOM,
-  PLUS_TRAY_RADIUS,
-  PLUS_TRAY_SECTION_GAP,
-  PLUS_TRAY_SECTION_RADIUS,
-  PLUS_TRAY_SIDE_INSET,
-  PLUS_TRAY_TOP_GAP,
+  TRAY_BODY_PADDING_TOP,
+  TRAY_BODY_PADDING_X,
+  TRAY_BOTTOM_GAP,
+  TRAY_CLOSE_ICON_SIZE,
+  TRAY_CLOSE_SIZE,
+  TRAY_DRAG_ACTIVATION,
+  TRAY_HEADER_GAP,
+  TRAY_HEADER_HEIGHT,
+  TRAY_HEADER_PADDING_BOTTOM,
+  TRAY_HEADER_PADDING_LEFT,
+  TRAY_HEADER_PADDING_RIGHT,
+  TRAY_HEADER_PADDING_TOP,
+  TRAY_LAST_SECTION_RADIUS,
+  TRAY_MOTION_MS,
+  TRAY_PADDING_BOTTOM,
+  TRAY_RADIUS,
+  TRAY_SECTION_GAP,
+  TRAY_SECTION_RADIUS,
   TRAY_SHADOW,
-} from '../constants';
-import { floatingCardBottom } from '../model/floating-card';
-import { trayDragCloses } from '../model/tray-card';
+  TRAY_SIDE_INSET,
+  TRAY_TOP_GAP,
+} from '../constants/trays';
+import { floatingCardBottom, trayDragCloses } from '../model/floating-card';
+import { trayOpened } from '../model/open-trays';
+import { colorOf } from '../model/token-color';
 import { ConversationOverlayLayer } from './conversation-overlay-layer';
 import { ConversationScrim } from './conversation-scrim';
-import { PlusTrayHeader } from './plus-tray-header';
+import { IconButton } from './icon-button';
 
 const MOTION = {
-  duration: PLUS_TRAY_MOTION_MS,
+  duration: TRAY_MOTION_MS,
   easing: Easing.out(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 } as const;
@@ -84,6 +99,33 @@ export function useTrayCardMotion(): TrayCardMotion {
   return useMemo(() => ({ progress, hide, isHiding }), [hide, isHiding, progress]);
 }
 
+/**
+ * The card slides away before the owner forgets it, on dismiss and after a
+ * choice alike; a second close while it goes is the first one again, so the
+ * owner hears once. The keyboard goes down with it.
+ */
+export function useTrayClose(
+  onClosed: () => void,
+  /** For a tray with a text field: its keyboard goes down with it. */
+  { hidesKeyboard = false }: { hidesKeyboard?: boolean } = {},
+): {
+  motion: TrayCardMotion;
+  /** Resolves once the owner has been told. */
+  close: () => Promise<void>;
+  /** `close`, for a handler that wants nothing back. */
+  dismiss: () => void;
+} {
+  const motion = useTrayCardMotion();
+  const closing = useRef<Promise<void> | null>(null);
+  const close = useCallback((): Promise<void> => {
+    if (hidesKeyboard) Keyboard.dismiss();
+    closing.current ??= motion.hide().then(onClosed);
+    return closing.current;
+  }, [hidesKeyboard, motion, onClosed]);
+  const dismiss = useCallback((): void => void close(), [close]);
+  return { motion, close, dismiss };
+}
+
 /** Where a tray card floats and how it pads what it holds. */
 export type TrayCardLook = Readonly<{
   /** From the screen's sides. */
@@ -101,15 +143,15 @@ export type TrayCardLook = Readonly<{
 
 /** The "+" tray's look, which the schedule tray shares. */
 const PLUS_TRAY_LOOK: TrayCardLook = {
-  sideInset: PLUS_TRAY_SIDE_INSET,
-  topGap: PLUS_TRAY_TOP_GAP,
-  bottomGap: PLUS_TRAY_BOTTOM_GAP,
-  radius: PLUS_TRAY_RADIUS,
-  inner: { paddingBottom: PLUS_TRAY_PADDING_BOTTOM },
+  sideInset: TRAY_SIDE_INSET,
+  topGap: TRAY_TOP_GAP,
+  bottomGap: TRAY_BOTTOM_GAP,
+  radius: TRAY_RADIUS,
+  inner: { paddingBottom: TRAY_PADDING_BOTTOM },
   bodyContent: {
-    paddingTop: PLUS_TRAY_BODY_PADDING_TOP,
-    paddingHorizontal: PLUS_TRAY_BODY_PADDING_X,
-    rowGap: PLUS_TRAY_SECTION_GAP,
+    paddingTop: TRAY_BODY_PADDING_TOP,
+    paddingHorizontal: TRAY_BODY_PADDING_X,
+    rowGap: TRAY_SECTION_GAP,
   },
 };
 
@@ -136,6 +178,10 @@ type TrayCardProps = TrayCardHeader & {
   dragToClose?: boolean;
   /** The "+" tray's by default. */
   look?: TrayCardLook;
+  /** Rides above the keyboard, for a body with a text field. Off by default. */
+  avoidKeyboard?: boolean;
+  /** Below the scrolling body, always in view: a step's commit button. */
+  footer?: ReactNode;
   /** The body: section cards, 10 apart, scrolling when they outgrow the screen. */
   children: ReactNode;
 };
@@ -154,6 +200,8 @@ export function TrayCard({
   onDismiss,
   dragToClose = true,
   look = PLUS_TRAY_LOOK,
+  avoidKeyboard = false,
+  footer,
   children,
 }: TrayCardProps): ReactElement {
   const insets = useSafeAreaInsets();
@@ -169,6 +217,12 @@ export function TrayCard({
   const dragOrigin = useSharedValue(0);
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollOffset = useScrollOffset(scrollRef);
+  const keyboard = useReanimatedKeyboardAnimation();
+  // The keyboard's settled height, which changes once per show or hide, not per frame.
+  const keyboardHeight = useKeyboardState(state => (avoidKeyboard ? state.height : 0));
+
+  // Android's portal draws the card beside the app, which hides itself from screen readers meanwhile.
+  useEffect(() => (Platform.OS === 'android' ? trayOpened() : undefined), []);
 
   const bottom = floatingCardBottom(look.bottomGap, insets.bottom, Platform.OS === 'android');
   const frameStyle = useMemo(
@@ -181,6 +235,17 @@ export function TrayCard({
       },
     ],
     [bottom, insets.top, look.sideInset, look.topGap],
+  );
+  // How much higher the card stands for the keyboard than over the screen bottom:
+  // the card slides up by it (a transform), and is capped (a top margin, under
+  // flex-end) by its settled value so it still fits above the keyboard.
+  const keyboardLift = useDerivedValue(() =>
+    avoidKeyboard ? Math.max(0, -keyboard.height.get() + look.bottomGap - bottom) : 0,
+  );
+  const keyboardRoom = Math.max(0, keyboardHeight + look.bottomGap - bottom);
+  const cardFrameStyle = useMemo(
+    () => ({ borderRadius: look.radius, marginTop: keyboardRoom }),
+    [keyboardRoom, look.radius],
   );
   const radiusStyle = useMemo(() => ({ borderRadius: look.radius }), [look.radius]);
 
@@ -207,8 +272,8 @@ export function TrayCard({
     const scroll = Gesture.Native();
     const drag = Gesture.Pan()
       .enabled(dragToClose)
-      .activeOffsetY(PLUS_TRAY_DRAG_ACTIVATION)
-      .failOffsetY(-PLUS_TRAY_DRAG_ACTIVATION)
+      .activeOffsetY(TRAY_DRAG_ACTIVATION)
+      .failOffsetY(-TRAY_DRAG_ACTIVATION)
       .simultaneousWithExternalGesture(scroll)
       .onStart(() => {
         dragOrigin.set(0);
@@ -231,9 +296,14 @@ export function TrayCard({
     return { scroll, drag };
   }, [dragOrigin, dragToClose, dragY, onDismiss, scrollOffset]);
 
-  const cardStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: (1 - progress.get()) * hiddenOffset.get() + dragY.get() }],
-  }));
+  const cardStyle = useAnimatedStyle(() => {
+    const lift = keyboardLift.get();
+    return {
+      transform: [
+        { translateY: (1 - progress.get()) * (hiddenOffset.get() + lift) - lift + dragY.get() },
+      ],
+    };
+  });
   const scrimStyle = useAnimatedStyle(() => ({
     opacity: progress.get() * (1 - Math.min(1, dragY.get() / hiddenOffset.get())),
   }));
@@ -248,7 +318,7 @@ export function TrayCard({
           <GestureDetector gesture={gestures.drag}>
             <Animated.View
               className='bg-spaces-surface-raised'
-              style={[styles.card, radiusStyle, cardStyle]}
+              style={[styles.card, cardFrameStyle, cardStyle]}
               onLayout={handleCardLayout}
               accessibilityViewIsModal
               onAccessibilityEscape={onDismiss}
@@ -258,7 +328,7 @@ export function TrayCard({
                 {title === undefined ? (
                   header
                 ) : (
-                  <PlusTrayHeader title={title} titleRef={titleRef} onClose={onDismiss} />
+                  <TrayHeader title={title} titleRef={titleRef} onClose={onDismiss} />
                 )}
                 <GestureDetector gesture={gestures.scroll}>
                   <Animated.ScrollView
@@ -272,12 +342,46 @@ export function TrayCard({
                     {children}
                   </Animated.ScrollView>
                 </GestureDetector>
+                {footer === undefined ? null : <View style={styles.footer}>{footer}</View>}
               </View>
             </Animated.View>
           </GestureDetector>
         </View>
       </GestureHandlerRootView>
     </ConversationOverlayLayer>
+  );
+}
+
+type TrayHeaderProps = {
+  title: string;
+  /** The title, where screen readers start once the tray is up. */
+  titleRef: RefObject<ComponentRef<typeof Text> | null>;
+  onClose: () => void;
+};
+
+/** Figma "Filter / Tray header": the title and a close plate, no divider. */
+function TrayHeader({ title, titleRef, onClose }: TrayHeaderProps): ReactElement {
+  const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
+
+  return (
+    <View className='flex-row items-center' style={styles.header}>
+      <Text
+        ref={titleRef}
+        accessibilityRole='header'
+        numberOfLines={1}
+        className='min-w-0 flex-1 text-[16px] font-medium leading-[20px] text-spaces-foreground'
+      >
+        {title}
+      </Text>
+      <IconButton
+        label='Close'
+        size={TRAY_CLOSE_SIZE}
+        onPress={onClose}
+        className='bg-spaces-surface'
+      >
+        <X size={TRAY_CLOSE_ICON_SIZE} color={foreground} />
+      </IconButton>
+    </View>
   );
 }
 
@@ -303,12 +407,21 @@ const styles = StyleSheet.create({
   frame: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },
   card: { flexShrink: 1, ...TRAY_SHADOW },
   clip: { flexShrink: 1, overflow: 'hidden' },
+  header: {
+    minHeight: TRAY_HEADER_HEIGHT,
+    paddingTop: TRAY_HEADER_PADDING_TOP,
+    paddingBottom: TRAY_HEADER_PADDING_BOTTOM,
+    paddingLeft: TRAY_HEADER_PADDING_LEFT,
+    paddingRight: TRAY_HEADER_PADDING_RIGHT,
+    columnGap: TRAY_HEADER_GAP,
+  },
   body: { flexGrow: 0, flexShrink: 1 },
-  section: { borderRadius: PLUS_TRAY_SECTION_RADIUS },
+  footer: { paddingTop: TRAY_SECTION_GAP, paddingHorizontal: TRAY_BODY_PADDING_X },
+  section: { borderRadius: TRAY_SECTION_RADIUS },
   lastSection: {
-    borderTopLeftRadius: PLUS_TRAY_SECTION_RADIUS,
-    borderTopRightRadius: PLUS_TRAY_SECTION_RADIUS,
-    borderBottomLeftRadius: PLUS_TRAY_LAST_SECTION_RADIUS,
-    borderBottomRightRadius: PLUS_TRAY_LAST_SECTION_RADIUS,
+    borderTopLeftRadius: TRAY_SECTION_RADIUS,
+    borderTopRightRadius: TRAY_SECTION_RADIUS,
+    borderBottomLeftRadius: TRAY_LAST_SECTION_RADIUS,
+    borderBottomRightRadius: TRAY_LAST_SECTION_RADIUS,
   },
 });

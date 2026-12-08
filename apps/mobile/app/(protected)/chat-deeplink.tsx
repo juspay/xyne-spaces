@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -30,9 +32,19 @@ import ChatChannelScreenV2 from '@/src/features/chat/v2/screens/ChatChannelScree
 import ChatThreadScreenV2 from '@/src/features/chat/v2/screens/ChatThreadScreen';
 import ChatChannelScreenV3 from '@/src/features/chat/v3/screens/ChatChannelScreen';
 import ChatThreadScreenV3 from '@/src/features/chat/v3/screens/ChatThreadScreen';
-import { isFlagOn } from '@/src/flags';
-import { ConversationChannelScreen } from '@/src/features/conversation/components/conversation-channel-screen';
-import { isConversationThreadCard } from '@/src/features/conversation/flag';
+import { useConversationUi } from '@/src/features/conversation/flag';
+
+// Loaded only when the redesign is on, so a classic start never evaluates it.
+const ConversationChannelScreen = lazy(() =>
+  import('@/src/features/conversation/components/conversation-channel-screen').then(m => ({
+    default: m.ConversationChannelScreen,
+  })),
+);
+const ConversationThreadScreen = lazy(() =>
+  import('@/src/features/conversation/components/conversation-thread-screen').then(m => ({
+    default: m.ConversationThreadScreen,
+  })),
+);
 
 // The destination screen stays mounted for the whole lookup. While `resolving`
 // is set the list holds its missing-anchor and load-error surfaces; release
@@ -86,14 +98,7 @@ export default function ChatDeeplinkScreen(): ReactElement {
 function ChatDeeplinkV2(): ReactElement {
   // The same room the chat route picks, so a notification, Search result or
   // message link lands on the redesigned one when that is on.
-  const ChatChannelScreen = useRef(
-    isFlagOn('ui.conversation') ? ConversationChannelScreen : ChatChannelScreenV2,
-  ).current;
-  const ChatThreadScreen = ChatThreadScreenV2;
-  // The redesigned thread is a card over the screen that opened it, which this
-  // opaque host cannot be: a thread found here opens as the root card instead,
-  // and the host shows the room while the lookup runs.
-  const opensThreadAsCard = useRef(isConversationThreadCard()).current;
+  const conversationUi = useConversationUi();
   const router = useRouter();
   const zero = useZero();
   const committedLocationKeyRef = useRef<string | null>(null);
@@ -146,10 +151,7 @@ function ChatDeeplinkV2(): ReactElement {
       if (committedLocationKeyRef.current === locationKey) return;
       committedLocationKeyRef.current = locationKey;
 
-      if (
-        location.destination !== 'ticketThread' &&
-        !(opensThreadAsCard && location.destination === 'thread')
-      ) {
+      if (location.destination !== 'ticketThread') {
         resolvedInPlaceRef.current = true;
         router.setParams({
           channelId: location.channelId,
@@ -175,7 +177,7 @@ function ChatDeeplinkV2(): ReactElement {
         ...(chatOpenAttemptId ? { chatOpenAttemptId } : {}),
       });
     },
-    [chatOpenAttemptId, opensThreadAsCard, router],
+    [chatOpenAttemptId, router],
   );
   const intent = useMemo(
     () =>
@@ -338,5 +340,12 @@ function ChatDeeplinkV2(): ReactElement {
   // Keep the resolver route on the same production shell that will own the
   // destination. This prevents a generic resolver skeleton from being swapped
   // for a second channel/thread skeleton when the lookup completes.
-  return threadId && !opensThreadAsCard ? <ChatThreadScreen /> : <ChatChannelScreen />;
+  if (conversationUi) {
+    return (
+      <Suspense fallback={null}>
+        {threadId ? <ConversationThreadScreen /> : <ConversationChannelScreen />}
+      </Suspense>
+    );
+  }
+  return threadId ? <ChatThreadScreenV2 /> : <ChatChannelScreenV2 />;
 }

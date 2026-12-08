@@ -1,15 +1,15 @@
 import { type ReactElement } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 
-import { SCRIM_COLOR } from '../constants';
+import { SCRIM_COLOR } from '../constants/trays';
 
 type ConversationScrimProps = {
-  /** What a tap does, for screen readers ("Collapse thread", "Close"). */
+  /** What a tap does, for screen readers ("Close"). */
   label: string;
   onPress: () => void;
 };
 
-/** The 20% black under a floating card; tapping it closes the card. */
+/** The 20% black under a tray or the bubble list; tapping it closes them. */
 export function ConversationScrim({ label, onPress }: ConversationScrimProps): ReactElement {
   return (
     <Pressable

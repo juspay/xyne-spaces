@@ -4,18 +4,20 @@ import { Text, View, type LayoutChangeEvent } from 'react-native';
 import type { DatePillProps } from '@/src/components/chat/date-pill';
 
 import {
+  REPLY_RULE_INSET_X,
+  REPLY_RULE_MARGIN_Y,
+  REPLY_RULE_THICKNESS,
+} from '../constants/message-rows';
+import {
   DIVIDER_HEIGHT,
   DIVIDER_PADDING_BOTTOM,
   DIVIDER_PADDING_TOP,
   FLOATING_DATE_INSET_TOP,
   FLOATING_DATE_PADDING_X,
   FLOATING_DATE_PADDING_Y,
-  ROW_SHADOW,
-  REPLY_RULE_INSET_X,
-  REPLY_RULE_MARGIN_Y,
-  REPLY_RULE_THICKNESS,
   THREAD_LIST_INSET,
-} from '../constants';
+} from '../constants/room';
+import { FIXED_ROW_MAX_FONT_SCALE, ROW_SHADOW } from '../constants/shared';
 
 const DIVIDER_STYLE = {
   height: DIVIDER_HEIGHT,
@@ -40,7 +42,10 @@ const REPLY_RULE_STYLE = {
 export function UnreadDivider(): ReactElement {
   return (
     <View className='items-center' style={DIVIDER_STYLE}>
-      <Text className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-accent'>
+      <Text
+        className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-accent'
+        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+      >
         New
       </Text>
     </View>
@@ -49,7 +54,10 @@ export function UnreadDivider(): ReactElement {
 
 function DateLabel({ dateText }: { dateText: string }): ReactElement {
   return (
-    <Text className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-subtle'>
+    <Text
+      className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-subtle'
+      maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+    >
       {dateText}
     </Text>
   );
@@ -63,7 +71,7 @@ function useLayoutReport(onLayout: DatePillProps['onLayout']): (event: LayoutCha
   );
 }
 
-/** The day a run of messages was sent. */
+/** The day a run of messages was sent. Its row is a fixed height the list counts on. */
 export const DateRow = memo(function DateRow({ dateText, onLayout }: DatePillProps): ReactElement {
   const handleLayout = useLayoutReport(onLayout);
   return (

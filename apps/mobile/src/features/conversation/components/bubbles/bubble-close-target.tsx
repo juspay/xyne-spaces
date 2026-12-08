@@ -18,7 +18,7 @@ import {
   BUBBLE_CLOSE_OVER_SCALE,
   BUBBLE_CLOSE_PADDING_X,
   BUBBLE_FOLD_MS,
-} from '../../constants';
+} from '../../constants/bubbles';
 import { colorOf } from '../../model/token-color';
 import { BubbleGlass } from './bubble-glass';
 

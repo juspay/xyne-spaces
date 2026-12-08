@@ -2,7 +2,6 @@ import { memo, useCallback, useMemo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable, useUniwind } from 'uniwind';
 import { useRouter } from 'expo-router';
-import { THREAD_CARD_ROUTE, threadRoutePathname } from '@/src/features/conversation/thread-route';
 import Avatar from '@/src/components/ui/avatar';
 import { ConversationComposerMarkdownBody } from '@/src/components/conversation-composer/conversation-composer-markdown-body';
 import { buildComposerMarkdownStyle } from '@/src/components/conversation-composer/utils/markdownStyle';
@@ -121,26 +120,9 @@ export const ThreadItem = memo(({ row, currentUserId }: Props) => {
   const router = useRouter();
   const preview = useThreadConversationPreview(row.conversationId, row.channelId, currentUserId);
 
-  const openThread = useCallback(
-    (focusComposer: boolean) => {
-      if (threadRoutePathname() !== THREAD_CARD_ROUTE) {
-        router.push(`/chat/${preview.channelId}/${preview.conversationId}`);
-        return;
-      }
-      router.push({
-        pathname: THREAD_CARD_ROUTE,
-        params: {
-          channelId: preview.channelId,
-          threadId: preview.conversationId,
-          // The Reply button opens the thread card ready to type.
-          ...(focusComposer ? { focus: '1' } : {}),
-        },
-      });
-    },
-    [router, preview.channelId, preview.conversationId],
-  );
-  const handleOpen = useCallback(() => openThread(false), [openThread]);
-  const handleReply = useCallback(() => openThread(true), [openThread]);
+  const handleReply = useCallback(() => {
+    router.push(`/chat/${preview.channelId}/${preview.conversationId}`);
+  }, [router, preview.channelId, preview.conversationId]);
 
   if (preview.isLoading) {
     return <ThreadItemSkeleton />;
@@ -171,7 +153,7 @@ export const ThreadItem = memo(({ row, currentUserId }: Props) => {
       {/* "X more replies" — tappable, routes to thread */}
       {preview.moreRepliesCount > 0 && (
         <Pressable
-          onPress={handleOpen}
+          onPress={handleReply}
           className='flex-row items-center gap-2 self-stretch rounded-lg px-5 py-2 active:bg-muted/20'
           accessibilityRole='button'
           accessibilityLabel={`${preview.moreRepliesCount} more ${preview.moreRepliesCount === 1 ? 'reply' : 'replies'}`}

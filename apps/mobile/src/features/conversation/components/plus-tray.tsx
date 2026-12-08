@@ -1,8 +1,8 @@
+import { Camera, CalendarClock, FileText, Images, type LucideIcon } from 'lucide-react-native';
 import { useCallback, useRef, type ReactElement } from 'react';
 import { Platform } from 'react-native';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import { useConnectionState } from '@rocicorp/zero/react';
-import { useCSSVariable } from 'uniwind';
 
 import {
   useChatInputConversation,
@@ -22,9 +22,15 @@ import {
   type PlusTrayExit,
   type PlusTrayRowId,
 } from '../model/plus-tray';
-import { colorOf } from '../model/token-color';
-import { PlusTrayRowButton } from './plus-tray-row';
 import { TrayCard, TrayCardSection, useTrayCardMotion } from './tray-card';
+import { TrayRowButton } from './tray-row';
+
+const ROW_ICONS: Readonly<Record<PlusTrayRowId, LucideIcon>> = {
+  photos: Images,
+  camera: Camera,
+  files: FileText,
+  schedule: CalendarClock,
+};
 
 type PlusTrayProps = {
   /** The tray put the keyboard away as it opened, keeping the field's focus. */
@@ -46,12 +52,6 @@ export function PlusTray({ heldKeyboard, onClosed }: PlusTrayProps): ReactElemen
   // after it mounts, and the tray mounts mid-outage while Zero is reconnecting.
   const offline = useConnectionState().name !== 'connected';
   const { inputRef, openSchedule } = useChatInputHandlers();
-  const [foregroundToken, subtleToken] = useCSSVariable([
-    '--color-spaces-foreground',
-    '--color-spaces-subtle',
-  ]);
-  const iconColor = colorOf(foregroundToken);
-  const lowestColor = colorOf(subtleToken);
 
   const motion = useTrayCardMotion();
   const closing = useRef<Promise<void> | null>(null);
@@ -112,13 +112,7 @@ export function PlusTray({ heldKeyboard, onClosed }: PlusTrayProps): ReactElemen
       {sections.map((section, index) => (
         <TrayCardSection key={section.id} last={index === sections.length - 1}>
           {section.rows.map(row => (
-            <PlusTrayRowButton
-              key={row.id}
-              row={row}
-              iconColor={iconColor}
-              lowestColor={lowestColor}
-              onPress={run}
-            />
+            <TrayRowButton key={row.id} row={row} icon={ROW_ICONS[row.id]} onPress={run} />
           ))}
         </TrayCardSection>
       ))}

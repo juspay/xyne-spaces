@@ -15,11 +15,13 @@ import {
   MESSAGE_BODY_LINE_HEIGHT,
   MESSAGE_GAP,
   MESSAGE_PADDING_Y,
+} from '../constants/message-rows';
+import {
   ROOM_SKELETON_BAR_HEIGHT,
   ROOM_SKELETON_NAME_WIDTH,
   ROOM_SKELETON_PULSE_MS,
   ROOM_SKELETON_PULSE_OPACITY,
-} from '../constants';
+} from '../constants/room';
 
 /** Body line widths for each placeholder row, as shares of the body. */
 const ROWS: readonly (readonly `${number}%`[])[] = [['92%', '64%'], ['78%'], ['86%', '40%']];

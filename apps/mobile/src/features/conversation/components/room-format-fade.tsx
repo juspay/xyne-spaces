@@ -5,7 +5,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { withAlpha } from '@/src/utils/color';
 
-import { TYPING_BAR_FORMAT_FADE_WIDTH } from '../constants';
+import { TYPING_BAR_FORMAT_FADE_WIDTH } from '../constants/composer';
 
 const START = { x: 0, y: 0 } as const;
 const END = { x: 1, y: 0 } as const;

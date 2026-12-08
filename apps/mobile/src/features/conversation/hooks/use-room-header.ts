@@ -5,6 +5,7 @@ import { chatOpenProfiler } from '@/src/features/chat/chatOpenProfiler';
 import { channelScopeParams } from '@/src/features/xyne-ai/model/askAIParams';
 import { useConversationHeaderData } from '@/src/hooks/useConversationHeaderData';
 
+import { memberCountLabel } from '../model/channel-info';
 import { roomKindOf, roomTitle, type RoomKind } from '../model/room-title';
 
 type RoomHeaderModel = {
@@ -19,14 +20,8 @@ type RoomHeaderModel = {
   isPrivateChannel: boolean;
   onOpenInfo: () => void;
   onAskAI: () => void;
+  /** Starts the room's call; the call tray has already asked. */
   onCall: () => void;
-  /** A group call asks first; the classic header's confirmation, shown by the room header. */
-  callConfirmation: {
-    isOpen: boolean;
-    channelName: string;
-    onClose: () => void;
-    onConfirm: () => void;
-  };
 };
 
 /**
@@ -45,11 +40,7 @@ export function useRoomHeader(channelId: string, enabled: boolean): RoomHeaderMo
     dmProfileUserId,
     isOnline,
     memberCount,
-    memberLabel,
     handleCallPress,
-    isCallConfirmationOpen,
-    closeCallConfirmation,
-    confirmGroupCall,
   } = useConversationHeaderData(channelId, { enabled });
 
   if (enabled) {
@@ -59,14 +50,19 @@ export function useRoomHeader(channelId: string, enabled: boolean): RoomHeaderMo
   const kind = roomKindOf(channel?.scopeType);
   const router = useRouter();
   const onOpenInfo = useCallback((): void => {
-    router.push({ pathname: '/(protected)/chat/[channelId]/info', params: { channelId } });
+    // Singular per channel, so a quick second tap on the title never stacks a second Info.
+    router.push(
+      { pathname: '/(protected)/chat/[channelId]/info', params: { channelId } },
+      { dangerouslySingular: (name, params) => `${name}:${String(params['channelId'])}` },
+    );
   }, [channelId, router]);
   const onAskAI = useCallback((): void => {
     router.push({ pathname: '/xyne-ai', params: channelScopeParams(channel) });
   }, [channel, router]);
 
+  // Chosen from the call tray, which is the confirmation, so it starts at once.
   const onCall = useCallback((): void => {
-    void handleCallPress();
+    void handleCallPress({ confirmed: true });
   }, [handleCallPress]);
 
   // Group chats are private by nature; only a private channel shows the lock.
@@ -76,18 +72,12 @@ export function useRoomHeader(channelId: string, enabled: boolean): RoomHeaderMo
     isTitlePending,
     kind,
     title: roomTitle(displayName, kind, isPrivate),
-    subtitle: !isDM && memberCount > 0 ? `${memberCount} ${memberLabel}` : null,
+    subtitle: !isDM && memberCount > 0 ? memberCountLabel(memberCount) : null,
     dmUserId: isDM ? dmProfileUserId : null,
     isOnline,
     isPrivateChannel: isPrivate,
     onOpenInfo,
     onAskAI,
     onCall,
-    callConfirmation: {
-      isOpen: isCallConfirmationOpen,
-      channelName: displayName,
-      onClose: closeCallConfirmation,
-      onConfirm: confirmGroupCall,
-    },
   };
 }

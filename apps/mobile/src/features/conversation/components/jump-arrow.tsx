@@ -14,7 +14,7 @@ import {
   JUMP_ARROW_ICON_SIZE,
   JUMP_ARROW_SHADOW,
   JUMP_ARROW_SIZE,
-} from '../constants';
+} from '../constants/room';
 import { fadeScaleTransition } from '../model/fade-scale-transition';
 import { colorOf } from '../model/token-color';
 import { IconButton } from './icon-button';
@@ -38,30 +38,34 @@ export function ConversationJumpArrow({
   enabled,
   onPress,
   visible,
-}: ChatComposerScrollToBottomButtonProps): ReactElement | null {
+}: ChatComposerScrollToBottomButtonProps): ReactElement {
   const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
-  const offsetStyle = useAnimatedStyle(
-    () => ({ bottom: composerHeight.get() + JUMP_ARROW_GAP }),
+  // Lifted from the bottom by a transform, so following the bar frame by frame
+  // takes no layout pass. It lifts a holder, as the arrow's own transform is its enter and exit scale.
+  const liftStyle = useAnimatedStyle(
+    () => ({ transform: [{ translateY: -(composerHeight.get() + JUMP_ARROW_GAP) }] }),
     [composerHeight],
   );
 
-  if (!enabled || !visible) return null;
-
   return (
-    <Animated.View
-      entering={entering}
-      exiting={exiting}
-      pointerEvents='box-none'
-      style={[styles.anchor, offsetStyle]}
-    >
-      <IconButton
-        label='Scroll to bottom'
-        size={JUMP_ARROW_SIZE}
-        onPress={onPress}
-        className='bg-spaces-surface-raised'
-      >
-        <ChevronDown size={JUMP_ARROW_ICON_SIZE} color={foreground} />
-      </IconButton>
+    <Animated.View pointerEvents='box-none' style={[styles.anchor, liftStyle]}>
+      {enabled && visible ? (
+        <Animated.View
+          entering={entering}
+          exiting={exiting}
+          pointerEvents='box-none'
+          style={styles.arrow}
+        >
+          <IconButton
+            label='Scroll to bottom'
+            size={JUMP_ARROW_SIZE}
+            onPress={onPress}
+            className='bg-spaces-surface-raised'
+          >
+            <ChevronDown size={JUMP_ARROW_ICON_SIZE} color={foreground} />
+          </IconButton>
+        </Animated.View>
+      ) : null}
     </Animated.View>
   );
 }
@@ -69,8 +73,13 @@ export function ConversationJumpArrow({
 const styles = StyleSheet.create({
   anchor: {
     position: 'absolute',
+    bottom: 0,
     left: '50%',
     marginLeft: -JUMP_ARROW_SIZE / 2,
+    width: JUMP_ARROW_SIZE,
+    height: JUMP_ARROW_SIZE,
+  },
+  arrow: {
     width: JUMP_ARROW_SIZE,
     height: JUMP_ARROW_SIZE,
     borderRadius: JUMP_ARROW_SIZE / 2,

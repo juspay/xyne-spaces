@@ -9,20 +9,21 @@ type Sender = {
 };
 
 /**
- * The press handler for a sender's avatar or name: opens the profile actions
- * sheet when one is mounted. Stops the press from reaching the message row
- * beneath.
+ * The press handler for a sender's avatar or name, which opens the profile
+ * actions sheet; null where no sheet is mounted. Stops the press from reaching
+ * the message row beneath.
  */
 export function useOpenSenderProfile({
   userId,
   displayName,
-}: Sender): (event: GestureResponderEvent) => void {
+}: Sender): ((event: GestureResponderEvent) => void) | null {
   const profileActions = useChatUserProfileActionsSheet();
-  return useCallback(
+  const open = useCallback(
     (event: GestureResponderEvent): void => {
       event.stopPropagation();
       profileActions?.openUserProfileActions({ userId, displayName });
     },
     [displayName, profileActions, userId],
   );
+  return profileActions ? open : null;
 }

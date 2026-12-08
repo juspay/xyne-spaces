@@ -13,6 +13,7 @@ import type {
   ChatInitialLoadState,
   ChatListHandle,
 } from '@/src/features/chat/v2/components/chat/chat-list';
+import type { ChatSurfaceSkin } from '@/src/features/chat/v2/components/chat/chat-renderers';
 import { useChatComposerGeometry } from '@/src/features/chat/v2/hooks/use-chat-composer-geometry';
 import { useSendScrollToTail } from '@/src/features/chat/v2/hooks/useSendScrollToTail';
 import { type ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
@@ -57,7 +58,6 @@ import type {
   ChatChannelMessageActionsControllerHandle,
   ScrollToBottomButtonControllerHandle,
 } from './chat-channel-controllers';
-import { threadRoutePathname } from '@/src/features/conversation/thread-route';
 
 const RICH_HYDRATION_AFTER_TRANSITION_DELAY_MS = 420;
 const runAfterFirstPaint = (callback: () => void): { cancel: () => void } => {
@@ -81,7 +81,7 @@ const runAfterFirstPaint = (callback: () => void): { cancel: () => void } => {
   };
 };
 
-export type ChatChannelController = {
+type ChatChannelController = {
   channelId: string;
   conversationId: string | undefined;
   messageId: string | undefined;
@@ -139,21 +139,11 @@ export type ChatChannelController = {
 
 /** Owns all channel-screen state, effects and handlers shared by every chat channel UI. */
 export function useChatChannelController(
-  /** Least height of a replacement composer. Unset keeps the classic input's. */
-  composerMinimumHeight: (
-    safeAreaBottom: number,
-    includeBottomSafeArea: boolean,
-  ) => number = getConversationInputMinimumHeight,
-  {
-    holdComposerWhileOpening = true,
-  }: {
-    /**
-     * Hide the input while the list shows its opening placeholder. A composer
-     * that paints its own opaque surface can stay up and usable instead.
-     */
-    holdComposerWhileOpening?: boolean;
-  } = {},
+  /** A redesigned room's look; unset keeps the classic one. */
+  skin?: ChatSurfaceSkin,
 ): ChatChannelController {
+  const composerMinimumHeight = skin?.composer?.minimumHeight ?? getConversationInputMinimumHeight;
+  const holdComposerWhileOpening = skin?.composer?.holdWhileOpening ?? true;
   useReportNotificationPhase('chat_visible');
   const {
     channelId,
@@ -845,7 +835,7 @@ export function useChatChannelController(
       }
 
       router.push({
-        pathname: threadRoutePathname(),
+        pathname: '/chat/[channelId]/[threadId]',
         params: {
           channelId: conversation.channelId || channelId || '',
           threadId: routeThreadId,

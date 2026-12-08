@@ -20,10 +20,12 @@ import {
   BUBBLE_LIST_ROW_WIDTH,
   BUBBLE_LIST_SHADOW_ROOM,
   BUBBLE_SHADOW,
-} from '../../constants';
+} from '../../constants/bubbles';
 import {
+  LOADING_LOOK,
   bubbleListRowsMaxHeight,
   type BubbleListPlacement,
+  type BubbleLook,
   type ParkedThread,
 } from '../../model/bubbles';
 import { fadeScaleTransition } from '../../model/fade-scale-transition';
@@ -38,6 +40,8 @@ const TRANSITION = fadeScaleTransition({
 
 type BubbleListProps = {
   parked: readonly ParkedThread[];
+  /** Each parked thread's live look, by thread id. */
+  looks: Readonly<Record<string, BubbleLook>>;
   placement: BubbleListPlacement;
   screenWidth: number;
   onOpen: (thread: ParkedThread) => void;
@@ -55,6 +59,7 @@ type BubbleListProps = {
  */
 export function BubbleList({
   parked,
+  looks,
   placement,
   screenWidth,
   onOpen,
@@ -130,7 +135,13 @@ export function BubbleList({
               key={thread.threadId}
               ref={thread.threadId === parked[0]?.threadId ? firstRef : undefined}
             >
-              <BubbleListRow thread={thread} width={rowWidth} onOpen={onOpen} onRemove={onRemove} />
+              <BubbleListRow
+                thread={thread}
+                look={looks[thread.threadId] ?? LOADING_LOOK}
+                width={rowWidth}
+                onOpen={onOpen}
+                onRemove={onRemove}
+              />
             </View>
           ))}
         </ScrollView>
@@ -139,12 +150,7 @@ export function BubbleList({
           accessibilityLabel='Clear all parked threads'
           onPress={onClearAll}
           className='justify-center bg-spaces-surface-raised active:opacity-60'
-          style={{
-            height: BUBBLE_CLEAR_ALL_HEIGHT,
-            borderRadius: BUBBLE_CLEAR_ALL_HEIGHT / 2,
-            paddingHorizontal: BUBBLE_CLEAR_ALL_PADDING_X,
-            boxShadow: BUBBLE_SHADOW,
-          }}
+          style={styles.clearAll}
         >
           <Text className='text-[14px] leading-5 tracking-[-0.14px] text-spaces-muted'>
             Clear all
@@ -154,3 +160,12 @@ export function BubbleList({
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  clearAll: {
+    height: BUBBLE_CLEAR_ALL_HEIGHT,
+    borderRadius: BUBBLE_CLEAR_ALL_HEIGHT / 2,
+    paddingHorizontal: BUBBLE_CLEAR_ALL_PADDING_X,
+    boxShadow: BUBBLE_SHADOW,
+  },
+});

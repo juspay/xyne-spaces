@@ -1,4 +1,5 @@
 import { getLongMessageCollapseModel } from '@/src/features/chat/v2/components/conversation-composer/utils/longMessageCollapse';
+import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 
 import {
   CODE_CHAR_WIDTH,
@@ -19,7 +20,7 @@ import {
   MESSAGE_BODY_CHAR_WIDTH,
   MESSAGE_BODY_LINE_HEIGHT,
   SMART_LINK_GAP,
-} from '../constants';
+} from '../constants/message-rows';
 import { smartLinkLineHeight, splitSmartLinks, type SmartLinkPart } from './smart-link';
 
 /**
@@ -49,6 +50,27 @@ export function splitBodyParts(markdown: string): BodyPart[] {
   );
   const only = parts.length === 1 ? parts[0] : undefined;
   return only?.kind === 'links' && only.segments.length === 1 ? fenced : parts;
+}
+
+type PaintParts = { chips?: readonly BodyPart[]; fences?: readonly BodyPart[] };
+
+// Paint rows are immutable, so a row's parts are split once for the row, its
+// code frames and its size estimate, and go with the row.
+const partsByPaint = new WeakMap<ChatPaintRow, PaintParts>();
+
+/**
+ * A paint row's body as `splitBodyParts` reads it, or with `chips` false as
+ * `splitCodeFences` does (a forward's or a Flow card's words), split once per row.
+ */
+export function bodyPartsOf(row: ChatPaintRow, chips = true): readonly BodyPart[] {
+  let cached = partsByPaint.get(row);
+  if (!cached) {
+    cached = {};
+    partsByPaint.set(row, cached);
+  }
+  const markdown = row.body?.markdown ?? '';
+  if (chips) return (cached.chips ??= splitBodyParts(markdown));
+  return (cached.fences ??= splitCodeFences(markdown));
 }
 
 /** Whether the body draws `url` as a chip, so its preview card would repeat it. */
@@ -124,7 +146,7 @@ export function splitCodeFences(markdown: string): CodeFencePart[] {
 export type CodeTokenKind =
   'plain' | 'keyword' | 'string' | 'number' | 'function' | 'type' | 'comment';
 
-export type CodeToken = { kind: CodeTokenKind; start: number; end: number };
+type CodeToken = { kind: CodeTokenKind; start: number; end: number };
 
 type Grammar = readonly [comment: string | null, quotes: string, keywords: string];
 
@@ -266,11 +288,14 @@ export function codeLines(code: string): string[] {
  * The lines laid out in a frame `frameWidth` wide: the number column
  * (Figma's 34, wider when the numbers need it) and the rows, numbered on
  * each line's first. RN text has no hanging indent, so lines wrap here,
- * where a mono font makes every character the same width.
+ * where a mono font makes every character the same width. With `maxRows`,
+ * only the first rows are laid out (what a folded frame shows, and enough
+ * to tell that it folds).
  */
 export function codeRows(
   lines: readonly string[],
   frameWidth: number,
+  maxRows = Infinity,
 ): { numberWidth: number; rows: Array<Row & { line: number; number: number | null }> } {
   const digits = String(lines.length).length;
   const numberWidth = Math.max(
@@ -278,14 +303,14 @@ export function codeRows(
     CODE_NUMBER_GAP + digits * CODE_CHAR_WIDTH,
   );
   const textWidth = frameWidth - CODE_FRAME_PADDING * 2 - numberWidth - CODE_PANEL_PADDING_RIGHT;
-  const rows = lines.flatMap((text, line) =>
-    wrapCodeLine(text, Math.floor(textWidth / CODE_CHAR_WIDTH)).map((row, index) => ({
-      ...row,
-      line,
-      number: index === 0 ? line + 1 : null,
-    })),
-  );
-  return { numberWidth, rows };
+  const charsPerRow = Math.floor(textWidth / CODE_CHAR_WIDTH);
+  const rows: Array<Row & { line: number; number: number | null }> = [];
+  for (let line = 0; line < lines.length && rows.length < maxRows; line += 1) {
+    wrapCodeLine(lines[line] ?? '', charsPerRow).forEach((row, index) => {
+      rows.push({ ...row, line, number: index === 0 ? line + 1 : null });
+    });
+  }
+  return { numberWidth, rows: rows.length > maxRows ? rows.slice(0, maxRows) : rows };
 }
 
 const BREAK_AFTER = new Set(',;:.()[]{}<>=+-*/&|!?');
@@ -398,7 +423,11 @@ export function estimateCodeBodyHeight(
   return shown.reduce((total, part, index) => {
     const height =
       part.kind === 'code'
-        ? codeFrameHeight(codeRows(codeLines(part.code), bodyWidth).rows.length, false)
+        ? codeFrameHeight(
+            // A folded frame's height is fixed, so rows past the fold need no wrapping.
+            codeRows(codeLines(part.code), bodyWidth, CODE_FOLD_ROWS + 1).rows.length,
+            false,
+          )
         : part.kind === 'links'
           ? smartLinkLineHeight(part.segments, bodyWidth)
           : (part.lines ?? lineCount(part.markdown)) * MESSAGE_BODY_LINE_HEIGHT;

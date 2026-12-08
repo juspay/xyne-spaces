@@ -3,7 +3,6 @@ import {
   memo,
   useCallback,
   useContext,
-  useMemo,
   useSyncExternalStore,
   type ComponentType,
   type ReactElement,
@@ -16,8 +15,15 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { ChannelScopeType, MessageType, parseInitialMessageMd, type User } from '@xyne/shared';
-import { usePendingByMessageId, usePendingStatusByMessageId } from '@xyne/shared/messages';
+import { ChannelScopeType, MessageType, type User } from '@xyne/shared';
+import {
+  getStatus,
+  usePendingByMessageId,
+  usePendingStatusByMessageId,
+  type PendingMessage,
+  type PendingStatus,
+} from '@xyne/shared/messages';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 import { MessageHighlight } from '@/src/components/chat/message-highlight';
 import { haptics } from '@/src/utils/haptics';
@@ -31,6 +37,7 @@ import {
 } from '@/src/features/chat/v2/components/conversation-composer';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import { useZero } from '@/src/hooks/useZero';
+import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import { isFlowJsonHtml } from '@/src/utils/flowJsonMarkdown';
 import { shouldKeepChatPaintPreview } from '@/src/features/chat/v2/components/chat/chat-paint-preview-policy';
 import { retryPendingMessageFromV2 } from '@/src/features/chat/v2/pendingRetryTelemetry';
@@ -63,7 +70,7 @@ const PAINT_PRESSABLE_PRESSED_STYLE: ViewStyle = { opacity: 0.7 };
 const getPaintPressableStyle = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> =>
   pressed ? PAINT_PRESSABLE_PRESSED_STYLE : null;
 
-type InitialMessageSummary = ReturnType<typeof parseInitialMessageMd>;
+type InitialMessageSummary = ReturnType<typeof parseInitialMessageMdCached>;
 
 const hasSpecialSystemMessageUi = (summary: InitialMessageSummary): boolean => {
   if (!summary?.metadata) return false;
@@ -180,13 +187,7 @@ export const useInitialMessageFacts = (
   isForwardedMessage: boolean;
   isFlowJsonMessage: boolean;
 } => {
-  const initialMessageSummary = useMemo(
-    () =>
-      conversation?.initial_message_md
-        ? parseInitialMessageMd(conversation.initial_message_md)
-        : null,
-    [conversation?.initial_message_md],
-  );
+  const initialMessageSummary = parseInitialMessageMdCached(conversation?.initial_message_md);
   const isForwardedMessage = initialMessageSummary?.msgType === MessageType.FORWARDED;
   const isFlowJsonMessage = isFlowJsonHtml(initialMessageSummary?.content ?? '');
   return { initialMessageSummary, isForwardedMessage, isFlowJsonMessage };
@@ -245,19 +246,45 @@ type ChatMessageRowInteractionsArgs = {
   onMessagePress: (conversation: ConversationItem, paintRow: ChatPaintRow) => void;
 };
 
+type ChatMessageRowInteractions = {
+  handlePress: () => void;
+  handleLongPress: () => void;
+};
+
 /** Tap, retry and long-press behaviour shared by every message row layout. */
-export const useChatMessageRowInteractions = ({
+export const useChatMessageRowInteractions = (
+  args: ChatMessageRowInteractionsArgs,
+): ChatMessageRowInteractions => {
+  const pending = usePendingByMessageId(args.item.paint.messageId ?? '');
+  const pendingStatus = usePendingStatusByMessageId(args.item.paint.messageId ?? '');
+  return useChatMessageRowPressHandlers({ ...args, pending, pendingStatus });
+};
+
+/**
+ * `useChatMessageRowInteractions` for a row that already read its pending
+ * entry, so the row subscribes to the pending store once.
+ */
+export const useChatMessageRowInteractionsWithPending = (
+  args: ChatMessageRowInteractionsArgs & { pending: PendingMessage | null },
+): ChatMessageRowInteractions =>
+  useChatMessageRowPressHandlers({
+    ...args,
+    pendingStatus: args.pending ? getStatus(args.pending) : null,
+  });
+
+const useChatMessageRowPressHandlers = ({
   item,
   conversation,
   onMessageLongPress,
   onMessagePress,
-}: ChatMessageRowInteractionsArgs): {
-  handlePress: () => void;
-  handleLongPress: () => void;
-} => {
-  const zero = useZero();
-  const pending = usePendingByMessageId(item.paint.messageId ?? '');
-  const pendingStatus = usePendingStatusByMessageId(item.paint.messageId ?? '');
+  pending,
+  pendingStatus,
+}: ChatMessageRowInteractionsArgs & {
+  pending: PendingMessage | null;
+  pendingStatus: PendingStatus | null;
+}): ChatMessageRowInteractions => {
+  // A ref: `useZero()` is a new proxy every render and would churn `handlePress`.
+  const zeroRef = useLatestRef(useZero());
   // Only intercept the tap when there's something for the user to act on
   // (clock or failed icon showing). In-flight healthy sends (status === null)
   // fall through to the normal tap → open thread behaviour.
@@ -265,7 +292,7 @@ export const useChatMessageRowInteractions = ({
   const handlePress = useCallback((): void => {
     if (!conversation) return;
     if (pending && pendingStatus === 'failed') {
-      retryPendingMessageFromV2(zero, pending, 'conversation_message_row');
+      retryPendingMessageFromV2(zeroRef.current, pending, 'conversation_message_row');
       return;
     }
     if (pending && hasVisiblePendingStatus) {
@@ -281,7 +308,7 @@ export const useChatMessageRowInteractions = ({
     onMessagePress,
     pending,
     pendingStatus,
-    zero,
+    zeroRef,
   ]);
 
   const handleLongPress = useCallback((): void => {
@@ -367,6 +394,10 @@ export const ChatMessageListRow = memo(function ChatMessageListRow({
     onMessageLongPress,
     onMessagePress,
   });
+  const handleLayout = useCallback((): void => {
+    handleTargetRowReady(item.id);
+  }, [handleTargetRowReady, item.id]);
+  const isTargetRow = targetConversationId === item.id;
 
   const shouldHydrateInlineEmoji =
     isRichRenderingEnabled || (item.paint.body?.customEmojiIds.length ?? 0) > 0;
@@ -434,14 +465,15 @@ export const ChatMessageListRow = memo(function ChatMessageListRow({
     </View>
   );
 
+  const rowContent = isTargetRow ? (
+    <MessageHighlight enabled>{paddedContent}</MessageHighlight>
+  ) : (
+    paddedContent
+  );
+
   return (
-    <ChatMessageRowShell
-      rowId={item.id}
-      targetConversationId={targetConversationId}
-      animateEntrance={animateEntrance}
-      handleTargetRowReady={handleTargetRowReady}
-    >
-      {paddedContent}
-    </ChatMessageRowShell>
+    <View {...(isTargetRow ? { onLayout: handleLayout } : {})}>
+      {animateEntrance ? <ChatRowEntrance>{rowContent}</ChatRowEntrance> : rowContent}
+    </View>
   );
 });

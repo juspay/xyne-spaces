@@ -5,8 +5,9 @@ import { getAttachmentMediaKind } from '@/src/components/attachments-viewer/util
 import { useConversationComposer } from '@/src/features/chat/v2/components/conversation-composer';
 import { useMessageAttachmentViewer } from '@/src/features/chat/v2/components/conversation-composer/conversation-composer-attachments';
 
-import { MESSAGE_EXTRAS_GAP } from '../constants';
-import { formatShortRelative } from '../model/relative-time';
+import { MESSAGE_EXTRAS_GAP } from '../constants/message-rows';
+import { useNow } from '../hooks/use-now';
+import { formatShortRelative } from '../model/message-time';
 import { useConversationBodyWidth } from './conversation-palette';
 import { FileCard } from './file-card';
 import { PhotoGrid, type PhotoGridItem } from './photo-grid';
@@ -23,6 +24,7 @@ export const MessageAttachments = memo(function MessageAttachments(): ReactEleme
   const { item, paintRow, allowMediaHydration } = useConversationComposer();
   const { all: attachments, openAttachment } = useMessageAttachmentViewer(item);
   const bodyWidth = useConversationBodyWidth();
+  const now = useNow();
   const { media, files } = useMemo(() => {
     const photos: PhotoGridItem[] = [];
     const rest: typeof attachments = [];
@@ -37,8 +39,8 @@ export const MessageAttachments = memo(function MessageAttachments(): ReactEleme
   if (attachments.length === 0) return null;
 
   const senderName = paintRow?.senderPaintModel.displayName ?? '';
-  // Read as the row renders, like the thread strip's time; it refreshes with the row.
-  const timeLabel = paintRow ? formatShortRelative(paintRow.createdAt, Date.now()) : '';
+  // On the room's shared minute clock, so the label moves on while the row stays memoised.
+  const timeLabel = paintRow ? formatShortRelative(paintRow.createdAt, now) : '';
 
   return (
     <View style={EXTRAS_STYLE}>

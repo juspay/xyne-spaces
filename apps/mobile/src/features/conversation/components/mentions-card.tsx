@@ -15,8 +15,8 @@ import {
   MENTIONS_CARD_RADIUS,
   MENTIONS_CARD_ROW_HEIGHT,
   MENTIONS_CARD_ROW_PADDING_X,
-  TRAY_SHADOW,
-} from '../constants';
+} from '../constants/composer';
+import { TRAY_SHADOW } from '../constants/trays';
 import { fadeScaleTransition } from '../model/fade-scale-transition';
 import { mentionsCardEmptyLabel, mentionsCardListHeight } from '../model/mentions-card';
 import { colorOf } from '../model/token-color';

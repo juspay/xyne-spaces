@@ -1,15 +1,17 @@
-import { memo, useMemo, type ReactElement } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { memo, useMemo, type ReactElement, type ReactNode } from 'react';
+import { Pressable, type GestureResponderEvent } from 'react-native';
 
-import { useChatUserProfileActionsSheet } from '@/src/features/chat/v2/components/chat/chat-user-profile-actions-sheet';
 import { getSenderAvatarFallbackUser } from '@/src/features/chat/v2/paint/chatPaintAvatarFallback';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
-import { AVATAR_GEOMETRY, type AvatarFallbackUser } from '@/src/ui/avatar';
+import { type AvatarFallbackUser } from '@/src/ui/avatar';
 
-import { MESSAGE_AVATAR_SIZE, SELF_FACE_INITIALS_SHARE } from '../constants';
+import {
+  FACE_HIT_SLOP,
+  MESSAGE_AVATAR_SIZE,
+  SELF_FACE_INITIALS_SHARE,
+} from '../constants/message-rows';
 import { useOpenSenderProfile } from '../hooks/use-open-sender-profile';
-import { initialsOf } from '../model/person-face';
-import { PersonFace } from './person-face';
+import { InitialsTile, PersonFace } from './person-face';
 
 type MessageAvatarProps = {
   paintRow: ChatPaintRow;
@@ -19,7 +21,6 @@ type MessageAvatarProps = {
 export const MessageAvatar = memo(function MessageAvatar({
   paintRow,
 }: MessageAvatarProps): ReactElement {
-  const profileActions = useChatUserProfileActionsSheet();
   const sender = paintRow.senderPaintModel;
   const isSelf = sender.isCurrentUser || paintRow.rowKind === 'CURRENT_USER';
 
@@ -39,19 +40,36 @@ export const MessageAvatar = memo(function MessageAvatar({
     />
   );
 
-  if (!profileActions || !sender.senderId) return face;
+  if (!handlePress || !sender.senderId) return face;
 
+  return (
+    <ProfileFaceButton name={sender.displayName} onPress={handlePress}>
+      {face}
+    </ProfileFaceButton>
+  );
+});
+
+/** A face that opens the person's profile actions. */
+export function ProfileFaceButton({
+  name,
+  onPress,
+  children,
+}: {
+  name: string;
+  onPress: (event: GestureResponderEvent) => void;
+  children: ReactNode;
+}): ReactElement {
   return (
     <Pressable
       accessibilityRole='button'
-      accessibilityLabel={`Open ${sender.displayName} profile actions`}
-      hitSlop={6}
-      onPress={handlePress}
+      accessibilityLabel={`Open ${name} profile actions`}
+      hitSlop={FACE_HIT_SLOP}
+      onPress={onPress}
     >
-      {face}
+      {children}
     </Pressable>
   );
-});
+}
 
 type SenderFaceProps = {
   userId: string;
@@ -88,20 +106,11 @@ export const SenderFace = memo(function SenderFace({
     );
   }
   return (
-    <View
-      className='items-center justify-center bg-spaces-identity-self'
-      style={{
-        width: size,
-        height: size,
-        borderRadius: radius ?? size / AVATAR_GEOMETRY.radiusDivisor,
-      }}
-    >
-      <Text
-        className='font-semibold text-spaces-accent-foreground'
-        style={{ fontSize: size * SELF_FACE_INITIALS_SHARE }}
-      >
-        {initialsOf(displayName)}
-      </Text>
-    </View>
+    <InitialsTile
+      name={displayName}
+      size={size}
+      radius={radius}
+      fontSize={size * SELF_FACE_INITIALS_SHARE}
+    />
   );
 });

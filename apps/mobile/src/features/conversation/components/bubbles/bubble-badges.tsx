@@ -1,5 +1,5 @@
 import { memo, useEffect, type ReactElement } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -26,7 +26,7 @@ import {
   BUBBLE_WORKING_SHADOW,
   BUBBLE_WORKING_STEP_MS,
   BUBBLE_WORKING_TOP,
-} from '../../constants';
+} from '../../constants/bubbles';
 
 const DOTS = [0, 1, 2] as const;
 
@@ -77,18 +77,7 @@ export const BubbleWorkingBadge = memo(function BubbleWorkingBadge(): ReactEleme
   }, [still, tick]);
 
   return (
-    <View
-      className='absolute flex-row bg-spaces-surface-raised'
-      style={{
-        left: BUBBLE_WORKING_LEFT,
-        top: BUBBLE_WORKING_TOP,
-        borderRadius: BUBBLE_WORKING_RADIUS,
-        paddingHorizontal: BUBBLE_WORKING_PADDING_X,
-        paddingVertical: BUBBLE_WORKING_PADDING_Y,
-        columnGap: BUBBLE_WORKING_DOT_GAP,
-        boxShadow: BUBBLE_WORKING_SHADOW,
-      }}
-    >
+    <View className='absolute flex-row bg-spaces-surface-raised' style={styles.working}>
       {DOTS.map(index => (
         <WorkingDot key={index} index={index} tick={tick} still={still} />
       ))}
@@ -101,14 +90,27 @@ export function BubbleReadyDot(): ReactElement {
   return (
     <View
       className='absolute border-spaces-background bg-spaces-indicator-positive'
-      style={{
-        left: BUBBLE_READY_LEFT - BUBBLE_READY_RING,
-        top: BUBBLE_READY_TOP - BUBBLE_READY_RING,
-        width: BUBBLE_READY_SIZE + BUBBLE_READY_RING * 2,
-        height: BUBBLE_READY_SIZE + BUBBLE_READY_RING * 2,
-        borderRadius: BUBBLE_READY_SIZE,
-        borderWidth: BUBBLE_READY_RING,
-      }}
+      style={styles.ready}
     />
   );
 }
+
+const styles = StyleSheet.create({
+  working: {
+    left: BUBBLE_WORKING_LEFT,
+    top: BUBBLE_WORKING_TOP,
+    borderRadius: BUBBLE_WORKING_RADIUS,
+    paddingHorizontal: BUBBLE_WORKING_PADDING_X,
+    paddingVertical: BUBBLE_WORKING_PADDING_Y,
+    columnGap: BUBBLE_WORKING_DOT_GAP,
+    boxShadow: BUBBLE_WORKING_SHADOW,
+  },
+  ready: {
+    left: BUBBLE_READY_LEFT - BUBBLE_READY_RING,
+    top: BUBBLE_READY_TOP - BUBBLE_READY_RING,
+    width: BUBBLE_READY_SIZE + BUBBLE_READY_RING * 2,
+    height: BUBBLE_READY_SIZE + BUBBLE_READY_RING * 2,
+    borderRadius: BUBBLE_READY_SIZE,
+    borderWidth: BUBBLE_READY_RING,
+  },
+});

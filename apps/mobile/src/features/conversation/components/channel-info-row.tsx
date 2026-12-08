@@ -1,6 +1,7 @@
 import { ChevronRight } from 'lucide-react-native';
 import type { ReactElement, ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCSSVariable } from 'uniwind';
 
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
@@ -10,7 +11,8 @@ import {
   CHANNEL_INFO_ROW_GAP,
   CHANNEL_INFO_ROW_HEIGHT,
   CHANNEL_INFO_ROW_PADDING_X,
-} from '../constants';
+} from '../constants/channel-info';
+import { colorOf } from '../model/token-color';
 
 type ChannelInfoRowProps = {
   /** The 20 icon, or the members row's faces, drawn by the caller. */
@@ -22,8 +24,6 @@ type ChannelInfoRowProps = {
   value?: string | null;
   /** A control in place of the chevron (the Starred toggle); the row itself then doesn't press. */
   trailing?: ReactNode;
-  /** Text/Lowest, for the chevron. */
-  chevronColor: string;
   /** Without it the row is a plain line (no chevron). */
   onPress?: () => void;
   /** The chevron is for rows that open another screen or sheet. */
@@ -43,12 +43,12 @@ export function ChannelInfoRow({
   caption = false,
   value = null,
   trailing,
-  chevronColor,
   onPress,
   chevron = true,
   destructive = false,
   accessibilityLabel,
 }: ChannelInfoRowProps): ReactElement {
+  const chevronColor = colorOf(useCSSVariable('--color-spaces-subtle'));
   const content = (
     <>
       {leading}

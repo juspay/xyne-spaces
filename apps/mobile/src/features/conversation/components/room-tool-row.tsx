@@ -10,10 +10,10 @@ import {
   TYPING_BAR_TOOLS_SWAP_MS,
   TYPING_BAR_TOOLS_SWAP_SCALE,
   TYPING_BAR_TRAILING_GUTTER,
-} from '../constants';
+} from '../constants/composer';
 import { useRoomDictationStatus } from '../hooks/use-room-dictation';
 import { fadeScaleTransition } from '../model/fade-scale-transition';
-import { toolRowLeading } from '../model/tool-row';
+import { toolRowLeading } from '../model/typing-bar';
 import { RoomFormatStrip } from './room-format-strip';
 import { RoomTools } from './room-tools';
 import { RoomTrailing } from './room-trailing';

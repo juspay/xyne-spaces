@@ -14,7 +14,7 @@ import {
   CALL_LIVE_PADDING_Y,
   CALL_TITLE_LINE_HEIGHT,
   MESSAGE_CARD_FRAME_PADDING,
-} from '../constants';
+} from '../constants/message-rows';
 import { parseJsonRecord } from './json-record';
 import { clockLabel } from './message-time';
 
@@ -51,7 +51,7 @@ type CallMetadata = {
 };
 
 /** A call's participant row, as far as the card needs it. */
-export type CallParticipantRow = {
+type CallParticipantRow = {
   userId: string;
   joinedAt?: number | null | undefined;
   leftAt?: number | null | undefined;
@@ -132,23 +132,6 @@ export function selfJoinedCall(ownRows: readonly CallParticipantRow[] | undefine
  */
 export function isCallActive(messageIsActive: boolean, status: CallStatus | undefined): boolean {
   return messageIsActive && status !== CallStatus.ENDED && status !== CallStatus.CANCELLED;
-}
-
-/**
- * Whether the room machine's state is a call under way, as `useIsInCall`
- * reads it, for a press that needs the state at that moment.
- */
-export function isRoomInCall(stateValue: unknown): boolean {
-  const topState =
-    typeof stateValue === 'object' && stateValue !== null
-      ? (Object.keys(stateValue)[0] ?? 'idle')
-      : stateValue;
-  return (
-    topState === 'initiating' ||
-    topState === 'connecting' ||
-    topState === 'connected' ||
-    topState === 'disconnecting'
-  );
 }
 
 /**

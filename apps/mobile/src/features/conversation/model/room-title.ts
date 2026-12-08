@@ -16,6 +16,11 @@ export function roomTitle(name: string, kind: RoomKind, isPrivate = false): stri
   return kind === 'channel' && !isPrivate ? `#${name}` : name;
 }
 
+/** "Priya" from "Priya Raghavan"; empty for a blank name. */
+export function firstNameOf(name: string): string {
+  return name.trim().split(/\s+/)[0] ?? '';
+}
+
 /**
  * The typing bar's placeholder: "Message #channel", "Message Priya" (first
  * name), the group's name, or a note to self in your own DM.
@@ -26,7 +31,31 @@ export function composerPlaceholder(
   options: { isPrivate?: boolean; isSelfDm?: boolean } = {},
 ): string {
   if (kind === 'dm' && options.isSelfDm) return 'Jot something down';
-  const target =
-    kind === 'dm' ? (name.trim().split(/\s+/)[0] ?? '') : roomTitle(name, kind, options.isPrivate);
+  const target = kind === 'dm' ? firstNameOf(name) : roomTitle(name, kind, options.isPrivate);
   return `Message ${target}`;
+}
+
+/**
+ * Where a thread lives, under its reply count: "in #channel" (or the private
+ * channel's name), "with Priya Raghavan" for a DM or a group, and "in your
+ * notes" for your own DM, so a person never reads like a channel.
+ */
+export function threadPlaceLabel(
+  name: string,
+  kind: RoomKind,
+  options: { isPrivate?: boolean; isSelfDm?: boolean } = {},
+): string {
+  if (kind === 'dm' && options.isSelfDm) return 'in your notes';
+  if (kind === 'channel') return `in ${roomTitle(name, kind, options.isPrivate)}`;
+  return `with ${name}`;
+}
+
+/**
+ * The thread reply's "Also send to …" choice: the channel by name once it is
+ * known, and a person or group chat as the conversation it belongs to.
+ */
+export function alsoSendLabel(name: string, kind: RoomKind): string {
+  if (kind !== 'channel') return 'Also send to conversation';
+  const trimmed = name.trim();
+  return trimmed ? `Also send to #${trimmed}` : 'Also send to channel';
 }

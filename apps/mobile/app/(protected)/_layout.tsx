@@ -1,4 +1,4 @@
-import React, { ReactElement, Suspense, useEffect, useMemo, useState } from 'react';
+import React, { ReactElement, Suspense, useEffect, useMemo } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, usePathname, useSegments } from 'expo-router';
 import { useCSSVariable } from 'uniwind';
@@ -36,13 +36,8 @@ import { GuideReturnBar } from '@/src/features/user-guide/components/guide-retur
 import { isFlagOn, useFlagGeneration } from '@/src/flags';
 // Direct paths rather than the conversation barrel, so the shell imports only
 // what it uses.
-import { BubbleHost } from '@/src/features/conversation/components/bubbles/bubble-host';
-import {
-  ThreadCardRoute,
-  ThreadCardShellBoundary,
-} from '@/src/features/conversation/components/thread-card-shell';
-import { isConversationThreadCard } from '@/src/features/conversation/flag';
-import { THREAD_CARD_SCREEN_OPTIONS } from '@/src/features/conversation/thread-route';
+import { ThreadShellBoundary } from '@/src/features/conversation/components/thread-shell-boundary';
+import { useConversationUi } from '@/src/features/conversation/flag';
 
 const DASHBOARD_WEBVIEW_ROUTE_SEGMENTS = new Set(['canvas', 'rca', 'call', 'channel-canvas']);
 
@@ -51,6 +46,13 @@ const CREATE_WORKSPACE_TRANSITION_MS = 100;
 
 const LazyDashboardWebViewShell = React.lazy(
   () => import('@/src/components/dashboard-webview/DashboardWebViewShell'),
+);
+
+// The redesign's parked-thread bubbles, loaded only when it is on.
+const LazyBubbleHost = React.lazy(() =>
+  import('@/src/features/conversation/components/bubbles/bubble-host').then(m => ({
+    default: m.BubbleHost,
+  })),
 );
 
 // A cold deep link into the protected chat stack must still have the conversation
@@ -82,10 +84,10 @@ function NativeShell(): ReactElement {
   useIncomingShareTarget();
 
   const stackContentBackground = useCSSVariable('--color-background') as string;
-  // The redesigned thread card and its parked bubbles live at this level, over
-  // every screen. Read once per shell: a change to either flag it reads
-  // remounts the shell, see ProtectedShell.
-  const [isThreadCard] = useState(isConversationThreadCard);
+  // The redesigned thread's parked bubbles live at this level, over every
+  // screen. Read once per shell: a change to either flag it reads remounts the
+  // shell, see ProtectedShell.
+  const hasThreadBubbles = useConversationUi();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const callBarVisibility = useIsCallBarVisible();
@@ -119,7 +121,6 @@ function NativeShell(): ReactElement {
 
   return (
     <>
-      {isThreadCard ? <ThreadCardRoute /> : null}
       <EncryptionBootstrapProvider>
         <ZeroProvider>
           <ClearExpiredOwnStatusEffect enabled={canRunPostStartupServices} />
@@ -154,12 +155,6 @@ function NativeShell(): ReactElement {
                     name='quick-look'
                     options={{ presentation: 'transparentModal', animation: 'fade' }}
                   />
-                  {isThreadCard ? (
-                    <Stack.Screen
-                      name='thread/[channelId]/[threadId]'
-                      options={THREAD_CARD_SCREEN_OPTIONS}
-                    />
-                  ) : null}
                   <Stack.Screen
                     name='create-workspace'
                     options={{
@@ -178,7 +173,11 @@ function NativeShell(): ReactElement {
                   <Stack.Screen name='community-join' />
                 </Stack>
               </SafeAreaInsetsProvider>
-              {isThreadCard ? <BubbleHost /> : null}
+              {hasThreadBubbles ? (
+                <Suspense fallback={null}>
+                  <LazyBubbleHost />
+                </Suspense>
+              ) : null}
               <OngoingCallBanner />
             </CallBarVisibilityContext.Provider>
             <GuideReturnBar />
@@ -215,7 +214,7 @@ function ProtectedShell(): ReactElement {
   return (
     <>
       {isFlagOn('ui.conversation') ? (
-        <ThreadCardShellBoundary>{nativeShell}</ThreadCardShellBoundary>
+        <ThreadShellBoundary>{nativeShell}</ThreadShellBoundary>
       ) : (
         nativeShell
       )}

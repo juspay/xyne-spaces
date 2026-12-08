@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { cn } from '@/src/utils/cn';
 
-import { TRAY_ACTION_BUTTON_HEIGHT } from '../constants';
+import { TRAY_ACTION_BUTTON_HEIGHT } from '../constants/composer';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/shared';
 
 type TrayActionButtonProps = {
   label: string;
@@ -39,6 +40,7 @@ export const TrayActionButton = memo(function TrayActionButton({
           'text-[16px] leading-[22px]',
           tone === 'primary' ? 'font-medium text-spaces-accent-foreground' : 'text-spaces-muted',
         )}
+        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >
         {label}
       </Text>

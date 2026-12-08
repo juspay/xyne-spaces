@@ -8,24 +8,51 @@ import {
   BUBBLE_KEYBOARD_CLEARANCE,
   BUBBLE_LIST_GAP,
   BUBBLE_LIST_ROW_HEIGHT,
+  BUBBLE_PARKED_MAX,
   BUBBLE_SIZE,
   BUBBLE_TUCK_DISTANCE,
-} from '../constants';
+} from '../constants/bubbles';
+import type { WindowRect } from './window-rect';
 
-/** A thread put down with the header's "−": what its bubble and list row draw, read when it was parked. */
+/**
+ * A thread put down with the header's "−": only who it is and how it reopens.
+ * What its bubble draws (title, faces, channel) is read live while it is
+ * parked, never kept from the moment it was parked.
+ */
 export type ParkedThread = Readonly<{
   channelId: string;
   threadId: string;
+  /** The route params the room opened it with, so it reopens the same way. */
+  surface?: string | undefined;
+  scopeType?: string | undefined;
+}>;
+
+/** What a parked thread's bubble, list row and toast draw, read live from its conversation and room. */
+export type BubbleLook = Readonly<{
   /** The message the thread hangs off, on one line (threads have no names). */
   title: string;
   /** Where it came from ("#payments-core", a DM's name): what tells two threads of the same people apart. */
   channelName: string;
   /** Agents first, then people in the order they joined the thread. */
   faceIds: readonly string[];
-  /** The route params the room opened it with, so it reopens the same way. */
-  surface?: string | undefined;
-  scopeType?: string | undefined;
 }>;
+
+/** Until its conversation has loaded, a parked thread reads as a thread with no faces. */
+export const LOADING_LOOK: BubbleLook = { title: 'Thread', channelName: '', faceIds: [] };
+
+export function sameLook(a: BubbleLook, b: BubbleLook): boolean {
+  return (
+    a.title === b.title &&
+    a.channelName === b.channelName &&
+    a.faceIds.length === b.faceIds.length &&
+    a.faceIds.every((id, index) => id === b.faceIds[index])
+  );
+}
+
+/** "title, channel", leaving out a channel not known yet. */
+export function bubbleLabel(look: BubbleLook): string {
+  return look.channelName ? `${look.title}, ${look.channelName}` : look.title;
+}
 
 /** The agents running in a thread right now, as its progress feed reports them. */
 export type WorkingAgents = Readonly<{ agentIds: readonly string[]; agentName: string | null }>;
@@ -38,12 +65,19 @@ export type BubbleAgentState =
 
 export const RESTING: BubbleAgentState = { kind: 'resting' };
 
-/** Parks a thread in front: newest first, each thread once. */
+/**
+ * Parks a thread in front: newest first, each thread once, at most `max`
+ * (`BUBBLE_PARKED_MAX`); past that the least recently parked, at the back, goes.
+ */
 export function withParked(
   parked: readonly ParkedThread[],
   thread: ParkedThread,
+  max: number = BUBBLE_PARKED_MAX,
 ): readonly ParkedThread[] {
-  return [thread, ...parked.filter(entry => entry.threadId !== thread.threadId)];
+  return [thread, ...parked.filter(entry => entry.threadId !== thread.threadId)].slice(
+    0,
+    Math.max(max, 1),
+  );
 }
 
 export function withoutParked(
@@ -53,6 +87,33 @@ export function withoutParked(
   return parked.some(entry => entry.threadId === threadId)
     ? parked.filter(entry => entry.threadId !== threadId)
     : parked;
+}
+
+/**
+ * What a parked thread's watch knows of it. `loading` until Zero has answered
+ * from the server (a result of type 'complete'), so nothing is let go on a
+ * cold start or offline before its data arrives.
+ */
+type ParkedThreadPresence = Readonly<{
+  /** Its conversation: still loading, there, or gone (deleted, or no longer readable). */
+  conversation: 'loading' | 'present' | 'missing';
+  /** Your rooms: still loading, or whether its room is among them. */
+  room: 'loading' | 'member' | 'not-member';
+  /**
+   * Whether its room was among yours at some point while it was parked. A
+   * thread in a public room you never joined is readable without being a
+   * member, so only a room you were in and are no longer counts as left.
+   */
+  wasMember: boolean;
+}>;
+
+/**
+ * Whether a parked thread lets itself go: its conversation is gone, or you
+ * have left (or been removed from) its room since it was parked.
+ */
+export function parkedThreadGone(presence: ParkedThreadPresence): boolean {
+  if (presence.conversation === 'missing') return true;
+  return presence.room === 'not-member' && presence.wasMember;
 }
 
 /**
@@ -202,13 +263,11 @@ export function behindDirection(y: number, screenHeight: number): 1 | -1 {
   return y + BUBBLE_SIZE / 2 > screenHeight / 2 ? -1 : 1;
 }
 
-export type ScreenRect = Readonly<{ x: number; y: number; width: number; height: number }>;
-
 /**
  * Whether the dragged bubble's centre is over the close target, give or take
  * its slop, which reaches further above it.
  */
-export function isOverCloseTarget(x: number, y: number, target: ScreenRect): boolean {
+export function isOverCloseTarget(x: number, y: number, target: WindowRect): boolean {
   'worklet';
   const centreX = x + BUBBLE_SIZE / 2;
   const centreY = y + BUBBLE_SIZE / 2;
@@ -315,8 +374,8 @@ export function bubbleListRowsMaxHeight(maxHeight: number): number {
 }
 
 /**
- * Route segments the bubbles stay hidden under: a thread (the card is the
- * thread itself), calls (native and the web call), recordings, the web
+ * Route segments the bubbles stay hidden under: a thread (the bubble is that
+ * thread), calls (native and the web call), recordings, the web
  * canvases, and full-screen viewers and flows.
  */
 const BUBBLE_HIDDEN_SEGMENTS: ReadonlySet<string> = new Set([
@@ -336,7 +395,9 @@ const BUBBLE_HIDDEN_SEGMENTS: ReadonlySet<string> = new Set([
 
 /**
  * Whether parked bubbles float over the screen at `segments`. A ticket screen
- * showing a parked thread (`shownThreadId`) is that thread, so they hide there too.
+ * showing a parked thread (`shownThreadId`) is that thread, so they hide there
+ * too, as on a thread opened from a notification, which stays on the deep-link
+ * route with its id as a param.
  */
 export function bubblesShowOver(
   segments: readonly string[],
@@ -344,6 +405,7 @@ export function bubblesShowOver(
   parkedThreadIds: readonly string[] = [],
 ): boolean {
   if (segments.some(segment => BUBBLE_HIDDEN_SEGMENTS.has(segment))) return false;
+  if (segments.includes('chat-deeplink') && shownThreadId) return false;
   if (segments.includes('[ticketId]') && shownThreadId && parkedThreadIds.includes(shownThreadId)) {
     return false;
   }

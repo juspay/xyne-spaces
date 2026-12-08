@@ -2,7 +2,8 @@ import { memo, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 
 import { getAvatarAccentColor, useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
-import { AVATAR_GEOMETRY, AvatarFace, type AvatarFallbackUser } from '@/src/ui/avatar';
+import { AvatarFace, type AvatarFallbackUser } from '@/src/ui/avatar';
+import { avatarRadius } from '@/src/ui/avatar/avatar.geometry';
 
 import { initialsOf, isGeneratedInitialsPicture } from '../model/person-face';
 
@@ -46,26 +47,56 @@ export const PersonFace = memo(function PersonFace({
   const displayName =
     user?.displayName || user?.name || fallbackUser?.displayName || fallbackUser?.name || '';
   return (
+    <InitialsTile
+      name={displayName}
+      size={size}
+      radius={radius}
+      color={getAvatarAccentColor(userId)}
+      fontSize={Math.max(INITIALS_MIN_FONT_SIZE, Math.round(size * INITIALS_SHARE))}
+      letterSpacing={0.2}
+    />
+  );
+});
+
+type InitialsTileProps = {
+  name: string;
+  size: number;
+  /** Corner radius; the avatar squircle's by default. */
+  radius?: number | undefined;
+  /** The tile's fill, under white initials; without it, your identity colour. */
+  color?: string | undefined;
+  fontSize: number;
+  letterSpacing?: number | undefined;
+};
+
+/** A person's initials on a coloured tile: anyone's accent colour, or your identity colour. */
+export function InitialsTile({
+  name,
+  size,
+  radius,
+  color,
+  fontSize,
+  letterSpacing,
+}: InitialsTileProps): ReactElement {
+  return (
     <View
-      className='items-center justify-center overflow-hidden'
+      className={`items-center justify-center overflow-hidden ${color ? '' : 'bg-spaces-identity-self'}`}
       style={{
         width: size,
         height: size,
-        borderRadius: radius ?? size / AVATAR_GEOMETRY.radiusDivisor,
-        backgroundColor: getAvatarAccentColor(userId),
+        borderRadius: radius ?? avatarRadius(size),
+        ...(color ? { backgroundColor: color } : {}),
       }}
     >
-      {displayName.trim().length > 0 ? (
+      {/* Someone without a name is the bare colour; you without one read "?". */}
+      {!color || name.trim().length > 0 ? (
         <Text
-          className='font-semibold text-white'
-          style={{
-            fontSize: Math.max(INITIALS_MIN_FONT_SIZE, Math.round(size * INITIALS_SHARE)),
-            letterSpacing: 0.2,
-          }}
+          className={`font-semibold ${color ? 'text-white' : 'text-spaces-accent-foreground'}`}
+          style={{ fontSize, ...(letterSpacing === undefined ? {} : { letterSpacing }) }}
         >
-          {initialsOf(displayName)}
+          {initialsOf(name)}
         </Text>
       ) : null}
     </View>
   );
-});
+}

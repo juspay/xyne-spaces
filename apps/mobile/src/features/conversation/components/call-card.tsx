@@ -10,7 +10,6 @@ import {
 import { router } from 'expo-router';
 
 import { useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
-import { useChatUserProfileActionsSheet } from '@/src/features/chat/v2/components/chat/chat-user-profile-actions-sheet';
 import { PaintTimeLabel } from '@/src/features/chat/v2/components/chat/paint-time-label';
 import { AvatarCutout } from '@/src/ui/avatar/avatar-cutout';
 import { avatarGap } from '@/src/ui/avatar/avatar.geometry';
@@ -48,11 +47,9 @@ import {
   CALL_LIVE_PADDING_RIGHT,
   CALL_LIVE_PADDING_Y,
   CALL_MAX_FACES,
-  CARD_UNDER_HEADER_OFFSET,
-  MESSAGE_AVATAR_SIZE,
   MESSAGE_CARD_FRAME_PADDING,
-  PRESSED_OPACITY,
-} from '../constants';
+} from '../constants/message-rows';
+import { FIXED_ROW_MAX_FONT_SCALE, PRESSED_OPACITY } from '../constants/shared';
 import type { CallCardView } from '../hooks/use-call-card';
 import { useNow } from '../hooks/use-now';
 import { useOpenSenderProfile } from '../hooks/use-open-sender-profile';
@@ -60,11 +57,12 @@ import { useSelfFace } from '../hooks/use-self-face';
 import { callCardLine, callFaceStack } from '../model/call-card';
 import { cornerDotLayout } from '../model/face-stack';
 import { lowerMeridiem } from '../model/message-time';
-import { threadRoutePathname } from '../thread-route';
 import { useConversationPalette } from './conversation-palette';
-import { PhoneCancelIcon, PhoneIcon } from './call-icons';
-import { SenderFace } from './message-avatar';
+import { PhoneCancelIcon, PhoneIcon } from './conversation-icons';
+import { ProfileFaceButton, SenderFace } from './message-avatar';
 import {
+  CARD_UNDER_HEADER_STYLE,
+  MESSAGE_AVATAR_COLUMN_STYLE,
   MESSAGE_HEADER_CLASS,
   MESSAGE_HEADER_STYLE,
   MESSAGE_META_TEXT_CLASS,
@@ -73,11 +71,7 @@ import {
 } from './message-row-style';
 import { OverlappingAvatars } from './overlapping-avatars';
 
-/** The "You're in" timer counts seconds. */
 const SECOND_MS = 1000;
-
-const AVATAR_COLUMN_STYLE = { width: MESSAGE_AVATAR_SIZE } as const;
-const CARD_UNDER_HEADER_STYLE = { marginTop: CARD_UNDER_HEADER_OFFSET } as const;
 const HEADER_SPACER_STYLE = { height: CALL_HEADER_HEIGHT } as const;
 const LIVE_STYLE = {
   borderRadius: CALL_CARD_RADIUS,
@@ -167,17 +161,15 @@ export const CallMessage = memo(function CallMessage({
   timeLabel,
 }: CallMessageProps): ReactElement {
   const { starterId, reservesHeader } = view;
-  const profileActions = useChatUserProfileActionsSheet();
   const starter = useStarter(starterId);
-  const openProfile = useOpenSenderProfile({
+  const onOpenProfile = useOpenSenderProfile({
     userId: starterId ?? '',
     displayName: starter.name,
   });
-  const onOpenProfile = profileActions ? openProfile : null;
 
   return (
     <>
-      <View style={AVATAR_COLUMN_STYLE}>
+      <View style={MESSAGE_AVATAR_COLUMN_STYLE}>
         {starterId ? (
           <CallStarterFace userId={starterId} starter={starter} onOpenProfile={onOpenProfile} />
         ) : null}
@@ -224,14 +216,9 @@ function CallStarterFace({
   const face = <SenderFace userId={userId} displayName={starter.name} isSelf={starter.isSelf} />;
   if (!onOpenProfile) return face;
   return (
-    <Pressable
-      accessibilityRole='button'
-      accessibilityLabel={`Open ${starter.name} profile actions`}
-      hitSlop={6}
-      onPress={onOpenProfile}
-    >
+    <ProfileFaceButton name={starter.name} onPress={onOpenProfile}>
       {face}
-    </Pressable>
+    </ProfileFaceButton>
   );
 }
 
@@ -285,7 +272,7 @@ const CallCard = memo(function CallCard({
     (isTranscript: boolean): void => {
       if (!channelId || !conversationId) return;
       router.push({
-        pathname: threadRoutePathname(),
+        pathname: '/chat/[channelId]/[threadId]',
         params: {
           channelId,
           threadId: conversationId,
@@ -356,7 +343,10 @@ function LiveCall({ view }: { view: CallCardView }): ReactElement {
           className='items-center justify-center bg-spaces-indicator-positive'
           style={getJoinStyle}
         >
-          <Text className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-accent-foreground'>
+          <Text
+            className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-accent-foreground'
+            maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+          >
             Join
           </Text>
         </Pressable>
@@ -424,10 +414,13 @@ function EndedCall({
     <View className='bg-spaces-surface' style={ENDED_STYLE}>
       <View className='flex-row items-center' style={HEAD_STYLE}>
         <PhoneCancelIcon color={muted} />
-        <Text className={LINE_CLASS}>Call ended</Text>
+        <Text className={LINE_CLASS} maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}>
+          Call ended
+        </Text>
         <Text
           className='min-w-0 flex-1 text-[12px] font-medium leading-4 text-spaces-foreground'
           numberOfLines={1}
+          maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
         >
           {view.title}
         </Text>
@@ -456,11 +449,11 @@ function EndedCall({
         </View>
         <View className='flex-row' style={ACTIONS_STYLE}>
           {view.state === 'missed' && view.openCatchUp ? (
-            <CallButton label='Catch up' onPress={view.openCatchUp} isPrimary />
+            <CallCardButton label='Catch up' onPress={view.openCatchUp} isPrimary />
           ) : (
-            <CallButton label='AI Notes' onPress={onOpenNotes} />
+            <CallCardButton label='AI Notes' onPress={onOpenNotes} />
           )}
-          <CallButton label='Transcript' onPress={onOpenTranscript} />
+          <CallCardButton label='Transcript' onPress={onOpenTranscript} />
         </View>
       </View>
     </View>
@@ -472,7 +465,7 @@ function EndedCall({
  * outline; Primary fills it with the accent, its outline the same colour so
  * both stand the same size.
  */
-function CallButton({
+function CallCardButton({
   label,
   onPress,
   isPrimary = false,
@@ -500,6 +493,7 @@ function CallButton({
             ? 'text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-accent-foreground'
             : 'text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-foreground'
         }
+        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >
         {label}
       </Text>

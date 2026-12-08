@@ -90,8 +90,7 @@ export const FLAGS = {
     // The new room header has no in-chat search field of its own yet; it
     // ships with the new shell like the other redesigned screens.
     requires: 'ui.shell',
-    // Adds the root thread-card route and changes the chat stack's thread
-    // presentation, which the shell reads once per mount.
+    // Mounts the parked-thread bubbles, which the shell reads once per mount.
     remountsShell: true,
   },
 } as const satisfies Record<string, FlagDefinition>;

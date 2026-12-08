@@ -6,7 +6,7 @@ type Spark4IconProps = {
   color: string;
 };
 
-/** The four-point spark that marks Ask AI in the conversation screens. */
+/** The four-point spark on the swipe-to-Ask-AI pill. */
 export const Spark4Icon = ({ size, color }: Spark4IconProps): ReactElement => (
   <Svg width={size} height={size} viewBox='0 0 20 20' fill='none'>
     <Path

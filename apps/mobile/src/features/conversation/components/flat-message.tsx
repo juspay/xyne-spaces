@@ -7,10 +7,10 @@ import {
   type AccessibilityActionInfo,
   type PressableStateCallbackType,
 } from 'react-native';
-import { ChannelScopeType, MessageType, type User } from '@xyne/shared';
+import { BookmarkEntityType, ChannelScopeType, MessageType, type User } from '@xyne/shared';
+import { getStatus, type PendingMessage } from '@xyne/shared/messages';
 
 import { PaintPreviewText } from '@/src/features/chat/v2/components/chat/chat-paint-row-lite';
-import { useChatUserProfileActionsSheet } from '@/src/features/chat/v2/components/chat/chat-user-profile-actions-sheet';
 import { PaintTimeLabel } from '@/src/features/chat/v2/components/chat/paint-time-label';
 import { ChatRenderProvider } from '@/src/features/chat/v2/components/chat/message-row';
 import {
@@ -20,12 +20,12 @@ import {
 } from '@/src/features/chat/v2/components/conversation-composer';
 import type { LongMessagePresentation } from '@/src/features/chat/v2/components/conversation-composer/long-message-presentation';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
+import { useUserBookmarks } from '@/src/hooks/useUserBookmarks';
 import { activeAttachmentsOf, DELETED_ATTACHMENT_PLACEHOLDER } from '@/src/utils/activeAttachments';
 import { isFlowJsonHtml } from '@/src/utils/flowJsonMarkdown';
 
 import {
   BODY_GUARD_LINE_HEIGHT,
-  CARD_UNDER_HEADER_OFFSET,
   CODE_FRAME_FONT_SIZE,
   CODE_FRAME_RADIUS,
   MESSAGE_CARD_FRAME_PADDING,
@@ -37,19 +37,16 @@ import {
   MESSAGE_AVATAR_SIZE,
   MESSAGE_BODY_LINE_HEIGHT,
   CONTENT_INNER_MARGIN,
-  THREAD_HOOK_RADIUS,
-  THREAD_HOOK_TOP_GAP,
-  THREAD_STRIP_HEIGHT,
   READ_MORE_TEXT_STYLE,
-  LONG_PRESS_DELAY_MS,
-  PRESSED_OPACITY,
-} from '../constants';
+} from '../constants/message-rows';
+import { THREAD_HOOK_RADIUS, THREAD_HOOK_TOP_GAP, THREAD_STRIP_HEIGHT } from '../constants/room';
+import { LONG_PRESS_DELAY_MS, PRESSED_OPACITY } from '../constants/shared';
 import { useOpenSenderProfile } from '../hooks/use-open-sender-profile';
 import { useSenderIsAgent } from '../hooks/use-sender-is-agent';
 import type { AgentPlan } from '../model/agent-plan';
 import { bodyEndsWithGuardLine } from '../model/body-end-guard';
-import { chipsLink, splitBodyParts, splitCodeFences, type BodyPart } from '../model/code-block';
-import { flatCollapse } from '../model/collapse';
+import { bodyPartsOf, chipsLink } from '../model/code-block';
+import { collapseOf } from '../model/collapse';
 import { lowerMeridiem } from '../model/message-time';
 import { parsePullRequestUrl } from '../model/pull-request';
 import { AgentPlanCard } from './agent-plan-card';
@@ -65,6 +62,8 @@ import { MessageAttachments } from './message-attachments';
 import { MessageAvatar } from './message-avatar';
 import {
   getMessageRowStyle,
+  CARD_UNDER_HEADER_STYLE,
+  MESSAGE_AVATAR_COLUMN_STYLE,
   MESSAGE_HEADER_CLASS,
   MESSAGE_HEADER_STYLE,
   MESSAGE_META_TEXT_CLASS,
@@ -91,7 +90,15 @@ const CONTINUATION_ROW_PRESSED_STYLE = {
 } as const;
 
 const EXTRAS_GAP_STYLE = { marginTop: MESSAGE_EXTRAS_GAP } as const;
-const CARD_UNDER_HEADER_STYLE = { marginTop: CARD_UNDER_HEADER_OFFSET } as const;
+
+const THREAD_HOOK_STYLE = {
+  marginTop: THREAD_HOOK_TOP_GAP,
+  marginBottom: THREAD_STRIP_HEIGHT / 2,
+  marginLeft: MESSAGE_AVATAR_SIZE / 2,
+  width: MESSAGE_AVATAR_SIZE / 2 + MESSAGE_GAP,
+  borderBottomLeftRadius: THREAD_HOOK_RADIUS,
+} as const;
+const CONTINUATION_THREAD_HOOK_STYLE = { ...THREAD_HOOK_STYLE, marginTop: 0 } as const;
 
 // A continuation has no header, so its marks sit level with the first line beside the words.
 const MARKS_STYLE = { columnGap: MESSAGE_HEADER_GAP } as const;
@@ -130,6 +137,11 @@ type FlatMessageProps = {
    * words. The row parses it once (see `useRowFlow`), so this never parses.
    */
   plan?: AgentPlan | null | undefined;
+  /**
+   * The message's entry in the pending-send store, null once sent. The row
+   * reads the store once and hands it down, so its parts never subscribe.
+   */
+  pending: PendingMessage | null;
   /** Joins the block above: no avatar or header, words close under the last element. */
   isContinuation?: boolean | undefined;
   /**
@@ -165,6 +177,8 @@ export type FlatMessageContentProps = Omit<
  * arrangement around them is new.
  */
 export const FlatMessage = memo(function FlatMessage(props: FlatMessageProps): ReactElement {
+  // Shared by every row (cached on the list's tokens); provided per row
+  // because the list's own provider sits between the screen and its rows.
   const tokens = useConversationRenderTokens();
 
   return (
@@ -199,6 +213,7 @@ function FlatMessageLayout({
   onThreadPress,
   onTicketPress,
   plan = null,
+  pending,
   isContinuation = false,
   isLifted = false,
   rowRef,
@@ -206,7 +221,6 @@ function FlatMessageLayout({
   onAccessibilityAction,
 }: FlatMessageProps): ReactElement {
   const { summary, forwarded, parentMessage, shouldIgnoreBubblePress } = useConversationComposer();
-  const profileActions = useChatUserProfileActionsSheet();
   const sender = paintRow.senderPaintModel;
   const handleNamePress = useOpenSenderProfile({
     userId: sender.senderId,
@@ -228,11 +242,7 @@ function FlatMessageLayout({
   // Chips are drawn only through the room's body (not a Flow card's) and only
   // from the paint body (a forward's words are its note), as `ConversationMarkdownBody` reads it.
   const drawsChips = !hasFlowJson && !isForward;
-  const bodyParts = useMemo<readonly BodyPart[]>(
-    () =>
-      drawsChips ? splitBodyParts(paintRow.body.markdown) : splitCodeFences(paintRow.body.markdown),
-    [drawsChips, paintRow.body.markdown],
-  );
+  const bodyParts = bodyPartsOf(paintRow, drawsChips);
   const hasCode = bodyParts.some(part => part.kind === 'code');
   const hasSmartLinks = bodyParts.some(part => part.kind === 'links');
   // The lite text has no code frames or chips, so such a body is drawn rich
@@ -271,11 +281,11 @@ function FlatMessageLayout({
   );
   const presentation = useMemo<LongMessagePresentation>(
     () => ({
-      collapse: flatCollapse(paintRow, bodyWidth, bodyParts),
+      collapse: collapseOf(paintRow, bodyWidth, drawsChips),
       readMoreTextStyle: { ...READ_MORE_TEXT_STYLE, color: readMore },
       fade: { color: rowBackground, height: COLLAPSE_FADE_HEIGHT },
     }),
-    [bodyParts, bodyWidth, paintRow, readMore, rowBackground],
+    [bodyWidth, drawsChips, paintRow, readMore, rowBackground],
   );
 
   const handlePress = useCallback((): void => {
@@ -295,7 +305,7 @@ function FlatMessageLayout({
   // a plan's fold, a code block's buttons, chips) are reachable by a screen reader
   // only when the row itself is not one element. A continuation's plan leaves
   // no words to stand for the message, so that row stays one element.
-  const opensProfile = !isContinuation && !!profileActions && !!sender.senderId;
+  const opensProfile = !isContinuation && !!handleNamePress && !!sender.senderId;
   const hasAttachments = useMemo(
     () => activeAttachmentsOf(conversation.initialMessageAttachments).length > 0,
     [conversation.initialMessageAttachments],
@@ -340,7 +350,7 @@ function FlatMessageLayout({
       <Text
         className={isSelf ? MESSAGE_SELF_NAME_TEXT_CLASS : MESSAGE_NAME_TEXT_CLASS}
         numberOfLines={1}
-        {...(profileActions && sender.senderId ? { onPress: handleNamePress } : {})}
+        {...(opensProfile ? { onPress: handleNamePress } : {})}
       >
         {isSelf ? 'You' : sender.displayName}
       </Text>
@@ -394,8 +404,11 @@ function FlatMessageLayout({
         <ConversationComposer.Deleted />
       ) : (
         <>
-          <ConversationComposer.RepliedToThread />
-          <ConversationComposer.Forwarded className='mb-2.5' />
+          {/* Mounted only when they draw (as their own guards read it), so a plain row runs none of their hooks. */}
+          {summary?.showInChannel && parentMessage ? (
+            <ConversationComposer.RepliedToThread />
+          ) : null}
+          {forwarded ? <ConversationComposer.Forwarded className='mb-2.5' /> : null}
           {wordsOutsideSummary ? null : words}
         </>
       )}
@@ -419,7 +432,7 @@ function FlatMessageLayout({
       className='flex-row'
       style={isContinuation && !isLifted ? getContinuationRowStyle : getMessageRowStyle}
     >
-      <View style={{ width: MESSAGE_AVATAR_SIZE }}>
+      <View style={MESSAGE_AVATAR_COLUMN_STYLE}>
         {isContinuation ? null : <MessageAvatar paintRow={paintRow} />}
         {showThread ? (
           // Starts under the avatar (or at the top of a continuation, which has
@@ -427,13 +440,7 @@ function FlatMessageLayout({
           // author's thread. The strip is a fixed height for this.
           <View
             className='flex-1 border-b border-l border-spaces-outline'
-            style={{
-              marginTop: isContinuation ? 0 : THREAD_HOOK_TOP_GAP,
-              marginBottom: THREAD_STRIP_HEIGHT / 2,
-              marginLeft: MESSAGE_AVATAR_SIZE / 2,
-              width: MESSAGE_AVATAR_SIZE / 2 + MESSAGE_GAP,
-              borderBottomLeftRadius: THREAD_HOOK_RADIUS,
-            }}
+            style={isContinuation ? CONTINUATION_THREAD_HOOK_STYLE : THREAD_HOOK_STYLE}
           />
         ) : null}
       </View>
@@ -468,7 +475,7 @@ function FlatMessageLayout({
               </View>
             ) : null}
             {linkPreview ? (
-              <View style={{ marginTop: MESSAGE_EXTRAS_GAP }}>
+              <View style={EXTRAS_GAP_STYLE}>
                 {pullRequest ? (
                   <PullRequestCard
                     preview={linkPreview}
@@ -480,27 +487,32 @@ function FlatMessageLayout({
                 )}
               </View>
             ) : null}
-            <MessageAttachments />
+            {hasAttachments ? <MessageAttachments /> : null}
             {paintRow.allAttachmentsDeleted ? (
               <Text
                 className='text-[16px] italic leading-5 text-spaces-subtle'
-                style={{ marginTop: MESSAGE_EXTRAS_GAP }}
+                style={EXTRAS_GAP_STYLE}
               >
                 {DELETED_ATTACHMENT_PLACEHOLDER}
               </Text>
             ) : null}
-            <SendFailedNote messageId={paintRow.messageId} marginTop={MESSAGE_EXTRAS_GAP} />
+            {pending && getStatus(pending) === 'failed' ? (
+              <SendFailedNote marginTop={MESSAGE_EXTRAS_GAP} />
+            ) : null}
             {hasReactions ? (
-              <View style={{ marginTop: MESSAGE_EXTRAS_GAP }}>
+              <View style={EXTRAS_GAP_STYLE}>
                 <ReactionChips
+                  // Keyed by message, so a recycled row never keeps another message's open sheet.
+                  key={paintRow.messageId}
                   paintRow={paintRow}
+                  isPending={pending !== null}
                   currentUser={currentUser}
                   hydrateCustomEmoji={isRich ? allowInlineEmojiHydration : hydrateInlineEmoji}
                 />
               </View>
             ) : null}
             {showThread ? (
-              <View style={{ marginTop: MESSAGE_EXTRAS_GAP }}>
+              <View style={EXTRAS_GAP_STYLE}>
                 <ThreadStrip
                   paintRow={paintRow}
                   lastActivityAt={conversation.lastActivityAt}
@@ -523,13 +535,21 @@ function EditedMark(): ReactElement | null {
   return <Text className={MESSAGE_META_TEXT_CLASS}>(edited)</Text>;
 }
 
-/** Edited, bookmarked and pinned; each draws nothing when it does not apply. */
+/**
+ * Edited, bookmarked and pinned. The shared bookmark and pin marks are mounted
+ * only when they draw, by their own conditions, so a plain row runs none of
+ * their hooks.
+ */
 function MessageMarks(): ReactElement {
+  const { summary, item } = useConversationComposer();
+  const { isEntityBookmarked } = useUserBookmarks();
+  const messageId = summary?.messageId ?? item.initialMessageId ?? '';
+  const isBookmarked = !!messageId && !!isEntityBookmarked(messageId, BookmarkEntityType.MESSAGE);
   return (
     <>
       <EditedMark />
-      <ConversationComposer.Bookmarked />
-      <ConversationComposer.Pinned />
+      {isBookmarked ? <ConversationComposer.Bookmarked /> : null}
+      {item.pinned ? <ConversationComposer.Pinned /> : null}
     </>
   );
 }

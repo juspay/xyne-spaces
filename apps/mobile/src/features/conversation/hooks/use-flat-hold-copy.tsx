@@ -1,5 +1,5 @@
 import { FlatMessage, type FlatMessageContentProps } from '../components/flat-message';
-import { MESSAGE_PADDING_Y } from '../constants';
+import { MESSAGE_PADDING_Y } from '../constants/message-rows';
 import { useHoldSource } from './use-hold-source';
 
 const NOOP = (): void => undefined;

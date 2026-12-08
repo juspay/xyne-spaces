@@ -16,7 +16,7 @@ import {
   FIND_NOTE_PADDING_TOP,
   FIND_NOTE_PADDING_X,
   FIND_RESULT_ESTIMATED_HEIGHT,
-} from '../constants';
+} from '../constants/room';
 import { useChannelFindMatches, type ChannelFindMatches } from '../hooks/use-channel-find';
 import { findCountLabel, findEmptyLabel, findViewOf, type FindView } from '../model/channel-find';
 import { colorOf } from '../model/token-color';

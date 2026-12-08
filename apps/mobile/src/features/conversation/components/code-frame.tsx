@@ -29,10 +29,12 @@ import {
   CODE_PANEL_RADIUS,
   CODE_SHOW_MORE_STYLE,
   CODE_SHOW_MORE_TEXT_STYLE,
-  ROW_SHADOW,
-} from '../constants';
+  FACE_HIT_SLOP,
+} from '../constants/message-rows';
+import { ROW_SHADOW } from '../constants/shared';
 import { runEndsWithGuardLine } from '../model/body-end-guard';
 import {
+  bodyPartsOf,
   codeLines,
   codeRows,
   codePanelHeight,
@@ -45,7 +47,7 @@ import {
   type BodyPart,
   type FoldedPart,
 } from '../model/code-block';
-import { ChevronBigDownIcon, CopyIcon, DownloadIcon } from './call-icons';
+import { ChevronBigDownIcon, CopyIcon, DownloadIcon } from './conversation-icons';
 import { useConversationBodyWidth, useConversationPalette } from './conversation-palette';
 import { IconButton } from './icon-button';
 import { SmartLinkLine } from './smart-link';
@@ -61,13 +63,19 @@ type MarkdownBodyProps = ComponentProps<typeof ConversationComposerMarkdownBody>
 export function ConversationMarkdownBody(props: MarkdownBodyProps): ReactElement {
   const { markdown, collapsedNumberOfLines, ...rest } = props;
   const bodyWidth = useConversationBodyWidth();
-  const { item, summary } = useConversationComposer();
+  const { item, summary, paintRow } = useConversationComposer();
   // A forward's words are its note, not the paint body the row's card is
   // judged by (see `FlatMessageLayout`), so they keep their plain links.
   const isForward = summary?.msgType === MessageType.FORWARDED;
   const parts = useMemo<readonly BodyPart[]>(
-    () => (isForward ? splitCodeFences(markdown) : splitBodyParts(markdown)),
-    [isForward, markdown],
+    () =>
+      // The row's own body was split already (see `bodyPartsOf`); other words are split here.
+      paintRow && markdown === paintRow.body.markdown
+        ? bodyPartsOf(paintRow, !isForward)
+        : isForward
+          ? splitCodeFences(markdown)
+          : splitBodyParts(markdown),
+    [isForward, markdown, paintRow],
   );
   const shown = useMemo<readonly FoldedPart[]>(
     () =>
@@ -128,15 +136,25 @@ const CodeFrame = memo(function CodeFrame({
   const [expanded, setExpanded] = useState(false);
 
   const lines = useMemo(() => codeLines(code), [code]);
-  const tokens = useMemo(() => tokenizeCode(lines, language), [lines, language]);
-  const { numberWidth, rows } = useMemo(() => codeRows(lines, frameWidth), [lines, frameWidth]);
+  // Folded, the frame lays out only what it shows: 12 rows and a sliver of the
+  // 13th under the fade, which also tells that it folds. Unfolded, every row.
+  const { numberWidth, rows } = useMemo(
+    () => codeRows(lines, frameWidth, expanded ? Infinity : CODE_FOLD_ROWS + 1),
+    [expanded, lines, frameWidth],
+  );
   const folded = !expanded && rows.length > CODE_FOLD_ROWS;
-  // The fold shows 12 rows and a sliver of the 13th under the fade.
-  const shownRows = folded ? rows.slice(0, CODE_FOLD_ROWS + 1) : rows;
+  // Colours run top down (a block comment carries on), so the shown lines are coloured as a prefix.
+  const shownLineCount = (rows[rows.length - 1]?.line ?? -1) + 1;
+  const tokens = useMemo(
+    () => tokenizeCode(lines.slice(0, shownLineCount), language),
+    [language, lines, shownLineCount],
+  );
   const fadeColors = useMemo(
     () => [withAlpha(background, 0), background, background] as const,
     [background],
   );
+  const numberStyle = [styles.number, { width: numberWidth, color: subtle }];
+  const codeStyle = [styles.code, { color: syntax.plain }];
 
   return (
     <View
@@ -189,18 +207,15 @@ const CodeFrame = memo(function CodeFrame({
             .join(', ')}. ${code}`}
           style={[styles.rows, { height: codePanelHeight(rows.length, expanded) }]}
         >
-          {shownRows.map(row => {
+          {rows.map(row => {
             const line = lines[row.line] ?? '';
             return (
               <View key={`${row.line}:${row.start}`} className='flex-row' style={styles.row}>
-                <Text
-                  style={[styles.number, { width: numberWidth, color: subtle }]}
-                  allowFontScaling={false}
-                >
+                <Text style={numberStyle} allowFontScaling={false}>
                   {row.number ?? ''}
                 </Text>
                 <Text
-                  style={[styles.code, { color: syntax.plain }]}
+                  style={codeStyle}
                   numberOfLines={1}
                   ellipsizeMode='clip'
                   allowFontScaling={false}
@@ -236,7 +251,7 @@ const CodeFrame = memo(function CodeFrame({
             <Pressable
               accessibilityRole='button'
               accessibilityLabel='Show more'
-              hitSlop={6}
+              hitSlop={FACE_HIT_SLOP}
               onPress={() => setExpanded(true)}
               className='flex-row items-center bg-spaces-background active:opacity-60'
               style={styles.showMore}

@@ -6,13 +6,13 @@ import { useCSSVariable } from 'uniwind';
 import type { ScheduledBannerViewProps } from '@/src/components/input-composer/upcoming-scheduled-banner';
 
 import {
-  MIN_TOUCH_TARGET,
   SCHEDULED_PILL_GAP,
   SCHEDULED_PILL_HEIGHT,
   SCHEDULED_PILL_ICON_SIZE,
   SCHEDULED_PILL_MARGIN_BOTTOM,
   SCHEDULED_PILL_PADDING_X,
-} from '../constants';
+} from '../constants/composer';
+import { MIN_TOUCH_TARGET } from '../constants/shared';
 import { useNow } from '../hooks/use-now';
 import { scheduledPillAccessibilityLabel, scheduledPillLabel } from '../model/schedule-time';
 import { colorOf } from '../model/token-color';

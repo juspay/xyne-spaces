@@ -7,9 +7,9 @@ import { Portal } from '@/src/components/primitives/portal';
 /**
  * How an overlay draws on Android, which has no separate overlay window:
  * - `inline`: in place, for one already drawn above what it covers;
- * - `portal`: in the app's root portal host, above every screen and the thread
- *   card. It never takes window focus, so the keyboard and the chat list that
- *   follows it are left alone;
+ * - `portal`: in the app's root portal host, above every screen. It never takes
+ *   window focus, so the keyboard and the chat list that follows it are left
+ *   alone;
  * - `modal`: in a transparent modal, which takes window focus while it shows.
  */
 export type AndroidOverlayLayer = 'inline' | 'portal' | 'modal';
@@ -28,7 +28,7 @@ type ConversationOverlayLayerProps = {
 /**
  * Where the conversation's overlays (the hold menu, the "+" tray) draw: a
  * separate window on iOS, so they sit above the composer dock, the headers
- * that carry their own z-index and the thread card's modal; its origin is the
+ * that carry their own z-index and any modal; its origin is the
  * window's. On Android, see `AndroidOverlayLayer`.
  */
 export function ConversationOverlayLayer({

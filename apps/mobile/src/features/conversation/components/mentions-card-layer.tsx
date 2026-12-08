@@ -3,7 +3,8 @@ import { StyleSheet, View } from 'react-native';
 import { useKeyboardState } from 'react-native-keyboard-controller';
 
 import { useBarAnchorRect, type BarAnchor } from '../hooks/use-bar-anchor';
-import { mentionsCardPlacement, type WindowRect } from '../model/mentions-card';
+import { mentionsCardPlacement } from '../model/mentions-card';
+import type { WindowRect } from '../model/window-rect';
 import { ConversationOverlayLayer } from './conversation-overlay-layer';
 
 type MentionsCardLayerProps = {
@@ -13,14 +14,9 @@ type MentionsCardLayerProps = {
 };
 
 /**
- * Where the mentions card draws: above the typing bar, but outside it. The
- * composer dock clips to the bar's own height (and the thread card clips to
- * its corners), so a card inside the bar would be cut off, and on Android
- * would not get touches either. It draws in a full-window layer instead, with
- * its rect read from the bar's: on iOS a full-window overlay, which also sits
- * above the thread card's modal; on Android the app's root portal host, which
- * draws over every screen. Neither takes focus, so the keyboard stays up, and
- * the layer lets every touch outside the card through.
+ * The mentions card, drawn above the typing bar but outside it, as the composer
+ * dock clips to the bar's height: on iOS in a full-window overlay, on Android in
+ * the app's root portal host.
  */
 export function MentionsCardLayer({ anchor, children }: MentionsCardLayerProps): ReactElement {
   const bar = useBarAnchorRect(anchor);

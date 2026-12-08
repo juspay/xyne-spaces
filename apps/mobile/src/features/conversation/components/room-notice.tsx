@@ -1,16 +1,19 @@
 import { memo, type ReactElement } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import type { ChatListNoticeProps } from '@/src/features/chat/v2/components/chat/chat-renderers';
+import type {
+  ChatListEmptyProps,
+  ChatListNoticeProps,
+} from '@/src/features/chat/v2/components/chat/chat-renderers';
 import { haptics } from '@/src/utils/haptics';
 
 import {
-  MIN_TOUCH_TARGET,
   ROOM_NOTICE_ACTION_GAP,
   ROOM_NOTICE_ACTION_HEIGHT,
   ROOM_NOTICE_ACTION_PADDING_X,
   ROOM_NOTICE_GAP,
-} from '../constants';
+} from '../constants/room';
+import { FIXED_ROW_MAX_FONT_SCALE, MIN_TOUCH_TARGET } from '../constants/shared';
 
 /** Up and down to 44; the pill is already wider than that. */
 const RETRY_SLOP_Y = (MIN_TOUCH_TARGET - ROOM_NOTICE_ACTION_HEIGHT) / 2;
@@ -56,11 +59,27 @@ export const RoomNotice = memo(function RoomNotice({
             paddingHorizontal: ROOM_NOTICE_ACTION_PADDING_X,
           }}
         >
-          <Text className='text-[14px] font-medium leading-5 text-spaces-foreground'>
+          <Text
+            className='text-[14px] font-medium leading-5 text-spaces-foreground'
+            maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+          >
             Try again
           </Text>
         </Pressable>
       ) : null}
     </View>
+  );
+});
+
+/**
+ * A room or thread with no messages yet, as a room notice. The channel adds
+ * the nudge the newer chat list uses; a thread's typing bar already says "Reply".
+ */
+export const RoomEmpty = memo(function RoomEmpty({ surface }: ChatListEmptyProps): ReactElement {
+  return (
+    <RoomNotice
+      title='No messages yet'
+      detail={surface === 'channel' ? 'Send the first one to start the conversation.' : undefined}
+    />
   );
 });

@@ -52,24 +52,26 @@ import {
   TYPING_BAR_MAX_LINES,
   TYPING_BAR_PADDING_TOP,
   TYPING_BAR_PLUS_INSET,
-  TYPING_BAR_REPLY_PADDING_Y,
   TYPING_BAR_TOOL_HIT_SLOP,
   TYPING_BAR_TOOL_SIZE,
   TYPING_BAR_TOOLS_SWAP_MS,
   TYPING_BAR_TRAILING_DROP,
   TYPING_BAR_TRAILING_GUTTER,
-} from '../constants';
-import { ThreadReplyFocus } from './thread-reply-focus';
+} from '../constants/composer';
 import { useBarAnchor } from '../hooks/use-bar-anchor';
-import { useRoomDictationControls, useRoomDictationStatus } from '../hooks/use-room-dictation';
+import {
+  RoomDictationProvider,
+  useRoomDictationControls,
+  useRoomDictationStatus,
+} from '../hooks/use-room-dictation';
 import { openPlusTray, PLUS_TRAY_CLOSED, type PlusTrayState } from '../model/plus-tray';
 import { colorOf } from '../model/token-color';
 import { fieldTrailingInset, typingBarAction, typingBarPlaceholder } from '../model/typing-bar';
 import { IconButton } from './icon-button';
+import { LinkTray } from './link-tray';
 import { PlusTray } from './plus-tray';
 import { RoomAlsoSendRow } from './room-also-send-row';
 import { RoomAttachmentStrip } from './room-attachment-strip';
-import { RoomDictationProvider } from './room-dictation-provider';
 import { RoomEditStrip } from './room-edit-strip';
 import { RoomMentions } from './room-mentions';
 import { RoomOfflineBanner } from './room-offline-banner';
@@ -122,10 +124,7 @@ const PLUS_OUT = FadeOut.duration(TYPING_BAR_TOOLS_SWAP_MS);
 /** The draft's attachments, as tiles inside the field. */
 const ATTACHMENTS = <RoomAttachmentStrip />;
 
-type RoomTypingBarProps = ComponentProps<typeof ConversationInput> & {
-  /** The thread card's reply bar: its own padding, none of the screen's safe area. */
-  reply?: boolean;
-};
+type RoomTypingBarProps = ComponentProps<typeof ConversationInput>;
 
 /**
  * Whether the field keeps its focus while the tray holds the keyboard. Only
@@ -239,7 +238,7 @@ function RoomField({ disabled, onFocus, onBlur, isOpen, plus }: RoomFieldOwnProp
   );
 
   // The next focus opens on the tools, not on a strip left showing;
-  // the link sheet only borrows the focus, so the strip waits for its return.
+  // the link tray only borrows the focus, so the strip waits for its return.
   const handleBlur = useCallback(
     (e: BlurEvent): void => {
       if (!isLinkModalOpen) setIsFormattingVisibleState(false);
@@ -347,7 +346,7 @@ function RoomBarCard({ disabled, onFocus, onBlur }: RoomFieldProps): ReactElemen
 }
 
 /**
- * Figma "Room / Typing bar": a "+" plate and a rounded field with a mic that
+ * Figma "Room / Typing bar": a bare "+" and a rounded field with a mic that
  * becomes Send once there is something to send. Drafts, attachments, mentions,
  * schedule, edit, also-send, offline and twin assist are the shared composer,
  * restyled. Attachments and scheduling open from the "+" tray; formatting,
@@ -364,7 +363,6 @@ function RoomTypingBarComponent({
   onFocus,
   onBlur,
   includeBottomSafeArea = true,
-  reply = false,
 }: RoomTypingBarProps): ReactElement {
   const insets = useSafeAreaInsets();
   const isEditing = editingMessage !== null;
@@ -388,18 +386,15 @@ function RoomTypingBarComponent({
       <View
         className='shrink-0 bg-spaces-background'
         style={{
-          paddingBottom: reply
-            ? TYPING_BAR_REPLY_PADDING_Y
-            : getChatComposerBottomPadding(insets.bottom, includeBottomSafeArea),
-          paddingTop: reply ? TYPING_BAR_REPLY_PADDING_Y : TYPING_BAR_PADDING_TOP,
+          paddingBottom: getChatComposerBottomPadding(insets.bottom, includeBottomSafeArea),
+          paddingTop: TYPING_BAR_PADDING_TOP,
         }}
       >
         <ChatInput.KeyboardLifecycle />
-        {reply ? <ThreadReplyFocus /> : null}
 
         <RoomAlsoSendRow />
         <ChatInput.EmojiPicker />
-        <ChatInput.LinkModal />
+        <LinkTray />
         {agentSessionId ? (
           <AgentProgressIndicator
             sessionId={agentSessionId}
@@ -419,13 +414,12 @@ export const RoomTypingBar = memo(RoomTypingBarComponent);
 RoomTypingBar.displayName = 'RoomTypingBar';
 
 /**
- * A thread's reply bar: the room bar with the thread placeholder ("Reply…").
- * In the card (no screen safe area) it has the reply padding; on a full screen
- * (the ticket's Thread tab) the room's, clear of the home indicator.
+ * A thread's reply bar: the room bar with the thread placeholder ("Reply…"),
+ * clear of the home indicator like the room's.
  */
 export function ThreadTypingBar({
   placeholder: _classicPlaceholder,
   ...props
-}: ComponentProps<typeof ConversationInput>): ReactElement {
-  return <RoomTypingBar {...props} reply={props.includeBottomSafeArea === false} />;
+}: RoomTypingBarProps): ReactElement {
+  return <RoomTypingBar {...props} />;
 }

@@ -28,7 +28,8 @@ import {
   TICKET_TITLE_LINE_HEIGHT,
   TICKET_TRAILING_GAP,
   TICKET_UNASSIGNED_ICON_SIZE,
-} from '../constants';
+} from '../constants/message-rows';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/shared';
 import {
   ticketCardLabel,
   ticketCardModel,
@@ -125,7 +126,12 @@ export const TicketCard = memo(function TicketCard({
       <View className='flex-row items-center justify-between' style={TOP_LINE_STYLE}>
         <View className='min-w-0 shrink flex-row items-center' style={LEAD_STYLE}>
           <StatusGlyph glyph={model.status.glyph} />
-          <Text className='shrink text-spaces-subtle' style={NUMBER_STYLE} numberOfLines={1}>
+          <Text
+            className='shrink text-spaces-subtle'
+            style={NUMBER_STYLE}
+            numberOfLines={1}
+            maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+          >
             {model.number}
           </Text>
         </View>
@@ -147,6 +153,7 @@ export const TicketCard = memo(function TicketCard({
         className='text-[16px] font-medium tracking-[-0.24px] text-spaces-foreground'
         style={TITLE_STYLE}
         numberOfLines={1}
+        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >
         {model.title}
       </Text>

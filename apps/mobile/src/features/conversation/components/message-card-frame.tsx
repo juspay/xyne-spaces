@@ -8,7 +8,8 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { LONG_PRESS_DELAY_MS, MESSAGE_CARD_FRAME_PADDING, PRESSED_OPACITY } from '../constants';
+import { MESSAGE_CARD_FRAME_PADDING } from '../constants/message-rows';
+import { LONG_PRESS_DELAY_MS, PRESSED_OPACITY } from '../constants/shared';
 
 type MessageCardFrameProps = Pick<
   PressableProps,

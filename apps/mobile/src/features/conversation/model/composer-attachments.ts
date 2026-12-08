@@ -1,3 +1,4 @@
+import { formatFileSize } from '@/src/components/chat/message/message-attachments.utils';
 import type { ComposerAttachment } from '@/src/components/input-composer/input-composer.types';
 
 /** How the typing bar draws a draft attachment: a picture tile, a video tile or a file chip. */
@@ -34,4 +35,14 @@ export function composerAttachmentLabel(
   const base = `${KIND_LABEL[kind]}, ${name}`;
   if (phase === 'failed') return `${base}, upload failed`;
   return phase === 'uploading' ? `${base}, uploading` : base;
+}
+
+/** "PDF · 1.2 MB · Name" under a file's title; the size and sender drop out when unknown. */
+export function fileCardSubtitle(
+  typeLabel: string,
+  sizeBytes: number | null | undefined,
+  senderName: string,
+): string {
+  const size = typeof sizeBytes === 'number' && sizeBytes > 0 ? formatFileSize(sizeBytes) : '';
+  return [typeLabel, size, senderName].filter(Boolean).join(' · ');
 }

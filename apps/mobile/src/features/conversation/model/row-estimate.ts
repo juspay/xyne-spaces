@@ -18,16 +18,16 @@ import {
   MESSAGE_EXTRAS_GAP,
   MESSAGE_PADDING_Y,
   PULL_REQUEST_TITLE_MAX_LINES,
-  REACTION_CHIP_HEIGHT,
   READ_MORE_BLOCK_HEIGHT,
   SYSTEM_EVENT_LINE_HEIGHT,
   SYSTEM_EVENT_PADDING_X,
   SYSTEM_EVENT_PADDING_Y,
-  THREAD_STRIP_HEIGHT,
-} from '../constants';
+} from '../constants/message-rows';
+import { REACTION_CHIP_HEIGHT } from '../constants/reactions';
+import { THREAD_STRIP_HEIGHT } from '../constants/room';
 import { callCardHeight } from './call-card';
-import { chipsLink, estimateCodeBodyHeight, splitBodyParts, type BodyPart } from './code-block';
-import { flatCollapse } from './collapse';
+import { bodyPartsOf, chipsLink, estimateCodeBodyHeight, type BodyPart } from './code-block';
+import { collapseOf } from './collapse';
 import { isContinuationRow } from './grouping';
 import { knownAspectRatio, photoGridLayout } from './photo-grid';
 import { parsePullRequestUrl, pullRequestCardHeight } from './pull-request';
@@ -74,7 +74,7 @@ export function estimateFlatMessageHeight(
   const text = (row.body?.plainText ?? row.plainPreviewText).trim();
   const reactionCount = row.reactionPreview?.totalCount ?? row.reactionSummaryCount;
   const replyCount = row.replyPreview?.count ?? row.replyCount;
-  const parts = splitBodyParts(row.body?.markdown ?? '');
+  const parts = bodyPartsOf(row);
 
   const extras =
     estimateAttachmentsHeight(row.mediaPlaceholder, bodyWidth) +
@@ -82,7 +82,7 @@ export function estimateFlatMessageHeight(
     (reactionCount > 0 ? REACTION_CHIP_HEIGHT + MESSAGE_EXTRAS_GAP : 0) +
     (replyCount > 0 ? THREAD_STRIP_HEIGHT + MESSAGE_EXTRAS_GAP : 0);
 
-  const collapse = flatCollapse(row, bodyWidth, parts);
+  const collapse = collapseOf(row, bodyWidth);
   const readMore = collapse.isCollapsible ? READ_MORE_BLOCK_HEIGHT : 0;
   // A body with code blocks or smart links is drawn in parts (see `ConversationMarkdownBody`), and so measured in them.
   const words = parts.some(part => part.kind !== 'prose')
@@ -167,7 +167,7 @@ function estimateAttachmentsHeight(
 export function estimateCardsHeight(
   row: ChatPaintRow,
   hasWords: boolean,
-  parts: readonly BodyPart[] = splitBodyParts(row.body?.markdown ?? ''),
+  parts: readonly BodyPart[] = bodyPartsOf(row),
 ): number {
   // A ticket's title is one line however long, so its card is always the same height.
   const ticket = row.ticketPreview
@@ -182,9 +182,18 @@ export function estimateCardsHeight(
   return ticket + link + MESSAGE_EXTRAS_GAP;
 }
 
+let lastLayout: { windowWidth: number; layout: FlatTextLayout } | null = null;
+
+/** The flat body's layout on a screen `windowWidth` wide, worked out once per width. */
 export function flatTextLayout(windowWidth: number): FlatTextLayout {
-  const bodyWidth = flatBodyWidth(windowWidth);
-  return { bodyWidth, charsPerLine: estimateCharsPerLine(bodyWidth) };
+  if (lastLayout?.windowWidth !== windowWidth) {
+    const bodyWidth = flatBodyWidth(windowWidth);
+    lastLayout = {
+      windowWidth,
+      layout: { bodyWidth, charsPerLine: estimateCharsPerLine(bodyWidth) },
+    };
+  }
+  return lastLayout.layout;
 }
 
 /** The flat body's width on a screen `windowWidth` wide. */

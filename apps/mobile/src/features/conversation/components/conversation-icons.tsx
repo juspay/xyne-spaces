@@ -8,7 +8,7 @@ import {
   CODE_SHOW_MORE_ICON_SIZE,
   SMART_LINK_ICON_SIZE,
   SYSTEM_GROUP_CHEVRON_SIZE,
-} from '../constants';
+} from '../constants/message-rows';
 
 type IconProps = {
   color: string;

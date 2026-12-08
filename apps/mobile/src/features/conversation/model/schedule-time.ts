@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 
-import { clockLabel, dayMonthOf } from './message-time';
+import { clockLabel, dayMonthOf, MS_PER_DAY } from './message-time';
 
 /**
  * How the room writes a scheduled message's send time: the tray's choices
@@ -10,7 +10,6 @@ import { clockLabel, dayMonthOf } from './message-time';
 
 /** date-fns pattern: the weekday's three letters ("Wed"). */
 const WEEKDAY_PATTERN = 'EEE';
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 /** Up to this many days out the pill names the weekday; further, the date. */
 const WEEKDAY_DAYS = 6;
 

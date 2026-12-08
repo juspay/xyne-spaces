@@ -6,7 +6,7 @@ import {
   CHANNEL_INFO_GROUP_GAP,
   CHANNEL_INFO_GROUP_INSET_X,
   CHANNEL_INFO_GROUP_TITLE_GAP,
-} from '../constants';
+} from '../constants/channel-info';
 
 type ChannelInfoGroupProps = {
   title: string;

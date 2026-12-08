@@ -14,7 +14,7 @@ import {
   TYPING_BAR_TOOL_HIT_SLOP,
   TYPING_BAR_TOOL_SIZE,
   TYPING_BAR_TOOLS_SWAP_MS,
-} from '../constants';
+} from '../constants/composer';
 import { useMountAccessibilityFocus } from '../hooks/use-mount-accessibility-focus';
 import { colorOf } from '../model/token-color';
 import { IconButton } from './icon-button';

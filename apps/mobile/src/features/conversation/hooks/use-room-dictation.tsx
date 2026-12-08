@@ -1,4 +1,16 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { AppState } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 
 import { useChatInputHandlers } from '@/src/components/input-composer';
 import { composerNativeSetValue } from '@/src/components/input-composer/utils/conversation-input.utils';
@@ -25,6 +37,7 @@ type RoomDictationControls = {
  * Dictation for the typing bar. It runs only on an empty field, so it starts
  * from nothing and writes through the editor like a restored draft does.
  * Typing while it listens stops it; the editor echoing its own writes does not.
+ * It stops, keeping the words, once the room is covered or the app goes to the background.
  */
 export function useRoomDictation(): { status: DictationStatus; controls: RoomDictationControls } {
   const { inputRef } = useChatInputHandlers();
@@ -46,8 +59,11 @@ export function useRoomDictation(): { status: DictationStatus; controls: RoomDic
 
   const onNativeText = useCallback(
     (next: string): void => {
-      setTextState(next);
-      if (latest.current.status === 'idle') {
+      const idle = latest.current.status === 'idle';
+      // Typed text only matters as dictation's starting point, and the mic is
+      // only offered on a blank field, so idle keystrokes skip the re-render.
+      if (!idle || next.trim() === '') setTextState(next);
+      if (idle) {
         pending.current = [];
         return;
       }
@@ -57,6 +73,14 @@ export function useRoomDictation(): { status: DictationStatus; controls: RoomDic
     },
     [latest],
   );
+
+  useFocusEffect(useCallback(() => (): void => latest.current.interrupt(), [latest]));
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'background') latest.current.interrupt();
+    });
+    return (): void => subscription.remove();
+  }, [latest]);
 
   const controls = useMemo<RoomDictationControls>(
     () => ({
@@ -81,8 +105,8 @@ export function useRoomDictation(): { status: DictationStatus; controls: RoomDic
  * Split so the field and "+" (which only hold controls) never re-render while
  * dictation runs; only what shows the status does.
  */
-export const RoomDictationStatusContext = createContext<DictationStatus>('idle');
-export const RoomDictationControlsContext = createContext<RoomDictationControls | null>(null);
+const RoomDictationStatusContext = createContext<DictationStatus>('idle');
+const RoomDictationControlsContext = createContext<RoomDictationControls | null>(null);
 
 export const useRoomDictationStatus = (): DictationStatus => useContext(RoomDictationStatusContext);
 
@@ -92,4 +116,19 @@ export function useRoomDictationControls(): RoomDictationControls {
     throw new Error('useRoomDictationControls must be used within <RoomDictationProvider>');
   }
   return controls;
+}
+
+/**
+ * Owns the bar's dictation. Transcript updates re-render only this provider;
+ * `children` keeps its identity, so only status readers update.
+ */
+export function RoomDictationProvider({ children }: { children: ReactNode }): ReactElement {
+  const { status, controls } = useRoomDictation();
+  return (
+    <RoomDictationControlsContext.Provider value={controls}>
+      <RoomDictationStatusContext.Provider value={status}>
+        {children}
+      </RoomDictationStatusContext.Provider>
+    </RoomDictationControlsContext.Provider>
+  );
 }

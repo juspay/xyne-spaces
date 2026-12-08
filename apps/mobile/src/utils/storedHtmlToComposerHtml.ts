@@ -14,21 +14,7 @@ import {
   resolveUserMentionName,
 } from './mentionLabelUtils';
 import { parseCustomEmojiFromImgAttrs } from './customEmoji';
-import { stripHtmlTags } from './htmlText';
-
-/**
- * Parse key="value" or key='value', decoded, since `escapeAttr` escapes the value again.
- * Each quote ends only its own kind, so a name with an apostrophe stays whole.
- */
-function parseAttrs(attrString: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  const pairRegex = /(\w+(?:-\w+)*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  let m: RegExpExecArray | null;
-  while ((m = pairRegex.exec(attrString)) !== null) {
-    attrs[m[1] ?? ''] = decodeBasicEntities(m[2] ?? m[3] ?? '');
-  }
-  return attrs;
-}
+import { parseHtmlAttrs, stripHtmlTags } from './htmlText';
 
 function escapeAttr(s: string): string {
   return String(s)
@@ -96,7 +82,7 @@ function formatNativeMentionTag(
 const dashboardChannelSpanToMention: HtmlTransformer = html => {
   const re = /<span\s+([^>]*\bdata-channel-mention\b[^>]*)>([\s\S]*?)<\/span>/gi;
   return html.replace(re, (_, attrStr: string, inner: string) => {
-    const attrs = parseAttrs(attrStr);
+    const attrs = parseHtmlAttrs(attrStr);
     const channelId = attrs['data-channel-id'] ?? '';
     const attrChannelName = attrs['data-channel-name'] ?? '';
     const isPrivate = attrs['data-is-private'] ?? 'false';
@@ -121,7 +107,7 @@ const dashboardChannelSpanToMention: HtmlTransformer = html => {
 const dashboardUserSpanToMention: HtmlTransformer = html => {
   const re = /<span\s+([^>]*\bclass\s*=\s*["']chat-input-mention["'][^>]*)>([\s\S]*?)<\/span>/gi;
   return html.replace(re, (_, attrStr: string, inner: string) => {
-    const attrs = parseAttrs(attrStr);
+    const attrs = parseHtmlAttrs(attrStr);
     const userId = attrs['data-user-id'] ?? '';
     const userEmail = attrs['data-user-email'] ?? '';
     const userPicture = attrs['data-user-picture'] ?? '';
@@ -146,7 +132,7 @@ const dashboardGroupSpanToMention: HtmlTransformer = html => {
   const re =
     /<span\s+([^>]*\bclass\s*=\s*["'][^"']*chat-input-group-mention[^"']*["'][^>]*)>([\s\S]*?)<\/span>/gi;
   return html.replace(re, (_, attrStr: string, inner: string) => {
-    const attrs = parseAttrs(attrStr);
+    const attrs = parseHtmlAttrs(attrStr);
     const groupId = attrs['data-group-id'] ?? '';
     const groupName = attrs['data-group-name'] ?? '';
     const groupAlias = attrs['data-group-alias'] ?? '';
@@ -177,7 +163,7 @@ const dashboardSpecialSpanToMention: HtmlTransformer = html => {
   const re =
     /<span\s+([^>]*\bclass\s*=\s*["'][^"']*chat-input-special-mention[^"']*["'][^>]*)>([\s\S]*?)<\/span>/gi;
   return html.replace(re, (_, attrStr: string, inner: string) => {
-    const attrs = parseAttrs(attrStr);
+    const attrs = parseHtmlAttrs(attrStr);
     const mentionType = attrs['data-mention-type'] ?? '';
     const innerDecoded = decodeBasicEntities(inner);
     const cleaned = normalizeMentionName(innerDecoded.trim() || mentionType, '@');
@@ -207,7 +193,7 @@ const stripLiUlOlOpeningAttrs: HtmlTransformer = html => {
 /** Undo `linksToDashboard`: keep href only for enriched input. */
 const simplifyDashboardLinks: HtmlTransformer = html => {
   return html.replace(/<\s*a\s+([^>]*)>([\s\S]*?)<\s*\/\s*a\s*>/gi, (_, attrStr, inner) => {
-    const attrs = parseAttrs(attrStr);
+    const attrs = parseHtmlAttrs(attrStr);
     const href = attrs['href'] ?? '';
     return `<a href="${escapeAttr(href)}">${inner}</a>`;
   });

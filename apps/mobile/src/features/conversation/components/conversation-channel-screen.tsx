@@ -21,15 +21,11 @@ import {
 import { useChatChannelController } from '@/src/features/chat/v2/screens/useChatChannelController';
 
 import { composerPlaceholder, roomKindOf, roomTitle } from '../model/room-title';
+import { ChannelFindProvider } from '../hooks/use-channel-find';
 import { useRoomKeepsTail } from '../hooks/use-room-keeps-tail';
-import { clearHoldSource } from '../model/hold-source-store';
-import { getRoomTypingBarMinimumHeight } from '../model/typing-bar';
-import { CONVERSATION_RENDERERS } from '../renderers';
+import { CONVERSATION_ROOM_SKIN } from '../skin';
 import { CaughtUpMarker } from './caught-up-marker';
-import { ChannelFindProvider } from './channel-find-provider';
 import { FindResults } from './find-results';
-import { HoldMenu } from './hold-menu';
-import { ConversationJumpArrow } from './jump-arrow';
 import { ConversationPaletteProvider } from './conversation-palette';
 import { RoomHeader } from './room-header';
 import { RoomTypingBar } from './room-typing-bar';
@@ -98,11 +94,7 @@ export const ConversationChannelScreen = (): ReactElement => {
     handleMarkUnreadFailure,
     handleActionsSheetOpenChange,
     handleActionsSheetDismiss,
-  } = useChatChannelController(getRoomTypingBarMinimumHeight, {
-    // The typing bar draws its own surface, so it is up and usable from the
-    // first frame rather than an empty slot while the messages arrive.
-    holdComposerWhileOpening: false,
-  });
+  } = useChatChannelController(CONVERSATION_ROOM_SKIN);
 
   // A shared value, so the caption flips without re-rendering the screen and its list.
   const isDraggingPastNewest = useSharedValue(false);
@@ -113,14 +105,11 @@ export const ConversationChannelScreen = (): ReactElement => {
     [isDraggingPastNewest],
   );
 
-  const handleComposerLayout = useRoomKeepsTail(chatListRef, composerGeometry.onComposerLayout);
-
-  // The emoji and forward views close without the hold menu mounted, so the
-  // held row is released here, once the sheet is finally gone.
-  const handleActionsDismiss = useCallback((): void => {
-    clearHoldSource();
-    handleActionsSheetDismiss();
-  }, [handleActionsSheetDismiss]);
+  const handleComposerLayout = useRoomKeepsTail(
+    chatListRef,
+    composerGeometry.onComposerLayout,
+    screenOpenIdentityKey,
+  );
 
   const roomKind = isDM ? 'dm' : roomKindOf(channelType);
   const isPrivateRoom =
@@ -203,7 +192,7 @@ export const ConversationChannelScreen = (): ReactElement => {
                     onInitialLoadComplete={handleChatListInitialLoadComplete}
                     onInitialLoadStateChange={handleChatListInitialLoadStateChange}
                     onOpenPlaceholderChange={handleOpenPlaceholderChange}
-                    renderers={CONVERSATION_RENDERERS}
+                    renderers={CONVERSATION_ROOM_SKIN.rows}
                   />
                 )}
                 <FindResults
@@ -223,7 +212,7 @@ export const ConversationChannelScreen = (): ReactElement => {
         onComposerHeight={composerGeometry.onComposerHeight}
         keyboardGeometry={keyboardGeometry}
         onComposerLayout={handleComposerLayout}
-        intrinsicContentHeight
+        intrinsicContentHeight={CONVERSATION_ROOM_SKIN.composer?.intrinsicHeight === true}
         onShellReady={handleComposerShellReady}
         shellReadyKey={screenOpenIdentityKey}
         scrollToBottomSlot={
@@ -238,7 +227,7 @@ export const ConversationChannelScreen = (): ReactElement => {
               composerHeight={composerGeometry.totalHeight}
               enabled={postPaintReady}
               onPress={handleScrollToBottomPress}
-              button={ConversationJumpArrow}
+              skin={CONVERSATION_ROOM_SKIN}
             />
           </>
         }
@@ -277,8 +266,8 @@ export const ConversationChannelScreen = (): ReactElement => {
         onBeforeMarkUnread={handleBeforeMarkUnread}
         onMarkUnreadFailure={handleMarkUnreadFailure}
         onActionsOpenChange={handleActionsSheetOpenChange}
-        onActionsDismiss={handleActionsDismiss}
-        actionsView={HoldMenu}
+        onActionsDismiss={handleActionsSheetDismiss}
+        skin={CONVERSATION_ROOM_SKIN}
       />
     </View>
   );

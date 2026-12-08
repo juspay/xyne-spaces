@@ -2,8 +2,11 @@ import type { ComponentType, ReactElement, ReactNode } from 'react';
 import type { ChannelScopeType, User } from '@xyne/shared';
 
 import type { DatePillProps } from '@/src/components/chat/date-pill';
+import type { ConversationInputProps } from '@/src/components/input-composer';
+import type { ChatComposerScrollToBottomButtonProps } from '@/src/features/chat/v2/components/chat/chat-composer-dock';
 import type { ChatMessageListRowProps } from '@/src/features/chat/v2/components/chat/chat-message-list-row';
 import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
+import type { MessageActionsViewProps } from '@/src/features/chat/v2/components/message-actions-sheet';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 
 /**
@@ -26,16 +29,21 @@ export type ChatMessageRun = {
 };
 
 export type ThreadMessageRowProps = {
+  messageId: string;
   paintRow: ChatPaintRow;
   conversation: ConversationItem;
   currentUser: User | undefined;
   channelType?: ChannelScopeType | undefined;
   isContentExpanded: boolean;
   /**
-   * What the classic thread draws for this message, with its full gating and
-   * handlers. A renderer returns it for rows it does not restyle.
+   * Draws what the classic thread draws for this message, with its full gating
+   * and handlers. A renderer calls it with its own props for rows it does not
+   * restyle, so the classic row is built only when shown. Stable across rows.
    */
-  classicContent: ReactElement;
+  renderClassic: (props: ThreadMessageRowProps) => ReactElement;
+  /** The classic row joins ticket activity above and below it. */
+  isPreviousTicketActivity: boolean;
+  isNextTicketActivity: boolean;
   /** True once the classic thread would draw the rich composer instead of the paint row. */
   showRichContent: boolean;
   allowMediaHydration: boolean;
@@ -43,8 +51,9 @@ export type ThreadMessageRowProps = {
   /** Inline emoji hydration for the paint row, used while `showRichContent` is false. */
   hydrateInlineEmoji: boolean;
   onContentExpanded: (conversationId: string) => void;
-  onPress: () => void;
-  onLongPress?: (() => void) | undefined;
+  /** Handlers take the message id so they stay stable across rows and renders. */
+  onPress: (messageId: string) => void;
+  onLongPress?: ((messageId: string) => void) | undefined;
   /** Opens the parent ticket from its card, as the classic thread's ticket card does; only on that row. */
   onTicketPress?: (() => void) | undefined;
   /** The message directly above in the thread, when the row may join its block. */
@@ -136,4 +145,50 @@ export type ChatListNoticeProps = {
 
 export type ChatListEmptyProps = {
   surface: 'channel' | 'thread';
+};
+
+/** A header drawn in place of the classic thread header (ChatThread). */
+export type ChatSurfaceHeader = {
+  Header: ComponentType<{ channelId: string; threadId: string; onBack: () => void }>;
+  /** The height the list leaves clear for it, given the top safe-area inset. */
+  height: (insetTop: number) => number;
+};
+
+/** A composer in place of the classic input, with the room it takes. */
+export type ChatSurfaceComposer = {
+  /** The thread's reply input (ChatThread); a room draws its own input. */
+  Input?: ComponentType<ConversationInputProps> | undefined;
+  /** Least height the composer occupies. */
+  minimumHeight: (safeAreaBottom: number, includeBottomSafeArea: boolean) => number;
+  /** See `ChatComposerDock`'s `intrinsicContentHeight`. */
+  intrinsicHeight?: boolean | undefined;
+  /**
+   * False keeps the composer up while the list shows its opening placeholder,
+   * for a composer that paints its own opaque surface. Unset holds it.
+   */
+  holdWhileOpening?: boolean | undefined;
+};
+
+/**
+ * Everything a redesigned surface swaps into the classic thread (ChatThread)
+ * and room (`useChatChannelController` and its controllers). Unset, or any
+ * part left unset, keeps the classic look. Pass a module-level constant so the
+ * surfaces never see a new skin between renders.
+ */
+export type ChatSurfaceSkin = {
+  rows?: ChatRowRenderers | undefined;
+  header?: ChatSurfaceHeader | undefined;
+  composer?: ChatSurfaceComposer | undefined;
+  /** Replaces the bottom-sheet message actions view. */
+  ActionsView?: ComponentType<MessageActionsViewProps> | undefined;
+  /** Called once the actions sheet, and any view it opened, has gone. */
+  onActionsDismiss?: (() => void) | undefined;
+  ScrollToBottomButton?: ComponentType<ChatComposerScrollToBottomButtonProps> | undefined;
+  /** Background class of the thread surface (ChatThread). */
+  surfaceClassName?: string | undefined;
+  /**
+   * A thread of at most this many rows opens at its parent, top-aligned, read
+   * from the top (ChatThread). Unset, every thread opens at its latest reply.
+   */
+  startShortThreadsAtTop?: number | undefined;
 };

@@ -12,7 +12,7 @@ import {
   CODE_BLOCK_PADDING,
   CODE_BLOCK_RADIUS,
   RENDERER_BUBBLE_PADDING,
-} from '../constants';
+} from '../constants/message-rows';
 import type { CodeTokenKind } from '../model/code-block';
 import { flatBodyWidth } from '../model/row-estimate';
 import { colorOf } from '../model/token-color';
@@ -58,7 +58,7 @@ export function ConversationPaletteProvider({
 }: {
   children: ReactNode;
   /**
-   * How much narrower than the window the screen's rows are (the thread card's
+   * How much narrower than the window the screen's rows are (the hold menu's
    * side insets). Omitted, a nested provider keeps its parent's, else 0.
    */
   widthInset?: number;
@@ -219,46 +219,66 @@ export function useConversationBodyWidth(): number {
   return flatBodyWidth(windowWidth - widthInset);
 }
 
+/** The flat tokens, per list tokens and palette: built once and shared by every row. */
+const flatTokensCache = new WeakMap<
+  ChatRenderTokens,
+  WeakMap<ConversationPalette, ChatRenderTokens>
+>();
+
 /**
  * The list's render tokens, re-coloured for the flat layout and re-measured for
  * a body that has no bubble. Without a palette (a row rendered outside the
  * conversation screens) the tokens pass through untouched.
+ *
+ * The base is the list's own tokens, provided below the palette, so the result
+ * is cached on the pair rather than built in the provider.
  */
 export function useConversationRenderTokens(): ChatRenderTokens {
   const base = useChatRenderTokens();
   const palette = useContext(PaletteContext);
+  if (!palette) return base;
+  let byPalette = flatTokensCache.get(base);
+  if (!byPalette) {
+    byPalette = new WeakMap();
+    flatTokensCache.set(base, byPalette);
+  }
+  let tokens = byPalette.get(palette);
+  if (!tokens) {
+    tokens = flatTokens(base, palette);
+    byPalette.set(palette, tokens);
+  }
+  return tokens;
+}
 
-  return useMemo(() => {
-    if (!palette) return base;
-    return {
-      ...base,
-      foreground: palette.foreground,
-      foregroundMuted: palette.muted,
-      mutedForeground: palette.muted,
-      rootTextUser: palette.foreground,
-      rootTextOther: palette.foreground,
-      rootMetaUser: palette.muted,
-      rootAccentUser: palette.mention,
-      linkColor: palette.mention,
-      linkColorUser: palette.mention,
-      actionPrimaryColor: palette.mention,
-      cardBg: palette.surface,
-      // Own forwarded / replied-to-thread blocks; the classic ones derive from the bubble colour.
-      embeddedBgUser: palette.surface,
-      embeddedTitleUser: palette.foreground,
-      embeddedMutedUser: palette.muted,
-      inlineContentMaxWidth:
-        flatBodyWidth(base.windowWidth - palette.widthInset) + RENDERER_BUBBLE_PADDING,
-      mentionPalette: {
-        otherBg: palette.mentionSurface,
-        otherText: palette.mention,
-        currentOtherBg: palette.mentionSurface,
-        currentOtherText: palette.mention,
-        mentionedYouBg: palette.mentionSelfSurface,
-        mentionedYouText: palette.mentionSelf,
-        currentSelfBg: palette.mentionSelfSurface,
-        currentSelfText: palette.mentionSelf,
-      },
-    };
-  }, [base, palette]);
+function flatTokens(base: ChatRenderTokens, palette: ConversationPalette): ChatRenderTokens {
+  return {
+    ...base,
+    foreground: palette.foreground,
+    foregroundMuted: palette.muted,
+    mutedForeground: palette.muted,
+    rootTextUser: palette.foreground,
+    rootTextOther: palette.foreground,
+    rootMetaUser: palette.muted,
+    rootAccentUser: palette.mention,
+    linkColor: palette.mention,
+    linkColorUser: palette.mention,
+    actionPrimaryColor: palette.mention,
+    cardBg: palette.surface,
+    // Own forwarded / replied-to-thread blocks; the classic ones derive from the bubble colour.
+    embeddedBgUser: palette.surface,
+    embeddedTitleUser: palette.foreground,
+    embeddedMutedUser: palette.muted,
+    inlineContentMaxWidth:
+      flatBodyWidth(base.windowWidth - palette.widthInset) + RENDERER_BUBBLE_PADDING,
+    mentionPalette: {
+      otherBg: palette.mentionSurface,
+      otherText: palette.mention,
+      currentOtherBg: palette.mentionSurface,
+      currentOtherText: palette.mention,
+      mentionedYouBg: palette.mentionSelfSurface,
+      mentionedYouText: palette.mentionSelf,
+      currentSelfBg: palette.mentionSelfSurface,
+      currentSelfText: palette.mentionSelf,
+    },
+  };
 }

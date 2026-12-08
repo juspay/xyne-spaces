@@ -491,7 +491,7 @@ export const PaintPreviewText = ({
     [onExpand, row.conversationId],
   );
 
-  const readMoreLink = (
+  const readMoreLink = isCollapsed ? (
     <Pressable
       accessibilityRole='button'
       accessibilityLabel='Read more'
@@ -513,14 +513,13 @@ export const PaintPreviewText = ({
         Read more
       </Text>
     </Pressable>
-  );
-  const readMore = isCollapsed ? (
-    presentation ? (
+  ) : null;
+  const readMore =
+    readMoreLink && presentation ? (
       <ReadMoreWithFade fade={presentation.fade}>{readMoreLink}</ReadMoreWithFade>
     ) : (
       readMoreLink
-    )
-  ) : null;
+    );
 
   if (row.isDeleted) {
     return (

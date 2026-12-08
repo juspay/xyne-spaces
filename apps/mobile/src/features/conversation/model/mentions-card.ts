@@ -7,7 +7,8 @@ import {
   MENTIONS_CARD_PADDING,
   MENTIONS_CARD_ROW_HEIGHT,
   MENTIONS_CARD_SIDE_INSET,
-} from '../constants';
+} from '../constants/composer';
+import type { WindowRect } from './window-rect';
 
 /** What leads a row: the person's face, or an icon in a circle. */
 export type MentionLeading =
@@ -94,12 +95,6 @@ export function mentionsCardListHeight(count: number, maxCardHeight: number): nu
   const rows = Math.min(Math.max(count, 1), MENTIONS_CARD_MAX_ROWS);
   const room = maxCardHeight - MENTIONS_CARD_PADDING * 2;
   return Math.max(MENTIONS_CARD_ROW_HEIGHT, Math.min(rows * MENTIONS_CARD_ROW_HEIGHT, room));
-}
-
-export type WindowRect = Readonly<{ x: number; y: number; width: number; height: number }>;
-
-export function sameWindowRect(a: WindowRect, b: WindowRect): boolean {
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
 type MentionsCardPlacement = Readonly<{

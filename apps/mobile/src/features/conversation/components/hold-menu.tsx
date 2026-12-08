@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react-native';
+import { Phone, Plus } from 'lucide-react-native';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
@@ -25,6 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { XyneAIStarIcon } from '@/src/components/icons';
 import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import type { MessageActionsViewProps } from '@/src/features/chat/v2/components/message-actions-sheet';
 import { haptics } from '@/src/utils/haptics';
@@ -54,17 +55,22 @@ import {
   HOLD_REDUCED_MOTION_MS,
   HOLD_SHADOW,
   HOLD_SIDE_INSET,
-} from '../constants';
+} from '../constants/reactions';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/shared';
 import {
   computeHoldLayout,
   holdMenuCopiedNotice,
+  holdMenuTray,
   orderHoldMenuActions,
-  type HoldRect,
+  type HoldMenuTray,
 } from '../model/hold-menu';
 import { claimHoldHaptic, clearHoldSource, getHoldSource } from '../model/hold-source-store';
 import { colorOf } from '../model/token-color';
+import type { WindowRect } from '../model/window-rect';
 import { ConversationOverlayLayer, type AndroidOverlayLayer } from './conversation-overlay-layer';
 import { ConversationPaletteProvider } from './conversation-palette';
+import { ForwardTray } from './forward-tray';
+import { ReminderTray } from './reminder-tray';
 
 const ENTER_MS = 200;
 const EXIT_MS = 140;
@@ -79,8 +85,19 @@ const ANDROID_LAYER_STYLE =
     ? ({ zIndex: HOLD_ANDROID_Z_INDEX, elevation: HOLD_ANDROID_Z_INDEX } as const)
     : undefined;
 
+/**
+ * The classic actions bring their own icons; where the redesign already draws
+ * the same action elsewhere it uses that picture here too: the app's Xyne
+ * star for Ask AI and the headers' phone for a call.
+ */
+function redesignedIcon(actionId: string, color: string): ReactElement | null {
+  if (actionId === 'ask-ai') return <XyneAIStarIcon size={HOLD_MENU_ICON_SIZE} />;
+  if (actionId === 'start-call') return <Phone size={HOLD_MENU_ICON_SIZE} color={color} />;
+  return null;
+}
+
 type HoldMenuProps = MessageActionsViewProps & {
-  /** Android: a modal inside the thread card, whose clipping would cut off the menu. */
+  /** Android: a modal, for a thread whose list or tab pager would clip the menu. */
   android?: AndroidOverlayLayer;
 };
 
@@ -90,8 +107,9 @@ type HoldMenuProps = MessageActionsViewProps & {
  * above it and the actions below.
  *
  * It replaces only the classic sheet's `actions` view (see `ActionsView` on
- * `MessageActionsSheet`); the sheet still owns forward, the emoji picker, the
- * keyboard wait, back handling and what runs after dismissal.
+ * `MessageActionsSheet`); the sheet still owns the emoji picker, the keyboard
+ * wait, back handling and what runs after dismissal. Remind me and Forward
+ * open trays in the menu's place (see `holdMenuTray`) while the sheet stays open.
  */
 export function HoldMenu({
   target,
@@ -108,11 +126,15 @@ export function HoldMenu({
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [overlaySize, setOverlaySize] = useState<{ width: number; height: number } | null>(null);
   const reduceMotion = useReducedMotion();
-  const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
-  const danger = colorOf(useCSSVariable('--color-spaces-negative'));
+  const [foregroundToken, dangerToken] = useCSSVariable([
+    '--color-spaces-foreground',
+    '--color-spaces-negative',
+  ]);
+  const foreground = colorOf(foregroundToken);
+  const danger = colorOf(dangerToken);
 
   const rootRef = useRef<View>(null);
-  const [rect, setRect] = useState<HoldRect | null>(null);
+  const [rect, setRect] = useState<WindowRect | null>(null);
   const [ready, setReady] = useState(false);
   const [source] = useState(() => getHoldSource(target.message.messageId));
   // The lifted copy is re-laid at the card's width, so its height is its own, not the row's.
@@ -123,12 +145,23 @@ export function HoldMenu({
   const progress = useSharedValue(0);
   const dismissedRef = useRef(false);
   const onDismissedRef = useLatestRef(onDismissed);
+  const [tray, setTray] = useState<HoldMenuTray | null>(null);
+  // What a tray asked to run once the hold is gone (a forward's navigation).
+  const afterTrayRef = useRef<(() => void) | undefined>(undefined);
   const finishDismiss = useCallback((): void => {
     if (dismissedRef.current) return;
     dismissedRef.current = true;
     clearHoldSource();
     onDismissedRef.current();
+    afterTrayRef.current?.();
   }, [onDismissedRef]);
+  const closeTray = useCallback(
+    (afterDismiss?: () => void): void => {
+      afterTrayRef.current = afterDismiss;
+      onRequestClose();
+    },
+    [onRequestClose],
+  );
 
   // Where the overlay and the held row are in the window. Both are read in
   // window coordinates, so it holds wherever the overlay is mounted.
@@ -209,16 +242,21 @@ export function HoldMenu({
     ready &&
     (rect === null || source === undefined || layout.cardHeight === 0 || copyHeight !== null);
 
+  // The hold's feedback comes at once, not after the keyboard settles; a
+  // remount (forward, then back) is the same hold, not a new one.
+  const heldMessageId = target.message.messageId;
+  useEffect(() => {
+    if (isOpen && claimHoldHaptic(heldMessageId)) void haptics.longPress();
+  }, [heldMessageId, isOpen]);
+
   useEffect(() => {
     if (!settled || !isOpen) return;
-    // A remount (forward, then back) is the same hold, not a new one.
-    if (claimHoldHaptic(target.message.messageId)) void haptics.longPress();
     progress.set(
       reduceMotion
         ? withTiming(1, { duration: HOLD_REDUCED_MOTION_MS })
         : withTiming(1, { duration: ENTER_MS, easing: EASE_OUT }),
     );
-  }, [isOpen, progress, reduceMotion, settled, target.message.messageId]);
+  }, [isOpen, progress, reduceMotion, settled]);
 
   // VoiceOver stays inside the menu and starts on its first item.
   useEffect(() => {
@@ -232,7 +270,8 @@ export function HoldMenu({
 
   useEffect(() => {
     if (isOpen) return;
-    if (!settled || reduceMotion) {
+    // A tray has already put the menu away and slid off itself.
+    if (!settled || reduceMotion || tray !== null) {
       finishDismiss();
       return;
     }
@@ -241,7 +280,7 @@ export function HoldMenu({
         if (finished) scheduleOnRN(finishDismiss);
       }),
     );
-  }, [finishDismiss, isOpen, progress, reduceMotion, settled]);
+  }, [finishDismiss, isOpen, progress, reduceMotion, settled, tray]);
 
   useEffect(() => (): void => cancelAnimation(progress), [progress]);
 
@@ -287,8 +326,12 @@ export function HoldMenu({
   }, []);
 
   const blockWidth = (overlaySize?.width ?? windowWidth) - HOLD_SIDE_INSET * 2;
-  // The copy's bodies size themselves from the window less this, like the thread card's rows.
+  // The copy's bodies size themselves from the window less this, as inset rows do.
   const copyWidthInset = windowWidth - blockWidth;
+
+  // The menu's layer goes with the tray up: on Android a modal layer would cover the portal tray.
+  if (tray === 'remind') return <ReminderTray target={target} onClosed={closeTray} />;
+  if (tray === 'forward') return <ForwardTray target={target} onClose={closeTray} />;
 
   return (
     <ConversationOverlayLayer android={android} onRequestClose={onRequestClose}>
@@ -296,7 +339,8 @@ export function HoldMenu({
         ref={rootRef}
         collapsable={false}
         style={[StyleSheet.absoluteFill, ANDROID_LAYER_STYLE]}
-        pointerEvents='box-none'
+        // Closing, it takes no presses: a second tap during the exit would react or act twice.
+        pointerEvents={isOpen ? 'box-none' : 'none'}
         accessibilityViewIsModal
         onAccessibilityEscape={onRequestClose}
         onLayout={handleLayout}
@@ -318,7 +362,7 @@ export function HoldMenu({
               <Animated.View
                 pointerEvents='none'
                 style={[
-                  styles.card,
+                  styles.block,
                   {
                     left: HOLD_SIDE_INSET,
                     width: blockWidth,
@@ -365,7 +409,9 @@ export function HoldMenu({
                       className='flex-1 items-center justify-center rounded-full active:bg-spaces-surface'
                       style={styles.reaction}
                     >
-                      <Text style={styles.emoji}>{emoji}</Text>
+                      <Text style={styles.emoji} maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}>
+                        {emoji}
+                      </Text>
                     </Pressable>
                   ))}
                   <Pressable
@@ -406,6 +452,11 @@ export function HoldMenu({
                           accessibilityRole='button'
                           accessibilityLabel={action.menuLabel}
                           onPress={() => {
+                            const kind = holdMenuTray(action.id);
+                            if (kind !== null) {
+                              setTray(kind);
+                              return;
+                            }
                             action.onPress();
                             const notice = holdMenuCopiedNotice(action.id);
                             if (notice) showMessageToast(notice);
@@ -413,11 +464,14 @@ export function HoldMenu({
                           className='flex-row items-center active:bg-spaces-surface'
                           style={styles.menuRow}
                         >
-                          <View style={styles.menuIcon}>{action.icon}</View>
+                          <View style={styles.menuIcon}>
+                            {redesignedIcon(action.id, foreground) ?? action.icon}
+                          </View>
                           <Text
                             className='text-[16px] leading-[22px] text-spaces-foreground'
                             style={action.variant === 'destructive' ? { color: danger } : undefined}
                             numberOfLines={1}
+                            maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                           >
                             {action.menuLabel}
                           </Text>
@@ -435,13 +489,12 @@ export function HoldMenu({
   );
 }
 
-/** The hold menu for the thread card. */
-export function ThreadCardHoldMenu(props: MessageActionsViewProps): ReactElement {
+/** The hold menu for a thread: the thread screen and the ticket's Thread tab. */
+export function ThreadHoldMenu(props: MessageActionsViewProps): ReactElement {
   return <HoldMenu {...props} android='modal' />;
 }
 
 const styles = StyleSheet.create({
-  card: { position: 'absolute' },
   block: { position: 'absolute' },
   cardShadow: { flex: 1, borderRadius: HOLD_RADIUS, boxShadow: HOLD_CARD_SHADOW },
   cardFill: { flex: 1, borderRadius: HOLD_RADIUS, overflow: 'hidden' },

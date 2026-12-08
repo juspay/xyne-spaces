@@ -15,7 +15,7 @@ import {
   CHANNEL_INFO_TILE_ICON_SIZE,
   CHANNEL_INFO_TILE_RADIUS,
   CHANNEL_INFO_TILE_SIZE,
-} from '../constants';
+} from '../constants/channel-info';
 import type { RoomKind } from '../model/room-title';
 import { PersonFace } from './person-face';
 

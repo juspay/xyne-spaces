@@ -1,7 +1,7 @@
 import { memo, useMemo, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 
-import { BUBBLE_MORE_RADIUS } from '../../constants';
+import { BUBBLE_MORE_RADIUS } from '../../constants/bubbles';
 import { useSelfFace } from '../../hooks/use-self-face';
 import { faceMosaic } from '../../model/bubbles';
 import { SenderFace } from '../message-avatar';

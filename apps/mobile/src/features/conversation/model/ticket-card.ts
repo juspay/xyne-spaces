@@ -1,4 +1,14 @@
+import { FormFieldType, type EtaManagementView } from '@xyne/shared';
+import { format, isValid, parseISO } from 'date-fns';
+
 import type { TicketPreview } from '@/src/features/chat/v2/paint/chatPaint.types';
+import {
+  formatBooleanDisplay,
+  jsonToDisplayString,
+  jsonToStringArray,
+  stripUserPrefix,
+} from '@/src/features/xyne-desks/detail/custom-fields/form-field-helpers';
+import { formatETADisplay } from '@/src/screens/ticket-details/eta-display';
 
 import {
   MESSAGE_CARD_FRAME_PADDING,
@@ -6,8 +16,8 @@ import {
   TICKET_STUB_GAP,
   TICKET_STUB_PADDING_Y,
   TICKET_TITLE_LINE_HEIGHT,
-} from '../constants';
-import { dayMonthOf } from './message-time';
+} from '../constants/message-rows';
+import { dayMonthOf, dayMonthYearOf } from './message-time';
 
 /** Figma "Ticket / Status": Todo dashed, In progress half full, Done full, Blocked red ring. */
 export type TicketStatusGlyph = 'todo' | 'inProgress' | 'done' | 'blocked';
@@ -74,11 +84,9 @@ export function dayMonthLabel(timestamp: number | null | undefined): string {
 }
 
 /** A due date: "15 Oct" this year, "15 Oct 2027" in another; empty for none. */
-export function dueDateLabel(timestamp: number | null | undefined, now = new Date()): string {
+export function dueDateLabel(timestamp: number | null | undefined, now: Date): string {
   const date = dateOf(timestamp);
-  if (!date) return '';
-  const dayMonth = dayMonthOf(date);
-  return date.getFullYear() === now.getFullYear() ? dayMonth : `${dayMonth} ${date.getFullYear()}`;
+  return date ? dayMonthYearOf(date, now) : '';
 }
 
 /**
@@ -127,3 +135,97 @@ export const TICKET_CARD_HEIGHT =
   TICKET_NUMBER_ROW_HEIGHT +
   TICKET_STUB_GAP +
   TICKET_TITLE_LINE_HEIGHT;
+
+/** A small note under the Due row on the ticket page. */
+type EtaNote = { label: string; tone: 'warning' | 'muted' };
+
+/**
+ * The ETA management notes the classic Due row badges (overdue is left to the
+ * row's own red date): planning risk, marked when paused, and an incomplete
+ * estimate.
+ */
+export function etaNotes(view: EtaManagementView | null): EtaNote[] {
+  if (!view) return [];
+  const notes: EtaNote[] = [];
+  if (view.severity === 'PLANNING_RISK') {
+    notes.push({
+      label: view.isPaused ? 'Planning risk (paused)' : 'Planning risk',
+      tone: 'warning',
+    });
+  }
+  if (view.forecastStatus === 'INCOMPLETE') {
+    notes.push({ label: 'Estimate incomplete', tone: 'muted' });
+  }
+  return notes;
+}
+
+/**
+ * The classic planning-risk banner's words, when the risk is active and can be
+ * acknowledged; null otherwise.
+ */
+export function planningRiskNotice(view: EtaManagementView | null): string | null {
+  if (view?.severity !== 'PLANNING_RISK' || view.planningRiskState !== 'ACTIVE') return null;
+  const stage = view.stageDeadline ? ` (${formatETADisplay(view.stageDeadline)})` : '';
+  const due = view.ticketDue ? ` (${formatETADisplay(view.ticketDue)})` : '';
+  const auto = view.autoEnabled
+    ? 'Automatic recalculation is active for this board.'
+    : 'Automatic recalculation is off for this board.';
+  return `The current stage deadline${stage} is later than the ticket due date${due}. ${auto}`;
+}
+
+/** How a custom field is edited: as the classic field editor picks its sheet. */
+type CustomFieldEditor = 'text' | 'number' | 'boolean' | 'single' | 'multi' | 'user' | 'date';
+
+export function customFieldEditor(fieldType: FormFieldType): CustomFieldEditor {
+  switch (fieldType) {
+    case FormFieldType.BOOLEAN:
+      return 'boolean';
+    case FormFieldType.SINGLE_SELECT:
+      return 'single';
+    case FormFieldType.MULTI_SELECT:
+      return 'multi';
+    case FormFieldType.DATE:
+      return 'date';
+    case FormFieldType.USER:
+      return 'user';
+    case FormFieldType.NUMBER:
+      return 'number';
+    default:
+      return 'text';
+  }
+}
+
+/**
+ * A custom field's value as words, as the classic field row shows it: Yes /
+ * No, people by name, a list joined by commas, a date as "15 Oct"; empty
+ * when unset.
+ */
+export function customFieldValueLabel(
+  fieldType: FormFieldType,
+  raw: unknown,
+  nameOf: (userId: string) => string,
+  now: Date,
+): string {
+  if (fieldType === FormFieldType.BOOLEAN) return formatBooleanDisplay(raw);
+  if (fieldType === FormFieldType.USER) {
+    return jsonToStringArray(raw).map(stripUserPrefix).map(nameOf).join(', ');
+  }
+  if (fieldType === FormFieldType.MULTI_SELECT) return jsonToStringArray(raw).join(', ');
+  if (fieldType === FormFieldType.DATE) {
+    const ms = customDateValue(raw);
+    if (ms !== null) return dayMonthYearOf(new Date(ms), now);
+  }
+  return jsonToDisplayString(raw);
+}
+
+/** A date field's stored "2026-10-15" as a time; null when unset or unreadable. */
+export function customDateValue(raw: unknown): number | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const parsed = parseISO(raw.trim());
+  return isValid(parsed) ? parsed.getTime() : null;
+}
+
+/** What a date field stores for a picked day ("2026-10-15"); none clears it. */
+export function customDateSaveValue(ms: number | null): string[] {
+  return ms === null ? [] : [format(new Date(ms), 'yyyy-MM-dd')];
+}

@@ -16,7 +16,6 @@ import { useMentionPress } from './utils/useMentionPress';
 import { buildComposerMarkdownStyle } from './utils/markdownStyle';
 import { useChatRenderTokens } from '@/src/features/chat/v2/components/chat/message-row';
 import { parseFlowJsonParts } from '@/src/utils/flowJsonMarkdown';
-import { threadRoutePathname } from '@/src/features/conversation/thread-route';
 
 type CallMetadata = {
   callId?: string;
@@ -56,7 +55,7 @@ const CallStub = memo((): ReactElement | null => {
     (isTranscript: boolean = false): void => {
       if (!item.channelId || !item.conversationId) return;
       router.push({
-        pathname: threadRoutePathname(),
+        pathname: '/chat/[channelId]/[threadId]',
         params: {
           channelId: item.channelId,
           threadId: item.conversationId,

@@ -16,8 +16,8 @@ import {
   SMART_LINK_LINE_MAX_CHARS,
   SMART_LINK_NAME_CHAR_WIDTH,
   SMART_LINK_STYLE,
-} from '../constants';
-import { parsePullRequestUrl, type PullRequestRef } from './pull-request';
+} from '../constants/message-rows';
+import { pullRequestOf, type PullRequestRef } from './pull-request';
 
 /** A link the words draw as a chip (Figma "Embeds"): a ticket, a pull request or a Figma design. */
 export type SmartLink =
@@ -51,14 +51,14 @@ const CLOSES_LINK = /^[)>\]}"'”’.,;:!?]+/u;
  * shows the ticket only from a trusted one (see `TicketChip`).
  */
 export function smartLinkOf(url: string): SmartLink | null {
-  const pullRequest = parsePullRequestUrl(url);
-  if (pullRequest) return { kind: 'pullRequest', url, pullRequest };
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     return null;
   }
+  const pullRequest = pullRequestOf(parsed);
+  if (pullRequest) return { kind: 'pullRequest', url, pullRequest };
   if (FIGMA_HOSTS.has(parsed.hostname.toLowerCase())) {
     const match = FIGMA_PATH.exec(parsed.pathname);
     return match ? { kind: 'figma', url, fileName: figmaFileName(match[1]) } : null;

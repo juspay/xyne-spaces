@@ -29,9 +29,9 @@ import {
   PHOTO_PLACEHOLDER_ICON_SIZE,
   PHOTO_PLAY_ICON_SIZE,
   PHOTO_PLAY_SIZE,
-  PRESSED_OPACITY,
-  SCRIM_COLOR,
-} from '../constants';
+} from '../constants/message-rows';
+import { PRESSED_OPACITY } from '../constants/shared';
+import { SCRIM_COLOR } from '../constants/trays';
 import { mediaMetadata, photoGridLayout, type PhotoCell } from '../model/photo-grid';
 import { useConversationPalette } from './conversation-palette';
 

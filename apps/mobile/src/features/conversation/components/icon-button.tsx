@@ -4,7 +4,7 @@ import { Pressable, type Insets, type View } from 'react-native';
 import { haptics } from '@/src/utils/haptics';
 import { cn } from '@/src/utils/cn';
 
-import { MIN_TOUCH_TARGET } from '../constants';
+import { MIN_TOUCH_TARGET } from '../constants/shared';
 
 type IconButtonProps = {
   label: string;
@@ -20,6 +20,8 @@ type IconButtonProps = {
   selected?: boolean;
   /** By default, whatever takes the touch area to 44. */
   hitSlop?: number | Insets;
+  /** For a second way to do what a labelled neighbour already does: not a screen-reader stop. */
+  hiddenFromAccessibility?: boolean;
   ref?: Ref<View>;
 };
 
@@ -34,6 +36,7 @@ export function IconButton({
   expanded,
   selected,
   hitSlop,
+  hiddenFromAccessibility = false,
   ref,
 }: IconButtonProps): ReactElement {
   const style = useMemo(() => ({ width: size, height: size }), [size]);
@@ -54,6 +57,9 @@ export function IconButton({
       accessibilityRole='button'
       accessibilityLabel={label}
       {...(state === undefined ? {} : { accessibilityState: state })}
+      {...(hiddenFromAccessibility
+        ? { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' }
+        : {})}
       hitSlop={hitSlop ?? Math.max(0, (MIN_TOUCH_TARGET - size) / 2)}
       disabled={disabled}
       onPressIn={() => void haptics.buttonTap()}

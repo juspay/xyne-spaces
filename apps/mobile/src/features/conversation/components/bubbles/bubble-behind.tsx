@@ -1,8 +1,8 @@
 import { memo, type ReactElement } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 
-import { BUBBLE_BEHIND_DEPTHS, BUBBLE_SHADOW, BUBBLE_SIZE } from '../../constants';
+import { BUBBLE_BEHIND_DEPTHS, BUBBLE_SHADOW, BUBBLE_SIZE } from '../../constants/bubbles';
 
 type BubbleBehindProps = {
   /** 1 is the card right behind the bubble. */
@@ -41,10 +41,7 @@ export const BubbleBehind = memo(function BubbleBehind({
       pointerEvents='none'
       importantForAccessibility='no-hide-descendants'
       accessibilityElementsHidden
-      style={[
-        { position: 'absolute', left: 0, top: 0, width: BUBBLE_SIZE, height: BUBBLE_SIZE },
-        style,
-      ]}
+      style={[styles.slot, style]}
     >
       <View
         className='bg-spaces-surface-raised'
@@ -61,4 +58,8 @@ export const BubbleBehind = memo(function BubbleBehind({
       />
     </Animated.View>
   );
+});
+
+const styles = StyleSheet.create({
+  slot: { position: 'absolute', left: 0, top: 0, width: BUBBLE_SIZE, height: BUBBLE_SIZE },
 });

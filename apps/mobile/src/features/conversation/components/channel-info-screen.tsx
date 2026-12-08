@@ -1,4 +1,3 @@
-import { GroupCallConfirmationSheet } from '@/src/components/call/GroupCallConfirmationSheet';
 import {
   ArrowUpCircle,
   Bell,
@@ -30,6 +29,7 @@ import { useCSSVariable } from 'uniwind';
 import { AddPeopleModal } from '@/src/components/profile/add-people-modal';
 import { PromoteToChannelSheet } from '@/src/components/profile/promote-to-channel-sheet';
 import { LayersIcon } from '@/src/features/bottom-navigation/icons';
+import { Switch } from '@/src/ui/switch';
 
 import {
   CHANNEL_INFO_ACTION_GAP,
@@ -43,20 +43,19 @@ import {
   CHANNEL_INFO_PADDING_TOP,
   CHANNEL_INFO_PADDING_X,
   CHANNEL_INFO_ROW_ICON_SIZE,
-  MIN_TOUCH_TARGET,
-  ROOM_HEADER_BUTTON_ICON_SIZE,
-  ROOM_HEADER_BUTTON_SIZE,
-} from '../constants';
+} from '../constants/channel-info';
+import { ROOM_HEADER_BUTTON_ICON_SIZE, ROOM_HEADER_BUTTON_SIZE } from '../constants/room';
 import { useChannelInfo } from '../hooks/use-channel-info';
 import { useSelfFace } from '../hooks/use-self-face';
 import type { ChannelInfoActionId, ChannelInfoContentRowId } from '../model/channel-info';
+import { roomTitle } from '../model/room-title';
 import { colorOf } from '../model/token-color';
+import { CallTray } from './call-tray';
 import { ChannelInfoAction } from './channel-info-action';
 import { ChannelInfoGroup } from './channel-info-group';
 import { ChannelInfoIdentity } from './channel-info-identity';
 import { ChannelInfoRow } from './channel-info-row';
 import { ChannelSectionTray } from './channel-section-tray';
-import { CompactToggle } from './compact-toggle';
 import { IconButton } from './icon-button';
 import { OverlappingAvatars } from './overlapping-avatars';
 import { PersonFace } from './person-face';
@@ -70,9 +69,7 @@ const CONTENT_ROWS: Readonly<Record<ChannelInfoContentRowId, { label: string; ic
     links: { label: 'Links', icon: Paperclip },
   };
 
-type OpenSheet = 'add' | 'promote' | 'section' | null;
-
-const BACK_HIT_SLOP = (MIN_TOUCH_TARGET - ROOM_HEADER_BUTTON_SIZE) / 2;
+type OpenSheet = 'add' | 'promote' | 'section' | 'call' | null;
 
 /**
  * The redesigned conversation info (Figma "9 · Channel info"), opened from the
@@ -88,12 +85,7 @@ export function ChannelInfoScreen(): ReactElement {
   const info = useChannelInfo(channelId);
   const self = useSelfFace();
   const [openSheet, setOpenSheet] = useState<OpenSheet>(null);
-  const [foregroundToken, subtleToken] = useCSSVariable([
-    '--color-spaces-foreground',
-    '--color-spaces-subtle',
-  ]);
-  const foreground = colorOf(foregroundToken);
-  const subtle = colorOf(subtleToken);
+  const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
   const isDm = info.kind === 'dm';
 
   const contentStyle = useMemo(
@@ -115,7 +107,6 @@ export function ChannelInfoScreen(): ReactElement {
             key={id}
             icon={<Search size={size} color={foreground} />}
             label='Search'
-            color={foreground}
             onPress={info.onSearch}
           />
         );
@@ -125,9 +116,8 @@ export function ChannelInfoScreen(): ReactElement {
             key={id}
             icon={<Phone size={size} color={foreground} />}
             label='Call'
-            color={foreground}
             chevron
-            onPress={info.onCall}
+            onPress={() => setOpenSheet('call')}
           />
         );
       case 'mute':
@@ -142,7 +132,6 @@ export function ChannelInfoScreen(): ReactElement {
               )
             }
             label={info.isMuted ? 'Unmute' : 'Mute'}
-            color={foreground}
             selected={info.isMuted}
             onPress={info.onToggleMute}
           />
@@ -153,7 +142,6 @@ export function ChannelInfoScreen(): ReactElement {
             key={id}
             icon={<Plus size={size} color={foreground} />}
             label='Add'
-            color={foreground}
             onPress={() => setOpenSheet('add')}
           />
         );
@@ -180,12 +168,7 @@ export function ChannelInfoScreen(): ReactElement {
   return (
     <View className='flex-1 bg-spaces-background' style={{ paddingTop: insets.top }}>
       <View className='flex-row items-center' style={styles.bar}>
-        <IconButton
-          label='Back'
-          size={ROOM_HEADER_BUTTON_SIZE}
-          hitSlop={BACK_HIT_SLOP}
-          onPress={() => router.back()}
-        >
+        <IconButton label='Back' size={ROOM_HEADER_BUTTON_SIZE} onPress={() => router.back()}>
           <ChevronLeft size={ROOM_HEADER_BUTTON_ICON_SIZE} color={foreground} />
         </IconButton>
       </View>
@@ -212,12 +195,12 @@ export function ChannelInfoScreen(): ReactElement {
         <ChannelInfoGroup title='In your list'>
           {info.canStar ? (
             <ChannelInfoRow
-              key='starred'
               leading={icon(Star)}
               label='Starred'
-              chevronColor={subtle}
               trailing={
-                <CompactToggle
+                <Switch
+                  size='compact'
+                  offTrack='outline'
                   value={info.isStarred}
                   onValueChange={info.onToggleStar}
                   accessibilityLabel='Starred'
@@ -227,7 +210,6 @@ export function ChannelInfoScreen(): ReactElement {
           ) : null}
           {info.section === null ? null : (
             <ChannelInfoRow
-              key='section'
               leading={
                 <LayersIcon
                   width={CHANNEL_INFO_ROW_ICON_SIZE}
@@ -237,7 +219,6 @@ export function ChannelInfoScreen(): ReactElement {
               }
               label='Section'
               value={info.section}
-              chevronColor={subtle}
               onPress={() => setOpenSheet('section')}
             />
           )}
@@ -248,7 +229,6 @@ export function ChannelInfoScreen(): ReactElement {
             leading={membersLeading}
             label={isDm ? info.name : info.membersLabel}
             caption={!isDm}
-            chevronColor={subtle}
             accessibilityLabel={isDm ? `Profile, ${info.name}` : `Members, ${info.membersLabel}`}
             onPress={info.onOpenMembers}
           />
@@ -260,7 +240,6 @@ export function ChannelInfoScreen(): ReactElement {
               key={id}
               leading={icon(CONTENT_ROWS[id].icon)}
               label={CONTENT_ROWS[id].label}
-              chevronColor={subtle}
               onPress={() => info.onOpenContent(id)}
             />
           ))}
@@ -268,49 +247,39 @@ export function ChannelInfoScreen(): ReactElement {
 
         <ChannelInfoGroup title='About'>
           <ChannelInfoRow
-            key='about'
             leading={icon(info.created === null || isDm ? Info : Clock)}
             label={info.created === null || isDm ? 'About' : info.created}
             accessibilityLabel={info.created === null || isDm ? 'About' : `About, ${info.created}`}
-            chevronColor={subtle}
             onPress={info.onOpenAbout}
           />
-          <ChannelInfoRow
-            key='settings'
-            leading={icon(Settings)}
-            label='Settings'
-            chevronColor={subtle}
-            onPress={info.onOpenSettings}
-          />
+          <ChannelInfoRow leading={icon(Settings)} label='Settings' onPress={info.onOpenSettings} />
           {info.canPromoteToChannel ? (
             <ChannelInfoRow
-              key='promote'
               leading={icon(ArrowUpCircle)}
               label='Promote to channel'
-              chevronColor={subtle}
               onPress={() => setOpenSheet('promote')}
             />
           ) : null}
           {info.canLeaveChannel ? (
             <ChannelInfoRow
-              key='leave'
               leading={icon(X)}
               label='Leave channel'
               chevron={false}
               destructive
-              chevronColor={subtle}
               onPress={info.onLeave}
             />
           ) : null}
         </ChannelInfoGroup>
       </ScrollView>
 
-      <GroupCallConfirmationSheet
-        isOpen={info.callConfirmation.isOpen}
-        onClose={info.callConfirmation.onClose}
-        onConfirm={info.callConfirmation.onConfirm}
-        channelName={info.name}
-      />
+      {openSheet === 'call' ? (
+        <CallTray
+          roomName={roomTitle(info.name, info.kind, info.isPrivateChannel)}
+          isDm={isDm}
+          onRoomCall={info.onCall}
+          onClosed={() => setOpenSheet(null)}
+        />
+      ) : null}
       <AddPeopleModal
         isOpen={openSheet === 'add'}
         onClose={() => setOpenSheet(null)}

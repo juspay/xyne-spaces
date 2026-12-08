@@ -1,5 +1,3 @@
-import { formatShortRelative } from './relative-time';
-
 export function replyCountLabel(count: number): string {
   return `${count} ${count === 1 ? 'reply' : 'replies'}`;
 }
@@ -19,9 +17,4 @@ export function stripRepliers(replierIds: readonly string[], max: number): strin
     if (latestFirst.length === max) break;
   }
   return latestFirst.reverse();
-}
-
-/** When the thread last moved, as a short relative time ("10m ago"); empty without one. */
-export function stripTime(lastActivityAt: number | undefined, nowMs: number): string {
-  return lastActivityAt ? formatShortRelative(lastActivityAt, nowMs) : '';
 }
