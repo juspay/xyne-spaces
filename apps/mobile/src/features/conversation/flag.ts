@@ -8,7 +8,7 @@ import { isFlagOn } from '@/src/flags';
  * v3 takes precedence. Pinned per mount like the flags it reads: components
  * use `useConversationUi`.
  */
-export const isConversationUi = (): boolean => isFlagOn('ui.conversation') && !isChatV3Enabled();
+const isConversationUi = (): boolean => isFlagOn('ui.conversation') && !isChatV3Enabled();
 
 /** `isConversationUi`, read once and pinned for the component's mount. */
 export function useConversationUi(): boolean {

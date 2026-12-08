@@ -122,11 +122,13 @@ export function useDictation(
     session.current = current;
     setStatus('listening');
 
-    const { granted, canAskAgain } = await Speech.requestPermissionsAsync();
-    if (!granted) {
+    // A failed request counts as a refusal, without an alert or a rejection.
+    const permission = await Speech.requestPermissionsAsync().catch(() => null);
+    if (!permission?.granted) {
+      current.end();
       session.current = null;
       setStatus('idle');
-      if (!canAskAgain) showPermissionAlert(permissionMessage);
+      if (permission?.canAskAgain === false) showPermissionAlert(permissionMessage);
       return;
     }
     // Stopped or cancelled while the permission prompt was up: the recogniser

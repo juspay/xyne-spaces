@@ -35,7 +35,7 @@ import { haptics } from '@/src/utils/haptics';
 import { showMessageToast } from '@/src/utils/toast';
 
 import { ROOM_HEADER_BUTTON_ICON_SIZE, ROOM_HEADER_BUTTON_SIZE } from '../constants/room';
-import { PRESSED_OPACITY } from '../constants/shared';
+import { PRESSED_OPACITY } from '../constants/interaction';
 import {
   TICKET_PAGE_BAR_HEIGHT,
   TICKET_PAGE_BAR_PADDING_X,
@@ -78,8 +78,8 @@ import { CONVERSATION_TICKET_SKIN } from '../skin';
 import { ConversationPaletteProvider } from './conversation-palette';
 import { IconButton } from './icon-button';
 import { PersonFace } from './person-face';
-import { PriorityBars, StatusGlyph } from './ticket-card';
-import { FieldEditTray, openView, TicketEditTray, type FieldEdit } from './ticket-edit-tray';
+import { PriorityBars, StatusGlyph } from './cards/ticket-card';
+import { FieldEditTray, openView, TicketEditTray, type FieldEdit } from './trays/ticket-edit-tray';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -132,7 +132,7 @@ type TicketPageProps = {
 };
 
 /**
- * The ticket page (Figma 1927:26002): a top bar with back, the ticket number
+ * The ticket page: a top bar with back, the ticket number
  * (tap to copy), Ask AI and Copy link, an Overview / Thread pill with the
  * thread's unread count, and the two pages under it, swiped between as on
  * the classic screen.
@@ -257,7 +257,7 @@ type TicketOverviewProps = {
 };
 
 /**
- * Figma 1927:26006: the title, the property rows, Description, the board's
+ * The overview: the title, the property rows, Description, the board's
  * fields and Talked about in. The title and description edit in place; a
  * row edits its field in a tray. Once the ticket has loaded, an editable row
  * shows even when empty so it can be set; an empty read-only one is left out.

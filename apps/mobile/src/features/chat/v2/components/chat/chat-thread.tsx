@@ -55,6 +55,7 @@ import {
 } from '@/src/components/input-composer';
 import { findZeroDraftForComposer } from '@/src/components/input-composer/utils/drafts';
 import { getZeroDraftFlushContent } from '@/src/components/input-composer/utils/flushComposerDraft';
+import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import { composerDraftLookupId } from '@/src/features/drafts-sent/drafts-sent-utils';
 import type { MessageItem } from '@/src/components/message-composer';
 import { isChannelQueryMember, useJoinableChannel } from '@/src/hooks/useJoinableChannel';
@@ -1002,13 +1003,10 @@ function ChatThreadInner({
   // count, or from the rows once the live query has them all. The first cached
   // rows alone can be a window of a long thread. Offline, a partial cache may
   // never tell, so past a short wait the thread opens at its end, as classic does.
-  const startsAtTopRef = useRef<{ key: string; atTop: boolean } | null>(null);
+  const [startDecision, setStartDecision] = useState<{ key: string; atTop: boolean } | null>(null);
   const [startDecisionTimedOutKey, setStartDecisionTimedOutKey] = useState<string | null>(null);
-  if (
-    startShortThreadsAtTop !== undefined &&
-    startsAtTopRef.current?.key !== threadOpenIdentityKey &&
-    data.length > 0
-  ) {
+  const hasStartDecision = startDecision?.key === threadOpenIdentityKey;
+  if (startShortThreadsAtTop !== undefined && !hasStartDecision && data.length > 0) {
     const conversationReplyCount = thread?.replyCount;
     const knownRowCount =
       typeof conversationReplyCount === 'number'
@@ -1017,23 +1015,20 @@ function ChatThreadInner({
           ? data.length
           : null;
     if (knownRowCount !== null) {
-      startsAtTopRef.current = {
+      setStartDecision({
         key: threadOpenIdentityKey,
         // A short thread fits whole, so an opened-at message stays in view too.
         atTop: knownRowCount <= startShortThreadsAtTop,
-      };
+      });
     } else if (startDecisionTimedOutKey === threadOpenIdentityKey) {
-      startsAtTopRef.current = { key: threadOpenIdentityKey, atTop: false };
+      setStartDecision({ key: threadOpenIdentityKey, atTop: false });
     }
   }
-  const startsAtTop =
-    startsAtTopRef.current?.key === threadOpenIdentityKey && startsAtTopRef.current.atTop;
+  const startsAtTop = hasStartDecision && startDecision.atTop;
   // Rows held behind the opening placeholder until that decision exists, so
   // cached rows never mount end-aligned and then flip.
   const isAwaitingThreadStartDecision =
-    startShortThreadsAtTop !== undefined &&
-    data.length > 0 &&
-    startsAtTopRef.current?.key !== threadOpenIdentityKey;
+    startShortThreadsAtTop !== undefined && data.length > 0 && !hasStartDecision;
   useEffect(() => {
     if (!isAwaitingThreadStartDecision) return;
     const timer = setTimeout(
@@ -1046,10 +1041,12 @@ function ChatThreadInner({
   // or scrolls to the bottom of overflowing content, the tail is followed again.
   const [leftTopOpenKey, setLeftTopOpenKey] = useState<string | null>(null);
   const hasLeftTop = leftTopOpenKey === threadOpenIdentityKey;
+  // Through a ref, so markLeftTop and the scroll handlers built on it keep their identity.
+  const startDecisionRef = useLatestRef(startDecision);
   const markLeftTop = useCallback((): void => {
-    const decision = startsAtTopRef.current;
+    const decision = startDecisionRef.current;
     if (decision?.atTop) setLeftTopOpenKey(decision.key);
-  }, []);
+  }, [startDecisionRef]);
   const shouldUseThreadInitialScrollAtEnd = !messageId && data.length > 0 && !startsAtTop;
   const usesInitialThreadAnchorPlacement =
     !threadListInstanceLoadedRef.current &&

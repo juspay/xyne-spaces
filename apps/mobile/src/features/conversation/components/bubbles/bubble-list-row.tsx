@@ -13,7 +13,7 @@ import {
   BUBBLE_LIST_TILE_SIZE,
   BUBBLE_SHADOW,
 } from '../../constants/bubbles';
-import { MIN_TOUCH_TARGET } from '../../constants/shared';
+import { MIN_TOUCH_TARGET } from '../../constants/interaction';
 import { bubbleLabel, type BubbleLook, type ParkedThread } from '../../model/bubbles';
 import { colorOf } from '../../model/token-color';
 import { IconButton } from '../icon-button';

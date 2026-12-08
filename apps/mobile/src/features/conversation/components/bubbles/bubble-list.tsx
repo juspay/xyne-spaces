@@ -28,7 +28,7 @@ import {
   type BubbleLook,
   type ParkedThread,
 } from '../../model/bubbles';
-import { fadeScaleTransition } from '../../model/fade-scale-transition';
+import { fadeScaleTransition } from '../fade-scale-transition';
 import { ConversationScrim } from '../conversation-scrim';
 import { BubbleListRow } from './bubble-list-row';
 

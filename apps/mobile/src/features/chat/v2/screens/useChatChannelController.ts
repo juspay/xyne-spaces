@@ -741,13 +741,15 @@ export function useChatChannelController(
 
   const handleEditInChat = useCallback(
     (payload: ChatInputEditingMessage): void => {
-      // The keyboard opens next; a list still frozen for the closing sheet would
-      // miss that lift and stay raised when the keyboard later closes.
-      isActionsSheetOpenRef.current = false;
-      applyFreeze();
+      // Redesign only: the keyboard opens next, and a list still frozen for the
+      // closing sheet would miss that lift and stay raised when it later closes.
+      if (skin) {
+        isActionsSheetOpenRef.current = false;
+        applyFreeze();
+      }
       setEditingTargetState(payload);
     },
-    [applyFreeze, setEditingTargetState],
+    [applyFreeze, setEditingTargetState, skin],
   );
 
   const handleCancelEdit = useCallback(

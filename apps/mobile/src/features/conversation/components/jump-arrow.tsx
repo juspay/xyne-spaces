@@ -15,7 +15,7 @@ import {
   JUMP_ARROW_SHADOW,
   JUMP_ARROW_SIZE,
 } from '../constants/room';
-import { fadeScaleTransition } from '../model/fade-scale-transition';
+import { fadeScaleTransition } from './fade-scale-transition';
 import { colorOf } from '../model/token-color';
 import { IconButton } from './icon-button';
 
@@ -33,7 +33,7 @@ const { entering, exiting } = fadeScaleTransition({
  * in for the classic scroll-to-bottom button, so visibility stays the
  * controller's.
  */
-export function ConversationJumpArrow({
+export function JumpArrow({
   composerHeight,
   enabled,
   onPress,

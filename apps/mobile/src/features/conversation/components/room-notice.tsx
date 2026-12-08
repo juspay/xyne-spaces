@@ -13,7 +13,7 @@ import {
   ROOM_NOTICE_ACTION_PADDING_X,
   ROOM_NOTICE_GAP,
 } from '../constants/room';
-import { FIXED_ROW_MAX_FONT_SCALE, MIN_TOUCH_TARGET } from '../constants/shared';
+import { FIXED_ROW_MAX_FONT_SCALE, MIN_TOUCH_TARGET } from '../constants/interaction';
 
 /** Up and down to 44; the pill is already wider than that. */
 const RETRY_SLOP_Y = (MIN_TOUCH_TARGET - ROOM_NOTICE_ACTION_HEIGHT) / 2;

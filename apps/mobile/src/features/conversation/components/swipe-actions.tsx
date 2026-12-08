@@ -27,7 +27,6 @@ import {
   SWIPE_ARM_MS,
   SWIPE_ASK_AI_GAP,
   SWIPE_ASK_AI_HEIGHT,
-  SWIPE_ASK_AI_ICON_SIZE,
   SWIPE_ASK_AI_INSET_RIGHT,
   SWIPE_ASK_AI_PADDING_LEFT,
   SWIPE_ASK_AI_PADDING_RIGHT,
@@ -49,8 +48,8 @@ import {
   type SwipeDirections,
 } from '../model/swipe-actions';
 import { colorOf } from '../model/token-color';
+import { SparkIcon } from './conversation-icons';
 import { useConversationRowBackground } from './conversation-palette';
-import { Spark4Icon } from './spark4-icon';
 
 const ARM_TIMING = {
   duration: SWIPE_ARM_MS,
@@ -208,7 +207,7 @@ type AffordanceProps = {
   rowHeight: number;
 };
 
-/** Figma 11 "Swipe to reply": a grey circle with the thread icon, uncovered on the left. */
+/** Swipe to reply: a grey circle with the thread icon, uncovered on the left. */
 function ReplyAffordance({ offset, armed, rowHeight }: AffordanceProps): ReactElement {
   const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
 
@@ -237,7 +236,7 @@ function ReplyAffordance({ offset, armed, rowHeight }: AffordanceProps): ReactEl
 }
 
 /**
- * Figma 12 "Swipe to Ask AI": a coral-tint pill uncovered on the right, solid
+ * Swipe to Ask AI: a coral-tint pill uncovered on the right, solid
  * once the drag is all the way across.
  */
 function AskAIAffordance({ offset, armed, rowHeight }: AffordanceProps): ReactElement {
@@ -270,7 +269,7 @@ function AskAIAffordance({ offset, armed, rowHeight }: AffordanceProps): ReactEl
 function AskAILabel({ color }: { color: string }): ReactElement {
   return (
     <>
-      <Spark4Icon size={SWIPE_ASK_AI_ICON_SIZE} color={color} />
+      <SparkIcon color={color} />
       <Text
         className='text-[14px] font-medium leading-[18px] tracking-[-0.07px]'
         style={{ color }}

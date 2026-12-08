@@ -17,7 +17,7 @@ import {
   FLOATING_DATE_PADDING_Y,
   THREAD_LIST_INSET,
 } from '../constants/room';
-import { FIXED_ROW_MAX_FONT_SCALE, ROW_SHADOW } from '../constants/shared';
+import { FIXED_ROW_MAX_FONT_SCALE, ROW_SHADOW } from '../constants/interaction';
 
 const DIVIDER_STYLE = {
   height: DIVIDER_HEIGHT,

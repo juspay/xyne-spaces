@@ -93,6 +93,8 @@ type InputProps = EnrichedTextInputProps & {
   attachmentsSlot?: ReactNode;
   /** Placeholder colour for a restyled field; unset keeps the classic secondary foreground. */
   placeholderColor?: string;
+  /** Styles `#` channel chips like `@` mentions, as sent messages show them; unset keeps the editor's default chip. */
+  channelMentionChips?: boolean;
 };
 
 const normalizePastedText = (value: string): string =>
@@ -130,6 +132,7 @@ const InputComponent = ({
   fieldMetrics,
   attachmentsSlot,
   placeholderColor,
+  channelMentionChips = false,
   editable = true,
   placeholder,
   onChangeText,
@@ -276,13 +279,15 @@ const InputComponent = ({
           color: mentionText,
           textDecorationLine: 'none',
         },
-        // Channel mentions read like user mentions, as they do in sent messages; without this
-        // the editor falls back to its default yellow, underlined chip.
-        ['#']: {
-          backgroundColor: mentionBg,
-          color: mentionText,
-          textDecorationLine: 'none',
-        },
+        ...(channelMentionChips
+          ? {
+              ['#']: {
+                backgroundColor: mentionBg,
+                color: mentionText,
+                textDecorationLine: 'none' as const,
+              },
+            }
+          : {}),
         [SELF_MENTION_INDICATOR]: {
           backgroundColor: mentionYouBg,
           color: mentionYouText,
@@ -293,6 +298,7 @@ const InputComponent = ({
     [
       actionPrimary,
       brand,
+      channelMentionChips,
       codeHighlightBackground,
       codeHighlightText,
       inputTextColor,

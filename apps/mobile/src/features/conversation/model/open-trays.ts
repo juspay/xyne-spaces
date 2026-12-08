@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from 'react';
-
 /**
  * How many tray cards are up. Android draws them in the root portal host,
  * beside the app rather than over it in a window of their own, so the app
@@ -35,8 +33,4 @@ export function subscribeOpenTrays(listener: () => void): () => void {
   return (): void => {
     listeners.delete(listener);
   };
-}
-
-export function useAnyTrayOpen(): boolean {
-  return useSyncExternalStore(subscribeOpenTrays, anyTrayOpen, anyTrayOpen);
 }

@@ -46,7 +46,7 @@ export type ChannelFindMatches = {
  * navigation the search screen uses: for a message here that re-anchors this
  * room's list on it in place, as tapping a notification for it would.
  */
-export function useChannelFind(
+function useChannelFind(
   channelId: string,
   channelLabel: string,
 ): { controls: ChannelFindControls; matches: ChannelFindMatches } {

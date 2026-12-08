@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type { LayoutChangeEvent } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { KeyboardEvents } from 'react-native-keyboard-controller';
 
 import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import type { ChatListHandle } from '@/src/features/chat/v2/components/chat/chat-list';
@@ -15,11 +16,14 @@ import { ROOM_RETURN_SETTLE_MS } from '../constants/room';
  *   attachment tray, another line), and the list's end space grows with it
  *   without scrolling, so the newest message went under the bar. The list
  *   scrolls to its end once the bar has settled.
+ * - The keyboard closes after the bar grew above it (the edit strip, say): the
+ *   list gives back only the shift it made for the keyboard, leaving the newest
+ *   message under the bar. Once the keyboard is down, the room returns to its end.
  * - A thread pushed over the room leaves it mounted, and the room's rows are
  *   measured again while the thread is up (a reply deleted there, say), which
  *   drifts the list off its end. Back in front, the room returns to its end.
  *
- * Both only when the room was resting at its newest messages; scrolled up to
+ * All only when the room was resting at its newest messages; scrolled up to
  * an older message, it stays put. Re-opened for another message (a
  * notification or search on the reused room), `openKey` changes and the new
  * target wins. Returns the dock's composer layout callback,
@@ -38,6 +42,23 @@ export function useRoomKeepsTail(
   const growthTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => (): void => clearTimeout(growthTimer.current), []);
+
+  useEffect(() => {
+    let atTailBeforeHide = false;
+    const willHide = KeyboardEvents.addListener('keyboardWillHide', () => {
+      atTailBeforeHide = listRef.current?.isAtEnd() === true;
+    });
+    const didHide = KeyboardEvents.addListener('keyboardDidHide', () => {
+      if (atTailBeforeHide && listRef.current?.isAtEnd() !== true) {
+        void listRef.current?.scrollToEnd({ animated: true });
+      }
+      atTailBeforeHide = false;
+    });
+    return (): void => {
+      willHide.remove();
+      didHide.remove();
+    };
+  }, [listRef]);
 
   const handleComposerLayout = useCallback(
     (event: LayoutChangeEvent): void => {

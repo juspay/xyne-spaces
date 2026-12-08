@@ -22,7 +22,7 @@ import {
   BUBBLE_TAB_RADIUS,
   BUBBLE_TAB_WIDTH,
 } from '../../constants/bubbles';
-import { MIN_TOUCH_TARGET } from '../../constants/shared';
+import { MIN_TOUCH_TARGET } from '../../constants/interaction';
 import type { BubbleSide } from '../../model/bubbles';
 import { colorOf } from '../../model/token-color';
 import { BubbleGlass } from './bubble-glass';

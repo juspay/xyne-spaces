@@ -14,7 +14,7 @@ import {
   THREAD_STRIP_PADDING,
   THREAD_STRIP_RADIUS,
 } from '../constants/room';
-import { FIXED_ROW_MAX_FONT_SCALE, ROW_SHADOW } from '../constants/shared';
+import { FIXED_ROW_MAX_FONT_SCALE, ROW_SHADOW } from '../constants/interaction';
 import { useNow } from '../hooks/use-now';
 import { useSelfFace } from '../hooks/use-self-face';
 import { formatShortRelative } from '../model/message-time';

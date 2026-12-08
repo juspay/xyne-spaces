@@ -30,8 +30,8 @@ import {
 import { useChannelFindControls } from '../hooks/use-channel-find';
 import { useRoomHeader } from '../hooks/use-room-header';
 import { colorOf } from '../model/token-color';
-import { FindField } from './find-field';
-import { CallButton, CallTray } from './call-tray';
+import { FindField } from './channel-info/find-field';
+import { CallButton, CallTray } from './trays/call-tray';
 import { IconButton } from './icon-button';
 import { PersonFace } from './person-face';
 

@@ -1,7 +1,7 @@
 /** Room chrome: header, find in channel, thread strip and header, dividers, jump arrow, notices, offline banner. */
 
 import { FILE_CARD_SHADOW } from './message-rows';
-import { MIN_TOUCH_TARGET } from './shared';
+import { MIN_TOUCH_TARGET } from './interaction';
 
 /**
  * Room header below the safe area: a 36 button with 14 above and 15 below, 65

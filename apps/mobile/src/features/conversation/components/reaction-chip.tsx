@@ -16,7 +16,7 @@ import {
   REACTION_EMOJI_LINE_HEIGHT,
   REACTION_EMOJI_SIZE,
 } from '../constants/reactions';
-import { FIXED_ROW_MAX_FONT_SCALE, MIN_TOUCH_TARGET } from '../constants/shared';
+import { FIXED_ROW_MAX_FONT_SCALE, MIN_TOUCH_TARGET } from '../constants/interaction';
 
 const CHIP_STYLE = {
   height: REACTION_CHIP_HEIGHT,

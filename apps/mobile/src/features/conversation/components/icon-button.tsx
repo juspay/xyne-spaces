@@ -4,7 +4,7 @@ import { Pressable, type Insets, type View } from 'react-native';
 import { haptics } from '@/src/utils/haptics';
 import { cn } from '@/src/utils/cn';
 
-import { MIN_TOUCH_TARGET } from '../constants/shared';
+import { MIN_TOUCH_TARGET } from '../constants/interaction';
 
 type IconButtonProps = {
   label: string;

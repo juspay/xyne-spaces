@@ -49,7 +49,7 @@ import { useConversationUi } from '@/src/features/conversation/flag';
 
 // Loaded only when the redesign is on, so a classic start never evaluates it.
 const ChannelInfoScreen = lazy(() =>
-  import('@/src/features/conversation/components/channel-info-screen').then(m => ({
+  import('@/src/features/conversation/components/channel-info/channel-info-screen').then(m => ({
     default: m.ChannelInfoScreen,
   })),
 );

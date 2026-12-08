@@ -32,10 +32,10 @@ import {
   BUBBLE_TOAST_OPEN_SIZE,
   BUBBLE_TOAST_PADDING_X,
 } from '../../constants/bubbles';
-import { MIN_TOUCH_TARGET } from '../../constants/shared';
+import { MIN_TOUCH_TARGET } from '../../constants/interaction';
 import { useSelfFace } from '../../hooks/use-self-face';
 import type { BubbleToast } from '../../model/bubble-store';
-import { fadeScaleTransition } from '../../model/fade-scale-transition';
+import { fadeScaleTransition } from '../fade-scale-transition';
 import { colorOf } from '../../model/token-color';
 import { IconButton } from '../icon-button';
 import { OverlappingAvatars } from '../overlapping-avatars';

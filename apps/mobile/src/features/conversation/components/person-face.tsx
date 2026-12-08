@@ -2,10 +2,10 @@ import { memo, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 
 import { getAvatarAccentColor, useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
-import { AvatarFace, type AvatarFallbackUser } from '@/src/ui/avatar';
+import { AvatarFace, initialsOf, type AvatarFallbackUser } from '@/src/ui/avatar';
 import { avatarRadius } from '@/src/ui/avatar/avatar.geometry';
 
-import { initialsOf, isGeneratedInitialsPicture } from '../model/person-face';
+import { isGeneratedInitialsPicture } from '../model/person-face';
 
 /** The share of the face the initials' font size takes, as `AvatarFace` draws its own. */
 const INITIALS_SHARE = 0.36;

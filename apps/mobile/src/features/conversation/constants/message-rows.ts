@@ -1,4 +1,7 @@
 /** Message rows and the widgets inside them: cards, photos, code, calls, system events, plans, swipe. */
+import type { PressableStateCallbackType } from 'react-native';
+
+import { PRESSED_OPACITY } from './interaction';
 
 /** Message row: px 16, py 12, 12 between the avatar and the body. */
 export const MESSAGE_PADDING_X = 16;
@@ -168,7 +171,7 @@ export const CODE_FRAME_RADIUS = 16;
 export const CODE_FRAME_FONT_SIZE = 14;
 /**
  * A fenced block in the words, drawn by the room (Figma "Long code: download,
- * upload, Show more over the cut", 1927:25858). 4 under the words, a grey
+ * upload, Show more over the cut"). 4 under the words, a grey
  * frame (radius 16, 4 at the sides and bottom) holds a 40 tall header and the
  * white panel. The header: 8 in, the name (14 / 18 medium) taking the room,
  * then Download and Copy as 36 round buttons with 16 icons. The panel: radius
@@ -311,7 +314,7 @@ export const SYSTEM_EVENT_LINE_HEIGHT = 16;
 export const SYSTEM_GROUP_CHEVRON_SIZE = 12;
 export const SYSTEM_GROUP_GAP = 2;
 /**
- * A link in the words as a smart link (Figma "Embeds", 1927:26055): the
+ * A link in the words as a smart link (Figma "Embeds"): the
  * line's words and chips wrap 6 apart, centred on each other, and the line
  * sits 6 from the words around it. The chip: 26 tall, radius 8, 6 in on the
  * left and 8 on the right, 6 gaps: a 16 icon (a ticket's 14 status), the
@@ -358,7 +361,7 @@ export const SWIPE_FAIL_Y = 8;
 export const SWIPE_EDGE_EXCLUSION = 20;
 /** Right = reply in thread: commits once the row has moved 64 (Figma). */
 export const SWIPE_REPLY_THRESHOLD = 64;
-/** The Ask AI pill: 90 wide, 8 from the right (Figma 12 "Swipe to Ask AI"). */
+/** The Ask AI pill: 90 wide, 8 from the right ("Swipe to Ask AI"). */
 export const SWIPE_ASK_AI_WIDTH = 90;
 export const SWIPE_ASK_AI_INSET_RIGHT = 8;
 /**
@@ -369,7 +372,7 @@ export const SWIPE_ASK_AI_INSET_RIGHT = 8;
  */
 export const SWIPE_ASK_AI_THRESHOLD = SWIPE_ASK_AI_INSET_RIGHT + SWIPE_ASK_AI_WIDTH + 12;
 /**
- * The affordances centre on the row (Figma 11 and 12, rows up to 119 tall); a
+ * The affordances centre on the row (rows up to 119 tall); a
  * taller row centres them on its top this much instead, so they stay by the
  * words under the finger rather than drifting down a long message.
  */
@@ -436,3 +439,41 @@ export const PLAN_FOLD_ICON_SIZE = 16;
 
 /** Your own face is your initials on the identity colour, 12 on the 32 face and scaled with it elsewhere. */
 export const SELF_FACE_INITIALS_SHARE = 12 / MESSAGE_AVATAR_SIZE;
+
+/**
+ * How the room lays out and writes a message, for every row drawn as one (the
+ * room's own rows and find results), so they cannot drift apart.
+ */
+export const MESSAGE_ROW_STYLE = {
+  paddingHorizontal: MESSAGE_PADDING_X,
+  paddingVertical: MESSAGE_PADDING_Y,
+  columnGap: MESSAGE_GAP,
+} as const;
+const MESSAGE_ROW_PRESSED_STYLE = { ...MESSAGE_ROW_STYLE, opacity: PRESSED_OPACITY } as const;
+
+export const getMessageRowStyle = ({
+  pressed,
+}: PressableStateCallbackType): typeof MESSAGE_ROW_STYLE =>
+  pressed ? MESSAGE_ROW_PRESSED_STYLE : MESSAGE_ROW_STYLE;
+
+/** The column the face sits in, as wide as the face. */
+export const MESSAGE_AVATAR_COLUMN_STYLE = { width: MESSAGE_AVATAR_SIZE } as const;
+
+/** A card that sits right under the header, with no words between. */
+export const CARD_UNDER_HEADER_STYLE = { marginTop: CARD_UNDER_HEADER_OFFSET } as const;
+
+/** The header line: the name, any tag, the time and marks, 6 apart. */
+export const MESSAGE_HEADER_STYLE = { columnGap: MESSAGE_HEADER_GAP } as const;
+export const MESSAGE_HEADER_CLASS = 'mb-0.5 flex-row items-center';
+
+/** The sender's name, Figma Type/Title, shrinking before anything after it does. */
+export const MESSAGE_NAME_TEXT_CLASS =
+  'min-w-0 shrink text-[16px] font-medium leading-5 tracking-[-0.24px] text-spaces-foreground';
+
+/** Your own name, "You", in accent/mention (Figma "Room / Message"). */
+export const MESSAGE_SELF_NAME_TEXT_CLASS =
+  'min-w-0 shrink text-[16px] font-medium leading-5 tracking-[-0.24px] text-spaces-mention';
+
+/** The header's quiet text: the time, and "(edited)" after it. */
+export const MESSAGE_META_TEXT_CLASS =
+  'text-[14px] leading-5 tracking-[-0.14px] text-spaces-subtle';

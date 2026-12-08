@@ -26,21 +26,30 @@ import { isFlowJsonHtml } from '@/src/utils/flowJsonMarkdown';
 
 import {
   BODY_GUARD_LINE_HEIGHT,
+  CARD_UNDER_HEADER_STYLE,
   CODE_FRAME_FONT_SIZE,
   CODE_FRAME_RADIUS,
-  MESSAGE_CARD_FRAME_PADDING,
   COLLAPSE_FADE_HEIGHT,
+  CONTENT_INNER_MARGIN,
   CONTINUATION_TOP_OFFSET,
-  MESSAGE_EXTRAS_GAP,
-  MESSAGE_GAP,
-  MESSAGE_HEADER_GAP,
+  getMessageRowStyle,
+  MESSAGE_AVATAR_COLUMN_STYLE,
   MESSAGE_AVATAR_SIZE,
   MESSAGE_BODY_LINE_HEIGHT,
-  CONTENT_INNER_MARGIN,
+  MESSAGE_CARD_FRAME_PADDING,
+  MESSAGE_EXTRAS_GAP,
+  MESSAGE_GAP,
+  MESSAGE_HEADER_CLASS,
+  MESSAGE_HEADER_GAP,
+  MESSAGE_HEADER_STYLE,
+  MESSAGE_META_TEXT_CLASS,
+  MESSAGE_NAME_TEXT_CLASS,
+  MESSAGE_ROW_STYLE,
+  MESSAGE_SELF_NAME_TEXT_CLASS,
   READ_MORE_TEXT_STYLE,
 } from '../constants/message-rows';
 import { THREAD_HOOK_RADIUS, THREAD_HOOK_TOP_GAP, THREAD_STRIP_HEIGHT } from '../constants/room';
-import { LONG_PRESS_DELAY_MS, PRESSED_OPACITY } from '../constants/shared';
+import { LONG_PRESS_DELAY_MS, PRESSED_OPACITY } from '../constants/interaction';
 import { useOpenSenderProfile } from '../hooks/use-open-sender-profile';
 import { useSenderIsAgent } from '../hooks/use-sender-is-agent';
 import type { AgentPlan } from '../model/agent-plan';
@@ -49,34 +58,23 @@ import { bodyPartsOf, chipsLink } from '../model/code-block';
 import { collapseOf } from '../model/collapse';
 import { lowerMeridiem } from '../model/message-time';
 import { parsePullRequestUrl } from '../model/pull-request';
-import { AgentPlanCard } from './agent-plan-card';
+import { AgentPlanCard } from './cards/agent-plan-card';
 import { AgentTag } from './agent-tag';
-import { ConversationMarkdownBody } from './code-frame';
+import { ConversationMarkdownBody } from './cards/code-frame';
 import {
   useConversationBodyWidth,
   useConversationPalette,
   useConversationRenderTokens,
 } from './conversation-palette';
-import { LinkCard } from './link-card';
-import { MessageAttachments } from './message-attachments';
+import { LinkCard } from './cards/link-card';
+import { MessageAttachments } from './cards/message-attachments';
 import { MessageAvatar } from './message-avatar';
-import {
-  getMessageRowStyle,
-  CARD_UNDER_HEADER_STYLE,
-  MESSAGE_AVATAR_COLUMN_STYLE,
-  MESSAGE_HEADER_CLASS,
-  MESSAGE_HEADER_STYLE,
-  MESSAGE_META_TEXT_CLASS,
-  MESSAGE_NAME_TEXT_CLASS,
-  MESSAGE_ROW_STYLE,
-  MESSAGE_SELF_NAME_TEXT_CLASS,
-} from './message-row-style';
-import { PullRequestCard } from './pull-request-card';
+import { PullRequestCard } from './cards/pull-request-card';
 import { ReactionChips } from './reaction-chips';
 import { SendFailedNote } from './send-failed-note';
-import { SmartLinkHoldContext } from './smart-link';
+import { SmartLinkHoldContext } from './cards/smart-link';
 import { ThreadStrip } from './thread-strip';
-import { TicketCard } from './ticket-card';
+import { TicketCard } from './cards/ticket-card';
 
 // A continuation has no top padding of its own and pulls up under the row above.
 const CONTINUATION_ROW_STYLE = {

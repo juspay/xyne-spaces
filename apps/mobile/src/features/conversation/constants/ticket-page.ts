@@ -1,7 +1,7 @@
 /** Ticket page: bar, overview rows, sections. */
 
 /**
- * Ticket page (Figma 1927:26002 / 1927:26006): a 52 bar, padding 12, with the
+ * Ticket page: a 52 bar, padding 12, with the
  * 36 back button round a 24 icon and the 14 mono number centred; the Overview /
  * Thread pill under it. The overview is padded 8 on top and 16 at the sides:
  * the 24 title, 16 above 44 tall property rows (a 96 label 12 from its value),

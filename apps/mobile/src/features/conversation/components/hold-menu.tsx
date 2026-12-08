@@ -56,7 +56,7 @@ import {
   HOLD_SHADOW,
   HOLD_SIDE_INSET,
 } from '../constants/reactions';
-import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/shared';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
 import {
   computeHoldLayout,
   holdMenuCopiedNotice,
@@ -69,8 +69,8 @@ import { colorOf } from '../model/token-color';
 import type { WindowRect } from '../model/window-rect';
 import { ConversationOverlayLayer, type AndroidOverlayLayer } from './conversation-overlay-layer';
 import { ConversationPaletteProvider } from './conversation-palette';
-import { ForwardTray } from './forward-tray';
-import { ReminderTray } from './reminder-tray';
+import { ForwardTray } from './trays/forward-tray';
+import { ReminderTray } from './trays/reminder-tray';
 
 const ENTER_MS = 200;
 const EXIT_MS = 140;
@@ -155,6 +155,13 @@ export function HoldMenu({
     onDismissedRef.current();
     afterTrayRef.current?.();
   }, [onDismissedRef]);
+  // Unmounted while open (its controller remounted): no dismissal will clear the hold.
+  useEffect(
+    () => (): void => {
+      if (!dismissedRef.current) clearHoldSource();
+    },
+    [],
+  );
   const closeTray = useCallback(
     (afterDismiss?: () => void): void => {
       afterTrayRef.current = afterDismiss;

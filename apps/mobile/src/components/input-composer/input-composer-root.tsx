@@ -538,6 +538,10 @@ const RootComponent = ({
       return;
     }
 
+    // A clear still waiting out the echo grace counts now: Send must never post
+    // text the user just removed. An echo's text, if it was one, follows anyway.
+    if (cancelPendingEmptyText()) commitText('');
+
     const sendableState = currentSendableState();
     const uploadedAttachments = attachmentsRef.current.filter(isUploadedAttachment);
     if (!shouldAttemptComposerSend(sendableState, uploadedAttachments.length)) return;
@@ -586,8 +590,10 @@ const RootComponent = ({
   }, [
     attachmentsRef,
     alsoSendToChannelRef,
+    cancelPendingEmptyText,
     clearPersistedDraft,
     clearEditBaseline,
+    commitText,
     isMutatingAttachmentsRef,
     isSendingRef,
     onSendRef,

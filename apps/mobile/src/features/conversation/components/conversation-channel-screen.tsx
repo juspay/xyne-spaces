@@ -25,10 +25,10 @@ import { ChannelFindProvider } from '../hooks/use-channel-find';
 import { useRoomKeepsTail } from '../hooks/use-room-keeps-tail';
 import { CONVERSATION_ROOM_SKIN } from '../skin';
 import { CaughtUpMarker } from './caught-up-marker';
-import { FindResults } from './find-results';
+import { FindResults } from './channel-info/find-results';
 import { ConversationPaletteProvider } from './conversation-palette';
 import { RoomHeader } from './room-header';
-import { RoomTypingBar } from './room-typing-bar';
+import { RoomTypingBar } from './composer/room-typing-bar';
 import { SwipeActionRunnerProvider } from './swipe-action-runner';
 
 const FLEX_STYLE = { flex: 1 } as const;

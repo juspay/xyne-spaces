@@ -22,7 +22,7 @@ import {
   type ChatMessageListRowProps,
 } from '@/src/features/chat/v2/components/chat/chat-message-list-row';
 
-import { LONG_PRESS_DELAY_MS } from '../constants/shared';
+import { LONG_PRESS_DELAY_MS } from '../constants/interaction';
 import { useIsContinuation, useRowFlow } from '../hooks/use-row-flow';
 import { useCallCard, type CallCardView } from '../hooks/use-call-card';
 import { useFlatHoldCopy } from '../hooks/use-flat-hold-copy';
@@ -39,9 +39,9 @@ import { runRowRole } from '../model/system-event';
 import { systemRowKind } from '../model/system-row';
 import { swipeDirections, type SwipeActionId } from '../model/swipe-actions';
 import { useConversationCanReact } from './conversation-palette';
-import { CallMessage } from './call-card';
+import { CallMessage } from './cards/call-card';
 import { FlatMessage, type FlatMessageContentProps } from './flat-message';
-import { getMessageRowStyle, MESSAGE_ROW_STYLE } from './message-row-style';
+import { getMessageRowStyle, MESSAGE_ROW_STYLE } from '../constants/message-rows';
 import { SwipeActions } from './swipe-actions';
 import { useRunSwipeAction } from './swipe-action-runner';
 import { SystemEventGroup } from './system-event-row';
@@ -57,7 +57,7 @@ import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initia
  * else is a `FlatMessage` driven by the classic row's own state and press
  * behaviour.
  */
-export const ConversationMessageRow = memo(function ConversationMessageRow({
+export const MessageRow = memo(function MessageRow({
   previousPaint,
   previousConversation,
   run,

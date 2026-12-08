@@ -83,7 +83,7 @@ import { useTrackNotificationOpen } from '@/src/observability/logging/hooks/noti
 import { lotusInstrumentation } from '@/src/observability/zero/lotusInstrumentation';
 import { useNotificationNavigation } from '@/src/notifications';
 import { initTheme } from '@/src/design-system';
-import { useAnyTrayOpen } from '@/src/features/conversation/model/open-trays';
+import { useAnyTrayOpen } from '@/src/features/conversation/hooks/use-any-tray-open';
 
 const isHandledDeepLinkUrl = (url: string): boolean =>
   parseTicketDeepLink(url) !== null ||

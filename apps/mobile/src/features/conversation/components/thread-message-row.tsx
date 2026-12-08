@@ -18,7 +18,7 @@ import { FlatMessage, type FlatMessageContentProps } from './flat-message';
  * draws only the message. Rows the flat layout skips are the classic thread's
  * own row, handed over whole.
  */
-export const ConversationThreadMessageRow = memo(function ConversationThreadMessageRow(
+export const ThreadMessageRow = memo(function ThreadMessageRow(
   props: ThreadMessageRowProps,
 ): ReactElement {
   const {

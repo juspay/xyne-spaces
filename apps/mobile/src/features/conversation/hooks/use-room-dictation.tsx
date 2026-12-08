@@ -39,7 +39,7 @@ type RoomDictationControls = {
  * Typing while it listens stops it; the editor echoing its own writes does not.
  * It stops, keeping the words, once the room is covered or the app goes to the background.
  */
-export function useRoomDictation(): { status: DictationStatus; controls: RoomDictationControls } {
+function useRoomDictation(): { status: DictationStatus; controls: RoomDictationControls } {
   const { inputRef } = useChatInputHandlers();
   const [text, setTextState] = useState('');
   // Every value written but not yet echoed back, oldest first.
@@ -93,9 +93,12 @@ export function useRoomDictation(): { status: DictationStatus; controls: RoomDic
         // Focus so the words show in the field as they are heard.
         inputRef.current?.focus();
         starting.current = true;
-        void latest.current.start().finally(() => {
-          starting.current = false;
-        });
+        void latest.current
+          .start()
+          .catch(() => undefined)
+          .finally(() => {
+            starting.current = false;
+          });
       },
       stop: (): void => void latest.current.stop(),
       cancel: (): void => latest.current.cancel(),

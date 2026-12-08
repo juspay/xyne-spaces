@@ -7,16 +7,16 @@ import type {
 } from '@/src/features/chat/v2/components/chat/chat-renderers';
 import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
+import { ThreadTypingBar } from './components/composer/room-typing-bar';
 import { HoldMenu, ThreadHoldMenu } from './components/hold-menu';
-import { ConversationJumpArrow } from './components/jump-arrow';
-import { LitRow } from './components/lit-row';
-import { ConversationMessageRow } from './components/message-row';
+import { JumpArrow } from './components/jump-arrow';
+import { MessageRow } from './components/message-row';
 import { RoomEmpty, RoomNotice } from './components/room-notice';
 import { RoomSkeleton } from './components/room-skeleton';
-import { ThreadTypingBar } from './components/room-typing-bar';
 import { DateRow, FloatingDate, ReplyDivider, UnreadDivider } from './components/row-dividers';
+import { TargetHighlight } from './components/target-highlight';
 import { ThreadHeader } from './components/thread-header';
-import { ConversationThreadMessageRow } from './components/thread-message-row';
+import { ThreadMessageRow } from './components/thread-message-row';
 import {
   CONVERSATION_LIST_DRAW_DISTANCE,
   DIVIDER_HEIGHT,
@@ -29,8 +29,8 @@ import { participantOperation } from './model/system-event';
 import { getRoomTypingBarMinimumHeight } from './model/typing-bar';
 
 const CONVERSATION_RENDERERS: ChatRowRenderers = {
-  MessageRow: ConversationMessageRow,
-  ThreadMessageRow: ConversationThreadMessageRow,
+  MessageRow,
+  ThreadMessageRow,
   UnreadDivider,
   DateRow,
   FloatingDate,
@@ -55,8 +55,8 @@ const CONVERSATION_RENDERERS: ChatRowRenderers = {
   skeletonUntilFirstPaint: true,
   ListNotice: RoomNotice,
   ListEmpty: RoomEmpty,
-  // Reactions and long press: the message an open landed on stays lit (Figma 4).
-  TargetHighlight: LitRow,
+  // Reactions and long press: the message an open landed on stays lit.
+  TargetHighlight,
 };
 
 /** The room's typing bar, as every skin sizes it. */
@@ -78,7 +78,7 @@ export const CONVERSATION_ROOM_SKIN: ChatSurfaceSkin = {
   // The emoji and forward views close without the hold menu mounted, so the
   // held row is released here, once the sheet is finally gone.
   onActionsDismiss: clearHoldSource,
-  ScrollToBottomButton: ConversationJumpArrow,
+  ScrollToBottomButton: JumpArrow,
 };
 
 /** A ticket's Thread tab: the room's parts around a thread, under the ticket's own header. */

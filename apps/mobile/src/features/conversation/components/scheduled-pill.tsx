@@ -12,7 +12,7 @@ import {
   SCHEDULED_PILL_MARGIN_BOTTOM,
   SCHEDULED_PILL_PADDING_X,
 } from '../constants/composer';
-import { MIN_TOUCH_TARGET } from '../constants/shared';
+import { MIN_TOUCH_TARGET } from '../constants/interaction';
 import { useNow } from '../hooks/use-now';
 import { scheduledPillAccessibilityLabel, scheduledPillLabel } from '../model/schedule-time';
 import { colorOf } from '../model/token-color';

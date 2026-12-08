@@ -87,7 +87,7 @@ export function swipeCommitAction(offset: number): SwipeActionId | null {
 
 /**
  * Top of an affordance of `size` in a row `rowHeight` tall: centred on the row
- * (Figma 11 "Swipe to reply", 12 "Swipe to Ask AI"), or on its top
+ * (as the swipe designs draw it), or on its top
  * `SWIPE_CENTRE_MAX_HEIGHT` when the row is taller, so it stays by the words.
  */
 export function swipeAffordanceTop(rowHeight: number, size: number): number {

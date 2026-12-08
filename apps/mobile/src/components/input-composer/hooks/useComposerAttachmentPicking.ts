@@ -97,7 +97,7 @@ async function processAttachmentsWithThumbnails(
   );
 }
 
-export type ComposerAttachmentPicking = {
+type ComposerAttachmentPicking = {
   isPicking: boolean;
   remainingSlots: number;
   /** Clears the way with `beforePick`, runs the picker, then adds the picks as draft chips and refocuses the field. */

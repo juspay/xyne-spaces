@@ -41,19 +41,19 @@ import {
   THREAD_HEADER_MAX_AVATARS,
   THREAD_HEADER_Z_INDEX,
 } from '../constants/room';
-import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/shared';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
 import { useParkThread } from '../hooks/use-park-thread';
 import { useSelfFace } from '../hooks/use-self-face';
 import { roomKindOf, roomTitle, threadPlaceLabel } from '../model/room-title';
 import { replyCountLabel, stripRepliers } from '../model/thread-strip';
-import type { TrayRow } from './tray-row';
 import { colorOf } from '../model/token-color';
-import { CallButton, CallTray } from './call-tray';
+import type { TrayRow } from '../model/tray-row';
+import { CallButton, CallTray } from './trays/call-tray';
 import { IconButton } from './icon-button';
 import { OverlappingAvatars } from './overlapping-avatars';
-import { ThreadCallTray, ThreadContextTray, ThreadTagsTray } from './thread-tool-trays';
-import { TrayCard, TrayCardSection, useTrayClose } from './tray-card';
-import { TrayRowButton } from './tray-row';
+import { ThreadCallTray, ThreadContextTray, ThreadTagsTray } from './trays/thread-tool-trays';
+import { TrayCard, TrayCardSection, useTrayClose } from './trays/tray-card';
+import { TrayRowButton } from './trays/tray-row';
 
 type ThreadHeaderProps = {
   channelId: string;

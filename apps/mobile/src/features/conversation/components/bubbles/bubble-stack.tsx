@@ -74,7 +74,7 @@ import {
   type BubbleSide,
   type ParkedThread,
 } from '../../model/bubbles';
-import { fadeScaleTransition } from '../../model/fade-scale-transition';
+import { fadeScaleTransition } from '../fade-scale-transition';
 import { floatingCardBottom } from '../../model/floating-card';
 import type { WindowRect } from '../../model/window-rect';
 import { ConversationOverlayLayer } from '../conversation-overlay-layer';

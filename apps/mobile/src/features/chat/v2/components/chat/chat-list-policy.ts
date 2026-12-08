@@ -741,7 +741,7 @@ export const shouldConcealChatListForOpenIdentity = ({
   revealedIdentityKey !== identityKey && (shouldBlockListReveal || shouldWaitForRevealSettle);
 
 /** The message row directly above a row, as a custom message row reads it (see `chatRowNeighbour`). */
-export type ChatRowNeighbour = {
+type ChatRowNeighbour = {
   readonly paint: ChatPaintRow;
   readonly conversation: ConversationItem | undefined;
 };

@@ -1,4 +1,4 @@
-/** Reactions and long press: reaction chips, who-reacted card, lit row, hold menu. */
+/** Reactions and long press: reaction chips, who-reacted card, target highlight, hold menu. */
 
 /**
  * Reactions: 26 tall pills, radius 13, a 16 emoji on a 22 line, 5 before the
@@ -15,7 +15,7 @@ export const ADD_REACTION_CHIP_WIDTH = 32;
 export const ADD_REACTION_ICON_SIZE = 16;
 
 /**
- * Who reacted (Figma 15 "Who reacted", a floating card): radius 32, 19 from the
+ * Who reacted (a floating card): radius 32, 19 from the
  * screen sides and 35 from its bottom, padded 16 / 12 / 12, 16 between the
  * tab row and the people. The tab row is inset 4 more: tabs 36 tall, radius
  * 12, 13 padding, 6 between a 14/20 emoji and the 14/18 count, 8 apart, then
@@ -48,14 +48,14 @@ export const REACTIONS_AVATAR_SIZE = 40;
 export const REACTIONS_EMOJI_SIZE = 22;
 export const REACTIONS_EMOJI_LINE_HEIGHT = 28;
 /**
- * The message you arrived at from Activity or a notification (Figma 4
- * "lit: the message you came for"): a steady container-orange-low fill. No
+ * The message you arrived at from Activity or a notification ("lit: the
+ * message you came for"): a steady container-orange-low fill. No
  * token carries it, so it is a light / dark pair; the dark one keeps the same
  * warm cast a step above the dark background.
  */
-export const LIT_ROW_FILL = { light: '#fbf4ee', dark: '#2a2119' } as const;
+export const TARGET_HIGHLIGHT_FILL = { light: '#fbf4ee', dark: '#2a2119' } as const;
 /** The fill eases in rather than snapping on as the row lands. */
-export const LIT_ROW_FADE_MS = 200;
+export const TARGET_HIGHLIGHT_FADE_MS = 200;
 
 /**
  * Hold menu (Figma "Hold a message"): a reaction rail above the lifted

@@ -7,6 +7,7 @@ import {
   CODE_HEADER_ICON_SIZE,
   CODE_SHOW_MORE_ICON_SIZE,
   SMART_LINK_ICON_SIZE,
+  SWIPE_ASK_AI_ICON_SIZE,
   SYSTEM_GROUP_CHEVRON_SIZE,
 } from '../constants/message-rows';
 
@@ -120,6 +121,24 @@ export const FigmaIcon = ({ color }: IconProps): ReactElement => (
       d='M8 1.33333H5.66667C4.378 1.33333 3.33333 2.378 3.33333 3.66667C3.33333 4.95533 4.378 6 5.66667 6M8 1.33333V6M8 1.33333H10.3333C11.622 1.33333 12.6667 2.378 12.6667 3.66667C12.6667 4.95533 11.622 6 10.3333 6M8 6H5.66667M8 6V10.6667M8 6H10.3333M5.66667 6C4.378 6 3.33333 7.04467 3.33333 8.33333C3.33333 9.622 4.378 10.6667 5.66667 10.6667M8 10.6667H5.66667M8 10.6667V13C8 14.2887 6.95533 15.3333 5.66667 15.3333C4.378 15.3333 3.33333 14.2887 3.33333 13C3.33333 11.7113 4.378 10.6667 5.66667 10.6667M10.3333 6C11.622 6 12.6667 7.04467 12.6667 8.33333C12.6667 9.622 11.622 10.6667 10.3333 10.6667C9.04467 10.6667 8 9.622 8 8.33333C8 7.04467 9.04467 6 10.3333 6Z'
       stroke={color}
       strokeWidth={1.33333}
+      strokeLinecap='round'
+      strokeLinejoin='round'
+    />
+  </Svg>
+);
+
+/** The four-point spark on the swipe-to-Ask-AI pill. */
+export const SparkIcon = ({ color }: IconProps): ReactElement => (
+  <Svg
+    width={SWIPE_ASK_AI_ICON_SIZE}
+    height={SWIPE_ASK_AI_ICON_SIZE}
+    viewBox='0 0 20 20'
+    fill='none'
+  >
+    <Path
+      d='M10 2C10.1667 7.58333 12.4167 9.83333 18 10C12.4167 10.1667 10.1667 12.4167 10 18C9.83333 12.4167 7.58333 10.1667 2 10C7.58333 9.83333 9.83333 7.58333 10 2Z'
+      stroke={color}
+      strokeWidth={1.67}
       strokeLinecap='round'
       strokeLinejoin='round'
     />

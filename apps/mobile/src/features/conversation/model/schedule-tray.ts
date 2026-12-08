@@ -7,7 +7,7 @@ import {
   SCHEDULE_TRAY_CUSTOM_LEAD_MINUTES,
   SCHEDULE_TRAY_CUSTOM_STEP_MINUTES,
 } from '../constants/composer';
-import type { TrayRow } from '../components/tray-row';
+import type { TrayRow } from './tray-row';
 import { clockLabel } from './message-time';
 import { scheduleDateLabel, scheduleWhenLabel } from './schedule-time';
 

@@ -51,10 +51,10 @@ import { colorOf } from '../model/token-color';
 import { IconButton } from './icon-button';
 import { PersonFace } from './person-face';
 import { emojiSpokenName } from './reaction-chip';
-import { TrayCard, useTrayCardMotion, type TrayCardLook } from './tray-card';
+import { TrayCard, useTrayCardMotion, type TrayCardLook } from './trays/tray-card';
 
 const ALL_TAB = 'all';
-/** Figma 15: the card's own insets and padding; it slides and drags like the "+" tray. */
+/** The card's own insets and padding; it slides and drags like the "+" tray. */
 const REACTIONS_LOOK: TrayCardLook = {
   sideInset: REACTIONS_CARD_SIDE_INSET,
   topGap: REACTIONS_CARD_TOP_GAP,
@@ -87,7 +87,7 @@ type ReactionsSheetProps = {
 };
 
 /**
- * Who reacted (Figma 15 "Who reacted"): a floating card over a 20% scrim, the
+ * Who reacted: a floating card over a 20% scrim, the
  * reactions as tabs beside a close plate, then one row per person. Your own
  * row reads "Tap to remove" and takes your reaction back. It slides up like
  * the "+" tray; the scrim, the plate, back, Escape or a drag down close it.

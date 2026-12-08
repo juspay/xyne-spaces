@@ -148,14 +148,14 @@ export type ChatListEmptyProps = {
 };
 
 /** A header drawn in place of the classic thread header (ChatThread). */
-export type ChatSurfaceHeader = {
+type ChatSurfaceHeader = {
   Header: ComponentType<{ channelId: string; threadId: string; onBack: () => void }>;
   /** The height the list leaves clear for it, given the top safe-area inset. */
   height: (insetTop: number) => number;
 };
 
 /** A composer in place of the classic input, with the room it takes. */
-export type ChatSurfaceComposer = {
+type ChatSurfaceComposer = {
   /** The thread's reply input (ChatThread); a room draws its own input. */
   Input?: ComponentType<ConversationInputProps> | undefined;
   /** Least height the composer occupies. */

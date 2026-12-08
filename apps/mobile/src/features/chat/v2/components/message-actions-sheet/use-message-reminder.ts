@@ -25,8 +25,8 @@ import {
 } from './message-reminder-utils';
 import { CUSTOM_REMINDER_DEFAULT_DELAY_MS, type ReminderPreset } from './message-reminder-config';
 
-export type ReminderPickerMode = 'date' | 'time' | null;
-export type ReminderView = 'presets' | 'custom';
+type ReminderPickerMode = 'date' | 'time' | null;
+type ReminderView = 'presets' | 'custom';
 
 function initialCustomTime(): Date {
   const date = new Date(Date.now() + CUSTOM_REMINDER_DEFAULT_DELAY_MS);

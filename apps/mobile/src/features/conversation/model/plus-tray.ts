@@ -1,4 +1,4 @@
-import type { TrayRow } from '../components/tray-row';
+import type { TrayRow } from './tray-row';
 
 export type PlusTrayRowId = 'photos' | 'camera' | 'files' | 'schedule';
 
