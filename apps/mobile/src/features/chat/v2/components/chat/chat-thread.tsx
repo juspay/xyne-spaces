@@ -13,7 +13,6 @@ import {
 import {
   Alert,
   BackHandler,
-  InteractionManager,
   Keyboard,
   Pressable,
   Text,
@@ -181,6 +180,7 @@ import {
   type DateSeparatorSurface,
 } from '@/src/observability/logging/chat/emitChatDateSeparatorObserved';
 import { HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
+import { deferToNextTask, type DeferredTask } from '@/src/utils/deferToNextTask';
 
 const ANCHOR_TOP_GAP = 12;
 const TAP_DISMISS_MOVE_THRESHOLD = 8;
@@ -387,9 +387,7 @@ function ChatThreadInner({
     };
   }, [channelId, threadId]);
   const postPaintTaskRef = useRef<{ cancel: () => void } | null>(null);
-  const richHydrationInteractionRef = useRef<ReturnType<
-    typeof InteractionManager.runAfterInteractions
-  > | null>(null);
+  const richHydrationInteractionRef = useRef<DeferredTask | null>(null);
   const richHydrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaHydrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tapDismissTouchRef = useRef({ pageX: 0, pageY: 0, moved: false });
@@ -1474,7 +1472,7 @@ function ChatThreadInner({
       mediaHydrationTimerRef.current = null;
     }
 
-    richHydrationInteractionRef.current = InteractionManager.runAfterInteractions(() => {
+    richHydrationInteractionRef.current = deferToNextTask(() => {
       richHydrationTimerRef.current = setTimeout(() => {
         if (cancelled) return;
         setRichHydrationReady(true);

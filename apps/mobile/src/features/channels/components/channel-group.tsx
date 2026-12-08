@@ -1,6 +1,6 @@
 import { ChevronDown, Ellipsis } from 'lucide-react-native';
 import { memo, useEffect, useState, type ReactElement } from 'react';
-import { InteractionManager, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
@@ -19,6 +19,7 @@ import { useChannelActions } from '../hooks/use-channel-actions';
 import type { ChannelGroup } from '../model/layout';
 import { openChannelsGroupOptions, openSectionOptions } from '../state/section-picker-store';
 import { ChannelRow } from './channel-row';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 const TOGGLE = { duration: SECTION_TOGGLE_MS, easing: Easing.out(Easing.cubic) } as const;
 
@@ -41,7 +42,7 @@ function useRowsMounted(isCollapsed: boolean): boolean {
       setIsWarm(true);
       return undefined;
     }
-    const handle = InteractionManager.runAfterInteractions(() => setIsWarm(true));
+    const handle = deferToNextTask(() => setIsWarm(true));
     return (): void => handle.cancel();
   }, [isCollapsed, isWarm]);
 

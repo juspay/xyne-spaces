@@ -1,5 +1,5 @@
 import { ReactElement, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, ActivityIndicator, Keyboard, InteractionManager } from 'react-native';
+import { View, Text, ActivityIndicator, Keyboard } from 'react-native';
 import { useRouter } from 'expo-router';
 import { LegendListRef } from '@legendapp/list/react-native';
 import { AnimatedLegendList } from '@legendapp/list/reanimated';
@@ -19,6 +19,7 @@ import { mutators } from '@/src/zero/mutators';
 import { useDeferredLiveData } from '@/src/hooks/useDeferredLiveData';
 import { useHeaderHeight } from '@/src/hooks/useHeaderHeight';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 type CallListRow =
   | { type: 'header'; key: string; label: string } // date section header ("Today", "Mon May 6")
@@ -257,7 +258,7 @@ const CallsScreen = (): ReactElement => {
       return;
     }
 
-    const task = InteractionManager.runAfterInteractions(() => {
+    const task = deferToNextTask(() => {
       void zero.mutate(mutators.activities.markMissedCallsAsRead({}));
     });
 
@@ -269,7 +270,7 @@ const CallsScreen = (): ReactElement => {
       return;
     }
 
-    const task = InteractionManager.runAfterInteractions(() => {
+    const task = deferToNextTask(() => {
       if (!shouldMountCallSheets) {
         setShouldMountCallSheets(true);
       }

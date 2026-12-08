@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { AppState, InteractionManager, type AppStateStatus } from 'react-native';
+import { AppState, type AppStateStatus } from 'react-native';
 
 import { useAuth } from '@/src/contexts/AuthContext';
 import { cleanupPresenceListeners, setupPresenceListeners } from '@/src/machines/appStateMachine';
 import { websocketService } from '@/src/services/websocketService';
 import { startupTimings } from '@/src/utils/startupTimings';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 /**
  * Boots Socket.IO presence the same way as dashboard NotificationHandler:
@@ -80,7 +81,7 @@ export function usePresenceSetup(options: { enabled?: boolean } = {}): void {
     let startTimer: ReturnType<typeof setTimeout> | null = null;
 
     startTimer = setTimeout(() => {
-      InteractionManager.runAfterInteractions(() => {
+      deferToNextTask(() => {
         if (cancelled) return;
         void startupTimings.mark('presence_setup_start');
         void websocketService

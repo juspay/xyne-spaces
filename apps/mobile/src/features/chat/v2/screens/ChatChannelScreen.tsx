@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Alert, BackHandler, Text, InteractionManager, Pressable, View } from 'react-native';
+import { Alert, BackHandler, Text, Pressable, View } from 'react-native';
 import { useKeyboardScrollToEnd } from '@legendapp/list/keyboard';
 import { KeyboardController, KeyboardGestureArea } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -84,6 +84,7 @@ import {
   type ChatComposerInsetMode,
 } from '@/src/features/chat/v2/chatKeyboardConfig';
 import { shouldHoldChatComposer } from '@/src/features/chat/v2/components/chat/chat-list-policy';
+import { deferToNextTask, type DeferredTask } from '@/src/utils/deferToNextTask';
 
 const RICH_HYDRATION_AFTER_TRANSITION_DELAY_MS = 420;
 const FLEX_STYLE = { flex: 1 } as const;
@@ -371,9 +372,7 @@ const ChatChannelScreen = (): ReactElement => {
     key: '',
     value: Date.now(),
   });
-  const richHydrationInteractionRef = useRef<ReturnType<
-    typeof InteractionManager.runAfterInteractions
-  > | null>(null);
+  const richHydrationInteractionRef = useRef<DeferredTask | null>(null);
   const richHydrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const routeOpenFallbackKey = useMemo(
     () =>
@@ -750,7 +749,7 @@ const ChatChannelScreen = (): ReactElement => {
       richHydrationTimerRef.current = null;
     }
 
-    richHydrationInteractionRef.current = InteractionManager.runAfterInteractions(() => {
+    richHydrationInteractionRef.current = deferToNextTask(() => {
       richHydrationTimerRef.current = setTimeout(() => {
         if (cancelled) return;
         setRichHydrationReady(true);
