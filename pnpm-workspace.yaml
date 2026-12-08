@@ -22,6 +22,7 @@ packages:
   - packages/storage
   - packages/secrets-vault
   - packages/icons
+  - packages/xyne-ui
   - packages/framework
   - packages/kata-sdk
   - packages/litellm-client

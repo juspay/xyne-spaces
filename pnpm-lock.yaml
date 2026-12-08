@@ -2397,6 +2397,37 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  packages/xyne-ui:
+    dependencies:
+      '@base-ui/react':
+        specifier: 1.6.0
+        version: 1.6.0(@date-fns/tz@1.5.0)(@types/react@19.2.17)(date-fns@4.4.0)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      class-variance-authority:
+        specifier: 0.7.1
+        version: 0.7.1
+      clsx:
+        specifier: 2.1.1
+        version: 2.1.1
+      tailwind-merge:
+        specifier: 3.6.0
+        version: 3.6.0
+    devDependencies:
+      '@types/react':
+        specifier: 19.2.17
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: 19.2.3
+        version: 19.2.3(@types/react@19.2.17)
+      react:
+        specifier: 19.2.3
+        version: 19.2.3
+      react-dom:
+        specifier: 19.2.3
+        version: 19.2.3(react@19.2.3)
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
   tools/deadcode-analyzer:
     dependencies:
       ts-morph:
@@ -8385,7 +8416,6 @@ packages:
     resolution: {integrity: sha512-V4KtWtQfAFMU7+9/A/VDps/VI8CHd3cYz0L8sgJzz8qK7eY7wI4ruFD82UYIYvW9Z4DtlTfhQcsl4XyPHW5uSg==}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-x64-musl@4.62.3':
     resolution: {integrity: sha512-LBx9LYXvj2CBkMkjLdNAWLwH0MLMin7do2VcVo9kVPibGLkY0BQQut2fv7NVqkXqZ/CrAu9LqDHVV1xHCMpCPw==}
@@ -10364,6 +10394,7 @@ packages:
   '@xyne/spaces-sdk@0.2.0-next.0':
     resolution: {integrity: sha512-UncMUfpmczG5IqvQ5sH1mU5ynwewwIKebv+9eXzEbsM03q5nX5KNNL/zY6btBt12PejBegi/FKL9QX7Ns4hmvQ==}
     engines: {node: '>=18.0.0'}
+    deprecated: API v1/v2 are retired and answer 503. Upgrade to @xyne/spaces-sdk@0.3.0 or later.
 
   '@xyne/vespa-ts@1.6.0':
     resolution: {integrity: sha512-oCisS6TzeUrugcnH3Z/DKd1NAMqIAlWUzyM4HnEOyfobXyQ40Ns5zi+a/ZoQ4v1RpBdk8C408mEzj2ymCpjlQg==}
@@ -13679,6 +13710,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@7.2.3:
     resolution: {integrity: sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==}
