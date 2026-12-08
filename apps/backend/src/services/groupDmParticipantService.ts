@@ -17,6 +17,7 @@ import { UserRepository } from '@/database/repositories/users';
 import { ProjectRepository } from '@/database/repositories/projectRepository';
 import { AppError } from '@/middleware/errorHandler';
 import { websocketService } from '@/services/websocketService';
+import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import type { DbUser } from '@/database/db';
 
@@ -163,7 +164,7 @@ export class GroupDmParticipantService {
       }
     } catch (error) {
       if (!existingGroupDM) {
-        await this.discardCreatedChannel(destination.id, allParticipantIds);
+        await this.discardCreatedChannel(destination.id, currentUserId, allParticipantIds);
       }
       throw error;
     }
@@ -240,12 +241,17 @@ export class GroupDmParticipantService {
 
   private async discardCreatedChannel(
     channelId: string,
+    creatorId: string,
     participantIds: string[]
   ): Promise<void> {
     try {
-      for (const userId of participantIds) {
+      // The creator leaves last: only the channel's admin may remove the others.
+      const leaveOrder = [...participantIds.filter(id => id !== creatorId), creatorId];
+      for (const userId of leaveOrder) {
         await this.channelParticipantRepository.removeParticipant(channelId, userId);
       }
+      // Made when the first person joined; a channel that still has it cannot be deleted.
+      await db.channelStats.deleteMany({ where: { channelId } });
       await this.channelRepository.delete(channelId);
     } catch (cleanupError) {
       logger.error(

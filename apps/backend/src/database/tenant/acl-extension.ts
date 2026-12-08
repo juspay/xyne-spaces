@@ -10,12 +10,17 @@
 import { PrismaClient, Prisma } from '@prisma/client';
 import { AsyncLocalStorage } from 'async_hooks';
 import { getContextOrNull, currentWorkspaceId, isRequestContext } from './context';
+import { currentRawTables, transactionName } from './query-labels';
+import { rawSqlHooks } from '@/bypassAcl/rawSqlHooks';
 import { ACLFactory } from '@/database/acl';
+import { BaseQueryACL } from '@/database/acl/base-acl';
+import { UnscopedACL } from '@/database/acl/tables/unscoped-acl';
+import { recordAclNotAttached, type AclNotAttachedReason } from '@/services/otel/aclMetrics';
 import type { Db } from '@/database/db';
 import { logger } from '@/utils/logger';
 
 /** `denied` holds the first refusal raised inside it; the transaction rolls back on it. */
-type TransactionFrame = { tx: Prisma.TransactionClient; open: boolean; denied?: Error };
+type TransactionFrame = { tx: Prisma.TransactionClient; name: string; open: boolean; denied?: Error };
 const txStorage = new AsyncLocalStorage<TransactionFrame>();
 
 /**
@@ -92,6 +97,24 @@ function notePattern(tag: string, model: string | undefined, operation: string, 
   if (patternSeen.has(key) || patternSeen.size >= 500) return;
   patternSeen.add(key);
   logger.warn(tag, { model, operation, ...detail });
+}
+
+/** Counts a query no filter or check was applied to. */
+function countNotAttached(table: string, operation: string, reason: AclNotAttachedReason): void {
+  const frame = txStorage.getStore();
+  recordAclNotAttached({ table, operation, reason, transaction: frame?.open ? frame.name : 'none' });
+}
+
+/** Counts a raw statement. They carry no model, so nothing is ever applied to them. */
+function countRaw(): void {
+  if (!internalLookup.getStore()) countNotAttached(currentRawTables(), 'raw', 'raw_sql');
+}
+
+/** Why an insert is not checked, or null if it is: by the table's canCreate, or its workspace stamp. */
+function uncheckedCreate(acl: BaseQueryACL | null, model: string): AclNotAttachedReason | null {
+  if (acl && acl.canCreate !== BaseQueryACL.prototype.canCreate) return null;
+  if (acl instanceof UnscopedACL) return 'table_opted_out';
+  return isWorkspaceScopedModel(model) ? null : 'no_workspace_column';
 }
 
 /**
@@ -210,6 +233,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
   const base = prisma as unknown as Db;
   const queryExtended = prisma.$extends({
     query: {
+      ...rawSqlHooks(countRaw),
       $allModels: {
         async $allOperations({ model, operation, args, query }) {
           // One of our own lookups, already inside a transaction: let it through untouched.
@@ -233,6 +257,11 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             // `system` is intentional; anything else reaching here has no scope to apply.
             if (ctx?.actor !== 'system')
               warnUnscoped(model, operation, ctx ? 'no-workspace' : 'no-context');
+            countNotAttached(
+              model ?? 'unknown',
+              operation,
+              !ctx ? 'no_context' : ctx.actor === 'system' ? 'system' : 'no_workspace',
+            );
             return query(args);
           }
 
@@ -245,6 +274,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           const isUniqueMutate = UNIQUE_MUTATE_OPS.has(op);
           const isUpsert = op === 'upsert';
           if (!isRead && !isCreate && !isBulkMutate && !isUniqueMutate && !isUpsert) {
+            countNotAttached(model, operation, 'unchecked_operation');
             return query(args);
           }
 
@@ -275,6 +305,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
               // service actor: fall back to plain workspace scope.
               if (!isWorkspaceScopedModel(model)) {
                 warnUnscoped(model, operation, 'no-workspace-column');
+                countNotAttached(model, operation, 'no_workspace_column');
                 return query(args);
               }
               aclWhere = { workspaceId: ws };
@@ -286,6 +317,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
               if (isWorkspaceScopedModel(String(model))) {
                 notePattern('[acl] table opted out of scoping', model, operation, { side: 'read' });
               }
+              countNotAttached(model, operation, 'table_opted_out');
               return query(args);
             } else if (isWorkspaceScopedModel(String(model)) && !isWorkspaceOnly(aclWhere, ws)) {
               // A model carrying workspaceId should resolve within the caller's workspace whatever
@@ -359,6 +391,8 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
                 if (!ok) throw denyCreate(model, operation);
               }
             }
+            const unchecked = uncheckedCreate(acl, model);
+            if (unchecked) countNotAttached(model, operation, unchecked);
             return query(args);
           }
 
@@ -376,6 +410,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             // Service actors only — see the read branch.
             if (!isWorkspaceScopedModel(model)) {
               warnUnscoped(model, operation, 'no-workspace-column');
+              countNotAttached(model, operation, 'no_workspace_column');
               return query(args);
             }
             mutateWhere = { workspaceId: ws };
@@ -384,6 +419,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             if (isWorkspaceScopedModel(String(model))) {
               notePattern('[acl] table opted out of scoping', model, operation, { side: 'write' });
             }
+            countNotAttached(model, operation, 'table_opted_out');
             return query(args);
           } else if (isWorkspaceScopedModel(String(model)) && !isWorkspaceOnly(mutateWhere, ws)) {
             // Same reporting rule as reads.
@@ -456,7 +492,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
         if (typeof args[0] === 'function') {
           const fn = args[0] as (tx: Prisma.TransactionClient) => unknown;
           return runTransaction(async (tx: Prisma.TransactionClient) => {
-            const frame: TransactionFrame = { tx, open: true };
+            const frame: TransactionFrame = { tx, name: transactionName(fn), open: true };
             try {
               const result = await txStorage.run(frame, () => fn(tx));
               // A refusal the callback caught must not commit: throwing here rolls back.
