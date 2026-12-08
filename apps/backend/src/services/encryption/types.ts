@@ -330,10 +330,10 @@ export interface EncryptionProvider {
   /** Chunks of a stored file re-encrypted for the caller's transit key. */
   openFileChunksForTransit(input: OpenFileChunksInput): Promise<FileChunksResult>;
   /**
-   * Chunks of a stored file as plaintext, for reads while client encryption is off (clients
+   * Chunks of a stored file as plaintext, for reads while API client encryption is off (clients
    * then send and receive files as plaintext). The encryption service refuses it otherwise.
    */
-  openFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
+  decryptFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
   /**
    * The manifest for a client, encrypted with its transit key, as a string to send as is.
    * `null` when there is no manifest (404).
