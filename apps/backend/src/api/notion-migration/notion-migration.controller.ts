@@ -1,25 +1,38 @@
+import crypto from 'crypto';
 import { api } from '@xyne/spec';
+import { decrypt, encrypt } from '@/services/encryptionService';
 import { ContractError, controller, html, type AccessCheck } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { NotionApiCollector } from '@/services/notion/notionApiCollector';
 import { notionJobStore } from '@/services/notion/notionJobStore';
-import type { SectionAccess } from '@/services/notion/notionCanvasImporter';
+import { runWithContext } from '@/database/tenant/context';
+import { clearNotionImportActivity } from '@/services/notion/notionImportNotifier';
+import {
+  listChannelFolders,
+  listPlaceableChannels,
+  type OAuthPlacement,
+  type NotionPageItem,
+} from '@/services/notion/notionCanvasImporter';
 import {
   finishPage,
   ingest,
+  NOTION_AUTHORIZE,
   notionTokenRequest,
   oauthConfig,
   oauthTokenSource,
   persist,
   publicView,
+  removeStaging,
+  signState,
   startJob,
+  STATE_TTL_MS,
   verifyState,
   type ImportJob,
+  type PersonalTokenPass,
 } from './notion-migration.jobs';
 
 /**
- * Notion migration routes on the typed framework (GET /connect stays on Express in
- * routes/notionMigration.ts). The jobs, the OAuth helpers and collect/ingest are in
+ * Notion migration routes on the typed framework. The jobs, the OAuth helpers and collect/ingest are in
  * notion-migration.jobs.ts.
  */
 
@@ -53,11 +66,26 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
       return html(finishPage('Wrong Notion account', `That Notion account (${notionEmail ?? 'email unavailable'}) isn't yours in Spaces (${state.e}). Sign in to Notion as yourself and click Connect Notion again.`, false), { status: 403 });
     }
 
+    // The personal access token they pasted before going to Notion: every import uses both.
+    const sealed = state.p ? await notionJobStore.takePersonalToken(state.p) : null;
+    const held = sealed ? (JSON.parse(decrypt(sealed)) as PersonalTokenPass & { u: string; wid?: string; wname?: string }) : null;
+    if (!held || held.u !== state.u) {
+      return html(finishPage('Link expired', 'Your personal access token is no longer held (it waits 10 minutes). Go back to Spaces → Migrations → Notion, paste it and continue to Notion again.', false), { status: 400 });
+    }
+    // Content comes from the token and people/access from OAuth: both must be the same Notion workspace.
+    // Notion's consent page opens on the last-used workspace, so a wrong pick is easy.
+    const oauthWid = token.workspace_id ? token.workspace_id.replace(/-/g, '') : undefined;
+    const sameWorkspace = held.wid && oauthWid ? held.wid === oauthWid : !held.wname || held.wname === token.workspace_name;
+    if (!sameWorkspace) {
+      return html(finishPage('Different Notion workspace', `Your personal access token is for “${held.wname ?? 'another workspace'}”, but you connected “${token.workspace_name ?? 'another workspace'}”. Nothing was imported. Go back to Spaces, paste the token again and pick “${held.wname ?? 'the same workspace'}” in Notion's workspace menu.`, false), { status: 400 });
+    }
+    const personal: PersonalTokenPass = { token: held.token };
+
     await startJob({
-      kind: 'member', userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
+      userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
       ...(token.workspace_id ? { notionWorkspaceId: token.workspace_id } : {}),
-      firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}`,
-    }, oauthTokenSource(oauth, { ...token, access_token: accessToken }));
+      firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}, with your personal access token`,
+    }, oauthTokenSource(oauth, { ...token, access_token: accessToken }), personal);
     // The consent ran in a separate tab (web) or the system browser (desktop app), so don't send
     // that window to the dashboard — the app is still open and picks the new import up by itself.
     return html(finishPage('Notion connected', `Importing from “${token.workspace_name ?? 'Notion'}”. Go back to Spaces to follow the progress — you can close this tab.`, true));
@@ -67,25 +95,43 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
   }
 });
 
-/** Admin, token: collect with the pasted integration token, then wait for review. */
-export const notionTokenImport = controller(api.notionMigration.tokenImport, { checks: { bodyLimit: bodyLimit(16 * 1024) } }, async (input, reply) => {
-  const token = typeof input.body.token === 'string' ? input.body.token.trim() : '';
-  if (!/^(ntn_|secret_)[A-Za-z0-9]{20,}$/.test(token)) {
-    throw new ContractError(400, { error: 'VALIDATION_ERROR', message: 'Paste a Notion integration token (starts with ntn_ or secret_).' });
+/**
+ * The pasted token must be the signed-in user's own Notion personal access token: it reads exactly
+ * what they can see in Notion. Integration tokens and other people's tokens are refused.
+ */
+async function checkPersonalToken(raw: unknown, user: { email: string }): Promise<{ token: string; me: Awaited<ReturnType<NotionApiCollector['whoAmI']>> }> {
+  const token = typeof raw === 'string' ? raw.trim() : '';
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) {
+    throw new ContractError(400, { error: 'VALIDATION_ERROR', message: 'Paste a Notion personal access token.' });
   }
-  let me: { name: string; workspace?: string };
+  let me: Awaited<ReturnType<NotionApiCollector['whoAmI']>>;
   try {
     me = await new NotionApiCollector(token).whoAmI();
   } catch {
-    throw new ContractError(400, { error: 'TOKEN_REJECTED', message: 'Notion rejected this token — check it was copied in full and the integration still exists.' });
+    throw new ContractError(400, { error: 'TOKEN_REJECTED', message: 'Notion rejected this token — check it was copied in full and hasn’t expired or been revoked.' });
   }
+  if (!me.personal) {
+    throw new ContractError(400, { error: 'NOT_A_PERSONAL_TOKEN', message: 'This is an integration token. Create a personal access token at notion.so/developers/tokens and paste that instead.' });
+  }
+  if (!me.ownerEmail || me.ownerEmail !== user.email.toLowerCase()) {
+    throw new ContractError(403, { error: 'TOKEN_NOT_YOURS', message: `This token belongs to ${me.ownerEmail ?? 'another Notion account'}. Paste a personal access token created with your own Notion account (${user.email}).` });
+  }
+  return { token, me };
+}
+
+/**
+ * OAuth + personal access token: the token is checked now and waits (encrypted, 10 minutes) while
+ * the user goes through Notion's consent; the import starts in the OAuth callback with both.
+ */
+export const notionCombinedImport = controller(api.notionMigration.combinedImport, { checks: { bodyLimit: bodyLimit(16 * 1024) } }, async (input) => {
+  const oauth = oauthConfig();
+  if (!oauth) throw new ContractError(503, { error: 'NOTION_OAUTH_NOT_CONFIGURED', message: 'Notion sign-in is not set up on this server.' });
   const user = input.user!;
-  const job = await startJob({
-    kind: 'token', userId: user.id, userEmail: user.email, workspaceId: user.workspaceId!, notionWorkspace: me.workspace,
-    firstLog: `Using integration "${me.name}" in Notion workspace "${me.workspace ?? '?'}" (token pasted by ${user.email})`,
-  }, token);
-  reply.status(202);
-  return publicView(job);
+  const { token, me } = await checkPersonalToken(input.body.token, user);
+  const held = crypto.randomBytes(16).toString('hex');
+  await notionJobStore.holdPersonalToken(held, encrypt(JSON.stringify({ token, u: user.id, wid: me.workspaceId, wname: me.workspace })), STATE_TTL_MS / 1000);
+  const state = signState({ u: user.id, w: user.workspaceId!, e: user.email, x: Date.now() + STATE_TTL_MS, n: crypto.randomBytes(8).toString('hex'), p: held });
+  return { url: `${NOTION_AUTHORIZE}?${new URLSearchParams({ client_id: oauth.clientId, response_type: 'code', owner: 'user', redirect_uri: oauth.redirectUri, state })}` };
 });
 
 /** The signed-in user's imports. */
@@ -101,43 +147,134 @@ export const notionImportJob = controller(api.notionMigration.job, async (input)
   return publicView(job);
 });
 
+/** Organise: channels the signed-in user can put their Notion pages into. */
+export const notionChannels = controller(api.notionMigration.channels, async (input) => {
+  const { id: userId, workspaceId } = input.user!;
+  return { channels: await runWithContext({ userId, workspaceId: workspaceId! }, () => listPlaceableChannels(userId, workspaceId!)) };
+});
+
+/** Organise's second step: folders in one of the user's channels. */
+export const notionChannelFolders = controller(api.notionMigration.channelFolders, async (input) => {
+  const { id: userId, workspaceId } = input.user!;
+  const folders = await runWithContext({ userId, workspaceId: workspaceId! }, () =>
+    listChannelFolders(userId, workspaceId!, input.params.channelId));
+  if (!folders) throw new ContractError(404, { error: 'NOT_FOUND' });
+  return { folders };
+});
+
+const MAX_FOLDER_NAME = 100;
+
 /**
- * Body: { channel?: string, sections: { [sectionKey]: 'public' | 'private-owner' | 'private-me' | 'skip' } }
- * 'private-owner' needs the section's Notion owner to have a Spaces account.
+ * A page tree stays in one place: all of it in Canvases, or all of it in one channel (folders may
+ * differ). Returns the title of a page this import would move out of its tree's channel, or null.
+ * Only pages this import places, or whose top-level page it places, are checked — a split that
+ * already exists and isn't touched is left alone. Trees are the importer's own pages (as on Organise).
  */
+function treeSplitBy(pages: NotionPageItem[], placements: Record<string, OAuthPlacement>): string | null {
+  const own = pages.filter(p => p.canPlace);
+  const byKey = new Map(own.map(p => [p.key, p]));
+  const all = new Map(pages.map(p => [p.key, p]));
+  const rootOf = (page: NotionPageItem): NotionPageItem => {
+    let root = page;
+    for (let up = page.parentKey ? all.get(page.parentKey) : undefined; up; up = up.parentKey ? all.get(up.parentKey) : undefined) {
+      if (byKey.has(up.key)) root = up;
+    }
+    return root;
+  };
+  const finalChannel = (page: NotionPageItem): string | null =>
+    page.key in placements ? placements[page.key]!.channelId : (page.current?.channelId ?? null);
+  for (const page of own) {
+    const root = rootOf(page);
+    if (root === page || !(page.key in placements || root.key in placements)) continue;
+    if (finalChannel(page) !== finalChannel(root)) return page.title;
+  }
+  return null;
+}
+
+/**
+ * After Organise. Body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }
+ * Only pages marked placeable (the ones the importer created in Notion) can be placed;
+ * a channel must be one they're in, a folder must be in that channel. Pages left out keep their place
+ * (or go to My Canvases when new). Every canvas stays private to its Notion owner.
+ */
+async function approveOrganised(job: ImportJob, sent: Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>) {
+  const context = { userId: job.userId, workspaceId: job.workspaceId };
+  const mine = new Set((await runWithContext(context, () => listPlaceableChannels(job.userId, job.workspaceId))).map(c => c.id));
+  const folderCache = new Map<string, Set<string>>();
+  const foldersIn = async (channelId: string): Promise<Set<string>> => {
+    if (!folderCache.has(channelId)) {
+      const list = await runWithContext(context, () => listChannelFolders(job.userId, job.workspaceId, channelId));
+      folderCache.set(channelId, new Set((list ?? []).map(f => f.id)));
+    }
+    return folderCache.get(channelId)!;
+  };
+  const refuse = (error: string, message: string): never => {
+    throw new ContractError(400, { error, message });
+  };
+  const placements: Record<string, OAuthPlacement> = {};
+  for (const page of job.pages ?? []) {
+    const choice = sent[page.key];
+    if (!choice) continue;
+    if (!page.canPlace) refuse('NOT_YOUR_PAGE', `"${page.title}" wasn't created by you in Notion, so only its owner can choose where it goes.`);
+    const channelId = typeof choice.channelId === 'string' && choice.channelId ? choice.channelId : null;
+    if (!channelId) {
+      placements[page.key] = { channelId: null };
+      continue;
+    }
+    if (!mine.has(channelId)) refuse('CHANNEL_NOT_ALLOWED', `"${page.title}" can only go to a channel you're in.`);
+    const folderId = typeof choice.folderId === 'string' && choice.folderId ? choice.folderId : null;
+    const newFolder = typeof choice.newFolder === 'string' ? choice.newFolder.trim() : '';
+    if (folderId && newFolder) refuse('VALIDATION_ERROR', `Choose one folder for "${page.title}".`);
+    if (newFolder.length > MAX_FOLDER_NAME) refuse('VALIDATION_ERROR', `Folder names can be up to ${MAX_FOLDER_NAME} characters.`);
+    if (folderId && !(await foldersIn(channelId)).has(folderId)) refuse('FOLDER_NOT_ALLOWED', `That folder isn't in the channel chosen for "${page.title}".`);
+    placements[page.key] = { channelId, ...(folderId ? { folderId } : {}), ...(newFolder ? { newFolder } : {}) };
+  }
+  const split = treeSplitBy(job.pages ?? [], placements);
+  if (split) refuse('TREE_SPLIT', `"${split}" would end up in a different channel from its top-level page. A page and the pages under it stay together: all in Canvases, or all in one channel.`);
+  if (!(await notionJobStore.claim(job.id))) {
+    throw new ContractError(409, { error: 'INVALID_STATE', message: 'This import was already started.' });
+  }
+  void clearNotionImportActivity(job);
+  const inChannels = Object.values(placements).filter(p => p.channelId).length;
+  job.log.push(`Organised by ${job.userEmail}: ${inChannels} page${inChannels === 1 ? '' : 's'} placed in channels`);
+  job.status = 'ingesting';
+  await persist(job, true);
+  void ingest(job, {
+    userId: job.userId,
+    ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}),
+    ...(job.access ? { access: job.access } : {}),
+    placements,
+  });
+  return publicView(job);
+}
+
+/** Import, after Organise: see approveOrganised. */
 export const notionApproveImport = controller(api.notionMigration.approve, { checks: { bodyLimit: bodyLimit(1024 * 1024) } }, async (input) => {
   const job: ImportJob | null = await notionJobStore.get(input.params.id);
   if (!job || job.userId !== input.user!.id) {
     throw new ContractError(404, { error: 'NOT_FOUND' });
   }
-  if (job.status !== 'awaiting_review' || !job.sections) {
-    throw new ContractError(409, { error: 'INVALID_STATE', message: `Only an import awaiting review can be approved (current: ${job.status})` });
+  if (job.status !== 'awaiting_review' || !job.pages) {
+    throw new ContractError(409, { error: 'INVALID_STATE', message: `Only an import waiting to be organised can be imported (current: ${job.status})` });
   }
-  const decisions = (input.body.sections ?? {}) as Record<string, string>;
-  const sections: Record<string, SectionAccess> = {};
-  for (const section of job.sections) {
-    const choice = decisions[section.key] ?? 'private-owner';
-    if (choice === 'public') sections[section.key] = { mode: 'public' };
-    else if (choice === 'skip') sections[section.key] = { mode: 'skip' };
-    else if (choice === 'private-me') {
-      if (section.spacesOwner && section.spacesOwner.id !== job.userId) {
-        throw new ContractError(400, { error: 'NOT_YOUR_PAGE', message: `"${section.title}" belongs to ${section.spacesOwner.email} — choose private to its owner, public, or skip.` });
-      }
-      sections[section.key] = { mode: 'private', ownerUserId: job.userId };
-    }
-    else if (section.spacesOwner) sections[section.key] = { mode: 'private', ownerUserId: section.spacesOwner.id };
-    else {
-      throw new ContractError(400, { error: 'OWNER_UNRESOLVED', message: `"${section.title}" has no matching Spaces user — choose public, private to you, or skip.` });
-    }
+  return approveOrganised(job, (input.body.placements ?? {}) as Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>);
+});
+
+/** Discard an import waiting to be organised: nothing was created, so just drop what was read from Notion. */
+export const notionCancelImport = controller(api.notionMigration.cancel, async (input) => {
+  const job: ImportJob | null = await notionJobStore.get(input.params.id);
+  if (!job || job.userId !== input.user!.id) {
+    throw new ContractError(404, { error: 'NOT_FOUND' });
   }
-  if (!(await notionJobStore.claim(job.id))) {
-    throw new ContractError(409, { error: 'INVALID_STATE', message: 'This import was already approved.' });
+  // The same claim Approve takes, so a discard and an import can't both happen.
+  if (job.status !== 'awaiting_review' || !(await notionJobStore.claim(job.id))) {
+    throw new ContractError(409, { error: 'INVALID_STATE', message: 'Only an import that hasn’t started can be discarded.' });
   }
-  if (typeof input.body.channel === 'string' && input.body.channel.trim()) job.channel = input.body.channel.trim().replace(/^#/, '');
-  const count = (mode: SectionAccess['mode']) => Object.values(sections).filter(s => s.mode === mode).length;
-  job.log.push(`Approved by ${job.userEmail}: ${count('public')} public, ${count('private')} private, ${count('skip')} skipped`);
-  job.status = 'ingesting';
+  void clearNotionImportActivity(job);
+  job.status = 'cancelled';
+  job.finishedAt = Date.now();
+  job.log.push(`Discarded by ${job.userEmail}`);
+  await removeStaging(job);
   await persist(job, true);
-  void ingest(job, { sections });
   return publicView(job);
 });

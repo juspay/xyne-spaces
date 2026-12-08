@@ -73,7 +73,7 @@ export { decisionDrafts, listWorkspaceDecisions, trace, why, xorTry } from '@/ap
 export { createProject } from '@/api/projects/projects.controller';
 export { createScheduledMessage, deleteScheduledMessage, listScheduledMessages, updateScheduledMessage } from '@/api/scheduled-messages/scheduled-messages.controller';
 export { linkSubTicket, unlinkSubTicketHandler } from '@/api/sub-tickets/sub-tickets.controller';
-export { notionApproveImport, notionImportJob, notionMyImports, notionOAuthCallback, notionTokenImport } from '@/api/notion-migration/notion-migration.controller';
+export { notionApproveImport, notionCancelImport, notionChannelFolders, notionChannels, notionImportJob, notionMyImports, notionOAuthCallback, notionCombinedImport } from '@/api/notion-migration/notion-migration.controller';
 export { bulkUpdateUserStatus } from '@/api/user-activation/user-activation.controller';
 export { userActivities } from '@/api/user-activity/user-activity.controller';
 export { toggleAssignmentAvailability } from '@/api/user-assignment-state/user-assignment-state.controller';
