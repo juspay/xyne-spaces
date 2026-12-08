@@ -7,23 +7,27 @@ stores for the call goes through `TranscriptKey`: the transcript object in the b
 conversation history. The backend only ever sees the envelope below and the plain stats in its
 header.
 
-Transcript object (`transcriptions/<call>.sealed.json`), UTF-8 JSON:
+Transcript object (`transcriptions/<call>.sealed`): the encryption service's file container
+(XEF1, see file_container.py), the same format as every encrypted file, under the call's own
+transcript key (never the workspace storage key: a leak of it opens one call's transcript, not a
+workspace's files).
 
-    {"header": "<header JSON, as a string>", "iv": "<base64 12 bytes>", "ciphertext": "<base64 ct || tag>"}
-
-  header     {"format": "xyne.sealed-transcript.v1", "callId", "wrappedKey", "stats"}. Kept as the
-             exact string that was authenticated: AES-256-GCM's AAD is its UTF-8 bytes, so a
-             reader never has to re-serialise JSON to check it, and nobody can swap the stats or
-             move the object to another call.
-  plaintext  {"entries": [<transcription events, as the agent wrote them to the old .jsonl>],
-              "formatted": "[mm:ss] Speaker: text\\n...", "numbered": "[1] [mm:ss] Speaker: text\\n..."}
+  key id     `transcript:<object id>` (the call id, or `<call>_identified`). It is part of every
+             chunk's AAD, so an object cannot be moved to another call or swapped for the
+             identified transcript.
+  plaintext  UTF-8 JSON {"entries": [<transcription events, as the agent wrote them to the old .jsonl>],
+              "formatted": "[mm:ss] Speaker: text\\n...", "numbered": "[1] [mm:ss] Speaker: text\\n...",
+              "stats": {...}}
              `formatted` and `numbered` are exactly what the backend built before (transcriptService
              formatTranscript, callDocumentService numberTranscriptSegments), so prompts and
              citations stay the same.
+  metadata   The object's custom metadata, for readers that cannot open it (the backend):
+             `xyne-transcript-stats` (the stats as JSON) and `xyne-wrapped-key` (the transcript key
+             under the workspace storage key, so the object stays recoverable). Not authenticated:
+             the stats only decide skips, dedup and the citation bound; the copy inside is.
   stats      Counts only, no content: entryCount, segmentCount (numbered lines after
              same-speaker consolidation: the bound for citations), speakerCount, charCount,
-             durationSeconds, firstTimestamp, lastTimestamp. What the backend needs to decide whether there is a
-             transcript to summarise, without reading it.
+             durationSeconds, firstTimestamp, lastTimestamp.
 
 Short values (Redis history entries) are `XT1.<base64 iv || ct || tag>` with AAD
 "xyne.sealed-value.v1|<purpose>|<callId>".
@@ -37,8 +41,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-FORMAT = "xyne.sealed-transcript.v1"
-CONTENT_TYPE = "application/json"
+from transcription import file_container
+
+CONTENT_TYPE = "application/octet-stream"
+KEY_ID_PREFIX = "transcript:"
+STATS_METADATA = "xyne-transcript-stats"
+WRAPPED_KEY_METADATA = "xyne-wrapped-key"
 _VALUE_PREFIX = "XT1."
 _VALUE_AAD = "xyne.sealed-value.v1"
 _IV_LENGTH = 12
@@ -53,7 +61,7 @@ class SealedTranscriptError(Exception):
 
 
 def sealed_path(safe_call_id: str) -> str:
-    return f"transcriptions/{safe_call_id}.sealed.json"
+    return f"transcriptions/{safe_call_id}.sealed"
 
 
 def legacy_path(safe_call_id: str) -> str:
@@ -80,57 +88,47 @@ class TranscriptKey:
 
     # --- transcript objects -------------------------------------------------------------
 
-    def seal_transcript(self, entries: List[Dict[str, Any]]) -> Tuple[str, Dict[str, Any]]:
-        """The object to store for these entries, and its stats."""
+    def seal_transcript(self, entries: List[Dict[str, Any]], object_id: Optional[str] = None) -> Tuple[bytes, Dict[str, Any]]:
+        """The object to store for these entries (an XEF1 container), and its stats. `object_id`
+        names the object in its key id: this call's by default, or `<call>_identified`."""
         stats = transcript_stats(entries)
         formatted = format_transcript(entries) if entries else ""
         numbered = number_segments(formatted) if formatted else ""
         stats["segmentCount"] = count_segments(formatted) if formatted else 0
-        header = json.dumps(
-            {"format": FORMAT, "callId": self.call_id, "wrappedKey": self.wrapped_key, "stats": stats},
-            separators=(",", ":"),
-        )
         plaintext = json.dumps(
-            {"entries": entries, "formatted": formatted, "numbered": numbered},
+            {"entries": entries, "formatted": formatted, "numbered": numbered, "stats": stats},
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")
-        iv = os.urandom(_IV_LENGTH)
-        ciphertext = self._aead.encrypt(iv, plaintext, header.encode("utf-8"))
-        envelope = json.dumps(
-            {
-                "header": header,
-                "iv": base64.b64encode(iv).decode("ascii"),
-                "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
-            },
-            separators=(",", ":"),
-        )
-        return envelope, stats
+        try:
+            container = file_container.seal(self._aead, self.key_id(object_id), plaintext)
+        except file_container.FileContainerError as e:
+            raise SealedTranscriptError(str(e)) from None
+        return container, stats
 
-    def open_transcript(self, blob: bytes) -> List[Dict[str, Any]]:
+    def open_transcript(self, blob: bytes, object_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """The entries of an object this call's key sealed; refused for another call or key."""
         try:
-            envelope = json.loads(blob)
-            header_text = envelope["header"]
-            header = json.loads(header_text)
-            iv = base64.b64decode(envelope["iv"], validate=True)
-            ciphertext = base64.b64decode(envelope["ciphertext"], validate=True)
-        except Exception:  # noqa: BLE001
-            raise SealedTranscriptError("not a sealed transcript") from None
-        if header.get("format") != FORMAT:
-            raise SealedTranscriptError("unknown sealed transcript format")
-        if header.get("callId") != self.call_id:
-            raise SealedTranscriptError("sealed transcript is for another call")
-        if len(iv) != _IV_LENGTH or len(ciphertext) < _TAG_LENGTH:
-            raise SealedTranscriptError("sealed transcript is truncated")
+            plaintext = file_container.open_container(self._aead, bytes(blob), self.key_id(object_id))
+        except file_container.FileContainerError as e:
+            raise SealedTranscriptError(f"sealed transcript does not open: {e}") from None
         try:
-            plaintext = self._aead.decrypt(iv, ciphertext, header_text.encode("utf-8"))
-        except Exception:  # noqa: BLE001 - InvalidTag
-            raise SealedTranscriptError("sealed transcript does not open with this call's key") from None
-        entries = json.loads(plaintext).get("entries")
+            entries = json.loads(plaintext).get("entries")
+        except Exception:  # noqa: BLE001
+            raise SealedTranscriptError("sealed transcript plaintext is not JSON") from None
         if not isinstance(entries, list):
             raise SealedTranscriptError("sealed transcript has no entries")
         return entries
+
+    def key_id(self, object_id: Optional[str] = None) -> str:
+        return KEY_ID_PREFIX + (object_id or self.call_id)
+
+    def object_metadata(self, stats: Dict[str, Any]) -> Dict[str, str]:
+        """What the backend reads without opening the object: counts and the wrapped key."""
+        return {
+            STATS_METADATA: json.dumps(stats, separators=(",", ":")),
+            WRAPPED_KEY_METADATA: self.wrapped_key,
+        }
 
     # --- short values (Redis) -----------------------------------------------------------
 

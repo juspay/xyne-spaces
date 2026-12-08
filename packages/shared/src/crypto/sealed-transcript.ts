@@ -1,3 +1,4 @@
+import { openFileContainer } from './file-container.js';
 import { fromBase64, type TransitKeyring } from './keyring.js';
 import { getTransitPlatform } from './transit-platform.js';
 
@@ -8,16 +9,20 @@ import { getTransitPlatform } from './transit-platform.js';
  * The backend answers `POST /calls/:callId/sealed-transcript` with the object as stored and a
  * grant: the call's transcript key encrypted by the encryption service under a key only this
  * session derives (`keyring.callViewKey`, info "call-view-storage/v1" || callId). The grant is
- * `{ k, call, exp }` (base64 iv(12) || ciphertext || tag(16)); the object is
- * `{ header, iv, ciphertext }`, AES-256-GCM under `k` with the header string as AAD.
+ * `{ k, call, exp }` (base64 iv(12) || ciphertext || tag(16)); the object is the encryption
+ * service's file container (XEF1, the format of every encrypted file) under `k`, its key id
+ * `transcript:<callId>`.
  */
 
-export const SEALED_TRANSCRIPT_FORMAT = 'xyne.sealed-transcript.v1';
+/** The key id a call's sealed transcript names in its container header. */
+export function sealedTranscriptKeyId(callId: string): string {
+  return `transcript:${callId}`;
+}
 
 /** What `POST /calls/:callId/sealed-transcript` answers. */
 export interface SealedTranscriptGrant {
   callId: string;
-  /** The agent's object, exactly as stored. */
+  /** The agent's object exactly as stored (an XEF1 container), base64. */
   sealed: string;
   grant: string;
   keyVersion: number;
@@ -25,6 +30,8 @@ export interface SealedTranscriptGrant {
 
 export interface SealedTranscriptStats {
   entryCount: number;
+  /** Numbered segments; absent on objects sealed before it existed. */
+  segmentCount?: number;
   speakerCount: number;
   charCount: number;
   durationSeconds: number;
@@ -88,32 +95,19 @@ export async function openSealedTranscript(
   const key = await getTransitPlatform().crypto.importRawKey(raw);
   raw.fill(0);
 
-  let envelope: { header: string; iv: string; ciphertext: string };
-  let header: { format?: unknown; callId?: unknown; stats?: SealedTranscriptStats };
+  let plain: { entries?: unknown; formatted?: unknown; numbered?: unknown; stats?: unknown };
   try {
-    envelope = JSON.parse(answer.sealed);
-    header = JSON.parse(envelope.header);
-  } catch {
-    throw new SealedTranscriptError('not a sealed transcript');
-  }
-  if (header.format !== SEALED_TRANSCRIPT_FORMAT) throw new SealedTranscriptError('unknown sealed transcript format');
-  if (header.callId !== answer.callId) throw new SealedTranscriptError('sealed transcript is for another call');
-  const iv = fromBase64(envelope.iv);
-  if (iv.length !== IV_LENGTH) throw new SealedTranscriptError('sealed transcript is truncated');
-  const ciphertext = fromBase64(envelope.ciphertext);
-  const combined = new Uint8Array(iv.length + ciphertext.length);
-  combined.set(iv, 0);
-  combined.set(ciphertext, iv.length);
-  let plain: { entries?: unknown; formatted?: unknown; numbered?: unknown };
-  try {
-    plain = JSON.parse(new TextDecoder().decode(await openAesGcm(key, combined, new TextEncoder().encode(envelope.header))));
-  } catch {
-    throw new SealedTranscriptError("sealed transcript does not open with this call's key");
+    const bytes = await openFileContainer(fromBase64(answer.sealed), key, sealedTranscriptKeyId(answer.callId));
+    plain = JSON.parse(new TextDecoder().decode(bytes));
+  } catch (error) {
+    // Another call's object, another key or any tampering; the message never carries text.
+    const reason = error instanceof Error && /another key id/.test(error.message) ? 'is for another call' : "does not open with this call's key";
+    throw new SealedTranscriptError(`sealed transcript ${reason}`);
   }
   return {
     entries: Array.isArray(plain.entries) ? (plain.entries as Array<Record<string, unknown>>) : [],
     formatted: typeof plain.formatted === 'string' ? plain.formatted : '',
     numbered: typeof plain.numbered === 'string' ? plain.numbered : '',
-    stats: header.stats as SealedTranscriptStats,
+    stats: (plain.stats ?? {}) as SealedTranscriptStats,
   };
 }

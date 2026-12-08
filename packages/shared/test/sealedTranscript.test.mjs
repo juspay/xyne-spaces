@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 
 import { TransitKeyring, generateTransitKeyPair } from '../dist/crypto/keyring.js';
 import { openSealedTranscript, SealedTranscriptError } from '../dist/crypto/sealed-transcript.js';
+import { encodeFileHeader, fileChunkAad, openFileContainer } from '../dist/crypto/file-container.js';
+import { readFileSync } from 'node:fs';
 
 // The encryption service's session-grant (encryption-rust call_view_storage_grant) and the
-// transcription agent's sealed object (python-agent transcription/sealed.py), built here with
-// WebCrypto so the browser opener is checked against both formats.
+// transcription agent's sealed object (python-agent transcription/sealed.py: the file container,
+// XEF1, key id `transcript:<callId>`), built here with WebCrypto so the browser opener is
+// checked against both. The cross-language vector at the end is the agent's own output.
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const b64 = bytes => Buffer.from(bytes).toString('base64');
@@ -42,7 +45,19 @@ async function seal(key, plaintext, aad) {
 const CALL = 'room-1';
 const published = s => ({ current: s.version, keys: [{ version: s.version, publicKey: s.publicKey }] });
 
-async function setup({ grantCall = CALL, label = 'call-view-storage/v1', exp = Date.now() + 60_000, headerCall = CALL } = {}) {
+/** An XEF1 container of `plaintext` under `key`, as python-agent transcription/file_container.py writes it. */
+async function sealContainer(key, keyId, plaintext, chunkSize = 4096) {
+  const header = encodeFileHeader(keyId, chunkSize, crypto.getRandomValues(new Uint8Array(16)));
+  const parts = [header.bytes];
+  const chunks = Math.max(1, Math.ceil(plaintext.length / chunkSize));
+  for (let i = 0; i < chunks; i++) {
+    const c = await seal(key, plaintext.slice(i * chunkSize, (i + 1) * chunkSize), fileChunkAad(header.bytes, i, i === chunks - 1));
+    parts.push(c.iv, c.ct);
+  }
+  return Buffer.concat(parts);
+}
+
+async function setup({ grantCall = CALL, label = 'call-view-storage/v1', exp = Date.now() + 60_000, headerCall = CALL, filler = '' } = {}) {
   const server = await serverKey(2);
   const pair = await generateTransitKeyPair();
   const ring = new TransitKeyring(pair, published(server), async () => published(server));
@@ -53,14 +68,12 @@ async function setup({ grantCall = CALL, label = 'call-view-storage/v1', exp = D
   const g = await seal(gk, enc(JSON.stringify({ k: b64(raw), call: grantCall, wk: 'x', exp })));
   const grant = b64(Buffer.concat([g.iv, g.ct]));
 
-  const stats = { entryCount: 2, speakerCount: 2, charCount: 9, durationSeconds: 40, firstTimestamp: 10, lastTimestamp: 50 };
-  const header = JSON.stringify({ format: 'xyne.sealed-transcript.v1', callId: headerCall, wrappedKey: 'ENC:v1|d|w', stats });
-  const formatted = '[00:00] Asha: hi\n[00:40] Ravi: bye\n';
+  const stats = { entryCount: 2, segmentCount: 2, speakerCount: 2, charCount: 9, durationSeconds: 40, firstTimestamp: 10, lastTimestamp: 50 };
+  const formatted = '[00:00] Asha: hi\n[00:40] Ravi: bye\n' + filler;
   const numbered = '[1] [00:00] Asha: hi\n[2] [00:40] Ravi: bye\n';
-  const body = enc(JSON.stringify({ entries: [{ user: 'Asha', text: 'hi', timestamp: 10 }], formatted, numbered }));
-  const o = await seal(callKey, body, enc(header));
-  const sealed = JSON.stringify({ header, iv: b64(o.iv), ciphertext: b64(o.ct) });
-  return { ring, answer: { callId: CALL, sealed, grant, keyVersion: 2, wrappedKey: 'ENC:v1|d|w' }, formatted, numbered, stats };
+  const body = enc(JSON.stringify({ entries: [{ user: 'Asha', text: 'hi', timestamp: 10 }], formatted, numbered, stats }));
+  const sealed = b64(await sealContainer(callKey, `transcript:${headerCall}`, body));
+  return { ring, answer: { callId: CALL, sealed, grant, keyVersion: 2 }, formatted, numbered, stats };
 }
 
 test('opens a sealed transcript with the session grant', async () => {
@@ -74,13 +87,24 @@ test('opens a sealed transcript with the session grant', async () => {
 
 test('refuses a grant for another call, past expiry, or under another label', async () => {
   await assert.rejects(openSealedTranscript((await setup({ grantCall: 'room-2' })).ring, (await setup({ grantCall: 'room-2' })).answer), SealedTranscriptError);
-  const expired = await setup({ exp: Date.now() - 1 });
+  // Past the 30 s clock-skew allowance.
+  const expired = await setup({ exp: Date.now() - 31_000 });
   await assert.rejects(openSealedTranscript(expired.ring, expired.answer), /expired/);
   const agentGrant = await setup({ label: 'call-storage/v1' });
   await assert.rejects(openSealedTranscript(agentGrant.ring, agentGrant.answer), /does not open with this session key/);
 });
 
-test('refuses another session, another call object, or a tampered header', async () => {
+test('opens a transcript spanning several chunks', async () => {
+  const { ring, answer, formatted } = await setup({ filler: 'x'.repeat(10_000) });
+  assert.equal((await openSealedTranscript(ring, answer)).formatted, formatted);
+});
+
+test('a grant a few seconds past expiry still opens (clock skew)', async () => {
+  const { ring, answer } = await setup({ exp: Date.now() - 5_000 });
+  await openSealedTranscript(ring, answer);
+});
+
+test('refuses another session, another call object, a tampered or cut-off object', async () => {
   const a = await setup();
   const b = await setup();
   await assert.rejects(openSealedTranscript(b.ring, a.answer), /does not open with this session key/);
@@ -88,7 +112,19 @@ test('refuses another session, another call object, or a tampered header', async
   const other = await setup({ headerCall: 'room-2' });
   await assert.rejects(openSealedTranscript(other.ring, other.answer), /another call/);
 
-  const env = JSON.parse(a.answer.sealed);
-  env.header = env.header.replace('"entryCount":2', '"entryCount":20');
-  await assert.rejects(openSealedTranscript(a.ring, { ...a.answer, sealed: JSON.stringify(env) }), /does not open with this call's key/);
+  const bytes = Buffer.from(a.answer.sealed, 'base64');
+  bytes[bytes.length - 20] ^= 1;
+  await assert.rejects(openSealedTranscript(a.ring, { ...a.answer, sealed: b64(bytes) }), /does not open with this call's key/);
+
+  const long = await setup({ filler: 'x'.repeat(10_000) });
+  const cut = Buffer.from(long.answer.sealed, 'base64').subarray(0, 41 + 4096 + 28);
+  await assert.rejects(openSealedTranscript(long.ring, { ...long.answer, sealed: b64(cut) }), /does not open with this call's key/);
+});
+
+test("opens the agent's cross-language vector (python-agent tests/vectors)", async () => {
+  const v = JSON.parse(readFileSync(new URL('../../../apps/backend/python-agent/tests/vectors/xef1_transcript.json', import.meta.url), 'utf8'));
+  const key = await crypto.subtle.importKey('raw', Buffer.from(v.key, 'hex'), 'AES-GCM', false, ['decrypt']);
+  const plain = await openFileContainer(Buffer.from(v.container, 'hex'), key, v.keyId);
+  assert.equal(new TextDecoder().decode(plain), v.plaintext);
+  await assert.rejects(openFileContainer(Buffer.from(v.container, 'hex'), key, 'transcript:room-other'), /another key id/);
 });

@@ -24,7 +24,8 @@ jest.mock('@/services/callAi/directLlm', () => ({ isDirectLlmConfigured: () => t
 import { runLlmOnGateway } from '@/services/callAi/gatewayLlm';
 import { executeCallLlmWithRetry, executeStreamingLlmRequest } from '@/services/callLlmRetry';
 
-const SEALED = JSON.stringify({ header: '{"format":"xyne.sealed-transcript.v1","callId":"room-1"}', iv: 'aXY=', ciphertext: 'Y3Q=' });
+// The agent's object as the backend relays it: an XEF1 file container, base64 (never opened here).
+const SEALED = Buffer.concat([Buffer.from('XEF1'), Buffer.alloc(40, 7)]).toString('base64');
 const transcript = { callId: 'room-1', sealed: SEALED };
 
 beforeEach(() => {
@@ -51,7 +52,7 @@ describe('gateway request with a sealed transcript', () => {
     const input = sealEvent.mock.calls[0][0];
     expect(input.workspaceId).toBe('ws-1');
     expect(input.transcript).toEqual(transcript);
-    expect(input.target).toEqual({ type: 'call-litellm', path: '/chat/completions' });
+    expect(input.target).toEqual({ type: 'ai-call', path: '/chat/completions' });
     expect(JSON.parse(input.body).messages[0].content).toBe('Summarise:\n{{xyne:transcript}}');
     // The egress proxy gets only the sealed request, never the transcript object.
     const delivered = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);

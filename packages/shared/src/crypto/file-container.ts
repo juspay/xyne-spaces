@@ -232,9 +232,25 @@ export async function decryptDownloadedFile(container: Uint8Array, keyring: Tran
   if (parseTransitKeyId(header.keyId) === null) {
     throw new Error(`File is not encrypted with a transit key: ${header.keyId}`);
   }
+  return openFileContainer(container, await keyring.forKeyId(header.keyId));
+}
+
+/**
+ * The plaintext of a whole container under `key`. With `expectedKeyId`, refused unless the
+ * header names it (the key id is in every chunk's AAD, so it binds the container to its use).
+ */
+export async function openFileContainer(
+  container: Uint8Array,
+  key: TransitAesKey,
+  expectedKeyId?: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const header = parseFileHeader(container);
+  if (!header) throw new Error('Encrypted file is truncated');
+  if (expectedKeyId !== undefined && header.keyId !== expectedKeyId) {
+    throw new Error('Encrypted file is under another key id');
+  }
   const plaintextLength = filePlaintextLength(header.bytes.length, header.chunkSize, container.length);
   if (plaintextLength === null) throw new Error('Encrypted file has an invalid length');
-  const key = await keyring.forKeyId(header.keyId);
   const out = new Uint8Array(plaintextLength);
   const record = header.chunkSize + FILE_CHUNK_OVERHEAD;
   let at = header.bytes.length;

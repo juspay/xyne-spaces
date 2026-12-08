@@ -9,7 +9,7 @@ import queue
 import threading
 import time
 from collections import Counter
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Union
 
 import aiofiles
 
@@ -520,7 +520,7 @@ class TranscriptionStorage:
 
                 if self.sealed:
                     # Same call, same key: the agent reopens what it sealed in an earlier session.
-                    entries = self.transcript_key.open_transcript(existing.data)
+                    entries = self.transcript_key.open_transcript(existing.data, self.call_id)
                     base = "".join(json.dumps(e) + "\n" for e in entries)
                 else:
                     base = existing.data.decode("utf-8")
@@ -622,8 +622,8 @@ class TranscriptionStorage:
         if self.sealed:
             # Parsing, formatting and AES-GCM over the whole transcript grow with the call: off
             # the event loop, so audio handling never waits on them.
-            envelope, stats = await asyncio.to_thread(self._seal, content)
-            if not await self._put(envelope, SEALED_CONTENT_TYPE):
+            container, stats = await asyncio.to_thread(self._seal, content)
+            if not await self._put(container, SEALED_CONTENT_TYPE, self.transcript_key.object_metadata(stats)):
                 return False
             self.last_stats = stats
             self._has_uploaded = True
@@ -640,7 +640,7 @@ class TranscriptionStorage:
             )
             logger.info(
                 f"e2ee: agent_sealed_upload | stage={stage}, entries={stats['entryCount']}, "
-                f"bytes={len(envelope)}, plaintext_written=false"
+                f"bytes={len(container)}, plaintext_written=false"
             )
             return True
 
@@ -653,10 +653,10 @@ class TranscriptionStorage:
         )
         return True
 
-    def _seal(self, content: str) -> Tuple[str, Dict[str, Any]]:
-        return self.transcript_key.seal_transcript(parse_jsonl(content))
+    def _seal(self, content: str) -> Tuple[bytes, Dict[str, Any]]:
+        return self.transcript_key.seal_transcript(parse_jsonl(content), self.call_id)
 
-    async def _put(self, content: str, content_type: str) -> bool:
+    async def _put(self, content: Union[str, bytes], content_type: str, metadata: Optional[Dict[str, str]] = None) -> bool:
         """Write the object if it is still the version last seen; False (and stop writing) if
         another session of this call changed it meanwhile."""
         try:
@@ -666,6 +666,7 @@ class TranscriptionStorage:
                 content,
                 content_type,
                 self._version,
+                metadata,
             )
             return True
         except ObjectChangedError:

@@ -54,8 +54,11 @@ class GCSStorageBucket(StorageBucket):
         data = blob.download_as_bytes(if_generation_match=blob.generation)
         return VersionedObject(data=data, version=str(blob.generation))
 
-    def upload_from_string(self, filename: str, content: str, content_type: str, if_version=ANY_VERSION) -> Optional[str]:
+    def upload_from_string(self, filename: str, content, content_type: str, if_version=ANY_VERSION, metadata=None) -> Optional[str]:
         blob = self._bucket.blob(filename)
+        if metadata:
+            # Custom metadata (x-goog-meta-*), sent with the upload itself: one atomic write.
+            blob.metadata = dict(metadata)
         kwargs = {}
         if if_version is not ANY_VERSION:
             # Generation 0: only if the object does not exist yet.

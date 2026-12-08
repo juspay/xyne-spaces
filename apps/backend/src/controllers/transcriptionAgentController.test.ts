@@ -137,7 +137,7 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
 
 describe('POST /transcription-agent/:callId/transcript-ready', () => {
   const ready = (b: Record<string, unknown>) => transcriptionAgentController.transcriptReadyAnswer('room-1', b);
-  const sealed = { path: 'transcriptions/room-1.sealed.json', stats: { entryCount: 12 } };
+  const sealed = { path: 'transcriptions/room-1.sealed', stats: { entryCount: 12 } };
 
   beforeEach(() => {
     findByExternalId.mockResolvedValue({ id: 'c-1', externalId: 'room-1', callType: 'AUDIO', metadata: { a: 1 } });

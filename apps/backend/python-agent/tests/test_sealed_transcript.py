@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from infra.agent_transit import AgentTransit, AgentTransitError
 from infra.storage_base import ANY_VERSION, ObjectChangedError, StorageBucket, VersionedObject
+from transcription import file_container
 from transcription import sealed as sealed_mod
 from transcription.sealed import (
     SealedTranscriptError,
@@ -118,14 +119,21 @@ def key(call=CALL) -> TranscriptKey:
     return TranscriptKey(call, WRAPPED, bytes(range(32)))
 
 
+RAW_KEY = bytes(range(32))
+
+
+def _plaintext(blob, object_id=CALL):
+    return json.loads(file_container.open_container(AESGCM(RAW_KEY), blob, f"transcript:{object_id}"))
+
+
 def test_seal_round_trip_and_no_plaintext():
     blob, stats = key().seal_transcript(ENTRIES)
-    for word in ("Hello", "Asha", "Ravi", "much later"):
+    for word in (b"Hello", b"Asha", b"Ravi", b"much later"):
         assert word not in blob
-    assert key().open_transcript(blob.encode()) == ENTRIES
-    envelope = json.loads(blob)
-    header = json.loads(envelope["header"])
-    assert header == {"format": "xyne.sealed-transcript.v1", "callId": CALL, "wrappedKey": WRAPPED, "stats": stats}
+    assert key().open_transcript(blob) == ENTRIES
+    # The encryption service's file container, its key id naming the call.
+    header, key_id, chunk_size = file_container.parse_header(blob)
+    assert blob[:4] == b"XEF1" and key_id == "transcript:room-abc" and chunk_size == 64 * 1024
     assert stats == {
         "entryCount": 4,
         # Asha's first two lines are consolidated into one segment: three numbered segments.
@@ -136,44 +144,74 @@ def test_seal_round_trip_and_no_plaintext():
         "firstTimestamp": 1000.0,
         "lastTimestamp": 4700.0,
     }
+    assert _plaintext(blob)["stats"] == stats
+    assert key().object_metadata(stats) == {
+        "xyne-transcript-stats": json.dumps(stats, separators=(",", ":")),
+        "xyne-wrapped-key": WRAPPED,
+    }
 
 
 def test_segment_count_matches_the_numbered_lines():
     blob, stats = key().seal_transcript(ENTRIES)
-    env = json.loads(blob)
-    numbered = json.loads(
-        AESGCM(bytes(range(32))).decrypt(
-            base64.b64decode(env["iv"]), base64.b64decode(env["ciphertext"]), env["header"].encode()
-        )
-    )["numbered"]
+    numbered = _plaintext(blob)["numbered"]
     assert stats["segmentCount"] == len([line for line in numbered.split("\n") if line.startswith("[")])
     assert stats["segmentCount"] < stats["entryCount"]
 
 
 def test_sealed_plaintext_holds_formatted_and_numbered():
     blob, _ = key().seal_transcript(ENTRIES)
-    env = json.loads(blob)
-    plain = json.loads(
-        AESGCM(bytes(range(32))).decrypt(
-            base64.b64decode(env["iv"]), base64.b64decode(env["ciphertext"]), env["header"].encode()
-        )
-    )
+    plain = _plaintext(blob)
     assert plain["formatted"] == format_transcript(ENTRIES)
     assert plain["numbered"] == number_segments(plain["formatted"])
 
 
-def test_tampered_stats_or_other_call_or_key_refused():
+def test_a_long_transcript_spans_chunks_that_cannot_be_reordered_or_dropped():
+    entries = [{"user": f"S{i % 3}", "text": "x" * 500, "timestamp": 1000.0 + i * 60} for i in range(400)]
+    blob, _ = key().seal_transcript(entries)
+    header, _, chunk_size = file_container.parse_header(blob)
+    record = chunk_size + file_container.CHUNK_OVERHEAD
+    assert len(blob) > len(header) + 2 * record  # three or more chunks
+    assert key().open_transcript(blob) == entries
+    first = blob[len(header) : len(header) + record]
+    second = blob[len(header) + record : len(header) + 2 * record]
+    swapped = header + second + first + blob[len(header) + 2 * record :]
+    with pytest.raises(SealedTranscriptError, match="does not open"):
+        key().open_transcript(swapped)
+    with pytest.raises(SealedTranscriptError, match="does not open"):
+        key().open_transcript(blob[: len(header) + 2 * record])  # the last chunks cut off
+
+
+def test_tampered_or_other_call_or_key_refused():
     blob, _ = key().seal_transcript(ENTRIES)
-    env = json.loads(blob)
-    env["header"] = env["header"].replace('"entryCount":4', '"entryCount":40')
+    tampered = bytearray(blob)
+    tampered[-20] ^= 1
     with pytest.raises(SealedTranscriptError, match="does not open"):
-        key().open_transcript(json.dumps(env).encode())
-    with pytest.raises(SealedTranscriptError, match="another call"):
-        key("room-other").open_transcript(blob.encode())
+        key().open_transcript(bytes(tampered))
+    with pytest.raises(SealedTranscriptError, match="another key id"):
+        key("room-other").open_transcript(blob)
+    with pytest.raises(SealedTranscriptError, match="another key id"):
+        key().open_transcript(blob, f"{CALL}_identified")  # the identified transcript is its own object
     with pytest.raises(SealedTranscriptError, match="does not open"):
-        TranscriptKey(CALL, WRAPPED, os.urandom(32)).open_transcript(blob.encode())
-    with pytest.raises(SealedTranscriptError, match="not a sealed"):
+        TranscriptKey(CALL, WRAPPED, os.urandom(32)).open_transcript(blob)
+    with pytest.raises(SealedTranscriptError, match="not an encrypted file container"):
         key().open_transcript(b'{"user":"Asha","text":"plain"}\n')
+
+
+def test_cross_language_vector():
+    """The vector the encryption service (Rust) and the viewer (TS) open too: tests/vectors."""
+    with open(os.path.join(os.path.dirname(__file__), "vectors", "xef1_transcript.json")) as f:
+        v = json.load(f)
+    ivs = iter(bytes.fromhex(iv) for iv in v["ivs"])
+    blob = file_container.seal(
+        AESGCM(bytes.fromhex(v["key"])),
+        v["keyId"],
+        v["plaintext"].encode("utf-8"),
+        chunk_size=v["chunkSize"],
+        file_id=bytes.fromhex(v["fileId"]),
+        iv_source=lambda n: next(ivs),
+    )
+    assert blob.hex() == v["container"]
+    assert file_container.open_container(AESGCM(bytes.fromhex(v["key"])), blob, v["keyId"]).decode() == v["plaintext"]
 
 
 def test_key_never_shows_in_repr_or_pickle():
@@ -227,6 +265,7 @@ class FakeBucket(StorageBucket):
 
     def __init__(self):
         self.objects = {}
+        self.metadata = {}
         self.versions = {}
         self.deleted = []
         self.writes = 0
@@ -261,11 +300,12 @@ class FakeBucket(StorageBucket):
         self.objects[filename] = data
         self.versions[filename] = str(self._generation)
 
-    def upload_from_string(self, filename, content, content_type, if_version=ANY_VERSION):
+    def upload_from_string(self, filename, content, content_type, if_version=ANY_VERSION, metadata=None):
         if if_version is not ANY_VERSION and self._version(filename) != if_version:
             raise ObjectChangedError(filename)
         self.writes += 1
-        self.put(filename, content.encode())
+        self.put(filename, content.encode() if isinstance(content, str) else content)
+        self.metadata[filename] = dict(metadata or {})
         return self.versions[filename]
 
     def delete_blob(self, filename):
@@ -297,8 +337,8 @@ def test_sealed_storage_writes_only_the_sealed_object():
         await s.flush()
 
     run(go())
-    assert list(bucket.objects) == ["transcriptions/room-abc.sealed.json"]
-    blob = bucket.objects["transcriptions/room-abc.sealed.json"]
+    assert list(bucket.objects) == ["transcriptions/room-abc.sealed"]
+    blob = bucket.objects["transcriptions/room-abc.sealed"]
     assert b"Hello" not in blob
     assert key().open_transcript(blob) == ENTRIES
     assert s.last_stats["entryCount"] == 4 and s.has_uploaded_entries()
@@ -314,7 +354,7 @@ def test_sealed_storage_incremental_flush_is_sealed():
         await asyncio.gather(*list(s._flush_tasks))
 
     run(go())
-    assert key().open_transcript(bucket.objects["transcriptions/room-abc.sealed.json"]) == ENTRIES[:2]
+    assert key().open_transcript(bucket.objects["transcriptions/room-abc.sealed"]) == ENTRIES[:2]
 
 
 def test_rejoin_appends_to_the_sealed_object():
@@ -328,7 +368,7 @@ def test_rejoin_appends_to_the_sealed_object():
 
     run(session(ENTRIES[:2]))
     run(session(ENTRIES[2:]))
-    assert key().open_transcript(bucket.objects["transcriptions/room-abc.sealed.json"]) == ENTRIES
+    assert key().open_transcript(bucket.objects["transcriptions/room-abc.sealed"]) == ENTRIES
 
 
 def test_plaintext_from_before_sealing_is_folded_in_and_deleted():
@@ -344,13 +384,13 @@ def test_plaintext_from_before_sealing_is_folded_in_and_deleted():
     run(go())
     assert "transcriptions/room-abc.jsonl" not in bucket.objects
     assert bucket.deleted == ["transcriptions/room-abc.jsonl"]
-    assert key().open_transcript(bucket.objects["transcriptions/room-abc.sealed.json"]) == ENTRIES
+    assert key().open_transcript(bucket.objects["transcriptions/room-abc.sealed"]) == ENTRIES
 
 
 def test_sealed_object_that_does_not_open_is_never_overwritten():
     bucket = FakeBucket()
     foreign, _ = TranscriptKey(CALL, WRAPPED, os.urandom(32)).seal_transcript(ENTRIES)
-    bucket.objects["transcriptions/room-abc.sealed.json"] = foreign.encode()
+    bucket.objects["transcriptions/room-abc.sealed"] = foreign
     s = storage(bucket, key())
 
     async def go():
@@ -358,12 +398,12 @@ def test_sealed_object_that_does_not_open_is_never_overwritten():
         await s.flush()
 
     run(go())
-    assert bucket.objects["transcriptions/room-abc.sealed.json"] == foreign.encode()
+    assert bucket.objects["transcriptions/room-abc.sealed"] == foreign
     assert not s.has_uploaded_entries()
     assert s.not_stored_reason == "base_unreadable"
 
 
-SEALED = "transcriptions/room-abc.sealed.json"
+SEALED = "transcriptions/room-abc.sealed"
 
 
 def _prior(bucket):
@@ -422,7 +462,7 @@ def test_another_sessions_write_is_kept_and_ours_appended():
         await s.write(ENTRIES[0])
         await s._incremental_flush()
         theirs, _ = key().seal_transcript(ENTRIES[1:2])
-        bucket.put(SEALED, theirs.encode())  # an overlapping session of the same call
+        bucket.put(SEALED, theirs)  # an overlapping session of the same call
         await s.write(ENTRIES[2])
         await s.flush()
 
@@ -441,7 +481,7 @@ def test_entries_the_other_session_already_folded_in_are_not_stored_twice():
         await s._incremental_flush()
         # A rejoin read our version and appended its own entry.
         theirs, _ = key().seal_transcript(ENTRIES[0:2])
-        bucket.put(SEALED, theirs.encode())
+        bucket.put(SEALED, theirs)
         await s.write(ENTRIES[2])
         await s.flush()
 
@@ -456,13 +496,13 @@ def test_a_conflict_on_the_retry_too_is_reported_and_retried_next_flush():
     upload = bucket.upload_from_string
     racing = {"left": 2}
 
-    def racing_upload(filename, content, content_type, if_version=ANY_VERSION):
+    def racing_upload(filename, content, content_type, if_version=ANY_VERSION, metadata=None):
         # Another session writes just before each of our next two writes.
         if racing["left"] > 0:
             racing["left"] -= 1
             theirs, _ = key().seal_transcript(ENTRIES[1:2])
-            bucket.put(filename, theirs.encode())
-        return upload(filename, content, content_type, if_version)
+            bucket.put(filename, theirs)
+        return upload(filename, content, content_type, if_version, metadata)
 
     async def go():
         await s.write(ENTRIES[0])
@@ -479,7 +519,7 @@ def test_a_conflict_on_the_retry_too_is_reported_and_retried_next_flush():
 def test_a_session_without_a_key_never_writes_plaintext_beside_a_sealed_object():
     bucket = FakeBucket()
     earlier, _ = key().seal_transcript(ENTRIES[:1])
-    bucket.put(SEALED, earlier.encode())
+    bucket.put(SEALED, earlier)
     s = storage(bucket)  # no key, sealing not required
 
     async def go():
@@ -487,7 +527,7 @@ def test_a_session_without_a_key_never_writes_plaintext_beside_a_sealed_object()
         await s.flush()
 
     run(go())
-    assert list(bucket.objects) == [SEALED] and bucket.objects[SEALED] == earlier.encode()
+    assert list(bucket.objects) == [SEALED] and bucket.objects[SEALED] == earlier
     assert s.not_stored_reason == "sealed_exists_no_key"
 
 
@@ -499,7 +539,7 @@ def test_a_new_object_is_only_created_if_still_absent():
         await s.write(ENTRIES[0])
         assert await s._ensure_base_loaded()  # nothing there yet
         theirs, _ = key().seal_transcript(ENTRIES[1:2])
-        bucket.put(SEALED, theirs.encode())  # created meanwhile
+        bucket.put(SEALED, theirs)  # created meanwhile
         await s.flush()
 
     run(go())
@@ -619,7 +659,7 @@ def test_transcript_report_for_sealed_call():
     report = _report(s)
     assert report["has_transcript"] is True
     assert report["sealed"] == {
-        "path": "transcriptions/room-abc.sealed.json",
+        "path": "transcriptions/room-abc.sealed",
         "wrappedKey": WRAPPED,
         "stats": s.last_stats,
     }

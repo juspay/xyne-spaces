@@ -73,9 +73,12 @@ export interface TranscriptAttachmentMetadata {
 const TRANSCRIPT_CONSOLIDATION_GAP_SECONDS = 30;
 
 export { SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER, SEALED_TRANSCRIPT_PLACEHOLDER };
-const SEALED_TRANSCRIPT_FORMAT = 'xyne.sealed-transcript.v1';
+/** The encryption service's file container (XEF1): what a sealed transcript object starts with. */
+const FILE_CONTAINER_MAGIC = 'XEF1';
+/** The sealed object's custom metadata holding its stats (python-agent transcription/sealed.py). */
+const SEALED_STATS_METADATA = 'xyne-transcript-stats';
 
-/** Counts the agent writes in the sealed object's header: nothing about what was said. */
+/** Counts the agent writes in the sealed object's metadata: nothing about what was said. */
 export interface SealedTranscriptStats {
   entryCount: number;
   /** Numbered segments (after same-speaker consolidation); absent on objects sealed before it existed. */
@@ -87,10 +90,6 @@ export interface SealedTranscriptStats {
   lastTimestamp: number | null;
 }
 
-/**
- * A call's sealed transcript (python-agent transcription/sealed.py): `sealed` is the object as
- * stored, relayed to the encryption service as-is. The backend reads only the header's stats.
- */
 /** The entry count of the sealed transcript last processed for a call (`calls.metadata`). */
 export function sealedEntryCountProcessed(call: Pick<DbCall, 'metadata'> | null | undefined): number {
   const meta = call?.metadata;
@@ -110,8 +109,14 @@ export class SealedSummaryFailedError extends Error {
   }
 }
 
+/**
+ * A call's sealed transcript (python-agent transcription/sealed.py): `sealed` is the object as
+ * stored (an XEF1 file container), base64-encoded, relayed to the encryption service and the
+ * viewer as-is. The backend reads only the stats in the object's metadata.
+ */
 export interface SealedTranscript {
   callId: string;
+  /** The stored object, base64. */
   sealed: string;
   stats: SealedTranscriptStats;
 }
@@ -639,33 +644,38 @@ export class TranscriptService {
    * TEST MODE: Set USE_TEST_TRANSCRIPT=true to use local transcript.json file
    */
   sealedTranscriptPath(callId: string): string {
-    return `transcriptions/${callId}.sealed.json`;
+    return `transcriptions/${callId}.sealed`;
   }
 
   /**
    * The call's sealed transcript, or null when the agent wrote none (an unsealed call, or the
-   * plaintext .jsonl before sealing). Read raw: the object is the agent's ciphertext, not one this
-   * process encrypted, and nothing here can or tries to open it. Throws on a malformed object.
+   * plaintext .jsonl before sealing). The object is the encryption service's file container (XEF1)
+   * under the call's transcript key; it is read raw and relayed base64-encoded, and nothing here
+   * can or tries to open it. The stats come from the object's metadata. Throws on a malformed object.
    */
   async loadSealedTranscript(callId: string): Promise<SealedTranscript | null> {
     const path = this.sealedTranscriptPath(callId);
     if (!(await this.transcriptStorage.fileExists(path))) return null;
-    const sealed = (await this.transcriptStorage.getFileBuffer(path)).toString('utf-8');
-    let header: { format?: unknown; callId?: unknown; stats?: Partial<SealedTranscriptStats> };
-    try {
-      header = JSON.parse((JSON.parse(sealed) as { header: string }).header);
-    } catch {
-      throw new Error(`Sealed transcript is malformed: ${path}`);
+    const [buffer, info] = await Promise.all([
+      this.transcriptStorage.getFileBuffer(path),
+      this.transcriptStorage.getFileMetadata(path),
+    ]);
+    if (buffer.subarray(0, FILE_CONTAINER_MAGIC.length).toString('latin1') !== FILE_CONTAINER_MAGIC) {
+      throw new Error(`Sealed transcript is not a file container: ${path}`);
     }
-    if (header.format !== SEALED_TRANSCRIPT_FORMAT || header.callId !== callId) {
-      throw new Error(`Sealed transcript has an unknown format or another call: ${path}`);
+    // GCS and S3 both put custom metadata under `metadata` (S3 lower-cases the keys; ours are).
+    const statsText = (info?.metadata as Record<string, string> | undefined)?.[SEALED_STATS_METADATA];
+    let stats: Partial<SealedTranscriptStats>;
+    try {
+      stats = JSON.parse(statsText ?? '') as Partial<SealedTranscriptStats>;
+    } catch {
+      throw new Error(`Sealed transcript has no stats metadata: ${path}`);
     }
     const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-    const stats = header.stats ?? {};
-    logger.info(`[${callId}] sealed_transcript_loaded`, { bytes: sealed.length, entry_count: n(stats.entryCount) });
+    logger.info(`[${callId}] sealed_transcript_loaded`, { bytes: buffer.length, entry_count: n(stats.entryCount) });
     return {
       callId,
-      sealed,
+      sealed: buffer.toString('base64'),
       stats: {
         entryCount: n(stats.entryCount),
         ...(typeof stats.segmentCount === 'number' ? { segmentCount: n(stats.segmentCount) } : {}),
@@ -2036,7 +2046,7 @@ export class TranscriptService {
       `transcriptions/${callId}.jsonl`,
       `transcriptions/${callId}_identified.jsonl`,
       this.sealedTranscriptPath(callId),
-      `transcriptions/${callId}_identified.sealed.json`,
+      `transcriptions/${callId}_identified.sealed`,
       `attachments/${callId}_formatted.txt`,
       `attachments/${callId}_identified_formatted.txt`,
     ];

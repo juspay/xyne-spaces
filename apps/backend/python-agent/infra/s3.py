@@ -127,7 +127,7 @@ class S3StorageBucket(StorageBucket):
             return None
         return VersionedObject(data=response['Body'].read(), version=response['ETag'])
 
-    def upload_from_string(self, filename: str, content: str, content_type: str, if_version=ANY_VERSION) -> Optional[str]:
+    def upload_from_string(self, filename: str, content, content_type: str, if_version=ANY_VERSION, metadata=None) -> Optional[str]:
         condition = {}
         if if_version is not ANY_VERSION:
             # S3 conditional writes: replace only the ETag last seen, or create only if absent.
@@ -136,8 +136,9 @@ class S3StorageBucket(StorageBucket):
             response = self._s3.put_object(
                 Bucket=self._bucket_name,
                 Key=filename,
-                Body=content.encode('utf-8'),
+                Body=content.encode('utf-8') if isinstance(content, str) else content,
                 ContentType=content_type,
+                **({'Metadata': dict(metadata)} if metadata else {}),
                 **condition,
             )
         except self._s3.exceptions.ClientError as e:
