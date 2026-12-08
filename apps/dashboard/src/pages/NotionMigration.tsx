@@ -521,7 +521,7 @@ const NotionMigration = (): React.JSX.Element => {
   const newestId = jobs[0]?.id;
   // The newest import starts open, and so does any import with pages that couldn't be imported.
   const hasFailures = (id: string): boolean =>
-    (jobs.find(j => j.id === id)?.summary?.failed.length ?? 0) > 0;
+    (jobs.find(j => j.id === id)?.summary?.failed?.length ?? 0) > 0;
   const isOpen = (id: string): boolean => openRows[id] ?? (id === newestId || hasFailures(id));
 
   return (
