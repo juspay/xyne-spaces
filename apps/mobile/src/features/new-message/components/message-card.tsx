@@ -1,6 +1,7 @@
 import { useValue } from '@legendapp/state/react';
 import type { ReactElement } from 'react';
 import { StyleSheet, TextInput } from 'react-native';
+import { MAX_MESSAGE_CONTENT_LENGTH } from '@xyne/shared';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
@@ -12,7 +13,6 @@ import { groupMessage$ } from '../state/group-draft';
 const MIN_HEIGHT = 52;
 /** About five lines; past that the field scrolls. */
 const MAX_HEIGHT = 132;
-const MESSAGE_MAX_LENGTH = 4000;
 
 /**
  * The first message, if any, sent as the group is made. A plain field for
@@ -34,7 +34,8 @@ export function MessageCard(): ReactElement {
         selectionColor={accent}
         cursorColor={accent}
         multiline
-        maxLength={MESSAGE_MAX_LENGTH}
+        // The server's own limit on a message, so it is never refused for length.
+        maxLength={MAX_MESSAGE_CONTENT_LENGTH}
         textAlignVertical='top'
         accessibilityLabel='First message, optional'
         style={[styles.input, { color: foreground }]}
