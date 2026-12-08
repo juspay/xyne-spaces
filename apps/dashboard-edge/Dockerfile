@@ -14,6 +14,7 @@ WORKDIR /repo
 
 # Manifests + lockfile first so the install layer caches independently of source.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches ./patches
 COPY packages/storage/package.json packages/storage/
 
 # --ignore-scripts: only manifests exist at this layer; @xyne/storage's
