@@ -890,7 +890,7 @@ export function CallControls({
         {micControl}
         {cameraControl}
         {screenShareControl}
-        <ColleagueControl sizing={sizing} />
+        <ColleagueControl sizing={sizing} callId={callId} />
         {recordingControl}
         {markMomentControl}
         {annotateControl}
@@ -1081,7 +1081,7 @@ export function CallControls({
         {micControl}
         {cameraControl}
         {screenShareControl}
-        <ColleagueControl sizing={sizing} />
+        <ColleagueControl sizing={sizing} callId={callId} />
         <div className='hidden items-center gap-2 sm:flex sm:gap-3'>
           {recordingControl}
           {reactionsControl}

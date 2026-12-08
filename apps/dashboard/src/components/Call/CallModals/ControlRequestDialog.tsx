@@ -8,6 +8,8 @@ interface ControlRequestDialogProps {
   onDeny: () => void;
   /** Whose control is asked for; Xyne Automatic when omitted. */
   agentName?: string;
+  /** Extra fields for the approve/deny tracking events (e.g. which agent, which call). */
+  trackMetadata?: Record<string, unknown>;
 }
 
 export function ControlRequestDialog({
@@ -16,6 +18,7 @@ export function ControlRequestDialog({
   onApprove,
   onDeny,
   agentName = 'Xyne Automatic',
+  trackMetadata,
 }: ControlRequestDialogProps): React.ReactElement {
   return (
     <Dialog open={isOpen} onOpenChange={onDeny} title='Control Request'>
@@ -44,7 +47,7 @@ export function ControlRequestDialog({
             data-ph-capture-attribute-track-id='approve_control_request'
             data-track-category='CALLS'
             data-track-name='APPROVE_CONTROL_REQUEST'
-            data-track-metadata={JSON.stringify({ requesterName })}
+            data-track-metadata={JSON.stringify({ requesterName, ...trackMetadata })}
           >
             <Check className='w-5 h-5' />
             Approve
@@ -56,7 +59,7 @@ export function ControlRequestDialog({
             data-track-event='BUTTON_CLICK'
             data-track-category='CALLS'
             data-track-name='DENY_CONTROL_REQUEST'
-            data-track-metadata={JSON.stringify({ requesterName })}
+            data-track-metadata={JSON.stringify({ requesterName, ...trackMetadata })}
           >
             <XCircle className='w-5 h-5' />
             Deny

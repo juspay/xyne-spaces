@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { Bot } from 'lucide-react';
 import { useSelector } from '@xstate/react';
 import { roomActor, type VoiceAgentControlState } from '../../../machines/roomMachine';
@@ -33,7 +32,13 @@ function title(
  * roomMachine's VOICE_AGENT_* (Xyne AI's control protocol, per agent). With transcription off the
  * agent has no call memory, so taking it says so first, once per call.
  */
-export function ColleagueControl({ sizing }: { sizing: ControlSizing }): React.ReactElement | null {
+export function ColleagueControl({
+  sizing,
+  callId,
+}: {
+  sizing: ControlSizing;
+  callId: string;
+}): React.ReactElement | null {
   const agent = useSelector(
     roomActor,
     s => s.context.participants.find(p => isVoiceAgentIdentity(p.identity)) ?? null,
@@ -44,7 +49,6 @@ export function ColleagueControl({ sizing }: { sizing: ControlSizing }): React.R
   const localId = useSelector(roomActor, s => s.context.room?.localParticipant.identity ?? null);
   const isTranscriptionEnabled = useSelector(roomActor, s => s.context.isTranscriptionEnabled);
   const { confirm, ConfirmDialog } = useConfirmDialog();
-  const memoryNoticeShown = useRef(false);
 
   if (!agent) return null;
   const name = agent.name || 'Xyne Colleague';
@@ -57,14 +61,14 @@ export function ColleagueControl({ sizing }: { sizing: ControlSizing }): React.R
     roomActor.send({ type: 'VOICE_AGENT_COMMAND', agent: agent.identity, command });
   };
   const take = async (command: 'talk' | 'ask'): Promise<void> => {
-    if (!isTranscriptionEnabled && !memoryNoticeShown.current) {
+    if (!isTranscriptionEnabled && !control.memoryNoticeShown) {
       const proceed = await confirm({
         title: 'Transcription is off',
         description: `${name} won't have this call's memory. It will only hear what you say to it.`,
         confirmLabel: 'Continue',
       });
       if (!proceed) return;
-      memoryNoticeShown.current = true;
+      roomActor.send({ type: 'VOICE_AGENT_MEMORY_NOTICE_SHOWN', agent: agent.identity });
     }
     send(command);
   };
@@ -89,6 +93,8 @@ export function ColleagueControl({ sizing }: { sizing: ControlSizing }): React.R
         data-track-category='CALLS'
         data-track-name='VOICE_AGENT'
         data-track-metadata={JSON.stringify({
+          callId,
+          agent: agent.identity,
           isController: state.isController,
           isControlledByOther: state.isControlledByOther,
         })}
@@ -104,6 +110,7 @@ export function ColleagueControl({ sizing }: { sizing: ControlSizing }): React.R
           requesterName={control.request.requesterName}
           onApprove={() => send('approve')}
           onDeny={() => send('deny')}
+          trackMetadata={{ callId, agent: agent.identity }}
         />
       )}
       <ConfirmDialog />
