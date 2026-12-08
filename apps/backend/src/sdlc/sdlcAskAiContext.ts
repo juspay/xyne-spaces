@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
 import {
   buildSdlcTicketLifecycleInstruction,

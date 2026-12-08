@@ -21,7 +21,8 @@ import { userActivityTrackingService } from '@/services/userActivityTrackingServ
 import z from 'zod';
 import { SaveWhiteboardAttachmentSchema } from '@/validators/callValidator';
 import { normalizeStoragePath } from '@xyne/storage';
-import { api, sdlcCallLinkSchema, type SdlcCallLink } from '@xyne/shared';
+import { sdlcCallLinkSchema, type SdlcCallLink } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { Readable } from 'node:stream';
 import { ContractError, controller, file } from '@/framework/api';
 import { uploadSingle } from '@/middleware/upload';

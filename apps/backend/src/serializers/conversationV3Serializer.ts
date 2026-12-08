@@ -3,7 +3,7 @@
  * (timestamps as epoch ms, same as @xyne/shared schema).
  */
 import type { SurfaceNudgeCount } from '@prisma/client';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import type { DbConversation, DbMessageAttachment } from '@/database/db';
 
 function toEpochMs(d: Date): number {

@@ -1,4 +1,5 @@
-import { api, CalendarVisibility } from '@xyne/shared';
+import { CalendarVisibility } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { withWorkspaceScope } from '@/database/tenant/context';
 import { ContractError, controller } from '@/framework/api';

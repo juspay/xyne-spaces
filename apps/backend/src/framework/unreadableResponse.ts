@@ -1,4 +1,5 @@
-import { REPEAT_SEGMENT_PREFIX, isCiphertextValue, reveal, UnreadableString, unreadableResponsePaths, type AnyRouteContract, type ResponseFieldPath } from '@xyne/shared';
+import { isCiphertextValue } from '@xyne/shared';
+import { REPEAT_SEGMENT_PREFIX, reveal, UnreadableString, unreadableResponsePaths, type AnyRouteContract, type ResponseFieldPath } from '@xyne/spec';
 
 /**
  * The response boundary, as unreadableTransaction.ts is the database write's: the one place an

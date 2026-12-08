@@ -1,6 +1,7 @@
 import { emitDomainEvent } from '@/events/emitDomainEvent';
 import { z } from 'zod';
-import { MessageType, derive } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { BaseTrigger, type FilterMatchResult } from './base-trigger';
 import { TriggerCategory } from '../types/categories';

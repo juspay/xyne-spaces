@@ -1,6 +1,7 @@
 import { applyReconstructedStateTx } from '@/bypassAcl/transactions/stageReconstructionService';
 import { Prisma } from '@prisma/client';
-import { ActivityType, ExternalEntityType, MessageType, TicketStatusV2, derive, type UnreadableString } from '@xyne/shared';
+import { ActivityType, ExternalEntityType, MessageType, TicketStatusV2 } from '@xyne/shared';
+import { derive, type UnreadableString } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { randomUUID } from 'crypto';
 import { DatabaseClient } from '@/database/client';

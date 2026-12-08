@@ -9,9 +9,9 @@ set -euo pipefail
 #                                                                middleware/encryptedRoute.ts (REST),
 #                                                                services/callAi/gatewayLlm.ts (call-AI reply)
 #   DEK -> facts         encryption provider deriveFacts        zero/unreadableTransaction.ts (tx.read)
-#   DEK -> new DEK       encryption provider compose            services/encryption/compose.ts (composeBatch)
+#   DEK -> new DEK       encryption provider compose            services/encryption/sealedBuilder.ts (composeBatch)
 #   UnreadableString ->  reveal()                               zero/unreadableTransaction.ts (the write unwrap),
-#   its value                                                    services/encryption/compose.ts (composeBatch),
+#   its value                                                    services/encryption/sealedBuilder.ts (composeBatch),
 #                                                                framework/unreadableResponse.ts (the answer fields
 #                                                                the contract marks unreadableString(), as it is sent),
 #                                                                services/websocketService.ts (openForSocket: an
@@ -21,9 +21,10 @@ set -euo pipefail
 #                                                                vespa/indexText.ts (a search document field: the Vespa
 #                                                                encryption gateway needs the text)
 #
-# reveal is defined in @xyne/shared, so packages/shared/src is checked too: a shared helper that
-# reveals would hand the backend the value without the backend ever naming reveal. There it may
-# appear only where it is defined, exported, and used by the compose template runner.
+# reveal is defined in @xyne/spec, so the packages are checked too: a package helper that
+# reveals would hand the backend the value without the backend ever naming reveal. It may appear
+# only where it is defined and exported (packages/spec) and in the compose template runner
+# (packages/transform), and nowhere in packages/shared.
 #
 # This guard fails the build when any of them is reached from another file. It runs as the
 # backend `prebuild` hook, so it runs in the pre-commit build, in CI and in the image build:
@@ -36,7 +37,7 @@ set -euo pipefail
 #     (`provider['compose']`), and one-line destructuring (`const { deriveFacts } = provider`).
 #     The provider's own definitions (`async compose(...)`) are not member access.
 
-# It also runs from the pre-commit hook, so a commit that touches only packages/shared is checked.
+# It also runs from the pre-commit hook, so a commit that touches only the packages is checked.
 #
 # Paths are resolved from the repo root, not the cwd: pnpm runs `prebuild` in apps/backend, and
 # the image build has no .git, so fall back to the parent of scripts/ (as validate-no-acl-bypass.sh).
@@ -49,11 +50,13 @@ EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.
 # files, comma-separated, relative to the scanned directory | what to do instead.
 # Adding a file needs a reason: it is a place where an encrypted value crosses one of these lines.
 RULES=$(cat <<'EOF'
-apps/backend/src|reveal|word|zero/unreadableTransaction.ts,services/encryption/compose.ts,framework/unreadableResponse.ts,services/websocketService.ts,services/encryption/egress.ts,vespa/indexText.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
+apps/backend/src|reveal|word|zero/unreadableTransaction.ts,services/encryption/sealedBuilder.ts,services/encryption/facts.ts,framework/unreadableResponse.ts,services/websocketService.ts,services/encryption/egress.ts,vespa/indexText.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
 apps/backend/src|transformRequest|member|zero/encryptedMutation.ts,middleware/encryptedRoute.ts,services/callAi/gatewayLlm.ts|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
-apps/backend/src|deriveFacts|member|zero/unreadableTransaction.ts|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
-apps/backend/src|compose|member|services/encryption/compose.ts|Build the value with composeSafe() from services/encryption/compose.ts.
-packages/shared/src|reveal|name|enc-contracts/unreadable-string.ts,enc-contracts/index.ts,enc-contracts/compose.ts|Shared code carries an UnreadableString and never reads it: no helper here may reveal on the backend's behalf. The compose template runner (runComposeTemplate) is the one user.
+apps/backend/src|deriveFacts|member|services/encryption/facts.ts|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
+apps/backend/src|compose|member|services/encryption/sealedBuilder.ts|Build the value with composeSafe() from services/encryption/sealedBuilder.ts.
+packages/shared/src|reveal|name||Shared (client) code never holds an UnreadableString: UnreadableString and reveal live in @xyne/spec.
+packages/spec/src|reveal|name|core/unreadable-string.ts,index.ts|Contracts define UnreadableString and never read one: no helper here may reveal on the backend's behalf.
+packages/transform/src|reveal|name|compose.ts|Transform code carries an UnreadableString and never reads it: no helper here may reveal on the backend's behalf. The compose template runner (runComposeTemplate) is the one user.
 EOF
 )
 
@@ -117,10 +120,20 @@ done <<< "$RULES"
 # Raw SQL skips the unreadable layer (apps/backend/src/database/unreadableLayer.ts): its rows come back
 # as plain strings. A raw query naming a sealed column (SEALED_COLUMNS) fails here, unless the query
 # carries an `unreadable-raw-sql-ok: <reason>` comment saying why its rows never reach code as text.
-SEALED_FILE="$REPO_ROOT/apps/backend/src/database/sealedColumns.ts"
+# The sealed columns: the lists SEALED_COLUMNS uses, in @xyne/spec (core/columns.ts:
+# `const <list> = ['a', 'b'] as const;` lines, then `  <Model>: <list>,` inside SEALED_COLUMNS).
+SEALED_FILE="$REPO_ROOT/packages/spec/src/core/columns.ts"
 if [ -f "$SEALED_FILE" ]; then
-  SEALED_COLS=$(awk '/^export const SEALED_COLUMNS/{on=1} on && /\] *,? *$/{print} on && /^\}/{exit}' "$SEALED_FILE" \
+  SEALED_COLS=$(awk '
+      /^const [A-Za-z_]+ = \[/ { v = $2; l = $0; sub(/^[^[]*\[/, "", l); sub(/\].*$/, "", l); lists[v] = l; next }
+      /^export const SEALED_COLUMNS/ { on = 1; next }
+      on && /^\}/ { exit }
+      on && NF >= 2 { v = $2; gsub(/[ ,]/, "", v); print lists[v] }' "$SEALED_FILE" \
     | grep -o "'[A-Za-z_]*'" | tr -d "'" | sort -u | paste -sd'|' -)
+  if [ -z "$SEALED_COLS" ]; then
+    echo -e "${RED}❌ Unreadable boundary guard: no sealed columns read from ${SEALED_FILE#"$REPO_ROOT"/}${RESET}"
+    exit 1
+  fi
   RAW_HITS=""
   while IFS= read -r file; do
     rel="${file#"$REPO_ROOT/"}"
@@ -155,5 +168,5 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 
-echo -e "${GREEN}✅ Unreadable boundary guard: reveal, transformRequest, deriveFacts and compose stay in their files (apps/backend, packages/shared).${RESET}"
+echo -e "${GREEN}✅ Unreadable boundary guard: reveal, transformRequest, deriveFacts and compose stay in their files (apps/backend, packages/shared, packages/spec, packages/transform).${RESET}"
 exit 0

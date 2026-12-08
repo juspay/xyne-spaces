@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { z } from 'zod';
 import { memoryController } from '@/controllers/memoryController';
 import { ContractError, controller } from '@/framework/api';

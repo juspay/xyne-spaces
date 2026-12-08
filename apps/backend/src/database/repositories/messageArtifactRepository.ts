@@ -1,15 +1,10 @@
-import {
-  derive,
-  getSlashCommandArtifactDiagnosticKey,
-  MessageArtifactStatus,
-  slashArtifactEndedCallTemplate,
-  slashArtifactPreviewTemplate,
-  type SlashCommandArtifactEndedCall,
-} from '@xyne/shared';
+import { getSlashCommandArtifactDiagnosticKey, MessageArtifactStatus, type SlashCommandArtifactEndedCall } from '@xyne/shared';
+import { slashArtifactEndedCallTemplate, slashArtifactPreviewTemplate } from '@xyne/spec';
+import { derive } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import type { DbTx } from '@/database/db';
 import { readRowFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 export type MessageArtifactLifecycleStatus =
   | MessageArtifactStatus.ACTIVE

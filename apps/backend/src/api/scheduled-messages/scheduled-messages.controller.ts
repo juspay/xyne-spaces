@@ -1,4 +1,5 @@
-import { api, ChannelRole } from '@xyne/shared';
+import { ChannelRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { buildCronPattern, type MonthlyMode } from '@/utils/cronUtils';

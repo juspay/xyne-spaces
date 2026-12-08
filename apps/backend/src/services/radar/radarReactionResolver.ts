@@ -1,7 +1,7 @@
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { derive } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { radarParser, type ParserOperation } from '@/services/radar/radarParser';
 import { radarApplier } from '@/services/radar/radarApplier';

@@ -9,15 +9,14 @@ import {
   readFormEntityValue,
   resolveParentOption,
   toTypedFormEntityValue,
-  hasText,
   type FormFieldValue,
-  type UnreadableString,
 } from '@xyne/shared';
+import { hasText, type UnreadableString } from '@xyne/spec';
 import { stringFromFormValue } from '@xyne/shared/zero';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { zql } from './queries';
 import type { UnreadableTransaction } from './unreadableTransaction';
-import { mutatorContracts } from '@xyne/shared';
+import { mutatorContracts } from '@xyne/spec';
 
 export type BranchableMutatorField = {
   fieldName: string;

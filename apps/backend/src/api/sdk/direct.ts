@@ -18,7 +18,8 @@
 
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z, type ZodTypeAny } from 'zod';
-import { AccessType, api, BoardType, MAX_RULES, NotificationStatus, type AnyRouteContract } from '@xyne/shared';
+import { AccessType, BoardType, MAX_RULES, NotificationStatus } from '@xyne/shared';
+import { api, type AnyRouteContract } from '@xyne/spec';
 import { searchQuerySchema, searchSchemaQuerySchema } from './schemas/search';
 import { db } from '@/database/client';
 import type { AuthData } from '@/zero/mutators';

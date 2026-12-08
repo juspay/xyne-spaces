@@ -1,11 +1,8 @@
-import {
-  renderCallInvitationHtml,
-  buildCallInvitationIcs,
-  callInvitationHtmlTemplate,
-  callInvitationIcsTemplate,
-  type UnreadableString,
-} from '@xyne/shared';
-import { composeSafe } from '@/services/encryption/compose';
+import { renderCallInvitationHtml } from '@xyne/shared';
+import { buildCallInvitationIcs } from '@xyne/transform';
+import { callInvitationHtmlTemplate, callInvitationIcsTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import {
   concatMailText,
   escapeHtmlMailText,

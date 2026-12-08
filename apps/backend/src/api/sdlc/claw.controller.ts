@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { UnreadableString, UserType, api } from '@xyne/shared';
+import { UserType } from '@xyne/shared';
+import { UnreadableString, api } from '@xyne/spec';
 import type { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';

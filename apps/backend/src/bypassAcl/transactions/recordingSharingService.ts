@@ -1,6 +1,8 @@
 import { RecordingSharingService, RecordingSharingActor, asMetadata, RecordingSharingError, RecordingShareTarget, RECORDING_SHARE_INTENT, asSharePost, targetData, targetWhere, canvasRoleFor } from '@/services/recordingSharingService';
 import { shareEntityTypeFor } from '@/utils/callTypeUtils';
-import { EntityUserAccess, MessageType, serializeRepliesMd, ConversationParticipation, CallVisibility, CanvasVisibility, type GrantableEntityUserAccess, buildInitialMessageMd, initialMessageMdTemplate, joinTextTemplate, repliesMdAddReplierTemplate, type UnreadableString } from '@xyne/shared';
+import { EntityUserAccess, MessageType, serializeRepliesMd, ConversationParticipation, CallVisibility, CanvasVisibility, type GrantableEntityUserAccess, buildInitialMessageMd } from '@xyne/shared';
+import { initialMessageMdTemplate, joinTextTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { randomUUID } from 'node:crypto';
 import { Prisma, EntityAccess } from '@prisma/client';
 import type { RecordingAccessActivity } from '@/services/recordingSharingNotificationService';
@@ -14,7 +16,7 @@ import { isRecording } from '@/utils/callTypeUtils';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
 import type { LoadedRecording, SharePost, AccessChange, RecordingShareIntent } from '@/services/recordingSharingService';
 import type { DbTx } from '@/database/db';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /** A recording's sealed title, trimmed, as a message content (`fallback` when it is empty). */
 async function composeTitle(title: UnreadableString | null, fallback: string, workspaceId: string): Promise<UnreadableString> {

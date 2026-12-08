@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { appPermission, botChannel, encryptUnderBotWorkspace } from '@/apps/access';
 import { ChatController } from '@/apps/controllers/chatController';
 import { controller } from '@/framework/api';

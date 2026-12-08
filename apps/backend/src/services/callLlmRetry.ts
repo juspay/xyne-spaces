@@ -7,7 +7,7 @@ import { repositories } from '@/database/repositories';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 // import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForFacts, runLlmOnGatewayForPlaintext, gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
-import type { FieldFacts, GatewayAnswerName } from '@xyne/shared';
+import type { FieldFacts, GatewayAnswerName } from '@xyne/spec';
 import { isDirectLlmConfigured, runLlmDirect } from '@/services/callAi/directLlm';
 import type { SealedText } from '@/services/encryption/egress';
 

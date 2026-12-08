@@ -1,4 +1,4 @@
-import { type UnreadableString, derive } from '@xyne/shared';
+import { type UnreadableString, derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { shaped } from '@/services/llm/sealedPrompt';
 import { config } from '@/config/env';

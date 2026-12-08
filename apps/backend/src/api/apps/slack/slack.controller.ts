@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { appPermission, encryptUnderBotWorkspace } from '@/apps/access';
 import { checkBotMessageDelete } from '@/apps/core/botMessageDelete';
 import { deleteConversationMessage } from '@/apps/core/conversationUtils';

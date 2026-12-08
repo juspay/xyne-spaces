@@ -2,7 +2,8 @@ import { logger } from '@/utils/logger';
 import { cleanTicketDescriptionHtml } from './htmlCleaner';
 import { cleanTicketDescriptionWithLlm } from '@/agents/ticket-cleaning-and-themes';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
-import { OrgLLMServiceAccountPurpose, ChannelType, UnreadableString, derive } from '@xyne/shared';
+import { OrgLLMServiceAccountPurpose, ChannelType } from '@xyne/shared';
+import { UnreadableString, derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { shaped } from '@/services/llm/sealedPrompt';
 

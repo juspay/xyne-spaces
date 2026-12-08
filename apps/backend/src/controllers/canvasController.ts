@@ -4,7 +4,7 @@ import { logger } from '../utils/logger';
 import { canvasAuthService } from '../services/canvasAuthService.js';
 import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
-import { api, type UnreadableString } from '@xyne/shared';
+import { api, type UnreadableString } from '@xyne/spec';
 import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
 import { readFromYSweetStrict, syncToYSweet } from '../utils/ysweetUtils.js';
 import {

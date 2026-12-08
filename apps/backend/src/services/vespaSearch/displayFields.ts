@@ -1,4 +1,5 @@
-import { AttachmentEntityType, ChannelScopeType, derive } from '@xyne/shared';
+import { AttachmentEntityType, ChannelScopeType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { db } from '@/database/client';
 import { readFacts } from '@/database/readFacts';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
@@ -19,7 +20,7 @@ import { SubApp } from '@/vespa/src/types';
  *
  * Sealed columns (message content, ticket description, attachment names, canvas and call titles, call AI summaries, RCA
  * summaries) come back as the UnreadableString `db` reads: they are passed on as they are (never highlighted or
- * reshaped here), and the search answer's contract opens them for the caller (packages/shared/src/api/vespa-search).
+ * reshaped here), and the search answer's contract opens them for the caller (packages/spec/src/contract/api/vespa-search).
  * Facts stand in where the mapper read the text (a message's links, an empty call title).
  */
 

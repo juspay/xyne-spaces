@@ -1,4 +1,4 @@
-import { api, type RouteBody } from '@xyne/shared';
+import { api, type RouteBody } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import {
   recordingSharingService,

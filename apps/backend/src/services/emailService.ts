@@ -43,7 +43,6 @@ import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { syncUserWorkload } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
 import {
-  
   type BoardMetadata,
   isDeskChannelType,
   EmailType,
@@ -56,7 +55,11 @@ import {
   TicketPriority,
   ActivityType,
   EmailMergeMode,
-  NotificationType, AutoDraftStatus, AutoDraftMode, derive } from '@xyne/shared';
+  NotificationType,
+  AutoDraftStatus,
+  AutoDraftMode,
+} from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { UploadedFileResult } from './fileUploadService';
 import { config } from '@/config/env';
 import { vespaQueue } from '@/queues/vespaQueue';

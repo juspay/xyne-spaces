@@ -27,7 +27,7 @@ import type {
 import { isEligibleMessage, buildMessageNudgeContext, nudgeText, readNudgeMessageText } from './helpers';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { sealedJson, shaped } from '@/services/llm/sealedPrompt';
-import { UnreadableString } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 
 const prisma = DatabaseClient.getInstance();
 

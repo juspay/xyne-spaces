@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { invalidEditRequest, scheduleCallController } from '@/controllers/scheduleCallController';
 import { controller } from '@/framework/api';
 

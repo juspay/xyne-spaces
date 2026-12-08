@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { Platform } from '@xyne/shared';
 import { db } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';

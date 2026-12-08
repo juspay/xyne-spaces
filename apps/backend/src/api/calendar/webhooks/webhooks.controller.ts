@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { controller, file, stream, type Reply } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';

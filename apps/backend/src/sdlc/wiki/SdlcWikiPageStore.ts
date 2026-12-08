@@ -1,15 +1,14 @@
 
 import { ensureFolderPathTx, createTx, editTx, moveTx } from '@/bypassAcl/transactions/SdlcWikiPageStore';
 import {
-  
   SDLC_HUB_ITEM_FLAT_RELATION,
   SDLC_HUB_ITEM_RELATION,
   SDLC_MEMBERSHIP_RELATION,
   SDLC_WIKI_FOLDER,
   type SdlcWikiPageAction,
-  type UnreadableString,
   type WriteSdlcWikiPageInput,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { vespaQueue } from '@/queues/vespaQueue';

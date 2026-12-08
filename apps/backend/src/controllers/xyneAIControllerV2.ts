@@ -1,6 +1,7 @@
 import type { Response } from 'express';
 import { z } from 'zod';
-import { api, SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, file, stream } from '@/framework/api';
 import { config } from '@/config/env';
 import { chatProjectsLimiter, designSharesLimiter } from '@/middleware/rateLimiters';

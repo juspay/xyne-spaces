@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type Joi from 'joi';
 import type { z } from 'zod';
 import { ContractError, controller, file, stream } from '@/framework/api';

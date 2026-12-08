@@ -14,7 +14,7 @@
  * The gateway opens only whole string values of the body, never ciphertext inside a longer string,
  * so text mixing plain parts and boxes is a SealedText list, kept apart until here (see chatMessages).
  */
-import { UnreadableString, reveal } from '@xyne/shared';
+import { UnreadableString, reveal } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { SealEventTarget } from '@/services/encryption/types';

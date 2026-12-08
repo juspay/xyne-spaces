@@ -1,4 +1,5 @@
-import { api, AuthProvider } from '@xyne/shared';
+import { AuthProvider } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { parseCalendarCredentials } from '@/database/repositories/externalSourceRepository';
 import { ContractError, controller } from '@/framework/api';

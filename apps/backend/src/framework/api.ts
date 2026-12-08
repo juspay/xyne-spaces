@@ -3,10 +3,10 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { Readable, pipeline } from 'node:stream';
 import jwt from 'jsonwebtoken';
 import type { z } from 'zod';
+import { isCiphertextValue } from '@xyne/shared';
+import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import {
-  deriveFactsFromPlaintext,
   derivedNames,
-  isCiphertextValue,
   makeUnreadable,
   requestContractOf,
   routeAllowsCookie,
@@ -23,7 +23,8 @@ import {
   type RouteAuth as SharedRouteAuth,
   type RouteAuths,
   internalAuth,
-  auth as apiAuth } from '@xyne/shared';
+  auth as apiAuth,
+} from '@xyne/spec';
 import { authMiddleware } from '@/middleware/auth';
 import { internalServiceAuth } from '@/middleware/internalServiceAuth';
 import { verifySamCallback } from '@/middleware/samCallbackAuth';
@@ -1237,7 +1238,7 @@ function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, w
       throw new Error(`[api] ${where}.${name}: the routes file must place the controller made for this route, controller(${where}.${name}, …)`);
     }
     const routeAuth = at.auth.of(contract);
-    if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in its auth map (packages/shared/src/api/index.ts, packages/shared/src/internal-api/index.ts)`);
+    if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in its auth map (packages/spec/src/contract/api/index.ts, packages/spec/src/contract/internal-api/index.ts)`);
     const enabled = (entry.options as { enabled?: () => boolean }).enabled;
     if (enabled && !enabled()) continue;
     mount(build(contract, implOf(entry, routeAuth, defaults)), at);

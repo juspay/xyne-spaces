@@ -1,6 +1,7 @@
 import { DatabaseClient } from '../client';
 import { type Prisma } from '@prisma/client';
-import { CallStatus, RecurringCallSeriesStatus, type UnreadableString } from '@xyne/shared';
+import { CallStatus, RecurringCallSeriesStatus } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
 import { CallVespaFeedSource, queueCallVespaFeed } from '@/services/callVespaQueue';

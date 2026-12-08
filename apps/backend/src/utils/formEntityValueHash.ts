@@ -1,4 +1,4 @@
-import { setTextHashKey, textHash } from '@xyne/shared';
+import { setTextHashKey, textHash } from '@xyne/transform';
 import { config as appConfig } from '@/config/env';
 
 /**

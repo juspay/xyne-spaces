@@ -1,7 +1,8 @@
 import { BaseRepository } from './base';
 import { PaginationOptions, PaginatedResult, QueryOptions } from '@/types/database';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
-import { getMessageContentLength, isEncryptedField, MAX_MESSAGE_CONTENT_LENGTH, MessageType, UnreadableString } from '@xyne/shared';
+import { getMessageContentLength, isEncryptedField, MAX_MESSAGE_CONTENT_LENGTH, MessageType } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import type { DbMessage } from '@/database/db';
 
 //import { queueMessageIngestion } from '@/queues/vespaQueue';

@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { api, WorkflowEventType } from '@xyne/shared';
+import { WorkflowEventType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { db } from '@/database/client';
 import { createAutomationExecutionForWebhook } from '@/bypassAcl/automationServices';

@@ -15,16 +15,13 @@ import {
   DEFAULT_SUMMARY_FIELDS,
   MessageType,
   SUMMARY_MAX_INPUT_CHARS,
-  UnreadableString,
   UserType,
-  promptTextTemplate,
-  derive,
-  joinTextTemplate,
-  type ComposeInputs,
 } from '@xyne/shared';
+import { promptTextTemplate, joinTextTemplate, type ComposeInputs } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import type { SealedText } from '@/services/encryption/egress';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '@/utils/logger';
 import { formatToISTLocaleString } from '@/utils/dateUtils';
 import type { Prisma, SummaryTemplate } from '@prisma/client';

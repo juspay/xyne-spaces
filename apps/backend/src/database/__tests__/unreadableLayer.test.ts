@@ -1,5 +1,5 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-import { UnreadableString, UnreadableStringMisuse, redactUnreadable } from '@xyne/shared';
+import { UnreadableString, UnreadableStringMisuse, redactUnreadable } from '@xyne/spec';
 
 jest.mock('@/config/env', () => ({ config: { enc: { enableDbEncryption: false, enableDbDecryption: false } } }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } }));

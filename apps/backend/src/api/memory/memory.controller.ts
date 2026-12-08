@@ -1,11 +1,11 @@
+import { AccessType } from '@xyne/shared';
 import {
-  AccessType,
   api,
   memoryDeleteSessionsBodySchema,
   memoryReplaceSessionBodySchema,
   memorySearchBodySchema,
   memoryUpdateBodySchema,
-} from '@xyne/shared';
+} from '@xyne/spec';
 import type { z } from 'zod';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';

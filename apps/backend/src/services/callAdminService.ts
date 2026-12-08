@@ -9,8 +9,8 @@ import {
   RecurringCallSeriesStatus,
   UserStatus,
   UserType,
-  type UnreadableString,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { ACLFactory } from '@/database/acl';
 import { repositories } from '@/database/repositories';

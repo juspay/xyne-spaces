@@ -1,6 +1,7 @@
-import { joinTextTemplate, type UnreadableString } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
 import type { AgentCard, DraftContext, Snapshot } from './types';

@@ -51,8 +51,25 @@ const GCS_IMPORT_PATTERNS = [
 // everywhere else an unreadable value is carried, written through tx.mutate, or decided on facts.
 const REVEAL_MESSAGE =
   'reveal() reads an unreadable value. Decide on derived facts (tx.read / the mutator facts) and write it through tx.mutate instead.';
-const REVEAL_IMPORT_PATHS = [{ name: '@xyne/shared', importNames: ['reveal'], message: REVEAL_MESSAGE }];
-const REVEAL_IMPORT_PATTERNS = [{ group: ['**/enc-contracts/unreadable-string', '**/enc-contracts/unreadable-string.js'], message: REVEAL_MESSAGE }];
+const REVEAL_IMPORT_PATHS = [
+  { name: '@xyne/spec', importNames: ['reveal'], message: REVEAL_MESSAGE },
+  { name: '@xyne/shared', importNames: ['reveal'], message: REVEAL_MESSAGE },
+];
+const REVEAL_IMPORT_PATTERNS = [
+  {
+    group: ['**/spec/src/core/unreadable-string', '**/spec/src/core/unreadable-string.js', '**/spec/src/unreadable-string', '**/spec/src/unreadable-string.js', '**/spec/unreadable-string', '**/spec/unreadable-string.js', '**/enc-contracts/unreadable-string', '**/enc-contracts/unreadable-string.js'],
+    message: REVEAL_MESSAGE,
+  },
+];
+
+// @xyne/transform runs on plaintext. The backend reaches it only through services/encryption
+// (facts.ts, sealedBuilder.ts: in-process when client encryption is off) and the /internal/content
+// routes the encryption service calls (api/internal/s2s.controller.ts). See the overrides.
+const TRANSFORM_MESSAGE =
+  'Extraction and compose go through services/encryption (facts.ts / sealedBuilder.ts), which picks the encryption service or @xyne/transform.';
+const TRANSFORM_IMPORT_PATHS = [
+  { name: '@xyne/transform', importNames: ['runExtractors', 'runComposeTemplate', 'deriveFactsFromPlaintext'], message: TRANSFORM_MESSAGE },
+];
 
 // Outside src/database, rows and clients are typed by src/database/db.ts: Prisma's own types say
 // `string` for the sealed columns, which `db` returns as UnreadableString.
@@ -110,7 +127,7 @@ module.exports = {
     'no-case-declarations': 'off',
     'no-console': 'error',
     'no-restricted-imports': ['error', {
-      paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS, ...PG_DRIVER_IMPORT_PATHS],
+      paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS, ...PG_DRIVER_IMPORT_PATHS],
       patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS],
     }],
     'no-restricted-syntax': ['error', ...DB_TYPE_SYNTAX],
@@ -152,11 +169,26 @@ module.exports = {
       // answer fields the contract marks unreadableString(), right before the answer is sent; and
       // the socket exit (openForSocket), for an ephemeral bot message right before it is published;
       // the egress exit (a request to another service, sealed by the gateway when it is on); and the
-      // search index (the Vespa encryption gateway needs the text).
+      // search index (the Vespa encryption gateway needs the text); and facts.ts, which hands stored
+      // values to the extractors as they are held (in-process when client encryption is off).
       // scripts/validate-unreadable-boundaries.sh holds the same list.
-      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts', 'src/services/encryption/egress.ts', 'src/vespa/indexText.ts'],
+      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/sealedBuilder.ts', 'src/services/encryption/facts.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts', 'src/services/encryption/egress.ts', 'src/vespa/indexText.ts'],
+      rules: {
+        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: GCS_IMPORT_PATTERNS }],
+      },
+    },
+    {
+      // The doors to @xyne/transform: services/encryption (also allowed to reveal, above)...
+      files: ['src/services/encryption/sealedBuilder.ts', 'src/services/encryption/facts.ts'],
       rules: {
         'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: GCS_IMPORT_PATTERNS }],
+      },
+    },
+    {
+      // ...and the /internal/content routes the encryption service calls with plaintext.
+      files: ['src/api/internal/s2s.controller.ts'],
+      rules: {
+        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS, ...PG_DRIVER_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
       },
     },
     {
@@ -164,7 +196,7 @@ module.exports = {
       // makes its own client.
       files: ['src/database/**/*.ts', 'src/test/**/*.ts'],
       rules: {
-        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
+        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
         'no-restricted-syntax': 'off',
       },
     },
@@ -172,7 +204,7 @@ module.exports = {
       // Zero's own upstream connection, and the dynamic-dashboard connectors (customer databases).
       files: ['src/zero/server.ts', 'src/services/dynamicDashboard/dataSource/connectors/**/*.ts'],
       rules: {
-        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
+        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
       },
     },
   ],

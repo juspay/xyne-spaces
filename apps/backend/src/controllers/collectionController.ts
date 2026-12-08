@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { CollectionRepository } from '../database/repositories/collectionRepository';
 import { ContractError, controller, file as fileAnswer } from '@/framework/api';
 import { internal } from '@/api/settings.helpers';

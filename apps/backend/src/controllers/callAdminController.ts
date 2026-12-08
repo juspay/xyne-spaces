@@ -1,5 +1,6 @@
 import { ZodError } from 'zod';
-import { WorkspaceRole, api } from '@xyne/shared';
+import { WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { ContractError, controller, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';

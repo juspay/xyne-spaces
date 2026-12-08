@@ -1,5 +1,6 @@
 import { db } from '@/database/client';
-import { NudgeKind, SurfaceAreaType, SurfaceLinkKind, derive } from '@xyne/shared';
+import { NudgeKind, SurfaceAreaType, SurfaceLinkKind } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import type {
   NudgeDefinition,

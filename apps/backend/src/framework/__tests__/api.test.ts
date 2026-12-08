@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import request from 'supertest';
 import { z } from 'zod';
-import { defineRoute, unreadableString } from '@xyne/shared';
+import { defineRoute, unreadableString } from '@xyne/spec';
 
 const mockConfig = {
   env: 'test',

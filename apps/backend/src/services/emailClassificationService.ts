@@ -19,7 +19,7 @@ import type {
 } from '../types/classification.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { chatCompletion } from '@/services/llm/llmTransport';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { readRowFacts } from '@/database/readFacts';
 import { ticketDuplicateService } from '@/services/ticketDuplicateService';
 import { decide } from '@/services/decision/decide';
@@ -31,10 +31,9 @@ import {
   FormEntityType,
   FormFieldType,
   OrgLLMServiceAccountPurpose,
-  UnreadableString,
-  priorityPromptTemplate,
-  derive,
 } from '@xyne/shared';
+import { priorityPromptTemplate } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
 import {
   findFormEntityValues,
   upsertFormEntityValue,

@@ -1,14 +1,7 @@
-import { CallOrigin, ChannelRole, ChannelScopeType, ChannelType, DeskType } from '../zero/types.js';
-
-/** Desk channel types — EMAIL, SLACK, APP, CALL and SOCIAL_MEDIA channels all feed into Xyne Desk. */
-export const DESK_CHANNEL_TYPES: ReadonlySet<ChannelType> = new Set([
-  ChannelType.EMAIL,
-  ChannelType.SLACK,
-  ChannelType.APP,
-  ChannelType.CALL,
-  ChannelType.SOCIAL_MEDIA,
-  ChannelType.CHANNELS,
-]);
+// Contract parts: @xyne/spec (contract/types). Re-exported here so existing imports keep working; the rest is client code.
+export * from '@xyne/spec/contract/types';
+import { CallOrigin, ChannelScopeType, ChannelType, DeskType } from '../zero/types.js';
+import { ChannelRole } from '@xyne/spec/contract/enums';
 
 export function isDeskChannelType(type: string | null | undefined): boolean {
   return DESK_CHANNEL_TYPES.has(type as ChannelType);
@@ -65,9 +58,6 @@ export function canPublishChannelApps(
   return scopeType === ChannelScopeType.DEFAULT && participantRole === ChannelRole.ADMIN;
 }
 
-/** Longest app id accepted in channel_published_tabs.appId (ids are 25-char cuids). */
-export const MAX_PUBLISHED_APP_ID_LENGTH = 64;
-
 /**
  * Who may publish or unpublish an app (channel_published_tabs) — the single rule
  * the mutators, the table's ACL and the dashboard all use:
@@ -101,9 +91,6 @@ export function isSilentChannelCall(
   );
 }
 
-export const CHANNEL_NAME_MIN_LENGTH = 2;
-export const CHANNEL_NAME_MAX_LENGTH = 80;
-
 export function normalizeChannelName(raw: string): string {
   return raw
     .toLowerCase()
@@ -120,3 +107,17 @@ export function validateChannelName(value: string): string | null {
     return 'Only lowercase letters, numbers, hyphens, and underscores are allowed';
   return null;
 }
+
+/** Desk channel types — EMAIL, SLACK, APP, CALL and SOCIAL_MEDIA channels all feed into Xyne Desk. */
+export const DESK_CHANNEL_TYPES: ReadonlySet<ChannelType> = new Set([
+  ChannelType.EMAIL,
+  ChannelType.SLACK,
+  ChannelType.APP,
+  ChannelType.CALL,
+  ChannelType.SOCIAL_MEDIA,
+  ChannelType.CHANNELS,
+]);
+
+export const CHANNEL_NAME_MIN_LENGTH = 2;
+
+export const CHANNEL_NAME_MAX_LENGTH = 80;

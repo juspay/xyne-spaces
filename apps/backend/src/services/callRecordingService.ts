@@ -15,11 +15,13 @@ import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
 import { stitchHlsToMp4 } from '@/utils/ffmpeg';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
-import { MessageType, AttachmentEntityType, RecordingType, joinTextTemplate, type UnreadableString } from '@xyne/shared';
+import { MessageType, AttachmentEntityType, RecordingType } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { isRecording } from '@/utils/callTypeUtils';
 import type { CreateMessageAttachmentInput } from '@/database/repositories/messageAttachmentRepository';
 import type { DbCall } from '@/database/db';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /**
  * A recording attachment's filename, "<call title> - <recording name>.mp4" (or the recording name

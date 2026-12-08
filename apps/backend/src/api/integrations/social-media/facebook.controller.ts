@@ -3,7 +3,8 @@
 
  */
 import { Prisma } from '@prisma/client';
-import { api, ChannelType } from '@xyne/shared';
+import { ChannelType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { createMetaDeskTx, addMetaSourcesToChannelTx } from '@/bypassAcl/transactions/metaDesk';
 import { decrypt, encrypt } from '@/services/encryptionService';

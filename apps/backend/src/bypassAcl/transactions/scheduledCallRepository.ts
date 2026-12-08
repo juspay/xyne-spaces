@@ -1,4 +1,5 @@
-import { CallStatus, type UnreadableString } from '@xyne/shared';
+import { CallStatus } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import type { DbTx } from '@/database/db';
 
   /**

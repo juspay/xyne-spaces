@@ -1,4 +1,4 @@
-import { api, UnreadableString } from '@xyne/shared';
+import { api, UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
 import { createCanvasFromMarkdown } from '@/api/canvas/canvas.controller';
 import { ContractError, controller } from '@/framework/api';

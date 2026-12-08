@@ -5,9 +5,8 @@ import {
   MAX_DUPLICATE_LOOKBACK_DAYS,
   MAX_DUPLICATE_SCOPE_FIELDS,
   TicketReferenceRelation,
-  UnreadableString,
-  derive,
 } from '@xyne/shared';
+import { UnreadableString, derive } from '@xyne/spec';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import {
   resolveBoardTicketFormId,

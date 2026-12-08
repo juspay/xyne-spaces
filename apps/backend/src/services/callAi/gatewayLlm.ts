@@ -2,7 +2,8 @@ import { randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { chatMessages, externalBody, type ExternalResponse, type SealedChatMessage, type SealedPart, type SealedText } from '@/services/encryption/egress';
-import { GATEWAY_ANSWERS, UnreadableString, deriveFactsFromPlaintext, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/shared';
+import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
+import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { holdsSealed } from '@/services/llm/sealedPrompt';
 import { logger } from '@/utils/logger';
 

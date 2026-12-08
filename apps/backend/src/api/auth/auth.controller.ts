@@ -1,5 +1,6 @@
 import { controller } from '@/framework/api';
-import { api, AccessType } from '@xyne/shared';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { AuthV2Controller } from '@/controllers/authV2Controller';
 import { EmailAuthController } from '@/controllers/emailAuthController';

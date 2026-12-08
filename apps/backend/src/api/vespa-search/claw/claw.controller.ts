@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { z } from 'zod';
 import { ContractError, controller, type SealPath } from '@/framework/api';
 import { checkSearchFilters } from '@/middleware/validation';

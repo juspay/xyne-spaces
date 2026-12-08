@@ -18,7 +18,7 @@
  * Raw SQL queries are not models and pass through untouched.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { UnreadableString } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
 import { SEALED_COLUMNS, SEALED_ON_ROW, type SealedColumn, type SealedModel, boxableColumnsOf } from './sealedColumns';
 

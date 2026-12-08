@@ -2,7 +2,7 @@ import type { SurfaceNudgeCount } from '@prisma/client';
 
 import { type SerializedAttachment, type SerializedNudgeCount } from './conversationV3Serializer';
 import type { DbMessage, DbMessageAttachment } from '@/database/db';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 
 function toEpochMs(d: Date): number {
   return d.getTime();

@@ -1,11 +1,7 @@
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 import { Prisma, Email, ExternalSource } from '@prisma/client';
-import {
-  EmailType,
-  ActivityType,
-  ChannelType,
-  derive,
-} from '@xyne/shared';
+import { EmailType, ActivityType, ChannelType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { randomUUID } from 'crypto';
 import { DatabaseClient } from '@/database/client';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';

@@ -1,4 +1,5 @@
-import { api, EncryptedFieldQueryError } from '@xyne/shared';
+import { EncryptedFieldQueryError } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { IncomingHttpHeaders } from 'node:http';
 import { ContractError, controller } from '@/framework/api';
 import { redisService } from '@/services/redisService';

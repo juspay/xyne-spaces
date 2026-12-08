@@ -12,7 +12,7 @@
  * `UnreadableString` (.eslintrc.cjs enforces it).
  */
 import type { Prisma, PrismaClient } from '@prisma/client';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import type { SEALED_ON_ROW, SealedColumn, SealedModel } from './sealedColumns';
 import { unreadableReads } from './unreadableLayer';
 

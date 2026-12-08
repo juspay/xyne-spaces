@@ -3,7 +3,8 @@ import { transaction } from '../base';
 import { db } from '@/database/client';
 import { ensureDmConversationAuthorParticipant } from '@/utils/dmConversationParticipants';
 import { Prisma } from '@prisma/client';
-import { MessageType, ChannelScopeType, AttachmentEntityType, type UnreadableString } from '@xyne/shared';
+import { MessageType, ChannelScopeType, AttachmentEntityType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import type { DbMessageAttachment } from '@/database/db';
 
 export function sendForwardedMessageTx(channelId: string, senderId: string, channelWorkspaceId: string, isCall: boolean, meta: any, xmlContent: UnreadableString, originalAttachments: DbMessageAttachment[], targetChannel: any, originalMessage: any, self: ChannelController) {

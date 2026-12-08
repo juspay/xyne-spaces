@@ -6,7 +6,8 @@
  * provider-thread group into a new Xyne ticket.
  */
 
-import { api, EmailType } from '@xyne/shared';
+import { EmailType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { EmailRepository } from '@/database/repositories/emailRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';

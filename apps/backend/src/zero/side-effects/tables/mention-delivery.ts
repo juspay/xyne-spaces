@@ -26,7 +26,8 @@ import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import type { AppMentionEventPayload } from '@/apps/types';
 import { logger } from '@/utils/logger';
-import { ActivityClassification, ChannelScopeType, MessageType, UserType, derive, type UnreadableString } from '@xyne/shared';
+import { ActivityClassification, ChannelScopeType, MessageType, UserType } from '@xyne/shared';
+import { derive, type UnreadableString } from '@xyne/spec';
 
 const channelRepository = new ChannelRepository();
 

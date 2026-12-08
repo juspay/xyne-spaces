@@ -1,4 +1,5 @@
-import { api, WorkspaceRole } from '@xyne/shared';
+import { WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { z } from 'zod';
 import {
   downloadTicketExportRequestSchema,

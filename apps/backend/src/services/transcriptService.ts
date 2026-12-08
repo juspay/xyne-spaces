@@ -5,7 +5,8 @@ import { Prisma } from '@prisma/client';
 import { config } from '@/config/env';
 // import { Agent } from '@framework'; // framework removed
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
-import { MessageType, AttachmentEntityType, CallOrigin, CallType, TicketPriority, NotificationType, derive } from '@xyne/shared';
+import { MessageType, AttachmentEntityType, CallOrigin, CallType, TicketPriority, NotificationType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import type { SealedText } from '@/services/encryption/egress';
 import { notificationService } from '@/services/notificationService';

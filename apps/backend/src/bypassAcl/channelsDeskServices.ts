@@ -3,7 +3,8 @@
  * ticket is created in a service scope bound to the thread's workspace.
  */
 import { randomUUID } from 'node:crypto';
-import { BaseTicketType, ChannelType, EmailType, MessageType, type UnreadableString } from '@xyne/shared';
+import { BaseTicketType, ChannelType, EmailType, MessageType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { db } from '@/database/client';
 import { EmailRepository } from '@/database/repositories/emailRepository';

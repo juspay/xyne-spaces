@@ -1,4 +1,4 @@
-import { UnreadableString } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 
 /**
  * The search's answer with every hit text field the contract marks (searchHitSchema: `title`,

@@ -1,4 +1,5 @@
-import { api, RecurringCallSeriesStatus } from '@xyne/shared';
+import { RecurringCallSeriesStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { invalidEditRequest, scheduleCallController } from '@/controllers/scheduleCallController';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';

@@ -1,6 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import pathToRegexp from 'path-to-regexp';
-import type { AnyRouteContract } from '@xyne/shared';
+import type { AnyRouteContract } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 
 /**

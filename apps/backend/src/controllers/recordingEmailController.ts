@@ -1,4 +1,5 @@
-import { type api, ChannelType, RecordingType, type RouteBody, type RouteResponse } from '@xyne/shared';
+import { ChannelType, RecordingType } from '@xyne/shared';
+import { type api, type RouteBody, type RouteResponse } from '@xyne/spec';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';

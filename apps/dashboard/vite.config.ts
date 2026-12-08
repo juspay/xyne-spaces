@@ -28,6 +28,10 @@ export default defineConfig(({ command, mode }) => {
   const devPort = Number(env.VITE_DEV_PORT) || 5173;
 
   const sharedSrc = path.resolve(__dirname, '../../packages/shared/src');
+  // @xyne/shared imports @xyne/spec (enums, schemas) and @xyne/transform/formats/* (stored
+  // formats): served from source too.
+  const specSrc = path.resolve(__dirname, '../../packages/spec/src');
+  const transformSrc = path.resolve(__dirname, '../../packages/transform/src');
   const isDev = command === 'serve';
 
   return {
@@ -42,7 +46,7 @@ export default defineConfig(({ command, mode }) => {
                 if (!importer || !source.startsWith('.') || !source.endsWith('.js')) {
                   return null;
                 }
-                if (!importer.startsWith(sharedSrc)) return null;
+                if (![sharedSrc, specSrc, transformSrc].some(src => importer.startsWith(src))) return null;
                 const base = path.resolve(path.dirname(importer), source.slice(0, -3));
                 for (const candidate of [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`]) {
                   if (existsSync(candidate)) return candidate;
@@ -201,7 +205,7 @@ export default defineConfig(({ command, mode }) => {
     },
     resolve: {
       alias: {
-        ...(isDev ? { '@xyne/shared': sharedSrc } : {}),
+        ...(isDev ? { '@xyne/shared': sharedSrc, '@xyne/spec': specSrc, '@xyne/transform': transformSrc } : {}),
         '@': path.resolve(__dirname, './src'),
         '@/lib': path.resolve(__dirname, './src/shared/lib'),
         '@/components': path.resolve(__dirname, './src/shared/components'),

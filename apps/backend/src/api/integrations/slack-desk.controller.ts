@@ -9,7 +9,8 @@
  * 2. POST /:channelId/disconnect — deactivate one of the desk's Slack ExternalSources
  */
 
-import { api, SlackDeskTriggerMode } from '@xyne/shared';
+import { SlackDeskTriggerMode } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { db } from '@/database/client';
 import { WebClient } from '@slack/web-api';

@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, html, type AccessCheck } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { NotionApiCollector } from '@/services/notion/notionApiCollector';

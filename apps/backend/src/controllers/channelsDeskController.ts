@@ -1,4 +1,5 @@
-import { api, DeskType } from '@xyne/shared';
+import { DeskType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { addChannelsDeskChannel, listChannelsDeskChannels, removeChannelsDeskChannel } from '@/channelsDesk/admin';
 import { channelsDeskAppOf } from '@/channelsDesk/desk';

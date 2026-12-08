@@ -5,9 +5,8 @@ import {
   MAX_DM_PARTICIPANTS,
   historyScopeToCutoff,
   type HistoryScope,
-  type RouteResponse,
-  type api,
 } from '@xyne/shared';
+import { type RouteResponse, type api } from '@xyne/spec';
 
 /** A history preview row as the contract sends it: the message content and filenames are sealed. */
 type HistoryPreviewEntry = RouteResponse<typeof api.users.dmHistoryPreview>['conversations'][number];

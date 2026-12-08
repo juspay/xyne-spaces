@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
-import { AttachmentEntityType, AttachmentUploadStatus, derive } from '@xyne/shared';
+import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { z } from 'zod';
 import { db } from '@/database/client';
