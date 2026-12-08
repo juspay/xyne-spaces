@@ -45,6 +45,7 @@ WORKDIR /repo
 RUN corepack enable && corepack prepare pnpm@10.15.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches ./patches
 COPY packages/kata-sdk/package.json         packages/kata-sdk/
 COPY packages/icons/package.json            packages/icons/
 COPY packages/litellm-client/package.json   packages/litellm-client/
