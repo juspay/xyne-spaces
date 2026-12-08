@@ -13,7 +13,7 @@ import { clawDelegationHeaders } from '@/services/clawDelegationToken';
 import { db } from '@/database/client';
 import type { Response } from 'express';
 import { randomUUID } from 'crypto';
-import { sendWebhookNotification, signWebhookPayload } from '@/apps/core/eventSubscriptionUtils';
+import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { BaseAppEvent, AppEventType } from '@/apps/types';
 import { decrypt } from '@/services/encryptionService';
@@ -384,14 +384,18 @@ export function getClawBaseUrl(): string {
   return config.xyneClaw.authUrl;
 }
 
-function getS2SWebhookUrl(spacesAppId: string): string {
+/**
+ * claw-auth's route for a run Spaces starts on its own (POST /webhook/automation): signed as
+ * Spaces, the run is the agent's own. Built from the same base as the automation callback URL.
+ */
+function getS2SAutomationUrl(): string {
   const url = new URL(config.xyneClaw.clawAuthCallbackUrlAutomation);
   const pathname = url.pathname.replace(/\/+$/, '');
   const webhookMarker = '/webhook';
   const webhookIndex = pathname.indexOf(webhookMarker);
   const webhookRoot =
     webhookIndex >= 0 ? pathname.slice(0, webhookIndex + webhookMarker.length) : pathname;
-  url.pathname = `${webhookRoot}/app/${encodeURIComponent(spacesAppId)}`;
+  url.pathname = `${webhookRoot}/automation`;
   return url.toString();
 }
 
@@ -2378,35 +2382,27 @@ export async function runS2SClawAgent(req: S2SRunAgentRequest): Promise<S2SRunAg
 }
 
 /**
- * Sign and post one run to claw-auth's webhook.
+ * Post one run to claw-auth's /webhook/automation, signed with Spaces' service assertion.
  *
  * The half of a dispatch that does not depend on how the agent was found, so
  * the scoped and unscoped entry points share it byte for byte and can only
  * differ in which agent they resolve. `caller` only names the function in error
- * messages, so a failure says which path produced it.
+ * messages, so a failure says which path produced it. claw-auth runs it as the
+ * agent's own run (lib/agent-owned-run.ts): the agent must be added to the
+ * workspace, and no person's identity rides along.
  */
 async function dispatchClawAgent(
   req: S2SRunAgentRequest,
-  spacesAppId: string,
+  _spacesAppId: string,
   caller: string,
 ): Promise<S2SRunAgentResponse> {
-  const agent = { spacesAppId };
-  const app = await db.apps.findFirst({
-    where: {
-      id: agent.spacesAppId,
-      ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
-    },
-    select: { signingSecret: true },
-  });
-  if (!app?.signingSecret) {
-    throw new Error(
-      `[ClawAgentService] ${caller}: no app signing secret for agent "${req.agentSlug}"`
-    );
+  const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
+  if (!workspaceId) {
+    throw new Error(`[ClawAgentService] ${caller}: a workspace is required to run agent "${req.agentSlug}"`);
   }
-
-  const url = getS2SWebhookUrl(agent.spacesAppId);
+  const url = getS2SAutomationUrl();
   const sessionId = req.sessionId ?? randomUUID();
-  const task = await runTextValue(req.task, req.workspaceId ?? req.spacesWorkspaceId, 'task');
+  const task = await runTextValue(req.task, workspaceId, 'task');
   const payload = {
     sessionId,
     agentSlug: req.agentSlug,
@@ -2422,15 +2418,13 @@ async function dispatchClawAgent(
     ...(req.conversationId ? { conversationId: req.conversationId } : {}),
     ...(req.channelId ? { channelId: req.channelId } : {}),
     ...(req.context ? { context: req.context } : {}),
-    ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
+    workspaceId,
     ...(req.executionProfile ? { executionProfile: req.executionProfile } : {}),
     ...(req.sdlcContext ? { sdlcContext: req.sdlcContext } : {}),
     ...(req.allowWriteInReadOnlyJob ? { allowWriteInReadOnlyJob: true } : {}),
   };
-  const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
   if (isEgressGatewayOn() && typeof task !== 'string') {
-    // A sealed task is opened only by the egress gateway (claw-spaces target). It cannot sign
-    // the body it opens, so this run carries claw-auth's service assertion alone (no X-Xyne-Signature).
+    // A sealed task is opened only by the egress gateway (claw-spaces target).
     let delivered: Awaited<ReturnType<typeof sendExternal>>;
     try {
       delivered = await sendExternal({
@@ -2438,7 +2432,7 @@ async function dispatchClawAgent(
         inCluster: true,
         direct: { url, headers: { 'X-Source': 'XyneSpaces', ...clawServiceHeaders('POST', url) } },
         body: payload,
-        ...(workspaceId ? { workspaceId } : {}),
+        workspaceId,
         timeoutMs: 30_000,
       });
     } catch (err) {
@@ -2454,16 +2448,14 @@ async function dispatchClawAgent(
     }
     return { success: true, sessionId: delivery.sessionId ?? sessionId };
   }
-  // Signed over the body as sent: a sealed value is the value it holds (the text, while nothing is encrypted).
+  // A sealed value goes as the value it holds (the text, while nothing is encrypted).
   const body = externalBody(payload);
-  const signature = signWebhookPayload(body, decrypt(app.signingSecret));
   let res: globalThis.Response;
   try {
     res = await clawFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Xyne-Signature': signature,
         'X-Source': 'XyneSpaces',
         ...clawServiceHeaders('POST', url),
       },
