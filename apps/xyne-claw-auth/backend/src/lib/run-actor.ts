@@ -224,12 +224,29 @@ export function capabilitiesFor(value: unknown): ActorCapabilities {
  */
 export function capabilitiesForKind(kind: SpacesActorKind): ActorCapabilities {
   switch (kind) {
+    /**
+     * A caller that presented a CREDENTIAL — the cookie/delegation/token door
+     * (POST /claw/api/v2/runs). Identity comes from the credential, never the
+     * body, so this actor's subject is the authenticated user itself.
+     *
+     * Grants NOTHING. The architecture review's enforcement list requires that
+     * door to reject eventType, triggerSource, providerConfigs, agentConfig and
+     * every identity field outright, so the honest grant is the empty one: a
+     * credential proves WHO you are, not that you may shape the run.
+     *
+     * It used to spread `...PRIVILEGED_BODY_FIELDS, AGENT_CONFIG,
+     * PROVIDER_CONFIGS`, which permitted exactly what that list forbids —
+     * including `awakening`, whose mere presence makes prepareRun write an
+     * automation SessionContext. Narrowing was safe in one step because the kind
+     * had no minter at the time, so nothing could hold it. Widen only for a
+     * caller that proves it needs a specific field.
+     */
     case "user":
       return {
-        runShaping: true,
-        bodyTrust: true,
-        skipOwnershipBackstop: true,
-        privilegedFields: [...PRIVILEGED_BODY_FIELDS, AGENT_CONFIG, PROVIDER_CONFIGS],
+        runShaping: false,
+        bodyTrust: false,
+        skipOwnershipBackstop: false,
+        privilegedFields: [],
         eventTypes: [],
         triggerSources: [],
       };
@@ -635,6 +652,30 @@ export async function actorFromFlowClick(args: RawEventInput): Promise<FlowClick
     workspaceId: ev.event.workspaceId,
     agentSlug: ev.agentSlug,
   };
+}
+
+/**
+ * The actor for a caller that presented a credential.
+ *
+ * Its evidence is `verifiedUser(req)` from middleware/require-auth.ts — a
+ * WeakMap the auth module alone writes, and only on the branch that actually
+ * verified a cookie, a delegation token or a session token. Nothing outside that
+ * module can set it, which is the same trust shape as the seal here.
+ *
+ * Deliberately takes the already-resolved pair rather than the request: this
+ * module must not learn how to authenticate, and a caller cannot hand it a
+ * header. An absent or part-resolved identity yields no actor, so the route
+ * answers rather than starting a run that names nobody.
+ */
+export function actorForCredential(args: {
+  userId: string | undefined;
+  orgId: string | undefined;
+}): SpacesActorResult {
+  const userId = args.userId?.trim();
+  const orgId = args.orgId?.trim();
+  if (!userId) return { ok: false, status: 401, error: "this request names no authenticated user" };
+  if (!orgId) return { ok: false, status: 403, error: "the authenticated user has no organization" };
+  return { ok: true, actor: seal({ kind: "user", userId, orgId }) };
 }
 
 /**

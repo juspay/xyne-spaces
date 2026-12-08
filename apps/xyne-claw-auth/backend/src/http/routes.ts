@@ -103,6 +103,7 @@ import { entityExtractionRouter } from "../routes/entity-extraction.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 import { mcpGatewayRouter } from "../mcpgateway/index.js";
 import { requireAuth, requireUserAuth } from "../middleware/require-auth.js";
+import { runsV2Router } from "../routes/runs-v2.js";
 import { requireClawAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
@@ -110,6 +111,11 @@ import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
 
 const BASE = "/claw/api/v1";
+
+// The credential-bearing door (T-01). A separate base because it is a different
+// contract, not a different version of the same one: v1 routes pass bodies
+// through, v2 refuses anything it does not name.
+const BASE_V2 = "/claw/api/v2";
 
 function mountRequestContext(app: Express): void {
   // Per-request structured log context (requestId) + request start/end.
@@ -131,7 +137,7 @@ function mountRequestContext(app: Express): void {
     res.json({ status: "ok", service: "xyne-claw-auth", uptime: process.uptime() });
   });
 
-  app.use(BASE, (req: Request, res: Response, next: NextFunction) => {
+  const rateLimitBase = (req: Request, res: Response, next: NextFunction): void => {
     if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
       next();
       return;
@@ -142,7 +148,10 @@ function mountRequestContext(app: Express): void {
       return;
     }
     apiLimiter(req, res, next);
-  });
+  };
+  app.use(BASE, rateLimitBase);
+  // v2 is a new base, so it would otherwise escape the limiter entirely.
+  app.use(BASE_V2, rateLimitBase);
 }
 
 function mountCoreApi(app: Express): void {
@@ -151,6 +160,11 @@ function mountCoreApi(app: Express): void {
   // token hash and serves HTML under a CSP sandbox.
   // The link alone is not enough: the viewer must be signed in to Spaces, and
   // `review_room` shares additionally require org membership in-router.
+  // T-01: the credential-bearing run-start. requireAuth accepts a Spaces
+  // session cookie, a delegation token or a run token, and stamps the verified
+  // user — which is the only identity this route reads.
+  app.use(`${BASE_V2}/runs`, requireAuth, runsV2Router);
+
   app.use(`${BASE}/public/design-shares`, requireUserAuth, publicDesignSharesRouter);
 
   // MCP connector CRUD. requireUserAuth verifies a real Spaces session cookie and
