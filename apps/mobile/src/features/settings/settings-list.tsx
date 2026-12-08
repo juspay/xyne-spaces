@@ -91,10 +91,10 @@ export function SettingsRow(props: SettingsRowProps): ReactElement {
     destructive = false,
     checked,
   } = props;
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
-  const highlight = useCSSVariable(cssVar('highlight')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
+  const error = useCSSVariable(cssVar('error-text')) as string;
+  const highlight = useCSSVariable(cssVar('state-pressed')) as string;
 
   return (
     <Pressable
@@ -119,7 +119,7 @@ export function SettingsRow(props: SettingsRowProps): ReactElement {
         <View style={styles.text}>
           <Text
             numberOfLines={1}
-            style={[styles.title, { color: destructive ? accent : foreground }]}
+            style={[styles.title, { color: destructive ? error : foreground }]}
           >
             {title}
           </Text>
@@ -137,7 +137,7 @@ export function SettingsRow(props: SettingsRowProps): ReactElement {
 
 /** A card's heading, inside the card above its rows, in the accent colour. */
 export function SettingsSectionHeader({ children }: { children: string }): ReactElement {
-  const accent = useCSSVariable(cssVar('accent')) as string;
+  const accent = useCSSVariable(cssVar('accent-text')) as string;
   return (
     <Text accessibilityRole='header' style={[styles.sectionHeader, { color: accent }]}>
       {children}
@@ -153,10 +153,10 @@ export function SettingsFootnote({
   children: ReactNode;
   tone?: 'muted' | 'error';
 }): ReactElement {
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
+  const error = useCSSVariable(cssVar('error-text')) as string;
   return (
-    <Text style={[styles.footnote, { color: tone === 'error' ? accent : muted }]}>{children}</Text>
+    <Text style={[styles.footnote, { color: tone === 'error' ? error : muted }]}>{children}</Text>
   );
 }
 
@@ -191,9 +191,9 @@ export function SettingsTextField(props: SettingsInputProps): ReactElement {
 
 /** A text field in a row's text slot, for editing the row in place. */
 export function SettingsRowInput(props: Omit<SettingsInputProps, 'trailing'>): ReactElement {
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
+  const accent = useCSSVariable(cssVar('accent-container-fill')) as string;
   return (
     <TextInput
       {...props}

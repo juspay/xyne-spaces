@@ -3,7 +3,8 @@ import { Appearance, Platform } from 'react-native';
 import { Uniwind } from 'uniwind';
 
 import { readStoredThemePreference } from '@/src/services/themePreferenceStorage';
-import type { Theme } from '../tokens/palettes';
+import { THEMES, isThemeId, type Theme, type ThemeId } from '../tokens/palettes';
+import { ACCENT_ROLES, cssVar, resolveRoles } from '../tokens/roles';
 import { theme$, type ModePreference } from './store';
 
 /** Uniwind's adaptive names. Only these two carry its `prefers-color-scheme`
@@ -35,6 +36,29 @@ function applyTheme(theme: Theme, preferred: ModePreference): void {
 }
 
 /**
+ * Writes the theme's accent roles over both modes.
+ *
+ * The generated CSS carries the default theme; a theme differs from it only in
+ * the roles that point to its accent, so those are all that is written, to
+ * `light` and `dark` alike — the mode can then change without this running,
+ * and a theme change recolours whichever mode is on screen.
+ *
+ * Uniwind keeps these in its variable store, which its stylesheet reload in
+ * development rebuilds from CSS: after a hot reload of `global.css`, the
+ * accent shows the default until the theme is next changed.
+ */
+function applyAccent(themeId: ThemeId): void {
+  const accent = THEMES[themeId];
+  for (const mode of ['light', 'dark'] as const) {
+    const roles = resolveRoles(accent, mode);
+    Uniwind.updateCSSVariables(
+      mode,
+      Object.fromEntries(ACCENT_ROLES.map(role => [cssVar(role), roles[role]])),
+    );
+  }
+}
+
+/**
  * Carries a theme chosen before this store existed.
  *
  * The legacy key is left in place: someone who installs an older build still
@@ -50,6 +74,17 @@ function migrateLegacyPreference(): void {
   theme$.preference.migrated.set(true);
 }
 
+/**
+ * A stored id this build does not know — the single palette's old name,
+ * `default`, or one from a newer build — becomes the default, so the picker
+ * shows a selection rather than none.
+ */
+function normaliseThemeId(): void {
+  if (!isThemeId(theme$.preference.themeId.peek())) {
+    theme$.preference.themeId.set(theme$.active.peek().id);
+  }
+}
+
 let dispose: (() => void) | null = null;
 
 /**
@@ -63,12 +98,20 @@ export function initTheme(): void {
   if (dispose !== null) return;
 
   migrateLegacyPreference();
+  normaliseThemeId();
 
   Appearance.addChangeListener(({ colorScheme }) => {
     theme$.systemScheme.set(colorScheme === 'dark' ? 'dark' : 'light');
   });
 
-  dispose = observe(() => {
+  const disposeMode = observe(() => {
     applyTheme(theme$.active.get(), theme$.preference.mode.get());
   });
+  const disposeAccent = observe(() => {
+    applyAccent(theme$.active.id.get());
+  });
+  dispose = (): void => {
+    disposeMode();
+    disposeAccent();
+  };
 }

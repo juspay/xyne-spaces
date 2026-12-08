@@ -28,9 +28,9 @@ export function SectionPickerView(): ReactElement {
   const { close, setView } = useTray();
   const { moveToSection } = useChannelActions();
 
-  const muted = useCSSVariable('--color-spaces-muted') as string;
-  const foreground = useCSSVariable('--color-spaces-foreground') as string;
-  const accent = useCSSVariable('--color-spaces-accent') as string;
+  const muted = useCSSVariable('--color-spaces-text-low') as string;
+  const foreground = useCSSVariable('--color-spaces-text-default') as string;
+  const accent = useCSSVariable('--color-spaces-accent-text') as string;
 
   const channelId = useValue(sectionPicker$.channelId);
   const name = useValue(() => (channelId ? channelRow$(channelId).name.get() : ''));

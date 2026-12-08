@@ -148,10 +148,10 @@ export function ContextMenuCard({
               size !== null ? { width: size.width } : null,
               { borderColor },
             ]}
-            className='bg-spaces-background'
+            className='bg-spaces-surface-bright'
           >
             {label !== undefined ? (
-              <Text numberOfLines={1} style={styles.label} className='text-spaces-muted'>
+              <Text numberOfLines={1} style={styles.label} className='text-spaces-text-lowest'>
                 {label}
               </Text>
             ) : null}

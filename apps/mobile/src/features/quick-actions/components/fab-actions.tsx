@@ -81,11 +81,11 @@ function ActionPill({ label, icon, onPress }: PillProps): ReactElement {
       accessibilityRole='button'
       accessibilityLabel={label}
       onPress={onPress}
-      className='flex-row items-center gap-3 rounded-full bg-spaces-background px-5 py-3.5'
+      className='flex-row items-center gap-3 rounded-full bg-spaces-surface-bright px-5 py-3.5'
       style={styles.pill}
     >
       {icon}
-      <Text className='text-[17px] font-medium text-spaces-foreground'>{label}</Text>
+      <Text className='text-[17px] font-medium text-spaces-text-default'>{label}</Text>
     </Pressable>
   );
 }
@@ -106,7 +106,7 @@ export type FabActionsProps = {
  */
 export function FabActions({ isOpen, actions, onSelect }: FabActionsProps): ReactElement {
   const barHeight = useSpacesTabBarHeight();
-  const iconColor = useCSSVariable('--color-spaces-foreground') as string;
+  const iconColor = useCSSVariable('--color-spaces-text-default') as string;
 
   // Measured, not assumed: the rows' fold distances are fractions of it.
   const containerHeight = useSharedValue(0);

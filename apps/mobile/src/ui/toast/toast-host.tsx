@@ -15,7 +15,7 @@ const BACKGROUND = { light: 'rgba(39, 47, 56, 0.92)', dark: 'rgba(24, 24, 24, 0.
  */
 export function ToastHost(): null {
   const { theme } = useUniwind();
-  const accent = useCSSVariable('--color-spaces-accent') as string | undefined;
+  const accent = useCSSVariable('--color-spaces-accent-text') as string | undefined;
 
   useEffect(() => {
     setToastPalette({

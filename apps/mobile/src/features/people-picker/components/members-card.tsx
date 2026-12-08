@@ -55,7 +55,7 @@ export function MembersCard({ selection, onAddPeople }: MembersCardProps): React
 
 function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => void }): ReactElement {
   const person = useUser(id);
-  const muted = useCSSVariable(cssVar('muted')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
   const userIds = useMemo(() => [id], [id]);
   const name = person?.name ?? '';
 
@@ -63,11 +63,11 @@ function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => voi
     <View style={styles.row}>
       <Avatar userIds={userIds} size={AVATAR_SIZE} />
       <View style={styles.text}>
-        <Text numberOfLines={1} className='text-[16px] text-spaces-foreground'>
+        <Text numberOfLines={1} className='text-[16px] text-spaces-text-default'>
           {name}
         </Text>
         {person?.email ? (
-          <Text numberOfLines={1} className='mt-0.5 text-[13px] text-spaces-muted'>
+          <Text numberOfLines={1} className='mt-0.5 text-[13px] text-spaces-text-low'>
             {person.email}
           </Text>
         ) : null}

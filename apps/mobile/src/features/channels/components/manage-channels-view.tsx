@@ -31,7 +31,7 @@ export function ManageChannelsView(): ReactElement {
   const { updateSectionChannels } = useChannelActions();
   const section = useManagedSection();
 
-  const muted = useCSSVariable('--color-spaces-muted') as string;
+  const muted = useCSSVariable('--color-spaces-text-lowest') as string;
   const [query, setQuery] = useState('');
 
   const allIds = useValue(channelAllIds$);
@@ -67,7 +67,7 @@ export function ManageChannelsView(): ReactElement {
     <View className='px-3 pt-4 pb-3' style={{ flexShrink: 1 }}>
       <BackHeader title={`Manage ${section?.name ?? ''} channels`} onBack={goBack} />
 
-      <View className='h-11 flex-row items-center rounded-full bg-spaces-surface px-4'>
+      <View className='h-11 flex-row items-center rounded-full bg-spaces-container-surface px-4'>
         <Search size={18} color={muted} strokeWidth={2} />
         <TextInput
           value={query}
@@ -78,7 +78,7 @@ export function ManageChannelsView(): ReactElement {
           autoCorrect={false}
           returnKeyType='search'
           accessibilityLabel='Search channels'
-          className='ml-2 flex-1 text-[16px] text-spaces-foreground'
+          className='ml-2 flex-1 text-[16px] text-spaces-text-default'
         />
       </View>
 

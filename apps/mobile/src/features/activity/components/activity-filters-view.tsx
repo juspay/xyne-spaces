@@ -45,13 +45,13 @@ const styles = StyleSheet.create({
 });
 
 function useIconColor(): string {
-  return useCSSVariable('--color-spaces-foreground') as string;
+  return useCSSVariable('--color-spaces-text-default') as string;
 }
 
 function segmentIcon(glyph: LucideIcon) {
   return function SegmentIcon({ active }: { active: boolean }): ReactElement {
-    const foreground = useCSSVariable('--color-spaces-foreground') as string;
-    const muted = useCSSVariable('--color-spaces-muted') as string;
+    const foreground = useCSSVariable('--color-spaces-text-default') as string;
+    const muted = useCSSVariable('--color-spaces-text-low') as string;
     const Glyph = glyph;
     return <Glyph size={16} color={active ? foreground : muted} strokeWidth={2} />;
   };
@@ -69,7 +69,7 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<ActivityViewMode>[] = [
 ];
 
 function SectionLabel({ children }: { children: string }): ReactElement {
-  return <Text className='px-3 pb-2 pt-1 text-[14px] text-spaces-muted'>{children}</Text>;
+  return <Text className='px-3 pb-2 pt-1 text-[14px] text-spaces-text-low'>{children}</Text>;
 }
 
 /**
@@ -79,7 +79,7 @@ function SectionLabel({ children }: { children: string }): ReactElement {
 function Divider(): ReactElement {
   return (
     <View
-      className='self-center bg-spaces-muted/30'
+      className='self-center bg-spaces-outline-low'
       style={{ height: 0.5, width: '96%', marginVertical: 8 }}
     />
   );
@@ -97,7 +97,7 @@ function SwitchRow({
 }): ReactElement {
   return (
     <View className='flex-row items-center px-3' style={{ height: TRAY_ROW_HEIGHT }}>
-      <Text className='flex-1 text-[16px] font-medium text-spaces-foreground'>{label}</Text>
+      <Text className='flex-1 text-[16px] font-medium text-spaces-text-default'>{label}</Text>
       <Switch
         value={value}
         onValueChange={onValueChange}
@@ -126,13 +126,13 @@ function ActionRow({
         void haptics.buttonTap();
         onPress();
       }}
-      className='flex-row items-center rounded-2xl px-3 active:bg-spaces-surface'
+      className='flex-row items-center rounded-2xl px-3 active:bg-spaces-state-pressed'
       style={{ height: TRAY_ROW_HEIGHT }}
     >
       <View className='w-6 items-center justify-center'>{icon}</View>
       <Text
         numberOfLines={1}
-        className='ml-3 flex-1 text-[16px] font-medium text-spaces-foreground'
+        className='ml-3 flex-1 text-[16px] font-medium text-spaces-text-default'
       >
         {label}
       </Text>
@@ -158,7 +158,7 @@ function PersonRow(): ReactElement {
   const kind = useValue(activityPreferences$.actorKind);
   const userId = useValue(activityPreferences$.actorUserId);
   const usersById = useUsersById();
-  const muted = useCSSVariable('--color-spaces-muted') as string;
+  const muted = useCSSVariable('--color-spaces-text-low') as string;
   const foreground = useIconColor();
 
   const isOpen = kind !== 'all';

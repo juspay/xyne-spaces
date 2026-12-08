@@ -15,8 +15,8 @@ export type GlassColors = {
 
 const GLASS_VARIABLES = [
   cssVar('glass'),
-  cssVar('foreground'),
-  cssVar('highlight'),
+  cssVar('text-default'),
+  cssVar('state-pressed'),
   cssVar('glass-shadow'),
 ] as const;
 

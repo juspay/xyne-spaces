@@ -8,7 +8,7 @@ import { BlurTarget } from '@/src/ui/chrome-blur';
 
 export function DmsScreen(): ReactElement {
   return (
-    <View className='flex-1 bg-spaces-background'>
+    <View className='flex-1 bg-spaces-surface-default'>
       {/* The list is what the header and the bottom bar blur; the header floats over it. */}
       <BlurTarget style={{ flex: 1 }}>
         <DmsList />

@@ -97,9 +97,9 @@ export function PeopleHeader({
 }: PeopleHeaderProps): ReactElement {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const background = useCSSVariable(cssVar('background')) as string;
-  const muted = useCSSVariable(cssVar('muted')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const background = useCSSVariable(cssVar('surface-default')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
   const order = useValue(() => selection?.state$.order.get() ?? NOBODY);
   const baseHeight = usePeopleHeaderBaseHeight();
   const fullHeight = baseHeight + CHIPS_MAX_HEIGHT;
@@ -160,7 +160,7 @@ export function PeopleHeader({
           <Text
             accessibilityRole='header'
             numberOfLines={1}
-            className='text-[20px] font-semibold text-spaces-foreground'
+            className='text-[20px] font-semibold text-spaces-text-default'
           >
             {title}
           </Text>
@@ -244,10 +244,10 @@ function SearchField({
   placeholder,
   onBackspaceEmpty,
 }: SearchFieldProps): ReactElement {
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
-  const highlight = useCSSVariable(cssVar('highlight')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
+  const accent = useCSSVariable(cssVar('accent-container-fill')) as string;
+  const highlight = useCSSVariable(cssVar('state-pressed')) as string;
 
   return (
     <View style={[styles.search, { backgroundColor: highlight }]}>

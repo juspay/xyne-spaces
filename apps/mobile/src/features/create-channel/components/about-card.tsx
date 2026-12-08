@@ -65,9 +65,9 @@ export function AboutCard({
 function TagsField(): ReactElement {
   const tags = useValue(createChannelDraft$.tags);
   const [draft, setDraft] = useState('');
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
+  const accent = useCSSVariable(cssVar('accent-container-fill')) as string;
 
   const commit = (raw: string): void => {
     addTag(normalizeTag(raw));
@@ -89,10 +89,10 @@ function TagsField(): ReactElement {
                 void haptics.selection();
                 removeTag(tag);
               }}
-              className='flex-row items-center rounded-full bg-spaces-surface'
+              className='flex-row items-center rounded-full bg-spaces-container-surface'
               style={styles.tag}
             >
-              <Text className='text-[13px] text-spaces-foreground'>{tag}</Text>
+              <Text className='text-[13px] text-spaces-text-default'>{tag}</Text>
               <X size={12} color={muted} strokeWidth={2.4} />
             </Pressable>
           </Animated.View>

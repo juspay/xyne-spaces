@@ -1,16 +1,17 @@
 import * as React from 'react';
 import Svg, { Path, type SvgProps } from 'react-native-svg';
-
-export const STAR_COLOR = '#F5B301';
+import { useCSSVariable } from 'uniwind';
 
 function StarIcon({
   width = 16,
   height = 16,
-  color = STAR_COLOR,
+  color,
   strokeWidth = 1.26667,
   ...props
 }: SvgProps): React.ReactElement {
-  const paint = props.fill ?? color;
+  // The star is yellow in every theme, a step brighter in the dark mode.
+  const star = useCSSVariable('--color-spaces-indicator-yellow') as string;
+  const paint = props.fill ?? color ?? star;
 
   return (
     <Svg width={width} height={height} viewBox='0 0 16 16' fill='none' {...props}>

@@ -42,7 +42,7 @@ function Dot({ color, size = DOT_SIZE }: { color: string; size?: number }): Reac
 export function LiveSyncStatus(): ReactElement {
   const status = useLiveSyncStatus();
   const [isOpen, setIsOpen] = useState(false);
-  const muted = useCSSVariable('--color-spaces-muted') as string;
+  const muted = useCSSVariable('--color-spaces-text-low') as string;
 
   const { stateName, current } = status;
 
@@ -61,7 +61,7 @@ export function LiveSyncStatus(): ReactElement {
       >
         <Dot color={current.dotColor} />
         {stateName !== 'connected' ? (
-          <Text className='text-[12px] text-spaces-muted'>{current.label}</Text>
+          <Text className='text-[12px] text-spaces-text-low'>{current.label}</Text>
         ) : null}
         {stateName === 'connecting' ? <ConnectingSpinner color={muted} /> : null}
       </Pressable>
@@ -94,7 +94,7 @@ function LiveSyncView({
   onClose: () => void;
 }): ReactElement {
   const router = useRouter();
-  const onAccent = useCSSVariable('--color-spaces-accent-foreground') as string;
+  const onAccent = useCSSVariable('--color-spaces-text-on-accent') as string;
 
   const { current, reason, refresh } = status;
   const needsAttention = current.tone !== 'good';
@@ -103,19 +103,19 @@ function LiveSyncView({
     <View className='px-5 pt-5 pb-3' style={{ flexShrink: 1 }}>
       <View className='flex-row items-center gap-2.5'>
         <Dot color={current.dotColor} size={12} />
-        <Text className='flex-1 text-[18px] font-semibold text-spaces-foreground'>
+        <Text className='flex-1 text-[18px] font-semibold text-spaces-text-default'>
           {LIVE_SYNC_TITLE}
         </Text>
-        <Text className='text-[15px] text-spaces-muted'>{current.label}</Text>
+        <Text className='text-[15px] text-spaces-text-low'>{current.label}</Text>
       </View>
 
       {needsAttention ? (
         <View className='pt-2'>
-          <Text className='text-[15px] leading-[21px] text-spaces-foreground'>
+          <Text className='text-[15px] leading-[21px] text-spaces-text-default'>
             {current.whatToDo}
           </Text>
           {reason !== undefined ? (
-            <Text numberOfLines={2} className='pt-1 text-[12px] text-spaces-muted'>
+            <Text numberOfLines={2} className='pt-1 text-[12px] text-spaces-text-lowest'>
               {reason}
             </Text>
           ) : null}
@@ -131,7 +131,7 @@ function LiveSyncView({
             refresh();
             onClose();
           }}
-          className='mt-4 flex-row items-center justify-center gap-2 rounded-full bg-spaces-accent active:opacity-80'
+          className='mt-4 flex-row items-center justify-center gap-2 rounded-full bg-spaces-accent-container-fill active:opacity-80'
           style={{ height: BUTTON_HEIGHT }}
         >
           <RefreshCw size={17} color={onAccent} strokeWidth={2.4} />
@@ -141,7 +141,7 @@ function LiveSyncView({
         </Pressable>
       ) : null}
 
-      <View className='mt-4 rounded-2xl bg-spaces-surface px-4 py-1.5'>
+      <View className='mt-4 rounded-2xl bg-spaces-container-surface px-4 py-1.5'>
         {CONNECTION_STATE_ORDER.map(name => {
           const entry = CONNECTION_STATE_COPY[name];
           const isCurrent = entry.name === current.name;
@@ -156,13 +156,16 @@ function LiveSyncView({
               <Dot color={entry.dotColor} />
               <Text
                 className={cn(
-                  'text-[15px] text-spaces-foreground',
+                  'text-[15px] text-spaces-text-default',
                   isCurrent ? 'font-semibold' : 'font-normal',
                 )}
               >
                 {entry.label}
               </Text>
-              <Text numberOfLines={1} className='flex-1 text-right text-[13px] text-spaces-muted'>
+              <Text
+                numberOfLines={1}
+                className='flex-1 text-right text-[13px] text-spaces-text-low'
+              >
                 {entry.brief}
               </Text>
             </View>
@@ -183,7 +186,7 @@ function LiveSyncView({
         hitSlop={8}
         className='mt-3 items-center py-2 active:opacity-60'
       >
-        <Text className='text-[14px] font-medium text-spaces-accent'>How live sync works</Text>
+        <Text className='text-[14px] font-medium text-spaces-accent-text'>How live sync works</Text>
       </Pressable>
     </View>
   );

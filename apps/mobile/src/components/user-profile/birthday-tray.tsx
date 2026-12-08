@@ -61,10 +61,10 @@ function BirthdayTrayView({
   onSave,
 }: Pick<BirthdayTrayProps, 'value' | 'onSave'>): ReactElement {
   const { close } = useTray();
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const surface = useCSSVariable(cssVar('surface')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
-  const accentForeground = useCSSVariable(cssVar('accent-foreground')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const surface = useCSSVariable(cssVar('container-surface')) as string;
+  const accent = useCSSVariable(cssVar('accent-container-fill')) as string;
+  const accentForeground = useCSSVariable(cssVar('text-on-accent')) as string;
 
   const [today] = useState(() => new Date());
   const [picked, setPicked] = useState<BirthdayParts>(() => initialBirthday(value, today));

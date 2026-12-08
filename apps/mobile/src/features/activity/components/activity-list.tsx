@@ -153,7 +153,7 @@ export function ActivityList(): ReactElement {
   );
 
   return (
-    <View className='flex-1 bg-spaces-background' onLayout={handleLayout}>
+    <View className='flex-1 bg-spaces-surface-default' onLayout={handleLayout}>
       <ActivityBodyEnvironment>
         <AnimatedLegendList
           ref={listRef}

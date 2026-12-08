@@ -53,7 +53,7 @@ export function Radio({
   style,
 }: RadioProps): ReactElement {
   const { theme } = useUniwind();
-  const accent = useCSSVariable('--color-spaces-accent') as string;
+  const accent = useCSSVariable('--color-spaces-accent-container-fill') as string;
   const resting = color ?? RESTING_COLOR[theme === 'dark' ? 'dark' : 'light'];
   const chosen = checkedColor ?? accent;
 

@@ -54,7 +54,7 @@ function PersonRow({
   leading: ReactElement;
   onPress: () => void;
 }): ReactElement {
-  const accent = useCSSVariable('--color-spaces-accent') as string;
+  const accent = useCSSVariable('--color-spaces-accent-text') as string;
 
   return (
     <Pressable
@@ -64,7 +64,7 @@ function PersonRow({
         void haptics.buttonTap();
         onPress();
       }}
-      className='flex-row items-center rounded-2xl px-3 active:bg-spaces-surface'
+      className='flex-row items-center rounded-2xl px-3 active:bg-spaces-state-pressed'
       style={{ height: TRAY_ROW_HEIGHT }}
     >
       <View className='items-center justify-center' style={{ width: AVATAR_SIZE }}>
@@ -74,7 +74,7 @@ function PersonRow({
         numberOfLines={1}
         className={cn(
           'ml-3 flex-1 text-[16px] font-medium',
-          selected ? 'text-spaces-accent' : 'text-spaces-foreground',
+          selected ? 'text-spaces-accent-text' : 'text-spaces-text-default',
         )}
       >
         {label}
@@ -97,7 +97,7 @@ export function ActivityPeopleView(): ReactElement {
   const selectedId = useValue(activityPreferences$.actorUserId);
   const users = useActiveUsers();
 
-  const muted = useCSSVariable('--color-spaces-muted') as string;
+  const muted = useCSSVariable('--color-spaces-text-lowest') as string;
   const [query, setQuery] = useState('');
 
   const isAgent = kind === 'agent';
@@ -149,7 +149,7 @@ export function ActivityPeopleView(): ReactElement {
     <View className='px-3 pt-4 pb-3' style={{ flexShrink: 1 }}>
       <BackHeader title={title} onBack={goBack} />
 
-      <View className='h-11 flex-row items-center rounded-full bg-spaces-surface px-4'>
+      <View className='h-11 flex-row items-center rounded-full bg-spaces-container-surface px-4'>
         <Search size={18} color={muted} strokeWidth={2} />
         <TextInput
           value={query}
@@ -160,7 +160,7 @@ export function ActivityPeopleView(): ReactElement {
           autoCorrect={false}
           returnKeyType='search'
           accessibilityLabel={placeholder}
-          className='ml-2 flex-1 text-[16px] text-spaces-foreground'
+          className='ml-2 flex-1 text-[16px] text-spaces-text-default'
         />
       </View>
 
@@ -175,7 +175,7 @@ export function ActivityPeopleView(): ReactElement {
           selected={selectedId === null}
           leading={
             <View
-              className='items-center justify-center rounded-full border border-dashed border-spaces-muted'
+              className='items-center justify-center rounded-full border border-dashed border-spaces-outline-default'
               style={{ width: AVATAR_SIZE, height: AVATAR_SIZE }}
             >
               <Icon size={18} color={muted} strokeWidth={2} />
@@ -195,7 +195,7 @@ export function ActivityPeopleView(): ReactElement {
         ))}
 
         {query.trim() !== '' && visible.length === 0 ? (
-          <Text className='px-3 py-6 text-center text-[15px] text-spaces-muted'>No results</Text>
+          <Text className='px-3 py-6 text-center text-[15px] text-spaces-text-low'>No results</Text>
         ) : null}
       </ScrollView>
     </View>

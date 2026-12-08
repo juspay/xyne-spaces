@@ -58,8 +58,8 @@ export function Switch({
   accessibilityLabel,
   onSettled,
 }: SwitchProps): ReactElement {
-  const offColor = useCSSVariable('--color-spaces-surface') as string;
-  const onColor = useCSSVariable('--color-spaces-accent') as string;
+  const offColor = useCSSVariable('--color-spaces-container-surface-highest') as string;
+  const onColor = useCSSVariable('--color-spaces-accent-container-fill') as string;
 
   const progress = useSharedValue(value ? 1 : 0);
 

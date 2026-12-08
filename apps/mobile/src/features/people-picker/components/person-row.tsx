@@ -50,7 +50,7 @@ export const PersonRow = memo(function PersonRow({
   onToggled,
 }: PersonRowProps): ReactElement {
   const checked = useValue(() => selection.isPersonPicked$(person.id).get() === true);
-  const background = useCSSVariable(cssVar('background')) as string;
+  const background = useCSSVariable(cssVar('surface-default')) as string;
 
   return (
     <PersonRowFrame
@@ -101,7 +101,7 @@ export function PersonRowFrame({
   badge,
   trailing,
 }: PersonRowFrameProps): ReactElement {
-  const highlight = useCSSVariable(cssVar('highlight')) as string;
+  const highlight = useCSSVariable(cssVar('state-pressed')) as string;
   const userIds = useMemo(() => [person.id], [person.id]);
 
   return (
@@ -117,11 +117,11 @@ export function PersonRowFrame({
         {badge}
       </View>
       <View style={styles.text}>
-        <Text numberOfLines={1} className='text-[16px] font-medium text-spaces-foreground'>
+        <Text numberOfLines={1} className='text-[16px] font-medium text-spaces-text-default'>
           {person.name}
         </Text>
         {person.email ? (
-          <Text numberOfLines={1} className='mt-0.5 text-[13px] text-spaces-muted'>
+          <Text numberOfLines={1} className='mt-0.5 text-[13px] text-spaces-text-low'>
             {person.email}
           </Text>
         ) : null}

@@ -14,7 +14,6 @@ import { useCSSVariable } from 'uniwind';
 /** Scroll distance, in points, before the button is offered. */
 export const SCROLL_TO_TOP_THRESHOLD = 600;
 
-const ON_ACCENT = '#ffffff';
 const ICON_SIZE = 16;
 const ENTER_MS = 180;
 const EXIT_MS = 140;
@@ -58,7 +57,8 @@ export function ScrollToTopButton({
   threshold = SCROLL_TO_TOP_THRESHOLD,
   topInset = 0,
 }: ScrollToTopButtonProps): ReactElement {
-  const accent = useCSSVariable('--color-spaces-accent') as string;
+  const accent = useCSSVariable('--color-spaces-accent-container-fill') as string;
+  const onAccent = useCSSVariable('--color-spaces-text-on-accent') as string;
   const progress = useSharedValue(0);
 
   useAnimatedReaction(
@@ -98,8 +98,8 @@ export function ScrollToTopButton({
           { backgroundColor: accent, opacity: pressed ? 0.8 : 1 },
         ]}
       >
-        <ArrowUp size={ICON_SIZE} color={ON_ACCENT} strokeWidth={2.5} />
-        <Text style={[styles.label, { color: ON_ACCENT }]}>Top</Text>
+        <ArrowUp size={ICON_SIZE} color={onAccent} strokeWidth={2.5} />
+        <Text style={[styles.label, { color: onAccent }]}>Top</Text>
       </Pressable>
     </Animated.View>
   );

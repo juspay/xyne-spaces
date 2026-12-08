@@ -117,11 +117,11 @@ const MenuItem = memo(function MenuItem({
         />
         <Text style={[styles.menuItemLabel, { color: palette.textPrimary }]}>{item.label}</Text>
         {badgeLabel === null ? null : (
-          <View style={styles.badge} className='bg-spaces-accent'>
+          <View style={styles.badge} className='bg-spaces-accent-container-fill'>
             <Text
               allowFontScaling={false}
               style={styles.badgeLabel}
-              className='text-spaces-accent-foreground'
+              className='text-spaces-text-on-accent'
             >
               {badgeLabel}
             </Text>

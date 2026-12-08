@@ -54,7 +54,7 @@ export function StepButton({
   busy = false,
 }: StepButtonProps): ReactElement {
   const insets = useSafeAreaInsets();
-  const onAccent = useCSSVariable('--color-spaces-accent-foreground') as string;
+  const onAccent = useCSSVariable('--color-spaces-text-on-accent') as string;
   const pressed = useSharedValue(0);
 
   const pressAnimatedStyle = useAnimatedStyle(() => ({
@@ -85,7 +85,10 @@ export function StepButton({
           pressed.set(withSpring(0, PRESS_SPRING));
         }}
       >
-        <Animated.View className='bg-spaces-accent' style={[styles.button, pressAnimatedStyle]}>
+        <Animated.View
+          className='bg-spaces-accent-container-fill'
+          style={[styles.button, pressAnimatedStyle]}
+        >
           {/* The icon fades in when it changes, not when the screen opens. */}
           <LayoutAnimationConfig skipEntering>
             {busy ? (

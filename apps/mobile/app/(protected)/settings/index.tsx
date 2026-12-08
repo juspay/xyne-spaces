@@ -45,7 +45,7 @@ import {
 } from '@/src/utils/statusUtils';
 import { showMessageToast } from '@/src/utils/toast';
 import { APP_VERSION_LABEL } from '@/src/utils/appVersion';
-import { cssVar, useThemeMode } from '@/src/design-system';
+import { cssVar, THEMES, useThemeId, useThemeMode } from '@/src/design-system';
 import {
   SETTINGS_AVATAR_SIZE,
   SETTINGS_AVATAR_TOP,
@@ -75,11 +75,13 @@ export default function AccountSettingsScreen(): ReactElement {
   const [usersWithPresence] = useQuery(queries.getUsers());
   const { isOnline } = useUserPresence(userId);
   const selectedTheme = useThemeMode();
+  const selectedThemeId = useThemeId();
 
   const hasCustomStatus = hasActiveCustomStatus(userData);
   const statusEmoji = getActiveUserStatusEmoji(userData);
   const statusContent = getActiveUserStatusContent(userData);
-  const themeLabel = selectedTheme.charAt(0).toUpperCase() + selectedTheme.slice(1);
+  // The accent, then light or dark: "Coral · System".
+  const themeLabel = `${THEMES[selectedThemeId].label} · ${selectedTheme.charAt(0).toUpperCase()}${selectedTheme.slice(1)}`;
   const hapticsEnabled = useSetting('appearance.haptics');
   // Hide the row when this build has no flags to toggle.
   const showBetaSettings = FLAG_KEYS.length > 0;
@@ -118,8 +120,8 @@ export default function AccountSettingsScreen(): ReactElement {
   const headerHeight = useGlassHeaderHeight();
   const { reveal, onScroll, setRevealOffset } = useGlassHeaderReveal();
   const background = useCSSVariable(cssVar('grouped-background')) as string;
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const muted = useCSSVariable(cssVar('muted')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
 
   const copyEmail = async (): Promise<void> => {
     const email = user?.email?.trim();

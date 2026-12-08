@@ -35,10 +35,10 @@ export type SegmentedControlClassNames = {
 };
 
 const SPACES_CLASS_NAMES: SegmentedControlClassNames = {
-  track: 'bg-spaces-surface',
-  indicator: 'bg-spaces-background',
-  activeLabel: 'text-spaces-foreground',
-  inactiveLabel: 'text-spaces-muted',
+  track: 'bg-spaces-container-surface-high',
+  indicator: 'bg-spaces-surface-bright dark:bg-spaces-container-surface-highest',
+  activeLabel: 'text-spaces-text-default',
+  inactiveLabel: 'text-spaces-text-low',
 };
 
 export type SegmentedControlProps<Id extends string> = {

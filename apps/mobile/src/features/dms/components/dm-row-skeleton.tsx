@@ -59,7 +59,7 @@ function DmRowSkeleton({ index }: { index: number }): ReactElement {
     >
       <View style={{ paddingTop: (DM_ROW_HEIGHT - DM_AVATAR_SIZE) / 2 }}>
         <View
-          className='bg-spaces-foreground/10'
+          className='bg-spaces-container-surface-high'
           style={{
             width: DM_AVATAR_SIZE,
             height: DM_AVATAR_SIZE,
@@ -73,7 +73,7 @@ function DmRowSkeleton({ index }: { index: number }): ReactElement {
         style={{ marginLeft: DM_AVATAR_GAP, paddingTop: DM_TEXT_TOP }}
       >
         <View
-          className='rounded-md bg-spaces-foreground/10'
+          className='rounded-md bg-spaces-container-surface-high'
           style={{
             width: titleWidth,
             height: TITLE_BAR_HEIGHT,
@@ -81,7 +81,7 @@ function DmRowSkeleton({ index }: { index: number }): ReactElement {
           }}
         />
         <View
-          className='rounded-md bg-spaces-foreground/8'
+          className='rounded-md bg-spaces-container-surface'
           style={{
             width: previewWidth,
             height: PREVIEW_BAR_HEIGHT,
@@ -95,7 +95,7 @@ function DmRowSkeleton({ index }: { index: number }): ReactElement {
 
       <View style={{ paddingLeft: 8, paddingTop: DM_META_TOP }}>
         <View
-          className='rounded-md bg-spaces-foreground/8'
+          className='rounded-md bg-spaces-container-surface'
           style={{
             width: TIMESTAMP_BAR_WIDTH,
             height: TIMESTAMP_BAR_HEIGHT,

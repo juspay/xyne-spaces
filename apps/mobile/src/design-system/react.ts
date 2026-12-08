@@ -21,8 +21,9 @@ export function useThemeMode(): ModePreference {
   return useValue(theme$.preference.mode);
 }
 
+/** The theme in effect: a stored id this build does not know reads as the default. */
 export function useThemeId(): ThemeId {
-  return useValue(theme$.preference.themeId);
+  return useValue(theme$.active.id);
 }
 
 /** The mode in effect, with `system` resolved. */

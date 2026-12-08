@@ -40,10 +40,10 @@ export function NameCard({
   status,
   shakeAnimatedStyle,
 }: NameCardProps): ReactElement {
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
-  const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
+  const foreground = useCSSVariable(cssVar('text-default')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
+  const accent = useCSSVariable(cssVar('accent-container-fill')) as string;
+  const onAccent = useCSSVariable(cssVar('text-on-accent')) as string;
 
   return (
     <SettingsCard>
@@ -84,8 +84,8 @@ function HandleLine({
   handle: string;
   status: HandleStatus;
 }): ReactElement {
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  const accent = useCSSVariable(cssVar('accent')) as string;
+  const muted = useCSSVariable(cssVar('text-low')) as string;
+  const error = useCSSVariable(cssVar('error-text')) as string;
 
   const note = handleNote(name, handle, status);
 
@@ -101,7 +101,7 @@ function HandleLine({
       {note !== null ? (
         <Text
           numberOfLines={1}
-          style={[styles.note, { color: note.tone === 'error' ? accent : muted }]}
+          style={[styles.note, { color: note.tone === 'error' ? error : muted }]}
         >
           {note.text}
         </Text>
