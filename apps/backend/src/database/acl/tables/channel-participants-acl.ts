@@ -66,7 +66,7 @@ export class ChannelParticipantsACL extends BaseQueryACL<
   async canCreate(data: Prisma.ChannelParticipantUncheckedCreateInput): Promise<boolean> {
     const channel = await this.prisma.channel.findFirst({
       where: { id: data.channelId, workspaceId: this.ctx.workspaceId },
-      select: { isArchived: true, scopeType: true, visibility: true },
+      select: { isArchived: true, scopeType: true, visibility: true, createdBy: true },
     })
     if (!channel) return false
     if (channel.isArchived) return false
@@ -82,9 +82,19 @@ export class ChannelParticipantsACL extends BaseQueryACL<
       select: { id: true },
     })
     if (existing !== null) return true
-    // A guest reaching the channel by grant has no row here yet, so joining
-    // would otherwise be impossible. They may add only themselves.
+    // From here on the caller may add only themselves.
     if (data.userId !== this.ctx.userId) return false
+    // The creator of a new private channel joins it first, while it has no members; everyone
+    // after them is added by a participant. A creator who later left cannot rejoin this way.
+    if (channel.createdBy === this.ctx.userId) {
+      const anyParticipant = await this.prisma.channelParticipant.findFirst({
+        where: { channelId: data.channelId },
+        select: { id: true },
+      })
+      if (anyParticipant === null) return true
+    }
+    // A guest reaching the channel by grant has no row here yet, so joining
+    // would otherwise be impossible.
     return hasGuestChannelAccess(this.prisma, this.ctx, data.channelId)
   }
 }
