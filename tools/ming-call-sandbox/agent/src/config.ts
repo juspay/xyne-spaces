@@ -1,4 +1,6 @@
 // Every setting comes from the environment (see ../../.env.example).
+import { format } from 'node:util';
+
 const env = (key: string, fallback = ''): string => process.env[key] || fallback;
 
 export const CFG = {
@@ -14,7 +16,6 @@ export const CFG = {
   openUrl: env('OPEN_URL', 'https://duckduckgo.com'),
 };
 
-// Control characters (newlines included) are replaced, so text from outside (requests, the call,
-// web pages) can't forge log lines.
-export const log = (...args: unknown[]): void => console.log(new Date().toISOString().slice(11, 23),
-  ...args.map((a) => (typeof a === 'string' ? a.replace(/[\u0000-\u001f\u007f]+/g, ' ') : a)));
+// Newlines are removed, so text from outside (requests, the call, web pages) can't forge log lines.
+export const log = (...args: unknown[]): void =>
+  console.log(`${new Date().toISOString().slice(11, 23)} ${format(...args).replace(/[\r\n]/g, '')}`);
