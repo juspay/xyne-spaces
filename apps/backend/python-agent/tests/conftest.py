@@ -42,3 +42,11 @@ for _root in list(_STUBBED_ROOTS):
     if importlib.util.find_spec(_root) is not None:
         _STUBBED_ROOTS.discard(_root)
 sys.meta_path.insert(0, _StubFinder())
+
+# The private xyne_object_crypto is replaced by a labelled, non-cryptographic stand-in (see
+# fake_object_crypto.py): these tests cover the agent around it, the package's own tests (private
+# repo) cover the cryptography. Always the stand-in, so the result never depends on the machine.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_object_crypto  # noqa: E402
+
+sys.modules["xyne_object_crypto"] = fake_object_crypto

@@ -1,20 +1,19 @@
 """Sealed (end-to-end encrypted) call transcripts.
 
-Only the transcription agent, the egress proxy (in memory, for one LLM request) and the call's
-viewers may read a transcript. The agent gets the call's transcript key as a grant (encryption
-service `/transcription/storage-key`, relayed by the backend in `/session`), and everything it
-stores for the call goes through `TranscriptKey`: the transcript object in the bucket, the Redis
-conversation history. The backend only ever sees the envelope below and the plain stats in its
-header.
+Only the transcription agent, the encryption service, the egress proxy (in memory, for one LLM
+request) and the call's viewers may read a transcript. The agent gets the call's transcript key
+as a grant (encryption service `/transcription/storage-key`, relayed by the backend in
+`/session`), and everything it stores for the call goes through `TranscriptKey`: the transcript
+object in the bucket and the Redis conversation history.
 
-Transcript object (`transcriptions/<call>.sealed`): the encryption service's file container
-(XEF1, see file_container.py), the same format as every encrypted file, under the call's own
-transcript key (never the workspace storage key: a leak of it opens one call's transcript, not a
-workspace's files).
+The encryption itself (opening the grant, the object's container, sealed values) is the private
+`xyne_object_crypto` package, which the private build installs into the image (vendor/*.whl, see
+the Dockerfile). Without it `AVAILABLE` is False: an open-source build stores plaintext, and
+`TRANSCRIPT_SEALING_REQUIRED=true` refuses to start.
 
-  key id     `transcript:<object id>` (the call id, or `<call>_identified`). It is part of every
-             chunk's AAD, so an object cannot be moved to another call or swapped for the
-             identified transcript.
+Transcript object (`transcriptions/<call>.sealed`): the encryption service's file container, the
+format every encrypted file uses, under the call's own transcript key.
+
   plaintext  UTF-8 JSON {"entries": [<transcription events, as the agent wrote them to the old .jsonl>],
               "formatted": "[mm:ss] Speaker: text\\n...", "numbered": "[1] [mm:ss] Speaker: text\\n...",
               "stats": {...}}
@@ -28,29 +27,23 @@ workspace's files).
   stats      Counts only, no content: entryCount, segmentCount (numbered lines after
              same-speaker consolidation: the bound for citations), speakerCount, charCount,
              durationSeconds, firstTimestamp, lastTimestamp.
-
-Short values (Redis history entries) are `XT1.<base64 iv || ct || tag>` with AAD
-"xyne.sealed-value.v1|<purpose>|<callId>".
 """
-import base64
 import json
 import math
-import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+try:
+    import xyne_object_crypto as _crypto
 
-from transcription import file_container
+    AVAILABLE = bool(getattr(_crypto, "AVAILABLE", False))
+except ImportError:  # an open-source build
+    _crypto = None
+    AVAILABLE = False
 
 CONTENT_TYPE = "application/octet-stream"
-KEY_ID_PREFIX = "transcript:"
 STATS_METADATA = "xyne-transcript-stats"
 WRAPPED_KEY_METADATA = "xyne-wrapped-key"
-_VALUE_PREFIX = "XT1."
-_VALUE_AAD = "xyne.sealed-value.v1"
-_IV_LENGTH = 12
-_TAG_LENGTH = 16
 # Same as the backend's TRANSCRIPT_CONSOLIDATION_GAP_SECONDS.
 CONSOLIDATION_GAP_SECONDS = 30
 NO_TRANSCRIPT = "No transcript available."
@@ -68,17 +61,25 @@ def legacy_path(safe_call_id: str) -> str:
     return f"transcriptions/{safe_call_id}.jsonl"
 
 
+def is_sealed_value(value: Any) -> bool:
+    """Whether a stored value is sealed (never true without the package: nothing could seal it)."""
+    return _crypto is not None and _crypto.is_sealed_value(value)
+
+
 class TranscriptKey:
-    """A call's transcript key, held only in this process's memory. Never log, pickle or copy it."""
+    """A call's transcript key (the package's opaque `ObjectKey`), held only in this process's
+    memory. Never log, pickle or copy it."""
 
-    __slots__ = ("call_id", "wrapped_key", "_aead")
+    __slots__ = ("call_id", "wrapped_key", "_key")
 
-    def __init__(self, call_id: str, wrapped_key: str, key: bytes):
-        if len(key) != 32:
-            raise SealedTranscriptError("transcript key must be 32 bytes")
+    def __init__(self, call_id: str, wrapped_key: str, key: Any):
+        if _crypto is None:
+            raise SealedTranscriptError("xyne_object_crypto is not installed")
+        if not isinstance(key, _crypto.ObjectKey):
+            raise SealedTranscriptError("transcript key must come from the grant")
         self.call_id = call_id
         self.wrapped_key = wrapped_key
-        self._aead = AESGCM(key)
+        self._key = key
 
     def __repr__(self) -> str:
         return f"TranscriptKey(call_id={self.call_id!r})"
@@ -89,8 +90,8 @@ class TranscriptKey:
     # --- transcript objects -------------------------------------------------------------
 
     def seal_transcript(self, entries: List[Dict[str, Any]], object_id: Optional[str] = None) -> Tuple[bytes, Dict[str, Any]]:
-        """The object to store for these entries (an XEF1 container), and its stats. `object_id`
-        names the object in its key id: this call's by default, or `<call>_identified`."""
+        """The object to store for these entries, and its stats. `object_id` names the object:
+        this call's by default, or `<call>_identified`."""
         stats = transcript_stats(entries)
         formatted = format_transcript(entries) if entries else ""
         numbered = number_segments(formatted) if formatted else ""
@@ -101,16 +102,16 @@ class TranscriptKey:
             separators=(",", ":"),
         ).encode("utf-8")
         try:
-            container = file_container.seal(self._aead, self.key_id(object_id), plaintext)
-        except file_container.FileContainerError as e:
+            container = _crypto.seal_container(self._key, self._key_id(object_id), plaintext)
+        except _crypto.ObjectCryptoError as e:
             raise SealedTranscriptError(str(e)) from None
         return container, stats
 
     def open_transcript(self, blob: bytes, object_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """The entries of an object this call's key sealed; refused for another call or key."""
         try:
-            plaintext = file_container.open_container(self._aead, bytes(blob), self.key_id(object_id))
-        except file_container.FileContainerError as e:
+            plaintext = _crypto.open_container(self._key, bytes(blob), self._key_id(object_id))
+        except _crypto.ObjectCryptoError as e:
             raise SealedTranscriptError(f"sealed transcript does not open: {e}") from None
         try:
             entries = json.loads(plaintext).get("entries")
@@ -120,8 +121,8 @@ class TranscriptKey:
             raise SealedTranscriptError("sealed transcript has no entries")
         return entries
 
-    def key_id(self, object_id: Optional[str] = None) -> str:
-        return KEY_ID_PREFIX + (object_id or self.call_id)
+    def _key_id(self, object_id: Optional[str]) -> str:
+        return _crypto.transcript_key_id(object_id or self.call_id)
 
     def object_metadata(self, stats: Dict[str, Any]) -> Dict[str, str]:
         """What the backend reads without opening the object: counts and the wrapped key."""
@@ -133,21 +134,13 @@ class TranscriptKey:
     # --- short values (Redis) -----------------------------------------------------------
 
     def seal_value(self, value: str, purpose: str) -> str:
-        iv = os.urandom(_IV_LENGTH)
-        ct = self._aead.encrypt(iv, value.encode("utf-8"), self._value_aad(purpose))
-        return _VALUE_PREFIX + base64.b64encode(iv + ct).decode("ascii")
+        return _crypto.seal_value(self._key, value, purpose, self.call_id)
 
     def open_value(self, sealed: str, purpose: str) -> str:
-        if not isinstance(sealed, str) or not sealed.startswith(_VALUE_PREFIX):
-            raise SealedTranscriptError("not a sealed value")
         try:
-            raw = base64.b64decode(sealed[len(_VALUE_PREFIX):], validate=True)
-            return self._aead.decrypt(raw[:_IV_LENGTH], raw[_IV_LENGTH:], self._value_aad(purpose)).decode("utf-8")
-        except Exception:  # noqa: BLE001
+            return _crypto.open_value(self._key, sealed, purpose, self.call_id)
+        except _crypto.ObjectCryptoError:
             raise SealedTranscriptError("sealed value does not open with this call's key") from None
-
-    def _value_aad(self, purpose: str) -> bytes:
-        return f"{_VALUE_AAD}|{purpose}|{self.call_id}".encode("utf-8")
 
 
 def parse_jsonl(content: str) -> List[Dict[str, Any]]:

@@ -22,6 +22,7 @@ from transcription import (
 from infra import WebhookNotifier, GCSBucketProvider, S3BucketProvider
 from infra.call_session import CallSessionError, fetch_call_session
 from infra.agent_transit import check_config as check_agent_transit_config
+from transcription.sealed import AVAILABLE as TRANSCRIPT_SEALING_AVAILABLE
 from history import ConversationStore
 from ai import AISessionManager
 from orchestration import CleanupManager, ParticipantTracker, RoomLifecycle
@@ -652,6 +653,10 @@ def start_health_server_background():
 if __name__ == "__main__":
     # A broken agent transit key config stops the worker here, not at the first encrypted call.
     check_agent_transit_config()
+    # Sealing needs the private xyne_object_crypto (vendor/*.whl in the private build). An image
+    # built without it would otherwise refuse every sealed call, or store nothing.
+    if config.transcript_sealing_required and not TRANSCRIPT_SEALING_AVAILABLE:
+        raise SystemExit("TRANSCRIPT_SEALING_REQUIRED=true but xyne_object_crypto is not installed")
 
     # Start health server in background
     start_health_server_background()

@@ -7,9 +7,10 @@ import { encodeFileHeader, fileChunkAad, openFileContainer } from '../dist/crypt
 import { readFileSync } from 'node:fs';
 
 // The encryption service's session-grant (encryption-rust call_view_storage_grant) and the
-// transcription agent's sealed object (python-agent transcription/sealed.py: the file container,
-// XEF1, key id `transcript:<callId>`), built here with WebCrypto so the browser opener is
-// checked against both. The cross-language vector at the end is the agent's own output.
+// transcription agent's sealed object (the file container, XEF1, key id `transcript:<callId>`),
+// built here with WebCrypto so the browser opener is checked against both. The cross-language
+// vector at the end (test/vectors) is also checked by the agent's private xyne_object_crypto and
+// the encryption service.
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const b64 = bytes => Buffer.from(bytes).toString('base64');
@@ -45,7 +46,7 @@ async function seal(key, plaintext, aad) {
 const CALL = 'room-1';
 const published = s => ({ current: s.version, keys: [{ version: s.version, publicKey: s.publicKey }] });
 
-/** An XEF1 container of `plaintext` under `key`, as python-agent transcription/file_container.py writes it. */
+/** An XEF1 container of `plaintext` under `key`, as the agent (xyne_object_crypto) writes it. */
 async function sealContainer(key, keyId, plaintext, chunkSize = 4096) {
   const header = encodeFileHeader(keyId, chunkSize, crypto.getRandomValues(new Uint8Array(16)));
   const parts = [header.bytes];
@@ -121,8 +122,8 @@ test('refuses another session, another call object, a tampered or cut-off object
   await assert.rejects(openSealedTranscript(long.ring, { ...long.answer, sealed: b64(cut) }), /does not open with this call's key/);
 });
 
-test("opens the agent's cross-language vector (python-agent tests/vectors)", async () => {
-  const v = JSON.parse(readFileSync(new URL('../../../apps/backend/python-agent/tests/vectors/xef1_transcript.json', import.meta.url), 'utf8'));
+test("opens the cross-language vector (the agent's package and the encryption service check it too)", async () => {
+  const v = JSON.parse(readFileSync(new URL('./vectors/xef1_transcript.json', import.meta.url), 'utf8'));
   const key = await crypto.subtle.importKey('raw', Buffer.from(v.key, 'hex'), 'AES-GCM', false, ['decrypt']);
   const plain = await openFileContainer(Buffer.from(v.container, 'hex'), key, v.keyId);
   assert.equal(new TextDecoder().decode(plain), v.plaintext);

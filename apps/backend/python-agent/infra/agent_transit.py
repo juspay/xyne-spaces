@@ -19,12 +19,10 @@ memory, which job processes inherit; see load_at_startup.
 """
 import base64
 import binascii
-import hashlib
 import json
 import logging
 import os
 import re
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Mapping, Optional
@@ -38,10 +36,6 @@ KMS_CIPHERTEXT_DIR = Path("/etc/secrets/kms")
 _CLIENT_KEY_ENV = "AGENT_TRANSIT_CLIENT_KEY"
 _SERVER_KEYS_ENV = "AGENT_TRANSIT_SERVER_KEYS"
 _DERIVE_INFO = b"transit/v1"
-# Must match CALL_STORAGE_INFO in encryption-rust transit_keys.rs.
-_CALL_STORAGE_INFO = b"call-storage/v1"
-# Clock skew allowed between the encryption service (which sets a grant's `exp`) and the agent.
-GRANT_EXPIRY_LEEWAY_MS = 30_000
 _FIELD = re.compile(r"^ENC:v1\|tk-(\d+)\|([A-Za-z0-9+/]+={0,2})$")
 _IV_LENGTH = 12
 _TAG_LENGTH = 16
@@ -97,46 +91,24 @@ class AgentTransit:
             raise AgentTransitError("call key payload has no key")
         return key
 
-    def open_call_storage_grant(self, call_id: str, grant: str, key_version: int, wrapped_key: str) -> bytes:
-        """The call's transcript key from the encryption service's `/transcription/storage-key` grant.
-
-        The grant is AES-GCM under HKDF(ECDH(agent, server key `key_version`), salt = agent point ||
-        server point, info = "call-storage/v1" || call_id), and holds `{k, call, wk, exp}`: refused
-        for another call, another wrapped key, or past its expiry. Never log what it returns.
+    def open_call_storage_grant(self, call_id: str, grant: str, key_version: int, wrapped_key: str):
+        """The call's transcript key (an opaque `xyne_object_crypto.ObjectKey`) from the encryption
+        service's `/transcription/storage-key` grant. The private package opens it, with this
+        agent's private key and the pinned server key `key_version`, and refuses it for another
+        call, another wrapped key, or past its expiry. Never log what it returns.
         """
+        try:
+            import xyne_object_crypto as crypto
+        except ImportError:
+            raise AgentTransitError("xyne_object_crypto is not installed") from None
         server_point = self._server_points.get(int(key_version))
         if server_point is None:
             raise AgentTransitError(f"server key tk-{key_version} is not pinned")
+        scalar = self._private_key.private_numbers().private_value.to_bytes(32, "big")
         try:
-            raw = base64.b64decode(grant, validate=True)
-        except (binascii.Error, ValueError):
-            raise AgentTransitError("grant is not base64") from None
-        if len(raw) < _IV_LENGTH + _TAG_LENGTH:
-            raise AgentTransitError("grant too short")
-        server_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), server_point)
-        shared = self._private_key.exchange(ec.ECDH(), server_key)
-        salt = _point(self._private_key) + server_point
-        info = _CALL_STORAGE_INFO + call_id.encode("utf-8")
-        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=info).derive(shared)
-        try:
-            payload = json.loads(AESGCM(key).decrypt(raw[:_IV_LENGTH], raw[_IV_LENGTH:], None))
-        except Exception:  # noqa: BLE001 - InvalidTag or bad JSON; never echo key material
-            raise AgentTransitError("grant does not open with the agent key") from None
-        if not isinstance(payload, dict) or payload.get("call") != call_id:
-            raise AgentTransitError("grant is for another call")
-        expected_wk = base64.b64encode(hashlib.sha256(wrapped_key.encode("utf-8")).digest()).decode("ascii")
-        if payload.get("wk") != expected_wk:
-            raise AgentTransitError("grant is for another wrapped key")
-        exp = payload.get("exp")
-        if not isinstance(exp, int) or isinstance(exp, bool) or exp + GRANT_EXPIRY_LEEWAY_MS < int(time.time() * 1000):
-            raise AgentTransitError("grant has expired")
-        try:
-            k = base64.b64decode(payload.get("k") or "", validate=True)
-        except (binascii.Error, ValueError):
-            raise AgentTransitError("grant key is not base64") from None
-        if len(k) != 32:
-            raise AgentTransitError("grant key is not 32 bytes")
-        return k
+            return crypto.call_storage_key_from_grant(scalar, server_point, grant, call_id, wrapped_key)
+        except crypto.ObjectCryptoError as e:  # messages carry no key material
+            raise AgentTransitError(str(e)) from None
 
     def __reduce__(self):
         raise TypeError("AgentTransit holds a private key and is never pickled")

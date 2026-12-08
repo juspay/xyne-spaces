@@ -1,23 +1,23 @@
 """Sealed transcripts: the grant the agent opens, the object it stores, the history it keeps.
 
+The encryption is the private xyne_object_crypto package; here it is the labelled stand-in
+fake_object_crypto.py (conftest.py), so these tests cover the agent around it. The package's own
+tests (private repo) cover the cryptography and the cross-language vector.
+
 Run: python -m pytest tests/  (from apps/backend/python-agent)
 """
 import asyncio
 import base64
-import hashlib
 import json
 import os
-import time
 
 import pytest
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+import fake_object_crypto as fake
 from infra.agent_transit import AgentTransit, AgentTransitError
 from infra.storage_base import ANY_VERSION, ObjectChangedError, StorageBucket, VersionedObject
-from transcription import file_container
 from transcription import sealed as sealed_mod
 from transcription.sealed import (
     SealedTranscriptError,
@@ -37,7 +37,7 @@ def _point(private_key) -> bytes:
 
 
 class FakeService:
-    """The encryption service's side of `/transcription/storage-key` (encryption-rust call_storage_key_grant)."""
+    """The encryption service's side of `/transcription/storage-key`, in the stand-in's grant format."""
 
     def __init__(self):
         self.server = ec.generate_private_key(ec.SECP256R1())
@@ -47,62 +47,48 @@ class FakeService:
     def transit(self) -> AgentTransit:
         return AgentTransit(version=1, _private_key=self.agent, _server_points={3: _point(self.server)})
 
-    def grant(self, call_id=CALL, wrapped=WRAPPED, exp_ms=None, info=b"call-storage/v1", for_call=None, k=None) -> str:
-        shared = self.server.exchange(ec.ECDH(), self.agent.public_key())
-        salt = _point(self.agent) + _point(self.server)
-        key = HKDF(hashes.SHA256(), 32, salt, info + (for_call or call_id).encode()).derive(shared)
-        payload = {
-            "k": base64.b64encode(k if k is not None else self.key).decode(),
-            "call": call_id,
-            "wk": base64.b64encode(hashlib.sha256(wrapped.encode()).digest()).decode(),
-            "exp": exp_ms if exp_ms is not None else int(time.time() * 1000) + 300_000,
-        }
-        iv = os.urandom(12)
-        return base64.b64encode(iv + AESGCM(key).encrypt(iv, json.dumps(payload).encode(), None)).decode()
+    def grant(self, call_id=CALL, wrapped=WRAPPED) -> str:
+        return fake.make_grant(call_id, wrapped, self.key)
 
 
-# --- grant -------------------------------------------------------------------------------
+# --- grant: the agent hands it to the package ----------------------------------------------
 
 
-def test_grant_opens_to_the_call_key():
+def test_grant_opens_through_the_package():
     svc = FakeService()
-    assert svc.transit().open_call_storage_grant(CALL, svc.grant(), 3, WRAPPED) == svc.key
+    k = svc.transit().open_call_storage_grant(CALL, svc.grant(), 3, WRAPPED)
+    assert isinstance(k, fake.ObjectKey) and k._id == svc.key
 
 
-@pytest.mark.parametrize(
-    "kwargs, version, wrapped, message",
-    [
-        ({"call_id": "room-other"}, 3, WRAPPED, "does not open"),  # sealed for another call's HKDF info
-        ({"for_call": CALL, "call_id": "room-other"}, 3, WRAPPED, "another call"),  # right key, payload names another call
-        ({}, 3, "ENC:v1|dek-1|other", "another wrapped key"),
-        ({"exp_ms": 1}, 3, WRAPPED, "expired"),
-        ({"info": b"call-ai-storage/v1"}, 3, WRAPPED, "does not open"),  # the egress proxy's grant
-        ({}, 9, WRAPPED, "not pinned"),
-        ({"k": b"short"}, 3, WRAPPED, "32 bytes"),
-    ],
-)
-def test_grant_refused(kwargs, version, wrapped, message):
+def test_grant_refused_by_the_package_is_an_agent_transit_error():
     svc = FakeService()
-    with pytest.raises(AgentTransitError, match=message):
-        svc.transit().open_call_storage_grant(CALL, svc.grant(**kwargs), version, wrapped)
+    with pytest.raises(AgentTransitError, match="another call"):
+        svc.transit().open_call_storage_grant(CALL, svc.grant(call_id="room-other"), 3, WRAPPED)
+    with pytest.raises(AgentTransitError, match="another wrapped key"):
+        svc.transit().open_call_storage_grant(CALL, svc.grant(wrapped="ENC:v1|dek-1|other"), 3, WRAPPED)
 
 
-@pytest.mark.parametrize("past_ms, opens", [(29_000, True), (31_000, False)])
-def test_grant_expiry_allows_30s_of_clock_skew(past_ms, opens):
+def test_grant_under_an_unpinned_server_key_is_refused():
     svc = FakeService()
-    grant = svc.grant(exp_ms=int(time.time() * 1000) - past_ms)
-    if opens:
-        assert svc.transit().open_call_storage_grant(CALL, grant, 3, WRAPPED) == svc.key
-    else:
-        with pytest.raises(AgentTransitError, match="expired"):
-            svc.transit().open_call_storage_grant(CALL, grant, 3, WRAPPED)
+    with pytest.raises(AgentTransitError, match="not pinned"):
+        svc.transit().open_call_storage_grant(CALL, svc.grant(), 4, WRAPPED)
 
 
-def test_grant_for_another_agent_does_not_open():
-    svc, other = FakeService(), FakeService()
-    other.server = svc.server
-    with pytest.raises(AgentTransitError, match="does not open"):
-        svc.transit().open_call_storage_grant(CALL, other.grant(), 3, WRAPPED)
+def test_without_the_package_no_key_is_made(monkeypatch):
+    # An open-source build: the import of xyne_object_crypto failed.
+    monkeypatch.setitem(__import__("sys").modules, "xyne_object_crypto", None)
+    monkeypatch.setattr(sealed_mod, "_crypto", None)
+    with pytest.raises(SealedTranscriptError, match="not installed"):
+        TranscriptKey(CALL, WRAPPED, fake.make_key(bytes(32)))
+    assert not sealed_mod.is_sealed_value(fake.seal_value(fake.make_key(bytes(32)), "v", "history", CALL))
+    svc = FakeService()
+    with pytest.raises(AgentTransitError, match="not installed"):
+        svc.transit().open_call_storage_grant(CALL, svc.grant(), 3, WRAPPED)
+
+
+def test_a_key_not_from_the_grant_is_refused():
+    with pytest.raises(SealedTranscriptError, match="from the grant"):
+        TranscriptKey(CALL, WRAPPED, bytes(range(32)))
 
 
 # --- sealed object -----------------------------------------------------------------------
@@ -115,15 +101,15 @@ ENTRIES = [
 ]
 
 
-def key(call=CALL) -> TranscriptKey:
-    return TranscriptKey(call, WRAPPED, bytes(range(32)))
-
-
 RAW_KEY = bytes(range(32))
 
 
+def key(call=CALL, raw=RAW_KEY) -> TranscriptKey:
+    return TranscriptKey(call, WRAPPED, fake.make_key(raw))
+
+
 def _plaintext(blob, object_id=CALL):
-    return json.loads(file_container.open_container(AESGCM(RAW_KEY), blob, f"transcript:{object_id}"))
+    return json.loads(fake.open_container(fake.make_key(RAW_KEY), blob, f"transcript:{object_id}"))
 
 
 def test_seal_round_trip_and_no_plaintext():
@@ -131,9 +117,8 @@ def test_seal_round_trip_and_no_plaintext():
     for word in (b"Hello", b"Asha", b"Ravi", b"much later"):
         assert word not in blob
     assert key().open_transcript(blob) == ENTRIES
-    # The encryption service's file container, its key id naming the call.
-    header, key_id, chunk_size = file_container.parse_header(blob)
-    assert blob[:4] == b"XEF1" and key_id == "transcript:room-abc" and chunk_size == 64 * 1024
+    # Sealed under this call's transcript key id.
+    assert json.loads(base64.b64decode(blob[len(fake._CONTAINER):]))["keyId"] == "transcript:room-abc"
     assert stats == {
         "entryCount": 4,
         # Asha's first two lines are consolidated into one segment: three numbered segments.
@@ -165,53 +150,16 @@ def test_sealed_plaintext_holds_formatted_and_numbered():
     assert plain["numbered"] == number_segments(plain["formatted"])
 
 
-def test_a_long_transcript_spans_chunks_that_cannot_be_reordered_or_dropped():
-    entries = [{"user": f"S{i % 3}", "text": "x" * 500, "timestamp": 1000.0 + i * 60} for i in range(400)]
-    blob, _ = key().seal_transcript(entries)
-    header, _, chunk_size = file_container.parse_header(blob)
-    record = chunk_size + file_container.CHUNK_OVERHEAD
-    assert len(blob) > len(header) + 2 * record  # three or more chunks
-    assert key().open_transcript(blob) == entries
-    first = blob[len(header) : len(header) + record]
-    second = blob[len(header) + record : len(header) + 2 * record]
-    swapped = header + second + first + blob[len(header) + 2 * record :]
-    with pytest.raises(SealedTranscriptError, match="does not open"):
-        key().open_transcript(swapped)
-    with pytest.raises(SealedTranscriptError, match="does not open"):
-        key().open_transcript(blob[: len(header) + 2 * record])  # the last chunks cut off
-
-
-def test_tampered_or_other_call_or_key_refused():
+def test_other_call_or_key_refused():
     blob, _ = key().seal_transcript(ENTRIES)
-    tampered = bytearray(blob)
-    tampered[-20] ^= 1
-    with pytest.raises(SealedTranscriptError, match="does not open"):
-        key().open_transcript(bytes(tampered))
     with pytest.raises(SealedTranscriptError, match="another key id"):
         key("room-other").open_transcript(blob)
     with pytest.raises(SealedTranscriptError, match="another key id"):
         key().open_transcript(blob, f"{CALL}_identified")  # the identified transcript is its own object
     with pytest.raises(SealedTranscriptError, match="does not open"):
-        TranscriptKey(CALL, WRAPPED, os.urandom(32)).open_transcript(blob)
+        key(raw=os.urandom(32)).open_transcript(blob)
     with pytest.raises(SealedTranscriptError, match="not an encrypted file container"):
         key().open_transcript(b'{"user":"Asha","text":"plain"}\n')
-
-
-def test_cross_language_vector():
-    """The vector the encryption service (Rust) and the viewer (TS) open too: tests/vectors."""
-    with open(os.path.join(os.path.dirname(__file__), "vectors", "xef1_transcript.json")) as f:
-        v = json.load(f)
-    ivs = iter(bytes.fromhex(iv) for iv in v["ivs"])
-    blob = file_container.seal(
-        AESGCM(bytes.fromhex(v["key"])),
-        v["keyId"],
-        v["plaintext"].encode("utf-8"),
-        chunk_size=v["chunkSize"],
-        file_id=bytes.fromhex(v["fileId"]),
-        iv_source=lambda n: next(ivs),
-    )
-    assert blob.hex() == v["container"]
-    assert file_container.open_container(AESGCM(bytes.fromhex(v["key"])), blob, v["keyId"]).decode() == v["plaintext"]
 
 
 def test_key_never_shows_in_repr_or_pickle():
@@ -225,7 +173,7 @@ def test_key_never_shows_in_repr_or_pickle():
 
 def test_values_bound_to_purpose_and_call():
     sealed = key().seal_value('{"text":"secret"}', "history")
-    assert "secret" not in sealed and sealed.startswith("XT1.")
+    assert fake.is_sealed_value(sealed)
     assert key().open_value(sealed, "history") == '{"text":"secret"}'
     with pytest.raises(SealedTranscriptError):
         key().open_value(sealed, "other")
@@ -389,7 +337,7 @@ def test_plaintext_from_before_sealing_is_folded_in_and_deleted():
 
 def test_sealed_object_that_does_not_open_is_never_overwritten():
     bucket = FakeBucket()
-    foreign, _ = TranscriptKey(CALL, WRAPPED, os.urandom(32)).seal_transcript(ENTRIES)
+    foreign, _ = key(raw=os.urandom(32)).seal_transcript(ENTRIES)
     bucket.objects["transcriptions/room-abc.sealed"] = foreign
     s = storage(bucket, key())
 
