@@ -15,12 +15,4 @@ export const ysweet = route('/ysweet', {
     body: z.unknown(),
     response: ysweetValidateResponse,
   },
-  /** The key y-sweet encrypts `docId` with, sealed to y-sweet (403 for a doc nobody opened). Never logged. */
-  storageKey: {
-    method: 'POST',
-    path: '/storage-key',
-    body: z.unknown(),
-    response: z.object({ wrappedKey: z.string(), grant: z.string() }),
-    answerAsStored: true,
-  },
 });

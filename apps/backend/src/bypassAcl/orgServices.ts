@@ -62,6 +62,11 @@ export function createOrganizationWithWorkspace(
             orgId: workspace.orgId,
             entityType: 'WORKSPACE_CALLS',
           });
+          await getEncryptionProvider().provisionEntity({
+            entityId: workspace.id,
+            orgId: workspace.orgId,
+            entityType: 'WORKSPACE_CANVAS',
+          });
 
           // 3. Create DM project for the workspace (required by the system)
           await tx.project.create({

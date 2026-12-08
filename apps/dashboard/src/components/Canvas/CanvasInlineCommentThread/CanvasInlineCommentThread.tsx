@@ -21,6 +21,8 @@ import { cn } from '../../../utils/classNames';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { logger, Event } from '../../../utils/logger';
 import { apiInstance } from '../../../services/clients/apiClient';
+import { anchorTextToStore } from '../../../utils/canvasDbSnapshot';
+import { useOpenedAnchorText } from '../../../hooks/useCanvasDbSnapshot';
 import { MentionRenderer } from '../../Chat/RenderMessageWithHTML/RenderMessageWithHTML';
 import Avatar from '../../ui/Avatar/Avatar';
 import { InputBox } from '../../ui/InputBox';
@@ -223,6 +225,11 @@ export function CanvasInlineCommentThread({
   const fallbackGroups = useUserGroupSearch(mentionQuery, 10);
   const currentThread = createdThread ?? thread;
   const currentThreadId = currentThread?.id;
+  const threadAnchorText = useOpenedAnchorText(
+    canvasId,
+    currentThreadId,
+    currentThread?.anchorText,
+  );
   const [comments = []] = useCachedQuery(
     queries.canvasThreadComments({ threadId: currentThreadId || '' }),
     {
@@ -383,19 +390,22 @@ export function CanvasInlineCommentThread({
       return;
     }
 
-    const mutationResult = zero.mutate(
-      mutators.canvasComment.createThread({
-        threadId: nextThreadId,
-        commentId: uuidv4(),
-        canvasId,
-        blockId: activeAnchor.blockId,
-        anchorText: activeAnchor.anchorText,
-        body,
-        mentionedUserIds,
-        timestamp: Date.now(),
-      }),
-    );
-    void mutationResult.server
+    void anchorTextToStore(canvasId, nextThreadId, activeAnchor.anchorText)
+      .then(
+        anchorText =>
+          zero.mutate(
+            mutators.canvasComment.createThread({
+              threadId: nextThreadId,
+              commentId: uuidv4(),
+              canvasId,
+              blockId: activeAnchor.blockId,
+              anchorText,
+              body,
+              mentionedUserIds,
+              timestamp: Date.now(),
+            }),
+          ).server,
+      )
       .then(result => {
         if (result.type !== 'error') {
           setCreatedThread({
@@ -478,7 +488,7 @@ export function CanvasInlineCommentThread({
   };
 
   const placement = getCardPlacement(anchorLiveRect, cardHeight);
-  const anchorQuote = currentThread?.anchorText ?? activeAnchor?.anchorText;
+  const anchorQuote = threadAnchorText ?? activeAnchor?.anchorText;
   const isDraft = !currentThread;
 
   const renderAnchorQuote = (): React.JSX.Element => (

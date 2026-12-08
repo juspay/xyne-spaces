@@ -1,6 +1,7 @@
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import type { Db } from '@/database/db';
 import type { SealedPart, SealedText } from '@/services/encryption/egress';
+import { readCanvasContent } from '@/utils/canvasContentWriter';
 
 export interface SdlcContextLinkTarget {
   targetType: string;
@@ -46,8 +47,10 @@ export async function resolveAuthorizedSdlcLinkedContext(
         case 'CANVAS': {
           const value = await prisma.canvas.findUnique({ where: { id: link.targetId } });
           if (!value) return null;
-          const markdown = await convertBlockNoteToMarkdown(value.content as unknown[]);
-          return ['Canvas ', value.title, `:\n${markdown}`];
+          const read = await readCanvasContent(value);
+          // keyed: only claw-auth holds the key, so the agent opens it with its canvas tools.
+          if (read.encrypted) return ['Canvas ', value.title, ` (id ${value.id}): encrypted; read it with the canvas tools.`];
+          return ['Canvas ', value.title, `:\n${await convertBlockNoteToMarkdown(read.blocks as unknown[])}`];
         }
         case 'CHANNEL': {
           const value = await prisma.channel.findUnique({ where: { id: link.targetId } });

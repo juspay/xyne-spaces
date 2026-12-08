@@ -56,6 +56,7 @@ import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptServic
 import { acquireSummaryGenerationLock } from '@/utils/summaryGenerationLock';
 import { releaseLock } from '@/utils/distributedLock';
 import { canvasAuthService } from '@/services/canvasAuthService';
+import { keyNewCanvas } from '@/utils/canvasContentWriter';
 import { validateOwnerInChannel } from '@/sdlc/entityLinkService';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
@@ -257,6 +258,7 @@ export class CallController {
             isRecording: true,
           },
         });
+        await keyNewCanvas(notesCanvasId, { emptyRow: true });
 
         stage = 'detailed_summary_canvas_creation';
         const xyneAutomaticBot = await unifiedBotUserService.getBotByBotId(

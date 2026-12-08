@@ -37,7 +37,7 @@ import { workspaceScopedRoute } from '@/database/tenant/context';
 import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { getEncryptionProvider } from '@/services/encryption';
-import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decryptionMiddleware';
+import { encryptResponseBodyMiddleware, leaveBodyForRoute, transitCaller } from '@/middleware/decryptionMiddleware';
 import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
@@ -947,6 +947,11 @@ function behindTransitProxy(path: string, auth: MountAuth): boolean {
  * ciphertext re-encrypted for the caller: answerEncryption.ts),
  * and the error answer for anything a step passes on.
  */
+const deferBodyDecrypt: RequestHandler = (req, _res, next) => {
+  leaveBodyForRoute(req);
+  next();
+};
+
 function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): MountedRoute<C> {
   const auth = impl.auth;
   const encryption = impl.encryption;
@@ -965,6 +970,8 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
         : parseBody),
     // Before encryptedRoute's transformResponse, as it was before every route in app.ts.
     encryptResponseBodyMiddleware as RequestHandler,
+    // a browser route with encrypted fields: transform-request (not the login step) takes them.
+    ...(auth === 'session' && requestContractOf(contract) ? [deferBodyDecrypt] : []),
     ...(auth === 'claw-user' ? [clawUserLogin(requestContractOf(contract)?.unreadableFields ?? [])] : AUTH_STEPS[auth]),
     ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [workspaceScopedRoute] : []),

@@ -82,6 +82,11 @@ export function createWorkspaceInOrgData(
             orgId: createdWorkspace.orgId,
             entityType: 'WORKSPACE_CALLS',
           });
+          await getEncryptionProvider().provisionEntity({
+            entityId: createdWorkspace.id,
+            orgId: createdWorkspace.orgId,
+            entityType: 'WORKSPACE_CANVAS',
+          });
           return createdWorkspace;
         });
       } catch (error) {

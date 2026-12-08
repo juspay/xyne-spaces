@@ -11,17 +11,17 @@ import { type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
-import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { listS2SClawSkills } from '@/services/clawAgentService';
-import { readFromYSweet } from '@/utils/ysweetUtils';
+import { readCanvasContent } from '@/utils/canvasContentWriter';
+import type { CanvasBlobEnvelope } from '@/services/encryption';
 import { ensureLink } from './entityLinkService';
 import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
 
-export interface HubKnowledgeDocument {
-  title: UnreadableString;
-  markdown: string;
-}
+/** Legacy `markdown`, or a keyed canvas's blob that claw-auth decrypts. */
+export type HubKnowledgeDocument =
+  | { title: UnreadableString; canvasId: string; markdown: string }
+  | { title: UnreadableString; canvasId: string; workspaceId: string; content: CanvasBlobEnvelope };
 
 export interface HubKnowledge {
   /** Pinned Knowledge Files, in full. */
@@ -104,17 +104,17 @@ export async function readHubKnowledge(
             sdlcArtifact: { is: { artifactStatus: 'ACTIVE' } },
           },
           orderBy: { createdAt: 'asc' },
-          select: { id: true, title: true, content: true, createdBy: true },
+          select: { id: true, title: true, content: true, workspaceId: true, isCollaborative: true },
         });
   const pinned = new Set(links.pinnedCanvasIds);
   const documents = await Promise.all(
     canvases
       .filter((canvas) => pinned.has(canvas.id))
-      .map(async (canvas) => {
-        // Admins edit these live, so the collaborative copy is newer than the row.
-        const live = await readFromYSweet(canvas.id, canvas.createdBy);
-        const blocks = live.length > 0 ? live : (canvas.content as unknown as BlockNoteBlock[]);
-        return { title: canvas.title, markdown: await convertBlockNoteToMarkdown(blocks) };
+      .map(async (canvas): Promise<HubKnowledgeDocument> => {
+        const content = await readCanvasContent(canvas);
+        return content.encrypted
+          ? { title: canvas.title, canvasId: canvas.id, workspaceId: canvas.workspaceId, content: content.blob }
+          : { title: canvas.title, canvasId: canvas.id, markdown: await convertBlockNoteToMarkdown(content.blocks) };
       })
   );
   return {

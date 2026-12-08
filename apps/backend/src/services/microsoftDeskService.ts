@@ -9,6 +9,7 @@ import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
 import { AuthorizationCode } from 'simple-oauth2';
 import { logger } from '../utils/logger';
+import { CANVAS_REF_TOKEN } from '@/utils/canvasRef';
 import { decrypt, encrypt } from './encryptionService';
 import { redisService } from './redisService';
 import { db } from '../database/client';
@@ -144,6 +145,24 @@ function extractGraphErrorMessage(rawBody: string): string {
   }
   return rawBody;
 }
+
+type NewEmailParams = {
+  subject: string;
+  content: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  fromEmailAddress?: string;
+  attachments?: Array<{
+    name: string;
+    contentType: string;
+    content: Buffer | string;
+    cid?: string;
+    isInline?: boolean;
+  }>;
+};
+
+/** The egress proxy's canvas token (`CanvasRef`): it puts the canvas Markdown in, base64-encoded. */
 
 export class MicrosoftDeskService {
   private oauthClient: AuthorizationCode | undefined;
@@ -830,6 +849,34 @@ export class MicrosoftDeskService {
     const formatRecipients = (emails: string[]) =>
       emails.map(email => ({ emailAddress: { address: email } }));
 
+    const newMailPayload = (params: NewEmailParams): Record<string, unknown> => ({
+      message: {
+        subject: params.subject,
+        body: { contentType: 'html', content: params.content },
+        toRecipients: formatRecipients(params.to),
+        ...(params.cc?.length && { ccRecipients: formatRecipients(params.cc) }),
+        ...(params.bcc?.length && { bccRecipients: formatRecipients(params.bcc) }),
+        ...(params.fromEmailAddress && {
+          from: { emailAddress: { address: params.fromEmailAddress } },
+        }),
+        ...(params.attachments?.length && {
+          attachments: params.attachments.map(a => ({
+            '@odata.type': '#microsoft.graph.fileAttachment',
+            name: a.name,
+            contentType: a.contentType,
+            contentBytes: Buffer.isBuffer(a.content)
+              ? a.content.toString('base64')
+              : CANVAS_REF_TOKEN.test(a.content)
+                ? a.content
+                : Buffer.from(a.content).toString('base64'),
+            ...(a.isInline && { isInline: true }),
+            ...(a.cid && { contentId: a.cid }),
+          })),
+        }),
+      },
+      saveToSentItems: true,
+    });
+
     const getAccessToken = async (): Promise<string> => {
       return MicrosoftDeskService.getValidAccessToken(encryptedCredentials, sourceId);
     };
@@ -1222,6 +1269,11 @@ export class MicrosoftDeskService {
           messageId: sent.internetMessageId,
           fromEmail,
         };
+      },
+
+      /** The sendMail body and a valid token, for the egress transit proxy's Graph mail target. */
+      async buildNewEmail(params: NewEmailParams): Promise<{ accessToken: string; body: string }> {
+        return { accessToken: await getAccessToken(), body: JSON.stringify(newMailPayload(params)) };
       },
     };
   }

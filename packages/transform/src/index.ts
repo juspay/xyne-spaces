@@ -13,5 +13,6 @@ export * from './utils/appCommandMessage.js';
 export * from './utils/callInvitationIcs.js';
 export * from './utils/slack/index.js';
 export { sanitizeMessageContent } from './utils/sanitize.js';
+export * from './utils/callSummary.js';
 export { applyCustomEmojis, collectShortcodeNames, type CustomEmojiRef } from './utils/customEmoji.js';
 export { buildMailMime, bytesToBase64, textToBase64, toBase64Url, type MailMimeAttachment, type MailMimeInput } from './utils/mailMime.js';
