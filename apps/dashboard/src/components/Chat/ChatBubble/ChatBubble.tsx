@@ -478,7 +478,10 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
 
     try {
       const result = zero.mutate(mutators.messages.delete({ messageId: message.messageId }));
-      await result.server;
+      const serverResult = await result.server;
+      if (serverResult.type === 'error') {
+        throw new Error(serverResult.error.message);
+      }
       // Invalidate summary cache when message is deleted
       onMessageChange(message['conversationId'], channelId);
       logger.info(Event.MESSAGE_DELETED, {
