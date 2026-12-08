@@ -59,6 +59,10 @@ export class ChannelParticipantsACL extends BaseQueryACL<
       OR: [
         { userId: this.ctx.userId },
         { channel: { participants: { some: { userId: this.ctx.userId, role: 'ADMIN' } } } },
+        // A workspace admin manages the workspace's guests in any of its channels.
+        ...(this.ctx.role === 'ADMIN' || this.ctx.role === 'OWNER'
+          ? [{ user: { role: 'GUEST', workspaceId: this.ctx.workspaceId } }]
+          : []),
       ],
     }
   }
@@ -66,7 +70,7 @@ export class ChannelParticipantsACL extends BaseQueryACL<
   async canCreate(data: Prisma.ChannelParticipantUncheckedCreateInput): Promise<boolean> {
     const channel = await this.prisma.channel.findFirst({
       where: { id: data.channelId, workspaceId: this.ctx.workspaceId },
-      select: { isArchived: true, scopeType: true, visibility: true },
+      select: { isArchived: true, scopeType: true, visibility: true, createdBy: true },
     })
     if (!channel) return false
     if (channel.isArchived) return false
@@ -82,9 +86,15 @@ export class ChannelParticipantsACL extends BaseQueryACL<
       select: { id: true },
     })
     if (existing !== null) return true
+    if (data.userId !== this.ctx.userId) return false
+    // A new private channel or DM has no members, so its creator joins first. Only while it is
+    // empty: a creator who was removed later must not be able to add themselves back.
+    if (channel.createdBy === this.ctx.userId) {
+      const members = await this.prisma.channelParticipant.count({ where: { channelId: data.channelId } })
+      if (members === 0) return true
+    }
     // A guest reaching the channel by grant has no row here yet, so joining
     // would otherwise be impossible. They may add only themselves.
-    if (data.userId !== this.ctx.userId) return false
     return hasGuestChannelAccess(this.prisma, this.ctx, data.channelId)
   }
 }

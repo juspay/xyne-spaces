@@ -27,7 +27,6 @@ export const MESSAGE_BAR_STORAGE_KEY = 'xyne:message-actions';
 
 export const DEFAULT_MESSAGE_BAR_ACTIONS: readonly MessageBarActionId[] = [
   'reply',
-  'createTicket',
   'createSubTicket',
   'call',
   'notes',

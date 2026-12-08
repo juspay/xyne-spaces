@@ -5264,6 +5264,9 @@ export function createMutators(
       ),
       invite: defineContractMutator('calls.invite',
         async ({ tx, args: { callId, userIds, timestamp, participantIds = {} } }) => {
+          if (authData.role === 'GUEST') {
+            throw new Error('Guests cannot invite people to a call');
+          }
           const call = await tx.run(zql.calls.where('externalId', callId).one());
           if (!call || call.status !== CallStatus.ACTIVE) {
             throw new Error('Call not found');

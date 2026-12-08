@@ -155,7 +155,9 @@ export class GroupDmParticipantService {
       } satisfies CreateChannelInput));
 
     try {
-      for (const participantId of allParticipantIds) {
+      // The creator joins first: only a member may add others to a private channel.
+      const joinOrder = [currentUserId, ...allParticipantIds.filter(id => id !== currentUserId)];
+      for (const participantId of joinOrder) {
         const role = participantId === currentUserId ? ChannelRole.ADMIN : ChannelRole.MEMBER;
         await this.channelParticipantRepository.addParticipant(destination.id, participantId, role);
       }

@@ -56,6 +56,8 @@ export class ReactionsACL extends BaseQueryACL<
       OR: [
         { userId: this.ctx.userId },
         { message: { senderId: this.ctx.userId } },
+        // As MessagesACL: whoever may delete a system message may clear its reactions too.
+        { message: { msgType: 'SYSTEM' } },
       ],
     }
   }

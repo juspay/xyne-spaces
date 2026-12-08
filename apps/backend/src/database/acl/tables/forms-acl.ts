@@ -24,6 +24,9 @@ export class FormsACL extends BaseQueryACL<
   }
 
   async getMutateWhere(): Promise<Prisma.FormWhereInput> {
+    if (this.ctx.role === 'ADMIN' || this.ctx.role === 'OWNER') {
+      return { workspaceId: this.ctx.workspaceId }
+    }
     if (await hasResourceAdminAccess(this.prisma, this.ctx.userId, 'FORMS')) {
       return { workspaceId: this.ctx.workspaceId }
     }

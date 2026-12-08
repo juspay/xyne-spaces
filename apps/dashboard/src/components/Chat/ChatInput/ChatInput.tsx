@@ -1661,7 +1661,6 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
                             description: messageContent,
                             channelId: channelId,
                             ticketType: BaseTicketType.Support,
-                            ...(conversationId && { sourceConversationId: conversationId }),
                           };
 
                           const created = await createTicket(ticketPayload);
@@ -1757,7 +1756,6 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
             projectId={(channel.projectId as string | null) || ''}
             trackSource={createTicketSource}
             initialDescription={ticketDescription}
-            sourceConversation={conversation ?? undefined}
             onTicketCreated={handleTicketCreated}
           />
         ) : null}

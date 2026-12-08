@@ -18,7 +18,7 @@ export { agentProgress, deleteMessage, postEphemeral, postMessage, updateMessage
 export { channelHistory as appsChatChannelHistory, conversationReplies as appsChatConversationReplies, conversationAttachments as appsChatConversationAttachments } from '@/api/apps/chat/chat.controller';
 export { createAppCommand, deleteAppCommand, listAppCommands, updateAppCommand } from '@/api/app-management/commands.controller';
 export { fileInfo } from '@/api/apps/files/files.controller';
-export { appGuestToken, createAppGuest, listAppGuests, updateAppGuest } from '@/api/apps/guests/guests.controller';
+export { appGuestToken, listAppGuests } from '@/api/apps/guests/guests.controller';
 export { createIncomingWebhook, listIncomingWebhooks, revokeIncomingWebhook, updateIncomingWebhook } from '@/api/app-management/incoming-webhooks/incoming-webhooks.controller';
 export { activateInstalledPermissions, deleteFetchConfig, getFetchConfig, getInstalledPermissions, listAttachedResources, listInstalledCommands, setAttachedResources, setInstalledPermissions, updateInstalledApp } from '@/api/app-management/installed/installed.controller';
 export { getAppPermissions, listAvailablePermissions, setAppPermissions } from '@/api/app-management/permissions/permissions.controller';
@@ -63,7 +63,7 @@ export { addGooglePlayApps, connectGooglePlayDesk, disconnectGooglePlayApp, reco
 export { addInstagramAccount, customerHistory, dataDeletionStatus, disconnectInstagramAccount, disconnectInstagramDesk, handleInstagramDataDeletion, instagramDataDeletionStatus, oauthCallback as instagramOAuthCallback, oauthStart as instagramOAuthStart, reconnectInstagramAccount, reconnectInstagramDesk } from '@/api/integrations/social-media/instagram.controller';
 export { xAccountDisconnect, xAccountReconnect, xAccounts, xAddAccount, xAppKeys, xchatDisable, xchatEnable, xOAuthCallback, xOAuthCallbackUrl, xOAuthStart } from '@/api/integrations/social-media/x.controller';
 export { channelEmailStatus, disconnectWorkspaceDesk, getWorkspaceDeskStatus } from '@/api/integrations/workspace-desk.controller';
-export { approveInvitation, createInvitation, pendingApprovals, provisionOrg, rejectInvitation, verifyInvitation } from '@/api/invitations/invitations.controller';
+export { approveInvitation, createInvitation, pendingApprovals, rejectInvitation, verifyInvitation } from '@/api/invitations/invitations.controller';
 export { convertDocument, deleteDocument, getDocument, listDocuments } from '@/api/knowledge/knowledge.controller';
 export { lotusConfig, lotusConfigs } from '@/api/lotus-config/lotus-config.controller';
 export { addReaction, getMessageReactions, getMessagesReactions, removeReaction, toggleReaction } from '@/api/messages/reactions.controller';
