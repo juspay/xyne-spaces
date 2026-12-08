@@ -12,11 +12,10 @@ import { queueCallCalendarPush, queueCallCalendarPushMany } from '@/queues/callC
 import { runWithContext } from '@/database/tenant/context';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { replenishInstanceBufferTx } from '@/bypassAcl/transactions/recurringCallService';
-import { regenerateFutureInstancesTx } from '@/bypassAcl/transactions/recurringCallService';
 import { scheduleJobsForNextInstanceTx } from '@/bypassAcl/transactions/recurringCallService';
-import { cancelSeriesTx } from '@/bypassAcl/transactions/recurringCallService';
 import type { DbCall, DbTx } from '@/database/db';
 import { deleteSeriesTx } from '@/bypassAcl/transactions/recurringCallService';
+import { CallStatus } from '@xyne/shared';
 
 // Number of milliseconds to buffer recurring call instances ahead of time (60 days)
 export const INSTANCE_BUFFER_DAYS = 60 * 24 * 60 * 60 * 1000;
@@ -258,6 +257,40 @@ export class RecurringCallService {
   }
 
   /**
+   * Create all instances for a date range in bulk.
+   * Only notifies participants for the first upcoming instance (to avoid notification spam).
+   * Returns array of created call IDs.
+   */
+  async createInstancesForDateRange(series: RecurringSeriesShape, fromDate: Date, toDate: Date, tx: DbTx, callUpdatesChannel?: string | null): Promise<string[]> {
+      const occurrences = this.getOccurrencesInRange(series, fromDate, toDate);
+      const callIds: string[] = [];
+
+      const now = new Date();
+
+      for (let i = 0; i < occurrences.length; i++) {
+        const startsAt = occurrences[i]!;
+        const endsAt = addHHMMDuration(startsAt, series.startTime, series.endTime);
+
+        // Only notify for the first upcoming instance (starts after now)
+        const isFirstUpcoming = startsAt > now && (i === 0 || occurrences[i - 1]! <= now);
+
+        try {
+          // Only schedule Bull jobs for the FIRST instance (i === 0)
+          // Subsequent instances will have their jobs created when the previous instance ends
+          const scheduleJobs = i === 0;
+          const callId = await this.createInstance(series, startsAt, endsAt, isFirstUpcoming, tx, scheduleJobs, callUpdatesChannel);
+          callIds.push(callId);
+        } catch (err) {
+          logger.error(`Failed to create instance for ${startsAt.toISOString()} in series ${series.id}:`, err);
+          // Continue creating other instances
+        }
+      }
+
+      logger.info(`Created ${callIds.length} instances for series ${series.id} between ${fromDate.toISOString()} and ${toDate.toISOString()} (Bull jobs scheduled for first instance only)`);
+      return callIds;
+    }
+
+  /**
    * Replenish the buffer of SCHEDULED instances to maintain the 60-day target.
    * Called when an instance is consumed (auto-end) or deleted.
    */
@@ -298,7 +331,30 @@ export class RecurringCallService {
     // Soft-delete: mark existing scheduled instances as CANCELLED instead of hard-deleting
     const scheduledInstanceIds = allScheduledInstances.map((i) => i.id);
 
-    await regenerateFutureInstancesTx(db, scheduledInstanceIds, series, fromDate, this, callIds);
+    await db.$transaction(async (tx) => {
+      // Mark scheduled instances as CANCELLED (soft-delete)
+      if (scheduledInstanceIds.length > 0) {
+        await tx.call.updateMany({
+          where: {
+            id: { in: scheduledInstanceIds },
+            status: CallStatus.SCHEDULED,
+          },
+          data: { status: CallStatus.CANCELLED },
+        });
+
+        logger.info(`Marked ${scheduledInstanceIds.length} scheduled instances as CANCELLED for series ${series.id} during regeneration`);
+      }
+
+      // Create new instances for the next buffer period.
+      // Never create instances for past dates — use max(fromDate, now) so that
+      // calling this with series.startsOn (potentially months ago) doesn't
+      // produce call records in the past.
+      const now = new Date();
+      const effectiveFromDate = fromDate > now ? fromDate : now;
+      const toDate = new Date(now.getTime() + INSTANCE_BUFFER_DAYS);
+      const newCallIds = await this.createInstancesForDateRange(series, effectiveFromDate, toDate, tx, series.callUpdatesChannel);
+      callIds.push(...newCallIds);
+    });
 
     scheduledInstanceIds.forEach((callId) => queueCallVespaFeed(callId, {
       source: CallVespaFeedSource.RecurringCallServiceRegenerateFutureInstancesCancelledInstance,
@@ -403,7 +459,8 @@ export class RecurringCallService {
     }
 
     // Step 3: Atomically mark instances + series as CANCELLED via ScheduledCallRepository.
-    const result = await cancelSeriesTx(db, seriesId, now);
+    const result = await db.$transaction(async (tx) =>
+      repositories.scheduledCalls.cancelSeries({ seriesId, now, tx }));
 
     queueCallCalendarPushMany(futureInstances, 'recurringCallService.cancelSeries');
     futureInstanceIds.forEach((instanceId) =>

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { ChannelScopeType, GuestEntity, UserStatus, WorkspaceRole } from '@xyne/shared';
-import { applyGuestChanges, findOrgMembers, insertGuest, isOrgEmailTaken } from '@/bypassAcl/appGuestServices';
+import { findOrgMembers, isOrgEmailTaken } from '@/bypassAcl/appGuestServices';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
@@ -10,6 +10,10 @@ import { OrgMemberLimitError, organizationDomainService } from '@/services/organ
 import { logger } from '@/utils/logger';
 import { mintGuestToken } from './guestToken';
 import type { DbUser } from '@/database/db';
+import { OrgRole } from '@xyne/shared';
+import { AuthProvider } from '@xyne/shared';
+import { grantChannel } from '@/bypassAcl/appGuestServices';
+import { revokeChannel } from '@/bypassAcl/appGuestServices';
 
 /**
  * An app's guest users: people outside the workspace, owned by the installed app that created them
@@ -322,4 +326,74 @@ export async function issueGuestToken(
     app: app.installedAppId,
   });
   return { accessToken: token, expiresAt: expiresAt.toISOString(), userId: user.id };
+}
+
+/** The guest, its membership and channels commit together. */
+function insertGuest(args: {
+  workspaceId: string;
+  orgId: string;
+  email: string;
+  displayName: string;
+  providerUserId: string;
+  grantedBy: string;
+  channelIds: string[];
+  seenCutoffs: Map<string, Date | null>;
+}): Promise<DbUser> {
+  return db.$transaction(async (tx) => {
+    const member = await tx.orgMember.create({ data: { orgId: args.orgId, email: args.email, role: OrgRole.GUEST } });
+    const user = await tx.user.create({
+      data: {
+        email: args.email,
+        name: args.displayName,
+        displayName: args.displayName,
+        providerUserId: args.providerUserId,
+        authProvider: AuthProvider.API_KEY,
+        workspaceId: args.workspaceId,
+        role: WorkspaceRole.GUEST,
+        status: UserStatus.ACTIVE,
+        orgMemberId: member.memberId,
+      },
+    });
+    for (const channelId of args.channelIds) {
+      await grantChannel(tx, {
+        workspaceId: args.workspaceId,
+        userId: user.id,
+        channelId,
+        grantedBy: args.grantedBy,
+        seenCutoff: args.seenCutoffs.get(channelId) ?? null,
+      });
+    }
+    return user;
+  });
+}
+
+/** Profile, status and channel changes commit together. */
+function applyGuestChanges(args: {
+  workspaceId: string;
+  user: DbUser;
+  data: Prisma.UserUpdateInput;
+  grantedBy: string;
+  add: string[];
+  remove: string[];
+  seenCutoffs: Map<string, Date | null>;
+}): Promise<DbUser> {
+  return db.$transaction(async (tx) => {
+    const user =
+      Object.keys(args.data).length > 0
+        ? await tx.user.update({ where: { id: args.user.id }, data: args.data })
+        : args.user;
+    for (const channelId of args.add) {
+      await grantChannel(tx, {
+        workspaceId: args.workspaceId,
+        userId: user.id,
+        channelId,
+        grantedBy: args.grantedBy,
+        seenCutoff: args.seenCutoffs.get(channelId) ?? null,
+      });
+    }
+    for (const channelId of args.remove) {
+      await revokeChannel(tx, { workspaceId: args.workspaceId, userId: user.id, channelId });
+    }
+    return user;
+  });
 }

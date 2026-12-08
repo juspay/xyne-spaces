@@ -122,6 +122,23 @@ export function syncAllBotUsersForNewWorkspace(workspaceId: string): Promise<voi
 }
 
 /**
+ * Server start: syncs the code-defined bots into every workspace. No tenant context exists yet, and
+ * the sync reads org-level rows (OrgMember) that carry no workspaceId.
+ */
+export function syncAllBotUsersForEveryWorkspace(): Promise<void> {
+  return asSystem(
+    ['Workspace', 'User', 'OrgMember'],
+    'server start: bot sync into every workspace; no tenant context exists yet',
+    async () => {
+      const workspaces = await db.workspace.findMany({ select: { id: true } });
+      for (const ws of workspaces) {
+        await unifiedBotUserService.syncAllBotUsers(ws.id);
+      }
+    },
+  );
+}
+
+/**
  * Relocated from controllers/organizationController.ts's createOrganization. Same reasoning as
  * createOrganizationWithWorkspace above — the invitation is for a workspace the caller has no
  * relation to yet.

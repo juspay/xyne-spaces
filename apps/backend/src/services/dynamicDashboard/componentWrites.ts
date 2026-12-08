@@ -8,11 +8,10 @@ import {
   DashboardVisibility } from '@xyne/shared';
 import { db } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
-import { createDashboardComponentTx } from '@/bypassAcl/transactions/componentWrites';
-import { updateDashboardComponentTx } from '@/bypassAcl/transactions/componentWrites';
-import { deleteDashboardComponentTx } from '@/bypassAcl/transactions/componentWrites';
-import { setDashboardMetaTx } from '@/bypassAcl/transactions/componentWrites';
 import type { DbTx } from '@/database/db';
+import { QueryType } from '@xyne/shared';
+import { QueryVisualizationType } from '@xyne/shared';
+import { parseDashboardConfig } from '@xyne/shared';
 
 // Transactional dashboard/component writes shared by the browser-facing CRUD
 // routes (DashboardController) and the AI tool endpoints
@@ -120,7 +119,27 @@ export async function createDashboardComponent(
   input: CreateComponentInput,
   ctx: WriteContext,
 ): Promise<{ query: QueryRow; mapping: MappingRow }> {
-  return createDashboardComponentTx(dashboardId, ctx, input);
+  return db.$transaction(async (tx) => {
+    await assertDashboardEditAccess(tx, dashboardId, ctx.userId, ctx.workspaceId);
+    const position =
+      input.position ?? (await autoPlacePosition(tx, dashboardId, input.visualType));
+    const query = await tx.dynamicDashboardQuery.create({
+      data: {
+        title: input.title ?? null,
+        queryType: QueryType.external,
+        queryJson: input.queryJson as Prisma.InputJsonValue,
+        visualType: input.visualType as QueryVisualizationType,
+        position,
+        config: input.config ?? '{}',
+        createdBy: ctx.userId,
+        workspaceId: ctx.workspaceId,
+      },
+    });
+    const mapping = await tx.dynamicDashboardQueryMapping.create({
+      data: { dashboardId, queryId: query.id, sequence: input.sequence ?? 0, workspaceId: ctx.workspaceId },
+    });
+    return { query, mapping };
+  });
 }
 
 export interface UpdateComponentInput {
@@ -136,14 +155,36 @@ export async function updateDashboardComponent(
   input: UpdateComponentInput,
   ctx: WriteContext,
 ): Promise<QueryRow> {
-  return updateDashboardComponentTx(queryId, ctx, input);
+  return db.$transaction(async (tx) => {
+    const dashboardId = await resolveDashboardIdForQuery(tx, queryId);
+    await assertDashboardEditAccess(tx, dashboardId, ctx.userId, ctx.workspaceId);
+    return tx.dynamicDashboardQuery.update({
+      where: { id: queryId },
+      data: {
+        ...(input.visualType !== undefined && {
+          visualType: input.visualType as QueryVisualizationType,
+        }),
+        ...(input.title !== undefined && { title: input.title }),
+        ...(input.queryJson !== undefined && {
+          queryJson: input.queryJson as Prisma.InputJsonValue,
+        }),
+        ...(input.position !== undefined && { position: input.position }),
+        ...(input.config !== undefined && { config: input.config }),
+      },
+    });
+  });
 }
 
 export async function deleteDashboardComponent(
   queryId: string,
   ctx: WriteContext,
 ): Promise<void> {
-  await deleteDashboardComponentTx(queryId, ctx);
+  await db.$transaction(async (tx) => {
+    const dashboardId = await resolveDashboardIdForQuery(tx, queryId);
+    await assertDashboardEditAccess(tx, dashboardId, ctx.userId, ctx.workspaceId);
+    await tx.dynamicDashboardQueryMapping.deleteMany({ where: { queryId } });
+    await tx.dynamicDashboardQuery.delete({ where: { id: queryId } });
+  });
 }
 
 export async function assertNoDashboardNameClash(
@@ -173,6 +214,35 @@ export async function setDashboardMeta(
   ctx: WriteContext,
 ): Promise<DashboardRow> {
   const { name, description, visibility, config } = meta;
-  return setDashboardMetaTx(dashboardId, ctx, name, visibility, config, description);
+  return db.$transaction(async (tx) => {
+    const dashboard = await tx.dynamicDashboard.findUnique({ where: { id: dashboardId } });
+    if (!dashboard || dashboard.workspaceId !== ctx.workspaceId) {
+      throw notFound('Dashboard not found');
+    }
+    const { isOwner, isEditor } = await resolveDashboardAccess(tx, dashboard, ctx.userId);
+    if (!isOwner && !isEditor) {
+      throw forbidden('You do not have permission to edit this dashboard');
+    }
+    if (!isOwner && (name !== undefined || visibility !== undefined)) {
+      throw forbidden('Only dashboard owners can rename or change visibility');
+    }
+    if (name !== undefined) {
+      const trimmedName = name.trim();
+      if (trimmedName !== dashboard.name) {
+        await assertNoDashboardNameClash(tx, dashboard.workspaceId, trimmedName, dashboardId);
+      }
+    }
+    if (config !== undefined) parseDashboardConfig(config);
+    return tx.dynamicDashboard.update({
+      where: { id: dashboardId },
+      data: {
+        ...(name !== undefined && { name: name.trim() }),
+        // A sealed description (Claw's set-meta) is stored as it is; typed text is trimmed.
+        ...(description !== undefined && { description: typeof description === 'string' ? description.trim() : description }),
+        ...(visibility !== undefined && { visibility }),
+        ...(config !== undefined && { config }),
+      },
+    });
+  });
 }
 

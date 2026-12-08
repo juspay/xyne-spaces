@@ -12,7 +12,6 @@ import type {
   TestConnectionResult,
 } from './connectors/types';
 import { createTx } from '@/bypassAcl/transactions/DataSourceService';
-import { requestRefreshTx } from '@/bypassAcl/transactions/DataSourceService';
 
 export type { SourceType };
 
@@ -278,7 +277,21 @@ export class DataSourceService {
       tableName: t.tableName,
     }));
 
-    await requestRefreshTx(id, workspaceId, actorUserId);
+    await db.$transaction(async (tx) => {
+      await tx.dataSource.update({
+        where: { id },
+        data: { ingestionStatus: 'pending' },
+      });
+      await tx.dashboardActivity.create({
+        data: {
+          workspaceId,
+          entityType: 'data_source',
+          entityId: id,
+          eventType: 'refresh_requested',
+          actorUserId,
+        },
+      });
+    });
 
     return { found: true, includedTables };
   }

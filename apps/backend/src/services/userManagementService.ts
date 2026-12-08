@@ -27,7 +27,6 @@ import {
   ResourceAccessWithDetails,
 } from '../types/database';
 import { v4 as uuidv4 } from 'uuid';
-import { revokeGuestEntityAccessTx } from '@/bypassAcl/transactions/userManagementService';
 import type { Db, DbUser } from '@/database/db';
 
 const DIRECTORY_USER_SELECT = {
@@ -455,7 +454,37 @@ export class UserManagementService {
       return { revoked: false };
     }
 
-    return revokeGuestEntityAccessTx(this, params);
+    return this.prisma.$transaction(async tx => {
+      const deleted = await tx.guestAccess.deleteMany({
+        where: {
+          workspaceId: params.workspaceId,
+          userId: params.userId,
+          accessibleEntityType: params.accessibleEntityType,
+          accessibleEntityId: params.accessibleEntityId,
+        },
+      });
+
+      if (deleted.count === 0) {
+        return { revoked: false };
+      }
+
+      if (params.accessibleEntityType === GuestEntity.CHANNEL) {
+        await tx.channelParticipant.deleteMany({
+          where: { channelId: params.accessibleEntityId, userId: params.userId },
+        });
+        await tx.channelUserStatus.deleteMany({
+          where: { channelId: params.accessibleEntityId, userId: params.userId },
+        });
+      }
+
+      if (params.accessibleEntityType === GuestEntity.CANVAS) {
+        await tx.canvasParticipant.deleteMany({
+          where: { canvasId: params.accessibleEntityId, userId: params.userId },
+        });
+      }
+
+      return { revoked: true };
+    });
   }
 
   // Resource Operations

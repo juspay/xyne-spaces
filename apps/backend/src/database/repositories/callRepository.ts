@@ -1,11 +1,10 @@
-import { updateScheduledCallTx } from '@/bypassAcl/transactions/callRepository';
 import { createCallWithParticipantsAndMessageTx } from '@/bypassAcl/transactions/callRepository';
 import { activateScheduledCallTx } from '@/bypassAcl/transactions/callRepository';
 import { DatabaseClient } from '../client';
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import { v4 as uuidv4 } from 'uuid';
 import { Prisma, type Call, type CallParticipant } from '@prisma/client';
-import { CallOrigin, CallRingNotification, CallStatus, CallType, InvitationResponse, MeetingStatus, RingStatus,  MessageArtifactStatus } from '@xyne/shared';
+import { CallOrigin, CallRingNotification, CallStatus, CallType, InvitationResponse, MeetingStatus, RingStatus,  MessageArtifactStatus, MessageType } from '@xyne/shared';
 import { repositories } from './index';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
@@ -22,8 +21,6 @@ import {
   type MessageArtifactLifecycleStatus,
 } from './messageArtifactRepository';
 import { appendCallMarkedItem, clearCallGoogleCalendarPushState, setCallGoogleCalendarPushState } from '@/bypassAcl/callServices';
-import { linkArtifactToActiveCallTx, moveScheduledCallPillTx } from '@/bypassAcl/transactions/callRepository';
-import { updateRecordingParticipantsTx } from '@/bypassAcl/transactions/callRepository';
 import { appendLabelsTx } from '@/bypassAcl/transactions/callRepository';
 import { createParticipantTx } from '@/bypassAcl/transactions/callRepository';
 import { handleParticipantLeaveTx } from '@/bypassAcl/transactions/callRepository';
@@ -31,6 +28,7 @@ import { handleRoomFinishedTx } from '@/bypassAcl/transactions/callRepository';
 import { createLobbyRequestTx } from '@/bypassAcl/transactions/callRepository';
 import { externalJoinTx } from '@/bypassAcl/transactions/callRepository';
 import type { DbCall, DbTx } from '@/database/db';
+import { advisoryXactLock } from '@/bypassAcl/lockServices';
 
 export type { Call, CallParticipant };
 
@@ -507,7 +505,24 @@ export class CallRepository {
     const existingArtifactMessageId = getArtifactMessageId(metadata);
     if (existingArtifactMessageId) return existingArtifactMessageId === artifactMessageId;
 
-    await linkArtifactToActiveCallTx(callId, metadata, artifactMessageId, channelId, callExternalId);
+    await DatabaseClient.getInstance().$transaction(async (tx) => {
+      await tx.call.update({
+        where: { id: callId },
+        data: {
+          metadata: {
+            ...((metadata as CallMetadata | null) ?? {}),
+            artifactMessageId,
+          } as unknown as Prisma.InputJsonValue,
+        },
+      });
+
+      await setSlashCommandArtifactLifecycle(tx, {
+        messageId: artifactMessageId,
+        channelId,
+        status: MessageArtifactStatus.ACTIVE,
+        callExternalId,
+      });
+    });
 
     queueCallVespaFeed(callId, { source: CallVespaFeedSource.CallRepositoryUpdate });
     return true;
@@ -597,7 +612,29 @@ export class CallRepository {
   ): Promise<boolean> {
     const lockKey = `call-recording-participants:${externalId}`;
 
-    return updateRecordingParticipantsTx(lockKey, externalId, action, userId);
+    return DatabaseClient.getInstance().$transaction(async (tx) => {
+      await advisoryXactLock(tx, ['Call'],
+        'call recording participants: serialize participant reconciliation for one call',
+        lockKey);
+
+      const call = await tx.call.findUnique({
+        where: { externalId },
+        select: { recordingParticipants: true },
+      });
+      if (!call) return false;
+
+      const current = parseRecordingParticipantIds(call.recordingParticipants);
+      const next =
+        action === 'add'
+          ? [...new Set([...current, userId])]
+          : current.filter((id) => id !== userId);
+
+      await tx.call.update({
+        where: { externalId },
+        data: { recordingParticipants: JSON.stringify(next) },
+      });
+      return true;
+    });
   }
 
   async appendLabels(callId: string, labelIds: string[]): Promise<void> {
@@ -879,6 +916,55 @@ export class CallRepository {
     queueCallVespaFeed(participant.callId, { source: CallVespaFeedSource.CallRepositoryUpdateParticipantMeetingStatus });
     return participant;
   }
+
+  
+  async updateRecurringSeriesMeetingStatus(params: {
+    recurringSeriesId: string;
+    userId: string;
+    meetingStatus: MeetingStatus;
+    respondedAt: Date;
+    tx?: DbTx;
+  }): Promise<number> {
+      const { recurringSeriesId, userId, meetingStatus, respondedAt, tx } = params;
+      const client = tx || DatabaseClient.getInstance();
+
+      const callIds = await client.call.findMany({
+        where: {
+          recurringSeriesId,
+          status: CallStatus.SCHEDULED,
+          startsAt: {
+            gt: respondedAt,
+          },
+          participants: {
+            some: { userId },
+          },
+        },
+        select: { id: true },
+      });
+
+      const result = await client.callParticipant.updateMany({
+        where: {
+          userId,
+          call: {
+            recurringSeriesId,
+            status: CallStatus.SCHEDULED,
+            startsAt: {
+              gt: respondedAt,
+            },
+          },
+        },
+        data: {
+          meetingStatus,
+          respondedAt,
+        },
+      });
+
+      callIds.forEach((call) => queueCallVespaFeed(call.id, {
+        source: CallVespaFeedSource.CallRepositoryUpdateRecurringSeriesMeetingStatus,
+      }));
+
+      return result.count;
+    }
 
   /**
    * Record the ring status a callee device reported. Returns the number of rows updated.
@@ -1422,6 +1508,102 @@ export class CallRepository {
   }
 
   /**
+   * Post the read-only "upcoming call" pill into the call's channel.
+   *
+   * A plain Prisma write, not a Zero mutator, so scheduling does not mark the channel
+   * unread for everyone — same as the existing call system message.
+   *
+   * Never writes `metadata.systemMessageId`: that belongs to `activateScheduledCall`,
+   * and stamping it would stop the live "X started a call" message from posting.
+   */
+  async createScheduledCallPill(tx: DbTx, params: {
+      callId: string;          // internal Call.id
+      callExternalId: string;  // public id the card resolves the call by
+      channelId: string;
+      workspaceId: string;
+      /** The organizer — the pill is attributed to them, like a ticket-creation message. */
+      senderId: string;
+      /** Organizer's display name, for the stored preview text. */
+      senderName: string;
+      /** Set for a thread-scheduled call; the pill goes in that thread, not a new one. */
+      threadConversationId?: string | undefined;
+    }): Promise<{ messageId: string; conversationId: string } | null> {
+      const { callId, callExternalId, channelId, workspaceId, senderId, senderName, threadConversationId } =
+        params;
+      const messageId = uuidv4();
+      const conversationId = threadConversationId ?? uuidv4();
+
+      const snapshot = await tx.call.findUniqueOrThrow({
+        where: { id: callId },
+        select: {
+          id: true,
+          startsAt: true,
+          endsAt: true,
+          status: true,
+          channelId: true,
+          callOrigin: true,
+          isRecurring: true,
+          recurringSeriesId: true,
+          callType: true,
+        },
+      });
+
+      // A series is materialized 60 days ahead and replenished forever, so a pill per
+      // instance would drip cards into the channel indefinitely. Note-taker recordings
+      // are not meetings anyone joins. Calendar-origin calls are created and managed via
+      // upsertExternalCalendarCall, not scheduleCall; they must never gain a pill even
+      // if the move path reaches this function. Enforced here: single choke point.
+      if (snapshot.callOrigin !== CallOrigin.CHANNEL && snapshot.callOrigin !== CallOrigin.CONVERSATION) return null;
+      if (snapshot.isRecurring || snapshot.recurringSeriesId) return null;
+      if (snapshot.callType === CallType.HEADLESS) return null;
+
+      if (!threadConversationId) {
+        // Its own conversation, so the pill is the initialMessage and renders as a
+        // channel entry.
+        await tx.conversation.create({
+          data: {
+            conversationId,
+            channelId,
+            workspaceId,
+            createdBy: senderId,
+            initialMessageId: messageId,
+          },
+        });
+      }
+
+      await tx.message.create({
+        data: {
+          messageId,
+          conversationId,
+          workspaceId,
+          senderId,
+          content: scheduledCallPillContent(senderName),
+          msgType: MessageType.SYSTEM,
+          showInChannel: false,
+          metadata: scheduledCallPillMetadata(callExternalId, snapshot),
+        },
+      });
+
+      // Merge, so calendar fields and the activation keys survive the stamp.
+      const current = await tx.call.findUnique({
+        where: { id: callId },
+        select: { metadata: true },
+      });
+
+      await tx.call.update({
+        where: { id: callId },
+        data: {
+          metadata: {
+            ...((current?.metadata as Prisma.InputJsonObject) ?? {}),
+            channelPillMessageId: messageId,
+          },
+        },
+      });
+
+      return { messageId, conversationId };
+    }
+
+  /**
    * Rewrite a call's pill message with its current time and status (the title is read by id).
    *
    * Every path that changes one of those has to call this, or the card goes stale —
@@ -1463,6 +1645,32 @@ export class CallRepository {
   }
 
   /**
+   * Permanently retire a pill whose call moved channels. "Moved" is the one state the
+   * card cannot derive, since moving back would make `call.channelId` match again.
+   */
+  async retireScheduledCallPill(tx: DbTx, params: {
+      messageId: string;
+      callExternalId: string;
+      movedToChannelId: string;
+      /** Snapshotted so the dead card still names the call it used to point at. */
+      callTitle?: string | null;
+    }): Promise<void> {
+      await tx.message.update({
+        where: { messageId: params.messageId },
+        data: {
+          metadata: {
+            isScheduledCallPill: true,
+            callId: params.callExternalId,
+            operation: 'call_scheduled',
+            retired: true,
+            movedTo: params.movedToChannelId,
+            ...(params.callTitle ? { movedCallTitle: params.callTitle } : {}),
+          },
+        },
+      });
+    }
+
+  /**
    * An edit moved the call: retire the old pill and post a fresh one in the destination.
    *
    * A pill that is not its conversation's initialMessage sits inside a thread, which
@@ -1480,7 +1688,47 @@ export class CallRepository {
     const { callId, callExternalId, callTitle, newChannelId, workspaceId, senderId, senderName } =
       params;
 
-    const result = await moveScheduledCallPillTx(callId, callExternalId, callTitle, newChannelId, workspaceId, senderId, senderName);
+    const result = await DatabaseClient.getInstance().$transaction(async (tx) => {
+        // Re-read inside the transaction: the caller's snapshot predates the update, and
+        // a concurrent channel edit would otherwise have its new pill orphaned.
+        const current = await tx.call.findUnique({
+          where: { id: callId },
+          select: { metadata: true },
+        });
+        const existingPillId = (current?.metadata as CallMetadata | null)?.channelPillMessageId;
+
+        let retiredConversationId: string | null = null;
+
+        if (existingPillId) {
+          const pill = await tx.message.findUnique({
+            where: { messageId: existingPillId },
+            select: { conversationId: true, conversation: { select: { initialMessageId: true } } },
+          });
+          if (pill && pill.conversation?.initialMessageId !== existingPillId) return null;
+
+          // pill is null → message was already deleted; nothing to retire, but the
+          // fresh pill should still be created in the destination channel.
+          if (pill) {
+            retiredConversationId = pill.conversationId;
+            await this.retireScheduledCallPill(tx, {
+              messageId: existingPillId,
+              callExternalId,
+              movedToChannelId: newChannelId,
+              callTitle,
+            });
+          }
+        }
+
+        const created = await this.createScheduledCallPill(tx, {
+          callId,
+          callExternalId,
+          channelId: newChannelId,
+          workspaceId,
+          senderId,
+          senderName,
+        });
+        return { newConversationId: created?.conversationId ?? null, retiredConversationId };
+    });
 
     if (result) {
       // The channel timeline renders from the denormalized initial_message_md blob.
@@ -1790,7 +2038,107 @@ export class CallRepository {
     const { callId, title, startsAt, endsAt, channelId, addUserIds, removeUserIds, invitedByUserId, metadata, callUpdatesChannel, externalInvitees, summaryTemplateId, ringNotification } = params;
     const db = DatabaseClient.getInstance();
 
-    const updatedCall = await updateScheduledCallTx(db, title, startsAt, endsAt, channelId, metadata, callUpdatesChannel, callId, removeUserIds, addUserIds, invitedByUserId, externalInvitees, summaryTemplateId, ringNotification);
+    const updatedCall = await db.$transaction(async (tx) => {
+      const updateData: Record<string, unknown> = { updatedAt: new Date() };
+      if (title !== undefined) updateData.title = title;
+      if (startsAt !== undefined) updateData.startsAt = startsAt;
+      if (endsAt !== undefined) updateData.endsAt = endsAt;
+      if (channelId !== undefined) updateData.channelId = channelId;
+      if (metadata !== undefined) updateData.metadata = metadata as Prisma.InputJsonValue;
+      if (callUpdatesChannel !== undefined) updateData.callUpdatesChannel = callUpdatesChannel;
+      if (summaryTemplateId !== undefined) updateData.summaryTemplateId = summaryTemplateId;
+
+      const updatedCall = await tx.call.update({
+        where: { id: callId },
+        data: updateData,
+      });
+
+      if (removeUserIds && removeUserIds.length > 0) {
+        await tx.callParticipant.deleteMany({
+          where: { callId, userId: { in: removeUserIds } },
+        });
+      }
+
+      if (ringNotification !== undefined) {
+        await tx.callParticipant.updateMany({
+          where: { callId, isExternal: false },
+          data: { ringNotification },
+        });
+      }
+
+      if (addUserIds && addUserIds.length > 0) {
+        // Without an explicit value, new invitees follow the organizer's row.
+        const addedRingNotification = ringNotification !== undefined
+          ? ringNotification
+          : (await tx.callParticipant.findFirst({
+              where: { callId, userId: updatedCall.createdByUserId },
+              select: { ringNotification: true },
+            }))?.ringNotification ?? null;
+
+        await tx.callParticipant.createMany({
+          data: addUserIds.map((userId) => ({
+            id: uuidv4(),
+            callId,
+            workspaceId: updatedCall.workspaceId,
+            userId,
+            invitedBy: invitedByUserId ?? updatedCall.createdByUserId,
+            invitedAt: new Date(),
+            response: InvitationResponse.INVITED,
+            meetingStatus: MeetingStatus.PENDING,
+            ringNotification: addedRingNotification,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      if (externalInvitees !== undefined) {
+        const normalizedExternalInvitees = normalizeEmailList(externalInvitees);
+
+        if (normalizedExternalInvitees.length === 0) {
+          await tx.callParticipant.deleteMany({
+            where: {
+              callId,
+              isExternal: true,
+              email: { not: null },
+            },
+          });
+        } else {
+          await tx.callParticipant.deleteMany({
+            where: {
+              callId,
+              isExternal: true,
+              AND: [
+                { email: { not: null } },
+                { email: { notIn: normalizedExternalInvitees } },
+              ],
+            },
+          });
+
+          await tx.callParticipant.createMany({
+            data: normalizedExternalInvitees.map((email) => {
+              const participantId = uuidv4();
+              return {
+                id: participantId,
+                callId,
+                workspaceId: updatedCall.workspaceId,
+                userId: participantId,
+                email,
+                invitedBy: updatedCall.createdByUserId,
+                invitedAt: new Date(),
+                response: InvitationResponse.INVITED,
+                meetingStatus: MeetingStatus.PENDING,
+                displayName: email,
+                isExternal: true,
+              };
+            }),
+            skipDuplicates: true,
+          });
+        }
+      }
+
+      await refreshCallParticipantPreview(tx, callId);
+      return updatedCall;
+    });
 
     queueCallVespaFeed(callId, { source: CallVespaFeedSource.CallRepositoryUpdateScheduledCall });
     queueScheduledCallPillSync(callId, updatedCall.externalId, 'callRepository.updateScheduledCall');

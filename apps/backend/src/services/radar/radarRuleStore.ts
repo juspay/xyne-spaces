@@ -1,6 +1,5 @@
 import type { RadarRule } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
-import { createWithinLimitTx } from '@/bypassAcl/transactions/radarRuleStore';
 
 export const prisma = DatabaseClient.getInstance();
 
@@ -56,7 +55,17 @@ class RadarRuleStore {
   ): Promise<RadarRule | null> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await createWithinLimitTx(auth, max, conditions);
+        return await prisma.$transaction(async (tx) => {
+          const count = await tx.radarRule.count({
+            where: { workspaceId: auth.workspaceId, userId: auth.userId },
+          });
+          if (count >= max) return null;
+          const row = await tx.radarRule.create({
+            data: { workspaceId: auth.workspaceId, userId: auth.userId, conditions },
+            select: { id: true, conditions: true },
+          });
+          return toRule(row);
+        }, { isolationLevel: 'Serializable' });
       } catch (error) {
         // P2034 is the write conflict / deadlock Serializable is there to
         // raise. Anything else is a real failure and belongs to the caller.

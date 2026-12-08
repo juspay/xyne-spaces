@@ -232,7 +232,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           }
           // Inside a transaction every lookup has to run on the transaction's own connection:
           // another connection cannot see its uncommitted rows.
-          const lookup = inTx ? (frame!.tx as unknown as PrismaClient) : base;
+          const lookup = inTx ? (frame!.tx as unknown as Db) : base;
           // Async on purpose: a Prisma promise only fires when awaited, and that has to happen
           // inside the guarded scope.
           const internal = <R>(fn: () => PromiseLike<R>): Promise<R> =>

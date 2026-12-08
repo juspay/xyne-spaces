@@ -13,7 +13,6 @@ import {
 } from '@xyne/shared';
 import { TrackSource } from 'livekit-server-sdk';
 import { v4 as uuidv4 } from 'uuid';
-import { hideCallTx } from '@/bypassAcl/transactions/callController';
 import { callController } from '@/controllers/callController';
 import { DatabaseClient, db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -308,7 +307,26 @@ export const hideCall = controller(
         throw new ContractError(400, { success: false, error: 'Call is already hidden' });
       }
 
-      const updatedCount = await hideCallTx(participant, now, isSeries, call, userId);
+      const updatedCount = await db.$transaction(async tx => {
+        await repositories.calls.updateParticipantMeetingStatus(
+          participant.id,
+          MeetingStatus.HIDDEN,
+          now,
+          tx,
+        );
+
+        if (isSeries && call.recurringSeriesId) {
+          return repositories.calls.updateRecurringSeriesMeetingStatus({
+            recurringSeriesId: call.recurringSeriesId,
+            userId,
+            meetingStatus: MeetingStatus.HIDDEN,
+            respondedAt: now,
+            tx,
+          });
+        }
+
+        return 1;
+      });
 
       return {
         success: true as const,

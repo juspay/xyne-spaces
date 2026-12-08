@@ -60,6 +60,56 @@ for i in "${!PATTERNS[@]}"; do
   echo ""
 done
 
+# Files whose interactive transactions run only inside a logged-in HTTP request, so the ACL
+# extension scopes their queries (see ACL_IN_TRANSACTION in database/tenant/acl-extension.ts).
+# They were moved back out of bypassAcl/. Any other file with an interactive transaction still
+# fails below.
+TX_ALLOWED_FILES=(
+  "apps/backend/src/api/automations/automations.controller.ts"
+  "apps/backend/src/api/calls/call/call.controller.ts"
+  "apps/backend/src/api/integrations/social-media/app-store.controller.ts"
+  "apps/backend/src/api/integrations/social-media/google-play.controller.ts"
+  "apps/backend/src/api/user-skills/user-skills.controller.ts"
+  "apps/backend/src/apps/controllers/ticketController.ts"
+  "apps/backend/src/apps/core/conversationUtils.ts"
+  "apps/backend/src/apps/core/guestUtils.ts"
+  "apps/backend/src/automations/services/automation-template.service.ts"
+  "apps/backend/src/automations/services/conversation-label-lifecycle.service.ts"
+  "apps/backend/src/automations/services/desk-label-rules.service.ts"
+  "apps/backend/src/controllers/channelController.ts"
+  "apps/backend/src/controllers/dashboardController.ts"
+  "apps/backend/src/controllers/deskTagsConfigController.ts"
+  "apps/backend/src/controllers/emailDemergeController.ts"
+  "apps/backend/src/controllers/jiraMigrationController.ts"
+  "apps/backend/src/controllers/scheduleCallController.ts"
+  "apps/backend/src/controllers/ticketController.ts"
+  "apps/backend/src/database/repositories/appPermissionRepository.ts"
+  "apps/backend/src/database/repositories/boardRepository.ts"
+  "apps/backend/src/database/repositories/callRepository.ts"
+  "apps/backend/src/database/repositories/callWhiteboardRepository.ts"
+  "apps/backend/src/database/repositories/collectionRepository.ts"
+  "apps/backend/src/database/repositories/noteTakerCallRepository.ts"
+  "apps/backend/src/database/repositories/reactionRepository.ts"
+  "apps/backend/src/database/repositories/userGroups.ts"
+  "apps/backend/src/sdlc/entityLinkService.ts"
+  "apps/backend/src/sdlc/SdlcHubService.ts"
+  "apps/backend/src/services/dynamicDashboard/componentWrites.ts"
+  "apps/backend/src/services/dynamicDashboard/dataSource/DataSourceService.ts"
+  "apps/backend/src/services/emailService.ts"
+  "apps/backend/src/services/messageClassification/vocabulary.ts"
+  "apps/backend/src/services/radar/radarRuleStore.ts"
+  "apps/backend/src/services/recurringCallService.ts"
+  "apps/backend/src/services/scheduledCallNotificationService.ts"
+  "apps/backend/src/services/shareAgentConversationService.ts"
+  "apps/backend/src/services/slackDeskService.ts"
+  "apps/backend/src/services/subTicketLinkService.ts"
+  "apps/backend/src/services/ticketService.ts"
+  "apps/backend/src/services/userActivationService.ts"
+  "apps/backend/src/services/userManagementService.ts"
+  "apps/backend/src/tags/deskTicket.ts"
+  "apps/backend/src/tags/service.ts"
+)
+
 # --- Interactive .$transaction( -------------------------------------------------------------
 # For every `.$transaction(` outside bypassAcl/, look at the first non-blank text after the
 # opening paren (which may be on a following line). `[` or `<expr>.map(` means the array form
@@ -67,6 +117,7 @@ done
 tx_files=$(grep -rlE '\.\$transaction\(' "$ROOT" --include='*.ts' 2>/dev/null \
   | grep -v "$ALLOWED_DIR" \
   | grep -vE "$EXCLUDED_RE" \
+  | grep -vFf <(printf '%s\n' "${TX_ALLOWED_FILES[@]/#/$REPO_ROOT/}") \
   || true)
 tx_hits=""
 for f in $tx_files; do

@@ -23,7 +23,8 @@ import { redisService } from '@/services/redisService';
 import { randomUUID } from 'crypto';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
-import { ContractError, controller, type HandlerInput, redirect, type Reply } from '@/framework/api';
+import { ContractError, controller, type HandlerInput, redirect, type Reply, type ControllerFn } from '@/framework/api';
+import { microsoftCallbackAsSystem, microsoftMobileExchangeAsSystem } from '@/bypassAcl/preAuthServices';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 const workspaceOutcome = (count: number): string =>
@@ -284,7 +285,10 @@ export class MicrosoftAuthController {
     };
   }
 
-  handleCallback = controller(api.authV2.microsoftCallback, async (input, reply) => {
+  handleCallback = controller(api.authV2.microsoftCallback, (input, reply) => microsoftCallbackAsSystem(this, input, reply));
+
+  /** handleCallback's handler. It runs before any session exists, so microsoftCallbackAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runHandleCallback: ControllerFn<typeof api.authV2.microsoftCallback, Record<never, never>> = async (input, reply) => {
     let resolvedPlatform: string = 'web';
     let peekedState: Awaited<ReturnType<typeof oauthStateServiceV2.validateState>> = null;
     let flowId = 'web-login';
@@ -673,7 +677,7 @@ export class MicrosoftAuthController {
           message: errorMessage,
         }));
     }
-  });
+  };
 
   /**
    * Electron code-exchange handler for Microsoft login.
@@ -1085,7 +1089,10 @@ export class MicrosoftAuthController {
    *
    * Body: { code: string, code_verifier: string, redirect_uri: string }
    */
-  exchangeMobile = controller(api.authV2.microsoftExchangeMobile, async (input, reply) => {
+  exchangeMobile = controller(api.authV2.microsoftExchangeMobile, (input, reply) => microsoftMobileExchangeAsSystem(this, input, reply));
+
+  /** exchangeMobile's handler. It runs before any session exists, so microsoftMobileExchangeAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runExchangeMobile: ControllerFn<typeof api.authV2.microsoftExchangeMobile, Record<never, never>> = async (input, reply) => {
     const flowId = 'native-mobile';
     const tag = (): string => authTag(flowId);
 
@@ -1343,5 +1350,5 @@ export class MicrosoftAuthController {
         message: errorMessage,
       });
     }
-  });
+  };
 }

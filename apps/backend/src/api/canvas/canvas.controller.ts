@@ -5,7 +5,6 @@ import { v4 as uuidv4 } from 'uuid';
 import { ContractError, controller } from '@/framework/api';
 import { DatabaseClient } from '@/database/client';
 import { withWorkspaceScope } from '@/database/tenant/context';
-import { fileTrackItemsTx } from '@/bypassAcl/transactions/sdlcTrackItemFiling';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { newConnectId, ConnectEntityType } from '@/database/connectGroup';
@@ -23,6 +22,7 @@ import { config } from '@/config/env';
 import { initializeYSweetDoc } from '@/utils/ysweetUtils';
 import { logger } from '@/utils/logger';
 import { uploadSingle } from '@/middleware/upload';
+import { fileTrackItemsTx } from '@/sdlc/entityLinkService';
 
 // ─── Canvas labels ──────────────────────────────────────────────────────────
 

@@ -4,13 +4,13 @@
  * other people's org_members rows, and the guest token check, which runs before any request user
  * exists. apps/core/guestUtils decides what the app may touch; everything else there runs as the bot.
  */
-import type { InstalledApps, OrgMember, Prisma } from '@prisma/client';
-import { AuthProvider, GuestEntity, OrgRole, UserStatus, WorkspaceRole } from '@xyne/shared';
+import type { InstalledApps, OrgMember } from '@prisma/client';
+import { GuestEntity } from '@xyne/shared';
 import type { GuestTokenClaims } from '@/apps/core/guestToken';
 import type { GuestApp } from '@/apps/core/guestUtils';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
-import { asService, transaction } from './base';
+import { asService } from './base';
 import type { DbTx, DbUser } from '@/database/db';
 
 /** Whether any org already has this email (org_members.email is unique across orgs). */
@@ -62,7 +62,7 @@ export function loadGuestTokenRows(claims: GuestTokenClaims): Promise<{
 
 // A guest's channel access is two rows (guest_access + channel_participants); the guest ACL
 // passes on either, so they are always added and removed together.
-async function grantChannel(
+export async function grantChannel(
   tx: DbTx,
   args: { workspaceId: string; userId: string; channelId: string; grantedBy: string; seenCutoff: Date | null },
 ): Promise<void> {
@@ -88,7 +88,7 @@ async function grantChannel(
   await repositories.channelParticipants.addParticipantInTransaction(tx, channelId, userId, args.seenCutoff);
 }
 
-async function revokeChannel(
+export async function revokeChannel(
   tx: DbTx,
   args: { workspaceId: string; userId: string; channelId: string },
 ): Promise<void> {
@@ -101,84 +101,4 @@ async function revokeChannel(
   if (removed.count > 0) {
     await tx.channelStats.updateMany({ where: { channelId }, data: { participantCount: { decrement: removed.count } } });
   }
-}
-
-/** The guest, its membership and channels commit together. */
-export function insertGuest(args: {
-  workspaceId: string;
-  orgId: string;
-  email: string;
-  displayName: string;
-  providerUserId: string;
-  grantedBy: string;
-  channelIds: string[];
-  seenCutoffs: Map<string, Date | null>;
-}): Promise<DbUser> {
-  return transaction(
-    ['OrgMember', 'User', 'GuestAccess', 'ChannelParticipant', 'ChannelUserStatus', 'ChannelStats'],
-    'app creates a guest: user, membership and channel grants must commit together',
-    db,
-    async (tx) => {
-      const member = await tx.orgMember.create({ data: { orgId: args.orgId, email: args.email, role: OrgRole.GUEST } });
-      const user = await tx.user.create({
-        data: {
-          email: args.email,
-          name: args.displayName,
-          displayName: args.displayName,
-          providerUserId: args.providerUserId,
-          authProvider: AuthProvider.API_KEY,
-          workspaceId: args.workspaceId,
-          role: WorkspaceRole.GUEST,
-          status: UserStatus.ACTIVE,
-          orgMemberId: member.memberId,
-        },
-      });
-      for (const channelId of args.channelIds) {
-        await grantChannel(tx, {
-          workspaceId: args.workspaceId,
-          userId: user.id,
-          channelId,
-          grantedBy: args.grantedBy,
-          seenCutoff: args.seenCutoffs.get(channelId) ?? null,
-        });
-      }
-      return user;
-    },
-  );
-}
-
-/** Profile, status and channel changes commit together. */
-export function applyGuestChanges(args: {
-  workspaceId: string;
-  user: DbUser;
-  data: Prisma.UserUpdateInput;
-  grantedBy: string;
-  add: string[];
-  remove: string[];
-  seenCutoffs: Map<string, Date | null>;
-}): Promise<DbUser> {
-  return transaction(
-    ['User', 'GuestAccess', 'ChannelParticipant', 'ChannelUserStatus', 'ChannelStats'],
-    'app updates its guest: profile and channel grants must commit together',
-    db,
-    async (tx) => {
-      const user =
-        Object.keys(args.data).length > 0
-          ? await tx.user.update({ where: { id: args.user.id }, data: args.data })
-          : args.user;
-      for (const channelId of args.add) {
-        await grantChannel(tx, {
-          workspaceId: args.workspaceId,
-          userId: user.id,
-          channelId,
-          grantedBy: args.grantedBy,
-          seenCutoff: args.seenCutoffs.get(channelId) ?? null,
-        });
-      }
-      for (const channelId of args.remove) {
-        await revokeChannel(tx, { workspaceId: args.workspaceId, userId: user.id, channelId });
-      }
-      return user;
-    },
-  );
 }

@@ -12,9 +12,10 @@ import { PRStatusEvent, BoardType, ActivityType, FLOW_STAGE_NAMES } from '@xyne/
 import { ticketStageTransitionService } from './stageTransition/ticketStageTransitionService';
 import { assertFlowStepSkippable } from '@/services/flowCascadeService';
 import { updateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
-import { bulkUpdateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
 import type { UnreadableString } from '@xyne/shared';
 import { descriptionActivityValue } from '@/utils/descriptionActivity';
+import { dualDeleteTicketTag } from '@/services/ticketTagDualWriteService';
+import { dualWriteTicketTags } from '@/services/ticketTagDualWriteService';
 
 export const prisma = DatabaseClient.getInstance();
 
@@ -520,7 +521,22 @@ export class TicketService {
       }
 
       try {
-        await bulkUpdateTicketTagsTx(toRemove, ticketId, toAdd, workspaceId);
+        await prisma.$transaction(async tx => {
+          if (toRemove.length > 0) {
+            await tx.ticketTag.deleteMany({
+              where: { ticketId, name: { in: toRemove } },
+            });
+            for (const name of toRemove) {
+              await dualDeleteTicketTag(ticketId, name, tx);
+            }
+          }
+          if (toAdd.length > 0) {
+            await tx.ticketTag.createMany({
+              data: toAdd.map(name => ({ name, ticketId, workspaceId })),
+            });
+            await dualWriteTicketTags(ticketId, toAdd, tx);
+          }
+        });
       } catch (error) {
         logger.error(
           `[TicketService] bulkUpdateTicketTags failed for ticket ${ticketId}:`,

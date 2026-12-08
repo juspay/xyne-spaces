@@ -5,8 +5,6 @@ import { DatabaseClient } from '@/database/client';
 import { v4 as uuidv4 } from 'uuid';
 import { queryCollectionFolderTree } from '@/bypassAcl/collectionServices';
 import { updateCollectionTx } from '@/bypassAcl/transactions/collectionRepository';
-import { createItemVersionTx } from '@/bypassAcl/transactions/collectionRepository';
-import { restoreItemVersionTx } from '@/bypassAcl/transactions/collectionRepository';
 import type { Db, DbCollection, DbMessageAttachment } from '@/database/db';
 
 type WithAttachment = { attachment: DbMessageAttachment | null };
@@ -486,14 +484,61 @@ export class CollectionRepository {
             select: { rootCollectionId: true, collectionId: true, fileId: true, ownerId: true, name: true, versionNumber: true },
         });
 
-        return await createItemVersionTx(this, data, current);
+        return await this.db.$transaction(async (tx) => {
+            await tx.collectionItem.update({
+                where: { id: data.currentItemId },
+                data: { isLatest: false },
+            });
+
+            const newItem = await tx.collectionItem.create({
+                data: {
+                    rootCollectionId: current.rootCollectionId,
+                    collectionId: current.collectionId,
+                    workspaceId: data.workspaceId,
+                    fileId: current.fileId,
+                    ownerId: current.ownerId,
+                    name: current.name,
+                    uploadedById: data.uploadedById,
+                    versionNumber: current.versionNumber + 1,
+                    isLatest: true,
+                    ingestionStatus: data.ingestionStatus,
+                    createdAt: new Date(),
+                },
+            });
+
+            await tx.messageAttachment.create({
+                data: {
+                    entityType: AttachmentEntityType.COLLECTION,
+                    entityId: newItem.id,
+                    workspaceId: data.workspaceId,
+                    storageProvider: 'GCS',
+                    originalFilename: current.name,
+                    mimetype: data.mimeType,
+                    size: Number(data.fileSize),
+                    url: data.storageKey,
+                    uploadedByUserId: data.uploadedById,
+                    createdBy: data.uploadedById,
+                },
+            });
+
+            return newItem;
+        });
     }
 
     /**
      * Restore a version: flip isLatest between current latest and target version
      */
     async restoreItemVersion(currentItemId: string, targetVersionId: string): Promise<CollectionItem> {
-        return await restoreItemVersionTx(this, currentItemId, targetVersionId);
+        return await this.db.$transaction(async (tx) => {
+            await tx.collectionItem.update({
+                where: { id: currentItemId },
+                data: { isLatest: false },
+            });
+            return await tx.collectionItem.update({
+                where: { id: targetVersionId },
+                data: { isLatest: true },
+            });
+        });
     }
 
     /**

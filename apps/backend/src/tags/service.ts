@@ -5,10 +5,7 @@ import { TagsConfigShapeSchema } from './schema';
 import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG } from './deskEmail';
 import { syncTicketTagsFromEmail } from './deskTicket';
 import type { CategoryCatalogEntry, CategoryConfig, GeneratedTag, PersistedTag, TagsConfigShape } from './types';
-import { updateConfigTx } from '@/bypassAcl/transactions/tagsService';
 import { upsertConfigTx } from '@/bypassAcl/transactions/tagsService';
-import { updateTagTx } from '@/bypassAcl/transactions/tagsService';
-import { setManualTagsTx } from '@/bypassAcl/transactions/tagsService';
 import { replaceTagsForCategoriesTx } from '@/bypassAcl/transactions/tagsService';
 
 export class TagServiceError extends Error {
@@ -56,7 +53,23 @@ export class TagService {
     newConfig: TagsConfigShape,
     updatedBy?: string | null,
   ): Promise<TagsConfig> {
-    return updateConfigTx(configKey, updatedBy, newConfig);
+    return tagRepository.getDb().$transaction(async (tx) => {
+      const existing = await tagRepository.getActiveConfigByKey(configKey, tx);
+      if (!existing) {
+        throw new TagServiceError(`No active config found for configKey "${configKey}"`, 404);
+      }
+
+      await tagRepository.softDeleteConfigRow(existing.id, updatedBy, tx);
+
+      return tagRepository.insertConfigRow({
+        configKey,
+        sourceType: existing.sourceType,
+        workspaceId: existing.workspaceId,
+        config: newConfig as unknown as Prisma.InputJsonValue,
+        createdBy: existing.createdBy,
+        updatedBy,
+      }, tx);
+    });
   }
 
   async upsertConfig(
@@ -173,7 +186,31 @@ export class TagService {
     this.assertTagNameFormat(oldTag, 'Tag');
     this.assertTagNameFormat(newTag, 'Tag');
 
-    const updated = await updateTagTx(sourceId, sourceType, tagCategory, oldTag, this, configKey, override, updatedBy, newTag);
+    const updated = await tagRepository.getDb().$transaction(async (tx) => {
+      const existing = await tagRepository.findActiveTag(sourceId, sourceType, tagCategory, oldTag, tx);
+      if (!existing) {
+        throw new TagServiceError(
+          `No active tag "${oldTag}" found for ${sourceType}/${sourceId} in category "${tagCategory}"`,
+          404,
+        );
+      }
+
+      await this.assertManualCategoryOrOverride(configKey, tagCategory, override);
+
+      await tagRepository.softDeleteTagRow(existing.id, updatedBy, tx);
+
+      return tagRepository.insertTagRow({
+        sourceId,
+        sourceType,
+        workspaceId: existing.workspaceId,
+        configKey: existing.configKey,
+        tagCategory,
+        tag: newTag,
+        method: existing.method as TagMethod,
+        createdBy: existing.createdBy,
+        updatedBy,
+      }, tx);
+    });
 
     if (sourceType === DESK_EMAIL_SOURCE_TYPE) void syncTicketTagsFromEmail(sourceId);
 
@@ -266,7 +303,35 @@ export class TagService {
     }
     await this.assertManualCategoryOrOverride(configKey, tagCategory, override);
 
-    const result = await setManualTagsTx(sourceId, sourceType, tagCategory, tags, userId, workspaceId, configKey);
+    const result = await tagRepository.getDb().$transaction(async (tx) => {
+      const current = await tagRepository.findActiveTags(sourceId, sourceType, tagCategory, tx);
+      const currentTagValues = new Set(current.map((row) => row.tag));
+      const desiredTagValues = new Set(tags);
+
+      const toAdd = tags.filter((tag) => !currentTagValues.has(tag));
+      const toRemove = current.filter((row) => !desiredTagValues.has(row.tag));
+
+      for (const row of toRemove) {
+        await tagRepository.softDeleteTagRow(row.id, userId, tx);
+      }
+
+      for (const tag of toAdd) {
+        await tagRepository.insertTagRow({
+          sourceId,
+          sourceType,
+          workspaceId,
+          configKey,
+          tagCategory,
+          tag,
+          method: TagMethod.MANUAL,
+          createdBy: userId,
+          updatedBy: userId,
+        }, tx);
+      }
+
+      const updated = await tagRepository.findActiveTags(sourceId, sourceType, tagCategory, tx);
+      return updated.map((row) => ({ tagCategory: row.tagCategory, tag: row.tag, method: row.method as TagMethod }));
+    });
 
     if (sourceType === DESK_EMAIL_SOURCE_TYPE) void syncTicketTagsFromEmail(sourceId);
 

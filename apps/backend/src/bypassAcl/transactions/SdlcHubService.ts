@@ -3,16 +3,15 @@ import type { SdlcActor } from '@/sdlc/types';
 import { AppError } from '@/middleware/errorHandler';
 import { sdlcCanvasParticipants } from '@/sdlc/sdlcCanvasAccess';
 import { newConnectId, createConnectGroupForEntity, ConnectEntityType } from '@/database/connectGroup';
-import { ensureHubKnowledgeFolder, placeHubItem, ensureHubWikiFolder, ensureRepositoryWikiFolder } from '@/sdlc/hubFolders';
+import { ensureHubKnowledgeFolder, placeHubItem } from '@/sdlc/hubFolders';
 import { ensureLink, refileFolderEdges } from '@/sdlc/entityLinkService';
-import { SdlcHubService, SDLC_FOLDERS, channelRepository, linkRelatedCanvases } from '@/sdlc/SdlcHubService';
+import { SdlcHubService, linkRelatedCanvases } from '@/sdlc/SdlcHubService';
 import { type ParsedRepository, sdlcVcs } from '@/sdlc/vcs';
-import { BoardType, CanvasVisibility, isSdlcTreeItemType, SDLC_CONTAINMENT_RELATION, SDLC_TRACK_FLAT_RELATION, SDLC_HUB_KNOWLEDGE_ARTIFACT_TYPE, SDLC_ARTIFACT_REPOSITORY_RELATION, SDLC_TRACK_MEMBERSHIP_RELATION, ChannelAddUserPolicy, ChannelRole, ChannelScopeType, ChannelType, ChannelVisibility, normalizeChannelName, validateChannelName, SDLC_MEMBERSHIP_RELATION, type UnreadableString } from '@xyne/shared';
+import { CanvasVisibility, isSdlcTreeItemType, SDLC_CONTAINMENT_RELATION, SDLC_TRACK_FLAT_RELATION, SDLC_HUB_KNOWLEDGE_ARTIFACT_TYPE, SDLC_ARTIFACT_REPOSITORY_RELATION, SDLC_TRACK_MEMBERSHIP_RELATION } from '@xyne/shared';
 import { Prisma } from '@prisma/client';
 import { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { randomUUID } from 'crypto';
 import type { TransactionClient } from '@/sdlc/SdlcHubService';
-
 
 export function createRepositoryTx(self: SdlcHubService, input: { projectId: string; url: string; name?: string | undefined; baseBranch?: string | undefined; credentialId?: string | undefined; }, actor: SdlcActor, parsedRepository: ParsedRepository, canonicalUrl: string, name: string) {
   return transaction(['ChannelParticipant', 'Project', 'Repo', 'ResourceAccess', 'User'], 'createRepository: project check, duplicate check and repo create must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
@@ -63,32 +62,6 @@ export function createRepositoryTx(self: SdlcHubService, input: { projectId: str
       projectId: project.id,
     };
   });
-}
-export function createChannelTx(self: SdlcHubService, input: { name: string; projectId: string; repoIds: string[]; }, actor: SdlcActor) {
-  return transaction(['Board', 'CanvasFolder', 'Channel', 'ChannelBoardMapping', 'ChannelParticipant', 'ChannelStats', 'ChannelUserStatus', 'Project', 'Repo', 'ResourceAccess', 'SdlcEntityLink', 'SdlcFolder', 'User'], 'createChannel: project check, channel plus board-mapping/folder rows and repo links must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
-    const project = await tx.project.findFirst({
-      where: { id: input.projectId, workspaceId: actor.workspaceId },
-      select: { id: true },
-    });
-    if (!project) {
-      throw new AppError('Project not found', 404);
-    }
-    await self.requireProjectBoardAccess(tx, actor, project.id);
-
-    const channelId = await createSdlcChannel(tx, actor, {
-      projectId: project.id,
-      name: input.name,
-    });
-
-    const repoIds = await attachRepositoriesToChannel(tx, actor, channelId, input.repoIds);
-
-    return { id: channelId, name: input.name.trim(), projectId: project.id, repoIds };
-  });
-}
-export function addChannelRepositoriesTx(self: SdlcHubService, actor: SdlcActor, channelId: string, repoIds: string[]) {
-  return transaction(['Channel', 'Repo', 'SdlcEntityLink', 'SdlcFolder'], 'addChannelRepositories: channel repo links and hub/wiki folder rows must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => ({
-    repoIds: await attachRepositoriesToChannel(tx, actor, channelId, repoIds),
-  }));
 }
 export function createArtifactFromClawTx(self: SdlcHubService, actor: SdlcActor, input: { title: string; folderId: string; markdown: string; channelId?: string | undefined; trackId?: string | undefined; trackFolderId?: string | undefined; repoId?: string | undefined; repoIds?: string[] | undefined; relatedCanvasIds?: string[] | undefined; }, content: BlockNoteBlock[], channelId: string, folder: { id: string; name: string }, projectId: string, repo: { id: string } | null, hubKnowledge: boolean, trackFolderId: string | undefined, repoIds: string[]) {
   return transaction(['Canvas', 'CanvasParticipant', 'SdlcArtifact', 'SdlcEntityLink', 'SdlcFolder', 'ConnectGroup'], 'createArtifactFromClaw: canvas, artifact, track/repo links and hub placement must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
@@ -161,7 +134,7 @@ export function adoptCanvasAsArtifactTx(self: SdlcHubService, actor: SdlcActor, 
   });
 }
 
-async function placeHubKnowledge(tx: TransactionClient, actor: SdlcActor, channelId: string, canvasId: string) {
+export async function placeHubKnowledge(tx: TransactionClient, actor: SdlcActor, channelId: string, canvasId: string) {
   const actorRef = { workspaceId: actor.workspaceId, userId: actor.userId };
   const knowledgeFolderId = await ensureHubKnowledgeFolder(tx, actorRef, channelId);
   await placeHubItem(tx, actorRef, {
@@ -243,18 +216,6 @@ async function fileArtifactTx(tx: TransactionClient, actor: SdlcActor, channelId
   await linkRelatedCanvases(tx, actor, channelId, canvasId, opts.relatedCanvasIds);
 }
 
-export function updateArtifactTitleOrLinksTx(self: SdlcHubService, actor: SdlcActor, channelId: string, existing: { id: string; viewAccessId: string | null; title: UnreadableString }, input: { title?: string | undefined; relatedCanvasIds?: string[] | undefined }) {
-  return transaction(['Canvas', 'SdlcEntityLink'], 'updateArtifactFromClaw (title/links only): canvas title update and related-canvas links must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
-    await linkRelatedCanvases(tx, actor, channelId, existing.id, input.relatedCanvasIds);
-    if (!input.title) return existing;
-    return tx.canvas.update({
-      where: { id: existing.id },
-      data: { title: input.title, lastEditedBy: actor.userId, lastEditedAt: new Date() },
-      select: { id: true, viewAccessId: true },
-    });
-  });
-}
-
 export function writeArtifactContentTx(self: SdlcHubService, actor: SdlcActor, channelId: string, canvasId: string, content: BlockNoteBlock[], extra: { title?: string | undefined; repoId?: string | undefined; relatedCanvasIds?: string[] | undefined }) {
   return transaction(['Canvas', 'SdlcArtifact', 'SdlcEntityLink'], 'writeArtifactContent: canvas content, artifact upsert and related-canvas links must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     const canvas = await tx.canvas.update({
@@ -320,66 +281,6 @@ export function createTrackTx(self: SdlcHubService, actor: SdlcActor, input: { n
   });
 }
 
-  /** The private channel a hub lives in, plus its starting artifact-type folders. */
-export function moveArtifactFromClawTx(self: SdlcHubService, actor: SdlcActor, channelId: string, input: { canvasId: string; parentId: string; folderId?: string | undefined }, toRoot: boolean) {
-  return transaction(['Canvas', 'SdlcEntityLink'], 'moveArtifactFromClaw: the type, the old containment edge, the new one and the folder edges that follow must commit atomically; tx is not ACL-wrapped', self.prisma, async tx => {
-    if (input.folderId) {
-      await tx.canvas.update({ where: { id: input.canvasId }, data: { folderId: input.folderId } });
-    }
-    await tx.sdlcEntityLink.deleteMany({
-      where: {
-        channelId,
-        relationType: SDLC_CONTAINMENT_RELATION,
-        targetType: 'CANVAS',
-        targetId: input.canvasId,
-      },
-    });
-    await ensureLink(
-      tx,
-      {
-        channelId,
-        sourceType: toRoot ? 'TRACK' : 'FOLDER',
-        sourceId: input.parentId,
-        targetType: 'CANVAS',
-        targetId: input.canvasId,
-        relationType: SDLC_CONTAINMENT_RELATION,
-      },
-      { workspaceId: actor.workspaceId, userId: actor.userId }
-    );
-    await refileFolderEdges(
-      tx,
-      {
-        channelId,
-        item: { type: 'CANVAS', id: input.canvasId },
-        parent: { type: toRoot ? 'TRACK' : 'FOLDER', id: input.parentId },
-      },
-      { workspaceId: actor.workspaceId, userId: actor.userId }
-    );
-  });
-}
-
-/** Takes a track artifact out of its track and files it as Hub Knowledge, like creating one there. */
-export function moveArtifactToHubKnowledgeTx(self: SdlcHubService, actor: SdlcActor, channelId: string, canvasId: string, folderId: string) {
-  return transaction(['Canvas', 'SdlcArtifact', 'SdlcEntityLink', 'SdlcFolder'], 'moveArtifactToHubKnowledge: leaving the track, the type and the Hub Knowledge placement must commit atomically; tx is not ACL-wrapped', self.prisma, async tx => {
-    await tx.sdlcEntityLink.deleteMany({
-      where: {
-        channelId,
-        relationType: { in: [SDLC_CONTAINMENT_RELATION, SDLC_TRACK_FLAT_RELATION] },
-        targetType: 'CANVAS',
-        targetId: canvasId,
-      },
-    });
-    await refileFolderEdges(
-      tx,
-      { channelId, item: { type: 'CANVAS', id: canvasId }, parent: null },
-      { workspaceId: actor.workspaceId, userId: actor.userId }
-    );
-    await tx.canvas.update({ where: { id: canvasId }, data: { folderId } });
-    await tx.sdlcArtifact.update({ where: { artifactId: canvasId }, data: { artifactType: SDLC_HUB_KNOWLEDGE_ARTIFACT_TYPE } });
-    await placeHubKnowledge(tx, actor, channelId, canvasId);
-  });
-}
-
 /**
  * Removes a content link. When it filed an item into a folder, the item leaves the
  * folders it was under, taking everything beneath it along.
@@ -399,192 +300,3 @@ export function unlinkContextTx(self: SdlcHubService, actor: SdlcActor, channelI
     return removed.count;
   });
 }
-
-export function createTrackFolderFromClawTx(self: SdlcHubService, actor: SdlcActor, input: { channelId: string; trackId: string; name: string; parentTrackFolderId?: string | undefined }) {
-  const actorRef = { workspaceId: actor.workspaceId, userId: actor.userId };
-  return transaction(['SdlcEntityLink', 'SdlcFolder'], 'createTrackFolderFromClaw: folder create, its containment and track edges and its folder edges must commit atomically; tx is not ACL-wrapped', self.prisma, async tx => {
-    const folder = await tx.sdlcFolder.create({
-      data: { workspaceId: actor.workspaceId, name: input.name, createdBy: actor.userId },
-      select: { id: true, name: true },
-    });
-    await ensureLink(
-      tx,
-      {
-        channelId: input.channelId,
-        sourceType: input.parentTrackFolderId ? 'FOLDER' : 'TRACK',
-        sourceId: input.parentTrackFolderId ?? input.trackId,
-        targetType: 'FOLDER',
-        targetId: folder.id,
-        relationType: SDLC_CONTAINMENT_RELATION,
-      },
-      actorRef
-    );
-    await ensureLink(
-      tx,
-      {
-        channelId: input.channelId,
-        sourceType: 'TRACK',
-        sourceId: input.trackId,
-        targetType: 'FOLDER',
-        targetId: folder.id,
-        relationType: SDLC_TRACK_FLAT_RELATION,
-      },
-      actorRef
-    );
-    await refileFolderEdges(
-      tx,
-      {
-        channelId: input.channelId,
-        item: { type: 'FOLDER', id: folder.id },
-        parent: input.parentTrackFolderId
-          ? { type: 'FOLDER', id: input.parentTrackFolderId }
-          : { type: 'TRACK', id: input.trackId },
-      },
-      actorRef
-    );
-    return { ...folder, trackId: input.trackId, parentId: input.parentTrackFolderId ?? input.trackId };
-  });
-}
-
-export async function createSdlcChannel(tx: TransactionClient, actor: SdlcActor, input: { projectId: string; name: string }): Promise<string> {
-    const name = normalizeChannelName(input.name.trim());
-    const nameError = validateChannelName(name);
-    if (nameError) {
-      throw new AppError(nameError, 400);
-    }
-    if (await channelRepository.checkDuplicateName(name, actor.workspaceId)) {
-      throw new AppError(`Channel with name "${name}" already exists.`, 409);
-    }
-
-    const channelId = randomUUID();
-    const now = new Date();
-    // Slack Connect: the channel is a shareable entity → its own connectId + a private connect_group row.
-    const connectId = newConnectId();
-
-    await tx.channel.create({
-      data: {
-        id: channelId,
-        name,
-        description: `Private SDLC workspace for ${name}`,
-        type: ChannelType.SDLC,
-        scopeType: ChannelScopeType.DEFAULT,
-        visibility: ChannelVisibility.PRIVATE,
-        createdBy: actor.userId,
-        projectId: input.projectId,
-        workspaceId: actor.workspaceId,
-        connectId,
-        participantCount: 1,
-        addUserPolicy: ChannelAddUserPolicy.ADMINS_ONLY,
-        showTicketsTabTicketsInChat: false,
-        metadata: {},
-        channelStats: {
-          create: {
-            workspaceId: actor.workspaceId,
-            lastActivityAt: now,
-            participantCount: 1,
-            addUserPolicy: ChannelAddUserPolicy.ADMINS_ONLY,
-          },
-        },
-        participants: {
-          create: {
-            workspaceId: actor.workspaceId,
-            userId: actor.userId,
-            role: ChannelRole.ADMIN,
-          },
-        },
-        participantsStatus: {
-          create: {
-            workspaceId: actor.workspaceId,
-            userId: actor.userId,
-            isDeleted: false,
-            updatedAt: now,
-          },
-        },
-      },
-    });
-    await createConnectGroupForEntity(tx, {
-      entityType: ConnectEntityType.CHANNEL,
-      entityId: channelId,
-      hostWorkspaceId: actor.workspaceId,
-      connectId,
-    });
-
-    // Dual-write: mirror the channel→project board set into ChannelBoardMapping so
-    // downstream consumers resolve boards via the mapping, not channel.projectId.
-    // SDLC channels always have a project; default = oldest board. Release boards
-    // belong to the hub whose release config owns them, which links them itself.
-    const boards = await tx.board.findMany({
-      where: { projectId: input.projectId, boardType: { not: BoardType.RELEASE } },
-      orderBy: { createdAt: 'asc' },
-      select: { id: true },
-    });
-    if (boards.length > 0) {
-      await tx.channelBoardMapping.createMany({
-        data: boards.map((board: { id: string }, index: number) => ({
-          id: randomUUID(),
-          channelId,
-          boardId: board.id,
-          workspaceId: actor.workspaceId,
-          isDefault: index === 0,
-          createdBy: actor.userId,
-          createdAt: now,
-          updatedAt: now,
-        })),
-        skipDuplicates: true,
-      });
-    }
-
-    await tx.canvasFolder.createMany({
-      data: SDLC_FOLDERS.map((folderName: string) => ({
-        id: randomUUID(),
-        workspaceId: actor.workspaceId,
-        projectId: input.projectId,
-        channelId,
-        name: folderName,
-        createdBy: actor.userId,
-      })),
-    });
-
-    return channelId;
-  }
-
-export async function attachRepositoriesToChannel(tx: TransactionClient, actor: SdlcActor, channelId: string, repoIds: readonly string[]): Promise<string[]> {
-    const unique = [...new Set(repoIds)];
-    if (unique.length === 0) return [];
-
-    const channel = await tx.channel.findFirst({
-      where: { id: channelId, workspaceId: actor.workspaceId },
-      select: { projectId: true },
-    });
-    if (!channel?.projectId) {
-      throw new AppError('SDLC hub not found', 404);
-    }
-    const repos = await tx.repo.findMany({
-      where: { id: { in: unique }, workspaceId: actor.workspaceId, projectId: { not: null } },
-      select: { id: true, name: true },
-    });
-    if (repos.length !== unique.length) {
-      throw new AppError('One or more repositories were not found in this workspace', 404);
-    }
-
-    await tx.sdlcEntityLink.createMany({
-      data: repos.map((repo: { id: string; name: string }) => ({
-        workspaceId: actor.workspaceId,
-        channelId,
-        sourceType: 'CHANNEL',
-        sourceId: channelId,
-        targetType: 'REPOSITORY',
-        targetId: repo.id,
-        relationType: SDLC_MEMBERSHIP_RELATION,
-        createdBy: actor.userId,
-      })),
-      skipDuplicates: true,
-    });
-    await ensureHubKnowledgeFolder(tx, actor, channelId);
-    await ensureHubWikiFolder(tx, actor, channelId);
-    for (const repo of repos) {
-      await ensureRepositoryWikiFolder(tx, actor, channelId, repo);
-    }
-
-    return repos.map((repo: { id: string; name: string }) => repo.id);
-  }

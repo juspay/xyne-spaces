@@ -3,7 +3,6 @@ import { AppPermissionRepository, Tx, AvailablePermissionIdNameType, toScope, In
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { AppPermissionStatus, AppPermissionType } from '@xyne/shared';
 
-
 export function setAppPermissionsTx(self: AppPermissionRepository, appId: string, parsed: { name: string; type: AppPermissionType; }[], scopes: string[]) {
   return transaction(['AppPermission', 'AvailableAppPermission'], 'setAppPermissions: app permission wipe and recreate from the permission catalog must commit atomically; tx is not ACL-wrapped', self.db, async (tx: Tx) => {
     await tx.appPermission.deleteMany({ where: { appId } });
@@ -83,63 +82,6 @@ export function setInstalledPermissionsTx(self: AppPermissionRepository, parsed:
           status: AppPermissionStatus.UNAPPROVED,
         })),
         skipDuplicates: true,
-      });
-    }
-  });
-}
-export function activateInstalledPermissionsTx(self: AppPermissionRepository, installedAppId: string) {
-  return transaction(['InstalledAppPermission'], 'activateInstalledPermissions: pending-delete removal and unapproved approval must commit atomically; tx is not ACL-wrapped', self.db, async (tx: Tx) => {
-    await tx.installedAppPermission.deleteMany({
-      where: { installedAppId, status: AppPermissionStatus.PENDINGDELETE },
-    });
-    await tx.installedAppPermission.updateMany({
-      where: { installedAppId, status: AppPermissionStatus.UNAPPROVED },
-      data: { status: AppPermissionStatus.APPROVED },
-    });
-  });
-}
-export function syncFromAppApprovedTx(self: AppPermissionRepository, appId: string, installedAppId: string) {
-  return transaction(['AppPermission', 'InstalledAppPermission'], 'syncFromAppApproved: installed permission sync from approved template grants must commit atomically; tx is not ACL-wrapped', self.db, async (tx: Tx) => {
-    const grants = await tx.appPermission.findMany({
-      where: { appId },
-      select: { permissionId: true },
-    });
-    const wantedIds = grants.map((g) => g.permissionId);
-    const wantedSet = new Set(wantedIds);
-
-    const existing = await tx.installedAppPermission.findMany({
-      where: { installedAppId },
-      select: { id: true, permissionId: true },
-    });
-    const existingSet = new Set(existing.map((e) => e.permissionId));
-
-    // Remove install permissions the template no longer has.
-    const removeIds = existing.filter((e) => !wantedSet.has(e.permissionId)).map((e) => e.id);
-    if (removeIds.length > 0) {
-      await tx.installedAppPermission.deleteMany({ where: { id: { in: removeIds } } });
-    }
-
-    // Add template permissions missing from the install, as APPROVED.
-    const toAdd = wantedIds.filter((id) => !existingSet.has(id));
-    if (toAdd.length > 0) {
-      const workspaceId = currentWorkspaceId();
-      if (!workspaceId) throw new Error('workspaceId required: no tenant context');
-      await tx.installedAppPermission.createMany({
-        data: toAdd.map((permissionId) => ({
-          installedAppId,
-          permissionId,
-          workspaceId,
-          status: AppPermissionStatus.APPROVED,
-        })),
-        skipDuplicates: true,
-      });
-    }
-
-    // Approve everything that remains from the template (clears any UNAPPROVED/PENDINGDELETE).
-    if (wantedIds.length > 0) {
-      await tx.installedAppPermission.updateMany({
-        where: { installedAppId, permissionId: { in: wantedIds } },
-        data: { status: AppPermissionStatus.APPROVED },
       });
     }
   });

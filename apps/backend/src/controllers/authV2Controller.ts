@@ -43,7 +43,8 @@ import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper'
 import { redisService } from '@/services/redisService';
 import { randomUUID } from 'crypto';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
-import { ContractError, controller, type CookieWriter, redirect } from '@/framework/api';
+import { ContractError, controller, type CookieWriter, redirect, type ControllerFn } from '@/framework/api';
+import { electronExchangeAsSystem, googleCallbackAsSystem, refreshSessionAsSystem, googleElectronCodeExchangeAsSystem, googleMobileCodeExchangeAsSystem, loginWorkspaceAsSystem, createOrgAsSystem } from '@/bypassAcl/preAuthServices';
 import { orgCreationEnabled, resourceAccess } from '@/framework/dashboardAccess';
 
 const orgCreationIsEnabled = orgCreationEnabled();
@@ -169,7 +170,10 @@ export class AuthV2Controller {
    * (xyne-spaces://auth/callback) and a single POST endpoint for both
    * Google and Microsoft logins.
    */
-  dispatchElectronExchange = controller(api.auth.exchangeElectron, async (input, reply) => {
+  dispatchElectronExchange = controller(api.auth.exchangeElectron, (input, reply) => electronExchangeAsSystem(this, input, reply));
+
+  /** dispatchElectronExchange's handler. It runs before any session exists, so electronExchangeAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runDispatchElectronExchange: ControllerFn<typeof api.auth.exchangeElectron, Record<never, never>> = async (input, reply) => {
     const requestId = `ELECTRON_EXCHANGE_DISPATCH_${Date.now()}`;
     const state = typeof input.body?.state === 'string' ? input.body.state.trim() : '';
 
@@ -189,7 +193,7 @@ export class AuthV2Controller {
     }
 
     return this.exchangeElectronCode.fn(input, reply);
-  });
+  };
 
   private getGoogleRedirectUri(req: CookieRequest): string {
     return resolveConfiguredOAuthRedirectUrl(
@@ -316,7 +320,10 @@ export class AuthV2Controller {
   /** `authV2.login`: the same as `initiateLogin`. */
   v2Login = controller(api.authV2.login, (input, reply) => this.initiateLogin.fn(input, reply));
 
-  handleCallback = controller(api.auth.exchange, async (input, reply) => {
+  handleCallback = controller(api.auth.exchange, (input, reply) => googleCallbackAsSystem(this, input, reply));
+
+  /** handleCallback's handler. It runs before any session exists, so googleCallbackAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runHandleCallback: ControllerFn<typeof api.auth.exchange, Record<never, never>> = async (input, reply) => {
     // Placeholder until the OAuth state is decoded and the real flowId (minted in
     // initiateLogin) is adopted. `web-login` marks these early, pre-resolution lines.
     let flowId = 'web-login';
@@ -599,7 +606,7 @@ export class AuthV2Controller {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       return redirect(`${frontendUrl}?error=callback_failed&message=${encodeURIComponent(errorMessage)}`);
     }
-  });
+  };
 
   /** `authV2.callback`: the same as `handleCallback`. */
   v2Callback = controller(api.authV2.callback, (input, reply) => this.handleCallback.fn(input, reply));
@@ -610,7 +617,10 @@ export class AuthV2Controller {
    * it, otherwise from the session's latest access row. Any failure is a 401 → the client goes to login. No provider token check: revocation
    * is the auth session's status/expiry plus the member's and user's own state.
    */
-  refreshSession = controller(api.auth.refreshSession, async (input, reply) => {
+  refreshSession = controller(api.auth.refreshSession, (input, reply) => refreshSessionAsSystem(this, input, reply));
+
+  /** refreshSession's handler. It runs before any session exists, so refreshSessionAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runRefreshSession: ControllerFn<typeof api.auth.refreshSession, Record<never, never>> = async (input, reply) => {
     const requestId = `REFRESH_${Date.now()}`;
 
     try {
@@ -699,9 +709,12 @@ export class AuthV2Controller {
         message: 'Internal server error',
       });
     }
-  });
+  };
 
-  exchangeElectronCode = controller(api.authV2.exchangeElectron, async (input, reply) => {
+  exchangeElectronCode = controller(api.authV2.exchangeElectron, (input, reply) => googleElectronCodeExchangeAsSystem(this, input, reply));
+
+  /** exchangeElectronCode's handler. It runs before any session exists, so googleElectronCodeExchangeAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runExchangeElectronCode: ControllerFn<typeof api.authV2.exchangeElectron, Record<never, never>> = async (input, reply) => {
     let flowId = 'electron-login';
     const tag = (): string => authTag(flowId);
 
@@ -1010,9 +1023,12 @@ export class AuthV2Controller {
         message: 'Internal server error',
       });
     }
-  });
+  };
 
-  exchangeMobileCode = controller(api.authV2.exchangeMobile, async (input, reply) => {
+  exchangeMobileCode = controller(api.authV2.exchangeMobile, (input, reply) => googleMobileCodeExchangeAsSystem(this, input, reply));
+
+  /** exchangeMobileCode's handler. It runs before any session exists, so googleMobileCodeExchangeAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runExchangeMobileCode: ControllerFn<typeof api.authV2.exchangeMobile, Record<never, never>> = async (input, reply) => {
     // Native mobile carries no OAuth state (PKCE happens in the Google SDK), so there is no
     // flowId to recover — it stays `native-mobile` (set once native is detected below). The
     // web-mobile branch DOES have state and adopts its real flowId after validation.
@@ -1323,7 +1339,7 @@ export class AuthV2Controller {
         return redirect(`${frontendUrl}?error=callback_failed&message=${encodeURIComponent(errorMessage)}`);
       }
     }
-  });
+  };
 
   logout = controller(api.auth.logout, async (input, reply) => {
     const requestId = `LOGOUT_${Date.now()}`;
@@ -1381,7 +1397,10 @@ export class AuthV2Controller {
    * Login to a specific workspace
    * POST /api/auth/login-workspace
    */
-  loginWorkspace = controller(api.auth.loginWorkspace, async (input, reply) => {
+  loginWorkspace = controller(api.auth.loginWorkspace, (input, reply) => loginWorkspaceAsSystem(this, input, reply));
+
+  /** loginWorkspace's handler. It runs before any session exists, so loginWorkspaceAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runLoginWorkspace: ControllerFn<typeof api.auth.loginWorkspace, Record<never, never>> = async (input, reply) => {
     const platform = this.detectPlatform(input);
     try {
       const { workspaceId } = input.body;
@@ -1600,13 +1619,16 @@ export class AuthV2Controller {
         message: 'Internal server error',
       });
     }
-  });
+  };
 
   /**
    * Create a new organization and workspace
    * POST /api/auth/create-org
    */
-  createOrg = controller(api.auth.createOrg, { checks: { orgCreation: orgCreationIsEnabled } }, async (input, reply) => {
+  createOrg = controller(api.auth.createOrg, { checks: { orgCreation: orgCreationIsEnabled } }, (input, reply) => createOrgAsSystem(this, input, reply));
+
+  /** createOrg's handler. It runs before any session exists, so createOrgAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runCreateOrg: ControllerFn<typeof api.auth.createOrg, { orgCreation: typeof orgCreationIsEnabled }> = async (input, reply) => {
     try {
       const { orgName, workspaceName } = input.body as { orgName: string; workspaceName: string };
 
@@ -1741,7 +1763,7 @@ export class AuthV2Controller {
         message: 'Internal server error'
       });
     }
-  });
+  };
 
   /**
    * Get all workspaces the authenticated user belongs to (by email)

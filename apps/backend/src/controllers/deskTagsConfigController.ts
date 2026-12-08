@@ -8,8 +8,11 @@ import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { EmailClassificationRepository } from '@/database/repositories/emailClassificationRepository';
 import { EmailRepository } from '@/database/repositories/emailRepository';
 import { syncTicketTagsFromEmail } from '@/tags/deskTicket';
-import { addDeskEmailTagTx } from '@/bypassAcl/transactions/deskTagsConfigController';
 import { ContractError, controller } from '@/framework/api';
+import { advisoryXactLock } from '@/bypassAcl/lockServices';
+import { TagServiceError } from '@/tags/service';
+import { TagMethod } from '@xyne/shared';
+import { db } from '@/database/client';
 
 export class DeskTagsConfigController {
   private channelParticipantRepo = new ChannelParticipantRepository();
@@ -121,7 +124,50 @@ export class DeskTagsConfigController {
 
       // Advisory lock scoped to (sourceType, sourceId, category) serializes concurrent
       // manual tag adds for the same entity+category without requiring serializable isolation.
-      await addDeskEmailTagTx(emailId, category, tag, catConfig, workspaceId, configKey, userId);
+      await db.$transaction(async (tx) => {
+        await advisoryXactLock(tx, ['Tag'],
+          'desk tags: serialize concurrent manual tag adds for the same entity+category',
+          `tag-add:${DESK_EMAIL_SOURCE_TYPE}:${emailId}:${category}`);
+
+        const existing = await tx.tag.findFirst({
+          where: { sourceId: emailId, sourceType: DESK_EMAIL_SOURCE_TYPE, tagCategory: category, tag, isDeleted: false },
+        });
+        if (existing) {
+          throw new TagServiceError(
+            `Active tag "${tag}" already exists for ${DESK_EMAIL_SOURCE_TYPE}/${emailId} in category "${category}"`,
+            409,
+          );
+        }
+
+        if (catConfig.count != null) {
+          const current = await tx.tag.count({
+            where: { sourceId: emailId, sourceType: DESK_EMAIL_SOURCE_TYPE, tagCategory: category, isDeleted: false },
+          });
+          if (current >= catConfig.count) {
+            throw new TagServiceError(
+              `Maximum tag count (${catConfig.count}) reached for category "${category}"`,
+              400,
+            );
+          }
+        }
+
+        await tx.tag.create({
+          data: {
+            sourceId: emailId,
+            sourceType: DESK_EMAIL_SOURCE_TYPE,
+            workspaceId,
+            configKey,
+            tagCategory: category,
+            tag,
+            method: TagMethod.MANUAL,
+            createdBy: userId,
+            updatedBy: userId,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            isDeleted: false,
+          },
+        });
+      });
 
       // Sync ticket tags outside the transaction — raw tx bypasses tagService hooks.
       void syncTicketTagsFromEmail(emailId);

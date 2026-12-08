@@ -1,6 +1,6 @@
 import { db } from '@/database/client';
 import { v4 as uuidv4 } from 'uuid';
-import { DESK_AUTOMATION_WORKFLOW_TYPE, triggerTypeToEventType, buildAutomationMetadata, workflowToAutomation } from '@/automations/types/workflow-adapter';
+import { DESK_AUTOMATION_WORKFLOW_TYPE, triggerTypeToEventType, buildAutomationMetadata } from '@/automations/types/workflow-adapter';
 import { AutomationStatus } from '@/automations/types/status';
 import { logger } from '@/utils/logger';
 import { DeskLabelRulesService, DeskLabelRulesCreateResult, workflowToSingleResult, ResolvedConversationLabel, serviceError } from '@/automations/services/desk-label-rules.service';
@@ -21,19 +21,6 @@ export function createRuleTx2(self: DeskLabelRulesService, auth: { userId: strin
       config,
     }),
   );
-}
-export function archivePersonalTx(self: DeskLabelRulesService, automationId: string, auth: { userId: string; workspaceId: string; }) {
-  return transaction(['DeskAutoLabelRuleReference', 'Workflow'], 'archivePersonal: owned-rule check plus workflow archive must commit atomically; tx is not ACL-wrapped', db, async tx => {
-    const workflow = await self.requireOwnedDeskRule(tx, automationId, auth);
-    const archived = await tx.workflow.update({
-      where: { id: workflow.id },
-      data: {
-        status: AutomationStatus.ARCHIVED,
-        updatedAt: new Date(),
-      },
-    });
-    return workflowToAutomation(archived);
-  });
 }
 
 export function createRuleTx(self: DeskLabelRulesService, payload: { channelId: string; labelName: string; color?: string | undefined; labelId?: string | undefined; name?: string | undefined; emailFilters?: { fromEmails?: string[] | undefined; fromDomains?: string[] | undefined; toEmails?: string[] | undefined; subjectContains?: string[] | undefined; bodyContains?: string[] | undefined; matchCase?: boolean | undefined; excludedFromEmails?: string[] | undefined; excludedFromDomains?: string[] | undefined; excludedToEmails?: string[] | undefined; excludedSubjectContains?: string[] | undefined; excludedBodyContains?: string[] | undefined; onlyNewThreads?: boolean | undefined; hasAttachments?: boolean | undefined; onlyReplies?: boolean | undefined; } | undefined; keepInInbox?: boolean | undefined; applyToExisting?: boolean | undefined; }, auth: { userId: string; workspaceId: string; }, emailFilters: Record<string, unknown>, filterFingerprint: string, name: string): DeskLabelRulesCreateResult | PromiseLike<DeskLabelRulesCreateResult> {

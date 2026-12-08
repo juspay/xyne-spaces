@@ -21,7 +21,6 @@ import {
 } from '@xyne/shared/sdlc';
 import { assertAttachmentAccess as assertAttachmentAccessShared, type AttachmentAccessResult } from '../services/attachmentAccessService';
 import { uploadFiles } from '../services/fileUploadService';
-import { fileTrackItemsTx } from '@/bypassAcl/transactions/sdlcTrackItemFiling';
 import { config } from '../config/env';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
@@ -40,6 +39,7 @@ import { uploadMultiple } from '@/middleware/upload';
 import type { AuthenticatedUser } from '@/types/express';
 import type { DbMessageAttachment } from '@/database/db';
 import { readRowFacts } from '@/database/readFacts';
+import { fileTrackItemsTx } from '@/sdlc/entityLinkService';
 
 const db = DatabaseClient.getInstance();
 

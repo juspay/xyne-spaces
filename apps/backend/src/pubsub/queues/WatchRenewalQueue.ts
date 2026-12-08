@@ -13,6 +13,7 @@ import Bull from 'bull';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 import { pubSubWatchService } from '../index';
+import { renewExpiringWatchesForEveryWorkspace } from '@/bypassAcl/watchRenewalServices';
 import { config as appConfig } from '@/config/env';
 
 const TAG = '[WatchRenewalQueue]';
@@ -82,7 +83,7 @@ class WatchRenewalQueue {
     }
 
     try {
-      return await pubSubWatchService.renewAllExpiring(providerType, config.withinMs);
+      return await renewExpiringWatchesForEveryWorkspace(providerType, config.withinMs);
     } catch (err) {
       logger.error(`${renewalTag(providerType)} Unexpected error renewing provider`, {
         providerType,

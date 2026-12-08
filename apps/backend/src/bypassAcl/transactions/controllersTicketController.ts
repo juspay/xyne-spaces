@@ -1,17 +1,10 @@
 import { transaction } from '../base';
-import { prismaClient } from '@/apps/controllers/ticketController';
 import { resolveInheritedOwner, linkCreatedEntities } from '@/sdlc/entityLinkService';
 import { TicketController, prisma } from '@/controllers/ticketController';
-import { resolveStepEstimate, evaluateEta, isTerminalStatus, buildEtaActivityIntents, writeEtaActivitiesPrisma } from '@/services/etaManagement';
-import { loadBoardEtaContext } from '@/bypassAcl/transactions/prismaContext';
-import { syncStageOverdueFlag } from '@/services/tickets/syncStageOverdueFlag';
-import { calculateETADeadline } from '@/utils/etaCalculation';
-import { composeTicketMd, syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
-import { Prisma } from '@prisma/client';
+import { composeTicketMd } from '@/utils/ticketMd';
 import { GuestEntity } from '@xyne/shared';
-import { TicketStatusV2, parseTicketEtaManagement, mergeTicketEtaManagement, TicketPriority, MessageType, ConversationParticipation, BoardType, AttachmentEntityType, TicketReferenceRelation, ActivityType } from '@xyne/shared';
+import { TicketStatusV2, TicketPriority, MessageType, ConversationParticipation, BoardType, AttachmentEntityType } from '@xyne/shared';
 import { randomUUID } from 'crypto';
-import { generateKeyBetween } from 'fractional-indexing';
 import type { FormFieldChanges } from '@/automations/triggers/ticket-updated.trigger';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
@@ -21,154 +14,7 @@ import { UploadedFileResult } from '@/services/fileUploadService';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { logger } from '@/utils/logger';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
-import { lockTicketMetadataAndEta } from '@/bypassAcl/rowLockServices';
 import type { DbMessageAttachment, DbTicket, DbTx } from '@/database/db';
-
-export function transferTicketToBoardTx(targetBoardId: string, ticketId: string, now: Date, updatedBy: string, currentTicket: any, systemActorId: string) {
-  return transaction(['Board', 'Conversation', 'Stage', 'StageTransition', 'Ticket', 'TicketActivity', 'TicketStageEta', 'TicketSubTicketMapping'], 'transferTicketToBoard: board transfer, ETA ledger reset, ETA evaluation and markdown sync must commit atomically; tx is not ACL-wrapped', prismaClient, async tx => {
-    const newBoardStages = await tx.stage.findMany({
-      where: { boardId: targetBoardId },
-      orderBy: { sequenceNumber: 'asc' },
-    });
-
-    if (newBoardStages.length === 0) {
-      throw new Error(`No stages found for board ${targetBoardId}`);
-    }
-
-    const firstStage = newBoardStages[0];
-
-    const firstTicketInStage = await tx.ticket.findFirst({
-      where: {
-        boardId: targetBoardId,
-        stageName: firstStage.name,
-        kanbanPosition: { not: null },
-      },
-      orderBy: { kanbanPosition: 'asc' },
-      select: { kanbanPosition: true },
-    });
-
-    let kanbanPosition: string;
-    try {
-      kanbanPosition = generateKeyBetween(null, firstTicketInStage?.kanbanPosition ?? null);
-    } catch {
-      kanbanPosition = generateKeyBetween(null, null);
-    }
-
-    // `eta` is deliberately left out of this base update - an automatic due date is only
-    // ever set by the domain-service evaluation below, and only when the target board has
-    // opted into automatic ETA management (never a blind stage-eta sum, and never a write
-    // that can shorten the ticket's existing due date).
-    await tx.ticket.update({
-      where: { id: ticketId },
-      data: {
-        boardId: targetBoardId,
-        stageName: firstStage.name,
-        statusV2: firstStage.defaultTicketStatusV2 ?? undefined,
-        kanbanPosition,
-        updatedAt: now,
-        updatedBy,
-      },
-    });
-
-    await tx.ticketStageEta.deleteMany({ where: { ticketId } });
-
-    let newStageEtaEntryId: string | null = null;
-    let stageEtaDeadline: Date | null = null;
-    if (firstStage.eta !== null && firstStage.eta > 0) {
-      stageEtaDeadline = calculateETADeadline(now, firstStage.eta);
-      const newStageEtaEntry = await tx.ticketStageEta.create({
-        data: {
-          ticketId,
-          stageId: firstStage.id,
-          stageEnteredAt: now,
-          stageLeftAt: null,
-          stageEta: stageEtaDeadline,
-          updatedBy,
-          workspaceId: currentTicket.workspaceId,
-        },
-        select: { id: true },
-      });
-      newStageEtaEntryId = newStageEtaEntry.id;
-    }
-
-    await syncStageOverdueFlag(tx, ticketId, now);
-    // ETA domain-service evaluation: forecast (extend-only) + planning-risk state, mirroring
-    // the pattern already used by TicketRepository.updateTicketStage and the Zero
-    // ticket.update board-transfer branch.
-    const effectiveStatusV2 = (firstStage.defaultTicketStatusV2 ?? currentTicket.statusV2) as TicketStatusV2;
-    // metadata AND eta were both read before this transaction opened, so a concurrent write
-    // (e.g. acknowledgeEtaRisk, or a manual due-date edit) landing before ours would be lost.
-    // FOR UPDATE locks the row so that can't happen. Both locked values feed evaluateEta:
-    // eta is the extend-only baseline and a fingerprint input, so a stale one could decide
-    // against - and then overwrite - a due date someone else just moved.
-    const lockedTicket = await lockTicketMetadataAndEta(tx, ticketId);
-    const lockedEta = lockedTicket?.eta ?? null;
-    const boardEtaCtx = await loadBoardEtaContext(tx, targetBoardId);
-    const currentTicketEtaManagement = parseTicketEtaManagement(lockedTicket?.metadata);
-    const stepEstimate = resolveStepEstimate(
-      { id: firstStage.id, eta: firstStage.eta },
-      null,
-      { requireExplicitTransition: false },
-    );
-
-    const etaResult = evaluateEta({
-      ticketId,
-      ticketStatus: effectiveStatusV2,
-      isTerminal: isTerminalStatus(effectiveStatusV2),
-      currentTicketEta: lockedEta,
-      currentTicketEtaManagement,
-      boardType: boardEtaCtx.boardType,
-      boardEtaManagement: boardEtaCtx.boardEtaManagement,
-      currentStageId: firstStage.id,
-      stages: boardEtaCtx.stages,
-      transitions: boardEtaCtx.transitions,
-      activeVisit: {
-        stageVisitId: newStageEtaEntryId,
-        transitionId: null,
-        deadline: stageEtaDeadline,
-        deadlineTracked: newStageEtaEntryId !== null,
-        estimateSource: stepEstimate.source,
-        estimateHours: stepEstimate.incomplete ? null : stepEstimate.hours,
-      },
-      trigger: 'STAGE_TRANSITION',
-      now,
-    });
-
-    const mergedMetadata = mergeTicketEtaManagement(
-      lockedTicket?.metadata,
-      etaResult.ticketEtaManagementPatch,
-    );
-
-    const updatedTicket = await tx.ticket.update({
-      where: { id: ticketId },
-      data: {
-        ...(etaResult.etaDecision.changed && etaResult.etaDecision.newEta
-          ? { eta: etaResult.etaDecision.newEta }
-          : {}),
-        metadata: mergedMetadata as Prisma.InputJsonValue,
-      },
-    });
-
-    const activityIntents = buildEtaActivityIntents(etaResult, {
-      currentStageId: firstStage.id,
-      oldEta: lockedEta ? lockedEta.getTime() : null,
-      trigger: 'STAGE_TRANSITION',
-      systemReason: `Automatic recalculation after moving ticket to board "${targetBoardId}"`,
-      previousRiskFingerprint: currentTicketEtaManagement.planningRisk.fingerprint,
-    });
-    await writeEtaActivitiesPrisma(tx, activityIntents, {
-      ticketId,
-      workspaceId: currentTicket.workspaceId,
-      channelId: currentTicket.channelId,
-      timestamp: now.getTime(),
-      systemActorId,
-    });
-
-    await syncConversationTicketMdFromPrismaTicket(tx, updatedTicket);
-
-    return { updatedTicket, etaResult };
-  });
-}
 export function createTicketWithConversationTx(self: TicketController, conversationId: string, projectId: string, title: string, description: string, createdBy: string, updatedBy: string, assignedTo: string | undefined, boardId: string, statusV2: string, priority: string, messageContent: string | undefined, messageSubtype: string, metadata: Record<string, any>, entityLinkContext: { sourceId: string; sourceType: "CANVAS" | "ATTACHMENT" | "TRACK" | "FOLDER" | "LINK"; } | undefined) {
   return transaction(['Board', 'Conversation', 'ConversationParticipant', 'Message', 'Project', 'SdlcEntityLink', 'Stage', 'StageTransition', 'Ticket', 'TicketActivity', 'TicketStageEta'], 'createTicketWithConversation: ticket, system message, conversation link and entity links must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
     // Get channelId from conversation
@@ -422,7 +268,6 @@ export function createTicketTx(projectId: string, sourceConversationId: string |
         where: { conversationId: existingConversation.conversationId },
         data: { ticketId: ticket.id, ticket_md: ticketMd },
       });
-
 
       // Add/update ticket creator as MENTIONED participant (subscribed by default)
       await db.conversationParticipant.upsert({
@@ -733,35 +578,5 @@ export function createTicketTx(projectId: string, sourceConversationId: string |
     }
 
     return { ticket, conversationId };
-  });
-}
-export function mergeTicketTx(ticketId: string, targetTicketId: any, userId: string, source: any, target: any) {
-  return transaction(['Ticket', 'TicketActivity', 'TicketReferenceMapping'], 'mergeTicket: merge mapping, source archive and both timeline entries must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
-    const created = await tx.ticketReferenceMapping.create({
-      data: { sourceTicketId: ticketId, targetTicketId, relationType: TicketReferenceRelation.MERGED_INTO, createdBy: userId, workspaceId: source.workspaceId },
-    });
-    await tx.ticket.update({ where: { id: ticketId }, data: { isArchived: true, updatedBy: userId } });
-
-    await tx.ticketActivity.create({
-      data: { ticketId, updatedBy: userId, workspaceId: source.workspaceId, activityType: ActivityType.MERGED, value: { targetTicketId: target.id, targetTicketXyneId: target.xyneId, targetTicketTitle: target.title } },
-    });
-    await tx.ticketActivity.create({
-      data: { ticketId: targetTicketId, updatedBy: userId, workspaceId: target.workspaceId, activityType: ActivityType.MERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: source.xyneId, sourceTicketTitle: source.title } },
-    });
-
-    return created;
-  });
-}
-export function unmergeTicketTx(mapping: any, ticketId: string, userId: string, ticket: any) {
-  return transaction(['Ticket', 'TicketActivity', 'TicketReferenceMapping'], 'unmergeTicket: merge-mapping delete, source unarchive and both timeline entries must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
-    await tx.ticketReferenceMapping.delete({ where: { id: mapping.id } });
-    await tx.ticket.update({ where: { id: ticketId }, data: { isArchived: false, updatedBy: userId } });
-
-    await tx.ticketActivity.create({
-      data: { ticketId, updatedBy: userId, workspaceId: ticket.workspaceId, activityType: ActivityType.UNMERGED, value: { targetTicketId: mapping.targetTicketId, targetTicketXyneId: mapping.targetTicket.xyneId, targetTicketTitle: mapping.targetTicket.title } },
-    });
-    await tx.ticketActivity.create({
-      data: { ticketId: mapping.targetTicketId, updatedBy: userId, workspaceId: mapping.targetTicket.workspaceId, activityType: ActivityType.UNMERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: ticket.xyneId, sourceTicketTitle: ticket.title } },
-    });
   });
 }

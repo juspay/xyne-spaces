@@ -19,7 +19,7 @@ import { mailSchema } from '@/vespa/src/types';
 import { config as appConfig } from '@/config/env';
 import { tagGenerationPipeline, DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { syncTicketTagsForConversation } from '@/tags/deskTicket';
-import { demergeEmailTx } from '@/bypassAcl/transactions/emailDemergeController';
+import { syncTicketEmailCount } from '@/database/syncTicketEmailCount';
 
 export class EmailDemergeController {
   private emailRepo: EmailRepository;
@@ -146,7 +146,16 @@ export class EmailDemergeController {
 
       // Step 9: Move emails in a transaction. external_message.entityId still
       // points to these email ids, so no external_message rewrite is needed.
-      await demergeEmailTx(this, emailIdsToMove, newConversation, originalTicket);
+      await this.prisma.$transaction(async (tx) => {
+        await tx.email.updateMany({
+          where: { id: { in: emailIdsToMove } },
+          data: {
+            conversationId: newConversation.conversationId,
+          },
+        });
+        await syncTicketEmailCount(tx, originalTicket.conversationId);
+        await syncTicketEmailCount(tx, newConversation.conversationId);
+      });
 
       // Re-sync old ticket's tags — emails moved out so its latest email changed,
       // but no tag write fired on the old conversation's side.

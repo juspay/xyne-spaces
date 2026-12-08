@@ -1,5 +1,4 @@
 import type { Request, Response } from 'express';
-import { createRecurringSeriesTx, scheduleCallTx, updateRecurringSeriesTx } from '@/bypassAcl/transactions/scheduleCallController';
 import { repositories } from '@/database/repositories';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -31,6 +30,7 @@ import { messageMetadataService } from '@/services/messageMetadataService';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
 import { ContractError } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
+import { CallType } from '@xyne/shared';
 
 // Number of milliseconds to buffer recurring call instances ahead of time (60 days)
 export const INSTANCE_BUFFER_DAYS = 60 * 24 * 60 * 60 * 1000;
@@ -366,7 +366,59 @@ export class ScheduleCallController {
       // Create series and pre-create all instances for the next 60 days
       // Only the first upcoming instance notifies participants (to avoid spam)
       let createdCallIds: string[] = [];
-      ({ createdCallIds } = await createRecurringSeriesTx(dbClient, seriesId, title, description, { user } as Request, userId, finalChannelId, recurrenceRule, timezone, startTime, endTime, startsOn, resolvedEndsOn, callUpdatesChannel, recurringParticipantUserIds, normalizedExternalInvitees, createdCallIds, summaryTemplateId, ringNotification));
+      await dbClient.$transaction(async (tx) => {
+        const series = await repositories.recurringCallSeries.create({
+          id: seriesId,
+          title,
+          description,
+          workspaceId: user.workspaceId!,
+          organizerId: userId,
+          channelId: finalChannelId!,
+          recurrenceRule,
+          timezone,
+          startTime,
+          endTime,
+          startsOn: new Date(startsOn),
+          endsOn: resolvedEndsOn,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          callUpdatesChannel,
+          ...(summaryTemplateId && { summaryTemplateId }),
+        }, tx);
+
+        await repositories.recurringCallParticipants.replaceInternalParticipants({
+          recurringSeriesId: series.id,
+          organizerId: userId,
+          userIds: recurringParticipantUserIds,
+          workspaceId: user.workspaceId!,
+          ringNotification,
+          tx,
+        });
+
+        if (normalizedExternalInvitees.length > 0) {
+          await repositories.recurringCallParticipants.replaceExternalInvitees({
+            recurringSeriesId: series.id,
+            organizerId: userId,
+            externalInvitees: normalizedExternalInvitees,
+            workspaceId: user.workspaceId!,
+            tx,
+          });
+        }
+
+        // Pre-create all instances for the next buffer period.
+        // RecurringCallParticipant rows are the source for internal participants and external invitees.
+        const fromDate = new Date(startsOn);
+        const toDate = new Date(Date.now() + INSTANCE_BUFFER_DAYS);
+        const finalToDate = resolvedEndsOn && resolvedEndsOn < toDate ? resolvedEndsOn : toDate;
+
+        createdCallIds = await recurringCallService.createInstancesForDateRange(
+          series,
+          fromDate,
+          finalToDate,
+          tx,
+          callUpdatesChannel,
+        );
+      });
 
       logger.info(
         `Recurring series ${seriesId} created by ${userId} — ${createdCallIds.length} instances pre-created`,
@@ -494,7 +546,46 @@ export class ScheduleCallController {
       const db = DatabaseClient.getInstance();
       const resolvedCallOrigin = conversationId ? CallOrigin.CONVERSATION : CallOrigin.CHANNEL;
 
-      const { participantUserIds, pillConversationId } = await scheduleCallTx(db, callId, externalId, title, userId, finalChannelId, conversationId, roomLink, startsAt, endsAt, targetUserIds, callUpdatesChannel, normalizedExternalInvitees, resolvedCallOrigin, { user } as Request, summaryTemplateId, ringNotification);
+      let pillConversationId: string | undefined;
+
+      const { participantUserIds } = await db.$transaction(async (tx) => {
+        const result = await repositories.calls.createCallWithParticipants({
+          callId,
+          externalId,
+          title,
+          createdByUserId: userId,
+          channelId: finalChannelId!,
+          callType: CallType.AUDIO,
+          callOrigin: resolvedCallOrigin,
+          roomLink,
+          timezone: 'UTC',
+          isRecurring: false,
+          startsAt: new Date(startsAt),
+          endsAt: new Date(endsAt),
+          ...(targetUserIds?.length && { targetUserIds }),
+          ...(conversationId && { metadata: { conversationId } }),
+          callUpdatesChannel,
+          ...(normalizedExternalInvitees.length && { externalInvitees: normalizedExternalInvitees }),
+          ...(summaryTemplateId && { summaryTemplateId }),
+          ...(ringNotification && { ringNotification }),
+        }, tx);
+
+        // Same transaction as the call, so a pill can never outlive a failed insert.
+        const workspaceId = await repositories.channels.getWorkspaceId(finalChannelId!);
+        const pill = await repositories.calls.createScheduledCallPill(tx, {
+          callId,
+          callExternalId: externalId,
+          channelId: finalChannelId!,
+          workspaceId,
+          senderId: userId,
+          senderName: user.displayName || user.name || 'Someone',
+          ...(conversationId && { threadConversationId: conversationId }),
+        });
+        // Only a channel-root pill is its conversation's initialMessage.
+        if (pill && !conversationId) pillConversationId = pill.conversationId;
+
+        return result;
+      });
 
       // Eager, so initial_message_md is populated before the response returns.
       if (pillConversationId) {
@@ -1077,7 +1168,43 @@ export class ScheduleCallController {
 
       logger.info(`[updateRecurringSeries] seriesUpdate payload=${JSON.stringify(seriesUpdate)}`);
 
-      const updatedSeries = await updateRecurringSeriesTx(db, seriesId, seriesUpdate, recurringParticipantUserIds, series, userId, { user } as Request, normalizedExternalInvitees, ringNotification);
+      const updatedSeries = await db.$transaction(async (tx) => {
+        const seriesAfterUpdate = await repositories.recurringCallSeries.update(
+          seriesId,
+          seriesUpdate,
+          tx,
+        );
+
+        if (recurringParticipantUserIds !== undefined) {
+          await repositories.recurringCallParticipants.replaceInternalParticipants({
+            recurringSeriesId: seriesId,
+            organizerId: series.organizerId,
+            // Credit the editor on rows they add, so they can remove them later.
+            invitedByUserId: userId,
+            userIds: recurringParticipantUserIds,
+            workspaceId: user.workspaceId!,
+            ringNotification,
+            tx,
+          });
+        } else if (ringNotification !== undefined) {
+          await tx.recurringCallParticipant.updateMany({
+            where: { recurringSeriesId: seriesId, isExternal: false },
+            data: { ringNotification },
+          });
+        }
+
+        if (normalizedExternalInvitees !== undefined) {
+          await repositories.recurringCallParticipants.replaceExternalInvitees({
+            recurringSeriesId: seriesId,
+            organizerId: series.organizerId,
+            externalInvitees: normalizedExternalInvitees,
+            workspaceId: user.workspaceId!,
+            tx,
+          });
+        }
+
+        return seriesAfterUpdate;
+      });
 
       logger.info(`[updateRecurringSeries] source transaction committed | newChannelId=${updatedSeries.channelId}`);
 

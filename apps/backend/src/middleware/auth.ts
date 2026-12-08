@@ -6,7 +6,7 @@ import { jwtService, type JwtPayload } from '../services/jwtService';
 import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE } from '../services/accessTokenService';
 import { authSessionService } from '../services/authSessionService';
 import { decryptRequestBodyMiddleware } from './decryptionMiddleware';
-import { db } from '@/database/client';
+import { findSessionPrincipal } from '@/bypassAcl/preAuthServices';
 import '../types/express';
 import { config } from '@/config/env';
 import {
@@ -115,28 +115,7 @@ export class AuthMiddleware {
         return;
       }
 
-      const [user, orgMember] = await Promise.all([
-        db.user.findUnique({
-          where: { id: payload.sub },
-          select: {
-            id: true,
-            role: true,
-            email: true,
-            name: true,
-            displayName: true,
-            status: true,
-            leftAt: true,
-            workspaceId: true,
-            orgMemberId: true,
-            providerUserId: true,
-            authProvider: true,
-          },
-        }),
-        db.orgMember.findUnique({
-          where: { memberId: payload.memberId },
-          select: { role: true, leftAt: true },
-        }),
-      ]);
+      const [user, orgMember] = await findSessionPrincipal(payload.sub, payload.memberId);
 
       if (!user || !orgMember || user.workspaceId !== payload.workspaceId || user.orgMemberId !== payload.memberId) {
         logger.warn(`${logPrefix} Token valid, but user or org member not found`, { tokenPreview, tokenSub: payload.sub });

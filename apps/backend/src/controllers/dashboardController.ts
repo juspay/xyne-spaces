@@ -31,14 +31,12 @@ import {
   updateDashboardComponent,
   userCanReadDashboard,
 } from '@/services/dynamicDashboard/componentWrites';
-import { createDashboardTxTx } from '@/bypassAcl/transactions/dashboardController';
-import { removeTx } from '@/bypassAcl/transactions/dashboardController';
-import { addParticipantsTx } from '@/bypassAcl/transactions/dashboardController';
 import { removeParticipantTx } from '@/bypassAcl/transactions/dashboardController';
-import { updateParticipantRoleTx } from '@/bypassAcl/transactions/dashboardController';
-import { updatePositionsTx } from '@/bypassAcl/transactions/dashboardController';
-import { aiCreateTx } from '@/bypassAcl/transactions/dashboardController';
 import { resourceAccess } from '@/framework/dashboardAccess';
+import { assertNoDashboardNameClash } from '@/services/dynamicDashboard/componentWrites';
+import { QueryType } from '@xyne/shared';
+import { resolveDashboardAccess } from '@/services/dynamicDashboard/componentWrites';
+import { assertDashboardEditAccess } from '@/services/dynamicDashboard/componentWrites';
 
 const readDataSources = resourceAccess('DATA_SOURCES', AccessType.READ);
 const writeDataSources = resourceAccess('DATA_SOURCES', AccessType.WRITE);
@@ -260,7 +258,46 @@ export class DashboardController {
     components: z.infer<typeof componentInput>[],
   ): Promise<DashboardRow> {
     const trimmedName = data.name.trim();
-    return createDashboardTxTx(ctx, trimmedName, data, components);
+    return db.$transaction(async (tx) => {
+      await assertNoDashboardNameClash(tx, ctx.workspaceId, trimmedName);
+      const created = await tx.dynamicDashboard.create({
+        data: {
+          workspaceId: ctx.workspaceId,
+          name: trimmedName,
+          description: data.description?.trim(),
+          createdBy: ctx.userId,
+          visibility: data.visibility ?? DashboardVisibility.PRIVATE,
+          config: '{}',
+        },
+      });
+      await tx.dashboardParticipant.create({
+        data: {
+          workspaceId: ctx.workspaceId,
+          dashboardId: created.id,
+          userId: ctx.userId,
+          role: DashboardRole.OWNER,
+        },
+      });
+      for (let i = 0; i < components.length; i++) {
+        const c = components[i]!;
+        const query = await tx.dynamicDashboardQuery.create({
+          data: {
+            workspaceId: ctx.workspaceId,
+            title: c.title ?? null,
+            queryType: QueryType.external,
+            queryJson: c.queryJson,
+            visualType: c.visualType as SharedVisualizationType,
+            position: c.position,
+            config: c.config ?? '{}',
+            createdBy: ctx.userId,
+          },
+        });
+        await tx.dynamicDashboardQueryMapping.create({
+          data: { workspaceId: ctx.workspaceId, dashboardId: created.id, queryId: query.id, sequence: i },
+        });
+      }
+      return created;
+    });
   }
 
   // =====================================================================
@@ -427,7 +464,26 @@ export class DashboardController {
     const ctx = this.authOf(input.user);
     const id = input.params.id!;
     try {
-      await removeTx(id, ctx);
+      await db.$transaction(async (tx) => {
+        const dashboard = await tx.dynamicDashboard.findUnique({ where: { id } });
+        if (!dashboard || dashboard.workspaceId !== ctx.workspaceId) {
+          throw notFound('Dashboard not found');
+        }
+        const { isOwner } = await resolveDashboardAccess(tx, dashboard, ctx.userId);
+        if (!isOwner) {
+          throw forbidden('Only dashboard owners can delete the dashboard');
+        }
+        // App-side cascade (relationMode = "prisma" — no DB FKs).
+        const mappings = await tx.dynamicDashboardQueryMapping.findMany({
+          where: { dashboardId: id },
+        });
+        await tx.dynamicDashboardQueryMapping.deleteMany({ where: { dashboardId: id } });
+        await tx.dynamicDashboardQuery.deleteMany({
+          where: { id: { in: mappings.map((m) => m.queryId) } },
+        });
+        await tx.dashboardParticipant.deleteMany({ where: { dashboardId: id } });
+        await tx.dynamicDashboard.delete({ where: { id } });
+      });
       return { success: true };
     } catch (e) {
       if (e instanceof ContractError) throw e;
@@ -446,7 +502,30 @@ export class DashboardController {
     const parsed = addParticipantsBody.safeParse(input.body);
     if (!parsed.success) throw this.invalidBody(parsed);
     try {
-      await addParticipantsTx(dashboardId, ctx, parsed);
+      await db.$transaction(async (tx) => {
+        const dashboard = await tx.dynamicDashboard.findUnique({ where: { id: dashboardId } });
+        if (!dashboard || dashboard.workspaceId !== ctx.workspaceId) {
+          throw notFound("Dashboard doesn't exist");
+        }
+        const { isOwner, isEditor } = await resolveDashboardAccess(tx, dashboard, ctx.userId);
+        if (!isOwner && !isEditor) {
+          throw forbidden('Only dashboard owners or editors can add participants');
+        }
+        if (isEditor && parsed.data.participants.some((p) => p.role === DashboardRole.OWNER)) {
+          throw forbidden('Editors cannot grant owner role');
+        }
+        for (const p of parsed.data.participants) {
+          const user = await tx.user.findUnique({ where: { id: p.userId } });
+          if (!user) continue;
+          const existing = await tx.dashboardParticipant.findUnique({
+            where: { dashboardId_userId: { dashboardId, userId: p.userId } },
+          });
+          if (existing) continue;
+          await tx.dashboardParticipant.create({
+            data: { workspaceId: ctx.workspaceId, dashboardId, userId: p.userId, role: p.role },
+          });
+        }
+      });
       const participants = await db.dashboardParticipant.findMany({
         where: { dashboardId },
         orderBy: { joinedAt: 'asc' },
@@ -481,7 +560,33 @@ export class DashboardController {
     if (!parsed.success) throw this.invalidBody(parsed);
     const { role } = parsed.data;
     try {
-      const updated = await updateParticipantRoleTx(dashboardId, ctx, targetUserId, role);
+      const updated = await db.$transaction(async (tx) => {
+        const dashboard = await tx.dynamicDashboard.findUnique({ where: { id: dashboardId } });
+        if (!dashboard || dashboard.workspaceId !== ctx.workspaceId) {
+          throw notFound("Dashboard doesn't exist");
+        }
+        const { isOwner, isEditor } = await resolveDashboardAccess(tx, dashboard, ctx.userId);
+        if (!isOwner && !isEditor) {
+          throw forbidden('Only dashboard owners or editors can update participant roles');
+        }
+        const target = await tx.dashboardParticipant.findUnique({
+          where: { dashboardId_userId: { dashboardId, userId: targetUserId } },
+        });
+        if (!target) throw notFound('User is not a participant');
+        if (isEditor && role === DashboardRole.OWNER) {
+          throw forbidden('Editors cannot grant owner role');
+        }
+        if (isEditor && target.role === DashboardRole.OWNER) {
+          throw forbidden('Editors cannot modify owner roles');
+        }
+        if (targetUserId === dashboard.createdBy) {
+          throw forbidden("Cannot change dashboard creator's role");
+        }
+        return tx.dashboardParticipant.update({
+          where: { id: target.id },
+          data: { role },
+        });
+      });
       return { participant: toParticipant(updated) };
     } catch (e) {
       if (e instanceof ContractError) throw e;
@@ -536,7 +641,24 @@ export class DashboardController {
     const parsed = positionsBody.safeParse(input.body);
     if (!parsed.success) throw this.invalidBody(parsed);
     try {
-      await updatePositionsTx(dashboardId, ctx, parsed);
+      await db.$transaction(async (tx) => {
+        await assertDashboardEditAccess(tx, dashboardId, ctx.userId, ctx.workspaceId);
+        // All updated tiles must belong to this dashboard.
+        const ids = parsed.data.updates.map((u) => u.id);
+        const mappings = await tx.dynamicDashboardQueryMapping.findMany({
+          where: { dashboardId, queryId: { in: ids } },
+        });
+        const allowed = new Set(mappings.map((m) => m.queryId));
+        for (const u of parsed.data.updates) {
+          if (!allowed.has(u.id)) {
+            throw forbidden('Tile does not belong to this dashboard');
+          }
+          await tx.dynamicDashboardQuery.update({
+            where: { id: u.id },
+            data: { position: u.position },
+          });
+        }
+      });
       return { success: true };
     } catch (e) {
       if (e instanceof ContractError) throw e;
@@ -589,7 +711,8 @@ export class DashboardController {
     }
 
     try {
-      await aiCreateTx(dashboardId, userId, workspaceId);
+      await db.$transaction((tx) =>
+        assertDashboardEditAccess(tx, dashboardId, userId, workspaceId));
     } catch (e) {
       if (e instanceof AppError) {
         res.status(e.statusCode).json({ error: 'Forbidden', message: e.message });

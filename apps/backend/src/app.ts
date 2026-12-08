@@ -22,7 +22,7 @@ import userManagementRoutes from '@/routes/userManagement';
 // Disabled (LLM)
 import invitationRoutes from '@/routes/invitations';
 import { workflowsPublicRouter, workflowsRouter } from '@/workflowsV2/router';
-import { configSyncService } from '@/services/configSyncService';
+import { ensureDefaultModelAndToolsForEveryWorkspace } from '@/bypassAcl/configSyncServices';
 import { websocketService } from '@/services/websocketService';
 import { redisService } from '@/services/redisService';
 import { superpositionClient } from '@/services/superpositionClient';
@@ -33,7 +33,8 @@ import notionMigrationRoutes from '@/routes/notionMigration';
 import migrationRoutes from '@/migration';
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
-import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
+import { registerAllExternalSourcesForEveryWorkspace } from '@/bypassAcl/externalSourceRegistryServices';
+import { syncAllBotUsersForEveryWorkspace } from '@/bypassAcl/orgServices';
 import callRoutes from '@/routes/calls';
 import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import { notificationService } from '@/notification-service';
@@ -70,7 +71,7 @@ import { CLAW_CALL_AI_CALLBACK_PATH } from '@/services/callAi/clawCallAiRunner';
 // import teamIntelligenceUserDashboardRoutes from '@/routes/teamIntelligenceUserDashboard';
 import memoryRoutes from '@/routes/memory';
 import { initializeBotRegistry } from '@/bots/registry';
-import { unifiedBotUserService, botCatalog } from '@/bots/unified/index.js';
+import { botCatalog } from '@/bots/unified/index.js';
 // Disabled (LLM)
 // import { modelSyncQueue } from '@/queues/modelSyncQueue';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
@@ -613,7 +614,7 @@ export class App {
     await bookmarkReminderService.initialize();
 
     // Ensure default model and tools exist
-    await configSyncService.ensureDefaultModelAndTools();
+    await ensureDefaultModelAndToolsForEveryWorkspace();
 
     // Initialize and start model sync queue (Bull-based scheduling)
     // Only run when LiteLLM is configured; otherwise there is nothing to sync
@@ -676,7 +677,7 @@ export class App {
 
     if (config.enableExternalSourceRegistration) {
       try {
-        await registerAllExternalSources();
+        await registerAllExternalSourcesForEveryWorkspace();
       } catch (error) {
         logger.error('Failed to register external sources:', error);
         logger.warn('Continuing startup without external sources...');
@@ -714,11 +715,7 @@ export class App {
     await initWorkflows();
 
     // Sync bots for all existing workspaces
-    const dbClient = DatabaseClient.getInstance();
-    const workspaces = await dbClient.workspace.findMany({ select: { id: true } });
-    for (const ws of workspaces) {
-      await unifiedBotUserService.syncAllBotUsers(ws.id);
-    }
+    await syncAllBotUsersForEveryWorkspace();
     botCatalog.markInitialized();
     logger.info(`Unified bot framework initialized with ${botCatalog.count} bot(s)`);
 

@@ -96,7 +96,8 @@ import type { Db, DbTx } from '@/database/db';
 import { updateExternalInteractionTx } from '@/bypassAcl/transactions/emailService';
 import { createConversationWithEmailTx } from '@/bypassAcl/transactions/emailService';
 import { addEmailToConversationTx } from '@/bypassAcl/transactions/emailService';
-import { createConversationFromEmailTx } from '@/bypassAcl/transactions/emailService';
+import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
+import { BaseTicketType } from '@xyne/shared';
 
 export function stripCitationBlock(text: string): string {
   if (!text) return text;
@@ -1785,7 +1786,32 @@ export class EmailService {
     // lookup never holds an open DB transaction.
     const ticketPriority = derivePriorityFromSubject(emailSubject);
     const slaResolutionDue = await this.getSlaResolutionDue(boardId, ticketPriority, new Date());
-    const ticket = await createConversationFromEmailTx(this, projectId, emailSubject, emailBody, userId, conversation, channelId, channel, boardId, stageName, ticketPriority, slaResolutionDue, userGroupId, ticketMetadata);
+    const ticket = await this.prisma.$transaction(async (tx) => {
+      // Generate xyneId using project-scoped format
+      const xyneId = await generateTicketId(tx, projectId);
+
+      return await tx.ticket.create({
+        data: {
+          title: emailSubject,
+          description: emailBody,
+          createdBy: userId,
+          updatedBy: userId,
+          conversationId: conversation.conversationId,
+          channelId: channelId,
+          xyneId: xyneId,
+          projectId: projectId,
+          workspaceId: channel.workspaceId,
+          boardId: boardId,
+          stageName: stageName,
+          priority: ticketPriority,
+          ticketType: BaseTicketType.DESK,
+          ...(slaResolutionDue && { eta: slaResolutionDue }),
+          ...(userGroupId && { userGroupId }),
+          ...(ticketMetadata && { metadata: ticketMetadata as Prisma.InputJsonValue }),
+          lastEmailAt: new Date(),
+        }
+      });
+    });
 
     websocketService.broadcastLabelUnreadCountsUpdate(channelId);
 

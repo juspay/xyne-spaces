@@ -12,10 +12,9 @@
  */
 
 import Bull from 'bull';
-import { UserStatus, UserType } from '@xyne/shared';
 import { redisService } from '@/services/redisService';
-import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
+import { listSttHintUsers } from '@/bypassAcl/sttHintServices';
 import { config } from '@/config/env';
 
 const TAG = '[WarmUserRegistry]';
@@ -34,26 +33,7 @@ const STT_HINT_NAMES_TTL_SECONDS = 26 * 60 * 60;
  * a name can't appear in both groups. Deduplicated case-insensitively.
  */
 export async function computeSttHintNames(): Promise<string[]> {
-  const db = DatabaseClient.getInstance();
-
-  const [botUsers, activeJuspayUsers] = await Promise.all([
-    db.user.findMany({
-      where: { userType: UserType.BOT },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-    db.user.findMany({
-      where: {
-        status: UserStatus.ACTIVE,
-        userType: { not: UserType.BOT },
-        ...(config.orgEmailDomain
-          ? { email: { endsWith: `@${config.orgEmailDomain}`, mode: 'insensitive' as const } }
-          : {}),
-      },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-  ]);
+  const { botUsers, activeUsers: activeJuspayUsers } = await listSttHintUsers();
 
   const seen = new Set<string>();
   const names: string[] = [];

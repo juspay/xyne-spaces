@@ -5,8 +5,11 @@ import { repositories } from './index';
 import { createThreadAnchorMessageTx } from '@/bypassAcl/transactions/noteTakerCallRepository';
 import { handleParticipantLeaveTx } from '@/bypassAcl/transactions/noteTakerCallRepository';
 import { handleRoomFinishedTx } from '@/bypassAcl/transactions/noteTakerCallRepository';
-import { markThreadAnchorDeletedTx, type ThreadAnchorRemoval } from '@/bypassAcl/transactions/noteTakerCallRepository';
+import { type ThreadAnchorRemoval } from '@/bypassAcl/transactions/noteTakerCallRepository';
 import type { DbCall, DbTx } from '@/database/db';
+import { MessageType } from '@xyne/shared';
+import { AttachmentEntityType } from '@xyne/shared';
+import { deleteMessageSearchRow } from '@/bypassAcl/searchIndexServices';
 
 interface NoteTakerCallMetadata {
   notesCanvasId?: string;
@@ -135,7 +138,82 @@ export class NoteTakerCallRepository {
     const metadata = (call.metadata as NoteTakerCallMetadata | null) ?? {};
     if (!metadata.conversationId || !metadata.messageId) return null;
 
-    const result = await markThreadAnchorDeletedTx(this, metadata.messageId, metadata.conversationId, call.externalId);
+    const messageId = metadata.messageId;
+    const conversationId = metadata.conversationId;
+    const callExternalId = call.externalId;
+    const result = await this.db.$transaction(async (tx): Promise<ThreadAnchorRemoval> => {
+      // The id comes from call.metadata, so never trust it blindly: only remove the bot
+      // anchor createThreadAnchorMessageTx wrote for this very recording. Anything else
+      // — a user's message, another recording's anchor — is left alone.
+      const anchor = await tx.message.findUnique({
+        where: { messageId },
+        select: { senderId: true, msgType: true, conversationId: true, metadata: true },
+      });
+      if (!anchor) {
+        await this.clearConversationRecordingState(tx, conversationId);
+        return { removed: false, reason: 'anchor_missing' };
+      }
+      const anchorMetadata =
+        anchor.metadata && typeof anchor.metadata === 'object' && !Array.isArray(anchor.metadata)
+          ? (anchor.metadata as Record<string, unknown>)
+          : {};
+      const isRecordingAnchor =
+        anchor.senderId === 'system' &&
+        anchor.msgType === MessageType.SYSTEM &&
+        anchor.conversationId === conversationId &&
+        anchorMetadata.isRecordingMessage === true &&
+        anchorMetadata.isHeadlessRecording === true &&
+        anchorMetadata.callId === callExternalId;
+      if (!isRecordingAnchor) {
+        await this.clearConversationRecordingState(tx, conversationId);
+        return { removed: false, reason: 'not_recording_anchor' };
+      }
+
+      // Mirrors deleteConversationMessageTx + MessagesSideEffectHandler.onDelete.
+      const reactions = await tx.reaction.findMany({ where: { messageId }, select: { reactionId: true } });
+      const reactionIds = reactions.map(reaction => reaction.reactionId);
+      await tx.messageAttachment.deleteMany({
+        where: { entityId: messageId, entityType: AttachmentEntityType.CHAT },
+      });
+      await tx.reaction.deleteMany({ where: { messageId } });
+      await tx.reactionCount.deleteMany({ where: { messageId } });
+      await tx.activity.deleteMany({
+        where: {
+          OR: [
+            { actionSource: 'message', actionSourceId: messageId },
+            ...(reactionIds.length > 0 ? [{ actionSource: 'reaction', actionSourceId: { in: reactionIds } }] : []),
+          ],
+        },
+      });
+      await deleteMessageSearchRow(tx, messageId);
+      await tx.message.deleteMany({ where: { messageId } });
+
+      // createThreadAnchorMessage ran incrementReplyCount for the anchor: it bumped the
+      // thread's replyCount and moved every participant's lastReplyAt to the anchor.
+      // Roll both back to the latest reply that is still there.
+      const conversation = await tx.conversation.findUnique({
+        where: { conversationId },
+        select: { initialMessageId: true, replyCount: true },
+      });
+      if (conversation) {
+        const latestReply = await tx.message.findFirst({
+          where: { conversationId, isDeleted: false, messageId: { not: conversation.initialMessageId } },
+          select: { createdAt: true },
+          orderBy: { createdAt: 'desc' },
+        });
+        await tx.conversation.update({
+          where: { conversationId },
+          data: { replyCount: Math.max(0, conversation.replyCount - 1) },
+        });
+        await tx.conversationParticipant.updateMany({
+          where: { conversationId, lastReplyAt: { not: null } },
+          data: { lastReplyAt: latestReply?.createdAt ?? null },
+        });
+      }
+
+      await this.clearConversationRecordingState(tx, conversationId);
+      return { removed: true };
+    });
     return { ...result, conversationId: metadata.conversationId, messageId: metadata.messageId };
   }
 

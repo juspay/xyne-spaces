@@ -45,9 +45,7 @@ import {
   deskLabelRulesService,
   DeskLabelRulesPayloadSchema,
 } from '@/automations/services/desk-label-rules.service';
-import { postTx } from '@/bypassAcl/transactions/automationRoutes';
-import { putTx } from '@/bypassAcl/transactions/automationRoutes';
-import { putTx2 } from '@/bypassAcl/transactions/automationRoutes';
+import { claimAutomationTemplates } from '@/bypassAcl/transactions/automationTemplateService';
 
 const OPERATOR_METADATA: Record<
   ConditionOperator,
@@ -458,7 +456,24 @@ export const createAutomation = controller(api.automations.create, async (input,
     const newId = createId();
     const prepared = prepareConfigForSave(parsed.data.config, newId);
 
-    const workflow = await postTx(prepared, auth, parsed, newId);
+    const workflow = await db.$transaction(async tx => {
+      await claimAutomationTemplates(tx, prepared.config, auth.workspaceId);
+      return tx.workflow.create({
+        data: {
+          ...(newId ? { id: newId } : {}),
+          workflowType: AUTOMATION_WORKFLOW_TYPE,
+          workflowName: parsed.data.name,
+          workspaceId: auth.workspaceId,
+          status: AutomationStatus.DRAFT,
+          eventType: prepared.eventType,
+          context: prepared.context,
+          metadata: buildAutomationMetadata({
+            description: parsed.data.description ?? null,
+            createdById: auth.userId,
+          }),
+        },
+      });
+    });
     reply.status(201);
     return {
       success: true,
@@ -616,7 +631,21 @@ export const updateAutomation = controller(api.automations.update, async (input,
     });
 
     if (existing.status === AutomationStatus.DRAFT && existingAutomation.createdById === auth.userId) {
-      const updated = await putTx(prepared, auth, existing, parsed, metadata);
+      const updated = await db.$transaction(async tx => {
+        if (prepared) await claimAutomationTemplates(tx, prepared.config, auth.workspaceId);
+        return tx.workflow.update({
+          where: { id: existing.id },
+          data: {
+            ...(parsed.data.name !== undefined && { workflowName: parsed.data.name }),
+            ...(prepared && {
+              context: prepared.context,
+              eventType: prepared.eventType,
+            }),
+            metadata,
+            updatedAt: new Date(),
+          },
+        });
+      });
       return {
         success: true,
         data: { automation: workflowToAutomation(updated) },
@@ -626,7 +655,21 @@ export const updateAutomation = controller(api.automations.update, async (input,
 
     // Create a new DRAFT version in the same lineage; do not mutate approved/live rows.
     const seriesId = existing.automationSeriesId ?? existing.id;
-    const newVersion = await putTx2(prepared, auth, parsed, existing, seriesId, metadata);
+    const newVersion = await db.$transaction(async tx => {
+      if (prepared) await claimAutomationTemplates(tx, prepared.config, auth.workspaceId);
+      return tx.workflow.create({
+        data: {
+          workflowType: AUTOMATION_WORKFLOW_TYPE,
+          workflowName: parsed.data.name ?? existing.workflowName,
+          workspaceId: auth.workspaceId,
+          status: AutomationStatus.DRAFT,
+          automationSeriesId: seriesId,
+          context: prepared ? prepared.context : existing.context,
+          ...(prepared && { eventType: prepared.eventType }),
+          metadata,
+        },
+      });
+    });
 
     reply.status(201);
     return {

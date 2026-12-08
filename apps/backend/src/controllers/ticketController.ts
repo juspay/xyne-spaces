@@ -98,9 +98,8 @@ import { dualWriteTicketTags } from '@/services/ticketTagDualWriteService';
 import { createTicketWithConversationTx } from '@/bypassAcl/transactions/controllersTicketController';
 import { createTicketTx, TicketCreateAccessError } from '@/bypassAcl/transactions/controllersTicketController';
 import type { DbTicket } from '@/database/db';
-import { mergeTicketTx } from '@/bypassAcl/transactions/controllersTicketController';
-import { unmergeTicketTx } from '@/bypassAcl/transactions/controllersTicketController';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
+import { ActivityType } from '@xyne/shared';
 
 
 export const prisma = DatabaseClient.getInstance();
@@ -1910,7 +1909,21 @@ export class TicketController {
         return;
       }
 
-      const mapping = await mergeTicketTx(ticketId, targetTicketId, userId, source, target);
+      const mapping = await prisma.$transaction(async (tx) => {
+        const created = await tx.ticketReferenceMapping.create({
+          data: { sourceTicketId: ticketId, targetTicketId, relationType: TicketReferenceRelation.MERGED_INTO, createdBy: userId, workspaceId: source.workspaceId },
+        });
+        await tx.ticket.update({ where: { id: ticketId }, data: { isArchived: true, updatedBy: userId } });
+
+        await tx.ticketActivity.create({
+          data: { ticketId, updatedBy: userId, workspaceId: source.workspaceId, activityType: ActivityType.MERGED, value: { targetTicketId: target.id, targetTicketXyneId: target.xyneId, targetTicketTitle: target.title } },
+        });
+        await tx.ticketActivity.create({
+          data: { ticketId: targetTicketId, updatedBy: userId, workspaceId: target.workspaceId, activityType: ActivityType.MERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: source.xyneId, sourceTicketTitle: source.title } },
+        });
+
+        return created;
+      });
 
       // Create Zero-side notification activities (fire-and-forget)
       TicketsSideEffectHandler.handleTicketMerged({
@@ -1949,7 +1962,17 @@ export class TicketController {
       });
       if (!mapping) { res.status(400).json({ error: 'Ticket is not merged into another ticket' }); return; }
 
-      await unmergeTicketTx(mapping, ticketId, userId, ticket);
+      await prisma.$transaction(async (tx) => {
+        await tx.ticketReferenceMapping.delete({ where: { id: mapping.id } });
+        await tx.ticket.update({ where: { id: ticketId }, data: { isArchived: false, updatedBy: userId } });
+
+        await tx.ticketActivity.create({
+          data: { ticketId, updatedBy: userId, workspaceId: ticket.workspaceId, activityType: ActivityType.UNMERGED, value: { targetTicketId: mapping.targetTicketId, targetTicketXyneId: mapping.targetTicket.xyneId, targetTicketTitle: mapping.targetTicket.title } },
+        });
+        await tx.ticketActivity.create({
+          data: { ticketId: mapping.targetTicketId, updatedBy: userId, workspaceId: mapping.targetTicket.workspaceId, activityType: ActivityType.UNMERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: ticket.xyneId, sourceTicketTitle: ticket.title } },
+        });
+      });
 
       // Create Zero-side notification activities (fire-and-forget)
       TicketsSideEffectHandler.handleTicketUnmerged({

@@ -6,9 +6,7 @@ import { type Prisma, type AvailableAppPermission } from '@prisma/client';
 // ─── Prisma transaction client type ──────────────────────────────────────────
 import { AppPermissionStatus, AppPermissionType } from '@xyne/shared';
 import { setInstalledPermissionsTx } from '@/bypassAcl/transactions/appPermissionRepository';
-import { activateInstalledPermissionsTx } from '@/bypassAcl/transactions/appPermissionRepository';
 import type { Db } from '@/database/db';
-import { syncFromAppApprovedTx } from '@/bypassAcl/transactions/appPermissionRepository';
 export type Tx = Omit<Db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
 
 // ─── Typed row shapes from Prisma includes ────────────────────────────────────
@@ -186,7 +184,15 @@ export class AppPermissionRepository extends BaseRepository<
    * and hard-deletes PENDINGDELETE rows (revoked). Already-APPROVED rows are left untouched.
    */
   async activateInstalledPermissions(installedAppId: string): Promise<void> {
-    await activateInstalledPermissionsTx(this, installedAppId);
+    await this.db.$transaction(async (tx: Tx) => {
+      await tx.installedAppPermission.deleteMany({
+        where: { installedAppId, status: AppPermissionStatus.PENDINGDELETE },
+      });
+      await tx.installedAppPermission.updateMany({
+        where: { installedAppId, status: AppPermissionStatus.UNAPPROVED },
+        data: { status: AppPermissionStatus.APPROVED },
+      });
+    });
   }
 
 
@@ -217,7 +223,50 @@ export class AppPermissionRepository extends BaseRepository<
    * adds new ones, removes ones the creator dropped, approves the rest.
    */
   async syncFromAppApproved(appId: string, installedAppId: string): Promise<void> {
-    await syncFromAppApprovedTx(this, appId, installedAppId);
+    await this.db.$transaction(async (tx: Tx) => {
+      const grants = await tx.appPermission.findMany({
+        where: { appId },
+        select: { permissionId: true },
+      });
+      const wantedIds = grants.map((g) => g.permissionId);
+      const wantedSet = new Set(wantedIds);
+
+      const existing = await tx.installedAppPermission.findMany({
+        where: { installedAppId },
+        select: { id: true, permissionId: true },
+      });
+      const existingSet = new Set(existing.map((e) => e.permissionId));
+
+      // Remove install permissions the template no longer has.
+      const removeIds = existing.filter((e) => !wantedSet.has(e.permissionId)).map((e) => e.id);
+      if (removeIds.length > 0) {
+        await tx.installedAppPermission.deleteMany({ where: { id: { in: removeIds } } });
+      }
+
+      // Add template permissions missing from the install, as APPROVED.
+      const toAdd = wantedIds.filter((id) => !existingSet.has(id));
+      if (toAdd.length > 0) {
+        const workspaceId = currentWorkspaceId();
+        if (!workspaceId) throw new Error('workspaceId required: no tenant context');
+        await tx.installedAppPermission.createMany({
+          data: toAdd.map((permissionId) => ({
+            installedAppId,
+            permissionId,
+            workspaceId,
+            status: AppPermissionStatus.APPROVED,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      // Approve everything that remains from the template (clears any UNAPPROVED/PENDINGDELETE).
+      if (wantedIds.length > 0) {
+        await tx.installedAppPermission.updateMany({
+          where: { installedAppId, permissionId: { in: wantedIds } },
+          data: { status: AppPermissionStatus.APPROVED },
+        });
+      }
+    });
   }
 }
 

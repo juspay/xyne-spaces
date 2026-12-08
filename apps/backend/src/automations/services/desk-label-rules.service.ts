@@ -27,7 +27,6 @@ import {
   type EnqueueBackfillResult,
 } from '../queue/desk-label-backfill.queue';
 import { createRuleTx2 } from '@/bypassAcl/transactions/deskLabelRulesService';
-import { archivePersonalTx } from '@/bypassAcl/transactions/deskLabelRulesService';
 import type { DbTx } from '@/database/db';
 
 export const DeskLabelRulesPayloadSchema = z.object({
@@ -422,7 +421,17 @@ export class DeskLabelRulesService {
     automationId: string,
     auth: { userId: string; workspaceId: string },
   ): Promise<AutomationView> {
-    return archivePersonalTx(this, automationId, auth);
+    return db.$transaction(async tx => {
+      const workflow = await this.requireOwnedDeskRule(tx, automationId, auth);
+      const archived = await tx.workflow.update({
+        where: { id: workflow.id },
+        data: {
+          status: AutomationStatus.ARCHIVED,
+          updatedAt: new Date(),
+        },
+      });
+      return workflowToAutomation(archived);
+    });
   }
 
   private async requireDeskChannel(

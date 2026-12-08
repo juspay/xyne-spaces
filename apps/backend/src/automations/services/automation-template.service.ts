@@ -11,7 +11,7 @@ import { logger } from '@/utils/logger';
 import type { AutomationContext } from '../types/context';
 import { resolveAutomationPath } from '../engine/variable-resolver';
 import { tokenize } from '../util/variable-ref';
-import { releaseAutomationTemplateTx } from '@/bypassAcl/transactions/automationTemplateService';
+import { isTemplateReferenced } from '@/bypassAcl/transactions/automationTemplateService';
 
 export const AUTOMATION_TEMPLATE_MAX_FILES = 10;
 export const AUTOMATION_TEMPLATE_MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -372,7 +372,34 @@ export async function releaseAutomationTemplate(params: {
   attachmentId: string;
   workspaceId: string;
 }): Promise<boolean> {
-  return releaseAutomationTemplateTx(params);
+  return db.$transaction(async (tx) => {
+    const record = await tx.messageAttachment.findFirst({
+      where: {
+        id: params.attachmentId,
+        workspaceId: params.workspaceId,
+        entityType: AttachmentEntityType.WORKFLOW_STEPS,
+        isDeleted: false,
+      },
+    });
+    const metadata = record?.metadata as { automationTemplate?: unknown } | null;
+    if (!record || metadata?.automationTemplate !== true) return false;
+
+    const locked = await tx.messageAttachment.updateMany({
+      where: { id: record.id, workspaceId: params.workspaceId, isDeleted: false },
+      data: { uploadStatus: AttachmentUploadStatus.COMPLETED },
+    });
+    if (locked.count === 0) return false;
+    if (await isTemplateReferenced(tx, record.id, params.workspaceId)) return false;
+
+    const otherOwners = await tx.messageAttachment.count({
+      where: { id: { not: record.id }, url: record.url, isDeleted: false },
+    });
+    if (otherOwners === 0) {
+      await storageService.deleteFile(normalizeStoragePath(record.url));
+    }
+    await tx.messageAttachment.delete({ where: { id: record.id } });
+    return true;
+  });
 }
 
 export async function cleanupUnreferencedAutomationTemplates(): Promise<number> {

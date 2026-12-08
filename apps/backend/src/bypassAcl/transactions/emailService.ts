@@ -1,4 +1,4 @@
-import { EmailType, BaseTicketType, ExternalEntityType, MessageDirection, TicketPriority } from '@xyne/shared';
+import { EmailType, BaseTicketType, ExternalEntityType, MessageDirection } from '@xyne/shared';
 import { UploadedFileResult } from '@/services/fileUploadService';
 import { Prisma } from '@prisma/client';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
@@ -10,7 +10,7 @@ import { EmailService, derivePriorityFromSubject, SUBJECT_PREFIX_REGEX, UpdateEx
 import { transaction } from '../base';
 import type { ExternalSourceLink } from '@/services/emailService';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
-import type { DbConversation, DbTx } from '@/database/db';
+import type { DbTx } from '@/database/db';
 
 export function updateExternalInteractionTx(self: EmailService, emailChanged: boolean, params: UpdateExternalInteractionParams, currentEmail: any, currentTicket: any, ticketChanged: boolean) {
   return transaction(['Conversation', 'Email', 'Ticket'], 'updateExternalInteraction: email update plus ticket update and conversation md sync must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
@@ -138,34 +138,6 @@ export function addEmailToConversationTx(self: EmailService, emailData: { create
     await linkExternalMessageInTx(tx, { externalId: externalMessageId, externalThreadId, externalSourceId }, created.id, created.workspaceId);
     return created;
   }, { maxWait: 5_000, timeout: 15_000 });
-}
-export function createConversationFromEmailTx(self: EmailService, projectId: string, emailSubject: string, emailBody: string, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
-  return transaction(['Project', 'Ticket'], 'createConversationFromEmail: ticket id sequence plus ticket insert must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
-    // Generate xyneId using project-scoped format
-    const xyneId = await generateTicketId(tx, projectId);
-
-    return await tx.ticket.create({
-      data: {
-        title: emailSubject,
-        description: emailBody,
-        createdBy: userId,
-        updatedBy: userId,
-        conversationId: conversation.conversationId,
-        channelId: channelId,
-        xyneId: xyneId,
-        projectId: projectId,
-        workspaceId: channel.workspaceId,
-        boardId: boardId,
-        stageName: stageName,
-        priority: ticketPriority,
-        ticketType: BaseTicketType.DESK,
-        ...(slaResolutionDue && { eta: slaResolutionDue }),
-        ...(userGroupId && { userGroupId }),
-        ...(ticketMetadata && { metadata: ticketMetadata as Prisma.InputJsonValue }),
-        lastEmailAt: new Date(),
-      }
-    });
-  });
 }
 
 export async function ingestEmailThreadTx(boardId: string | undefined, channelId: string, userId: string, channel: any, firstEmail: { externalMessageId: string; rfcMessageId?: string | null; subject: string; body: string; from: string; to: string[]; cc?: string[]; bcc?: string[]; replyTo?: string[]; receivedAt: Date; type?: EmailType; uploadedFiles?: UploadedFileResult[]; }, projectId: string | undefined, ingestSlaResolutionDue: Date | null, groupId: string | null, ticketMetadata: Record<string, unknown> | undefined, existingFirstEmail: any, refsMatchEmail: { conversationId: string; externalThreadId: string; } | null, externalThreadId: string, vespaMatchConversationId: string | null, emailRows: { createdAt: Date; id: string; type: EmailType; subject: string; body: string; to: string[]; from: string; cc: string[]; bcc: string[]; replyTo: string[]; channelId: string; externalThreadId: string; externalMessageId: string; rfcMessageId: string | undefined; }[], externalSourceId: string, emails: { externalMessageId: string; rfcMessageId?: string | null; subject: string; body: string; from: string; to: string[]; cc?: string[]; bcc?: string[]; replyTo?: string[]; receivedAt: Date; type?: EmailType; uploadedFiles?: UploadedFileResult[]; }[], self: EmailService) {

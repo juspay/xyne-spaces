@@ -15,9 +15,17 @@ import {
 } from '@/integrations/adapters/social-media/app-store/client';
 import { buildAppStoreSourceRecords } from '@/integrations/adapters/social-media/app-store/sourceRecords';
 import { authorizeSocialMediaManager } from '@/integrations/routes/social-media/access';
-import { postAppStoreConnectTx } from '@/bypassAcl/transactions/appStore';
-import { postAppStoreAppsTx } from '@/bypassAcl/transactions/appStore';
 import { ContractError, controller, type HandlerInput } from '@/framework/api';
+import { newConnectId } from '@/database/connectGroup';
+import { ChannelType } from '@xyne/shared';
+import { ChannelScopeType } from '@xyne/shared';
+import { ChannelVisibility } from '@xyne/shared';
+import { createConnectGroupForEntity } from '@/database/connectGroup';
+import { ConnectEntityType } from '@/database/connectGroup';
+import { ChannelRole } from '@xyne/shared';
+import { DeskType } from '@xyne/shared';
+import { EmailMergeMode } from '@xyne/shared';
+import { BoardType } from '@xyne/shared';
 
 const TAG = '[AppStoreRoutes]';
 
@@ -221,7 +229,85 @@ export const connectAppStoreDesk = controller(api.integrations.socialMedia.appSt
       const encryptedCredentials = encrypt(JSON.stringify(credentials));
       const now = new Date();
 
-      const channelId = await postAppStoreConnectTx(form, applications, userId, workspaceId, now, encryptedCredentials);
+      const channelId = await db.$transaction(async (tx) => {
+    // Slack Connect: the channel is a shareable entity → its own connectId + a private connect_group row.
+    const connectId = newConnectId();
+    const channel = await tx.channel.create({
+      data: {
+        name: form.channelName,
+        description: `App Store reviews for ${applications.length} application${
+              applications.length === 1 ? '' : 's'
+            }`,
+        type: ChannelType.SOCIAL_MEDIA,
+        scopeType: ChannelScopeType.DEFAULT,
+        visibility: form.visibility.toUpperCase() as ChannelVisibility,
+        createdBy: userId,
+        projectId: form.projectId,
+        workspaceId,
+        participantCount: 1,
+        lastActivityAt: now,
+        connectId,
+      },
+    });
+    await createConnectGroupForEntity(tx, {
+      entityType: ConnectEntityType.CHANNEL,
+      entityId: channel.id,
+      hostWorkspaceId: workspaceId,
+      connectId,
+    });
+    await tx.channelParticipant.create({
+      data: { workspaceId, channelId: channel.id, userId, role: ChannelRole.ADMIN },
+    });
+    await tx.channelUserStatus.create({
+      data: { workspaceId, channelId: channel.id, userId, updatedAt: now },
+    });
+    await tx.channelStats.create({
+      data: { workspaceId, channelId: channel.id, participantCount: 1, lastActivityAt: now },
+    });
+    await tx.emailChannelPreference.create({
+      data: {
+        channelId: channel.id,
+        workspaceId,
+        ownerUserId: userId,
+        assigneeUserGroupId: form.assigneeUserGroupId,
+        boardId: form.boardId,
+        deskType: DeskType.SOCIAL_MEDIA,
+        emailMergeMode: EmailMergeMode.DISABLED,
+      },
+    });
+
+    const mappingBoards = await tx.board.findMany({
+      where: { projectId: form.projectId, boardType: { not: BoardType.RELEASE } },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true },
+    });
+    if (mappingBoards.length > 0) {
+      await tx.channelBoardMapping.createMany({
+        data: mappingBoards.map((b, index) => ({
+          channelId: channel.id,
+          boardId: b.id,
+          workspaceId,
+          isDefault: form.boardId ? b.id === form.boardId : index === 0,
+          createdBy: userId,
+          createdAt: now,
+          updatedAt: now,
+        })),
+        skipDuplicates: true,
+      });
+    }
+    // Inside the transaction on purpose: a source that is already connected elsewhere throws
+    // 409 here, and outside it that would leave an orphan channel holding the requested name,
+    // so the user's retry would fail with "a channel with that name exists".
+    await reactivateOrCreateSources(tx, {
+      workspaceId,
+      channelId: channel.id,
+      boardId: form.boardId,
+      ownerUserId: userId,
+      encryptedCredentials,
+      applications,
+    });
+    return channel.id;
+  });
 
       reply.status(201);
       return { channelId };
@@ -260,7 +346,15 @@ export const addAppStoreApps = controller(api.integrations.socialMedia.appStoreA
       const credentials = appStoreClient.decryptCredentials(existing.credentials);
       const applications = await resolveApplications(credentials, form.applications);
       // Atomic like connect: a 409 on the Nth app must not leave the first N-1 committed.
-      const result = await postAppStoreAppsTx(workspaceId, input, existing, applications);
+      const result = await db.$transaction((tx) =>
+        reactivateOrCreateSources(tx, {
+          workspaceId,
+          channelId: input.params.channelId,
+          boardId: existing.boardId ?? '',
+          ownerUserId: existing.ownerUserId ?? input.user!.id,
+          encryptedCredentials: existing.credentials,
+          applications,
+        }));
 
       return { added: result.created + result.reactivated, ...result };
     } catch (error) {

@@ -1,13 +1,12 @@
 import { transaction } from '../base';
 import { RecurringCallService } from '@/services/recurringCallService';
 import { repositories } from '@/database/repositories';
-import { RecurringSeriesShape, INSTANCE_BUFFER_DAYS } from '@/services/recurringCallService';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { addHHMMDuration } from '@/utils/dateUtils';
 import { logger } from '@/utils/logger';
-import { CallStatus, RecurringCallSeriesStatus } from '@xyne/shared';
+import { RecurringCallSeriesStatus } from '@xyne/shared';
 import { countFutureScheduledInstances, findLastScheduledInstance, findExistingInstanceAt, findNextScheduledInstance, findCallParticipantUserIds } from '@/bypassAcl/transactions/scheduledCallRepository';
-import type { Db, DbTx } from '@/database/db';
+import type { Db } from '@/database/db';
 
 export function replenishInstanceBufferTx(db: Db, seriesId: string, self: RecurringCallService) {
   return transaction(['Call', 'CallParticipant', 'Channel', 'RecurringCallParticipant', 'RecurringCallSeries'], 'replenishInstanceBuffer: series read, future-instance counts and new buffered instances must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
@@ -81,32 +80,6 @@ export function replenishInstanceBufferTx(db: Db, seriesId: string, self: Recurr
     logger.info(`Replenished buffer for series ${seriesId}: created ${createdCount} instances (${scheduledCount} → ${scheduledCount + createdCount})`);
   });
 }
-export function regenerateFutureInstancesTx(db: Db, scheduledInstanceIds: string[], series: RecurringSeriesShape, fromDate: Date, self: RecurringCallService, callIds: string[]) {
-  return transaction(['Call', 'CallParticipant', 'Channel', 'RecurringCallParticipant', 'RecurringCallSeries'], 'regenerateFutureInstances: cancelling old instances and creating replacement instances must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
-    // Mark scheduled instances as CANCELLED (soft-delete)
-    if (scheduledInstanceIds.length > 0) {
-      await tx.call.updateMany({
-        where: {
-          id: { in: scheduledInstanceIds },
-          status: CallStatus.SCHEDULED,
-        },
-        data: { status: CallStatus.CANCELLED },
-      });
-
-      logger.info(`Marked ${scheduledInstanceIds.length} scheduled instances as CANCELLED for series ${series.id} during regeneration`);
-    }
-
-    // Create new instances for the next buffer period.
-    // Never create instances for past dates — use max(fromDate, now) so that
-    // calling this with series.startsOn (potentially months ago) doesn't
-    // produce call records in the past.
-    const now = new Date();
-    const effectiveFromDate = fromDate > now ? fromDate : now;
-    const toDate = new Date(now.getTime() + INSTANCE_BUFFER_DAYS);
-    const newCallIds = await createInstancesForDateRange(self, series, effectiveFromDate, toDate, tx, series.callUpdatesChannel);
-    callIds.push(...newCallIds);
-  });
-}
 export function scheduleJobsForNextInstanceTx(db: Db, seriesId: string, currentInstanceEndsAt: Date) {
   return transaction(['Call', 'CallParticipant', 'RecurringCallSeries'], 'scheduleJobsForNextInstance: series, next-instance and participant reads for job scheduling must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const series = await repositories.recurringCallSeries.findById(seriesId, tx);
@@ -164,47 +137,8 @@ export function scheduleJobsForNextInstanceTx(db: Db, seriesId: string, currentI
     }
   });
 }
-export function cancelSeriesTx(db: Db, seriesId: string, now: Date) {
-  return transaction(['Call', 'RecurringCallSeries'], 'cancelSeries: future-instance cancellation and series status update must commit atomically; tx is not ACL-wrapped', db, async (tx) =>
-    repositories.scheduledCalls.cancelSeries({ seriesId, now, tx }),
-  );
-}
 export function deleteSeriesTx(db: Db, seriesId: string) {
   return transaction(['Call', 'RecurringCallSeries'], 'deleteSeries: scheduled-instance cancellation and series status update must commit atomically; tx is not ACL-wrapped', db, async (tx) =>
     repositories.scheduledCalls.deleteSeries({ seriesId, tx }),
   );
 }
-
-  /**
-   * Create all instances for a date range in bulk.
-   * Only notifies participants for the first upcoming instance (to avoid notification spam).
-   * Returns array of created call IDs.
-   */
-export async function createInstancesForDateRange(self: RecurringCallService, series: RecurringSeriesShape, fromDate: Date, toDate: Date, tx: DbTx, callUpdatesChannel?: string | null): Promise<string[]> {
-    const occurrences = self.getOccurrencesInRange(series, fromDate, toDate);
-    const callIds: string[] = [];
-
-    const now = new Date();
-
-    for (let i = 0; i < occurrences.length; i++) {
-      const startsAt = occurrences[i]!;
-      const endsAt = addHHMMDuration(startsAt, series.startTime, series.endTime);
-
-      // Only notify for the first upcoming instance (starts after now)
-      const isFirstUpcoming = startsAt > now && (i === 0 || occurrences[i - 1]! <= now);
-
-      try {
-        // Only schedule Bull jobs for the FIRST instance (i === 0)
-        // Subsequent instances will have their jobs created when the previous instance ends
-        const scheduleJobs = i === 0;
-        const callId = await self.createInstance(series, startsAt, endsAt, isFirstUpcoming, tx, scheduleJobs, callUpdatesChannel);
-        callIds.push(callId);
-      } catch (err) {
-        logger.error(`Failed to create instance for ${startsAt.toISOString()} in series ${series.id}:`, err);
-        // Continue creating other instances
-      }
-    }
-
-    logger.info(`Created ${callIds.length} instances for series ${series.id} between ${fromDate.toISOString()} and ${toDate.toISOString()} (Bull jobs scheduled for first instance only)`);
-    return callIds;
-  }
