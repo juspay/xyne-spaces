@@ -10,9 +10,9 @@
  *   claw-auth names the agent install it acts for; Spaces checks it and reads as that bot, so the
  *   answer covers only that workspace.
  *
- * App API for agents (/bot/*, the agent's 10-minute app token only): the same scope-enforced
- * channel, chat, files, ticket, email, calls and workflows routes as /api/apps.
- * /api/apps itself is reachable only through the ingress transit proxy; claw-auth calls Spaces in-cluster.
+ * Agents call the app API itself, /api/apps, with their 10-minute app token (authenticateApp
+ * accepts it). claw-auth's sidecar sends those calls through the ingress transit proxy, as bots'
+ * come through the gateway, so the proxy encrypts what they post.
  *
  * User routes (Spaces session):
  *   POST   /passkey-vouch                           vouch for my first Claw passkey { challenge }
@@ -22,23 +22,14 @@
  * install, upload-picture): installApp makes the bot AGENT when claw-auth says the app is its agent.
  */
 
-import { Router, type NextFunction, type Response } from 'express';
+import { Router, type Response } from 'express';
 import type { Request } from 'express';
-import { authenticateApp } from '@/apps/middelware/authenticator';
-import channelRoutes from '@/apps/routes/channel';
-import chatRoutes from '@/apps/routes/chat';
-import fileRoutes from '@/apps/routes/files';
-import ticketRoutes from '@/apps/routes/ticket';
-import emailRoutes from '@/apps/routes/email';
-import callRoutes from '@/apps/routes/calls';
-import workflowRoutes from '@/apps/routes/workflows';
 import { authMiddleware } from '@/middleware/auth';
-import { uploadMultiple } from '@/middleware/upload';
 import { logger } from '@/utils/logger';
 import { authenticateClawService } from './serviceAuth';
 import { directoryUser, groupsByAlias, usersByEmail, usersByHandle, usersByName } from './directory';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from './passkeyVouch';
-import { asAgentBot, ClawAgentError, isAgentAppToken, mintAgentAppToken } from './agentApps';
+import { asAgentBot, ClawAgentError, mintAgentAppToken } from './agentApps';
 
 function fail(res: Response, error: unknown): void {
   if (error instanceof ClawAgentError) {
@@ -115,27 +106,6 @@ router.get('/service/groups', authenticateClawService, async (req, res) => {
     fail(res, error);
   }
 });
-
-// ── App API for agents (agent app tokens only) — before the user-session middleware ──
-/** Only a Claw agent's app token comes in this way; authenticateApp then verifies it in full. */
-function agentAppTokenOnly(req: Request, res: Response, next: NextFunction): void {
-  const auth = req.headers.authorization;
-  if (auth?.startsWith('Bearer ') && isAgentAppToken(auth.slice(7).trim())) {
-    next();
-    return;
-  }
-  res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
-}
-const agentAppApi = Router();
-agentAppApi.use(agentAppTokenOnly);
-agentAppApi.use('/channel', authenticateApp, channelRoutes);
-agentAppApi.use('/chat', authenticateApp, chatRoutes);
-agentAppApi.use('/files', authenticateApp, uploadMultiple, fileRoutes);
-agentAppApi.use('/ticket', authenticateApp, ticketRoutes);
-agentAppApi.use('/email', authenticateApp, emailRoutes);
-agentAppApi.use('/calls', authenticateApp, callRoutes);
-agentAppApi.use('/workflows', authenticateApp, workflowRoutes);
-router.use('/bot', agentAppApi);
 
 // ── User routes (Spaces session) ──────────────────────────────────────────────
 router.use(authMiddleware.authenticate);

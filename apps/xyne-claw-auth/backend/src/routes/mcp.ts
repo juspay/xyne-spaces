@@ -831,7 +831,7 @@ function injectCustomTools(data: McpServerTools[], entries: ListEntry[]): void {
 
 /**
  * Fallback credentials for xyne-spaces when no userMcpConnection exists: the
- * agent's bot (a 10-minute bot token, "app" mode → /api/claw-agents/bot/*).
+ * agent's bot (a 10-minute bot token, "app" mode → /api/apps/*).
  * The agent comes from the run's session when known; otherwise from the legacy
  * bot-user column. No stored token is used.
  */

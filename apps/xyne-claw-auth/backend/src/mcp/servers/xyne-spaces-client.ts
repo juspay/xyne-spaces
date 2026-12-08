@@ -351,7 +351,7 @@ export async function appFetch(path: string, init?: RequestInit, auth?: SpacesAu
   if (!baseUrl) throw new Error("Spaces base URL is not configured.");
   if (!token) throw new Error("Spaces app token is missing for this request.");
 
-  const url = `${baseUrl}/api/claw-agents/bot${path}`;
+  const url = `${baseUrl}/api/apps${path}`;
   const response = await fetch(url, {
     ...init,
     headers: {
@@ -385,7 +385,7 @@ export async function appFetchBuffer(
   if (!baseUrl) throw new Error("Spaces base URL is not configured.");
   if (!token) throw new Error("Spaces app token is missing for this request.");
 
-  const url = `${baseUrl}/api/claw-agents/bot${path}`;
+  const url = `${baseUrl}/api/apps${path}`;
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(30_000),
