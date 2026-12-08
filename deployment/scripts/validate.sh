@@ -21,8 +21,9 @@ Checks everything under deployment/ that needs no cloud account and no cluster:
   --helm-only       only the helm checks
 
 Prints one line per item and exits non-zero when any of them fails. Export
-TF_PLUGIN_CACHE_DIR to reuse provider downloads across directories; each
-directory's .terraform and .terraform.lock.hcl are removed afterwards.
+TF_PLUGIN_CACHE_DIR to reuse provider downloads across directories. A
+committed .terraform.lock.hcl is used read-only; each directory's .terraform,
+and any lock file init created, are removed afterwards.
 EOF
 }
 
@@ -88,15 +89,21 @@ terraform_dirs() {
 }
 
 terraform_check() {
-  local dir="$1" item
+  local dir="$1" item lockfile=""
   item="terraform validate $(rel "$dir")"
-  if terraform -chdir="$dir" init -backend=false -input=false -no-color >"$LOG" 2>&1 &&
+  if [ -f "$dir/.terraform.lock.hcl" ]; then
+    lockfile="-lockfile=readonly"
+  fi
+  if terraform -chdir="$dir" init -backend=false -input=false -no-color ${lockfile:+"$lockfile"} >"$LOG" 2>&1 &&
     terraform -chdir="$dir" validate -no-color >>"$LOG" 2>&1; then
     pass "$item"
   else
     fail "$item"
   fi
-  rm -rf "$dir/.terraform" "$dir/.terraform.lock.hcl"
+  rm -rf "$dir/.terraform"
+  if [ -z "$lockfile" ]; then
+    rm -f "$dir/.terraform.lock.hcl"
+  fi
 }
 
 helm_template_check() {
