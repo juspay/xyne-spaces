@@ -1,6 +1,6 @@
 import { useSelector } from '@xstate/react';
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { useAuth } from '@/src/contexts/AuthContext';
 import { stateMachineActor } from '@/src/machines/appStateMachine';
@@ -17,7 +17,7 @@ function selectVisibleChannels(state: { context: { visibleChannels: unknown[] } 
 
 type OpenDm = {
   openDm: (personId: string) => void;
-  /** Whose DM is being made on the server, while it is. */
+  /** Whose DM is being made on the server, while it is: for the row's spinner. */
   pendingId: string | null;
 };
 
@@ -37,6 +37,10 @@ export function useOpenDm(): OpenDm {
   const service = useMemo(() => new ChannelService(token), [token]);
   const visibleChannels = useSelector(stateMachineActor, selectVisibleChannels);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  // The guard is a ref, not `pendingId`: two taps in one frame both read the
+  // state from the same render, and would both make a DM and push a chat.
+  // Set from the first tap until the flow closes, or until making one fails.
+  const isOpeningRef = useRef(false);
 
   const open = (channelId: string): void => {
     closeFlow();
@@ -44,7 +48,8 @@ export function useOpenDm(): OpenDm {
   };
 
   const openDm = (personId: string): void => {
-    if (!selfId || pendingId !== null) return;
+    if (!selfId || isOpeningRef.current) return;
+    isOpeningRef.current = true;
 
     const existing = findOneToOneDmChannel(visibleChannels as never, selfId, personId);
     if (existing?.id) {
@@ -57,6 +62,7 @@ export function useOpenDm(): OpenDm {
       .createDm({ participantIds: [personId], silent: true })
       .then(dm => open(dm.id))
       .catch(() => {
+        isOpeningRef.current = false;
         toast.error({
           id: 'new-message-open-failed',
           title: "Couldn't open the chat",
