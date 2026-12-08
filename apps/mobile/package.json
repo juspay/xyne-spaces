@@ -57,6 +57,7 @@
     "airborne:update-local-release-config:android": "npx airborne-devkit update-local-release-config -p android -b 200 -r 500"
   },
   "dependencies": {
+    "@expo/dom-webview": "58.0.2",
     "@expo/ui": "58.1.0",
     "@expo/vector-icons": "15.1.1",
     "@gorhom/bottom-sheet": "5.2.14",
