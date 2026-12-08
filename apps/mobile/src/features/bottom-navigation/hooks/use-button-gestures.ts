@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { Gesture, type ComposedGesture } from 'react-native-gesture-handler';
+import { Gesture, type LegacyComposedGesture } from 'react-native-gesture-handler';
 import {
   cancelAnimation,
   useSharedValue,
@@ -21,7 +21,7 @@ export function useButtonGestures(onPress: () => void): {
   touchX: SharedValue<number>;
   touchY: SharedValue<number>;
   glowProgress: SharedValue<number>;
-  composedGesture: ComposedGesture;
+  composedGesture: LegacyComposedGesture;
 } {
   const pressed = useSharedValue(0);
   const overflowX = useSharedValue(0);

@@ -2,6 +2,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 jest.mock('@xyne/shared', () => require('../../../mocks/xyne-shared'));
 
@@ -97,6 +98,7 @@ describe('UserPickerSheet', () => {
         onClose={jest.fn()}
         onSelect={onSelect}
       />,
+      { wrapper: GestureHandlerRootView },
     );
 
     fireEvent.press(screen.getByLabelText('Unassigned'));
@@ -114,6 +116,7 @@ describe('UserPickerSheet', () => {
         onClose={jest.fn()}
         onSelect={onSelect}
       />,
+      { wrapper: GestureHandlerRootView },
     );
 
     fireEvent.press(screen.getByText('Ada Lovelace'));

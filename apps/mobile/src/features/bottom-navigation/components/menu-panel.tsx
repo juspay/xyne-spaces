@@ -2,7 +2,7 @@ import type { Href } from 'expo-router';
 import { SlidersHorizontal } from 'lucide-react-native';
 import { memo, useCallback, useMemo, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Gesture, GestureDetector, type ComposedGesture } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, type LegacyComposedGesture } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
   useAnimatedReaction,
@@ -152,7 +152,7 @@ function useMenuGesture(
   hoveredMenuItem: SharedValue<number>,
   items: readonly TabEntry[],
   onSelect: (href: Href) => void,
-): ComposedGesture {
+): LegacyComposedGesture {
   const triggerHaptic = useCallback(() => {
     void haptics.buttonTap();
   }, []);
