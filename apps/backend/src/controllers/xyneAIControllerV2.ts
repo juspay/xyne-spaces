@@ -457,8 +457,14 @@ export class XyneAIControllerV2 {
       }
     }
 
-    // The client's cookie is forwarded to claw-auth with the run.
-    const clientHeaders = { cookie: input.headers.cookie };
+    // Forwarded to claw-auth with the run: the client's cookie, and the browser's transit key and its
+    // device's signature approving the run (clawAgentService passes only these two on). Without the
+    // signature Claw's data plane refuses the run (device-signature-required).
+    const clientHeaders = {
+      cookie: input.headers.cookie,
+      'x-claw-transit-key': input.headers['x-claw-transit-key'],
+      'x-claw-device-signature': input.headers['x-claw-device-signature'],
+    };
 
     return stream(async (res) => {
       try {
