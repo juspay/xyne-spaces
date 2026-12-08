@@ -27,6 +27,34 @@ export function currentTransactionClient(): Prisma.TransactionClient | undefined
   return frame?.open ? frame.tx : undefined;
 }
 
+/**
+ * What the extension does for a query issued inside an interactive transaction.
+ *   off     - today's behaviour: the query runs unscoped.
+ *   report  - run the write checks (create / update / delete / upsert) on the transaction's
+ *             own connection and log what would have been refused; nothing is blocked or
+ *             filtered.
+ *   enforce - scope reads and refuse writes exactly as outside a transaction. A refusal
+ *             throws, which rolls the whole transaction back.
+ * Read per query so it can be flipped without a restart-sensitive cache.
+ */
+export type TransactionAclMode = 'off' | 'report' | 'enforce';
+export function transactionAclMode(): TransactionAclMode {
+  const v = process.env.ACL_IN_TRANSACTION;
+  return v === 'enforce' || v === 'report' ? v : 'off';
+}
+
+/**
+ * Set while the extension runs its own lookups on a transaction client. That client is the
+ * extended one, so without this the lookups would re-enter the hook and recurse.
+ */
+const internalLookup = new AsyncLocalStorage<true>();
+
+/** A refusal raised by this file, as opposed to a database or caller error. */
+export class AclDeniedError extends Error {}
+
+/** Operations whose refusal is always raised before the query itself runs. */
+const REPORTABLE_OPS = new Set(['create', 'createMany', 'createManyAndReturn', 'update', 'delete', 'upsert']);
+
 /** Model names (lowercased) with a scalar workspaceId column. */
 const WORKSPACE_MODELS = new Set(
   Prisma.dmmf.datamodel.models
@@ -57,21 +85,12 @@ function isWorkspaceOnly(where: Record<string, unknown>, ws: string): boolean {
   return keys.length === 1 && keys[0] === 'workspaceId' && where.workspaceId === ws;
 }
 
-/**
- * Diagnostic counter for queries the extension could not scope, deduped by
- * `model:operation:reason` and capped at 500 entries.
- */
-const unscopedSeen = new Set<string>();
-
-/** No stack capture on purpose: `model` + `operation` + the pod label is enough to grep. */
-function warnUnscoped(model: string | undefined, operation: string, reason: string): void {
-  const key = `${model ?? '?'}:${operation}:${reason}`;
-  if (unscopedSeen.has(key) || unscopedSeen.size >= 500) return;
-  unscopedSeen.add(key);
-  logger.warn('[acl] query ran with no tenant scope', { model, operation, reason });
+/** Refuse a query the extension cannot scope. `model` + `operation` + `reason` name the call site to fix. */
+function denyUnscoped(model: string | undefined, operation: string, reason: string): never {
+  throw new AclDeniedError(`No tenant scope for ${model ?? 'query'}.${operation} (${reason})`);
 }
 
-/** Counts query shapes worth reviewing, deduped by tag:model:operation and capped like the above. */
+/** Counts query shapes worth reviewing, deduped by tag:model:operation and capped at 500 entries. */
 const patternSeen = new Set<string>();
 
 function notePattern(tag: string, model: string | undefined, operation: string, detail: Record<string, unknown> = {}): void {
@@ -87,12 +106,12 @@ function notePattern(tag: string, model: string | undefined, operation: string, 
  */
 function deny(model: string, operation: string, reason: string): Error {
   logger.warn('[acl] blocked', { model, operation, reason });
-  return new Error(`No ${model} found for the current workspace`);
+  return new AclDeniedError(`No ${model} found for the current workspace`);
 }
 
 function denyCreate(model: string, operation: string): Error {
   logger.warn('[acl] blocked create', { model, operation, reason: 'canCreate returned false' });
-  return new Error(`Not authorized to create ${model}`);
+  return new AclDeniedError(`Not authorized to create ${model}`);
 }
 
 /**
@@ -199,18 +218,34 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
     query: {
       $allModels: {
         async $allOperations({ model, operation, args, query }) {
-          if (txStorage.getStore()?.open) {
-            // Interactive transactions run on the base client; record what goes through.
-            notePattern('[acl] ran inside a transaction', model, operation);
-            return query(args);
+          // One of our own lookups, already inside a transaction: let it through untouched.
+          if (internalLookup.getStore()) return query(args);
+
+          const frame = txStorage.getStore();
+          const inTx = !!frame?.open;
+          const mode: TransactionAclMode = inTx ? transactionAclMode() : 'enforce';
+          if (inTx) {
+            notePattern('[acl] ran inside a transaction', model, operation, { mode });
+            if (mode === 'off') return query(args);
+            // Report mode must not change results, so it only covers refusals, never filters.
+            if (mode === 'report' && !REPORTABLE_OPS.has(operation)) return query(args);
           }
+          // Inside a transaction every lookup has to run on the transaction's own connection:
+          // another connection cannot see its uncommitted rows.
+          const lookup = inTx ? (frame!.tx as unknown as PrismaClient) : base;
+          // Async on purpose: a Prisma promise only fires when awaited, and that has to happen
+          // inside the guarded scope.
+          const internal = <R>(fn: () => PromiseLike<R>): Promise<R> =>
+            inTx ? internalLookup.run(true, async () => await fn()) : Promise.resolve(fn());
+
+          const scoped = async () => {
           const ctx = getContextOrNull();
           const ws = currentWorkspaceId();
           // Raw queries carry no model and are handled by their call sites.
           if (!ws || !model) {
             // `system` is intentional; anything else reaching here has no scope to apply.
             if (ctx?.actor !== 'system')
-              warnUnscoped(model, operation, ctx ? 'no-workspace' : 'no-context');
+              denyUnscoped(model, operation, ctx ? 'no-workspace' : 'no-context');
             return query(args);
           }
 
@@ -240,21 +275,18 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
                   orgRole: ctx!.orgRole,
                   memberId: ctx!.memberId,
                 },
-                base,
+                lookup,
               );
 
           if (isRead) {
             // Hand the caller's own `where` to the ACL so a single-entity read can scope by the
             // query's connectId/canvasId (Slack Connect canvas-child gate); most ACLs ignore it.
             const queryWhere = (args as { where?: Record<string, unknown> } | undefined)?.where;
-            let aclWhere = acl ? ((await acl.getWhereClause(queryWhere)) as Record<string, unknown> | null) : null;
+            let aclWhere = acl ? ((await internal(() => acl.getWhereClause(queryWhere))) as Record<string, unknown> | null) : null;
             if (!aclWhere) {
               // Reached when the table's ACL expressed no opinion, or the caller is a
               // service actor: fall back to plain workspace scope.
-              if (!isWorkspaceScopedModel(model)) {
-                warnUnscoped(model, operation, 'no-workspace-column');
-                return query(args);
-              }
+              if (!isWorkspaceScopedModel(model)) denyUnscoped(model, operation, 'no-workspace-column');
               aclWhere = { workspaceId: ws };
             }
             // A table that declared itself unscoped (UnscopedACL) — pass straight through so
@@ -315,11 +347,11 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             // findFirst on the base client.
             const a = (args ?? {}) as Record<string, unknown> & { where?: object };
             const where = a.where ? { AND: [toWhereInput(model, a.where), aclWhere] } : aclWhere;
-            const delegate = (base as unknown as Record<
+            const delegate = (lookup as unknown as Record<
               string,
               { findFirst: (x: unknown) => Promise<unknown> }
             >)[camel];
-            const row = await delegate.findFirst({ ...a, where });
+            const row = await internal(() => delegate.findFirst({ ...a, where }));
             if (!row && operation === 'findUniqueOrThrow') {
               throw deny(model, operation, 'no row matched the relational ACL');
             }
@@ -333,7 +365,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             for (const row of rows) {
               reportForeignWorkspace(model, operation, row, ws);
               if (acl) {
-                const ok = await acl.canCreate(row as Record<string, unknown>);
+                const ok = await internal(() => acl.canCreate(row as Record<string, unknown>));
                 if (!ok) throw denyCreate(model, operation);
               }
             }
@@ -349,13 +381,10 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           // Hand the caller's own `where` to the ACL so a single-entity write can scope by the
           // query's connectId/canvasId (Slack Connect canvas-child gate); most ACLs ignore it.
           const mutateQueryWhere = (args as { where?: Record<string, unknown> } | undefined)?.where;
-          let mutateWhere = acl ? ((await acl.getMutateWhere(mutateQueryWhere)) as Record<string, unknown> | null) : null;
+          let mutateWhere = acl ? ((await internal(() => acl.getMutateWhere(mutateQueryWhere))) as Record<string, unknown> | null) : null;
           if (!mutateWhere) {
             // Service actors only — see the read branch.
-            if (!isWorkspaceScopedModel(model)) {
-              warnUnscoped(model, operation, 'no-workspace-column');
-              return query(args);
-            }
+            if (!isWorkspaceScopedModel(model)) denyUnscoped(model, operation, 'no-workspace-column');
             mutateWhere = { workspaceId: ws };
           }
           if (isUnrestricted(mutateWhere)) {
@@ -375,7 +404,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             return query({ ...a, where } as typeof args);
           }
 
-          const delegate = (base as unknown as Record<string, ModelDelegate>)[camel];
+          const delegate = (lookup as unknown as Record<string, ModelDelegate>)[camel];
 
           // Upsert: create-or-update — authorize whichever branch will actually run.
           if (isUpsert) {
@@ -385,10 +414,10 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             if (ctx?.actor !== 'system' && isWorkspaceScopedModel(model)) {
               reportWorkspaceReassignment(model, operation, a.update, ws);
             }
-            const scoped = toWhereInput(model, a.where);
-            const inScope = await delegate.count({ where: { AND: [scoped, mutateWhere] } });
+            const target = toWhereInput(model, a.where);
+            const inScope = await internal(() => delegate.count({ where: { AND: [target, mutateWhere] } }));
             if (inScope === 0) {
-              const exists = await delegate.count({ where: scoped });
+              const exists = await internal(() => delegate.count({ where: target }));
               if (exists > 0) {
                 // The row exists, but not in the caller's scope — an upsert would update it.
                 throw deny(model, operation, 'upsert target in another workspace');
@@ -396,7 +425,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
               // Row doesn't exist → this upsert will insert; gate it like a create.
               reportForeignWorkspace(model, operation, a.create, ws);
               if (acl) {
-                const ok = await acl.canCreate((a.create ?? {}) as Record<string, unknown>);
+                const ok = await internal(() => acl.canCreate((a.create ?? {}) as Record<string, unknown>));
                 if (!ok) throw denyCreate(model, operation);
               }
             }
@@ -406,11 +435,22 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           // Single update/delete by unique key: Prisma forbids a non-unique/relational where
           // here, so pre-authorize the target row with a scoped count on the base client.
           const a = (args ?? {}) as { where?: object };
-          const n = await delegate.count({ where: { AND: [toWhereInput(model, a.where), mutateWhere] } });
+          const n = await internal(() => delegate.count({ where: { AND: [toWhereInput(model, a.where), mutateWhere] } }));
           if (n === 0) {
             throw deny(model, operation, 'target row not in the caller\'s scope');
           }
           return query(args);
+          };
+
+          if (mode !== 'report') return scoped();
+          try {
+            return await scoped();
+          } catch (err) {
+            if (!(err instanceof AclDeniedError)) throw err;
+            // Not deduped: each one is a call site that enforce mode would break.
+            logger.warn('[acl] would block inside a transaction', { model, operation, reason: err.message });
+            return query(args);
+          }
         },
       },
     },
