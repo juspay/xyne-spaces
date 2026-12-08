@@ -37,13 +37,16 @@ import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { getRequesterId, getOrgId, isClawAdmin } from "../middleware/agent-acl.js";
+import { actorForArtifactApp } from "../lib/run-actor.js";
+import { startBoundedRun } from "../lib/run-boundary.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.js";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
-import { cancelRun, runFor } from "../lib/run-control.js";
+import { cancelRun } from "../lib/run-control.js";
 
 const log = createLogger("artifact-app-agents");
 export const artifactAppAgentsRouter: Router = Router();
@@ -532,7 +535,27 @@ async function dispatchRun(input: {
     fastMode: fastModeEnabled,
   };
 
-  const body = await runFor(dispatchPayload, { userId: input.userId });
+  // The shared boundary, not a direct run-start: identity leaves the body and
+  // travels as the subject, and the artifactApp grant is what permits the five
+  // privileged fields above (callbackUrl, progressUrl, the artifact_app event
+  // type, agentConfig, providerConfigs) — each built here, server-side.
+  //
+  // The agent row was looked up on the requester's own org, so the actor's org
+  // and the subject's are one value; a mismatch would be a 403 rather than a
+  // guess about which to believe.
+  const appActor = actorForArtifactApp({
+    userId: input.userId,
+    orgId: input.agentRow.orgId,
+    agentSlug: input.agentSlug,
+  });
+  if (!appActor.ok) {
+    throw new Error(appActor.error);
+  }
+  const body = await startBoundedRun({
+    actor: appActor.actor,
+    subject: { userId: input.userId, orgId: input.agentRow.orgId },
+    body: stripIdentityFields(dispatchPayload as unknown as Record<string, unknown>),
+  });
   if (!body.ok) {
     throw new Error(body.error || `HTTP ${body.status}`);
   }

@@ -655,6 +655,34 @@ export async function actorFromFlowClick(args: RawEventInput): Promise<FlowClick
 }
 
 /**
+ * The actor for an artifact-app run — a run an app in the dashboard starts on
+ * its user's behalf (routes/artifact-app-agents.ts).
+ *
+ * Evidence the route has already established before calling: the requester is
+ * authenticated (getRequesterId), and the agent row was looked up with
+ * `orgId_slug` on the REQUESTER's org, so the agent's org and the subject's are
+ * the same value by construction rather than by assumption.
+ *
+ * The grant this kind carries already matched this caller exactly — callbackUrl,
+ * progressUrl, the `artifact_app` event type, agentConfig and providerConfigs,
+ * all built server-side here — so wiring it needed no widening. It is the one
+ * kind that was waiting for its minter rather than for a decision.
+ */
+export function actorForArtifactApp(args: {
+  userId: string | undefined;
+  orgId: string | undefined;
+  agentSlug: string | undefined;
+}): SpacesActorResult {
+  const userId = args.userId?.trim();
+  const orgId = args.orgId?.trim();
+  const agentSlug = args.agentSlug?.trim();
+  if (!userId) return { ok: false, status: 401, error: "an artifact-app run names no user" };
+  if (!orgId) return { ok: false, status: 403, error: "an artifact-app run names no organization" };
+  if (!agentSlug) return { ok: false, status: 400, error: "an artifact-app run names no agent" };
+  return { ok: true, actor: seal({ kind: "artifactApp", userId, orgId, agentSlug }) };
+}
+
+/**
  * The actor for a caller that presented a credential.
  *
  * Its evidence is `verifiedUser(req)` from middleware/require-auth.ts — a

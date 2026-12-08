@@ -45,6 +45,8 @@ vi.mock("./users-jit.js", () => ({
 
 const {
   actorForAgentCall,
+  actorForArtifactApp,
+  actorForCredential,
   actorForQueueDrain,
   actorFromFlowClick,
   actorFromResultCallback,
@@ -484,6 +486,80 @@ describe("flow-click: verified once, and only once", () => {
     verifyEvent.mockResolvedValue({ ...goodEvent, purpose: "event:something-else" });
     await actorFromFlowClick(rawEvent);
     expect(claimJti).not.toHaveBeenCalled();
+  });
+});
+
+describe("the artifactApp grant is exactly what that route sends", () => {
+  // Wired for T-01 task 4. The grant already existed and needed NO widening —
+  // these pin the match, so a later change to either side has to be deliberate.
+  it("grants the five fields the artifact-app dispatch builds server-side", () => {
+    const caps = capabilitiesForKind("artifactApp");
+    expect([...caps.privilegedFields].sort()).toEqual([
+      "agentConfig",
+      "callbackUrl",
+      "eventType",
+      "progressUrl",
+      "providerConfigs",
+    ]);
+  });
+
+  it("allows only the artifact_app event type", () => {
+    // The recursion marker: xyne-claw strips create-app and schedule-task for
+    // these runs, so an app cannot build another app or arm a cron.
+    expect(capabilitiesForKind("artifactApp").eventTypes).toEqual(["artifact_app"]);
+  });
+
+  it("grants no triggerSource", () => {
+    expect(capabilitiesForKind("artifactApp").triggerSources).toHaveLength(0);
+  });
+
+  it("seals an actor from the route-resolved requester, agent org and slug", () => {
+    const r = actorForArtifactApp({ userId: "u-app", orgId: "org-app", agentSlug: "builder" });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.actor).toMatchObject({ kind: "artifactApp", userId: "u-app", orgId: "org-app", agentSlug: "builder" });
+    expect(capabilitiesFor(r.actor)).toEqual(capabilitiesForKind("artifactApp"));
+  });
+
+  it.each([
+    ["no user", { userId: undefined }, 401],
+    ["a blank user", { userId: "  " }, 401],
+    ["no org", { orgId: undefined }, 403],
+    ["a blank org", { orgId: "" }, 403],
+    ["no agent", { agentSlug: undefined }, 400],
+  ])("refuses %s rather than sealing an unattributable actor", (_label, over, status) => {
+    const r = actorForArtifactApp({ userId: "u-app", orgId: "org-app", agentSlug: "builder", ...over });
+    expect(r).toMatchObject({ ok: false, status });
+  });
+
+  it("trims what it seals", () => {
+    const r = actorForArtifactApp({ userId: " u-app ", orgId: " org-app ", agentSlug: " builder " });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.actor).toMatchObject({ userId: "u-app", orgId: "org-app", agentSlug: "builder" });
+  });
+});
+
+describe("the user grant stays empty — the credential door may not shape a run", () => {
+  it("grants nothing at all", () => {
+    const caps = capabilitiesForKind("user");
+    expect(caps.privilegedFields).toHaveLength(0);
+    expect(caps.eventTypes).toHaveLength(0);
+    expect(caps.triggerSources).toHaveLength(0);
+  });
+
+  it("does not shape the run, trust the body, or skip the backstop", () => {
+    const caps = capabilitiesForKind("user");
+    expect(caps.runShaping).toBe(false);
+    expect(caps.bodyTrust).toBe(false);
+    expect(caps.skipOwnershipBackstop).toBe(false);
+  });
+
+  it("seals from a credential-resolved pair, and refuses a partial one", () => {
+    const r = actorForCredential({ userId: "u-1", orgId: "org-1" });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.actor).toMatchObject({ kind: "user", userId: "u-1", orgId: "org-1" });
+    expect(actorForCredential({ userId: undefined, orgId: "org-1" })).toMatchObject({ ok: false, status: 401 });
+    expect(actorForCredential({ userId: "u-1", orgId: undefined })).toMatchObject({ ok: false, status: 403 });
   });
 });
 
