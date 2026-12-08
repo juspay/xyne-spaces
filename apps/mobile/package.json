@@ -132,6 +132,7 @@
     "protobufjs": "8.7.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "react-freeze": "1.0.4",
     "react-native": "0.88.1",
     "react-native-callkeep": "4.3.16",
     "react-native-device-info": "15.0.2",

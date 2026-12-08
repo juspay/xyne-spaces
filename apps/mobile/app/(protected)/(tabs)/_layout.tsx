@@ -19,6 +19,7 @@ import { useTabPager } from '@/src/components/tab-pager/tab-pager-context';
 import { WorkspaceDrawer } from '@/src/components/workspace-drawer';
 import { isFlagOn } from '@/src/flags';
 import { tabRoute } from '@/src/navigation/routes';
+import { freezeOnBlurLayout } from '@/src/navigation/freeze-on-blur';
 
 type AndroidTabIconName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 type AndroidTabIconProps = {
@@ -46,7 +47,7 @@ const iosUsesLiquidGlass = iosMajor >= 26;
 // own system "More" tab, so nothing more can be appended here.
 // eslint-disable-next-line @typescript-eslint/naming-convention -- Expo Router requires this export name.
 export const unstable_settings = {
-  initialRouteName: 'dms',
+  anchor: 'dms',
 } as const;
 
 /** Only applied on older iOS where the tab bar would otherwise look fully transparent. */
@@ -160,11 +161,10 @@ const TabsChrome = (): ReactElement => {
       <View pointerEvents='box-none' style={styles.androidTabsRoot}>
         <Tabs
           key={'tabs-' + theme}
-          initialRouteName='dms'
           backBehavior='history'
+          screenLayout={freezeOnBlurLayout}
           screenOptions={({ route }) => ({
             animation: 'none',
-            freezeOnBlur: true,
             headerShown: false,
             lazy: true,
             sceneStyle: {
