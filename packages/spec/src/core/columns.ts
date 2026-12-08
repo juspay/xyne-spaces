@@ -46,7 +46,6 @@ const ticketDescription = ['description'] as const;
 const user = ['statusContent'] as const;
 const userPresence = ['statusContent'] as const;
 const workspace = ['description'] as const;
-// Zero only: SEALED_COLUMNS has no FormEntityValue entry (backend sealedColumnsProblems reports it).
 const formEntityValue = ['textValue'] as const;
 
 /**
@@ -114,6 +113,7 @@ export const SEALED_COLUMNS = {
   EmailChannelPreference: emailChannelPreference,
   EmailDraft: emailDraft,
   EmailSignature: emailSignature,
+  FormEntityValues: formEntityValue,
   Impact: impact,
   Link: link,
   Message: message,

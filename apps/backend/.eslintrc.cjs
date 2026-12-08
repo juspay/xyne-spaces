@@ -76,7 +76,7 @@ const TRANSFORM_IMPORT_PATHS = [
 const SEALED_MODELS = [
   'Call', 'Canvas', 'CanvasComment', 'CanvasCommentThread', 'Channel', 'ChannelUserStatus', 'COE',
   'Collection', 'Conversation', 'Dashboard', 'DynamicDashboard', 'DelayedMessage', 'DraftMessage', 'EmailChannelPreference',
-  'EmailDraft', 'EmailSignature', 'Impact', 'Link', 'Message', 'MessageArtifact', 'MessageAttachment',
+  'EmailDraft', 'EmailSignature', 'FormEntityValues', 'Impact', 'Link', 'Message', 'MessageArtifact', 'MessageAttachment',
   'RCA', 'Recap', 'Role', 'ScheduledMessage', 'SdlcTrack', 'SubTicket', 'SurfaceNudge', 'Ticket', 'TicketDescription', 'User',
   'UserPresence', 'Workspace',
 ];
@@ -172,7 +172,7 @@ module.exports = {
       // search index (the Vespa encryption gateway needs the text); and facts.ts, which hands stored
       // values to the extractors as they are held (in-process when client encryption is off).
       // scripts/validate-unreadable-boundaries.sh holds the same list.
-      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/sealedBuilder.ts', 'src/services/encryption/facts.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts', 'src/services/encryption/egress.ts', 'src/vespa/indexText.ts'],
+      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/sealedBuilder.ts', 'src/services/encryption/facts.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts', 'src/services/encryption/egress.ts', 'src/vespa/indexText.ts', 'src/bypassAcl/deskMetricsRepository.ts'],
       rules: {
         'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: GCS_IMPORT_PATTERNS }],
       },
@@ -198,6 +198,12 @@ module.exports = {
       rules: {
         'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
         'no-restricted-syntax': 'off',
+      },
+    },
+    {
+      files: ['src/database/repositories/formEntityValueRepository.ts'],
+      rules: {
+        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS], patterns: GCS_IMPORT_PATTERNS }],
       },
     },
     {

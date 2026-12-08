@@ -17,6 +17,7 @@ import {
   readFormEntityValue,
   toTypedFormEntityValue,
 } from '@xyne/shared';
+import { type UnreadableString, reveal } from '@xyne/spec';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import type { DbTx } from '@/database/db';
 
@@ -74,7 +75,9 @@ const RECORD_SELECT = {
   items: { select: { item: true }, orderBy: { item: 'asc' } },
 } satisfies Prisma.FormEntityValuesSelect;
 
-type SelectedRow = Prisma.FormEntityValuesGetPayload<{ select: typeof RECORD_SELECT }>;
+type SelectedRow = Omit<Prisma.FormEntityValuesGetPayload<{ select: typeof RECORD_SELECT }>, 'textValue'> & {
+  textValue: UnreadableString | null;
+};
 
 /** A row's scalar columns without its value. */
 export type FormEntityValueKeyRecord = Omit<FormEntityValueRecord, 'value'>;
@@ -103,7 +106,7 @@ const toRecord = (row: SelectedRow): FormEntityValueRecord => ({
   version: row.version,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
-  value: readFormEntityValue(row),
+  value: readFormEntityValue({ ...row, textValue: row.textValue && reveal(row.textValue) }),
 });
 
 function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string) {
@@ -516,7 +519,7 @@ export async function countFormEntityValuesByValue(
     });
     for (const sample of samples) {
       if (sample.textHash && sample.textValue !== null)
-        textByHash.set(sample.textHash, sample.textValue);
+        textByHash.set(sample.textHash, reveal(sample.textValue));
     }
   }
 

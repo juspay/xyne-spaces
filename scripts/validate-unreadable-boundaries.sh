@@ -50,7 +50,7 @@ EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.
 # files, comma-separated, relative to the scanned directory | what to do instead.
 # Adding a file needs a reason: it is a place where an encrypted value crosses one of these lines.
 RULES=$(cat <<'EOF'
-apps/backend/src|reveal|word|zero/unreadableTransaction.ts,services/encryption/sealedBuilder.ts,services/encryption/facts.ts,framework/unreadableResponse.ts,services/websocketService.ts,services/encryption/egress.ts,vespa/indexText.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
+apps/backend/src|reveal|word|zero/unreadableTransaction.ts,services/encryption/sealedBuilder.ts,services/encryption/facts.ts,framework/unreadableResponse.ts,services/websocketService.ts,services/encryption/egress.ts,vespa/indexText.ts,database/repositories/formEntityValueRepository.ts,bypassAcl/deskMetricsRepository.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
 apps/backend/src|transformRequest|member|zero/encryptedMutation.ts,middleware/encryptedRoute.ts,services/callAi/gatewayLlm.ts|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
 apps/backend/src|deriveFacts|member|services/encryption/facts.ts|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
 apps/backend/src|compose|member|services/encryption/sealedBuilder.ts|Build the value with composeSafe() from services/encryption/sealedBuilder.ts.

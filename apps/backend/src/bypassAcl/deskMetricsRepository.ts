@@ -21,6 +21,7 @@ import { logger } from '@/utils/logger';
 import { asSystem, rawQuery } from './base';
 import type { TableName } from './base';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { reveal } from '@xyne/spec';
 
 /**
  * Text form of a form_entity_values row's non-text scalar column: option/ticket/doc ids as
@@ -751,7 +752,7 @@ export class DeskMetricsRepository {
             where: { id: { in: ids.slice(i, i + PRISMA_IN_CHUNK) } },
             select: { id: true, textValue: true },
           });
-          for (const r of rows) if (r.textValue !== null) out.set(r.id, r.textValue);
+          for (const r of rows) if (r.textValue !== null) out.set(r.id, reveal(r.textValue));
         }
       },
     );

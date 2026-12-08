@@ -106,6 +106,7 @@ export type DbDraftMessage<A = object> = DbRow<'DraftMessage', A>;
 export type DbEmailChannelPreference<A = object> = DbRow<'EmailChannelPreference', A>;
 export type DbEmailDraft<A = object> = DbRow<'EmailDraft', A>;
 export type DbEmailSignature<A = object> = DbRow<'EmailSignature', A>;
+export type DbFormEntityValues<A = object> = DbRow<'FormEntityValues', A>;
 export type DbImpact<A = object> = DbRow<'Impact', A>;
 export type DbLink<A = object> = DbRow<'Link', A>;
 export type DbMessage<A = object> = DbRow<'Message', A>;
@@ -128,6 +129,7 @@ type Named = {
   Channel: DbChannel; ChannelUserStatus: DbChannelUserStatus; COE: DbCOE; Collection: DbCollection;
   Conversation: DbConversation; Dashboard: DbDashboard; DynamicDashboard: DbDynamicDashboard; Recap: DbRecap; SurfaceNudge: DbSurfaceNudge; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
   EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature;
+  FormEntityValues: DbFormEntityValues;
   Impact: DbImpact; Link: DbLink; Message: DbMessage; MessageArtifact: DbMessageArtifact;
   MessageAttachment: DbMessageAttachment; RCA: DbRCA; Role: DbRole; ScheduledMessage: DbScheduledMessage;
   SdlcTrack: DbSdlcTrack; SubTicket: DbSubTicket; Ticket: DbTicket; TicketDescription: DbTicketDescription;
