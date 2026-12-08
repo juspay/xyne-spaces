@@ -110,7 +110,7 @@
     "@standard-schema/spec": "1.1.0",
     "@xyne/spec": "workspace:*",
     "@xyne/transform": "workspace:*",
-    "fast-xml-parser": "5.10.1",
+    "fast-xml-parser": "5.12.1",
     "fuse.js": "7.5.0",
     "isomorphic-dompurify": "2.36.0",
     "js-yaml": "4.3.2",
