@@ -44,7 +44,7 @@ import type { BoardMetadata } from '@xyne/shared';
 import { ticketService } from '@/services/ticketService';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
-import { syncWorkloadForTicket } from '@/utils/workloadUtils';
+import { syncUserWorkload } from '@/utils/workloadUtils';
 
 /**
  * Relocated from apps/controllers/appController.ts's promoteApp. Promotion is authorised by org
@@ -539,11 +539,14 @@ export function applyAppDeskInboundAssignment(params: {
         }
       }
 
+      // Role-slot holders are synced inside assignFullRolesToTicket.
       const current = await db.ticket.findUnique({
         where: { id: ticket.id },
-        select: { id: true, assignedTo: true, userGroupId: true, boardId: true },
+        select: { assignedTo: true, userGroupId: true, boardId: true },
       });
-      if (current) await syncWorkloadForTicket(current, botUserId);
+      if (current?.assignedTo && current.userGroupId && current.boardId) {
+        await syncUserWorkload(current.assignedTo, current.userGroupId, current.boardId, botUserId);
+      }
     },
   );
 }
