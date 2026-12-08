@@ -3,6 +3,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { briefKeys } from './useBriefQueries';
+import { currentAppState } from '@/src/utils/currentAppState';
 
 /**
  * Refresh the brief queries when the app returns to the foreground — the
@@ -13,7 +14,7 @@ export function useBriefForegroundRefresh(): void {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    let lastState: AppStateStatus = AppState.currentState;
+    let lastState: AppStateStatus = currentAppState();
     const subscription = AppState.addEventListener('change', nextState => {
       const wasBackgrounded = lastState !== 'active';
       lastState = nextState;

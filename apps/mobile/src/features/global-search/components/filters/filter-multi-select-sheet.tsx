@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, type ReactElement, type ReactNode } from 'react';
-import { BackHandler, Keyboard, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import {
+  BackHandler,
+  Keyboard,
+  Platform,
+  Pressable,
+  Text,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import { Search } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -54,7 +62,7 @@ export function FilterMultiSelectSheet({
   children,
 }: FilterMultiSelectSheetProps): ReactElement {
   const sheetRef = useRef<AppBottomSheetRef>(null);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const { accentText } = useBubbleAccent();
   const placeholderColor = useCSSVariable('--color-bottomsheet-container-text-secondary') as string;
 

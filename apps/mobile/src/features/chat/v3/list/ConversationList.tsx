@@ -6,7 +6,7 @@ import {
   useRef,
   type ReactElement,
 } from 'react';
-import { useWindowDimensions, View } from 'react-native';
+import { useWindowDimensions, View, type ViewInstance } from 'react-native';
 import type { LegendListRef } from '@legendapp/list/react-native';
 import { KeyboardAwareLegendList, useKeyboardScrollToEnd } from '@legendapp/list/keyboard';
 import { KeyboardGestureArea } from 'react-native-keyboard-controller';
@@ -75,7 +75,7 @@ export function ConversationList({
   const renderTokens = useResolvedChatRenderTokens(windowWidth);
   const target = targetFromState(state);
   const listRef = useRef<LegendListRef>(null);
-  const composerRef = useRef<View>(null);
+  const composerRef = useRef<ViewInstance>(null);
   const insets = useSafeAreaInsets();
   const keyboardGeometry = useMemo(() => getChatKeyboardGeometry(insets.bottom), [insets.bottom]);
   const { contentInsetEndAdjustment: composerReserve, onComposerLayout } = useComposerReserve(

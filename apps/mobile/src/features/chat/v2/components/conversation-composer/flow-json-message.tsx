@@ -70,6 +70,8 @@ import { showMessageToast } from '@/src/utils/toast';
 import { useFlowMessageAction } from './utils/useFlowMessageAction';
 import { useFlowNormalizationOptions } from './utils/useFlowNormalizationOptions';
 
+/** `ViewStyle` is read-only in React Native's strict types; the style is built up in place. */
+type MutableViewStyle = { -readonly [K in keyof ViewStyle]: ViewStyle[K] };
 type FlowJsonMessageBodyProps = {
   flow: FlowDefinitionLike;
   markdownStyle: MarkdownStyle;
@@ -140,7 +142,7 @@ const parseCssSpacing = (value: unknown): number[] | undefined => {
 };
 
 const applyCssSpacing = (
-  nativeStyle: ViewStyle,
+  nativeStyle: MutableViewStyle,
   property: 'padding' | 'margin',
   value: unknown,
 ): void => {
@@ -186,7 +188,7 @@ const flowStyleToNativeStyle = (
   if (!style) return {};
 
   const styleRecord = style as Record<string, unknown>;
-  const nativeStyle: ViewStyle = {};
+  const nativeStyle: MutableViewStyle = {};
   applyCssSpacing(nativeStyle, 'padding', styleRecord['padding']);
   applyCssSpacing(nativeStyle, 'margin', styleRecord['margin']);
   const gap = parseCssLength(styleRecord['gap']);

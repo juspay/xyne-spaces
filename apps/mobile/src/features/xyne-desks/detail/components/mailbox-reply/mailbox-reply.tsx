@@ -23,6 +23,7 @@ import {
   useColorScheme,
   View,
   type NativeSyntheticEvent,
+  type TextInputInstance,
 } from 'react-native';
 import {
   ArrowLeft,
@@ -1137,7 +1138,7 @@ function RecipientField({
     contactPool,
   } = useMailboxReply();
 
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const [isFocused, setIsFocused] = useState(false);
   const foreground = useCSSVariable('--color-foreground') as string;
   const muted = useCSSVariable('--color-foreground') as string;

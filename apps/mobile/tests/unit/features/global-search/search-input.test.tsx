@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { createRef } from 'react';
-import { Platform, TextInput } from 'react-native';
+import { Platform, TextInput, type TextInputProps } from 'react-native';
 
 import {
   SearchInput,
@@ -43,7 +43,7 @@ type Setup = {
   dispatched: SearchAction[];
   onRequestClose: jest.Mock;
   handle: React.RefObject<SearchInputHandle | null>;
-  field: () => TextInput['props'] & { value?: string };
+  field: () => TextInputProps & { value?: string };
   type: (text: string) => void;
 };
 

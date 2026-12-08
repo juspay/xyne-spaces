@@ -9,7 +9,7 @@ import {
   StyleSheet,
   Text,
   View,
-  type TextInput,
+  type TextInputInstance,
 } from 'react-native';
 import { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { Check, ChevronDown, Hash, Lock, X } from 'lucide-react-native';
@@ -262,8 +262,8 @@ const PromoteToChannelSheetContent = ({
   const [isCheckingDuplicate, setIsCheckingDuplicate] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const nameInputRef = useRef<TextInput>(null);
-  const descriptionInputRef = useRef<TextInput>(null);
+  const nameInputRef = useRef<TextInputInstance>(null);
+  const descriptionInputRef = useRef<TextInputInstance>(null);
   const [isSheetReadyForAutofocus, setIsSheetReadyForAutofocus] = useState(false);
   const hasAutofocusedRef = useRef(false);
 

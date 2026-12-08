@@ -1,5 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -166,7 +174,7 @@ export const TicketsMultiSelectFilterOverlay = memo(function TicketsMultiSelectF
   defaultLimit = TICKETS_MULTI_SELECT_FILTER_DEFAULT_LIMIT,
   searchLimit = TICKETS_MULTI_SELECT_FILTER_SEARCH_LIMIT,
 }: TicketsMultiSelectFilterOverlayProps) {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const insets = useSafeAreaInsets();
   const { topSafeHeight, headerHeight } = useHeaderHeight();
   const { accentBg: saveBg, accentFg: saveFg } = useBubbleAccent();

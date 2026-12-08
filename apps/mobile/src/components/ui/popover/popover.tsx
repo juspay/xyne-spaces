@@ -1,7 +1,13 @@
 import BottomSheet from '@gorhom/bottom-sheet';
 import { createContext, forwardRef, useMemo } from 'react';
-import type { Text as RNText } from 'react-native';
-import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  Platform,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type TextInstance,
+} from 'react-native';
 
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -361,7 +367,7 @@ const PopoverClose = forwardRef<PressableRef, PopoverCloseProps>(
 
 // --------------------------------------------------
 
-const PopoverTitle = forwardRef<RNText, PopoverTitleProps>(
+const PopoverTitle = forwardRef<TextInstance, PopoverTitleProps>(
   ({ className, children, ...props }, ref) => {
     const titleClassName = popoverClassNames.label({ className });
 
@@ -381,7 +387,7 @@ const PopoverTitle = forwardRef<RNText, PopoverTitleProps>(
 
 // --------------------------------------------------
 
-const PopoverDescription = forwardRef<RNText, PopoverDescriptionProps>(
+const PopoverDescription = forwardRef<TextInstance, PopoverDescriptionProps>(
   ({ className, children, ...props }, ref) => {
     const descriptionClassName = popoverClassNames.description({ className });
 

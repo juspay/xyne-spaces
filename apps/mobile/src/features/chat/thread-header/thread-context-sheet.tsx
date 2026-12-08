@@ -262,7 +262,7 @@ function ContextBody({
               <Text className='py-8 text-center text-bottomsheet-text-muted'>
                 {query ? 'No results found' : 'Type to search for context'}
               </Text>
-            ) : null
+            ) : undefined
           }
         />
       </View>

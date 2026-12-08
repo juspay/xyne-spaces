@@ -1,5 +1,14 @@
 import { memo, useCallback, useEffect, useRef, type ReactElement } from 'react';
-import { Keyboard, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import {
+  Keyboard,
+  Modal,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import { useKeyboardState } from 'react-native-keyboard-controller';
 import { useCSSVariable } from 'uniwind';
 
@@ -22,8 +31,8 @@ const LinkModalComponent = (): ReactElement => {
   const { inputRef } = useChatInputHandlers();
   const { isLinkModalOpen, linkModal } = useChatInputPanelState();
   const { closeLinkModal, setLinkModalText, setLinkModalUrl } = useChatInputActions();
-  const textInputRef = useRef<TextInput | null>(null);
-  const urlInputRef = useRef<TextInput | null>(null);
+  const textInputRef = useRef<TextInputInstance | null>(null);
+  const urlInputRef = useRef<TextInputInstance | null>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keyboardHeight = useKeyboardState(state => (state.isVisible ? state.height : 0));
   const insets = useRawSafeAreaInsets();

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import { Platform, Text, TextInput, View } from 'react-native';
+import { Platform, Text, View, type TextInputInstance } from 'react-native';
 import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { useCSSVariable } from 'uniwind';
 import { cn } from '@/src/utils/cn';
@@ -68,7 +68,7 @@ export function SectionSheetTextField({
   onSubmitEditing,
 }: SectionSheetTextFieldProps): ReactElement {
   const placeholderColor = useCSSVariable('--color-bottomsheet-container-text-secondary') as string;
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   useEffect(() => {
     if (!shouldAutoFocus) return;

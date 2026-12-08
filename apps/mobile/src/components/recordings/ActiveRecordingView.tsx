@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------------------
 
 import { type ReactElement, useEffect, useMemo, useRef } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 import Animated, {
   useSharedValue,
@@ -81,7 +81,7 @@ export function ActiveRecordingView({
   transcripts,
   isMicMuted,
 }: ActiveRecordingViewProps): ReactElement {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const foregroundColor = useCSSVariable('--color-foreground') as string;
   const mutedColor = useCSSVariable('--color-secondary-foreground') as string;
 

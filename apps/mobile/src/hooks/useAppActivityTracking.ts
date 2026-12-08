@@ -8,6 +8,7 @@ import {
   recordSessionDuration,
   forceFlushMetrics,
 } from '@/src/services/metrics';
+import { currentAppState } from '@/src/utils/currentAppState';
 
 /**
  * Heartbeat interval for active user tracking (60 seconds)
@@ -24,7 +25,7 @@ const ACTIVITY_HEARTBEAT_INTERVAL_MS = 60000;
  * Uses OpenTelemetry metrics following the apps/legacy pattern
  */
 export function useAppActivityTracking(): void {
-  const appState = useRef(AppState.currentState);
+  const appState = useRef(currentAppState());
   const sessionStartTime = useRef<number | null>(null);
   const heartbeatIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 

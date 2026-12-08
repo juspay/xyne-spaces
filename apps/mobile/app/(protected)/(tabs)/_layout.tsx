@@ -22,6 +22,7 @@ import { tabRoute } from '@/src/navigation/routes';
 import { freezeOnBlurLayout } from '@/src/navigation/freeze-on-blur';
 
 type AndroidTabIconName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+type AndroidTabIconColor = React.ComponentProps<typeof MaterialCommunityIcons>['color'];
 type AndroidTabIconProps = {
   color: ColorValue;
   name: AndroidTabIconName;
@@ -68,8 +69,10 @@ const legacyIosTabBarProps =
 // show through liquid glass as a whitish bar. Keep the empty route shells clear.
 const iosTabContentStyle = { backgroundColor: 'transparent' } as const;
 
+// The icon types `color` narrower than React Native's `ColorValue`, but only forwards it to a
+// `Text` style, which takes any `ColorValue`.
 const AndroidTabIcon = ({ color, name, size }: AndroidTabIconProps): ReactElement => (
-  <MaterialCommunityIcons name={name} color={color} size={size} />
+  <MaterialCommunityIcons name={name} color={color as AndroidTabIconColor} size={size} />
 );
 
 const renderAndroidTabIcon = (name: AndroidTabIconName): AndroidTabIconRenderer => {
