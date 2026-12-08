@@ -84,11 +84,15 @@ describe("signGitScope and verifyGitScope", () => {
     expect(Object.isFrozen(result.scope.repos[0])).toBe(true);
   });
 
-  it("does not compare the template when the caller gives none", () => {
+  it("always compares the template: a caller that gives none has made a mistake, it has not skipped the check", () => {
     const token = signGitScope(PAYLOAD, PRIVATE, KID);
-    expect(check(token, { expected: { claim: "sbx-7f3a9c", namespace: "sandboxes" } })).toBe("ok");
-    expect(check(token, { expected: { claim: "sbx-7f3a9c", namespace: "sandboxes", template: undefined } })).toBe("ok");
-    expect(check(token, { expected: { claim: "sbx-7f3a9c", namespace: "sandboxes", template: "" } })).toBe("wrong-template");
+    const noTemplate = { claim: "sbx-7f3a9c", namespace: "sandboxes" } as VerifyGitScopeOptions["expected"];
+    expect(() => verifyGitScope(token, { ...OPTIONS, expected: noTemplate })).toThrow(TypeError);
+    expect(() => verifyGitScope(token, { ...OPTIONS, expected: { ...noTemplate, template: undefined as unknown as string } })).toThrow(TypeError);
+    expect(() => verifyGitScope(token, { ...OPTIONS, expected: { ...noTemplate, template: "" } })).toThrow(TypeError);
+    // a list signed for one template is refused on a claim of another
+    expect(check(token, { expected: { ...noTemplate, template: "some-other-template" } })).toBe("wrong-template");
+    expect(check(token, { expected: { ...noTemplate, template: PAYLOAD.tpl } })).toBe("ok");
   });
 
   it("accepts the key set as a Map, and a list without repositories", () => {
@@ -171,6 +175,8 @@ describe("signGitScope and verifyGitScope", () => {
       ["no namespace", { ...OPTIONS, expected: { claim: "sbx-7f3a9c" } }],
       ["no expected at all", { keys: OPTIONS.keys, now: NOW }],
       ["a template that is not a string", { ...OPTIONS, expected: { claim: "sbx-7f3a9c", namespace: "sandboxes", template: null } }],
+      ["no template", { ...OPTIONS, expected: { claim: "sbx-7f3a9c", namespace: "sandboxes" } }],
+      ["an empty template", { ...OPTIONS, expected: { claim: "sbx-7f3a9c", namespace: "sandboxes", template: "" } }],
       ["a time that is not a number", { ...OPTIONS, now: Number.NaN }],
       ["a time given as a string", { ...OPTIONS, now: String(NOW) }],
     ];
@@ -366,7 +372,7 @@ describe("every reason a token is refused", () => {
     const expected = OPTIONS.expected;
     for (const claim of ["sbx-000000", "sbx-7f3a9", "sbx-7f3a9cc", "SBX-7F3A9C", " sbx-7f3a9c"]) expectReason("not-for-this-claim", valid, { expected: { ...expected, claim } });
     for (const namespace of ["default", "sandboxes-2", "Sandboxes"]) expectReason("wrong-namespace", valid, { expected: { ...expected, namespace } });
-    for (const template of ["other-template", "agent-workspace-template-2", ""]) expectReason("wrong-template", valid, { expected: { ...expected, template } });
+    for (const template of ["other-template", "agent-workspace-template-2"]) expectReason("wrong-template", valid, { expected: { ...expected, template } });
     // the claim is compared before the namespace, the namespace before the template
     expectReason("not-for-this-claim", valid, { expected: { claim: "sbx-000000", namespace: "default", template: "other-template" } });
     expectReason("wrong-namespace", valid, { expected: { claim: "sbx-7f3a9c", namespace: "default", template: "other-template" } });

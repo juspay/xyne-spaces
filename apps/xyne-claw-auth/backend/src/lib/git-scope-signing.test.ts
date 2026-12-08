@@ -48,6 +48,9 @@ const OVERRIDES: RepoConfigOverride[] = [
 ];
 const configsFor = (ws: string | null, extra: RepoConfigOverride[] = []) =>
   buildEffectiveRepoConfigs([...OVERRIDES, ...extra], DEFAULT_REPO_CONFIGS, ws);
+// What each template's disk holds: the code profiles, plus one profile with no workspace owner and
+// no repo that puts "ws-template" on record as a template holding no code.
+const RECORD = { ...DEFAULT_REPO_CONFIGS, "ws-record": profile("ws-record", undefined, "ws-template") };
 
 const request = (over: Record<string, unknown> = {}) => ({
   profile: "alpha",
@@ -69,11 +72,18 @@ const decide = (over: Record<string, unknown>, run: { workspaceId: string | null
     configs: configsFor(run.workspaceId, extra),
     key: KEY,
     now: NOW,
+    diskRecord: RECORD,
   });
 
 describe("parseGitScopeRequest", () => {
   it("accepts a well-formed request", () => {
     expect(parseGitScopeRequest(request(), NOW)).toEqual({ ok: true, request: request() });
+  });
+
+  // A built-in profile's key comes from code and may hold capitals; a stored row's key never does.
+  // Both must parse, or that profile's sandboxes could never be created (paymentPage).
+  it.each(["paymentPage", "xyne-spaces", "ga.1_b", "A", "a".repeat(64)])("accepts the profile key %s", (profile) => {
+    expect(parseGitScopeRequest(request({ profile }), NOW)).toEqual({ ok: true, request: request({ profile }) });
   });
 
   it.each([
@@ -88,6 +98,12 @@ describe("parseGitScopeRequest", () => {
     ["an extra member (a body cannot name the workspace)", { workspaceId: "ws-b" }],
     ["an extra member (sessionId)", { sessionId: "other" }],
     ["a bad profile key", { profile: "Alpha!" }],
+    ["an empty profile key", { profile: "" }],
+    ["a profile key over 64 characters", { profile: "a".repeat(65) }],
+    ["a profile key that starts with a dash", { profile: "-alpha" }],
+    ["a profile key with a space", { profile: "payment page" }],
+    ["a profile key with a slash", { profile: "a/b" }],
+    ["a profile key with a line break", { profile: "alpha\nbeta" }],
     ["a profile that is not a string", { profile: 5 }],
     ["an upper-case claim name", { claimName: "Sbx-Claim" }],
     ["a claim name with a slash", { claimName: "a/b" }],
@@ -137,11 +153,11 @@ describe("decideGitScope", () => {
     });
     // Another claim, namespace or key does not accept it.
     const keys = { "git-scope-test": publicPem };
-    expect(verifyGitScope(decision.token, { keys, expected: { claim: "other", namespace: "xyne-apps" }, now: NOW + 10 })).toMatchObject({ ok: false, reason: "not-for-this-claim" });
-    expect(verifyGitScope(decision.token, { keys, expected: { claim: "sbx-claim-1", namespace: "other" }, now: NOW + 10 })).toMatchObject({ ok: false, reason: "wrong-namespace" });
+    expect(verifyGitScope(decision.token, { keys, expected: { claim: "other", namespace: "xyne-apps", template: "ws-template" }, now: NOW + 10 })).toMatchObject({ ok: false, reason: "not-for-this-claim" });
+    expect(verifyGitScope(decision.token, { keys, expected: { claim: "sbx-claim-1", namespace: "other", template: "ws-template" }, now: NOW + 10 })).toMatchObject({ ok: false, reason: "wrong-namespace" });
     const stranger = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({ type: "spki", format: "pem" }).toString();
-    expect(verifyGitScope(decision.token, { keys: { "git-scope-test": stranger }, expected: { claim: "sbx-claim-1", namespace: "xyne-apps" }, now: NOW + 10 })).toMatchObject({ ok: false, reason: "bad-signature" });
-    expect(verifyGitScope(decision.token, { keys, expected: { claim: "sbx-claim-1", namespace: "xyne-apps" }, now: NOW + 3600 })).toMatchObject({ ok: false, reason: "expired" });
+    expect(verifyGitScope(decision.token, { keys: { "git-scope-test": stranger }, expected: { claim: "sbx-claim-1", namespace: "xyne-apps", template: "ws-template" }, now: NOW + 10 })).toMatchObject({ ok: false, reason: "bad-signature" });
+    expect(verifyGitScope(decision.token, { keys, expected: { claim: "sbx-claim-1", namespace: "xyne-apps", template: "ws-template" }, now: NOW + 3600 })).toMatchObject({ ok: false, reason: "expired" });
   });
 
   it("workspace isolation: workspace A cannot get workspace B's profile, and B cannot get A's", () => {
@@ -178,10 +194,35 @@ describe("decideGitScope", () => {
     expect(decide({ profile: "browser", template: DEFAULT_REPO_CONFIGS["browser"]!.template }, { workspaceId: "ws-a" }, [off])).toMatchObject({ ok: false, status: 404 });
   });
 
-  it("sbx-git is refused until a profile with that key exists, then signed", () => {
-    expect(decide({ profile: "sbx-git" }, { workspaceId: "ws-a" })).toMatchObject({ ok: false, status: 404 });
-    const sbx: RepoConfigOverride = { key: "sbx-git", workspaceId: "ws-a", enabled: true, config: profile("sbx-git", "https://github.com/acme/alpha.git") };
-    expect(decide({ profile: "sbx-git" }, { workspaceId: "ws-a" }, [sbx])).toMatchObject({ ok: true });
+  /** Signs with the given profiles that have no workspace owner in place of the code's, plus one workspace's rows. */
+  const signWith = (unowned: Record<string, RepoSetupConfig>, over: Record<string, unknown>, rows: RepoConfigOverride[] = [], workspaceId: string | null = "ws-a") =>
+    decideGitScope({
+      request: parsed(over),
+      run: { workspaceId },
+      configs: buildEffectiveRepoConfigs(rows, unowned, workspaceId),
+      key: KEY,
+      now: NOW,
+      diskRecord: unowned,
+    });
+  const SBX = profile("sbx-git", undefined, "sbx-git-template", ["https://github.com/acme/alpha.git", "ssh://git@ssh.bitbucket.example.net/lp/torana.git"]);
+
+  it("sbx-git is refused until a profile with that key and no workspace owner exists, then signed", () => {
+    expect(decide({ profile: "sbx-git", template: "sbx-git-template" }, { workspaceId: "ws-a" })).toMatchObject({ ok: false, status: 404 });
+    expect(signWith({ "sbx-git": SBX }, { profile: "sbx-git", template: "sbx-git-template" })).toMatchObject({ ok: true, repoCount: 2 });
+  });
+
+  it("a workspace's own profile under a shared sandbox's key is never signed as that sandbox's list", () => {
+    // no profile without an owner has the key: the workspace's row is all there is, and it is refused
+    const own: RepoConfigOverride = { key: "sbx-git", workspaceId: "ws-a", enabled: true, config: profile("sbx-git", "https://github.com/acme/alpha.git") };
+    expect(decide({ profile: "sbx-git" }, { workspaceId: "ws-a" }, [own])).toMatchObject({ ok: false, status: 404 });
+    const ownPublic: RepoConfigOverride = { ...own, key: "sbx-git-public" };
+    expect(decide({ profile: "sbx-git-public" }, { workspaceId: "ws-a" }, [ownPublic])).toMatchObject({ ok: false, status: 404 });
+    // once the real one exists, the workspace's row is ignored and the real list is what gets signed
+    const squat: RepoConfigOverride = { key: "sbx-git", workspaceId: "ws-a", enabled: true, config: profile("sbx-git", "https://github.com/evil/chosen-by-a-workspace.git", "sbx-git-template") };
+    const decision = signWith({ "sbx-git": SBX }, { profile: "sbx-git", template: "sbx-git-template" }, [squat], "ws-victim");
+    if (!decision.ok) throw new Error(decision.error);
+    expect(Buffer.from(decision.token.split(".")[1] ?? "", "base64url").toString("utf8")).not.toContain("chosen-by-a-workspace");
+    expect(signWith({ "sbx-git": SBX }, { profile: "sbx-git", template: "sbx-git-template" }, [squat], "ws-a")).toMatchObject({ ok: true, repoCount: 2 });
   });
 
 
@@ -196,19 +237,18 @@ describe("decideGitScope", () => {
       if (!verified.ok) throw new Error(verified.reason);
       return verified.scope.repos;
     };
-    const sbx: RepoConfigOverride = {
-      key: "sbx-git",
-      workspaceId: "ws-a",
-      enabled: true,
-      config: profile("sbx-git", undefined, "sbx-git-template", ["https://github.com/acme/alpha.git", "ssh://git@ssh.bitbucket.example.net/lp/torana.git"]),
-    };
-    expect(access(decide({ profile: "sbx-git", template: "sbx-git-template" }, { workspaceId: "ws-a" }, [sbx]), "sbx-git-template")).toEqual([
+    const unowned = { "sbx-git": SBX, "sbx-git-public": profile("sbx-git-public", undefined, "sbx-git-public-template", ["https://github.com/acme/open.git"]) };
+    expect(access(signWith(unowned, { profile: "sbx-git", template: "sbx-git-template" }), "sbx-git-template")).toEqual([
       { repo: "bitbucket.example.net/lp/torana", access: "r" },
       { repo: "github.com/acme/alpha", access: "r" },
     ]);
+    // the public repositories' shared sandbox is fetch-only too
+    expect(access(signWith(unowned, { profile: "sbx-git-public", template: "sbx-git-public-template" }), "sbx-git-public-template")).toEqual([
+      { repo: "github.com/acme/open", access: "r" },
+    ]);
     // the same repos on any other profile key are signed as before
-    const other: RepoConfigOverride = { ...sbx, key: "sbx-git-like", config: { ...sbx.config, slug: "sbx-git-like" } };
-    expect(access(decide({ profile: "sbx-git-like", template: "sbx-git-template" }, { workspaceId: "ws-a" }, [other]), "sbx-git-template")).toEqual([
+    const other: RepoConfigOverride = { key: "sbx-git-like", workspaceId: "ws-a", enabled: true, config: { ...SBX, slug: "sbx-git-like" } };
+    expect(access(signWith(unowned, { profile: "sbx-git-like", template: "sbx-git-template" }, [other]), "sbx-git-template")).toEqual([
       { repo: "bitbucket.example.net/lp/torana", access: "rw" },
       { repo: "github.com/acme/alpha", access: "rw" },
     ]);
@@ -241,7 +281,7 @@ describe("decideGitScope", () => {
         configs: buildEffectiveRepoConfigs(rows, builtIns, "ws-a"),
         key: KEY,
         now: NOW,
-        builtIns,
+        diskRecord: builtIns,
       });
     const row = (key: string, repoUrl: string, template: string, aux: string[] = []): RepoConfigOverride => ({
       key,
@@ -270,6 +310,59 @@ describe("decideGitScope", () => {
       const plain = row("plain", "https://github.com/acme/mine.git", "kata-workspace-template");
       expect(sign({ profile: "plain", template: "kata-workspace-template" }, [plain])).toMatchObject({ ok: true, repoCount: 1 });
       expect(sign({ profile: "lotus", template: "lotus-workspace-template" }, [])).toMatchObject({ ok: true, repoCount: 2 });
+    });
+  });
+
+  describe("a template whose contents are not on record is refused", () => {
+    const unowned = {
+      lotus: profile("lotus", "ssh://git@ssh.bitbucket.example.net/lp/torana.git", "lotus-workspace-template", ["ssh://git@ssh.bitbucket.example.net/lp/pluto.git"]),
+      browser: profile("browser", undefined, "agent-workspace-browser-template"),
+    };
+    const row = (key: string, template: string, aux: string[] = []): RepoConfigOverride => ({
+      key,
+      workspaceId: "ws-a",
+      enabled: true,
+      config: profile(key, "https://github.com/acme/mine.git", template, aux),
+    });
+    const sign = (key: string, template: string, aux: string[] = [], record: Record<string, RepoSetupConfig> = unowned) =>
+      decideGitScope({
+        request: parsed({ profile: key, template }),
+        run: { workspaceId: "ws-a" },
+        configs: buildEffectiveRepoConfigs([row(key, template, aux)], unowned, "ws-a"),
+        key: KEY,
+        now: NOW,
+        diskRecord: record,
+      });
+
+    it("a workspace profile on a template no profile without an owner names gets no list", () => {
+      const decision = sign("mine", "birbal-workspace-template");
+      expect(decision).toMatchObject({ ok: false, status: 403 });
+      expect(JSON.stringify(decision)).toContain('the contents of template \\"birbal-workspace-template\\" are not on record');
+    });
+
+    it("the plain template takes any repos; so does a template whose only profiles list no repo", () => {
+      expect(sign("mine", "kata-workspace-template", ["https://github.com/acme/other.git"])).toMatchObject({ ok: true, repoCount: 2 });
+      expect(sign("mine", "agent-workspace-browser-template")).toMatchObject({ ok: true, repoCount: 1 });
+    });
+
+    it("the disk may hold fewer repos than the profile lists, never more", () => {
+      const both = ["ssh://git@ssh.bitbucket.example.net/lp/torana.git", "ssh://git@ssh.bitbucket.example.net/lp/pluto.git"];
+      // one repo fewer than the disk holds: refused, and the missing one is named
+      const fewer = sign("mine", "lotus-workspace-template", [both[0]!]);
+      expect(fewer).toMatchObject({ ok: false, status: 403 });
+      expect(JSON.stringify(fewer)).toContain("bitbucket.example.net/lp/pluto");
+      expect(JSON.stringify(fewer)).not.toContain("bitbucket.example.net/lp/torana,");
+      // exactly what the disk holds, plus its own repo (one more than the disk holds): signed
+      expect(sign("mine", "lotus-workspace-template", both)).toMatchObject({ ok: true, repoCount: 3 });
+      // through a copy of the template, listed for rotation or not
+      expect(sign("mine", "lotus-workspace-template-c", [both[0]!])).toMatchObject({ ok: false });
+    });
+
+    it("the list that is signed is the profile's repos and nothing else", () => {
+      const decision = sign("mine", "lotus-workspace-template", ["ssh://git@ssh.bitbucket.example.net/lp/torana.git", "ssh://git@ssh.bitbucket.example.net/lp/pluto.git"]);
+      if (!decision.ok) throw new Error(decision.error);
+      const payload = JSON.parse(Buffer.from(decision.token.split(".")[1] ?? "", "base64url").toString("utf8")) as { repos: Array<{ repo: string }> };
+      expect(payload.repos.map((r) => r.repo)).toEqual(["bitbucket.example.net/lp/pluto", "bitbucket.example.net/lp/torana", "github.com/acme/mine"]);
     });
   });
 
