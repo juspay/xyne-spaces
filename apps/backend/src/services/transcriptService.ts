@@ -2132,6 +2132,8 @@ export class TranscriptService {
       });
       return;
     }
+    // The transcript file on the call message, as for an unsealed call (whatever the AI does next).
+    await this.attachSealedTranscript(call, conversationId, messageId, sealedTranscript);
     const aiSkip = await repositories.calls.getPostCallAiSkipReason(call);
     if (aiSkip.reason) {
       logger.info(`[${callId}] ai_summary_skipped`, {
@@ -2170,6 +2172,64 @@ export class TranscriptService {
       await recordCallSealedTranscriptEntryCount(call.id, stats.entryCount);
     } catch (error) {
       logger.error(`[${callId}] sealed_entry_count_save_failed`, { error });
+    }
+  }
+
+  /**
+   * The call message's transcript file for a sealed transcript. It holds no text: it points at the
+   * agent's sealed object (`metadata.sealed`, `callId`), which only the viewer's browser opens
+   * (POST /calls/:callId/sealed-transcript); the dashboard never downloads it through the server.
+   * Created once, then updated in place as the transcript grows. Never fails the summary.
+   */
+  private async attachSealedTranscript(
+    call: DbCall,
+    conversationId: string,
+    messageId: string,
+    sealedTranscript: SealedTranscript,
+  ): Promise<void> {
+    const callId = call.externalId;
+    const { stats } = sealedTranscript;
+    try {
+      if (!call.channelId) return;
+      const metadata = {
+        callId,
+        type: 'transcript',
+        sealed: true,
+        duration: Math.round(stats.durationSeconds),
+        participantCount: stats.speakerCount,
+        entryCount: stats.entryCount,
+      };
+      const url = this.sealedTranscriptPath(callId);
+      const existing = await repositories.messageAttachments.findTranscriptByCallId(callId);
+      if (existing) {
+        const version = ((existing.metadata as { version?: number } | null)?.version ?? 1) + 1;
+        await repositories.messageAttachments.update(existing.id, {
+          url,
+          size: stats.charCount,
+          metadata: { ...metadata, version, lastUpdatedAt: new Date().toISOString() },
+        });
+        logger.info(`[${callId}] sealed_transcript_attachment_updated`, { attachment_id: existing.id, version });
+      } else {
+        const attachment = await repositories.messageAttachments.create({
+          entityId: messageId,
+          entityType: AttachmentEntityType.CHAT,
+          originalFilename: 'call_transcript.txt',
+          size: stats.charCount,
+          mimetype: 'text/plain',
+          url,
+          uploadedByUserId: call.createdByUserId,
+          createdBy: call.createdByUserId,
+          storageProvider: config.fileStorage.provider,
+          conversationId,
+          channelId: call.channelId,
+          workspaceId: call.workspaceId,
+          metadata: { ...metadata, version: 1, createdAt: new Date().toISOString() },
+        });
+        logger.info(`[${callId}] sealed_transcript_attachment_created`, { attachment_id: attachment.id });
+      }
+      await repositories.messages.update(messageId, { hasAttachment: true });
+    } catch (error) {
+      logger.error(`[${callId}] sealed_transcript_attachment_failed`, { error });
     }
   }
 

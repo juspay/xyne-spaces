@@ -27,31 +27,35 @@ async function runTransaction<T>(
 }
 
 /**
- * Writes the AI-generated title onto the call message and keeps the original "call ended" text in
- * metadata. No raw SQL: `content` is read through Prisma so the field-encryption extension
- * decrypts it. The previous raw `SELECT "content" ... FOR UPDATE` returned ciphertext, which ended
- * up in `metadata.callEndedText` and rendered as garbage on the call bubble.
+ * Writes the AI-generated title into the call message's `content`. The "call ended" text it
+ * replaces is already in `metadata.callEndedText`, written with it when the call ended
+ * (zero/utils/systemMessagesUtils.ts), so `content` is never read here: it is sealed, and copying
+ * it into `metadata` (a plain JSON column) would store it readable, which the unreadable layer
+ * refuses. A message without `callEndedText` (its call ended before that was written) keeps its
+ * text; the title stays on the call row.
+ *
+ * The title is not copied into `metadata` either: it can be workspace-DEK ciphertext (the AI
+ * gateway's reply), which `content` stores as it is. A `callTitle` left by the earlier code is
+ * dropped, so a title the read decrypted is never written back in plaintext.
  */
 export function processCallWithSummaryTx(messageId: string, title: string) {
   return runTransaction(['Message'], 'processCallWithSummary: call message title update must commit atomically; tx is not ACL-wrapped', async (tx) => {
       const message = await tx.message.findUnique({
         where: { messageId },
-        select: { content: true, metadata: true },
+        select: { metadata: true },
       });
       if (!message) {
         logger.warn(`Call message ${messageId} not found for title update`);
         return;
       }
+      const { callTitle: _previousTitle, ...metadata } = (message.metadata ?? {}) as Record<string, unknown>;
+      if (typeof metadata.callEndedText !== 'string' || !metadata.callEndedText) {
+        logger.info('call_message_title_skipped', { messageId, reason: 'no_call_ended_text' });
+        return;
+      }
       await tx.message.update({
         where: { messageId },
-        data: {
-          content: title,
-          metadata: {
-            ...(message.metadata as any),
-            callTitle: title,
-            callEndedText: message.content,
-          },
-        },
+        data: { content: title, metadata: metadata as Prisma.InputJsonValue },
       });
     });
 }
