@@ -3,7 +3,7 @@ import { Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
 import { zql } from '../../queries';
-import { hasChannelMutationAccess } from '../core/guest-access';
+import { assertGuestConversationAccess, hasChannelMutationAccess } from '../core/guest-access';
 
 export class ConversationParticipantsACL extends BaseACL<'conversation_participants'> {
 
@@ -73,9 +73,14 @@ export class ConversationParticipantsACL extends BaseACL<'conversation_participa
     if (participantInfo) {
       await this.verifyConversationInWorkspace(participantInfo.conversationId, tx);
     }
+    await assertGuestConversationAccess(this.ctx, tx, participantInfo?.conversationId, 'conversation_participants');
   }
 
-  async canDelete(_args: DeleteID<TableSchema<'conversation_participants'>>, _tx: Transaction<Schema>): Promise<void> {
+  async canDelete(args: DeleteID<TableSchema<'conversation_participants'>>, tx: Transaction<Schema>): Promise<void> {
+    if (this.ctx.role === 'GUEST') {
+      const row = await tx.run(zql.conversation_participants.where('id', args.id).one());
+      await assertGuestConversationAccess(this.ctx, tx, row?.conversationId, 'conversation_participants');
+    }
     // Need to think about rules for deleting conversation participants since mention/sender logic needs to be improved.
   }
 }

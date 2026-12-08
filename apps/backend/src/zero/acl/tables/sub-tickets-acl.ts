@@ -10,9 +10,15 @@ import { hasGuestTicketAccess } from '../core/guest-access';
 
 export class SubTicketsACL extends BaseACL<'sub_tickets'> {
 
-  async canInsert(args: InsertValue<TableSchema<'sub_tickets'>>, _tx: Transaction<Schema>): Promise<void> {
+  async canInsert(args: InsertValue<TableSchema<'sub_tickets'>>, tx: Transaction<Schema>): Promise<void> {
     if (args.workspaceId !== this.ctx.workspaceId) {
       throw new MutationACLError('Sub-ticket not in this workspace', 'sub_tickets');
+    }
+    if (this.ctx.role === 'GUEST' && args.mappedTicketId) {
+      const target = await tx.run(zql.tickets.where('id', args.mappedTicketId as string).one());
+      if (target && !(await hasGuestTicketAccess(this.ctx, tx, target))) {
+        throw new MutationACLError('Sub-ticket not accessible for guest users', 'sub_tickets');
+      }
     }
   }
 
