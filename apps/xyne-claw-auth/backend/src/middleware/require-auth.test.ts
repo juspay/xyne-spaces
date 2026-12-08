@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   rawToken: "",
   verifyCalls: 0,
   clawUserId: undefined as string | undefined,
+  resolverThrows: false,
   config: {
     cliTokensEnabled: true,
     xyneClawS2sKey: "s2s-secret",
@@ -36,7 +37,10 @@ vi.mock("../lib/cli-tokens.js", () => ({
 
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => undefined),
-  resolveClawUserIdForSpacesIdentity: vi.fn(async () => state.clawUserId),
+  resolveClawUserIdForSpacesIdentity: vi.fn(async () => {
+    if (state.resolverThrows) throw new Error("db unavailable");
+    return state.clawUserId;
+  }),
 }));
 
 vi.mock("../db.js", () => ({
@@ -329,6 +333,94 @@ describe("x-spaces-* header trust boundary", () => {
     const { matchesAuthenticatedUserId } = await import("./pin-user-id-param.js");
     expect(matchesAuthenticatedUserId(req, "claw-canonical-1")).toBe(true);
     expect(matchesAuthenticatedUserId(req, "ws-member-1")).toBe(true);
+  });
+});
+
+describe("CA-066 — S2S identity: pinned-but-unresolvable is rejected, anonymous S2S is not", () => {
+  beforeEach(() => {
+    state.clawUserId = undefined;
+    state.resolverThrows = false;
+  });
+
+  const call = async (headers: Record<string, string>) => {
+    const { requireAuth } = await import("./require-auth.js");
+    const req = { headers: { ...headers } } as unknown as Request;
+    const status = vi.fn().mockReturnThis();
+    const json = vi.fn();
+    const setHeader = vi.fn();
+    const res = { status, json, setHeader } as unknown as Response;
+    const next = vi.fn() as unknown as NextFunction;
+    await requireAuth(req, res, next);
+    return { req, next, status, json, setHeader };
+  };
+
+  // --- the two undefined paths the fix separates -------------------------
+
+  it("rejects a pinned x-user-id that resolves to no user, with 401", async () => {
+    state.clawUserId = undefined;
+    const { next, status, json } = await call({ "x-s2s-key": "s2s-secret", "x-user-id": "ghost-user" });
+    expect(next).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(401);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
+  });
+
+  it("rejects a pinned x-spaces-user-id that resolves to no user, with 401", async () => {
+    state.clawUserId = undefined;
+    const { next, status } = await call({ "x-s2s-key": "s2s-secret", "x-spaces-user-id": "ghost-member" });
+    expect(next).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(401);
+  });
+
+  it("answers 503, not 401, when the identity lookup itself fails", async () => {
+    state.resolverThrows = true;
+    const { next, status, json, setHeader } = await call({ "x-s2s-key": "s2s-secret", "x-user-id": "ws-member-1" });
+    expect(next).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(503);
+    expect(setHeader).toHaveBeenCalledWith("Retry-After", "1");
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ code: "AUTH_UPSTREAM_UNAVAILABLE" }));
+  });
+
+  it("still resolves and stamps a pinned identity that does exist", async () => {
+    state.clawUserId = "claw-canonical-1";
+    const { req, next, status } = await call({ "x-s2s-key": "s2s-secret", "x-user-id": "ws-member-1" });
+    expect(next).toHaveBeenCalledOnce();
+    expect(status).not.toHaveBeenCalled();
+    expect(req.headers["x-user-id"]).toBe("claw-canonical-1");
+  });
+
+  it("leaves an invalid key to the unauthenticated branch even with a pinned id", async () => {
+    state.clawUserId = undefined;
+    const { next, status } = await call({ "x-s2s-key": "wrong", "x-user-id": "ws-member-1" });
+    expect(next).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(401);
+  });
+
+  // --- the six inventoried callers, by header shape ----------------------
+
+  it("admits the recall-hit sink: valid key, no identity pinned", async () => {
+    const { req, next, status } = await call({ "x-s2s-key": "s2s-secret" });
+    expect(next).toHaveBeenCalledOnce();
+    expect(status).not.toHaveBeenCalled();
+    expect(req.headers["x-user-id"]).toBeUndefined();
+  });
+
+  it("admits a result callback: valid key plus x-session-token, no identity", async () => {
+    const { next, status } = await call({ "x-s2s-key": "s2s-secret", "x-session-token": "run-token" });
+    expect(next).toHaveBeenCalledOnce();
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it("admits the runtime's memory and eval callers: valid key plus a resolvable x-user-id", async () => {
+    state.clawUserId = "claw-canonical-1";
+    const { next, status } = await call({ "x-s2s-key": "s2s-secret", "x-user-id": "ws-member-1" });
+    expect(next).toHaveBeenCalledOnce();
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it("does not consult the identity contract at all when no key is presented", async () => {
+    const { next, status } = await call({});
+    expect(next).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(401);
   });
 });
 
