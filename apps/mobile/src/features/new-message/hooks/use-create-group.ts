@@ -8,7 +8,12 @@ import { openBaseChatRoute } from '@/src/utils/openChatRoute';
 import { plainTextToHtml } from '@/src/utils/plainTextToHtml';
 import { rawHtmlTransformer } from '@/src/utils/rawHtmlTransformer';
 
-import { GROUP_MIN_PEOPLE, groupMessage$, groupPeople } from '../state/group-draft';
+import {
+  GROUP_MIN_PEOPLE,
+  groupMessage$,
+  groupPeople,
+  warnTooFewForGroup,
+} from '../state/group-draft';
 import { useCloseFlow } from './use-close-flow';
 
 type CreateGroup = { create: () => void; isCreating: boolean };
@@ -20,7 +25,7 @@ type CreateGroup = { create: () => void; isCreating: boolean };
  * one, with the message sent into it; so the conversation that opens may be
  * an old one, and the flow says nothing about having made it.
  */
-export function useCreateGroup({ onTooFew }: { onTooFew: () => void }): CreateGroup {
+export function useCreateGroup(): CreateGroup {
   const router = useRouter();
   const closeFlow = useCloseFlow();
   const { token } = useAuth();
@@ -34,7 +39,7 @@ export function useCreateGroup({ onTooFew }: { onTooFew: () => void }): CreateGr
     if (isCreatingRef.current) return;
     const participantIds = groupPeople.state$.order.peek();
     if (participantIds.length < GROUP_MIN_PEOPLE) {
-      onTooFew();
+      warnTooFewForGroup();
       return;
     }
 

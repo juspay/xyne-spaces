@@ -2,9 +2,13 @@ import { useRouter, type Href } from 'expo-router';
 import type { ReactElement } from 'react';
 
 import { PeoplePickerScreen } from '@/src/features/people-picker';
-import { toast } from '@/src/ui/toast';
 
-import { GROUP_MAX_PEOPLE, GROUP_MIN_PEOPLE, groupPeople } from '../state/group-draft';
+import {
+  GROUP_MAX_PEOPLE,
+  GROUP_MIN_PEOPLE,
+  groupPeople,
+  warnTooFewForGroup,
+} from '../state/group-draft';
 
 /** The second step, pushed by the button. */
 const DETAILS_HREF = '/new-message/group-details' as Href;
@@ -23,11 +27,7 @@ export function GroupPeopleScreen(): ReactElement {
       fullMessage={`A group can have up to ${GROUP_MAX_PEOPLE} people besides you`}
       onNext={() => {
         if (groupPeople.state$.order.peek().length < GROUP_MIN_PEOPLE) {
-          toast.show({
-            id: 'new-group-too-few',
-            tone: 'warning',
-            title: `Add at least ${GROUP_MIN_PEOPLE} people for a group`,
-          });
+          warnTooFewForGroup();
           return;
         }
         // Singular: a double tap that lands before the push settles must not

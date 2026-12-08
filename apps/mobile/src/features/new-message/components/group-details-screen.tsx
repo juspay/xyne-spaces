@@ -8,10 +8,9 @@ import { STEP_BUTTON_CLEARANCE, StepButton, MembersCard } from '@/src/features/p
 import { SETTINGS_PAGE_PADDING_X } from '@/src/features/settings/constants';
 import { SettingsFootnote } from '@/src/features/settings/settings-list';
 import { SettingsScreen, useSettingsScreenScroll } from '@/src/features/settings/settings-screen';
-import { toast } from '@/src/ui/toast';
 
 import { useCreateGroup } from '../hooks/use-create-group';
-import { GROUP_MIN_PEOPLE, groupPeople } from '../state/group-draft';
+import { groupPeople } from '../state/group-draft';
 import { MessageCard } from './message-card';
 
 /**
@@ -19,15 +18,7 @@ import { MessageCard } from './message-card';
  * named for its members, so there is nothing else to fill in.
  */
 export function GroupDetailsScreen(): ReactElement {
-  const { create, isCreating } = useCreateGroup({
-    onTooFew: () => {
-      toast.show({
-        id: 'new-group-too-few',
-        tone: 'warning',
-        title: `Add at least ${GROUP_MIN_PEOPLE} people for a group`,
-      });
-    },
-  });
+  const { create, isCreating } = useCreateGroup();
 
   return (
     <View style={styles.fill}>
