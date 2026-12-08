@@ -3,8 +3,8 @@
  * personal access token. The token reads every page they can see (content);
  * OAuth tells which pages they fully control and who created each page (a personal access token
  * can't look anyone up but its own creator). Their role on others' pages: full access → owner,
- * can edit (a write that changes nothing succeeds) → editor, can comment (Notion returns its comments) →
- * commenter, otherwise viewer.
+ * can edit (a write that changes nothing succeeds) → editor, otherwise viewer. "Can comment" is detected
+ * (Notion returns its comments) and maps to viewer until the Commenter role (#3951) lands.
  *
  *   POST /combined-import { token }        → token checked, held 10 min (encrypted) → Notion consent URL
  *   GET /oauth/callback                    → email must match → both → collect → awaiting_review (Organise)
@@ -33,6 +33,7 @@ import { deleteStaging, downloadStaging, remoteStagingEnabled, uploadStaging } f
 import { clearNotionPageAvailable, notifyNotionImportReady, notifyNotionPageAvailable } from '@/services/notion/notionImportNotifier';
 import {
   importNotionTree,
+  canvasCreator,
   listNotionPages,
   notionUsersOnSpaces,
   resolveNotionImportTarget,
@@ -264,7 +265,8 @@ async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource
     const creatorOnSpaces = Boolean(item.createdById && onSpaces.has(item.createdById));
     // Notion's search can miss pages (e.g. a sub-page shared through its parent), so ask OAuth directly.
     if (full.has(item.id) || await viaOAuth.canRead(item.id, item.kind)) access[item.id] = 'full';
-    else if (!creatorOnSpaces) skipped++; // not full and no creator on Spaces: it will fail
+    // Not full and no creator on Spaces: it fails — unless it's already in Spaces, then it's joined like any page.
+    else if (!creatorOnSpaces && !(await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () => canvasCreator(item.id, job.workspaceId)))) skipped++;
     else if (await viaToken.canEdit(item.id, item.kind)) { access[item.id] = 'edit'; edit++; }
     // Notion returns a page's comments only where the token can comment: reading them told us (no extra call).
     else if (item.kind === 'page' && collected.commentsDenied && !collected.commentsDenied.has(item.id)) access[item.id] = 'comment';
