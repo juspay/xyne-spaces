@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { config } from '@/config/env';
+import { sanitizeForLog } from '@/git-providers/github/apis';
 import { livekitService } from '@/services/liveKitService';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
@@ -37,7 +38,7 @@ interface Ming { identity: string; sandbox?: KataSession }
 const running = new Map<string, Ming>();
 
 async function stop(callId: string, ming: Ming): Promise<void> {
-  if (ming.sandbox) await ming.sandbox.destroy().catch((error) => logger.warn(`[VoiceAgent] destroy failed | callId=${callId}, error=${error}`));
+  if (ming.sandbox) await ming.sandbox.destroy().catch((error) => logger.warn(`[VoiceAgent] destroy failed | callId=${sanitizeForLog(callId)}, error=${sanitizeForLog(String(error))}`));
   else if (localUrl() && (await local('/status').catch(() => ({ room: null }))).room === callId) await local('/leave', {});
 }
 
@@ -97,7 +98,7 @@ export const voiceAgentSandbox = {
     void (async () => {
       if (replace) await this.remove(callId);
       await this.add(callId);
-    })().catch((error) => logger.warn(`[VoiceAgent] join failed | callId=${callId}, error=${error}`));
+    })().catch((error) => logger.warn(`[VoiceAgent] join failed | callId=${sanitizeForLog(callId)}, error=${sanitizeForLog(String(error))}`));
   },
 
   async add(callId: string): Promise<void> {
@@ -114,7 +115,7 @@ export const voiceAgentSandbox = {
       // Removed (or replaced) while it was starting: undo, so no Ming is left behind untracked.
       if (running.get(callId) !== entry) return await stop(callId, entry);
       // In Kata the agent joins by itself once started; its log is /tmp/ming/ming.log in the sandbox.
-      logger.info(`[VoiceAgent] ${kataRouter() ? 'started' : 'joined'} | callId=${callId}, identity=${entry.identity}`);
+      logger.info(`[VoiceAgent] ${kataRouter() ? 'started' : 'joined'} | callId=${sanitizeForLog(callId)}, identity=${entry.identity}`);
     } catch (error) {
       await this.remove(callId, entry.identity);
       throw error;
