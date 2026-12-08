@@ -7,6 +7,7 @@ import { useChatInputPanelState } from '@/src/components/input-composer';
 import {
   TYPING_BAR_TOOL_GAP,
   TYPING_BAR_TOOL_GLYPH_INSET,
+  TYPING_BAR_TOOL_SIZE,
   TYPING_BAR_TOOLS_SWAP_MS,
   TYPING_BAR_TOOLS_SWAP_SCALE,
   TYPING_BAR_TRAILING_GUTTER,
@@ -31,7 +32,14 @@ const { entering: rowIn } = fadeScaleTransition({
 });
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: TYPING_BAR_TRAILING_GUTTER },
+  // A tool's height even while dictation hides the tools, so the card never
+  // resizes; mic / Send sit at its bottom, as far from the card's edge as its right.
+  row: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    minHeight: TYPING_BAR_TOOL_SIZE,
+    gap: TYPING_BAR_TRAILING_GUTTER,
+  },
   leading: {
     flex: 1,
     minWidth: 0,

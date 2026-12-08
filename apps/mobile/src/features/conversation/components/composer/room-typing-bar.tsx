@@ -57,7 +57,6 @@ import {
   TYPING_BAR_TOOL_HIT_SLOP,
   TYPING_BAR_TOOL_SIZE,
   TYPING_BAR_TOOLS_SWAP_MS,
-  TYPING_BAR_TRAILING_DROP,
   TYPING_BAR_TRAILING_GUTTER,
 } from '../../constants/composer';
 import { useBarAnchor } from '../../hooks/use-bar-anchor';
@@ -115,10 +114,10 @@ const CARD_SHAPE_STYLE = [
   { borderRadius: TYPING_BAR_CARD_RADIUS, borderWidth: TYPING_BAR_CARD_BORDER },
   TYPING_BAR_CARD_SHADOW,
 ];
-/** "+" on the card's single line, hanging to the text's centre as mic / Send does. */
+/** "+" (a tool, larger than mic / Send) on the card's single line, centred on the text as mic / Send is. */
 const PLUS_SLOT_STYLE = {
   paddingLeft: TYPING_BAR_PLUS_INSET,
-  paddingBottom: TYPING_BAR_FIELD_PADDING_Y - TYPING_BAR_TRAILING_DROP,
+  paddingBottom: TYPING_BAR_FIELD_PADDING_Y - (TYPING_BAR_TOOL_SIZE - TYPING_BAR_LINE_HEIGHT) / 2,
 } as const;
 const CARD_LAYOUT = LinearTransition.duration(TYPING_BAR_CARD_MORPH_MS).easing(Easing.linear);
 const PLUS_IN = FadeIn.duration(TYPING_BAR_TOOLS_SWAP_MS);
