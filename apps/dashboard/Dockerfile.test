@@ -13,6 +13,7 @@ WORKDIR /repo
 # postinstall it worked around (`cd ../shared && npm install && npm run build`)
 # no longer exists, since workspace:* links handle it.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches ./patches
 COPY packages/shared/package.json           packages/shared/
 COPY packages/spec/package.json        packages/spec/
 COPY packages/transform/package.json        packages/transform/
