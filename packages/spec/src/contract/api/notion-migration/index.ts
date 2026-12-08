@@ -32,6 +32,7 @@ const importSummary = z.object({
     access: z.enum(['public', 'private']),
     ownerEmail: z.string().optional(),
     sharedWith: z.array(z.string()).optional(),
+    people: z.array(z.object({ email: z.string(), role: z.string() })).optional(),
   })),
 });
 
@@ -44,6 +45,8 @@ const notionPage = z.object({
   depth: z.number(),
   /** The importer created it in Notion, so they choose where it goes. */
   canPlace: z.boolean(),
+  /** Won't be imported: its creator isn't on Spaces and the importer lacks full access. */
+  fails: z.boolean().optional(),
   /** A database: how many of its rows are written inside its canvas. */
   rows: z.number().optional(),
   /** Already in Spaces: where it is now. */

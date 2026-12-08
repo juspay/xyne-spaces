@@ -271,6 +271,33 @@ export function NotionOrganisePage({
     <div className='min-h-full bg-background px-6 pb-16 pt-10'>
       <div className='mx-auto flex max-w-[960px] flex-col gap-4'>
         <h1 className='m-0 text-[22px] font-semibold'>Organise pages</h1>
+        <ImportScope pages={pages.length} all={job.pages ?? []} />
+
+        {notMember.size > 0 && (
+          <div className='flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-[13px] text-destructive'>
+            <TriangleAlert className='mt-0.5 size-4 shrink-0' />
+            <span>
+              {notMember.size} page{notMember.size === 1 ? ' is' : 's are'} headed for a channel
+              you&apos;re not in
+              {notMemberChannels.length > 0 && ` (${notMemberChannels.join(', ')})`}:{' '}
+              <WarningPages keys={[...notMember]} pages={pages} onShow={showPage} />. Move{' '}
+              {notMember.size === 1 ? 'it, or its' : 'them, or their'} top-level page, to a channel
+              you&apos;re in or to Canvases, to import.
+            </span>
+          </div>
+        )}
+
+        {splitFromParent.size > 0 && (
+          <div className='flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[13px] text-amber-700 dark:text-amber-400'>
+            <TriangleAlert className='mt-0.5 size-4 shrink-0' />
+            <span>
+              {splitFromParent.size} sub-page{splitFromParent.size === 1 ? ' is' : 's are'} already
+              in a different channel from {splitFromParent.size === 1 ? 'its' : 'their'} parent
+              page: <WarningPages keys={[...splitFromParent]} pages={pages} onShow={showPage} />.
+              Move the top-level page to bring the whole page together in one place.
+            </span>
+          </div>
+        )}
 
         <div className='flex flex-wrap items-center gap-3'>
           <div className='w-[260px] max-w-full'>
@@ -428,32 +455,6 @@ export function NotionOrganisePage({
           them, wherever you put them. To share one with a channel, use the canvas’s Share menu
           after import.
         </p>
-
-        {notMember.size > 0 && (
-          <div className='flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-[13px] text-destructive'>
-            <TriangleAlert className='mt-0.5 size-4 shrink-0' />
-            <span>
-              {notMember.size} page{notMember.size === 1 ? ' is' : 's are'} headed for a channel
-              you&apos;re not in
-              {notMemberChannels.length > 0 && ` (${notMemberChannels.join(', ')})`}:{' '}
-              <WarningPages keys={[...notMember]} pages={pages} onShow={showPage} />. Move{' '}
-              {notMember.size === 1 ? 'it, or its' : 'them, or their'} top-level page, to a channel
-              you&apos;re in or to Canvases, to import.
-            </span>
-          </div>
-        )}
-
-        {splitFromParent.size > 0 && (
-          <div className='flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[13px] text-amber-700 dark:text-amber-400'>
-            <TriangleAlert className='mt-0.5 size-4 shrink-0' />
-            <span>
-              {splitFromParent.size} sub-page{splitFromParent.size === 1 ? ' is' : 's are'} already
-              in a different channel from {splitFromParent.size === 1 ? 'its' : 'their'} parent
-              page: <WarningPages keys={[...splitFromParent]} pages={pages} onShow={showPage} />.
-              Move the top-level page to bring the whole page together in one place.
-            </span>
-          </div>
-        )}
 
         <div className='sticky bottom-0 z-30 flex flex-wrap items-center justify-between gap-2 bg-background py-4'>
           <div className='flex min-w-0 items-center gap-3'>
@@ -870,6 +871,45 @@ function FolderStep({
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * What this import covers, beyond the list below: everything read from Notion (database rows go inside
+ * their table), the user's own pages (placed here) and others' pages (imported to their owners).
+ * Pages that won't come in show in History after the import.
+ */
+function ImportScope({ pages, all }: { pages: number; all: NotionPageItem[] }): React.JSX.Element {
+  // Everything the user didn't create in Notion (including pages whose owner isn't on Spaces yet).
+  const others = all.filter(p => !p.canPlace).length;
+  // Database rows are written inside their table's canvas, so they're read but aren't canvases.
+  const rows = all.reduce((sum, p) => sum + (p.rows ?? 0), 0);
+  const read = all.length + rows;
+  return (
+    <div className='flex flex-col gap-1.5 rounded-lg border border-border px-3.5 py-2.5 text-[13px]'>
+      <p className='m-0'>
+        <span className='font-medium tabular-nums'>{read}</span>
+        <span className='font-medium'> read from Notion</span>
+        {rows > 0 && (
+          <span className='text-muted-foreground'>
+            {' '}
+            ({rows} database row{rows === 1 ? '' : 's'} go inside their table)
+          </span>
+        )}
+      </p>
+      <ul className='m-0 flex list-none flex-col gap-0.5 p-0 text-muted-foreground'>
+        <li>
+          <span className='tabular-nums text-foreground'>{pages}</span> you created, listed below
+          for you to place
+        </li>
+        {others > 0 && (
+          <li>
+            <span className='tabular-nums text-foreground'>{others}</span> owned by others in
+            Notion: they go to their owners, and you&apos;re added with your Notion access
+          </li>
+        )}
+      </ul>
     </div>
   );
 }

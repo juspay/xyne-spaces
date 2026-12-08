@@ -726,8 +726,10 @@ export const CollaborativeCanvasEditor = forwardRef<
     }, []);
 
     // Commenters comment on a read-only canvas: their threads are saved without writing a highlight into it.
+    // Their document connection is always read-only (that's what keeps them from editing), so it can't gate
+    // their comments; for editors, comments still wait for a writable connection (the highlight needs it).
     const contentEditable = editable && !isReadOnly;
-    const commentsAllowed = (canComment ?? editable) && !isReadOnly;
+    const commentsAllowed = editable ? contentEditable : canComment === true;
     const anchorStyleOnCreate = contentEditable ? applyCommentAnchorStyle : (): boolean => true;
     const anchorStyleOnFail = contentEditable ? removeCommentAnchorStyle : (): void => undefined;
 
@@ -737,6 +739,7 @@ export const CollaborativeCanvasEditor = forwardRef<
           ...(canvasId && { canvasId }),
           ...(title && { canvasTitle: title }),
           canComment: commentsAllowed,
+          canFormat: contentEditable,
           canCreateTicket: editable && !isReadOnly && !isTicketChannelArchived,
           onCreateTicket: openTicketForCurrentSelection,
           onLinkTicket: openTicketLinkForCurrentSelection,

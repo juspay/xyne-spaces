@@ -69,6 +69,7 @@ export interface NotionPageItem {
   parentKey: string | null;
   depth: number;
   canPlace: boolean; // the importer owns it (created it, or has full access and its creator isn't on Spaces): they choose where it goes
+  fails?: boolean; // won't be imported: its creator isn't on Spaces and the importer lacks full access
   rows?: number; // a database: how many of its rows (Notion pages) are written inside its canvas
   /** Already in Spaces: where it is now. */
   current?: { channelId: string | null; channelName?: string; folderId: string | null; folderName?: string; placedBy?: string };
@@ -122,6 +123,7 @@ export interface NotionImportSummary {
     access: 'public' | 'private';
     ownerEmail?: string;
     sharedWith?: string[]; // everyone who can open this canvas in Spaces right now (its participants)
+    people?: Array<{ email: string; role: string }>; // the same, with each person's role
   }>;
 }
 
@@ -202,6 +204,7 @@ export async function listNotionPages(root: string, workspaceId: string, importe
       depth,
       // With no creator on Spaces, the first full-access importer owns it; later ones don't move it.
       canPlace: owner ? owner.id === importerId : access[node.key] === 'full' && (!current || (await canvasCreator(node.key, workspaceId)) === importerId),
+      ...(!owner && access[node.key] !== 'full' ? { fails: true } : {}),
       ...(current ? { current } : {}),
       ...(node.kind === 'database' ? { rows: nodes.filter(r => r.rowOf === node.relPath).length } : {}),
     });
@@ -419,9 +422,14 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
     const folder = c.folderId ? folderNames.get(c.folderId) : '';
     return `#${channelNames.get(c.channelId)}${folder ? ` › ${folder}` : ''}`;
   };
-  const accessList = async (canvasId: string): Promise<string[]> => {
-    const ids = (await db.canvasParticipant.findMany({ where: { canvasId }, select: { userId: true } })).map(p => p.userId).filter((id): id is string => Boolean(id));
-    return (await db.user.findMany({ where: { id: { in: ids } }, select: { email: true } })).map(u => u.email).sort();
+  // Everyone who can open the canvas now, with their role (History's Access column).
+  const accessList = async (canvasId: string): Promise<{ sharedWith: string[]; people: Array<{ email: string; role: string }> }> => {
+    const parts = (await db.canvasParticipant.findMany({ where: { canvasId }, select: { userId: true, role: true } }))
+      .filter((p): p is { userId: string; role: string } => Boolean(p.userId));
+    const emails = new Map((await db.user.findMany({ where: { id: { in: parts.map(p => p.userId) } }, select: { id: true, email: true } })).map(u => [u.id, u.email]));
+    const people = parts.flatMap(p => (emails.get(p.userId) ? [{ email: emails.get(p.userId)!, role: p.role }] : []))
+      .sort((a, b) => a.email.localeCompare(b.email));
+    return { sharedWith: people.map(p => p.email), people };
   };
 
   // A page is imported under its own Notion creator. One who isn't on Spaces (or can't be identified, e.g.
@@ -466,7 +474,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
       // The canvas isn't rewritten, but a person was just added — keep search access in step.
       await enqueueCanvasPermissionRefresh(canvasId).catch(err => summary.warnings.push(`Search access refresh failed for "${node.title}": ${String(err)}`));
       summary.joined++;
-      summary.canvases.push({ title: node.title, url: getCanvasUrl(canvasId, target.workspaceId), status: 'joined', access: 'public', ownerEmail, ...rowsOf(node), where: await whereOf(canvasId), sharedWith: await accessList(canvasId) });
+      summary.canvases.push({ title: node.title, url: getCanvasUrl(canvasId, target.workspaceId), status: 'joined', access: 'public', ownerEmail, ...rowsOf(node), where: await whereOf(canvasId), ...(await accessList(canvasId)) });
       continue;
     }
     // Notion didn't give us all of this page (or one of a database's rows): never overwrite an existing
@@ -557,7 +565,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
           access: 'private',
           ownerEmail,
           where: await whereOf(canvasId),
-          sharedWith: await accessList(canvasId),
+          ...(await accessList(canvasId)),
         });
         continue;
       }
@@ -580,7 +588,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
         access: 'private',
         ownerEmail,
         where: await whereOf(canvasId),
-        sharedWith: await accessList(canvasId),
+        ...(await accessList(canvasId)),
       });
     } catch (error) {
       // One bad page must not stop the rest of the import.

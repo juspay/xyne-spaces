@@ -30,6 +30,8 @@ export interface NotionPageItem {
   depth: number;
   /** The user created it in Notion, so they choose where it goes. */
   canPlace: boolean;
+  /** Won't be imported: its creator isn't on Spaces and the user lacks full access. */
+  fails?: boolean;
   /** A database: how many of its rows are written inside its canvas. */
   rows?: number;
   /** Already in Spaces: where it is now. */
@@ -99,6 +101,8 @@ export interface NotionImportJob {
       ownerEmail?: string;
       /** Everyone who can open the canvas in Spaces right now. */
       sharedWith?: string[];
+      /** Everyone who can open the canvas, with their role. */
+      people?: Array<{ email: string; role: string }>;
     }>;
   };
   error?: string;

@@ -7,6 +7,8 @@ import { NotionOrganisePage } from '../components/NotionOrganisePage/NotionOrgan
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
+import Tooltip from '../components/ui/Tooltip/Tooltip';
+import TruncatedTooltip from '../components/ui/Tooltip/TruncatedTooltip';
 import { cn } from '../utils/classNames';
 import { openLink } from '../utils/openLink';
 
@@ -56,6 +58,62 @@ const formatDate = (ms: number): string => {
 };
 
 const shortName = (email: string): string => email.split('@')[0] ?? email;
+
+const ROLE_LABEL: Record<string, string> = {
+  OWNER: 'Owner',
+  EDITOR: 'Editor',
+  COMMENTER: 'Commenter',
+  VIEWER: 'Viewer',
+};
+const ROLE_ORDER = ['OWNER', 'EDITOR', 'COMMENTER', 'VIEWER'];
+
+/** Who can open a canvas: a short summary in the row, everyone and their role on hover. */
+function AccessCell({
+  people,
+  emails,
+}: {
+  people: Array<{ email: string; role: string }> | undefined;
+  emails: string[] | undefined;
+}): React.JSX.Element {
+  // Imports before roles were recorded have only the emails.
+  const list = people ?? (emails ?? []).map(email => ({ email, role: '' }));
+  if (list.length === 0) return <span className='text-muted-foreground'>—</span>;
+  const sorted = [...list].sort(
+    (a, b) =>
+      ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || a.email.localeCompare(b.email),
+  );
+  const first = sorted[0]!;
+  return (
+    <Tooltip
+      side='top'
+      align='end'
+      content={
+        <div className='flex max-w-[320px] flex-col gap-1 py-0.5 text-xs'>
+          <div className='font-medium'>
+            {list.length} {list.length === 1 ? 'person has' : 'people have'} access
+          </div>
+          {sorted.map(p => (
+            <div key={p.email} className='flex items-baseline justify-between gap-3'>
+              <span className='truncate'>{p.email}</span>
+              {p.role && (
+                <span className='shrink-0 opacity-70'>{ROLE_LABEL[p.role] ?? p.role}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      }
+    >
+      <span className='flex min-w-0 cursor-default items-baseline gap-1 text-muted-foreground'>
+        <span className='truncate'>{shortName(first.email)}</span>
+        {sorted.length > 1 && (
+          <span className='shrink-0 rounded-full bg-muted px-1.5 text-[11px] tabular-nums'>
+            +{sorted.length - 1}
+          </span>
+        )}
+      </span>
+    </Tooltip>
+  );
+}
 
 const isRunning = (job: NotionImportJob): boolean =>
   job.status === 'collecting' || job.status === 'ingesting';
@@ -152,7 +210,7 @@ function CombinedImportCard({
 // ---------------------------------------------------------------------------------------------
 // History
 // ---------------------------------------------------------------------------------------------
-const HISTORY_COLS = 'grid-cols-[20px_minmax(0,1fr)_100px_64px_64px_150px]';
+const HISTORY_COLS = 'grid-cols-[20px_minmax(0,1fr)_170px_64px_64px_150px]';
 const PAGE_COLS =
   'grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1fr)]';
 
@@ -232,7 +290,9 @@ function HistoryRow({
         <span className='flex items-center gap-1.5'>
           <Badge variant={status.variant}>{status.label}</Badge>
           {failed.length > 0 && (
-            <span className='text-xs text-destructive'>{failed.length} failed</span>
+            <span className='whitespace-nowrap text-xs text-destructive'>
+              {failed.length} failed
+            </span>
           )}
         </span>
         <span className='text-right tabular-nums'>{summary?.created ?? '—'}</span>
@@ -244,6 +304,23 @@ function HistoryRow({
 
       {open && (
         <div className='border-t border-border bg-background'>
+          {failed.length > 0 && (
+            <div className='flex flex-col gap-1 border-b border-border/60 px-[14px] py-2.5 pl-[46px] text-xs'>
+              <div className='flex items-center gap-1.5 font-medium text-destructive'>
+                <TriangleAlert className='size-3.5 shrink-0' />
+                {failed.length} could not be imported from Notion
+              </div>
+              <ul className='m-0 list-disc space-y-1 pl-5 text-muted-foreground'>
+                {failed.map((f, i) => (
+                  <li key={`${f.what}-${f.title}-${i}`} className='break-words'>
+                    <span className='font-medium text-foreground'>{f.title}</span> ({f.what}):{' '}
+                    {f.reason}
+                    {f.kept && ' — the existing canvas was kept as it was'}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {isRunning(job) && (
             <div className='truncate px-[14px] py-2.5 pl-[46px] text-xs text-muted-foreground'>
               {job.log[job.log.length - 1] ?? 'Starting…'}
@@ -311,9 +388,11 @@ function HistoryRow({
                   )}
                 >
                   <span className='flex min-w-0 items-baseline gap-1.5'>
-                    <Link to={c.url} className='truncate hover:underline'>
-                      {c.title}
-                    </Link>
+                    <TruncatedTooltip content={c.title}>
+                      <Link to={c.url} className='truncate hover:underline'>
+                        {c.title}
+                      </Link>
+                    </TruncatedTooltip>
                     {c.rows !== undefined && (
                       <span className='shrink-0 text-xs text-muted-foreground'>
                         table · {plural(c.rows, 'row')}
@@ -331,11 +410,14 @@ function HistoryRow({
                     {RESULT_LABEL[c.status]}
                     {c.moved && ' · moved'}
                   </span>
-                  <span className='truncate text-muted-foreground'>{c.where ?? '—'}</span>
-                  <span className='truncate text-muted-foreground'>{c.ownerEmail ?? '—'}</span>
-                  <span className='truncate text-muted-foreground'>
-                    {(c.sharedWith ?? []).map(shortName).join(', ') || '—'}
-                  </span>
+                  {/* Clipped values show in full on hover. */}
+                  <TruncatedTooltip content={c.where ?? '—'}>
+                    <span className='truncate text-muted-foreground'>{c.where ?? '—'}</span>
+                  </TruncatedTooltip>
+                  <TruncatedTooltip content={c.ownerEmail ?? '—'}>
+                    <span className='truncate text-muted-foreground'>{c.ownerEmail ?? '—'}</span>
+                  </TruncatedTooltip>
+                  <AccessCell people={c.people} emails={c.sharedWith} />
                 </div>
               ))}
             </>
@@ -344,22 +426,6 @@ function HistoryRow({
             <div className='border-t border-border/60 px-[14px] py-2 pl-[46px] text-xs text-muted-foreground'>
               {notes.join(' · ')}
             </div>
-          )}
-          {failed.length > 0 && (
-            <details className='border-t border-border/60 px-[14px] py-2 pl-[46px] text-xs'>
-              <summary className='cursor-pointer text-destructive'>
-                {failed.length} could not be imported from Notion
-              </summary>
-              <ul className='mt-1 list-disc space-y-1 pl-5 text-muted-foreground'>
-                {failed.map((f, i) => (
-                  <li key={`${f.what}-${f.title}-${i}`} className='break-words'>
-                    <span className='font-medium text-foreground'>{f.title}</span> ({f.what}):{' '}
-                    {f.reason}
-                    {f.kept && ' — the existing canvas was kept as it was'}
-                  </li>
-                ))}
-              </ul>
-            </details>
           )}
           {summary && summary.warnings.length > 0 && (
             <details className='border-t border-border/60 px-[14px] py-2 pl-[46px] text-xs'>
@@ -453,7 +519,10 @@ const NotionMigration = (): React.JSX.Element => {
       j.status === 'awaiting_review',
   );
   const newestId = jobs[0]?.id;
-  const isOpen = (id: string): boolean => openRows[id] ?? id === newestId;
+  // The newest import starts open, and so does any import with pages that couldn't be imported.
+  const hasFailures = (id: string): boolean =>
+    (jobs.find(j => j.id === id)?.summary?.failed.length ?? 0) > 0;
+  const isOpen = (id: string): boolean => openRows[id] ?? (id === newestId || hasFailures(id));
 
   return (
     <div className='flex h-full w-full flex-col'>
