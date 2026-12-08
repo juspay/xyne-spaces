@@ -1,6 +1,6 @@
 /**
- * Claw agents are Spaces apps whose bot user is `userType AGENT` (installApp sets it for an app
- * claw-auth vouches is an agent). Such an app gets stricter rules than a normal app:
+ * Claw agents are Spaces apps whose bot user is `userType AGENT` (installApp sets it when claw-auth
+ * says the app is one of its agents). Such an app gets stricter rules than a normal app:
  *
  * - No long-lived token. The app's HS256 JWT (no expiry) is refused for an AGENT install; claw-auth
  *   asks for a 10-minute ES256 token signed by Spaces (POST /api/claw-agents/service/app-token,
@@ -18,12 +18,8 @@ import { randomUUID } from 'crypto';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { UserStatus, UserType } from '@xyne/shared';
-import { installApp } from '@/apps/core/appUtils';
 import { db } from '@/database/client';
-import { repositories } from '@/database/repositories';
-import { toScope } from '@/database/repositories/appPermissionRepository';
-import { runAsSystem } from '@/database/tenant/context';
-import { logger } from '@/utils/logger';
+import { runWithContext } from '@/database/tenant/context';
 import { SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 
 export const CLAW_APP_TYP = 'claw-app+jwt';
@@ -55,21 +51,31 @@ export function isAgentAppToken(token: string): boolean {
   }
 }
 
-/** True when the install's bot user is a Claw agent. */
-export async function isAgentBotUser(userId: string): Promise<boolean> {
-  const user = await runAsSystem(() => db.user.findUnique({ where: { id: userId }, select: { userType: true } }));
-  return user?.userType === UserType.AGENT;
+/**
+ * The agent install of `appId` in `workspaceId`, or null when the app isn't installed there as an
+ * agent. Runs in the caller's tenant context (the clicking user, or the agent's bot via asAgentBot).
+ */
+export async function findAgentInstall(appId: string, workspaceId: string): Promise<AgentInstall | null> {
+  const row = await db.installedApps.findFirst({
+    where: { appId, user: { workspaceId, userType: UserType.AGENT, status: UserStatus.ACTIVE } },
+    select: { id: true, userId: true },
+  });
+  return row ? { appId, installedAppId: row.id, botUserId: row.userId, workspaceId } : null;
 }
 
-/** The agent install of `appId` in `workspaceId`, or null when the app isn't installed there as an agent. */
-export async function findAgentInstall(appId: string, workspaceId: string): Promise<AgentInstall | null> {
-  const row = await runAsSystem(() =>
-    db.installedApps.findFirst({
-      where: { appId, user: { workspaceId, userType: UserType.AGENT, status: UserStatus.ACTIVE } },
-      select: { id: true, userId: true },
-    })
-  );
-  return row ? { appId, installedAppId: row.id, botUserId: row.userId, workspaceId } : null;
+/**
+ * Run `fn` as the agent's bot in its workspace, once that bot is checked to be the agent's active
+ * install there. The bot is a real user of that workspace, so every read is scoped to it.
+ */
+export async function asAgentBot<T>(
+  claim: { appId: string; botUserId: string; workspaceId: string },
+  fn: (install: AgentInstall) => Promise<T>
+): Promise<T | null> {
+  return runWithContext({ userId: claim.botUserId, workspaceId: claim.workspaceId }, async () => {
+    const install = await findAgentInstall(claim.appId, claim.workspaceId);
+    if (!install || install.botUserId !== claim.botUserId) return null;
+    return fn(install);
+  });
 }
 
 /** A 10-minute token for the agent install, or undefined when Spaces has no signing key. */
@@ -115,8 +121,9 @@ export async function verifyAgentAppToken(token: string): Promise<AgentInstall |
   const claims = AgentClaims.safeParse(result.payload);
   if (!claims.success) return null;
   const { appId, userId, iid, ws } = claims.data;
-  const install = await findAgentInstall(appId, ws);
-  return install && install.installedAppId === iid && install.botUserId === userId ? install : null;
+  return asAgentBot({ appId, botUserId: userId, workspaceId: ws }, async (install) =>
+    install.installedAppId === iid ? install : null
+  );
 }
 
 /** claw-auth's Spaces connectors ask for Claw's data plane's transit lane with this header. */
@@ -131,113 +138,4 @@ const TransitLane = z.string().regex(/^\d{1,9}$/).transform(Number);
 export function clawTransitLane(req: Request): Request['proxyClient'] {
   const lane = TransitLane.safeParse(req.headers[CLAW_TRANSIT_LANE_HEADER]);
   return lane.success ? { role: 'claw', version: lane.data } : undefined;
-}
-
-// ── Installing (claw-auth's "Add to workspace") ─────────────────────────────
-
-export interface AgentInstallView extends AgentInstall {
-  name: string;
-}
-
-/** Every scope Spaces knows, as "name:type". */
-async function knownScopes(): Promise<Set<string>> {
-  const rows = await runAsSystem(() => db.availableAppPermission.findMany({ select: { name: true, type: true } }));
-  return new Set(rows.map((r) => toScope(r.name, r.type as never)));
-}
-
-/** A name for the agent's app, unique in the org (apps are unique by org and name). */
-async function freeAppName(name: string, orgId: string): Promise<string> {
-  for (const candidate of [name, `${name} (Claw agent)`]) {
-    const taken = await runAsSystem(() =>
-      db.apps.findFirst({ where: { orgId, name: { equals: candidate, mode: 'insensitive' } }, select: { id: true } })
-    );
-    if (!taken) return candidate;
-  }
-  throw new ClawAgentError(`an app named "${name}" already exists in this organization`, 409);
-}
-
-/**
- * Add a Claw agent to a workspace as an app with an AGENT bot, approving the scopes Spaces knows
- * (unknown ones are reported as skipped). `appId` is the agent's existing app (claw-auth keeps
- * it), else one is created. Safe to repeat: re-enables a disabled agent and re-syncs its scopes.
- * The caller is a workspace admin AND claw-auth (routes.ts checks both).
- */
-export async function installAgentApp(args: {
-  appId?: string;
-  name: string;
-  workspaceId: string;
-  adminUserId: string;
-  scopes: string[];
-}): Promise<AgentInstallView & { granted: string[]; skipped: string[] }> {
-  const name = args.name.trim().slice(0, 120);
-  if (!name) throw new ClawAgentError('name is required', 400);
-  const workspace = await runAsSystem(() => db.workspace.findUnique({ where: { id: args.workspaceId }, select: { orgId: true } }));
-  if (!workspace) throw new ClawAgentError('workspace not found', 404);
-
-  let appId = args.appId?.trim();
-  if (appId) {
-    const app = await repositories.apps.findById(appId);
-    if (!app || app.orgId !== workspace.orgId) throw new ClawAgentError('app not found in this organization', 404);
-    const other = await runAsSystem(() =>
-      db.installedApps.findFirst({ where: { appId, user: { userType: { not: UserType.AGENT } } }, select: { id: true } })
-    );
-    if (other) throw new ClawAgentError('that app is installed as a normal app; it cannot be a Claw agent', 409);
-  } else {
-    const app = await repositories.apps.createApp({
-      name: await freeAppName(name, workspace.orgId),
-      description: 'Claw agent',
-      createdBy: args.adminUserId,
-      orgId: workspace.orgId,
-    });
-    appId = app.id;
-  }
-
-  const known = await knownScopes();
-  const wanted = [...new Set(args.scopes.map((x) => String(x).trim().toLowerCase()))];
-  const granted = wanted.filter((x) => known.has(x));
-  const skipped = wanted.filter((x) => !known.has(x));
-  await repositories.appPermissions.setAppPermissions(appId, granted);
-  // A new install copies them APPROVED; an existing one is re-synced to them.
-  await installApp(appId, args.workspaceId, { agent: true });
-
-  const row = await runAsSystem(() =>
-    db.installedApps.findFirst({
-      where: { appId, user: { workspaceId: args.workspaceId, userType: UserType.AGENT } },
-      select: { id: true, userId: true },
-    })
-  );
-  if (!row) throw new ClawAgentError('install did not produce an agent bot', 500);
-  await runAsSystem(() => db.user.update({ where: { id: row.userId }, data: { status: UserStatus.ACTIVE, name } }));
-  logger.info('[ClawAgents] agent app installed', { appId, workspaceId: args.workspaceId, by: args.adminUserId, granted, skipped });
-  return { appId, installedAppId: row.id, botUserId: row.userId, workspaceId: args.workspaceId, name, granted, skipped };
-}
-
-/** The workspace's Claw agents (active AGENT installs). */
-export async function listAgentInstalls(workspaceId: string): Promise<AgentInstallView[]> {
-  const rows = await runAsSystem(() =>
-    db.installedApps.findMany({
-      where: { user: { workspaceId, userType: UserType.AGENT, status: UserStatus.ACTIVE } },
-      select: { id: true, appId: true, userId: true, user: { select: { name: true } } },
-    })
-  );
-  return rows.map((r) => ({ appId: r.appId, installedAppId: r.id, botUserId: r.userId, workspaceId, name: r.user.name }));
-}
-
-/** The workspaces an agent app is active in (claw-auth, when a caller doesn't know the workspace). */
-export async function agentInstallsOfApp(appId: string): Promise<AgentInstall[]> {
-  const rows = await runAsSystem(() =>
-    db.installedApps.findMany({
-      where: { appId, user: { userType: UserType.AGENT, status: UserStatus.ACTIVE } },
-      select: { id: true, userId: true, user: { select: { workspaceId: true } } },
-    })
-  );
-  return rows.map((r) => ({ appId, installedAppId: r.id, botUserId: r.userId, workspaceId: r.user.workspaceId }));
-}
-
-/** Disable a Claw agent in a workspace: its tokens stop working and it gets no more events. */
-export async function disableAgentInstall(appId: string, workspaceId: string, by: string): Promise<void> {
-  const install = await findAgentInstall(appId, workspaceId);
-  if (!install) throw new ClawAgentError('agent not found in this workspace', 404);
-  await runAsSystem(() => db.user.update({ where: { id: install.botUserId }, data: { status: UserStatus.INACTIVE } }));
-  logger.info('[ClawAgents] agent app disabled', { appId, workspaceId, by });
 }

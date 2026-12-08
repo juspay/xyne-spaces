@@ -1116,10 +1116,29 @@ model Agent {
   providerCredentials   AgentProviderCredentials[]
   promptVersions        AgentPromptVersion[]
   surfaceAgents         SurfaceAgent[]
+  spacesInstalls        AgentSpacesInstall[]
 
   @@unique([orgId, slug])
   @@index([orgId])
   @@map("agents")
+}
+
+/// A Claw agent added to one Spaces workspace: its app, installed there with this AGENT bot.
+/// Written when claw-auth adds the agent (register-in-spaces), so claw-auth always knows the
+/// workspace and bot it acts as and never asks Spaces across workspaces. Spaces still checks the
+/// install is live on every app token (service/app-token); a 404 there removes the row.
+model AgentSpacesInstall {
+  agentId     String
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  workspaceId String
+  appId       String
+  botUserId   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@id([agentId, workspaceId])
+  @@index([workspaceId])
+  @@map("agent_spaces_installs")
 }
 
 /// RBAC allow-list for Agent-to-Agent (A2A) delegation. Each enabled row grants

@@ -24,7 +24,7 @@ import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "../lib/mention-transform.js";
 import { cleanSpacesAnswer, friendlyRunError } from "../lib/answer-cleanup.js";
-import { buildSpacesMentionLookups, buildSpacesMentionLookupsDb } from "../lib/mention-lookups.js";
+import { buildSpacesMentionLookups } from "../lib/mention-lookups.js";
 import {
   enqueueDelayedJob,
   enqueueCronJob,
@@ -1381,45 +1381,19 @@ router.post("/:id/result", requireRuntime, revealAnswerBody, async (req: Request
   }
   const spacesAppUserId = botAuth?.botUserId ?? "";
 
-  // Deterministic tagging for scheduled results. This path used to post
-  // payload.result raw, so agent-emitted mentions (`@bowmitha.c`,
-  // `@Name[userId]`, even full HTML-span output) never became real,
-  // notifying Spaces mentions — only the webhook result path ran the
-  // mention pipeline. Resolve plain `@Name` / `@email` / `@dotted.handle`
-  // shorthand against Spaces using the job creator's session (the scheduled
-  // run acts on their behalf), then expand to the HTML span format. Both
-  // steps degrade gracefully: no session → bracketed forms still expand;
-  // lookup misses → text left as-is.
+  // Deterministic tagging for scheduled results: bare `@Name` / `@email` / `@dotted.handle`
+  // shorthand is looked up as the job's agent in the job's workspace, then expanded to the HTML
+  // span. Degrades gracefully: no workspace → bracketed forms still expand; misses stay as text.
   let resultText = payload.result ?? "";
-  try {
-    // No request here (job-owner session at fire time): see the note above.
-    // The job's agent as its bot (the agent's app token —
-    // works via a stored delegation; null → the DB-lookup fallback below).
-    const senderAuth = row.userId
-      ? await resolveAgentSpacesAuth({
-          clawAgentId: agent.id,
-          userId: row.userId,
-          workspaceId: effectiveWorkspaceId ?? null,
-          caller: "scheduled-job",
-        })
-      : null;
-    if (senderAuth?.agentToken) {
+  if (effectiveWorkspaceId) {
+    try {
       resultText = await resolveUnboundMentions(
         resultText,
-        buildSpacesMentionLookups({
-          token: senderAuth.agentToken,
-          workspaceId: senderAuth.workspaceId,
-        }),
+        buildSpacesMentionLookups({ clawAgentId: agent.id, workspaceId: effectiveWorkspaceId }),
       );
-    } else {
-      resultText = await resolveUnboundMentions(
-        resultText,
-        buildSpacesMentionLookupsDb(effectiveWorkspaceId ?? undefined),
-      );
-      log.info(`[scheduled-jobs/result] Job ${id}: resolved mentions via Spaces DB fallback for creator ${row.userId ?? "(none)"}`);
+    } catch (err) {
+      log.warn(`[scheduled-jobs/result] Job ${id}: mention resolution failed, posting unresolved text:`, err instanceof Error ? err.message : err);
     }
-  } catch (err) {
-    log.warn(`[scheduled-jobs/result] Job ${id}: mention resolution failed, posting unresolved text:`, err instanceof Error ? err.message : err);
   }
   resultText = cleanSpacesAnswer(expandSpacesMentions(resultText));
   if (dashboardShareAnnouncement) {

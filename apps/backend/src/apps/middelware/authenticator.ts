@@ -4,7 +4,8 @@ import { logger } from '@/utils/logger';
 import { decrypt } from '@/services/encryptionService';
 import { repositories } from '@/database/repositories';
 import jwt from 'jsonwebtoken';
-import { clawTransitLane, isAgentAppToken, isAgentBotUser, verifyAgentAppToken } from '@/claw/agentApps';
+import { UserType } from '@xyne/shared';
+import { clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
 
 const TokenPayloadSchema = z.object({
   appId: z.string().min(1, 'appId is required').trim(),
@@ -109,12 +110,6 @@ export async function authenticateApp(
         return;
       }
 
-      // A Claw agent never uses the app's long-lived JWT: only its short-lived Spaces token.
-      if (await isAgentBotUser(verifiedResult.data.userId)) {
-        logger.warn('[APP-AUTH] Long-lived app token refused for a Claw agent');
-        sendError(res, 401);
-        return;
-      }
       appId = verifiedResult.data.appId;
       tokenUserId = verifiedResult.data.userId;
       installedApp = found;
@@ -145,6 +140,12 @@ export async function authenticateApp(
     const user = await repositories.users.findById(tokenUserId);
     if (!user) {
       logger.warn('[APP-AUTH] User not found for app token');
+      sendError(res, 401);
+      return;
+    }
+    // A Claw agent never uses the app's long-lived JWT: only its short-lived Spaces token.
+    if (!agent && user.userType === UserType.AGENT) {
+      logger.warn('[APP-AUTH] Long-lived app token refused for a Claw agent');
       sendError(res, 401);
       return;
     }

@@ -2,17 +2,19 @@
  * Spaces directory lookups for claw-auth: who a Spaces user is, which workspace
  * they are in, @mention resolution, and the DM with an agent's bot.
  *
- * claw-auth has NO access to the Spaces database. Each lookup is a signed,
- * read-only Spaces service call (claw/routes.ts /api/claw-agents/service/users,
- * /service/groups; claw/directory.ts) returning minimal fields, or the agent's
- * bot API (openDm). Lookups never throw: callers treat null / [] as "couldn't
- * resolve", exactly as before.
+ * claw-auth has NO access to the Spaces database and never asks Spaces across
+ * workspaces. Which workspace a user or bot is in comes from claw-auth's own
+ * records (the users Spaces syncs in, user_surface_identities, and the agents'
+ * installs, agent_spaces_installs). Lookups inside a workspace are signed service
+ * calls (/api/claw-agents/service/users, /service/groups) naming the agent install
+ * claw-auth acts for; Spaces reads as that bot, so it answers only about its workspace. Lookups never throw: callers
+ * treat null / [] as "couldn't resolve", exactly as before.
  */
 
 import type { Request } from "express";
 import { errMsg } from "./errors.js";
 import { prisma } from "../db.js";
-import { SpacesAgentError, agentCallsConfigured, serviceCall } from "./spaces-agent-client.js";
+import { agentCallsConfigured, agentDirectoryGet, type DirectoryAuth } from "./spaces-agent-client.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
 
 import { createLogger } from "../logger.js";
@@ -38,19 +40,6 @@ export interface SpacesUserAuth {
 export function requestWorkspaceHint(req: Request): string | undefined {
   const raw = req.headers["x-spaces-workspace-id"];
   return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
-}
-
-/** A signed GET to a Spaces directory route; null on 404 or any error (logged). */
-async function directoryGet<T>(path: string, what: string): Promise<T | null> {
-  if (!agentCallsConfigured()) return null;
-  try {
-    return await serviceCall<T>("GET", path);
-  } catch (err) {
-    if (!(err instanceof SpacesAgentError && err.status === 404)) {
-      log.warn(`[spaces-directory] ${what} failed: ${errMsg(err)}`);
-    }
-    return null;
-  }
 }
 
 const enc = encodeURIComponent;
@@ -119,12 +108,6 @@ async function resolveSpacesIdentity(
   return null;
 }
 
-/** The workspace of a RAW Spaces user id, from the Spaces directory. */
-async function findUserWorkspaceRow(spacesUserId: string): Promise<{ workspaceId: string | null } | undefined> {
-  const r = await directoryGet<{ user: { workspaceId: string | null } }>(`/api/claw-agents/service/users/${enc(spacesUserId)}`, "workspace-lookup");
-  return r?.user ? { workspaceId: r.user.workspaceId } : undefined;
-}
-
 /**
  * Minimum user profile fields needed to JIT-create a claw_auth `users` row.
  * Spaces stores more (avatar, locale, etc.) — we only mirror what claw needs.
@@ -155,10 +138,13 @@ export interface SpacesUserProfile {
 export async function getSpacesUserById(
   userId: string,
   caller: SpacesAuthCaller = "unknown",
+  auth?: DirectoryAuth,
 ): Promise<SpacesUserProfile | null> {
-  if (!userId) return null;
+  // Only for an agent install (Spaces reads as that bot, in its workspace); without one there is
+  // no one to ask Spaces as, and Spaces' sync (routes/spaces-sync.ts) brings the user instead.
+  if (!userId || !auth) return null;
   const started = Date.now();
-  const r = await directoryGet<{ user: SpacesUserProfile }>(`/api/claw-agents/service/users/${enc(userId)}`, "user-lookup");
+  const r = await agentDirectoryGet<{ user: SpacesUserProfile }>(auth, `/users/${enc(userId)}`);
   const u = r?.user;
   log.info(`[spaces-directory] user-lookup userId=${userId} caller=${caller} result=${u ? "hit" : "miss"} ms=${Date.now() - started}`);
   return u
@@ -190,18 +176,18 @@ export async function getWorkspaceIdForUser(
 
   const started = Date.now();
   try {
-    let spacesUserId = userId;
-    let row = await findUserWorkspaceRow(spacesUserId);
-    if (!row) {
-      const identity = await resolveSpacesIdentity(userId, requestedWorkspaceId);
-      if (identity && identity.surfaceUserId !== spacesUserId) {
-        spacesUserId = identity.surfaceUserId;
-        row = await findUserWorkspaceRow(spacesUserId);
-      }
-    }
-    const workspaceId = row?.workspaceId ?? null;
+    // A raw Spaces user id: Spaces synced it in with its workspace (one workspace per id).
+    const synced = await prisma.userSurfaceIdentity.findFirst({
+      where: { surfaceId: "spaces", surfaceUserId: userId, status: "ACTIVE", ...(requestedWorkspaceId ? { surfaceWorkspaceId: requestedWorkspaceId } : {}) },
+      select: { surfaceWorkspaceId: true },
+    });
+    // An agent's bot: the workspace claw-auth added it to.
+    const bot = synced?.surfaceWorkspaceId
+      ? null
+      : await prisma.agentSpacesInstall.findFirst({ where: { botUserId: userId }, select: { workspaceId: true } });
+    const workspaceId = synced?.surfaceWorkspaceId || bot?.workspaceId || null;
     log.info(
-      `[spaces-directory] workspace-lookup userId=${userId} spacesUserId=${spacesUserId} caller=${caller} result=${workspaceId ? "hit" : "miss"}${workspaceId ? ` workspaceId=${workspaceId}` : ""} ms=${Date.now() - started}`,
+      `[spaces-directory] workspace-lookup userId=${userId} caller=${caller} result=${workspaceId ? "hit" : "miss"}${workspaceId ? ` workspaceId=${workspaceId}` : ""} ms=${Date.now() - started}`,
     );
     if (workspaceId) return workspaceId;
   } catch (err) {
@@ -289,17 +275,14 @@ export async function getDmChannelForUserAndAgent(userId: string, clawAgentId: s
   }
 }
 
-/** Resolve a user-group mention alias (e.g. `data-intelligence`) → active groups (≤ 2), in the workspace when given. */
+/** Resolve a user-group mention alias (e.g. `data-intelligence`) → active groups (≤ 2) in the agent's workspace. */
 export async function getSpacesGroupByAlias(
   alias: string,
-  workspaceId?: string,
+  auth: DirectoryAuth,
 ): Promise<Array<{ id: string; name: string; alias: string | null }>> {
   const trimmed = alias.trim();
   if (!trimmed) return [];
-  const r = await directoryGet<{ groups: Array<{ id: string; name: string; alias: string | null }> }>(
-    `/api/claw-agents/service/groups?alias=${enc(trimmed)}${workspaceId ? `&workspaceId=${enc(workspaceId)}` : ""}`,
-    "group-by-alias",
-  );
+  const r = await agentDirectoryGet<{ groups: Array<{ id: string; name: string; alias: string | null }> }>(auth, "/groups", { alias: trimmed });
   return r?.groups ?? [];
 }
 
@@ -310,17 +293,16 @@ export function spacesDbAvailable(): boolean {
 
 type UserHit = { id: string; name: string };
 
-async function userLookup(kind: "name" | "email" | "handle", value: string, workspaceId?: string): Promise<UserHit[]> {
+async function userLookup(kind: "name" | "email" | "handle", value: string, auth: DirectoryAuth): Promise<UserHit[]> {
   const v = value.trim();
   if (!v) return [];
-  const ws = workspaceId && workspaceId.trim() ? `&workspaceId=${enc(workspaceId.trim())}` : "";
-  const r = await directoryGet<{ users: UserHit[] }>(`/api/claw-agents/service/users?${kind}=${enc(v)}${ws}`, `users-by-${kind}`);
+  const r = await agentDirectoryGet<{ users: UserHit[] }>(auth, "/users", { [kind]: v });
   return r?.users ?? [];
 }
 
 /** `@First Last` → active HUMAN users with that exact (case-insensitive) name or display name (≤ 2; ≥ 2 means ambiguous). */
-export async function getSpacesUsersByName(name: string, workspaceId?: string): Promise<UserHit[]> {
-  return userLookup("name", name, workspaceId);
+export async function getSpacesUsersByName(name: string, auth: DirectoryAuth): Promise<UserHit[]> {
+  return userLookup("name", name, auth);
 }
 
 /** The workspace a user belongs to. Used to scope name resolution to the agent's own workspace. */
@@ -328,12 +310,12 @@ export async function getSpacesUserWorkspaceId(userId: string): Promise<string |
   return getWorkspaceIdForUser(userId, "unknown");
 }
 
-/** `@email@domain` → active users with that email, scoped to the workspace when known. */
-export async function getSpacesUserByEmail(email: string, workspaceId?: string): Promise<UserHit[]> {
-  return userLookup("email", email, workspaceId);
+/** `@email@domain` → active users with that email in the agent's workspace. */
+export async function getSpacesUserByEmail(email: string, auth: DirectoryAuth): Promise<UserHit[]> {
+  return userLookup("email", email, auth);
 }
 
 /** `@first.last` → active users whose email local part is the handle. */
-export async function getSpacesUsersByHandle(handle: string, workspaceId?: string): Promise<UserHit[]> {
-  return userLookup("handle", handle, workspaceId);
+export async function getSpacesUsersByHandle(handle: string, auth: DirectoryAuth): Promise<UserHit[]> {
+  return userLookup("handle", handle, auth);
 }

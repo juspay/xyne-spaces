@@ -7,7 +7,7 @@
  *
  * Claims: iss "xyne-spaces", aud "xyne-claw-data-plane", typ "claw-passkey-vouch+jwt",
  * prp "claw-first-passkey", chal <challenge>, sub <Spaces user id>, om <org member id: the
- * person>, ids <that person's Spaces user ids, one per workspace>, cids <the Claw user ids
+ * person>, ids <that person's Spaces user ids in this workspace>, cids <the Claw user ids
  * bound to that person (bindClawUser)>, auth_time <sign-in>, iat, exp (iat + 5 min), jti.
  * Claw's user id must be in `ids` (older users, whose Claw id is their Spaces id) or `cids`.
  *
@@ -19,7 +19,6 @@
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { db } from '@/database/client';
-import { runAsSystem } from '@/database/tenant/context';
 import { AuthSessionStatus } from '@/services/authSessionService';
 import { SPACES_ISSUER, signSpacesJwt } from './jwt';
 
@@ -60,20 +59,20 @@ async function activeSession(user: SignedInUser): Promise<{ createdAt: Date; org
 export async function bindClawUser(user: SignedInUser, clawUserId: string): Promise<BindResult> {
   const session = await activeSession(user);
   if (!session) return { ok: false, status: 403, error: 'sign-in-again' };
-  const boundTo = async () =>
-    (await runAsSystem(() => db.clawUserBinding.findUnique({ where: { clawUserId }, select: { orgMemberId: true } })))?.orgMemberId;
-  let owner = await boundTo();
-  if (!owner) {
-    try {
-      await runAsSystem(() => db.clawUserBinding.create({ data: { clawUserId, orgMemberId: user.memberId, orgId: session.orgId, spacesUserId: user.id } }));
-      owner = user.memberId;
-    } catch (err) {
-      // Two binds at once: the first one wins.
-      if ((err as { code?: string }).code !== 'P2002') throw err;
-      owner = await boundTo();
-    }
+  // Runs as the signed-in person: the binding ACL shows only their own bindings and lets them
+  // bind only to themselves, so an id bound to someone else reads as missing and its insert
+  // hits the unique key.
+  const mine = await db.clawUserBinding.findUnique({ where: { clawUserId }, select: { orgMemberId: true } });
+  if (mine) return { ok: true };
+  try {
+    await db.clawUserBinding.create({ data: { clawUserId, orgMemberId: user.memberId, orgId: session.orgId, spacesUserId: user.id } });
+    return { ok: true };
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'P2002') throw err;
+    // Two binds at once by this person, or the id is someone else's.
+    const now = await db.clawUserBinding.findUnique({ where: { clawUserId }, select: { orgMemberId: true } });
+    return now ? { ok: true } : { ok: false, status: 409, error: 'bound-to-another-person' };
   }
-  return owner === user.memberId ? { ok: true } : { ok: false, status: 409, error: 'bound-to-another-person' };
 }
 
 /** The vouch for `challenge`, for the user signed in with session `sid`. */
@@ -82,12 +81,11 @@ export async function mintPasskeyVouch(user: SignedInUser, challenge: string): P
   if (!session) {
     return { ok: false, status: 403, error: 'sign-in-again' };
   }
-  const [people, bound] = await runAsSystem(() =>
-    Promise.all([
-      db.user.findMany({ where: { orgMemberId: user.memberId, status: 'ACTIVE' }, select: { id: true } }),
-      db.clawUserBinding.findMany({ where: { orgMemberId: user.memberId }, select: { clawUserId: true } }),
-    ])
-  );
+  // As the signed-in person: their user row in this workspace, and the Claw ids bound to them.
+  const [people, bound] = await Promise.all([
+    db.user.findMany({ where: { orgMemberId: user.memberId, status: 'ACTIVE' }, select: { id: true } }),
+    db.clawUserBinding.findMany({ where: { orgMemberId: user.memberId }, select: { clawUserId: true } }),
+  ]);
   const now = Math.floor(Date.now() / 1000);
   // this is construction of payload
   // that browser can send to the claw

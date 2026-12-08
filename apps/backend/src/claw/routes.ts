@@ -2,24 +2,24 @@
  * /api/claw-agents — Claw agents, which are Spaces apps with an AGENT bot (claw/agentApps.ts).
  *
  * Service routes (claw-auth's signed assertion, claw/serviceAuth.ts):
- *   POST   /service/app-token { appId, workspaceId }   a 10-minute token for the agent's app in that workspace
- *   GET    /service/apps/:appId/installs           the workspaces the agent app is active in
- *   GET    /service/users/:id                      directory: one user (minimal fields)
- *   GET    /service/users?workspaceId=&name= | email= | handle=   mention lookup (≤ 2 active users)
- *   GET    /service/groups?workspaceId=&alias=     mention lookup (≤ 2 active groups)
+ *   POST   /service/app-token { appId, workspaceId, botUserId }   a 10-minute token for that agent install
+ *
+ *   GET    /service/users/:id?appId=&workspaceId=&botUserId=      one user of that workspace (minimal fields)
+ *   GET    /service/users?appId=&workspaceId=&botUserId=&name= | email= | handle=   mention lookup (≤ 2 active users)
+ *   GET    /service/groups?appId=&workspaceId=&botUserId=&alias=  mention lookup (≤ 2 active groups)
+ *   claw-auth names the agent install it acts for; Spaces checks it and reads as that bot, so the
+ *   answer covers only that workspace.
  *
  * App API for agents (/bot/*, the agent's 10-minute app token only): the same scope-enforced
- * channel, chat, files, ticket, email, calls and workflows routes as /api/apps. /api/apps itself is
- * reachable only through the ingress transit proxy; claw-auth calls Spaces in-cluster.
+ * channel, chat, files, ticket, email, calls and workflows routes as /api/apps.
+ * /api/apps itself is reachable only through the ingress transit proxy; claw-auth calls Spaces in-cluster.
  *
  * User routes (Spaces session):
  *   POST   /passkey-vouch                           vouch for my first Claw passkey { challenge }
  *   POST   /claw-user-binding            (claw-auth assertion)  bind my Claw user id to me { clawUserId }
- *   GET    /apps                                    the Claw agents in my workspace
- *   POST   /apps                         (admin + claw-auth assertion)
- *                                                  add an agent and approve its scopes { appId?, name, scopes }
- *   POST   /apps/:appId/picture          (admin)    set the agent bot's profile picture (multipart "picture")
- *   DELETE /apps/:appId                  (admin)    disable it here (tokens stop working, no more events)
+ *
+ * Adding an agent to a workspace uses the normal app routes (/api/app-management create, permissions,
+ * install, upload-picture): installApp makes the bot AGENT when claw-auth says the app is its agent.
  */
 
 import { Router, type NextFunction, type Response } from 'express';
@@ -33,13 +33,12 @@ import emailRoutes from '@/apps/routes/email';
 import callRoutes from '@/apps/routes/calls';
 import workflowRoutes from '@/apps/routes/workflows';
 import { authMiddleware } from '@/middleware/auth';
-import { uploadConfig, uploadMultiple } from '@/middleware/upload';
-import { UserManagementService } from '@/services/userManagementService';
+import { uploadMultiple } from '@/middleware/upload';
 import { logger } from '@/utils/logger';
 import { authenticateClawService } from './serviceAuth';
 import { directoryUser, groupsByAlias, usersByEmail, usersByHandle, usersByName } from './directory';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from './passkeyVouch';
-import { agentInstallsOfApp, ClawAgentError, disableAgentInstall, isAgentAppToken, findAgentInstall, installAgentApp, listAgentInstalls, mintAgentAppToken } from './agentApps';
+import { asAgentBot, ClawAgentError, isAgentAppToken, mintAgentAppToken } from './agentApps';
 
 function fail(res: Response, error: unknown): void {
   if (error instanceof ClawAgentError) {
@@ -55,11 +54,11 @@ const router = Router();
 // ── Service routes (claw-auth) ────────────────────────────────────────────────
 router.post('/service/app-token', authenticateClawService, async (req, res) => {
   try {
-    const body = (req.body ?? {}) as { appId?: unknown; workspaceId?: unknown };
-    const appId = String(body.appId ?? '').trim();
-    const workspaceId = String(body.workspaceId ?? '').trim();
-    if (!appId || !workspaceId) throw new ClawAgentError('appId and workspaceId are required', 400);
-    const install = await findAgentInstall(appId, workspaceId);
+    const body = (req.body ?? {}) as { appId?: unknown; workspaceId?: unknown; botUserId?: unknown };
+    const [appId, workspaceId, botUserId] = [body.appId, body.workspaceId, body.botUserId].map((v) => String(v ?? '').trim());
+    if (!appId || !workspaceId || !botUserId) throw new ClawAgentError('appId, workspaceId and botUserId are required', 400);
+    // Read as the agent's bot in that workspace: claw-auth names the install it already knows.
+    const install = await asAgentBot({ appId, workspaceId, botUserId: botUserId! }, async (found) => found);
     if (!install) throw new ClawAgentError('agent not active in this workspace', 404);
     const issued = mintAgentAppToken(install);
     if (!issued) throw new ClawAgentError('Spaces signing key not configured', 503);
@@ -69,20 +68,26 @@ router.post('/service/app-token', authenticateClawService, async (req, res) => {
   }
 });
 
-router.get('/service/apps/:appId/installs', authenticateClawService, async (req, res) => {
-  try {
-    res.json({ success: true, installs: await agentInstallsOfApp(String(req.params.appId ?? '')) });
-  } catch (error) {
-    fail(res, error);
-  }
-});
-
-// ── Directory (claw-auth; replaces its direct Spaces DB reads) ───────────────
+// ── Directory (claw-auth; reads run as the agent's bot, in the workspace it names) ──
 const q = (req: Request, k: string) => (typeof req.query[k] === 'string' ? (req.query[k] as string).trim() : '');
+
+/** The agent install claw-auth acts for: `appId`, `workspaceId`, `botUserId` (query), all required. */
+function installClaim(req: Request): { appId: string; workspaceId: string; botUserId: string } {
+  const [appId, workspaceId, botUserId] = [q(req, 'appId'), q(req, 'workspaceId'), q(req, 'botUserId')];
+  if (!appId || !workspaceId || !botUserId) throw new ClawAgentError('appId, workspaceId and botUserId are required', 400);
+  return { appId, workspaceId, botUserId };
+}
+
+/** Run a directory read as the named agent bot; 404 when that bot isn't the agent's live install there. */
+async function asBot<T>(req: Request, read: () => Promise<T>): Promise<T> {
+  const out = await asAgentBot(installClaim(req), async () => ({ value: await read() }));
+  if (!out) throw new ClawAgentError('agent not active in this workspace', 404);
+  return out.value;
+}
 
 router.get('/service/users/:id', authenticateClawService, async (req, res) => {
   try {
-    const user = await directoryUser(String(req.params.id ?? ''));
+    const user = await asBot(req, () => directoryUser(String(req.params.id ?? '')));
     if (!user) throw new ClawAgentError('user not found', 404);
     res.json({ success: true, user });
   } catch (error) {
@@ -92,10 +97,9 @@ router.get('/service/users/:id', authenticateClawService, async (req, res) => {
 
 router.get('/service/users', authenticateClawService, async (req, res) => {
   try {
-    const workspaceId = q(req, 'workspaceId') || undefined;
     const [name, email, handle] = [q(req, 'name'), q(req, 'email'), q(req, 'handle')];
     if ([name, email, handle].filter(Boolean).length !== 1) throw new ClawAgentError('give exactly one of name, email, handle', 400);
-    const users = name ? await usersByName(name, workspaceId) : email ? await usersByEmail(email, workspaceId) : await usersByHandle(handle, workspaceId);
+    const users = await asBot(req, () => (name ? usersByName(name) : email ? usersByEmail(email) : usersByHandle(handle)));
     res.json({ success: true, users });
   } catch (error) {
     fail(res, error);
@@ -106,7 +110,7 @@ router.get('/service/groups', authenticateClawService, async (req, res) => {
   try {
     const alias = q(req, 'alias');
     if (!alias) throw new ClawAgentError('alias is required', 400);
-    res.json({ success: true, groups: await groupsByAlias(alias, q(req, 'workspaceId') || undefined) });
+    res.json({ success: true, groups: await asBot(req, () => groupsByAlias(alias)) });
   } catch (error) {
     fail(res, error);
   }
@@ -172,62 +176,6 @@ router.post('/claw-user-binding', authenticateClawService, async (req, res) => {
       res.status(out.status).json({ success: false, error: out.error });
       return;
     }
-    res.json({ success: true });
-  } catch (error) {
-    fail(res, error);
-  }
-});
-
-router.get('/apps', async (req, res) => {
-  try {
-    res.json({ success: true, agents: await listAgentInstalls(req.user!.workspaceId) });
-  } catch (error) {
-    fail(res, error);
-  }
-});
-
-/**
- * Add a Claw agent to the admin's workspace. Needs a workspace admin's session AND claw-auth's
- * signed assertion, which claw-auth only sends after checking the caller owns or administers that
- * agent: an admin can't make an arbitrary app an agent, and claw-auth can't add one alone.
- */
-router.post('/apps', authMiddleware.requireAdminOrOwner, authenticateClawService, async (req, res) => {
-  try {
-    const body = (req.body ?? {}) as { appId?: unknown; name?: unknown; scopes?: unknown };
-    const out = await installAgentApp({
-      ...(typeof body.appId === 'string' && body.appId.trim() ? { appId: body.appId } : {}),
-      name: String(body.name ?? ''),
-      workspaceId: req.user!.workspaceId,
-      adminUserId: req.user!.id,
-      scopes: Array.isArray(body.scopes) ? body.scopes.map(String) : [],
-    });
-    res.status(201).json({ success: true, agent: out, granted: out.granted, skipped: out.skipped });
-  } catch (error) {
-    fail(res, error);
-  }
-});
-
-const PICTURE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const PICTURE_MAX_BYTES = 5 * 1024 * 1024;
-
-router.post('/apps/:appId/picture', authMiddleware.requireAdminOrOwner, uploadConfig.single('picture'), async (req, res) => {
-  try {
-    const install = await findAgentInstall(String(req.params.appId ?? ''), req.user!.workspaceId);
-    if (!install) throw new ClawAgentError('agent not found in this workspace', 404);
-    const file = req.file;
-    if (!file) throw new ClawAgentError('No file provided', 400);
-    if (!PICTURE_TYPES.has(file.mimetype)) throw new ClawAgentError('Only JPG, PNG and WebP images are allowed', 400);
-    if (file.size > PICTURE_MAX_BYTES) throw new ClawAgentError('Image is larger than 5 MB', 413);
-    const picture = await UserManagementService.getInstance().uploadProfilePicture(install.botUserId, file);
-    res.json({ success: true, picture });
-  } catch (error) {
-    fail(res, error);
-  }
-});
-
-router.delete('/apps/:appId', authMiddleware.requireAdminOrOwner, async (req, res) => {
-  try {
-    await disableAgentInstall(String(req.params.appId ?? ''), req.user!.workspaceId, req.user!.id);
     res.json({ success: true });
   } catch (error) {
     fail(res, error);

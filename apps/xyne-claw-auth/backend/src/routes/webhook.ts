@@ -985,7 +985,12 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
     // JIT-mirrors the mentioning user (ensureUserExists inside) — the return
     // value is unused but the side effect must run before the mention gate's
     // early return below.
-    await orgIdForSpacesUser(payload.userId, "webhook", agentRow?.orgId ?? undefined);
+    await orgIdForSpacesUser(
+      payload.userId,
+      "webhook",
+      agentRow?.orgId ?? undefined,
+      agentRow && payload.workspaceId ? { clawAgentId: agentRow.id, workspaceId: payload.workspaceId } : undefined,
+    );
 
     // USER_MENTIONED is **digital-twin-only**. Spaces fans the mention to
     // every agent installed in the channel; we accept it on exactly ONE
@@ -1027,7 +1032,13 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
   let senderClawUserId = await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
   let senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
   if (!senderUser) {
-    await ensureUserExists(payload.userId, "webhook", agent.orgId ?? undefined).catch(() => {});
+    const eventWorkspaceId = spacesEventWorkspaceId ?? payload.workspaceId;
+    await ensureUserExists(
+      payload.userId,
+      "webhook",
+      agent.orgId ?? undefined,
+      eventWorkspaceId ? { clawAgentId: agent.id, workspaceId: eventWorkspaceId } : undefined,
+    ).catch(() => {});
     senderClawUserId = await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
     senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
   }
@@ -3952,16 +3963,12 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     log.info(`[webhook/result] mention-resolve gate: resolveMentions=${!!ctx.resolveMentions} bot=${!!ctx.bot} hasText=${!!forwardText.trim()} pending=${payload.pendingResponses?.length ?? 0} usedPending=${!resultWithCitations.trim() && !!forwardText.trim()} sessionId=${sessionId}`);
     if (ctx.resolveMentions && ctx.bot && forwardText.trim()) {
       try {
-        // Scope name resolution to the agent's workspace.
+        // Looked up as the agent in its workspace.
         const wsId = ctx.workspaceId ?? ctx.bot.workspaceId
           ?? (ctx.spacesAppUserId ? await getSpacesUserWorkspaceId(ctx.spacesAppUserId) : null);
-        const resolved = await resolveUnboundMentions(
-          forwardText,
-          buildSpacesMentionLookups({
-            token: await botBearer(ctx.bot),
-            ...(wsId ? { workspaceId: wsId } : {}),
-          }),
-        );
+        const resolved = wsId
+          ? await resolveUnboundMentions(forwardText, buildSpacesMentionLookups({ clawAgentId: ctx.bot.clawAgentId, workspaceId: wsId }))
+          : forwardText;
         forwardText = expandSpacesMentions(resolved);
       } catch (err) {
         log.warn(`mention resolution failed — forwarding raw text: ${errMsg(err)}`);
@@ -4608,19 +4615,15 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         })
       : null;
     const resolvePendingMentions = async (text: string): Promise<string> => {
-      const lookupToken = pendingSenderAuth?.agentToken ?? (ctx.bot ? await botBearer(ctx.bot).catch(() => "") : "");
-      if (!text.trim() || !lookupToken) return text;
+      const clawAgentId = ctx.bot?.clawAgentId ?? ctx.agentId;
+      if (!text.trim() || !clawAgentId) return text;
       try {
-        // Human sender's workspace if we have one, else the agent's own.
+        // Looked up as the agent in the run's workspace, else the agent's own.
         const wsId = pendingSenderAuth?.workspaceId ?? ctx.workspaceId
           ?? (ctx.spacesAppUserId ? await getSpacesUserWorkspaceId(ctx.spacesAppUserId) : null);
-        const resolved = await resolveUnboundMentions(
-          text,
-          buildSpacesMentionLookups({
-            token: lookupToken,
-            ...(wsId ? { workspaceId: wsId } : {}),
-          }),
-        );
+        const resolved = wsId
+          ? await resolveUnboundMentions(text, buildSpacesMentionLookups({ clawAgentId, workspaceId: wsId }))
+          : text;
         return expandSpacesMentions(resolved);
       } catch (err) {
         log.warn(`pending-response mention resolution failed — posting raw: ${errMsg(err)}`);
@@ -5111,20 +5114,16 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       // too long, this swaps the body for a stub + a PDF attachment, which
       // forces the multipart code path even when the original agent didn't
       // emit any attachments.
-      // Headless run (no human sender) → scope name resolution to the agent's
-      // own workspace, derived from its app user. Skipped when a sender token
-      // exists (that path carries the human's workspace already).
-      const agentWsId = !senderAuth?.agentToken && ctx.spacesAppUserId
-        ? (ctx.workspaceId ?? await getSpacesUserWorkspaceId(ctx.spacesAppUserId))
-        : null;
+      // Bare @Name mentions are looked up as the posting agent in the run's workspace.
+      const postingAgentId = ctx.agentId ?? (await clawAgentIdForSlug(ctx.agentSlug, ctx.agentOrgId));
+      const postingWsId = senderAuth?.workspaceId ?? ctx.workspaceId
+        ?? (ctx.spacesAppUserId ? await getSpacesUserWorkspaceId(ctx.spacesAppUserId) : null);
       const prepared = await prepareAgentResultForPosting(
         agentResult,
         payload.attachments as OutgoingAttachment[] | undefined,
         {
           ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
-          ...(senderAuth?.agentToken ? { senderSpacesToken: senderAuth.agentToken } : {}),
-          ...(senderAuth?.workspaceId ? { senderWorkspaceId: senderAuth.workspaceId } : {}),
-          ...(agentWsId ? { agentWorkspaceId: agentWsId } : {}),
+          ...(postingAgentId && postingWsId ? { clawAgentId: postingAgentId, workspaceId: postingWsId } : {}),
         },
       );
 
