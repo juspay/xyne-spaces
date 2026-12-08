@@ -876,7 +876,7 @@ export const sealedTranscript = controller(api.calls.call.sealedTranscript, asyn
     keyVersion: key.keyVersion,
     sealedObjectBytes: sealed.sealed.length,
     // Relayed as stored: opened only by this session's browser.
-    transcriptReadByBackend: false,
+    transcriptHeldByBackend: 'sealed_only',
   });
   reply.header('Cache-Control', 'no-store');
   return {

@@ -1,6 +1,5 @@
 import { Request, Response } from 'express';
 import { CallStatus, CallType } from '@xyne/shared';
-import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -113,7 +112,7 @@ class TranscriptionAgentController {
           .optional(),
         // This session's transcript could not be stored without overwriting what is there
         // (base_unreadable, base_load_failed, write_conflict).
-        notStored: z.object({ reason: z.string().max(64) }).optional(),
+        notStored: z.object({ reason: z.string().regex(/^[a-z_]{1,64}$/) }).optional(),
       });
 
       const validationResult = transcriptReadySchema.safeParse(body);
@@ -124,8 +123,8 @@ class TranscriptionAgentController {
 
       const { hasTranscript, sealed, notStored } = validationResult.data;
       if (notStored) {
-        logger.error(`[${callId}] transcript_not_stored | reason=${notStored.reason}`);
-        await this.recordTranscriptNotStored(call, notStored.reason);
+        // Logged (alertable), not kept on the call: nothing reads it there.
+        logger.error(`[${call.externalId}] transcript_not_stored | reason=${notStored.reason}`);
       }
       logger.info(`[TranscriptReady] hasTranscript=${hasTranscript} sealed=${!!sealed} entries=${sealed?.stats?.entryCount ?? 'n/a'} for call ${callId}`);
       logger.info(`[${callId}] e2ee: backend_transcript_ready`, {
@@ -151,18 +150,6 @@ class TranscriptionAgentController {
       return { status: 500, body: { success: false, error: 'Failed to accept transcript' } };
     }
   };
-
-  /**
-   * Remembers on the call that a session of the agent could not store its transcript, so the
-   * gap is visible beside the call and not only in the agent's logs.
-   */
-  private async recordTranscriptNotStored(call: { id: string; metadata: unknown }, reason: string): Promise<void> {
-    const metadata =
-      call.metadata && typeof call.metadata === 'object' && !Array.isArray(call.metadata)
-        ? (call.metadata as Record<string, unknown>)
-        : {};
-    await repositories.calls.update(call.id, { metadata: { ...metadata, transcriptNotStored: reason } as Prisma.InputJsonValue });
-  }
 
   /**
    * POST /internal/transcription-agent/:callId/session

@@ -26,6 +26,7 @@ import { readRowFacts } from '@/database/readFacts';
 import type { SealedText } from '@/services/encryption/egress';
 import { composeSafe } from '@/services/encryption/compose';
 import { logger } from '@/utils/logger';
+import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { formatToISTLocaleString } from '@/utils/dateUtils';
 import type { Prisma, SummaryTemplate } from '@prisma/client';
 import { withServerEditor } from '@/utils/serverBlockNoteEditor';
@@ -2644,7 +2645,7 @@ A comprehensive detailed summary has been generated from this call.
       const citationCtx: CitationContext = {
         callId,
         segments: new Map(segments.map(s => [s.n, s])),
-        ...(sealed ? { sealedSegmentLimit: sealed.entryCount } : {}),
+        ...(sealed ? { sealedSegmentLimit: sealed.segmentCount } : {}),
       };
 
       // Get Xyne Automatic bot
@@ -2907,10 +2908,13 @@ A comprehensive detailed summary has been generated from this call.
       }
 
       if (sealed && detailedSummaryMarkdown) {
-        logger.info(`[${callId}] e2ee: backend_detailed_summary_sealed`, {
+        logger.info(`[${sanitizeForLog(callId)}] e2ee: backend_detailed_summary_sealed`, {
           citations: (detailedSummaryMarkdown.match(/\[clf-\d+\]/g) ?? []).length,
           chips: 'segment_number_only',
-          transcriptReadByBackend: false,
+          transcriptHeldByBackend: 'sealed_only',
+          // This reply is read here in plaintext to build the canvas (see the threat model on
+          // transcriptService.processSealedTranscript).
+          plaintextReplyRead: 'detailed_summary',
         });
       }
       if (!detailedSummaryMarkdown) {

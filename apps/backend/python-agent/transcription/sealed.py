@@ -20,8 +20,9 @@ Transcript object (`transcriptions/<call>.sealed.json`), UTF-8 JSON:
              `formatted` and `numbered` are exactly what the backend built before (transcriptService
              formatTranscript, callDocumentService numberTranscriptSegments), so prompts and
              citations stay the same.
-  stats      Counts only, no content: entryCount, speakerCount, charCount, durationSeconds,
-             firstTimestamp, lastTimestamp. What the backend needs to decide whether there is a
+  stats      Counts only, no content: entryCount, segmentCount (numbered lines after
+             same-speaker consolidation: the bound for citations), speakerCount, charCount,
+             durationSeconds, firstTimestamp, lastTimestamp. What the backend needs to decide whether there is a
              transcript to summarise, without reading it.
 
 Short values (Redis history entries) are `XT1.<base64 iv || ct || tag>` with AAD
@@ -84,6 +85,7 @@ class TranscriptKey:
         stats = transcript_stats(entries)
         formatted = format_transcript(entries) if entries else ""
         numbered = number_segments(formatted) if formatted else ""
+        stats["segmentCount"] = count_segments(formatted) if formatted else 0
         header = json.dumps(
             {"format": FORMAT, "callId": self.call_id, "wrappedKey": self.wrapped_key, "stats": stats},
             separators=(",", ":"),
@@ -229,6 +231,11 @@ def number_segments(formatted: str) -> str:
         timestamp, speaker, text = m.groups()
         out.append(f"[{n}] [{timestamp}] {speaker}: {text}")
     return "\n".join(out)
+
+
+def count_segments(formatted: str) -> int:
+    """How many lines number_segments numbers: the segment numbers a citation may name."""
+    return sum(1 for raw in formatted.split("\n") if _LINE.match(raw.rstrip()))
 
 
 def transcript_stats(entries: List[Dict[str, Any]]) -> Dict[str, Any]:

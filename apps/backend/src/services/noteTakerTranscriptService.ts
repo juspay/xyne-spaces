@@ -9,6 +9,7 @@ import { acquireLock, keepLockAlive, releaseLock } from '@/utils/distributedLock
 import {
   SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER,
   SEALED_TRANSCRIPT_PLACEHOLDER,
+  SealedSummaryFailedError,
   transcriptService,
   type SealedTranscript,
   type TranscriptEntry,
@@ -92,7 +93,7 @@ function sealedSummaryInput(call: DbCall, sealedTranscript: SealedTranscript): S
   return {
     workspaceId: call.workspaceId,
     transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed },
-    entryCount: sealedTranscript.stats.entryCount,
+    segmentCount: sealedTranscript.stats.segmentCount ?? sealedTranscript.stats.entryCount,
   };
 }
 
@@ -366,9 +367,12 @@ class NoteTakerTranscriptService {
       }
     }
 
+    // A sealed transcript's count is recorded only once its summary is stored, so a failed run
+    // leaves the version unprocessed and the queue job (rethrown below) or the reconcile retries it.
+    const sealedSummaryFailed = sealedTranscript !== undefined && aiSummary === null;
     await this.finalizeCallUpdates(call, {
       metadata: {
-        transcriptEntryCount: entryCount,
+        transcriptEntryCount: sealedSummaryFailed ? undefined : entryCount,
         detailedSummaryCanvasId: detailedSummary?.canvasId,
         detailedSummaryReady: detailedSummary ? true : undefined,
         detailedSummaryStatus: detailedSummary ? 'ready' : 'failed',
@@ -388,12 +392,17 @@ class NoteTakerTranscriptService {
     if (sealedTranscript) {
       logger.info(`[${callId}] e2ee: backend_outputs_stored`, {
         path: 'note_taker',
-        transcriptReadByBackend: false,
+        // The backend holds the transcript only as the agent sealed it. It does read one reply in
+        // plaintext, the detailed summary's (to build the canvas), and a prompt can make a reply
+        // repeat the transcript: this protects storage and a passive backend, not a compromised one.
+        transcriptHeldByBackend: 'sealed_only',
+        plaintextReplyRead: detailedSummary ? 'detailed_summary' : 'none',
         aiSummaryStored: aiSummary ? (/^ENC:v\d+\|/.test(aiSummary) ? 'ciphertext' : 'PLAINTEXT') : 'none',
         titleStored: title ? (/^ENC:v\d+\|/.test(title) ? 'ciphertext' : 'PLAINTEXT') : 'none',
         detailedSummaryCanvas: detailedSummary ? 'written' : 'failed',
       });
     }
+    if (sealedSummaryFailed) throw new SealedSummaryFailedError(callId);
     // Notified once everything is stored, as on the direct path.
     if (detailedSummary) {
       await this.notifySummaryReady(call, detailedSummary.rawSummary);
@@ -996,7 +1005,7 @@ class NoteTakerTranscriptService {
       const citationCtx: CitationContext = {
         callId,
         segments: new Map(segments.map(s => [s.n, s])),
-        ...(sealed ? { sealedSegmentLimit: sealed.entryCount } : {}),
+        ...(sealed ? { sealedSegmentLimit: sealed.segmentCount } : {}),
       };
 
       const latestCall = await repositories.calls.findByExternalId(callId);

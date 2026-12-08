@@ -128,7 +128,7 @@ export async function processTranscriptReady({ callId, hasTranscript }: Transcri
       return;
     }
     const { transcriptService } = await import('@/services/transcriptService');
-    await transcriptService.processCallWithSummary(callId, callMessage.messageId, hasTranscript);
+    await transcriptService.processCallWithSummary(callId, callMessage.messageId, hasTranscript, { rethrowSealedSummaryFailure: true });
   });
 }
 

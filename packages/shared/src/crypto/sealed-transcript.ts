@@ -57,6 +57,13 @@ async function openAesGcm(key: Awaited<ReturnType<TransitKeyring['callViewKey']>
 }
 
 /**
+ * Clock skew allowed between the encryption service (which sets a grant's `exp`) and the
+ * viewer's browser, as the transcription agent allows: a browser clock somewhat fast still opens
+ * a fresh grant.
+ */
+const GRANT_CLOCK_SKEW_MS = 30_000;
+
+/**
  * The transcript in `answer`, opened with this session's keyring. Refuses a grant for another
  * call or past its expiry, and an object for another call; a wrong key or any tampering fails
  * AES-GCM. Nothing it throws carries transcript text.
@@ -74,7 +81,7 @@ export async function openSealedTranscript(
     throw new SealedTranscriptError('grant does not open with this session key');
   }
   if (grant.call !== answer.callId) throw new SealedTranscriptError('grant is for another call');
-  if (typeof grant.exp !== 'number' || grant.exp <= now()) throw new SealedTranscriptError('grant has expired');
+  if (typeof grant.exp !== 'number' || grant.exp + GRANT_CLOCK_SKEW_MS <= now()) throw new SealedTranscriptError('grant has expired');
   if (typeof grant.k !== 'string') throw new SealedTranscriptError('grant has no key');
   const raw = fromBase64(grant.k);
   if (raw.length !== 32) throw new SealedTranscriptError('grant key is not 32 bytes');

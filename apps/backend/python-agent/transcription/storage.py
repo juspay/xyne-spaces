@@ -8,7 +8,8 @@ import logging
 import queue
 import threading
 import time
-from typing import Optional, Any
+from collections import Counter
+from typing import Any, Dict, Optional, Tuple
 
 import aiofiles
 
@@ -296,6 +297,7 @@ class TranscriptionStorage:
         # Stats of the last sealed upload (counts only), for transcript-ready.
         self.last_stats: Optional[dict] = None
         self._legacy_filename = legacy_path(safe_call_id)
+        self._sealed_filename = sealed_path(safe_call_id)
         self._delete_legacy = False
 
         # Local storage path (plaintext fallback, only when not sealed and not required)
@@ -342,7 +344,8 @@ class TranscriptionStorage:
         # exist). Every upload is conditional on it, so nothing another writer stored is lost.
         self._version: Optional[str] = None
         # Why this session's transcript is not being stored, while it isn't (None: it is).
-        # base_unreadable / base_load_failed are retried on every flush; write_conflict is final.
+        # Each is retried on every flush. write_conflict: another session of the call wrote the
+        # object twice in a row while this one re-read and merged (see _upload_current).
         self.not_stored_reason: Optional[str] = None
         self._base_load_max_retries = max(1, base_load_max_retries)
         self._base_load_backoff_cap_s = base_load_backoff_cap_s
@@ -482,6 +485,16 @@ class TranscriptionStorage:
         last_error: Optional[Exception] = None
         for attempt in range(1, self._base_load_max_retries + 1):
             try:
+                if not self.sealed and await asyncio.to_thread(self.bucket.read_object, self._sealed_filename) is not None:
+                    # An earlier session sealed this call's transcript and this one has no key (the
+                    # flag was turned off meanwhile): a plaintext object beside it would be ignored
+                    # by the backend and would put the text in storage. Store nothing; reported.
+                    logger.error(
+                        f"[STORAGE:APPEND] sealed_transcript_exists_without_key | file={self._sealed_filename}, "
+                        f"action=not_writing_plaintext"
+                    )
+                    self._set_not_stored("sealed_exists_no_key")
+                    return False
                 existing = await asyncio.to_thread(self.bucket.read_object, self.storage_filename)
                 if existing is None and self.sealed:
                     # A plaintext transcript from a session before sealing: fold it in, then
@@ -558,23 +571,60 @@ class TranscriptionStorage:
         """
         if self.bucket is None or self.storage_filename is None:
             return
-        # Another session of this call wrote the object since we read it: it owns it now.
-        if self.not_stored_reason == "write_conflict":
-            return
+        # Another session of this call may write the object between our read and our write (a
+        # rejoin overlapping the old session's cleanup). Then re-read it, keep what it holds,
+        # append this session's entries it doesn't have yet, and write once more.
+        for attempt in (1, 2):
+            written = await self._upload_once(stage)
+            if written is True and self.not_stored_reason == "write_conflict":
+                self._set_not_stored(None)
+            if written is not False:
+                return
+            if attempt == 1:
+                logger.warning(f"transcript_write_conflict | file={self.storage_filename}, action=reread_and_merge")
+                self._base_content = None
+                if not await self._ensure_base_loaded():
+                    return
+                self._drop_entries_already_in_base()
+        logger.error(f"transcript_write_conflict | file={self.storage_filename}, action=retry_next_flush")
+        self._set_not_stored("write_conflict")
 
-        if not await self._ensure_base_loaded():
+    def _drop_entries_already_in_base(self) -> None:
+        """After a re-read: the other session may have folded in entries this one stored before
+        (it read our earlier version), so drop those from the buffer rather than store them twice."""
+        if not self.storage_buffer or not self._base_content:
             return
+        in_base = Counter(line + "\n" for line in self._base_content.splitlines() if line)
+        kept = []
+        for line in self.storage_buffer:
+            if in_base[line] > 0:
+                in_base[line] -= 1
+            else:
+                kept.append(line)
+        dropped = len(self.storage_buffer) - len(kept)
+        if dropped:
+            # In place: write() keeps appending to this same list.
+            self.storage_buffer[:] = kept
+            logger.info(f"[STORAGE:APPEND] merged_after_conflict | already_stored={dropped}, kept={len(kept)}")
+
+    async def _upload_once(self, stage: str) -> Optional[bool]:
+        """One conditional upload of base + buffer. False only on a write conflict; None when
+        there was nothing to do or the base could not be loaded; True once written."""
+        if not await self._ensure_base_loaded():
+            return None
 
         # Snapshot on the event loop before handing the string to the worker thread,
         # so concurrent appends to the buffer can't be observed half-written.
         content = (self._base_content or "") + "".join(self.storage_buffer or [])
         if not content:
-            return
+            return None
 
         if self.sealed:
-            envelope, stats = self.transcript_key.seal_transcript(parse_jsonl(content))
+            # Parsing, formatting and AES-GCM over the whole transcript grow with the call: off
+            # the event loop, so audio handling never waits on them.
+            envelope, stats = await asyncio.to_thread(self._seal, content)
             if not await self._put(envelope, SEALED_CONTENT_TYPE):
-                return
+                return False
             self.last_stats = stats
             self._has_uploaded = True
             if self._delete_legacy:
@@ -592,15 +642,19 @@ class TranscriptionStorage:
                 f"e2ee: agent_sealed_upload | stage={stage}, entries={stats['entryCount']}, "
                 f"bytes={len(envelope)}, plaintext_written=false"
             )
-            return
+            return True
 
         if not await self._put(content, "application/x-ndjson"):
-            return
+            return False
         self._has_uploaded = True
         logger.info(
             f"transcript_uploaded | stage={stage}, file={self.storage_filename}, "
             f"buffered_entries={len(self.storage_buffer or [])}"
         )
+        return True
+
+    def _seal(self, content: str) -> Tuple[str, Dict[str, Any]]:
+        return self.transcript_key.seal_transcript(parse_jsonl(content))
 
     async def _put(self, content: str, content_type: str) -> bool:
         """Write the object if it is still the version last seen; False (and stop writing) if
@@ -615,8 +669,6 @@ class TranscriptionStorage:
             )
             return True
         except ObjectChangedError:
-            logger.error(f"transcript_write_conflict | file={self.storage_filename}, action=not_writing")
-            self._set_not_stored("write_conflict")
             return False
 
     def _on_flush_task_done(self, task: "asyncio.Task") -> None:

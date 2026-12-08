@@ -1587,7 +1587,7 @@ export class CallController {
                 sealed: {
                   workspaceId: call.workspaceId,
                   transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed },
-                  entryCount: sealedTranscript.stats.entryCount,
+                  segmentCount: sealedTranscript.stats.segmentCount ?? sealedTranscript.stats.entryCount,
                 },
               }
             : {},

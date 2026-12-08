@@ -83,7 +83,9 @@ class ConversationStore:
         compaction_start = time.time()
         try:
             if self.openai_client is None or self.transcript_key is not None or self.require_sealed:
-                logger.info(f"compaction_method_selected | method=simple, reason=no_openai_client")
+                # A sealed history never goes to the LLM directly (no plaintext leaves the agent).
+                reason = "sealed" if self.transcript_key is not None or self.require_sealed else "no_openai_client"
+                logger.info(f"compaction_method_selected | method=simple, reason={reason}")
                 await self._compact_simple()
                 return
 

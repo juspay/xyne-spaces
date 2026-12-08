@@ -128,12 +128,26 @@ def test_seal_round_trip_and_no_plaintext():
     assert header == {"format": "xyne.sealed-transcript.v1", "callId": CALL, "wrappedKey": WRAPPED, "stats": stats}
     assert stats == {
         "entryCount": 4,
+        # Asha's first two lines are consolidated into one segment: three numbered segments.
+        "segmentCount": 3,
         "speakerCount": 2,
         "charCount": len("Hello there") + len("second part") + len("Hi Asha") + len("much later"),
         "durationSeconds": 3700.0,
         "firstTimestamp": 1000.0,
         "lastTimestamp": 4700.0,
     }
+
+
+def test_segment_count_matches_the_numbered_lines():
+    blob, stats = key().seal_transcript(ENTRIES)
+    env = json.loads(blob)
+    numbered = json.loads(
+        AESGCM(bytes(range(32))).decrypt(
+            base64.b64decode(env["iv"]), base64.b64decode(env["ciphertext"]), env["header"].encode()
+        )
+    )["numbered"]
+    assert stats["segmentCount"] == len([line for line in numbered.split("\n") if line.startswith("[")])
+    assert stats["segmentCount"] < stats["entryCount"]
 
 
 def test_sealed_plaintext_holds_formatted_and_numbered():
@@ -400,7 +414,7 @@ def test_a_read_that_recovers_at_a_later_flush_keeps_both_sessions():
     assert s.not_stored_reason is None
 
 
-def test_another_sessions_write_is_never_overwritten():
+def test_another_sessions_write_is_kept_and_ours_appended():
     bucket = FakeBucket()
     s = storage(bucket, key())
 
@@ -411,11 +425,70 @@ def test_another_sessions_write_is_never_overwritten():
         bucket.put(SEALED, theirs.encode())  # an overlapping session of the same call
         await s.write(ENTRIES[2])
         await s.flush()
-        return theirs
 
-    theirs = run(go())
-    assert bucket.objects[SEALED] == theirs.encode()
-    assert s.not_stored_reason == "write_conflict"
+    run(go())
+    # Their entry is kept, and ours are added after a re-read rather than dropped.
+    assert key().open_transcript(bucket.objects[SEALED]) == [ENTRIES[1], ENTRIES[0], ENTRIES[2]]
+    assert s.not_stored_reason is None
+
+
+def test_entries_the_other_session_already_folded_in_are_not_stored_twice():
+    bucket = FakeBucket()
+    s = storage(bucket, key())
+
+    async def go():
+        await s.write(ENTRIES[0])
+        await s._incremental_flush()
+        # A rejoin read our version and appended its own entry.
+        theirs, _ = key().seal_transcript(ENTRIES[0:2])
+        bucket.put(SEALED, theirs.encode())
+        await s.write(ENTRIES[2])
+        await s.flush()
+
+    run(go())
+    assert key().open_transcript(bucket.objects[SEALED]) == ENTRIES[0:3]
+    assert s.not_stored_reason is None
+
+
+def test_a_conflict_on_the_retry_too_is_reported_and_retried_next_flush():
+    bucket = FakeBucket()
+    s = storage(bucket, key())
+    upload = bucket.upload_from_string
+    racing = {"left": 2}
+
+    def racing_upload(filename, content, content_type, if_version=ANY_VERSION):
+        # Another session writes just before each of our next two writes.
+        if racing["left"] > 0:
+            racing["left"] -= 1
+            theirs, _ = key().seal_transcript(ENTRIES[1:2])
+            bucket.put(filename, theirs.encode())
+        return upload(filename, content, content_type, if_version)
+
+    async def go():
+        await s.write(ENTRIES[0])
+        bucket.upload_from_string = racing_upload
+        await s._incremental_flush()
+        assert s.not_stored_reason == "write_conflict"
+        await s.flush()
+
+    run(go())
+    assert key().open_transcript(bucket.objects[SEALED]) == [ENTRIES[1], ENTRIES[0]]
+    assert s.not_stored_reason is None
+
+
+def test_a_session_without_a_key_never_writes_plaintext_beside_a_sealed_object():
+    bucket = FakeBucket()
+    earlier, _ = key().seal_transcript(ENTRIES[:1])
+    bucket.put(SEALED, earlier.encode())
+    s = storage(bucket)  # no key, sealing not required
+
+    async def go():
+        await s.write(ENTRIES[1])
+        await s.flush()
+
+    run(go())
+    assert list(bucket.objects) == [SEALED] and bucket.objects[SEALED] == earlier.encode()
+    assert s.not_stored_reason == "sealed_exists_no_key"
 
 
 def test_a_new_object_is_only_created_if_still_absent():
@@ -428,11 +501,11 @@ def test_a_new_object_is_only_created_if_still_absent():
         theirs, _ = key().seal_transcript(ENTRIES[1:2])
         bucket.put(SEALED, theirs.encode())  # created meanwhile
         await s.flush()
-        return theirs
 
-    theirs = run(go())
-    assert bucket.objects[SEALED] == theirs.encode()
-    assert s.not_stored_reason == "write_conflict"
+    run(go())
+    # Created meanwhile: re-read and appended to, never overwritten.
+    assert key().open_transcript(bucket.objects[SEALED]) == [ENTRIES[1], ENTRIES[0]]
+    assert s.not_stored_reason is None
 
 
 def test_required_without_key_stores_nothing(tmp_path, monkeypatch):

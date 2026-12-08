@@ -37,8 +37,12 @@ export interface CitationContext {
 export interface SealedSummaryInput {
   workspaceId: string;
   transcript: SealedTranscriptInput;
-  /** The object header's entryCount: the bound for segment numbers the model may cite. */
-  entryCount: number;
+  /**
+   * The bound for segment numbers the model may cite: the header's segmentCount (segments are
+   * numbered after same-speaker consolidation, so fewer than entries), or its entryCount for an
+   * object written before segmentCount existed.
+   */
+  segmentCount: number;
 }
 
 /** A chip for segment `n` of a sealed transcript: the number only. */
@@ -48,8 +52,21 @@ export function sealedCitationSegment(citationCtx: CitationContext | undefined, 
   return { n, timestamp: '', speaker: '', text: '' };
 }
 
-// A single formatted transcript line: "[MM:SS] Speaker: text".
-const TRANSCRIPT_LINE_RE = /^\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(.+?):\s*([\s\S]*)$/;
+// The "[MM:SS]" (or "[H:MM:SS]") that starts a formatted transcript line.
+const TRANSCRIPT_TIMESTAMP_RE = /^\[(\d{1,2}:\d{2}(?::\d{2})?)\]/;
+
+/**
+ * One formatted transcript line, "[MM:SS] Speaker: text": the speaker runs to the first colon.
+ * Parsed by hand rather than by one regex, whose `\s*(.+?):\s*` backtracks polynomially.
+ */
+function parseTranscriptLine(line: string): [timestamp: string, speaker: string, text: string] | null {
+  const stamp = TRANSCRIPT_TIMESTAMP_RE.exec(line);
+  if (!stamp) return null;
+  const rest = line.slice(stamp[0].length).trimStart();
+  const colon = rest.indexOf(':', 1);
+  if (colon < 0) return null;
+  return [stamp[1]!, rest.slice(0, colon), rest.slice(colon + 1).trimStart()];
+}
 
 /**
  * Parse a formatted transcript ("[MM:SS] Speaker: text" lines) into numbered
@@ -63,13 +80,13 @@ export function numberTranscriptSegments(formatted: string): { numbered: string;
   const segments: CitationSegment[] = [];
   let n = 0;
   for (const rawLine of formatted.split('\n')) {
-    const m = rawLine.trimEnd().match(TRANSCRIPT_LINE_RE);
-    if (!m) {
+    const parsed = parseTranscriptLine(rawLine.trimEnd());
+    if (!parsed) {
       numberedLines.push(rawLine);
       continue;
     }
     n += 1;
-    const [, timestamp, speaker, text] = m;
+    const [timestamp, speaker, text] = parsed;
     segments.push({ n, timestamp, speaker: speaker.trim(), text: text.trim() });
     numberedLines.push(`[${n}] [${timestamp}] ${speaker}: ${text}`);
   }

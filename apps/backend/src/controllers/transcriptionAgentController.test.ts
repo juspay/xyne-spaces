@@ -168,9 +168,13 @@ describe('POST /transcription-agent/:callId/transcript-ready', () => {
     expect(enqueue).toHaveBeenCalledWith({ callId: 'room-1', hasTranscript: true }, undefined);
   });
 
-  it('records on the call that a session could not store its transcript', async () => {
+  it('logs, without writing the call, that a session could not store its transcript', async () => {
     await ready({ hasTranscript: false, notStored: { reason: 'base_load_failed' } });
-    expect(updateCall).toHaveBeenCalledWith('c-1', { metadata: { a: 1, transcriptNotStored: 'base_load_failed' } });
+    expect(updateCall).not.toHaveBeenCalled();
     expect(enqueue).toHaveBeenCalledWith({ callId: 'room-1', hasTranscript: false }, undefined);
+  });
+
+  it('refuses a notStored reason that is not a plain code', async () => {
+    expect((await ready({ hasTranscript: false, notStored: { reason: 'x\nforged' } })).status).toBe(400);
   });
 });
