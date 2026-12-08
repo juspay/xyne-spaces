@@ -13,7 +13,7 @@
  * Claims { iss <service>, aud <service>, iat, exp, jti, htm, htu }.
  *
  * It proves only which service is calling. It never names a user: user-scoped
- * work goes through agent tokens (claw/tokens.ts) or delegation tokens.
+ * work goes through agent app tokens (claw/agentApps.ts) or delegation tokens.
  */
 
 import { randomUUID } from 'crypto';
@@ -114,7 +114,7 @@ export function authenticateService(...allow: ServiceName[]) {
   };
 }
 
-/** claw-auth only (agent principals, agent tokens, registration). */
+/** claw-auth only (agent app tokens, registration, directory). */
 export const authenticateClawService = authenticateService('xyne-claw-auth');
 
 /** A one-shot assertion from Spaces to `aud`, or undefined when Spaces has no signing key. */

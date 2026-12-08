@@ -6,7 +6,7 @@
  */
 
 import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
-import { findPrincipalForAgent } from "../lib/spaces-agent-client.js";
+import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -69,7 +69,6 @@ import { createTraceId, createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "../lib/spaces-delegation.js";
-import { findPrincipalById, primeAgentAuthFromEvent } from "../lib/spaces-agent-client.js";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { publishLiveEvent } from "../lib/live-conversation-bus.js";
 import { deliverXyneAiFlow, resolveXyneAiCardTarget } from "../lib/flow-card-delivery.js";
@@ -949,11 +948,11 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
   const runAsTwin = eventType === "USER_MENTIONED" && mentionedUserIds.length > 0;
 
   const principalAgentRow = res.locals?.["clawAgentRow"] as Awaited<ReturnType<typeof agentRepository.findBySpacesAppId>> | undefined;
-  // Verified event from POST /agent/:principalId: its workspace scopes the
-  // agent's on-behalf-of Spaces token for this run.
+  // Verified event from POST /app/:appId: its workspace scopes the
+  // agent's app token for this run.
   const spacesEventWorkspaceId = (res.locals?.["spacesEvent"] as SpacesEvent | undefined)?.workspaceId;
   if (principalAgentRow) {
-    // Event from an agent principal (POST /agent/:principalId, verified there).
+    // Event for a Claw agent app (POST /app/:appId, verified there).
     if (eventType === "USER_MENTIONED" && principalAgentRow.slug !== "digital-twin") {
       res.json({ success: true });
       return;
@@ -1249,8 +1248,8 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
       log,
     });
 
-    // The run's agent acting for the sender (on-behalf-of token, primed from
-    // the event on POST /agent/:principalId). null → no user-token source.
+    // The run's agent as its bot (its app token, in the event's workspace).
+    // null → no Spaces auth.
     const userSpacesAuth = await resolveUserSpacesAuth(payload.userId, "webhook", {
       clawAgentId: agent.id,
       workspaceId: spacesEventWorkspaceId ?? payload.workspaceId ?? null,
@@ -5099,7 +5098,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       // can do name → userId lookups for plain `@Name` mentions the LLM emitted
       // without brackets. Falls back to null on lookup failure — the prepare
       // function gracefully skips resolution when senderSpacesToken is absent.
-      // The run's agent acting for the sender (on-behalf-of token); null when
+      // The run's agent as its bot (its app token); null when
       // Spaces won't let it — same fallback as a missing session.
       const senderAuth = await resolveAgentSpacesAuth({
         clawAgentId: ctx.agentId ?? (await clawAgentIdForSlug(ctx.agentSlug, ctx.agentOrgId)),
@@ -6003,8 +6002,7 @@ router.post("/automation", requireSpacesService, async (req: Request, res: Respo
   const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
   const inWorkspace = [];
   for (const candidate of candidates) {
-    const principal = await findPrincipalForAgent(candidate.id, workspaceId).catch(() => null);
-    if (principal?.status === "ACTIVE") inWorkspace.push(candidate);
+    if (await findAgentInstall(candidate.id, workspaceId).catch(() => null)) inWorkspace.push(candidate);
   }
   const agent = inWorkspace[0];
   if (!agent) {
@@ -6692,44 +6690,39 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
   }
 }
 
-// ── Agent principals (Claw agents as first-party Spaces principals) ──────────
+// ── Claw agents (Spaces apps with an AGENT bot) ─────────────────────────────
 // Spaces delivers mentions / DMs for an agent's bot user here, with an event
-// token (x-spaces-event) it signed: names the sender (sub), the principal (pid),
-// and binds the exact body (bh). No per-app secret, and the user comes from the
-// token, never from the body alone.
-router.post("/agent/:principalId", async (req: Request, res: Response): Promise<void> => {
-  const principalId = req.params["principalId"];
-  if (typeof principalId !== "string" || !principalId) {
-    res.status(400).json({ success: false, error: "principalId is required" });
+// token (x-spaces-event) it signed: names the sender (sub), the agent's app
+// (app), and binds the exact body (bh). No app secret, and the user comes from
+// the token, never from the body alone.
+router.post("/app/:appId", async (req: Request, res: Response): Promise<void> => {
+  const appId = req.params["appId"];
+  if (typeof appId !== "string" || !appId) {
+    res.status(400).json({ success: false, error: "appId is required" });
     return;
   }
   const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
-  const ev = await verifySpacesEvent(req.headers[EVENT_HEADER], principalId, rawBody);
+  const ev = await verifySpacesEvent(req.headers[EVENT_HEADER], appId, rawBody);
   if (typeof ev === "string") {
-    clog.warn(`[webhook/agent] event token rejected (${ev}) principal=${principalId}`);
+    clog.warn(`[webhook/app] event token rejected (${ev}) app=${appId}`);
     res.status(401).json({ success: false, error: "invalid event token" });
     return;
   }
   // Flow-card clicks have their own route (flow-action.ts); their tokens are not events here.
   if (ev.purpose === FLOW_ACTION_PURPOSE) {
-    clog.warn(`[webhook/agent] flow-action token sent to the event route principal=${principalId}`);
+    clog.warn(`[webhook/app] flow-action token sent to the event route app=${appId}`);
     res.status(401).json({ success: false, error: "invalid event token" });
     return;
   }
   if (!(await claimEventJti(ev.jti))) {
-    clog.warn(`[webhook/agent] event replayed principal=${principalId} jti=${ev.jti}`);
+    clog.warn(`[webhook/app] event replayed app=${appId} jti=${ev.jti}`);
     res.status(401).json({ success: false, error: "event replayed" });
     return;
   }
 
-  const principal = await findPrincipalById(principalId).catch(() => null);
-  if (!principal || principal.status !== "ACTIVE" || principal.workspaceId !== ev.workspaceId) {
-    res.status(404).json({ success: false, error: "Agent not found" });
-    return;
-  }
-  const agentRow = await prisma.agent.findUnique({ where: { id: principal.clawAgentId } });
-  if (!agentRow) {
-    clog.warn(`[webhook/agent] no claw agent for principal=${principalId} clawAgentId=${principal.clawAgentId}`);
+  const agentRow = await prisma.agent.findUnique({ where: { spacesAppId: appId } });
+  if (!agentRow || !(await findAgentInstall(agentRow.id, ev.workspaceId).catch(() => null))) {
+    clog.warn(`[webhook/app] no claw agent active for app=${appId} workspace=${ev.workspaceId}`);
     res.status(404).json({ success: false, error: "Agent not found" });
     return;
   }
@@ -6738,16 +6731,13 @@ router.post("/agent/:principalId", async (req: Request, res: Response): Promise<
   const payload = ((req.body ?? {}) as { payload?: { userId?: unknown; workspaceId?: unknown } }).payload ?? {};
   if ((payload.userId !== undefined && payload.userId !== ev.spacesUserId) ||
       (payload.workspaceId !== undefined && payload.workspaceId !== ev.workspaceId)) {
-    clog.warn(`[webhook/agent] body identity does not match the event token principal=${principalId}`);
+    clog.warn(`[webhook/app] body identity does not match the event token app=${appId}`);
     res.status(401).json({ success: false, error: "identity mismatch" });
     return;
   }
 
   res.locals["clawAgentRow"] = agentRow;
   res.locals["spacesEvent"] = ev;
-  // The event is the live proof: exchange it now so the run's Spaces calls can
-  // act for the sender (on-behalf-of token + 2-hour renewal, shared via Redis).
-  await primeAgentAuthFromEvent(ev);
   return handleWebhook(req, res);
 });
 

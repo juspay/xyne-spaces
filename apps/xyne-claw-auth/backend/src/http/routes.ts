@@ -310,7 +310,7 @@ function mountRunAndWebhooks(app: Express): void {
   app.use(BASE, agentProactivityRouter);
   // No mount-level auth on /webhook by design: it mixes auth schemes per route.
   // /result and /progress are runtime callbacks (service assertion + run token);
-  // /pr-event comes from Spaces; POST /agent/:principalId is hit directly by
+  // /pr-event comes from Spaces; POST /app/:appId is hit directly by
   // Spaces and self-protects with its signed event token. Any new route added to
   // webhookRouter MUST carry its own auth middleware explicitly.
   app.use(`${BASE}/webhook`, webhookRouter);
@@ -321,7 +321,7 @@ function mountRunAndWebhooks(app: Express): void {
   // Clicks on cards a Claw agent posted: Spaces calls this directly with a
   // signed, single-use event token (flow-action.ts verifyAgentFlowClick).
   // Must stay above the service-gated /flow mount.
-  app.use(`${BASE}/flow/agent`, agentFlowActionRouter);
+  app.use(`${BASE}/flow/app`, agentFlowActionRouter);
   app.use(`${BASE}/flow`, requireRuntime, flowActionRouter);
   // Each job runs under a delegation its owner signs in the Claw UI (the data plane checks it).
   app.use(`${BASE}/scheduled-jobs`, requireAuth, scheduledJobsRouter);

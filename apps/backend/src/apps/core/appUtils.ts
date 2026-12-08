@@ -34,7 +34,7 @@ async function syncInstalledCommands(installedAppId: string, appId: string, work
  * Install (or Update) an app into a workspace. Each install is a version-frozen snapshot of the
  * app's commands + permissions; calling again for the same workspace performs an Update.
  */
-export async function installApp(appId: string, workspaceId: string) {
+export async function installApp(appId: string, workspaceId: string, opts: { agent?: boolean } = {}) {
   try {
     const app = await repositories.apps.findById(appId);
     if (!app) {
@@ -99,7 +99,8 @@ export async function installApp(appId: string, workspaceId: string) {
     let appUser = await repositories.users.findByEmail(email, workspaceId);
     if (!appUser) {
       // AGENT vs APP is set once at creation; a failed lookup throws so the install can be retried.
-      const userType = (await isSpacesAppClawAgent(appId)) ? UserType.AGENT : UserType.APP;
+      // `opts.agent`: claw-auth installing its own agent (claw/agentApps.ts) has already vouched.
+      const userType = opts.agent || (await isSpacesAppClawAgent(appId)) ? UserType.AGENT : UserType.APP;
       appUser = await repositories.users.create({
         name: app.name,
         email,

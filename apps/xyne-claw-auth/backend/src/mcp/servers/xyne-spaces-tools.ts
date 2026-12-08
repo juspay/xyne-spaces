@@ -4810,8 +4810,8 @@ const spacesReadCanvas: ToolDef = {
       const viewAccessId = String(params["viewAccessId"] ?? "").trim();
       if (!viewAccessId) return err("viewAccessId is required");
 
-      // Acting for this run's user with the agent's on-behalf-of token (the
-      // only Spaces credential this process holds); Spaces applies their access.
+      // The caller's Spaces credential: the user's session, or in an agent run the agent's
+      // app token, which /api/internal does not accept (the agent never acts as the user).
       const result = (await spacesFetch(
         `/api/internal/canvas/view/${encodeURIComponent(viewAccessId)}`,
         { method: "GET" },
@@ -5221,7 +5221,7 @@ async function sdlcClawCall(label: string, path: string, body: Record<string, un
 
 /** Internal routes that take the bound Actor pair in the body. */
 async function sdlcInternalFetch(path: string, body: Record<string, unknown>, _ctx: HandlerContext): Promise<unknown> {
-  // The agent's on-behalf-of token names the acting user; no header can.
+  // Needs the user's session: an agent app token is refused here (it never acts as the user).
   return spacesFetch(path, { method: "POST", body: JSON.stringify(body) });
 }
 

@@ -1,6 +1,5 @@
 import { getWorkspaceIdForUser, type SpacesAuthCaller } from "../../lib/spaces-db.js";
 import { getSpacesAuthForAgent, type SpacesAgentAuth } from "../../lib/spaces-agent-client.js";
-import { spacesUserIdForClawUser } from "../../lib/users-jit.js";
 import type { SpacesAuthContext } from "../../mcp/servers/xyne-spaces-client.js";
 import { CONFIG } from "../../config.js";
 import { prisma } from "../../db.js";
@@ -9,22 +8,21 @@ import { createLogger } from "../../logger.js";
 const log = createLogger("spaces-user-auth");
 
 export interface UserSpacesAuth {
-  /** The agent's on-behalf-of token (Bearer). */
+  /** The agent app's token (Bearer). */
   token: string;
   agentToken: string;
   workspaceId: string;
-  principalId: string;
+  appId: string;
 }
 
 /**
- * Spaces auth for work done BY an agent run on behalf of a user: an
- * on-behalf-of agent token from Spaces (lib/spaces-agent-client.ts).
+ * Spaces auth for work done BY an agent run for a user: the agent's own app token in the
+ * workspace (lib/spaces-agent-client.ts). The agent acts as its bot, never as the user, so it
+ * reaches only what the bot can see.
  *
- * `userId` may be the canonical Claw id or the raw workspace-scoped Spaces id;
- * the canonical id is mapped through claw-auth's own UserSurfaceIdentity rows.
- * The workspace is the one given, else the user's single workspace. Returns
- * null when there is no agent in scope, no workspace, or Spaces won't let the
- * agent act for the user — callers treat it as "no Spaces auth".
+ * The workspace is the one given, else the user's single workspace. Returns null when there is no
+ * agent in scope, no workspace, or the agent isn't added there — callers treat it as "no Spaces
+ * auth".
  */
 export async function resolveAgentSpacesAuth(args: {
   clawAgentId: string | null | undefined;
@@ -44,9 +42,8 @@ export async function resolveAgentSpacesAuth(args: {
       log.info(`No workspace for Spaces agent auth user=${args.userId} agent=${args.clawAgentId} (caller=${caller})`);
       return null;
     }
-    const spacesUserId = await spacesUserIdForClawUser(args.userId, workspaceId).catch(() => args.userId);
-    const auth = await getSpacesAuthForAgent({ clawAgentId: args.clawAgentId, spacesUserId, workspaceId });
-    if (!auth) log.info(`Agent ${args.clawAgentId} may not act in Spaces for user ${spacesUserId} (caller=${caller})`);
+    const auth = await getSpacesAuthForAgent({ clawAgentId: args.clawAgentId, workspaceId });
+    if (!auth) log.info(`Agent ${args.clawAgentId} is not added to Spaces workspace ${workspaceId} (caller=${caller})`);
     return auth;
   } catch (err) {
     log.warn(`Spaces agent auth failed user=${args.userId} agent=${args.clawAgentId}:`, err instanceof Error ? err.message : err);
@@ -60,7 +57,7 @@ export function agentSpacesAuthContext(a: SpacesAgentAuth): SpacesAuthContext {
 }
 
 /** How a lookup reaches Spaces for a user: the user's own forwarded browser
- *  cookie (a user-initiated request), or the run's agent acting for them. */
+ *  cookie (a user-initiated request), or the run's agent as its bot. */
 export interface SpacesAccess {
   cookie?: string | undefined;
   clawAgentId?: string | null | undefined;
@@ -107,5 +104,5 @@ export async function resolveUserSpacesAuth(
     log.info(`No Spaces agent auth for user ${userId} (caller=${caller})`);
     return null;
   }
-  return { token: a.agentToken, agentToken: a.agentToken, workspaceId: a.workspaceId, principalId: a.principalId };
+  return { token: a.agentToken, agentToken: a.agentToken, workspaceId: a.workspaceId, appId: a.appId };
 }

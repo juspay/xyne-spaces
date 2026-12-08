@@ -4472,23 +4472,11 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
       if (typeof storedSubagentId === "string" && storedSubagentId) subagentId = storedSubagentId;
     }
 
-    // The user clicked Approve in their browser: a live interaction. Exchange
-    // their cookie with Spaces for this agent, then run the write as the agent
-    // acting for them (no stored or DB-read user credentials).
+    // The write runs as the agent's bot in the user's Spaces workspace.
     const approveOrgId = typeof req.headers["x-org-id"] === "string" ? req.headers["x-org-id"] : undefined;
     const { clawAgentIdForSlug } = await import("../surfaces/spaces/user-auth.js");
     const approveAgentId = await clawAgentIdForSlug(req.params.slug, approveOrgId);
     const approveWorkspaceId = extractSpacesWorkspaceId(req);
-    const approveSpacesUserId = typeof req.headers["x-spaces-user-id"] === "string" ? req.headers["x-spaces-user-id"] : undefined;
-    if (approveAgentId && approveWorkspaceId && approveSpacesUserId && typeof req.headers.cookie === "string" && req.headers.cookie) {
-      const { primeAgentAuthFromCookie } = await import("../lib/spaces-agent-client.js");
-      await primeAgentAuthFromCookie({
-        cookie: req.headers.cookie,
-        workspaceId: approveWorkspaceId,
-        clawAgentId: approveAgentId,
-        spacesUserId: approveSpacesUserId,
-      });
-    }
 
     const { executeWriteAction } = await import("../lib/write-actions.js");
     const result = await executeWriteAction({

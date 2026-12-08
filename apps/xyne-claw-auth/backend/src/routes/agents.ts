@@ -60,7 +60,7 @@ import { createLogger } from "../logger.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
-import { findActivePrincipalsForAgent, findPrincipalForAgent, forgetPrincipalsForAgent, mintServiceAssertion, SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { findAgentInstall, findAgentInstalls, forgetInstallsForAgent, mintServiceAssertion, SpacesAgentError } from "../lib/spaces-agent-client.js";
 const log = createLogger("agents");
 
 const router = Router();
@@ -625,13 +625,15 @@ router.get("/spaces-registrations", asyncHandler(async (req: Request, res: Respo
   const cookie = req.headers.cookie;
   if (!cookie) { res.status(401).json({ success: false, error: "Sign in to Spaces first" }); return; }
   const workspaceId = extractWorkspaceId(req as Request<{ slug: string }>);
-  const r = await fetch(`${CONFIG.spacesInternalUrl}/api/claw-agents/principals`, {
+  const r = await fetch(`${CONFIG.spacesInternalUrl}/api/claw-agents/apps`, {
     headers: { Cookie: cookie, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) },
     signal: AbortSignal.timeout(10_000),
   });
   if (!r.ok) { res.status(r.status === 401 ? 401 : 502).json({ success: false, error: `Spaces ${r.status}` }); return; }
-  const body = (await r.json()) as { principals?: Array<{ clawAgentId: string; status: string }> };
-  const agentIds = (body.principals ?? []).filter((p) => p.status === "ACTIVE").map((p) => p.clawAgentId);
+  const body = (await r.json()) as { agents?: Array<{ appId: string }> };
+  const appIds = (body.agents ?? []).map((a) => a.appId);
+  const rows = appIds.length ? await prisma.agent.findMany({ where: { spacesAppId: { in: appIds } }, select: { id: true } }) : [];
+  const agentIds = rows.map((row) => row.id);
   res.json({ success: true, data: { agentIds } });
 }));
 
@@ -2886,7 +2888,7 @@ const CLAW_AGENT_SCOPES = [
   "activity:read",
 ];
 
-const SPACES_PRINCIPALS_PATH = "/api/claw-agents/principals";
+const SPACES_AGENT_APPS_PATH = "/api/claw-agents/apps";
 
 /** Spaces call as the signed-in person (their Spaces session cookie), with the workspace hint. */
 function spacesSessionHeaders(req: Request<{ slug: string }>): Record<string, string> | null {
@@ -2921,14 +2923,14 @@ router.post("/:slug/register-in-spaces", requireAgentOwnerOrAdmin, async (req: R
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { logAgentScopedMiss(req, "agents/register-in-spaces", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
 
-    const r = await fetch(`${CONFIG.spacesInternalUrl}${SPACES_PRINCIPALS_PATH}`, {
+    const r = await fetch(`${CONFIG.spacesInternalUrl}${SPACES_AGENT_APPS_PATH}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...session,
-        "x-service-assertion": mintServiceAssertion("POST", SPACES_PRINCIPALS_PATH),
+        "x-service-assertion": mintServiceAssertion("POST", SPACES_AGENT_APPS_PATH),
       },
-      body: JSON.stringify({ clawAgentId: agent.id, name: agent.name || agent.slug, scopes: CLAW_AGENT_SCOPES }),
+      body: JSON.stringify({ ...(agent.spacesAppId ? { appId: agent.spacesAppId } : {}), name: agent.name || agent.slug, scopes: CLAW_AGENT_SCOPES }),
       signal: AbortSignal.timeout(15_000),
     });
     if (!r.ok) {
@@ -2938,20 +2940,24 @@ router.post("/:slug/register-in-spaces", requireAgentOwnerOrAdmin, async (req: R
       return;
     }
     const body = (await r.json()) as {
-      principal?: { id: string; workspaceId: string; botUserId: string };
+      agent?: { appId: string; workspaceId: string; botUserId: string };
       granted?: string[];
       skipped?: string[];
     };
-    forgetPrincipalsForAgent(agent.id);
+    // The agent's Spaces app: one per agent, installed in each workspace it's added to.
+    if (body.agent?.appId && body.agent.appId !== agent.spacesAppId) {
+      await prisma.agent.update({ where: { id: agent.id }, data: { spacesAppId: body.agent.appId } });
+    }
+    forgetInstallsForAgent(agent.id);
     log.info(
-      `[agents] ${req.params.slug} added to Spaces workspace ${body.principal?.workspaceId} principal=${body.principal?.id} granted=${body.granted?.length ?? 0} skipped=${(body.skipped ?? []).join(",") || "none"}`,
+      `[agents] ${req.params.slug} added to Spaces workspace ${body.agent?.workspaceId} app=${body.agent?.appId} granted=${body.granted?.length ?? 0} skipped=${(body.skipped ?? []).join(",") || "none"}`,
     );
     res.json({
       success: true,
       data: {
-        principalId: body.principal?.id,
-        workspaceId: body.principal?.workspaceId,
-        botUserId: body.principal?.botUserId,
+        appId: body.agent?.appId,
+        workspaceId: body.agent?.workspaceId,
+        botUserId: body.agent?.botUserId,
         granted: body.granted ?? [],
         skipped: body.skipped ?? [],
       },
@@ -2969,11 +2975,8 @@ router.get("/:slug/spaces-registration", requireAgentOwnerOrAdmin, async (req: R
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { res.status(404).json({ success: false, error: "Agent not found" }); return; }
     const workspaceId = extractWorkspaceId(req);
-    const principal = workspaceId
-      ? await findPrincipalForAgent(agent.id, workspaceId)
-      : (await findActivePrincipalsForAgent(agent.id))[0] ?? null;
-    const registered = !!principal && principal.status === "ACTIVE";
-    res.json({ success: true, data: { registered, workspaceId: principal?.workspaceId ?? workspaceId ?? null } });
+    const install = workspaceId ? await findAgentInstall(agent.id, workspaceId) : (await findAgentInstalls(agent.id))[0] ?? null;
+    res.json({ success: true, data: { registered: !!install, workspaceId: install?.workspaceId ?? workspaceId ?? null } });
   } catch (err) {
     log.error("[agents] spaces-registration error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
@@ -3002,17 +3005,15 @@ router.post(
       if (!file) { res.status(400).json({ success: false, error: "picture file is required" }); return; }
 
       const workspaceId = extractWorkspaceId(req);
-      const principal = workspaceId
-        ? await findPrincipalForAgent(agent.id, workspaceId)
-        : (await findActivePrincipalsForAgent(agent.id))[0] ?? null;
-      if (!principal || principal.status !== "ACTIVE") {
+      const install = workspaceId ? await findAgentInstall(agent.id, workspaceId) : (await findAgentInstalls(agent.id))[0] ?? null;
+      if (!install) {
         res.status(400).json({ success: false, error: "Add the agent to this Spaces workspace first" });
         return;
       }
 
       const form = new FormData();
       form.append("picture", new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname);
-      const uploadRes = await fetch(`${CONFIG.spacesInternalUrl}${SPACES_PRINCIPALS_PATH}/${encodeURIComponent(principal.id)}/picture`, {
+      const uploadRes = await fetch(`${CONFIG.spacesInternalUrl}${SPACES_AGENT_APPS_PATH}/${encodeURIComponent(install.appId)}/picture`, {
         method: "POST",
         headers: session,
         body: form,
@@ -3023,7 +3024,7 @@ router.post(
         return;
       }
       const body = (await uploadRes.json().catch(() => ({}))) as { picture?: string };
-      log.info(`[agents] Uploaded picture for ${req.params.slug} principal=${principal.id}`);
+      log.info(`[agents] Uploaded picture for ${req.params.slug} app=${install.appId}`);
       res.json({ success: true, data: { picture: body.picture } });
     } catch (err) {
       log.error("[agents] upload-picture error:", err);

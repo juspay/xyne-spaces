@@ -1,35 +1,34 @@
 /**
  * Posting in Spaces as a Claw agent's bot (messages, cards, DMs, files).
  *
- * Calls go to Spaces' bot API, /api/claw-agents/bot/*, with a 10-minute agent
- * token for the agent acting as itself (lib/spaces-agent-client.ts). This
- * replaces the never-expiring app token stored on the agent row.
+ * Calls go to Spaces' app API for agents, /api/claw-agents/bot/* (the /api/apps routes), with the agent app's 10-minute token
+ * (lib/spaces-agent-client.ts); nothing long-lived is stored.
  *
- * An agent is added to each Spaces workspace separately (a principal per
- * workspace). Pass the workspace when the caller knows it; otherwise the
- * agent's only workspace is used, and an agent in several workspaces is refused.
+ * An agent's app is installed in each Spaces workspace separately. Pass the workspace when the
+ * caller knows it; otherwise the agent's only workspace is used, and an agent in several
+ * workspaces is refused.
  */
 
 import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
-import { findActivePrincipalsForAgent, findPrincipalForAgent, getAgentAuth } from "./spaces-agent-client.js";
+import { findAgentInstall, findAgentInstalls, getAgentAuth } from "./spaces-agent-client.js";
 
 const log = createLogger("spaces-bot");
 
-/** Spaces' bot API for agents, relative to the Spaces base URL. */
+/** Spaces' app API for agents (the /api/apps routes, reachable in-cluster), relative to the Spaces base URL. */
 export const SPACES_BOT_API_PATH = "/api/claw-agents/bot";
 
-/** Full URL of a bot API endpoint, e.g. spacesBotUrl("/chat/postMessage"). */
+/** Full URL of an app API endpoint, e.g. spacesBotUrl("/chat/postMessage"). */
 export function spacesBotUrl(path: string, base: string = CONFIG.spacesInternalUrl): string {
   return `${base.replace(/\/+$/, "")}${SPACES_BOT_API_PATH}${path}`;
 }
 
 export interface AgentBotAuth {
-  /** Bearer token for the bot API (10 minutes). */
+  /** Bearer token for the app API (10 minutes). */
   token: string;
   /** The agent's bot user in this workspace: the sender of its messages. */
   botUserId: string;
-  principalId: string;
+  appId: string;
   workspaceId: string;
 }
 
@@ -40,23 +39,23 @@ export interface AgentBotAuth {
 export async function getAgentBotAuth(clawAgentId: string | undefined | null, workspaceId?: string | null): Promise<AgentBotAuth | null> {
   if (!clawAgentId) return null;
   try {
-    let principal;
+    let install;
     if (workspaceId) {
-      principal = await findPrincipalForAgent(clawAgentId, workspaceId);
+      install = await findAgentInstall(clawAgentId, workspaceId);
     } else {
-      const all = await findActivePrincipalsForAgent(clawAgentId);
+      const all = await findAgentInstalls(clawAgentId);
       if (all.length > 1) {
         log.warn(`[spaces-bot] agent=${clawAgentId} is in ${all.length} workspaces and no workspace was given; not posting`);
         return null;
       }
-      principal = all[0] ?? null;
+      install = all[0] ?? null;
     }
-    if (!principal || principal.status !== "ACTIVE") {
+    if (!install) {
       log.warn(`[spaces-bot] agent=${clawAgentId} is not added to ${workspaceId ? `workspace ${workspaceId}` : "any workspace"}; not posting`);
       return null;
     }
-    const auth = await getAgentAuth({ principalId: principal.id });
-    return { token: auth.agentToken, botUserId: principal.botUserId, principalId: principal.id, workspaceId: principal.workspaceId };
+    const auth = await getAgentAuth(install);
+    return { token: auth.agentToken, botUserId: install.botUserId, appId: install.appId, workspaceId: install.workspaceId };
   } catch (err) {
     log.warn(`[spaces-bot] bot token failed agent=${clawAgentId}:`, err instanceof Error ? err.message : err);
     return null;
