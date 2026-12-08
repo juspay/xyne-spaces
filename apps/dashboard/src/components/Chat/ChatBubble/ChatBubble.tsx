@@ -1062,7 +1062,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   const clawApprovalButton = clawApproval ? (
     <ClawDeviceApproval
       label='Set up passkey and run'
-      doneText="Approved. The agent is picking up your message."
+      doneText='Approved. The agent is picking up your message.'
       onApproved={() => startAfterApproval(clawApproval)}
     />
   ) : null;

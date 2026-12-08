@@ -47,11 +47,9 @@ export function TurnErrorCard({
           )}
           {errorInfo.code === 'CLAW_DEVICE_REQUIRED' && onApproveAndResend ? (
             <ClawDeviceApproval onApproved={onApproveAndResend} />
-          ) : errorInfo.code === 'CLAW_DEVICE_REQUIRED' || errorInfo.code === 'CLAW_HISTORY_LOCKED' ? (
-            <ClawDeviceApproval
-              label='Approve this browser'
-              onApproved={reloadChat}
-            />
+          ) : errorInfo.code === 'CLAW_DEVICE_REQUIRED' ||
+            errorInfo.code === 'CLAW_HISTORY_LOCKED' ? (
+            <ClawDeviceApproval label='Approve this browser' onApproved={reloadChat} />
           ) : null}
           {errorInfo.rawError && (
             <details className='mt-2'>
