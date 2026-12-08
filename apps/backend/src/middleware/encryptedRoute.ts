@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppError } from '@/middleware/errorHandler';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
+import { fieldsWithFacts, recordApiFactsDerived, recordApiFactsError } from '@/services/otel/apiMetrics';
 import { logger } from '@/utils/logger';
 import {
   derivedFactsSchema,
@@ -207,6 +208,7 @@ async function transformRequestBody(
           path: sanitizeForLog(req.path),
           issues: parsedDerived.error.issues,
         });
+        recordApiFactsError({ side: 'body', source: 'enc-rust' });
         getCryptoOperations().add(1, {
           operation: 'transform_request_body',
           status: 'error',
@@ -221,6 +223,7 @@ async function transformRequestBody(
       }
       req.derived = parsedDerived.data;
     }
+    recordApiFactsDerived({ side: 'body', source: 'enc-rust', columns: fieldsWithFacts(req.derived) });
 
     logger.info('[encryptedRoute] request body transformed', {
       method: sanitizeForLog(req.method),
@@ -234,6 +237,7 @@ async function transformRequestBody(
     // contract drift): it carries a `code`, and goes to the client as the service sent it.
     const { status, body } = error as { status?: unknown; body?: unknown };
     const code = (body as { code?: unknown } | undefined)?.code;
+    recordApiFactsError({ side: 'body', source: 'enc-rust' });
     if (typeof status === 'number' && typeof code === 'string') {
       getCryptoOperations().add(1, {
         operation: 'transform_request_body',
