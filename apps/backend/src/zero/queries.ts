@@ -3366,6 +3366,9 @@ export const queries: AnyQueryRegistry = defineQueries({
       // (optionally a specific createdByUserId).
       creatorFilter: z.enum(['me', 'others']).optional(),
       createdByUserId: z.string().optional(),
+      // The "Add existing canvas" picker: bring each canvas's folder and channel, to show
+      // where it lives.
+      withLocation: z.boolean().optional(),
     }),
     ({ ctx, args }) => {
       const isBackward = args.direction === 'backward';
@@ -3398,10 +3401,9 @@ export const queries: AnyQueryRegistry = defineQueries({
         );
       }
 
+      const rows = query.limit(args.limit).related('participants');
       return includeCurrentUserCanvasStatus(
-        query
-          .limit(args.limit)
-          .related('participants'),
+        args.withLocation ? rows.related('folder').related('channel') : rows,
         ctx.userID,
       );
     }
@@ -4223,12 +4225,16 @@ export const queries: AnyQueryRegistry = defineQueries({
         query = query.where('folderId', 'IS', null);
       }
 
+      const visible = applyCanvasVisibilityQueryFilter(
+        query,
+        ctx.userID,
+        resolvedScope !== 'personal_root',
+      ).orderBy('updatedAt', 'desc');
+      // The channel Canvas tab (the only 'channel' scope caller) reads each canvas's
+      // sharing, to tell who may drag it into a folder. Only canvases the viewer can see
+      // come back, so only their sharing does.
       return includeCurrentUserCanvasStatus(
-        applyCanvasVisibilityQueryFilter(
-          query,
-          ctx.userID,
-          resolvedScope !== 'personal_root',
-        ).orderBy('updatedAt', 'desc'),
+        resolvedScope === 'channel' ? visible.related('participants') : visible,
         ctx.userID,
       );
     }
@@ -4336,8 +4342,23 @@ export const queries: AnyQueryRegistry = defineQueries({
     z.object({
       channelId: z.string(),
     }),
-    ({ args: { channelId } }) => {
-      return zql.canvas_folders.where('channelId', channelId).orderBy('name', 'asc');
+    ({ ctx, args: { channelId } }) => {
+      // A folder holds no access of its own, so its name is shown only to people
+      // who can see something in it: its managers (creator, channel admins) or
+      // anyone with access to at least one of its canvases. Empty folders are
+      // therefore visible to managers only.
+      return zql.canvas_folders
+        .where('channelId', channelId)
+        .where(({ or, cmp, exists }) =>
+          or(
+            cmp('createdBy', ctx.userID),
+            exists('channelParticipants', p =>
+              p.where('userId', ctx.userID).where('role', ChannelRole.ADMIN),
+            ),
+            exists('canvases', c => applyCanvasVisibilityQueryFilter(c, ctx.userID)),
+          ),
+        )
+        .orderBy('name', 'asc');
     }
   ),
   projectCanvasFolders: defineQuery(

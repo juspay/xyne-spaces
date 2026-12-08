@@ -409,6 +409,13 @@ class CanvasAuthService {
       /** Canvas.title is sealed: a composed box is stored as it is. */
       title?: string | UnreadableString;
       metadata?: Record<string, unknown>;
+      /**
+       * Share the new canvas with its home channel as VIEWER, so everyone in
+       * the channel can open it while General access stays Restricted. Set only
+       * by the channel Canvas tab / Canvases page; other creators (call notes,
+       * composer, recordings) leave it off.
+       */
+      grantChannelViewer?: boolean;
     }
   ): Promise<void> {
     try {
@@ -519,6 +526,32 @@ class CanvasAuthService {
       ]);
 
       logger.info(`Auto-created canvas ${canvasId} for user ${userId}`);
+
+      // Share with the home channel as VIEWER: the same row the share dialog's
+      // addChannelParticipant writes, so it shows in "Who has access" and can be
+      // changed or removed there. Written after the transaction because the
+      // CanvasParticipant write ACL only admits it once the canvas and its
+      // creator's OWNER row exist. A failure leaves the canvas private to its
+      // creator (the old behaviour) rather than failing the create.
+      if (options?.grantChannelViewer && resolvedChannelId) {
+        try {
+          await db.canvasParticipant.create({
+            data: {
+              canvasId,
+              channelId: resolvedChannelId,
+              workspaceId,
+              role: CanvasRole.VIEWER,
+              canvasConnectId: connectId,
+            },
+          });
+        } catch (shareError) {
+          logger.error('[CanvasAuthService] Failed to share new canvas with its channel', {
+            canvasId,
+            channelId: resolvedChannelId,
+            error: shareError,
+          });
+        }
+      }
 
       // Queue Vespa indexing for the canvas
       try {

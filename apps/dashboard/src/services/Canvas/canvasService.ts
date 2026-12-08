@@ -18,6 +18,8 @@ export interface CreateCollaborativeCanvasRequest {
   channelId?: string;
   projectId?: string;
   folderId?: string;
+  /** Share the new canvas with its home channel as Viewer (channel Canvas tab only). */
+  grantChannelViewer?: boolean;
 }
 
 export interface YSweetAuthToken {
@@ -96,6 +98,7 @@ export class CanvasService {
       projectId: request.projectId,
       folderId: request.folderId,
       title: request.title || 'Untitled Canvas',
+      ...(request.grantChannelViewer ? { grantChannelViewer: true } : {}),
       tokenType: 'none',
     });
     return response.data;

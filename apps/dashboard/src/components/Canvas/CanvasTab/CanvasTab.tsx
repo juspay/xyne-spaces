@@ -17,9 +17,13 @@ import { canvasService } from '../../../services/Canvas/canvasService';
 import { toast } from 'sonner';
 import { Button } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
-import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import Input from '../../ui/Input';
 import { ChannelCanvasList } from '../ChannelCanvasList';
+import {
+  NO_CHANNEL_CANVAS_FILTERS,
+  OTHER_CANVASES_LABEL,
+  type ChannelCanvasListFilters,
+} from '../ChannelCanvasList/channelCanvasListOptions';
 import { CanvasDeleteModal } from '../CanvasDeleteModal';
 import { CanvasShareModal } from '../CanvasShareModal';
 import {
@@ -32,8 +36,8 @@ import {
   AudioLines,
   ArrowLeft,
   Archive,
-  Eye,
-  EyeOff,
+  ChevronDown,
+  FilePlus2,
   Folder,
   FolderPlus,
   GitCompare,
@@ -43,7 +47,6 @@ import {
   PhoneCall,
   Plus,
   RotateCcw,
-  Star,
 } from 'lucide-react';
 import { useZero } from '../../../hooks/useZero';
 import { v4 as uuidv4 } from 'uuid';
@@ -52,6 +55,13 @@ import { ReadonlyJSONObject } from '@rocicorp/zero';
 import { PresentToolbar } from 'blocknote-layout-extensions';
 import { mutators } from '../../../zero/mutators';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../../ui/dropdown-menu';
+import type { PickerCanvas } from '../ChannelCanvasList/AddExistingCanvasPicker';
 import { useChannel } from '../../../hooks/useChannels';
 import { useIsDmReadOnly } from '../../../hooks/useIsDmReadOnly';
 import { useCurrentUserGroupIds } from '../../../hooks/useUserGroup';
@@ -59,6 +69,7 @@ import {
   filterExcludedCallGeneratedCanvases,
   filterExcludedRecordingGeneratedCanvases,
   getCanvasCallId,
+  isExcludedCallGeneratedCanvas,
   isExcludedRecordingGeneratedCanvas,
   isRecordingCanvas,
 } from '../canvasFilters';
@@ -134,10 +145,15 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
   const { isMobile } = usePlatform();
   const z = useZero();
   const { filter: activeFilter, setFilter: setActiveFilter } = usePersistedCanvasPreferences();
-  const [excludeCallGeneratedCanvases, setExcludeCallGeneratedCanvases] = useState(true);
-  const [onlyRecordingGeneratedCanvases, setOnlyRecordingGeneratedCanvases] = useState(false);
-  const [showStarredOnly, setShowStarredOnly] = useState(false);
-  const [onlyArchivedCanvases, setOnlyArchivedCanvases] = useState(false);
+  // The Filters menu. Each one narrows the list; system generated and recording
+  // canvases are left out unless their filter is on.
+  const [listFilters, setListFilters] =
+    useState<ChannelCanvasListFilters>(NO_CHANNEL_CANVAS_FILTERS);
+  const updateListFilters = useCallback(
+    (change: Partial<ChannelCanvasListFilters>): void =>
+      setListFilters(previous => ({ ...previous, ...change })),
+    [],
+  );
   const [view, setView] = useState<'list' | 'editor'>('list');
   const channel = useChannel(channelId);
   // Deactivated 1:1 DM archive → no canvas creation (folder or file).
@@ -152,7 +168,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
     queries.hierarchyCanvases({
       scope: 'channel',
       channelId,
-      onlyArchived: onlyArchivedCanvases,
+      onlyArchived: listFilters.archived,
     }),
     { enabled: view === 'list' },
   );
@@ -165,16 +181,20 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
     () => (isCanvasArray(canvasList) ? canvasList : []),
     [canvasList],
   );
-  const canvases = useMemo(
-    () =>
-      onlyRecordingGeneratedCanvases
-        ? canvasItems.filter(isExcludedRecordingGeneratedCanvas)
-        : filterExcludedRecordingGeneratedCanvases(
-            filterExcludedCallGeneratedCanvases(canvasItems, excludeCallGeneratedCanvases),
-            true,
-          ),
-    [canvasItems, excludeCallGeneratedCanvases, onlyRecordingGeneratedCanvases],
-  );
+  const canvases = useMemo(() => {
+    const { systemGenerated, recording } = listFilters;
+    if (!systemGenerated && !recording) {
+      return filterExcludedRecordingGeneratedCanvases(
+        filterExcludedCallGeneratedCanvases(canvasItems, true),
+        true,
+      );
+    }
+    return canvasItems.filter(
+      item =>
+        (systemGenerated && isExcludedCallGeneratedCanvas(item)) ||
+        (recording && isExcludedRecordingGeneratedCanvas(item)),
+    );
+  }, [canvasItems, listFilters]);
   const folders = useMemo(() => (zeroFolders as CanvasFolder[] | undefined) ?? [], [zeroFolders]);
   const [canvas, setCanvas] = useState<Canvas | null>(null);
   const [openCommentCount, setOpenCommentCount] = useState(0);
@@ -233,6 +253,23 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
       return getStrongestCanvasRole([targetCanvas.accessLevel, ...inheritedRoles]);
     },
     [channelId, currentUserGroupIds, isChannelAdmin, user?.id],
+  );
+
+  // Who can move a canvas into a folder: the same rule as the server (canvas.update): its
+  // creator, channel admins, and a direct Editor or Owner. Access through a group or a
+  // channel doesn't count there, so it doesn't here. Sharing comes with the list's rows.
+  const canMoveCanvas = useCallback(
+    (target: Canvas): boolean => {
+      if (isChannelAdmin || target.createdBy === user?.id) return true;
+      const participants =
+        (target as Canvas & { participants?: CanvasParticipant[] }).participants ?? [];
+      return participants.some(
+        participant =>
+          participant.userId === user?.id &&
+          (participant.role === CanvasRole.EDITOR || participant.role === CanvasRole.OWNER),
+      );
+    },
+    [isChannelAdmin, user?.id],
   );
 
   // Reset state when channelId changes
@@ -535,6 +572,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
         id: newCanvasId,
         title: 'Untitled Canvas',
         channelId,
+        grantChannelViewer: true,
       });
 
       // Optimistic update
@@ -606,6 +644,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
         channelId,
         folderId: folder.id,
         ...(folder.projectId ? { projectId: folder.projectId } : {}),
+        grantChannelViewer: true,
       });
 
       const now = Date.now();
@@ -827,12 +866,72 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
           throw new Error(serverResult.error.message || 'Failed to move canvas');
         }
 
-        toast.success(folderId ? 'Canvas moved to folder' : 'Canvas moved to channel root');
+        toast.success(
+          folderId ? 'Canvas moved to folder' : `Canvas moved to ${OTHER_CANVASES_LABEL}`,
+        );
       } catch (error) {
         toast.error('Failed to move canvas', {
           description: error instanceof Error ? error.message : 'Please try again.',
         });
       }
+    },
+    [channelId, isChannelArchived, z],
+  );
+
+  // "+ Add canvas" → "Add existing canvas": move each picked canvas into the folder (and so
+  // into this channel). The server re-checks every one (edit access, channel membership).
+  const handleAddExistingCanvases = useCallback(
+    async (folder: CanvasFolder, picked: PickerCanvas[]): Promise<string[]> => {
+      if (isChannelArchived) {
+        toast.error('Cannot add canvases', { description: 'This channel is archived.' });
+        return picked.map(target => target.id);
+      }
+      const results = await Promise.allSettled(
+        picked.map(async target => {
+          const serverResult = await z.mutate(
+            mutators.canvas.update({
+              id: target.id,
+              folderId: folder.id,
+              channelId,
+              timestamp: Date.now(),
+            }),
+          ).server;
+          if (serverResult.type === 'error') {
+            throw new Error(serverResult.error.message || 'Failed to add canvas');
+          }
+          return target;
+        }),
+      );
+      const added = results.flatMap(result =>
+        result.status === 'fulfilled' ? [result.value] : [],
+      );
+      const failed = results.flatMap(result =>
+        result.status === 'rejected' ? [result.reason as unknown] : [],
+      );
+      const failedIds = picked.flatMap((target, index) =>
+        results[index]?.status === 'rejected' ? [target.id] : [],
+      );
+      // Private canvases the channel isn't shared on stay hidden from its members.
+      const hiddenFromChannel = added.filter(
+        target =>
+          target.visibility !== CanvasVisibility.PUBLIC &&
+          !(target.participants ?? []).some(participant => participant.channelId === channelId),
+      ).length;
+      const plural = (count: number): string => `${count} canvas${count === 1 ? '' : 'es'}`;
+      if (added.length > 0) {
+        toast.success(`Added ${plural(added.length)} to ${folder.name}`, {
+          ...(hiddenFromChannel > 0 && {
+            description: `${hiddenFromChannel === 1 ? '1 is' : `${hiddenFromChannel} are`} private: only people with access will see ${hiddenFromChannel === 1 ? 'it' : 'them'}.`,
+          }),
+        });
+      }
+      if (failed.length > 0) {
+        const first = failed[0];
+        toast.error(`Couldn't add ${plural(failed.length)}`, {
+          description: first instanceof Error ? first.message : 'Please try again.',
+        });
+      }
+      return failedIds;
     },
     [channelId, isChannelArchived, z],
   );
@@ -873,146 +972,48 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
             <h3 className='text-lg font-semibold text-foreground' data-testid='canvas-list-header'>
               Channel Canvases
             </h3>
-            <div className='flex h-9 max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-background p-0.5 shadow-xs'>
-              <Tooltip
-                content={showStarredOnly ? 'Show all items' : 'Show starred only'}
-                className='px-2 py-1 text-[10px]'
-              >
-                <button
-                  type='button'
-                  aria-label='Starred only'
-                  aria-pressed={showStarredOnly}
-                  className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-                    showStarredOnly
-                      ? 'bg-amber-50 text-amber-600'
-                      : 'text-muted-foreground hover:bg-accent'
-                  }`}
-                  onClick={() => setShowStarredOnly(prev => !prev)}
-                  data-track-category='CANVAS'
-                  data-track-name='TOGGLE_CHANNEL_STARRED_CANVAS_FILTER'
-                >
-                  <Star
-                    size={16}
-                    className={showStarredOnly ? 'fill-amber-400 text-amber-500' : undefined}
-                  />
-                </button>
-              </Tooltip>
-              <Tooltip
-                content={
-                  excludeCallGeneratedCanvases ? 'Show system generated' : 'Hide system generated'
-                }
-                className='px-2 py-1 text-[10px]'
-              >
-                <button
-                  type='button'
-                  className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-                    excludeCallGeneratedCanvases
-                      ? 'bg-muted text-foreground'
-                      : 'text-muted-foreground hover:bg-accent'
-                  }`}
-                  onClick={() => setExcludeCallGeneratedCanvases(prev => !prev)}
-                  aria-label={
-                    excludeCallGeneratedCanvases
-                      ? 'Show system generated canvases'
-                      : 'Hide system generated canvases'
-                  }
-                  aria-pressed={excludeCallGeneratedCanvases}
-                  data-track-category='CANVAS'
-                  data-track-name='TOGGLE_CHANNEL_SYSTEM_GENERATED_CANVAS_FILTER'
-                >
-                  {excludeCallGeneratedCanvases ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </Tooltip>
-              <Tooltip
-                content={
-                  onlyRecordingGeneratedCanvases
-                    ? 'Show all canvases'
-                    : 'Show only recording canvases'
-                }
-                className='px-2 py-1 text-[10px]'
-              >
-                <button
-                  type='button'
-                  className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-                    onlyRecordingGeneratedCanvases
-                      ? 'bg-primary/10 text-primary'
-                      : 'text-muted-foreground hover:bg-accent'
-                  }`}
-                  onClick={() => setOnlyRecordingGeneratedCanvases(prev => !prev)}
-                  aria-label={
-                    onlyRecordingGeneratedCanvases
-                      ? 'Show all canvases'
-                      : 'Show only recording canvases'
-                  }
-                  aria-pressed={onlyRecordingGeneratedCanvases}
-                  data-track-category='CANVAS'
-                  data-track-name='TOGGLE_CHANNEL_RECORDING_CANVAS_FILTER'
-                >
-                  <AudioLines size={16} />
-                </button>
-              </Tooltip>
-              <Tooltip
-                content={onlyArchivedCanvases ? 'Show all canvases' : 'Show only archived canvases'}
-                className='px-2 py-1 text-[10px]'
-              >
-                <button
-                  type='button'
-                  className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-                    onlyArchivedCanvases
-                      ? 'bg-primary/10 text-primary'
-                      : 'text-muted-foreground hover:bg-accent'
-                  }`}
-                  onClick={() => setOnlyArchivedCanvases(prev => !prev)}
-                  aria-label={
-                    onlyArchivedCanvases ? 'Show all canvases' : 'Show only archived canvases'
-                  }
-                  aria-pressed={onlyArchivedCanvases}
-                  data-track-category='CANVAS'
-                  data-track-name='TOGGLE_CHANNEL_ARCHIVED_CANVAS_FILTER'
-                >
-                  <Archive size={16} />
-                </button>
-              </Tooltip>
-              {!isDmReadOnly && (
-                <>
-                  <div className='mx-1 h-5 w-px shrink-0 bg-border' aria-hidden='true' />
+            {!isDmReadOnly && (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
                   <Button
-                    variant='outline'
-                    size='sm'
-                    className='h-7 shrink-0 gap-1.5 px-2.5 text-xs'
-                    onClick={openCreateFolderDialog}
-                    disabled={isCreatingFolder || isChannelArchived}
+                    className='shrink-0 gap-1.5'
+                    disabled={isCreatingCanvas || isCreatingFolder || isChannelArchived}
+                    data-testid='channel-canvas-new-menu'
                     data-track-category='CANVAS'
-                    data-track-name='Create_Channel_Folder'
+                    data-track-name='Open_Channel_Canvas_New_Menu'
                     data-track-metadata={JSON.stringify({ channelId })}
                   >
-                    {isCreatingFolder ? (
-                      <Loader2 size={14} className='animate-spin' />
+                    {isCreatingCanvas || isCreatingFolder ? (
+                      <Loader2 size={16} className='animate-spin' />
                     ) : (
-                      <FolderPlus size={14} />
+                      <Plus size={16} />
                     )}
-                    {isCreatingFolder ? 'Creating...' : 'Folder'}
+                    {isCreatingCanvas || isCreatingFolder ? 'Creating...' : 'New'}
+                    <ChevronDown size={16} className='opacity-80' />
                   </Button>
-                  <Button
-                    variant='default'
-                    size='sm'
-                    className='h-7 shrink-0 gap-1.5 px-2.5 text-xs'
-                    onClick={() => void handleCreateCanvas()}
-                    disabled={isCreatingCanvas || isChannelArchived}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align='end' className='min-w-[180px]'>
+                  <DropdownMenuItem
+                    onSelect={() => void handleCreateCanvas()}
                     data-track-category='CANVAS'
                     data-track-name='Create_Canvas'
                     data-track-metadata={JSON.stringify({ channelId })}
                   >
-                    {isCreatingCanvas ? (
-                      <Loader2 size={14} className='animate-spin' />
-                    ) : (
-                      <Plus size={14} />
-                    )}
-                    {isCreatingCanvas ? 'Creating...' : 'Canvas'}
-                  </Button>
-                </>
-              )}
-            </div>
+                    <FilePlus2 className='size-4' />
+                    New canvas
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={openCreateFolderDialog}
+                    data-track-category='CANVAS'
+                    data-track-name='Create_Channel_Folder'
+                    data-track-metadata={JSON.stringify({ channelId })}
+                  >
+                    <FolderPlus className='size-4' />
+                    New folder
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
           <div className='flex-1 overflow-hidden'>
             <ChannelCanvasList
@@ -1035,19 +1036,23 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
               }}
               activeFilter={activeFilter}
               onFilterChange={setActiveFilter}
+              filters={listFilters}
+              onFiltersChange={updateListFilters}
               selectedCanvasId={canvas?.id}
               {...(!isDmReadOnly && {
-                onCreateCanvasInFolder: (folder: CanvasFolder) => {
+                onCreateCanvasInFolder: (folder: CanvasFolder): void => {
                   void handleCreateCanvasInFolder(folder);
                 },
               })}
               onDeleteFolder={handleDeleteFolder}
               canManageAllFolders={isChannelAdmin}
               isCreatingCanvas={isCreatingCanvas}
-              showStarredOnly={showStarredOnly}
               onToggleStar={handleToggleStar}
               onArchiveToggle={handleArchiveToggleCanvas}
               onMoveCanvas={handleMoveCanvas}
+              channelId={channelId}
+              {...(!isDmReadOnly && { onAddExistingCanvases: handleAddExistingCanvases })}
+              canMoveCanvas={canMoveCanvas}
               moveDisabled={isChannelArchived}
             />
           </div>
