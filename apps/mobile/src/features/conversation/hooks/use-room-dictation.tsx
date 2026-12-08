@@ -56,6 +56,8 @@ export function useRoomDictation(): { status: DictationStatus; controls: RoomDic
 
   const dictation = useDictation(text, setText, { permissionMessage: PERMISSION_MESSAGE });
   const latest = useLatestRef(dictation);
+  // Asking for the microphone, even when already granted, briefly backgrounds the app on Android.
+  const starting = useRef(false);
 
   const onNativeText = useCallback(
     (next: string): void => {
@@ -77,7 +79,7 @@ export function useRoomDictation(): { status: DictationStatus; controls: RoomDic
   useFocusEffect(useCallback(() => (): void => latest.current.interrupt(), [latest]));
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'background') latest.current.interrupt();
+      if (state === 'background' && !starting.current) latest.current.interrupt();
     });
     return (): void => subscription.remove();
   }, [latest]);
@@ -90,7 +92,10 @@ export function useRoomDictation(): { status: DictationStatus; controls: RoomDic
         pending.current = [];
         // Focus so the words show in the field as they are heard.
         inputRef.current?.focus();
-        void latest.current.start();
+        starting.current = true;
+        void latest.current.start().finally(() => {
+          starting.current = false;
+        });
       },
       stop: (): void => void latest.current.stop(),
       cancel: (): void => latest.current.cancel(),
