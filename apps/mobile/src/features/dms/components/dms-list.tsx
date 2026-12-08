@@ -4,7 +4,7 @@ import { type LegendListRef } from '@legendapp/list/react-native';
 import { useCallback, useMemo, useRef, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
-import { useUniwind } from 'uniwind';
+import { useRecycledRowsThemeKey } from '@/src/design-system';
 
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
 
@@ -89,7 +89,7 @@ e
 
   useReportTabReady('dms', !(isLoading && isEmpty));
 
-  const { theme } = useUniwind();
+  const themeKey = useRecycledRowsThemeKey();
   const bottomInset = useFabClearance();
   // The header floats over the list, so the first row starts below it.
   const headerHeight = useScreenHeaderHeight();
@@ -212,7 +212,7 @@ e
         drawDistance={700}
         // Recycled rows keep their component instance, so a theme switch would
         // otherwise leave resolved colors from the old theme on screen.
-        extraData={theme}
+        extraData={themeKey}
         ListHeaderComponent={<DmsFilterBar />}
         ListEmptyComponent={empty}
         ListFooterComponent={footer}

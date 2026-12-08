@@ -1,5 +1,8 @@
 import { useValue } from '@legendapp/state/react';
 
+import { useUniwind } from 'uniwind';
+
+import { hasNativeColours } from './engine/native-colours';
 import { theme$, type ModePreference } from './state/store';
 import type { Theme, ThemeId, ThemeMode } from './tokens/palettes';
 
@@ -38,4 +41,17 @@ export function useIsDark(): boolean {
 /** The whole resolved theme, for the rare consumer that needs its roles in JS. */
 export function useTheme(): Theme {
   return useValue(theme$.active);
+}
+
+/**
+ * What a list that recycles its rows passes in `extraData`, so a theme change
+ * re-renders rows that would otherwise keep colours resolved for the old one.
+ * Nothing where the native engine recolours them: then a theme change renders
+ * no rows at all.
+ */
+export function useRecycledRowsThemeKey(): string | undefined {
+  // The engine is installed before the first render and never changes, so
+  // every render takes the same branch.
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  return hasNativeColours() ? undefined : useUniwind().theme;
 }

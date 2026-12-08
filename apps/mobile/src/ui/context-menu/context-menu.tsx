@@ -16,7 +16,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { useCSSVariable } from 'uniwind';
+import { useCSSVariable, useNativeCSSVariable } from 'uniwind';
 import { ChevronRight } from 'lucide-react-native';
 
 import Animated, { Easing, FadeInUp } from 'react-native-reanimated';
@@ -96,8 +96,23 @@ function Trigger({
   const { open, isOpen } = useContextMenuState('ContextMenu.Trigger');
   const ref = useRef<View>(null);
 
-  const highlight = useCSSVariable('--color-spaces-state-pressed') as string;
+  // A list mounts one per row, so a theme change recolours the ripple
+  // natively rather than rendering every row.
+  const pressed = useNativeCSSVariable('--color-spaces-state-pressed', 'rippleColor');
+  const highlight = pressed.value as string;
   const ripple = highlight;
+  const pressedRef = pressed.ref;
+  const setRef = useCallback(
+    (node: View | null) => {
+      ref.current = node;
+      const release = pressedRef(node);
+      return (): void => {
+        ref.current = null;
+        release?.();
+      };
+    },
+    [pressedRef],
+  );
 
   const handleLongPress = useCallback(() => {
     ref.current?.measureInWindow((x, y, width, height) => {
@@ -108,7 +123,7 @@ function Trigger({
 
   return (
     <Pressable
-      ref={ref}
+      ref={setRef}
       disabled={disabled}
       /*
        * Android draws a ripple; iOS has none, so it gets the same wash as a

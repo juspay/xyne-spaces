@@ -91,6 +91,9 @@ patchedDependencies:
   expo-video@57.0.2:
     hash: 621ce68e00897450549ee10c5715a9106648b886e8b4ed1975cb390d22d4e819
     path: patches/expo-video+57.0.2.patch
+  lucide-react-native@0.575.0:
+    hash: 89c59e8e89c4159b8ae5f9c81e9fa1b6d46b5a8f167f932c9df22c9bcb8050e9
+    path: patches/lucide-react-native+0.575.0.patch
   react-native-callkeep@4.3.16:
     hash: 76fe8d8b855a4584dda13e194720845db75d9afa849137dc3b5890aaf6d18832
     path: patches/react-native-callkeep+4.3.16.patch
@@ -106,6 +109,9 @@ patchedDependencies:
   react-native-webview@13.16.1:
     hash: 96cf9a54e33010bdc799274091d32ed3fe99e7047cf7afc742085dac8b1d9342
     path: patches/react-native-webview+13.16.1.patch
+  uniwind@1.14.0:
+    hash: 4838becf7e8a140523e75621e8cf94a52d0a1d6850e7fbd341838313b8b2575d
+    path: patches/uniwind+1.14.0.patch
 
 importers:
 
@@ -323,7 +329,7 @@ importers:
         version: 2.21.0(@types/dom-mediacapture-record@1.0.22)
       lucide-react-native:
         specifier: 0.575.0
-        version: 0.575.0(react-native-svg@15.15.4(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
+        version: 0.575.0(patch_hash=89c59e8e89c4159b8ae5f9c81e9fa1b6d46b5a8f167f932c9df22c9bcb8050e9)(react-native-svg@15.15.4(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
       morphlet:
         specifier: 0.1.3
         version: 0.1.3(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
@@ -434,7 +440,7 @@ importers:
         version: 0.9.0
       uniwind:
         specifier: 1.14.0
-        version: 1.14.0(@expo/metro-config@57.0.14(expo@57.0.32)(typescript@6.0.3))(metro-cache@0.84.6)(metro-transform-worker@0.84.6)(metro@0.84.6)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)(tailwindcss@4.3.3)
+        version: 1.14.0(patch_hash=4838becf7e8a140523e75621e8cf94a52d0a1d6850e7fbd341838313b8b2575d)(@expo/metro-config@57.0.14(expo@57.0.32)(typescript@6.0.3))(metro-cache@0.84.6)(metro-transform-worker@0.84.6)(metro@0.84.6)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)(tailwindcss@4.3.3)
       uuid:
         specifier: 14.0.2
         version: 14.0.2
@@ -17185,7 +17191,7 @@ snapshots:
     dependencies:
       yallist: 3.1.1
 
-  lucide-react-native@0.575.0(react-native-svg@15.15.4(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3):
+  lucide-react-native@0.575.0(patch_hash=89c59e8e89c4159b8ae5f9c81e9fa1b6d46b5a8f167f932c9df22c9bcb8050e9)(react-native-svg@15.15.4(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3):
     dependencies:
       react: 19.2.3
       react-native: 0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3)
@@ -19304,7 +19310,7 @@ snapshots:
 
   universalify@0.2.0: {}
 
-  uniwind@1.14.0(@expo/metro-config@57.0.14(expo@57.0.32)(typescript@6.0.3))(metro-cache@0.84.6)(metro-transform-worker@0.84.6)(metro@0.84.6)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)(tailwindcss@4.3.3):
+  uniwind@1.14.0(patch_hash=4838becf7e8a140523e75621e8cf94a52d0a1d6850e7fbd341838313b8b2575d)(@expo/metro-config@57.0.14(expo@57.0.32)(typescript@6.0.3))(metro-cache@0.84.6)(metro-transform-worker@0.84.6)(metro@0.84.6)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)(tailwindcss@4.3.3):
     dependencies:
       '@tailwindcss/node': 4.3.3
       '@tailwindcss/oxide': 4.3.3

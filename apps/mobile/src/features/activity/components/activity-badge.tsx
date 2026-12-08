@@ -13,9 +13,10 @@ import {
 } from 'lucide-react-native';
 import { memo, type ReactElement } from 'react';
 import { View } from 'react-native';
-import { useCSSVariable } from 'uniwind';
+import { useNativeCSSVariable } from 'uniwind';
 
 import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/reaction-emoji-display';
+import { ThemedIcon } from '@/src/ui/themed-icon';
 
 import { ACTIVITY_BADGE_ICON_SIZE, ACTIVITY_BADGE_SIZE } from '../constants';
 import type { ActivityBadgeKind } from '../model/row';
@@ -86,22 +87,28 @@ export const ActivityBadge = memo(function ActivityBadge({
   reactionEmoji,
 }: ActivityBadgeProps): ReactElement {
   const tone = TONES[kind];
-  const background = useCSSVariable(tone.bg) as string;
-  const foreground = useCSSVariable(tone.fg) as string;
+  // Both recoloured natively on a theme change, so a list never renders for it.
+  const background = useNativeCSSVariable(tone.bg, 'backgroundColor');
 
   return (
     <View
+      ref={background.ref}
       className='items-center justify-center rounded-full'
       style={{
         width: ACTIVITY_BADGE_SIZE,
         height: ACTIVITY_BADGE_SIZE,
-        backgroundColor: background,
+        backgroundColor: background.value as string,
       }}
     >
       {kind === 'reaction' && reactionEmoji ? (
         <ReactionEmojiDisplay emojiName={reactionEmoji} size={ACTIVITY_BADGE_ICON_SIZE} />
       ) : (
-        <tone.Icon size={ACTIVITY_BADGE_ICON_SIZE} color={foreground} strokeWidth={2.4} />
+        <ThemedIcon
+          icon={tone.Icon}
+          colorVariable={tone.fg}
+          size={ACTIVITY_BADGE_ICON_SIZE}
+          strokeWidth={2.4}
+        />
       )}
     </View>
   );

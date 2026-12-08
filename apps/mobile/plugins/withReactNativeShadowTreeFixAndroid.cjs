@@ -13,6 +13,10 @@ const STARTUP_FIX = `
     val previouslyAccessedFlags = com.facebook.react.internal.featureflags.ReactNativeFeatureFlags.dangerouslyForceOverride(
       object : com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsProvider by startupFlags {
         override fun fixFindShadowNodeByTagRaceCondition(): Boolean = true
+        // The theme engine recolours views in commits of its own. This re-points
+        // React's node references at them, so React's next commit builds on the
+        // recoloured views instead of putting the old colours back.
+        override fun updateRuntimeShadowNodeReferencesOnCommitThread(): Boolean = true
       }
     )
     android.util.Log.d("FabricTreeLifetimeFix", "Startup flags accessed before override: $previouslyAccessedFlags")

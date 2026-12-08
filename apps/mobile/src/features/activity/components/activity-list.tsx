@@ -4,7 +4,7 @@ import { type LegendListRef } from '@legendapp/list/react-native';
 import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import { View, type LayoutChangeEvent } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
-import { useUniwind } from 'uniwind';
+import { useRecycledRowsThemeKey } from '@/src/design-system';
 
 import { ActivityLoadingSkeleton } from '@/src/components/activity';
 import { ListEmptyState } from '@/src/components/ui/empty-state';
@@ -128,7 +128,7 @@ export function ActivityList(): ReactElement {
 
   useReportTabReady('activity', !isLoading);
 
-  const { theme } = useUniwind();
+  const themeKey = useRecycledRowsThemeKey();
   const viewMode = useValue(appliedActivityPreferences$.viewMode);
   const bottomInset = useFabClearance();
   const headerHeight = useScreenHeaderHeight();
@@ -169,7 +169,7 @@ export function ActivityList(): ReactElement {
           // would otherwise leave resolved colors from the old theme on screen.
           // The view mode changes which rows carry attachments, and with it
           // their item type.
-          extraData={`${theme}:${viewMode}`}
+          extraData={`${themeKey ?? ''}:${viewMode}`}
           ListHeaderComponent={<ActivityFilterBar />}
           ListEmptyComponent={empty}
           ListFooterComponent={footer}

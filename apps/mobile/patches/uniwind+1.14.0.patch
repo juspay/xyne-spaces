@@ -1,0 +1,909 @@
+diff --git a/dist/common/core/nativeColourSink.js b/dist/common/core/nativeColourSink.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..7466fe2c27850ce77a0e1b00884b1961f6eb883b
+--- /dev/null
++++ b/dist/common/core/nativeColourSink.js
+@@ -0,0 +1,13 @@
++"use strict";
++
++Object.defineProperty(exports, "__esModule", {
++  value: true
++});
++exports.setNativeColourSink = exports.getNativeColourSink = void 0;
++let sink = null;
++const setNativeColourSink = next => {
++  sink ??= next;
++};
++exports.setNativeColourSink = setNativeColourSink;
++const getNativeColourSink = () => sink;
++exports.getNativeColourSink = getNativeColourSink;
+diff --git a/dist/common/hooks/useNativeCSSVariable.js b/dist/common/hooks/useNativeCSSVariable.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..865d434942e12a871b2a01eb7284f7e4a95e654f
+--- /dev/null
++++ b/dist/common/hooks/useNativeCSSVariable.js
+@@ -0,0 +1,10 @@
++"use strict";
++
++Object.defineProperty(exports, "__esModule", {
++  value: true
++});
++exports.useNativeCSSVariable = void 0;
++var _useCSSVariable = require("./useCSSVariable/index.js");
++const noRef = () => {};
++const useNativeCSSVariable = name => ({ value: (0, _useCSSVariable.useCSSVariable)(name), ref: noRef });
++exports.useNativeCSSVariable = useNativeCSSVariable;
+diff --git a/dist/common/index.js b/dist/common/index.js
+index 2ebe2af9d84edb9622154554cb6bbce4cccfe19e..b52074d83a49936f86951c1a415c3049fe0381b7 100644
+--- a/dist/common/index.js
++++ b/dist/common/index.js
+@@ -78,4 +78,15 @@ Object.keys(_ScopedVariables).forEach(function (key) {
+ });
+ var _core = require("./core");
+ var _hoc = require("./hoc");
+-var _hooks = require("./hooks");
+\ No newline at end of file
++var _hooks = require("./hooks");Object.defineProperty(exports, "setNativeColourSink", {
++  enumerable: true,
++  get: function () {
++    return require("./core/nativeColourSink.js").setNativeColourSink;
++  }
++});
++Object.defineProperty(exports, "useNativeCSSVariable", {
++  enumerable: true,
++  get: function () {
++    return require("./hooks/useNativeCSSVariable.js").useNativeCSSVariable;
++  }
++});
+diff --git a/dist/module/core/nativeColourSink.d.ts b/dist/module/core/nativeColourSink.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..27b1de7ce860b1e96d764f231cf0d3215c73f246
+--- /dev/null
++++ b/dist/module/core/nativeColourSink.d.ts
+@@ -0,0 +1,13 @@
++/**
++ * Lets native code keep the colours of mounted components current through a
++ * theme change, in place of a React render. See the source for the contract.
++ */
++export type NativeColourSink = {
++    readonly props: ReadonlySet<string>;
++    bind(host: unknown, bindings: ReadonlyArray<readonly [prop: string, slot: number]>, stale: boolean): unknown;
++    unbind(handle: unknown): void;
++    set(slot: number, value: unknown, initial: boolean): boolean;
++    flush(): void;
++};
++export declare const setNativeColourSink: (next: NativeColourSink) => void;
++export declare const getNativeColourSink: () => NativeColourSink | null;
+diff --git a/dist/module/core/nativeColourSink.js b/dist/module/core/nativeColourSink.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..9461af1503bea93876109b6e9e4f2130a96e8a22
+--- /dev/null
++++ b/dist/module/core/nativeColourSink.js
+@@ -0,0 +1,5 @@
++let sink = null;
++export const setNativeColourSink = next => {
++  sink ??= next;
++};
++export const getNativeColourSink = () => sink;
+diff --git a/dist/module/hooks/useNativeCSSVariable.d.ts b/dist/module/hooks/useNativeCSSVariable.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5904f741d673375d7c5f84354149079be1fb84e8
+--- /dev/null
++++ b/dist/module/hooks/useNativeCSSVariable.d.ts
+@@ -0,0 +1,9 @@
++/**
++ * `useCSSVariable` for a colour that lands on a host component's prop, kept
++ * current through a theme change by the native colour sink instead of a
++ * render. Put `ref` on every host showing `value` as `prop`.
++ */
++export declare const useNativeCSSVariable: (name: string, prop: string) => {
++    value: string | number | undefined;
++    ref: (instance: unknown) => (() => void) | undefined;
++};
+diff --git a/dist/module/hooks/useNativeCSSVariable.js b/dist/module/hooks/useNativeCSSVariable.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f408bab45cb870fa7bfe5d7a28a7df743420afcc
+--- /dev/null
++++ b/dist/module/hooks/useNativeCSSVariable.js
+@@ -0,0 +1,3 @@
++import { useCSSVariable } from "./useCSSVariable/index.js";
++const noRef = () => {};
++export const useNativeCSSVariable = name => ({ value: useCSSVariable(name), ref: noRef });
+diff --git a/dist/module/index.d.ts b/dist/module/index.d.ts
+index 985a9700d877fa607f632f86d30db16952c88c07..6c84c4710d2505ebdf4ef1210780d56102e7ed64 100644
+--- a/dist/module/index.d.ts
++++ b/dist/module/index.d.ts
+@@ -6,3 +6,6 @@ export type { ThemeName, UniwindConfig } from './core/types';
+ export { withUniwind } from './hoc';
+ export type { ApplyUniwind, ApplyUniwindOptions } from './hoc/types';
+ export { useCSSVariable, useResolveClassNames, useUniwind } from './hooks';
++export { setNativeColourSink } from './core/nativeColourSink';
++export type { NativeColourSink } from './core/nativeColourSink';
++export { useNativeCSSVariable } from './hooks/useNativeCSSVariable';
+diff --git a/dist/module/index.js b/dist/module/index.js
+index 52dd1c601f0ee28c322b33c852b636007b63562e..09c005f9f0505e475f84df14cd11223a5096bef8 100644
+--- a/dist/module/index.js
++++ b/dist/module/index.js
+@@ -4,3 +4,5 @@ export * from "./components/ScopedVariables/index.js";
+ export { Uniwind } from "./core/index.js";
+ export { withUniwind } from "./hoc/index.js";
+ export { useCSSVariable, useResolveClassNames, useUniwind } from "./hooks/index.js";
++export { setNativeColourSink } from "./core/nativeColourSink.js";
++export { useNativeCSSVariable } from "./hooks/useNativeCSSVariable.js";
+diff --git a/src/components/native/Image.tsx b/src/components/native/Image.tsx
+index 22a7f96335814e67945ea716c078f41e61f6fed4..9f8ff0ac673ebfd2724b1e37a02c599d69c2ddb2 100644
+--- a/src/components/native/Image.tsx
++++ b/src/components/native/Image.tsx
+@@ -2,15 +2,18 @@ import type { ImageProps } from 'react-native'
+ import { Image as RNImage } from 'react-native'
+ import { copyComponentProperties } from '../utils'
+ import { useAccentColor } from './useAccentColor'
++import { useHostRef } from './useHostRef'
+ import { useStyle } from './useStyle'
+ 
+ export const Image = copyComponentProperties(RNImage, (props: ImageProps) => {
+-    const style = useStyle(props.className, props)
++    const { host, ref } = useHostRef(props.ref)
++    const style = useStyle(props.className, props, undefined, host)
+     const tintColor = useAccentColor(props.tintColorClassName, props)
+ 
+     return (
+         <RNImage
+             {...props}
++            ref={ref}
+             style={[style, props.style]}
+             tintColor={props.tintColor ?? tintColor}
+         />
+diff --git a/src/components/native/Pressable.tsx b/src/components/native/Pressable.tsx
+index f23dc00566374b6f42b4b92a41a4f5acbf36450c..c24bffdc8355914e0dfe11968c806c6ccb032274 100644
+--- a/src/components/native/Pressable.tsx
++++ b/src/components/native/Pressable.tsx
+@@ -3,6 +3,7 @@ import { Pressable as RNPressable } from 'react-native'
+ import { useUniwindContext } from '../../core/context'
+ import { UniwindStore } from '../../core/native'
+ import { copyComponentProperties } from '../utils'
++import { useHostRef } from './useHostRef'
+ import { useStyle } from './useStyle'
+ 
+ declare module 'react-native' {
+@@ -12,18 +13,21 @@ declare module 'react-native' {
+ }
+ 
+ export const Pressable = copyComponentProperties(RNPressable, (props: PressableProps) => {
++    const { host, ref } = useHostRef(props.ref)
+     const style = useStyle(
+         props.className,
+         props,
+         {
+             isDisabled: Boolean(props.disabled),
+         },
++        host,
+     )
+     const uniwindContext = useUniwindContext()
+ 
+     return (
+         <RNPressable
+             {...props}
++            ref={ref}
+             style={state => {
+                 if (state.pressed || state.focused) {
+                     return [
+diff --git a/src/components/native/Text.tsx b/src/components/native/Text.tsx
+index f06b409637615d2389f51e232584536d16a14375..3cb52e3287e5909fe4c61a14271452e0e8efe560 100644
+--- a/src/components/native/Text.tsx
++++ b/src/components/native/Text.tsx
+@@ -4,6 +4,7 @@ import { Text as RNText } from 'react-native'
+ import type { ComponentState } from '../../core/types'
+ import { copyComponentProperties } from '../utils'
+ import { useAccentColor } from './useAccentColor'
++import { useHostRef } from './useHostRef'
+ import { useStyle } from './useStyle'
+ 
+ type TextOnlyStyle = {
+@@ -27,13 +28,15 @@ export const Text = copyComponentProperties(RNText, (props: TextProps) => {
+         isPressed,
+         isDisabled: Boolean(props.disabled),
+     } satisfies ComponentState
+-    const style = useStyle(props.className, props, state)
++    const { host, ref } = useHostRef(props.ref)
++    const style = useStyle(props.className, props, state, host)
+     const selectionColor = useAccentColor(props.selectionColorClassName, props, state)
+ 
+     return (
+         <RNText
+             {...toLineBreakProps(style as TextOnlyStyle)}
+             {...props}
++            ref={ref}
+             style={[style, props.style]}
+             selectionColor={props.selectionColor ?? selectionColor}
+             numberOfLines={(style as TextOnlyStyle).WebkitLineClamp ?? props.numberOfLines}
+diff --git a/src/components/native/View.tsx b/src/components/native/View.tsx
+index a4412153d96d0ff21470ed8e8af6ff6c461ae150..b150c2ab4af203645b177b71e45e12ff8462a267 100644
+--- a/src/components/native/View.tsx
++++ b/src/components/native/View.tsx
+@@ -1,14 +1,17 @@
+ import type { ViewProps } from 'react-native'
+ import { View as RNView } from 'react-native'
+ import { copyComponentProperties } from '../utils'
++import { useHostRef } from './useHostRef'
+ import { useStyle } from './useStyle'
+ 
+ export const View = copyComponentProperties(RNView, (props: ViewProps) => {
+-    const style = useStyle(props.className, props)
++    const { host, ref } = useHostRef(props.ref)
++    const style = useStyle(props.className, props, undefined, host)
+ 
+     return (
+         <RNView
+             {...props}
++            ref={ref}
+             style={[style, props.style]}
+         />
+     )
+diff --git a/src/components/native/useHostRef.ts b/src/components/native/useHostRef.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2d55796ef063542358f38121b04d6ba6474c60e
+--- /dev/null
++++ b/src/components/native/useHostRef.ts
+@@ -0,0 +1,41 @@
++import type { Ref } from 'react'
++import { useCallback, useRef } from 'react'
++
++/**
++ * A ref to the host component, passed on to the caller's own `ref`. Uses
++ * React 19's ref cleanup, so the caller's ref is cleared as React would.
++ */
++export const useHostRef = (forwarded: Ref<unknown> | undefined) => {
++    const host = useRef<unknown>(null)
++    const ref = useCallback((instance: unknown) => {
++        host.current = instance
++
++        if (typeof forwarded === 'function') {
++            const cleanup = forwarded(instance)
++
++            return () => {
++                host.current = null
++
++                if (typeof cleanup === 'function') {
++                    cleanup()
++                } else {
++                    forwarded(null)
++                }
++            }
++        }
++
++        if (forwarded !== undefined && forwarded !== null) {
++            forwarded.current = instance
++        }
++
++        return () => {
++            host.current = null
++
++            if (forwarded !== undefined && forwarded !== null) {
++                forwarded.current = null
++            }
++        }
++    }, [forwarded])
++
++    return { host, ref }
++}
+diff --git a/src/components/native/useStyle.ts b/src/components/native/useStyle.ts
+index b7d1aafc07c63927e97eeb10c3ebde70e1aa067e..e00413088e1ad5b6dd02d4f8e3bcf6e479fc9d57 100644
+--- a/src/components/native/useStyle.ts
++++ b/src/components/native/useStyle.ts
+@@ -1,29 +1,78 @@
+ import { useLayoutEffect, useReducer } from 'react'
++import { StyleSheet } from 'react-native'
+ import { useUniwindContext } from '../../core/context'
+ import { UniwindListener } from '../../core/listener'
+ import { UniwindStore } from '../../core/native'
++import { isThemeDependency, THEME_DEPENDENCY_MASK, ThemeSync } from '../../core/native/themeSync'
++import { getNativeColourSink } from '../../core/nativeColourSink'
+ import type { ComponentState } from '../../core/types'
+ 
+-export const useStyle = (className: string | undefined, componentProps: Record<string, any>, state?: ComponentState) => {
++/** The colour props a component's own `style` sets, which stay React's to show. */
++const colourOverrides = (style: unknown, colours: ReadonlySet<string>) => {
++    if (style === undefined || style === null) {
++        return ''
++    }
++
++    const resolved = typeof style === 'function' ? style({ pressed: false, hovered: false, focused: false }) : style
++    const flat = StyleSheet.flatten(resolved) as Record<string, unknown> | undefined
++
++    if (flat === undefined) {
++        return ''
++    }
++
++    return Object.keys(flat).filter(key => colours.has(key) && flat[key] !== undefined).join(',')
++}
++
++/**
++ * `host`: the host component the styles land on. With a native colour sink
++ * installed, the component leaves theme changes to the sink rather than
++ * re-rendering for them (see `ThemeSync`).
++ */
++export const useStyle = (
++    className: string | undefined,
++    componentProps: Record<string, any>,
++    state?: ComponentState,
++    host?: { readonly current: unknown },
++) => {
+     'use no memo'
+     const uniwindContext = useUniwindContext()
+     const [_, rerender] = useReducer(() => ({}), {})
+     const styleState = UniwindStore.getStyles(className, componentProps, state, uniwindContext)
++    const sink = host === undefined ? null : getNativeColourSink()
++    const native = sink !== null && (styleState.dependencySum & THEME_DEPENDENCY_MASK) !== 0
++    const dependencies = native ? styleState.dependencies.filter(dependency => !isThemeDependency(dependency)) : styleState.dependencies
++    const dependencySum = native ? styleState.dependencySum & ~THEME_DEPENDENCY_MASK : styleState.dependencySum
+ 
+-    const renderedSnapshot = UniwindListener.getSnapshot(styleState.dependencies)
++    const renderedSnapshot = UniwindListener.getSnapshot(dependencies)
+ 
+     useLayoutEffect(() => {
+-        if (__DEV__ || styleState.dependencies.length > 0) {
+-            const dispose = UniwindListener.subscribe(rerender, styleState.dependencies)
++        if (__DEV__ || dependencies.length > 0) {
++            const dispose = UniwindListener.subscribe(rerender, dependencies)
+ 
+             // Activity and Suspense can reconnect effects without rendering.
+-            if (renderedSnapshot !== UniwindListener.getSnapshot(styleState.dependencies)) {
++            if (renderedSnapshot !== UniwindListener.getSnapshot(dependencies)) {
+                 rerender()
+             }
+ 
+             return dispose
+         }
+-    }, [styleState.dependencySum])
++    }, [dependencySum])
++
++    const overrides = native ? colourOverrides(componentProps.style, sink.props) : ''
++
++    useLayoutEffect(() => {
++        if (!native) {
++            return undefined
++        }
++
++        return ThemeSync.join(
++            host!.current,
++            styleState,
++            { className: className!, props: componentProps, state, context: uniwindContext },
++            overrides,
++            rerender,
++        )
++    }, [native, styleState, overrides])
+ 
+     return styleState.styles
+ }
+diff --git a/src/core/native/store.ts b/src/core/native/store.ts
+index 1d8e0129f1293d6b26aef2389fd1abb1f641628e..917a2c7a5bbe31d13c4e4b72b287407d9e967d93 100644
+--- a/src/core/native/store.ts
++++ b/src/core/native/store.ts
+@@ -17,9 +17,11 @@ type StylesResult = {
+     styles: RNStyle
+     dependencies: Array<StyleDependency>
+     dependencySum: number
++    /** The cache key, minus the theme: the same for every theme's styles of these inputs. */
++    key: string
+ }
+ 
+-const emptyState: StylesResult = { styles: {}, dependencies: [], dependencySum: 0 }
++const emptyState: StylesResult = { styles: {}, dependencies: [], dependencySum: 0, key: '' }
+ 
+ class UniwindStoreBuilder {
+     runtime = UniwindRuntime
+@@ -59,6 +61,7 @@ class UniwindStoreBuilder {
+         // The first resolve of a class string fills in its data attribute names, which changes its key
+         const storeKey = baseCacheKey + this.getDataAttributesCacheKey(className, componentProps)
+ 
++        result.key = storeKey
+         cache.set(storeKey, result)
+         UniwindListener.subscribe(
+             () => cache.delete(storeKey),
+@@ -244,7 +247,8 @@ class UniwindStoreBuilder {
+             styles: result,
+             dependencies: Array.from(dependencies),
+             dependencySum,
+-        }
++            key: '',
++        } as StylesResult
+     }
+ 
+     private getCurrentPlatform() {
+diff --git a/src/core/native/themeSync.ts b/src/core/native/themeSync.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c090254c8620aa5e9761d18fe68f1728324f9f21
+--- /dev/null
++++ b/src/core/native/themeSync.ts
+@@ -0,0 +1,367 @@
++import { StyleDependency } from '../../common/consts'
++import { UniwindListener } from '../listener'
++import { getNativeColourSink } from '../nativeColourSink'
++import type { ComponentState, RNStyle, UniwindContextType } from '../types'
++import { getScopedVars } from './native-utils'
++import { UniwindStore } from './store'
++
++/** What a theme change can change: the theme's name, and the values of its variables. */
++export const isThemeDependency = (dependency: StyleDependency) =>
++    dependency === StyleDependency.Theme || dependency === StyleDependency.Variables
++
++export const THEME_DEPENDENCY_MASK = (1 << StyleDependency.Theme) | (1 << StyleDependency.Variables)
++
++export type StyleInputs = {
++    className: string
++    props: Record<string, any> | undefined
++    state: ComponentState | undefined
++    context: UniwindContextType
++}
++
++/** The components showing one class string, with one slot per colour prop. */
++type Group = {
++    key: string
++    inputs: StyleInputs
++    styles: RNStyle
++    slots: Map<string, number>
++    members: Set<Member>
++}
++
++type Member = {
++    group: Group
++    /**
++     * The sink's handle; `NOTHING_TO_BIND` for a component with no colour to
++     * keep; null when it couldn't bind, so it re-renders instead.
++     */
++    handle: unknown
++    rerender: () => void
++}
++
++/** The handle of a component whose theme-dependent styles hold no colour. */
++const NOTHING_TO_BIND = Symbol('nothing to bind')
++
++/** The host props showing one CSS variable, in one scope, with one slot. */
++type VariableGroup = {
++    key: string
++    name: string
++    context: UniwindContextType
++    value: unknown
++    slot: number | null
++    showable: boolean
++    members: Set<VariableMember>
++}
++
++type VariableMember = {
++    group: VariableGroup
++    handle: unknown
++    rerender: () => void
++}
++
++/** A variable's value now, in a component's scope. */
++export const readVariable = (name: string, context: UniwindContextType) => {
++    const themeVars = UniwindStore.vars[context.scopedTheme ?? UniwindStore.runtime.currentThemeName]
++
++    if (!themeVars) {
++        return undefined
++    }
++
++    const vars = context.variables === null
++        ? themeVars
++        : Object.assign(Object.create(themeVars), getScopedVars(context.variables))
++
++    return vars[name]?.(vars)
++}
++
++const isEqual = (a: unknown, b: unknown): boolean => {
++    if (a === b) {
++        return true
++    }
++
++    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
++        return false
++    }
++
++    const aKeys = Object.keys(a)
++
++    return aKeys.length === Object.keys(b).length
++        && aKeys.every(key => isEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
++}
++
++/** Same props, and the same values for every one the sink can't colour. */
++const sameApartFromColours = (a: RNStyle, b: RNStyle, colours: ReadonlySet<string>) => {
++    const aKeys = Object.keys(a)
++
++    if (aKeys.length !== Object.keys(b).length) {
++        return false
++    }
++
++    return aKeys.every(key =>
++        key in b
++        && (colours.has(key) || isEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
++    )
++}
++
++/**
++ * Keeps components whose classes read the theme current through a theme
++ * change without re-rendering them, when a native colour sink is installed.
++ *
++ * Every such component joins the group for its class string. On a theme
++ * change each group's styles are resolved once: if only colours changed,
++ * the group's slots get the new colours and the sink shows them; anything
++ * else re-renders the group's components, as Uniwind always does.
++ */
++class ThemeSyncBuilder {
++    private groups = new Map<string, Group>()
++    private variableGroups = new Map<string, VariableGroup>()
++    private freeSlots: Array<number> = []
++    private nextSlot = 0
++    private refreshScheduled = false
++    private flushScheduled = false
++
++    constructor() {
++        UniwindListener.subscribe(
++            () => this.scheduleRefresh(),
++            [StyleDependency.Theme, StyleDependency.Variables],
++        )
++    }
++
++    /**
++     * Joins a mounted host component to its group and binds its colours.
++     * `rendered`: what it rendered with. `overrides`: colour props its own
++     * `style` sets, which stay React's. Returns its leave.
++     */
++    join(
++        host: unknown,
++        rendered: { styles: RNStyle; key: string },
++        inputs: StyleInputs,
++        overrides: string,
++        rerender: () => void,
++    ): () => void {
++        const sink = getNativeColourSink()!
++        const key = `${inputs.context.scopedTheme ?? ''}\u0000${rendered.key}`
++        let group = this.groups.get(key)
++
++        if (group === undefined) {
++            group = {
++                key,
++                inputs,
++                styles: UniwindStore.getStyles(inputs.className, inputs.props, inputs.state, inputs.context).styles,
++                slots: new Map(),
++                members: new Set(),
++            }
++            this.groups.set(key, group)
++        } else {
++            // The newest member's, so a group never holds on to a gone one's props
++            group.inputs = inputs
++        }
++
++        const member: Member = { group, handle: null, rerender }
++        group.members.add(member)
++
++        // The theme changed while it wasn't listening (hidden by Activity)
++        if (rendered.styles !== group.styles && !sameApartFromColours(rendered.styles, group.styles, sink.props)) {
++            rerender()
++
++            return () => this.leave(member)
++        }
++
++        const skipped = overrides === '' ? null : new Set(overrides.split(','))
++        const bindings: Array<[string, number]> = []
++        let showable = true
++        let stale = false
++
++        for (const prop of Object.keys(group.styles)) {
++            if (!sink.props.has(prop) || skipped?.has(prop)) {
++                continue
++            }
++
++            const value = (group.styles as Record<string, unknown>)[prop]
++            let slot = group.slots.get(prop)
++
++            if (slot === undefined) {
++                slot = this.freeSlots.pop() ?? this.nextSlot++
++                group.slots.set(prop, slot)
++                showable = sink.set(slot, value, true) && showable
++            }
++
++            bindings.push([prop, slot])
++            stale ||= (rendered.styles as Record<string, unknown>)[prop] !== value
++        }
++
++        if (bindings.length === 0) {
++            member.handle = NOTHING_TO_BIND
++        } else if (showable) {
++            member.handle = sink.bind(host, bindings, stale)
++        }
++
++        if (member.handle !== null && member.handle !== NOTHING_TO_BIND && stale) {
++            this.scheduleFlush()
++        }
++
++        return () => this.leave(member)
++    }
++
++    /**
++     * Binds one host prop to a CSS variable. `rendered`: the value the host
++     * was rendered with. Returns its leave.
++     */
++    joinVariable(
++        host: unknown,
++        prop: string,
++        name: string,
++        context: UniwindContextType,
++        rendered: unknown,
++        rerender: () => void,
++    ): () => void {
++        const sink = getNativeColourSink()!
++        const key = `${context.scopedTheme ?? ''}\u0000${context.variables?.__uniwindVariablesCacheKey ?? ''}\u0000${name}`
++        let group = this.variableGroups.get(key)
++
++        if (group === undefined) {
++            group = { key, name, context, value: readVariable(name, context), slot: null, showable: true, members: new Set() }
++            this.variableGroups.set(key, group)
++        }
++
++        if (group.slot === null) {
++            group.slot = this.freeSlots.pop() ?? this.nextSlot++
++            group.showable = sink.set(group.slot, group.value, true)
++        }
++
++        const member: VariableMember = { group, handle: null, rerender }
++
++        group.members.add(member)
++
++        const stale = rendered !== group.value
++
++        if (group.showable && sink.props.has(prop)) {
++            member.handle = sink.bind(host, [[prop, group.slot]], stale)
++        }
++
++        if (member.handle === null) {
++            if (stale) {
++                rerender()
++            }
++        } else if (stale) {
++            this.scheduleFlush()
++        }
++
++        return () => this.leaveVariable(member)
++    }
++
++    private leaveVariable(member: VariableMember) {
++        const group = member.group
++
++        if (!group.members.delete(member)) {
++            return
++        }
++
++        if (member.handle !== null) {
++            getNativeColourSink()?.unbind(member.handle)
++        }
++
++        if (group.members.size === 0) {
++            if (group.slot !== null) {
++                this.freeSlots.push(group.slot)
++            }
++
++            this.variableGroups.delete(group.key)
++        }
++    }
++
++    private leave(member: Member) {
++        const group = member.group
++        group.members.delete(member)
++
++        if (member.handle !== null && member.handle !== NOTHING_TO_BIND) {
++            getNativeColourSink()?.unbind(member.handle)
++        }
++
++        if (group.members.size === 0) {
++            group.slots.forEach(slot => this.freeSlots.push(slot))
++            this.groups.delete(group.key)
++        }
++    }
++
++    private scheduleRefresh() {
++        if (this.refreshScheduled || getNativeColourSink() === null) {
++            return
++        }
++
++        this.refreshScheduled = true
++        // After every listener has run, so the style cache is already cleared
++        queueMicrotask(() => {
++            this.refreshScheduled = false
++            this.refresh()
++        })
++    }
++
++    private scheduleFlush() {
++        if (this.flushScheduled) {
++            return
++        }
++
++        this.flushScheduled = true
++        queueMicrotask(() => {
++            this.flushScheduled = false
++            getNativeColourSink()?.flush()
++        })
++    }
++
++    private refresh() {
++        const sink = getNativeColourSink()
++
++        if (sink === null) {
++            return
++        }
++
++        this.groups.forEach(group => {
++            const { className, props, state, context } = group.inputs
++            const next = UniwindStore.getStyles(className, props, state, context).styles
++            const previous = group.styles
++
++            if (next === previous) {
++                return
++            }
++
++            group.styles = next
++
++            let renderAll = !sameApartFromColours(previous, next, sink.props)
++
++            if (!renderAll) {
++                group.slots.forEach((slot, prop) => {
++                    const value = (next as Record<string, unknown>)[prop]
++
++                    if (value !== (previous as Record<string, unknown>)[prop] && !sink.set(slot, value, false)) {
++                        renderAll = true
++                    }
++                })
++            }
++
++            group.members.forEach(member => {
++                if (renderAll || member.handle === null) {
++                    member.rerender()
++                }
++            })
++        })
++
++        this.variableGroups.forEach(group => {
++            const next = readVariable(group.name, group.context)
++
++            if (next === group.value) {
++                return
++            }
++
++            group.value = next
++            group.showable = group.slot !== null && sink.set(group.slot, next, false)
++            group.members.forEach(member => {
++                if (!group.showable || member.handle === null) {
++                    member.rerender()
++                }
++            })
++        })
++
++        sink.flush()
++    }
++}
++
++export const ThemeSync = new ThemeSyncBuilder()
+diff --git a/src/core/nativeColourSink.ts b/src/core/nativeColourSink.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4db16c38b3edeb45fd2155e016f05b6586861b46
+--- /dev/null
++++ b/src/core/nativeColourSink.ts
+@@ -0,0 +1,37 @@
++/**
++ * Lets native code keep the colours of mounted components current through a
++ * theme change, in place of a React render.
++ *
++ * With a sink installed, a `View`, `Text`, `Pressable` or `Image` whose classes
++ * read the theme stops re-rendering when the theme changes. Its colour props
++ * are bound to numbered slots, one per class string and prop, and only the
++ * slots are rewritten. A component re-renders still when anything other than
++ * a colour changes with the theme, or a colour the sink can't take.
++ */
++export type NativeColourSink = {
++    /** The style props the sink can keep current. */
++    readonly props: ReadonlySet<string>
++    /**
++     * Binds a mounted host component's props to slots, replacing earlier
++     * bindings. `stale`: what it shows may not match the slots yet.
++     * Returns a handle for `unbind`, or null when the host can't be bound.
++     */
++    bind(host: unknown, bindings: ReadonlyArray<readonly [prop: string, slot: number]>, stale: boolean): unknown
++    unbind(handle: unknown): void
++    /**
++     * Queues a slot's colour, or forgets the slot when the sink can't show
++     * the value and returns false. `initial`: no view shows the slot yet.
++     */
++    set(slot: number, value: unknown, initial: boolean): boolean
++    /** Shows queued colours and stale bindings. */
++    flush(): void
++}
++
++let sink: NativeColourSink | null = null
++
++/** Installs the sink. Call before the first render; later calls are ignored. */
++export const setNativeColourSink = (next: NativeColourSink) => {
++    sink ??= next
++}
++
++export const getNativeColourSink = () => sink
+diff --git a/src/hooks/useNativeCSSVariable.ts b/src/hooks/useNativeCSSVariable.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2aaef9a8ea0d83b31b78e91bb92d682ebe4a18df
+--- /dev/null
++++ b/src/hooks/useNativeCSSVariable.ts
+@@ -0,0 +1,59 @@
++import { useCallback, useReducer, useRef } from 'react'
++import { useUniwindContext } from '../core/context'
++import { readVariable, ThemeSync } from '../core/native/themeSync'
++import { getNativeColourSink } from '../core/nativeColourSink'
++import { useCSSVariable } from './useCSSVariable'
++
++const noRef = () => {}
++
++/**
++ * `useCSSVariable` for a colour that lands on a host component's prop, kept
++ * current through a theme change by the native colour sink instead of a
++ * render. Put `ref` on every host showing `value` as `prop`.
++ *
++ * `prop` is the host prop's name to the sink — `color` on an SVG root,
++ * `rippleColor` on a pressable's view. Without a sink, or for a prop it
++ * can't set, this is `useCSSVariable`: the component re-renders.
++ */
++export const useNativeCSSVariable = (name: string, prop: string): { value: string | number | undefined; ref: (instance: unknown) => (() => void) | undefined } => {
++    'use no memo'
++    // The sink is installed before the first render and never changes, so
++    // each component takes the same branch on every render.
++    if (getNativeColourSink() === null) {
++        return { value: useCSSVariable(name) as string | number | undefined, ref: noRef as never }
++    }
++
++    return useBoundVariable(name, prop)
++}
++
++const useBoundVariable = (name: string, prop: string) => {
++    'use no memo'
++    const context = useUniwindContext()
++    const [, rerender] = useReducer((count: number) => count + 1, 0)
++    const value = readVariable(name, context) as string | number | undefined
++    const rendered = useRef(value)
++
++    rendered.current = value
++
++    // Also cleans up when called with null, for refs composed without cleanups.
++    const leaves = useRef(new Map<unknown, () => void>())
++    const ref = useCallback((instance: unknown) => {
++        if (instance === null) {
++            leaves.current.forEach(leave => leave())
++            leaves.current.clear()
++
++            return undefined
++        }
++
++        const leave = ThemeSync.joinVariable(instance, prop, name, context, rendered.current, rerender)
++
++        leaves.current.set(instance, leave)
++
++        return () => {
++            leaves.current.delete(instance)
++            leave()
++        }
++    }, [name, prop, context])
++
++    return { value, ref }
++}
+diff --git a/src/index.ts b/src/index.ts
+index a0293b1509521cf6073455d837ee87f69989e640..cc59ac436fd6923c1e8d4db845dc812e63246f76 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -2,7 +2,10 @@ export * from './components/LayoutDirection'
+ export * from './components/ScopedTheme'
+ export * from './components/ScopedVariables'
+ export { Uniwind } from './core'
++export { setNativeColourSink } from './core/nativeColourSink'
++export type { NativeColourSink } from './core/nativeColourSink'
+ export type { ThemeName, UniwindConfig } from './core/types'
+ export { withUniwind } from './hoc'
+ export type { ApplyUniwind, ApplyUniwindOptions } from './hoc/types'
+ export { useCSSVariable, useResolveClassNames, useUniwind } from './hooks'
++export { useNativeCSSVariable } from './hooks/useNativeCSSVariable'

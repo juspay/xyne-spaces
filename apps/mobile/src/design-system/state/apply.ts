@@ -12,6 +12,7 @@ import {
   type ThemeMode,
 } from '../tokens/palettes';
 import { ACCENT_ROLES, cssVar, resolveRoles } from '../tokens/roles';
+import { installNativeColours } from '../engine/native-colours';
 import { theme$, type ModePreference } from './store';
 
 /** Uniwind's adaptive names. Only these two carry its `prefers-color-scheme`
@@ -115,6 +116,9 @@ let dispose: (() => void) | null = null;
 export function initTheme(): void {
   if (dispose !== null) return;
 
+  // Before the first render and the first theme write, so every component
+  // mounts already handing its theme colours to the engine.
+  installNativeColours();
   migrateLegacyPreference();
   normaliseThemeId();
 
