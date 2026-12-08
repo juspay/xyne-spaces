@@ -313,8 +313,9 @@ export function scrub(text: string, opts: { keepCitations?: boolean } = {}): str
 
     // Citation tokens are dead handles unless the caller registers the invocation they
     // point at (prefetch does not; answer-context does — see buildAnswerContext).
-    let line = opts.keepCitations ? raw : raw.replace(/\[clf-[^\]\s]*#[\d#-]+\]\s*/g, "");
-    line = line.replace(/\s*·\s*score:\s*0\.000\s*$/, "");
+    let line = opts.keepCitations ? raw : raw.replace(/\[clf-[^\]\s#]*#[\d#-]+\]\s*/g, "");
+    const scoreAt = line.lastIndexOf("·");
+    if (scoreAt >= 0 && /^·\s*score:\s*0\.000\s*$/.test(line.slice(scoreAt))) line = line.slice(0, scoreAt).trimEnd();
     if (!line.trim()) continue;
 
     // `Owner:` restating the `createdBy:` directly above it — the renderer
