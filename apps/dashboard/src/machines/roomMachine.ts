@@ -685,6 +685,7 @@ export const roomMachine = setup({
           clearAgentLeftTimer();
           logger.info(Event.LIVEKIT_ROOM_DISCONNECTED, {
             callId,
+            disconnectReason: reason !== undefined ? DisconnectReason[reason] : 'unknown',
           });
           sendBack({
             type: 'CONNECTION_STATE_CHANGED',
