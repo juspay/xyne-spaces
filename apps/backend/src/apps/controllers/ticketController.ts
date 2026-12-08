@@ -65,6 +65,7 @@ import {
   etaSignalsFromResult,
 } from '@/services/etaManagement';
 import { transferTicketToBoardTx } from '@/bypassAcl/transactions/controllersTicketController';
+import { applyAppDeskInboundAssignment } from '@/bypassAcl/appServices';
 import {
   createFormEntityValue,
   findFormEntityValue,
@@ -2846,8 +2847,17 @@ export class TicketController {
         });
       }
 
+      // Best-effort: the message is already stored, so a failed assignment must not fail the request.
       if (hasExplicitAssignment && ticket?.id) {
-        await this.applyInboundAssignment(ticket, userId, assigneeId, assignedGroupId);
+        await applyAppDeskInboundAssignment({
+          ticket,
+          botUserId: userId,
+          workspaceId,
+          assigneeId,
+          groupId: assignedGroupId,
+        }).catch(error => {
+          logger.error('[AppDeskInbound] failed to apply assignment to new ticket', { ticketId: ticket.id, error });
+        });
       }
 
       logger[additionalFormFieldValidationErrors.length > 0 ? 'warn' : 'info']('[AppDeskInbound] created new ticket', {
@@ -2884,68 +2894,6 @@ export class TicketController {
       await releaseLock(creationLock);
     }
   };
-
-  /**
-   * Applies an app-supplied group and/or assignee to a ticket appDeskInbound just
-   * created. A group without an assignee picks the person by the board's assignment
-   * rule, as updateTicket does. Best-effort: the message is already stored.
-   */
-  private async applyInboundAssignment(
-    ticket: { id: string; boardId: string; projectId: string; channelId: string | null; userGroupId: string | null },
-    userId: string,
-    assigneeId: string | undefined,
-    groupId: string | undefined,
-  ): Promise<void> {
-    try {
-      if (groupId) await ticketService.asignUserGroupToTicket(ticket.id, userId, groupId);
-
-      if (assigneeId) {
-        await ticketService.updateTicketAssignee(ticket.id, userId, assigneeId);
-      } else if (groupId) {
-        const boardRow = await prismaClient.board.findUnique({
-          where: { id: ticket.boardId },
-          select: { metadata: true },
-        });
-        const boardMetadata = boardRow?.metadata as BoardMetadata | undefined;
-
-        if (
-          (Array.isArray(boardMetadata?.assignmentRoles) && boardMetadata!.assignmentRoles!.length > 0)
-          || boardMetadata?.fullRoleAssignment === true
-        ) {
-          const fullRoles = await ticketAssignmentService.assignFullRolesToTicket({
-            ticketId: ticket.id,
-            userGroupId: groupId,
-            boardId: ticket.boardId,
-            createdBy: userId,
-            projectId: ticket.projectId,
-            channelId: ticket.channelId,
-          });
-          const primaryUserId = primaryUserIdOf(fullRoles);
-          if (primaryUserId) await ticketService.updateTicketAssignee(ticket.id, userId, primaryUserId);
-        } else {
-          const assignmentResult = await evaluateAssignmentRule(
-            groupId,
-            ticket.boardId,
-            undefined,
-            undefined,
-            ticket.projectId,
-            ticket.channelId,
-          );
-          if (assignmentResult.assignedUserId) {
-            await ticketService.updateTicketAssignee(ticket.id, userId, assignmentResult.assignedUserId);
-          }
-        }
-      }
-
-      const current = await prismaClient.ticket.findUnique({
-        where: { id: ticket.id },
-        select: { id: true, assignedTo: true, userGroupId: true, boardId: true },
-      });
-      if (current) await syncWorkloadForTicket(current, userId);
-    } catch (error) {
-      logger.error('[AppDeskInbound] failed to apply assignment to new ticket', { ticketId: ticket.id, error });
-    }
-  }
 
 }
 
