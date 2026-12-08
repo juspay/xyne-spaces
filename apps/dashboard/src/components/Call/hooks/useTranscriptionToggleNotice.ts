@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import { toast } from 'sonner';
 import { roomActor } from '../../../machines/roomMachine';
+import { useVoiceAgentName, voiceAgentMemoryNote } from './useVoiceAgentName';
 
 /**
  * Surfaces a toast to every participant when the host pauses/resumes the
@@ -12,6 +13,7 @@ export function useTranscriptionToggleNotice(
   notice: { enabled: boolean; byName: string } | null,
   isHost: boolean,
 ): void {
+  const voiceAgentName = useVoiceAgentName();
   const dismiss = useCallback(() => {
     roomActor.send({ type: 'DISMISS_TRANSCRIPTION_NOTICE' });
   }, []);
@@ -33,12 +35,17 @@ export function useTranscriptionToggleNotice(
     } else {
       toast.warning('Transcription turned off', {
         id: 'transcription-toggle-notice',
-        description: `${notice.byName} turned off transcription — nothing said from here on is captured.`,
+        description: [
+          `${notice.byName} turned off transcription — nothing said from here on is captured.`,
+          voiceAgentName && voiceAgentMemoryNote(voiceAgentName),
+        ]
+          .filter(Boolean)
+          .join(' '),
         duration: 8000,
         closeButton: true,
         onDismiss: dismiss,
         onAutoClose: dismiss,
       });
     }
-  }, [notice, isHost, dismiss]);
+  }, [notice, isHost, dismiss, voiceAgentName]);
 }
