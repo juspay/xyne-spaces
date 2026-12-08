@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { useAuth } from '@/src/contexts/AuthContext';
 import { ChannelService } from '@/src/services/ChannelService';
@@ -26,9 +26,12 @@ export function useCreateGroup({ onTooFew }: { onTooFew: () => void }): CreateGr
   const { token } = useAuth();
   const service = useMemo(() => new ChannelService(token), [token]);
   const [isCreating, setIsCreating] = useState(false);
+  // The guard is a ref, not the state: two taps in one frame both read the
+  // state from the same render, and would both send the first message.
+  const isCreatingRef = useRef(false);
 
   const create = async (): Promise<void> => {
-    if (isCreating) return;
+    if (isCreatingRef.current) return;
     const participantIds = groupPeople.state$.order.peek();
     if (participantIds.length < GROUP_MIN_PEOPLE) {
       onTooFew();
@@ -36,8 +39,10 @@ export function useCreateGroup({ onTooFew }: { onTooFew: () => void }): CreateGr
     }
 
     const text = groupMessage$.peek().trim();
+    isCreatingRef.current = true;
     setIsCreating(true);
     const channelId = await submitGroup(service, participantIds, text);
+    isCreatingRef.current = false;
     setIsCreating(false);
 
     if (channelId === null) {
