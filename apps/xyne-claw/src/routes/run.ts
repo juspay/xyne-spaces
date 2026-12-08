@@ -5245,10 +5245,16 @@ function buildLateFollowUpCallbackUrl(callbackUrl: string): string | undefined {
   try {
     const url = new URL(callbackUrl);
     const pathname = url.pathname.replace(/\/$/, "");
-    // Only run-stream v2 owns the late callback contract. Other ask-ai
-    // callback surfaces may share the agent slug but must keep their existing
-    // single-callback behavior.
-    if (!pathname.includes("/internal/run-stream/") || !pathname.endsWith("/callback")) {
+    // Only callbacks that OWN a late-follow-ups sibling route may receive one:
+    // run-stream's streamId-scoped pair, and the conversation-scoped internal
+    // agent-chat pair the canonical v2 run-start dispatches with (claw-auth
+    // routes/agent-chat.ts `/callback/follow-ups`). Every other surface keeps
+    // its single-callback behavior — this is an explicit opt-in list, not a
+    // pattern loosening.
+    const ownsLateFollowUps =
+      (pathname.includes("/internal/run-stream/") || pathname.includes("/internal/agent-chat/")) &&
+      pathname.endsWith("/callback");
+    if (!ownsLateFollowUps) {
       return undefined;
     }
     url.pathname = `${pathname}/follow-ups`;

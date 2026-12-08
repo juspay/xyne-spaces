@@ -453,6 +453,10 @@ export interface StartRunInput {
    * leaves it undefined and keeps the agent-only fallback byte-for-byte.
    */
   resolveProvidersForUserId?: string | undefined;
+  /** Per-message speed override: the subject ladder resolves against the fast
+   *  profile when "fast" (legacy run-stream passed this inline, :794-805).
+   *  Absent = the resolver's own agent-config default, unchanged. */
+  resolveProvidersSpeed?: "standard" | "fast" | undefined;
   /**
    * Who is starting this run, if anyone proved it.
    *
@@ -847,10 +851,17 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       // conversation participants match on the workspace-scoped Spaces id, so
       // translate the canonical userId back before asking.
       const spacesCheckId = await spacesUserIdForClawUser(resolved.userId).catch(() => resolved.userId);
-      const accessError = await conversationAccessError(spacesCheckId, [
-        conversationId,
-        piSessionConversationId,
-      ]);
+      // Fail closed: this caller NAMED a conversation, so proceeding without an
+      // answer from its ACL owner would be a guess. A brand-new conversation is
+      // answered "absent" by Spaces and still passes, so a first turn is
+      // unaffected — it is only an unreachable Spaces that now refuses
+      // (T-01: "the Spaces thread-access check fails closed when Spaces is
+      // unreachable").
+      const accessError = await conversationAccessError(
+        spacesCheckId,
+        [conversationId, piSessionConversationId],
+        { failClosed: true },
+      );
       if (accessError) {
         log.warn(
           `[run] conversation access denied actor=${verifiedActor.kind} userId=${spacesCheckId} conversationId=${conversationId ?? piSessionConversationId ?? ""}`,
@@ -1263,6 +1274,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
                 agent: { id: agent.id, orgId: agent.orgId, slug: agentSlug || "assistant" },
                 agentRow: { id: agent.id, config: agent.config },
                 ...(conversationId ? { conversationId } : {}),
+                ...(input.resolveProvidersSpeed ? { speed: input.resolveProvidersSpeed } : {}),
               }).then((r) => ({
                 providerConfigs: r.providerConfigs,
                 providerOrder: r.runtimeProviderOrder,

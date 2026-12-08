@@ -38,6 +38,8 @@ import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { getRequesterId, getOrgId, isClawAdmin } from "../middleware/agent-acl.js";
 import { actorForArtifactApp } from "../lib/run-actor.js";
+import { prepareCanonicalRun } from "../lib/canonical-run-start.js";
+import { failChatRun } from "../lib/chat-run-record.js";
 import { startBoundedRun } from "../lib/run-boundary.js";
 import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
@@ -275,23 +277,35 @@ artifactAppAgentsRouter.get("/agents", async (req: Request, res: Response): Prom
 });
 
 /** POST /runs — dispatch a detached run and return its ids immediately. */
-artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promise<void> => {
-  const requesterId = getRequesterId(req);
-  const orgId = getOrgId(req);
-  if (!requesterId || !orgId) {
-    res.status(401).json({ success: false, error: "Unauthorized" });
-    return;
+/**
+ * The artifact-app run-start FLOW, callable from both doors.
+ *
+ * Extracted verbatim from the POST /runs handler so the canonical v2 endpoint
+ * can start app runs through the SAME rules — app context resolved server-side
+ * from appId/attachmentId (never trusted from the body beyond those ids), the
+ * declared-agent reachability list, one-in-flight per (viewer, app, key), the
+ * hourly quota, and the app-run row — rather than around them. Identity comes
+ * from the CALLER's verified credential, passed in as arguments.
+ *
+ * Returns the HTTP answer to send; owning the Response stays with the routes.
+ */
+export async function startArtifactAppRun(args: {
+  requesterId: string;
+  orgId: string;
+  workspaceHint: string | undefined;
+  body: unknown;
+}): Promise<{ status: number; payload: Record<string, unknown> }> {
+  const { requesterId, orgId } = args;
+  const parsed = runBody.safeParse(args.body);
+  if (!parsed.success) {
+    return { status: 400, payload: { success: false, error: "ValidationError", details: parsed.error.flatten() } };
   }
-
-  const parsed = runBody.safeParse(req.body);
-  if (!parsed.success) return badRequest(res, parsed);
   const { prompt, agentSlug: requestedSlug } = parsed.data;
   const runKey = parsed.data.key ?? "default";
 
-  const resolved = await resolveAppContext(parsed.data, requesterId, requestWorkspaceHint(req));
+  const resolved = await resolveAppContext(parsed.data, requesterId, args.workspaceHint);
   if (!resolved.ok) {
-    res.status(resolved.status).json({ success: false, error: resolved.error });
-    return;
+    return { status: resolved.status, payload: { success: false, error: resolved.error } };
   }
   const ctx = resolved.ctx;
 
@@ -300,18 +314,19 @@ artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promi
   // reachability list, so none of them can widen access.
   const reachable = await listReachableAgents(requesterId, orgId, ctx.declaredAgents);
   if (reachable.length === 0) {
-    res.status(403).json({
-      success: false,
-      error: ctx.declaredAgents.length
-        ? "This app uses an agent you do not have access to."
-        : "You do not have access to any agents.",
-    });
-    return;
+    return {
+      status: 403,
+      payload: {
+        success: false,
+        error: ctx.declaredAgents.length
+          ? "This app uses an agent you do not have access to."
+          : "You do not have access to any agents.",
+      },
+    };
   }
   const chosen = requestedSlug ? reachable.find((a) => a.slug === requestedSlug) : reachable[0];
   if (!chosen) {
-    res.status(403).json({ success: false, error: `You do not have access to the agent "${requestedSlug}".` });
-    return;
+    return { status: 403, payload: { success: false, error: `You do not have access to the agent "${requestedSlug}".` } };
   }
 
   const conversationId = conversationIdFor(ctx.ownerKey, requesterId, runKey);
@@ -319,19 +334,18 @@ artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promi
   // One in-flight run per key. Checked before the quota is spent so a user
   // hammering a busy key does not burn their hourly allowance on refusals.
   if (await hasActiveRun(conversationId, requesterId)) {
-    // Actionable, because the alternative is a dead end: the caller can always
-    // cancel the in-flight run and start again.
-    res.status(409).json({
-      success: false,
-      error: "This app is already running an agent. Wait for it to finish, or cancel it and try again.",
-      code: "run_in_progress",
-    });
-    return;
+    return {
+      status: 409,
+      payload: {
+        success: false,
+        error: "This app is already running an agent. Wait for it to finish, or cancel it and try again.",
+        code: "run_in_progress",
+      },
+    };
   }
 
   if (await overQuota(requesterId)) {
-    res.status(429).json({ success: false, error: "You have started too many agent runs recently. Try again later." });
-    return;
+    return { status: 429, payload: { success: false, error: "You have started too many agent runs recently. Try again later." } };
   }
 
   const agentRow = await prisma.agent.findUnique({
@@ -339,8 +353,7 @@ artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promi
     select: { id: true, config: true, orgId: true },
   });
   if (!agentRow) {
-    res.status(404).json({ success: false, error: "Agent not found" });
-    return;
+    return { status: 404, payload: { success: false, error: "Agent not found" } };
   }
 
   const row = await prisma.artifactAppAgentRun.create({
@@ -368,27 +381,47 @@ artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promi
       agentSlug: chosen.slug,
       artifactAppId: ctx.appId ?? ctx.attachmentId ?? "",
       runKey,
+      declaredAgents: ctx.declaredAgents,
     });
 
-    res.status(202).json({
-      success: true,
-      run: {
-        id: row.id,
-        sessionId: dispatched.sessionId,
-        conversationId,
-        agentSlug: chosen.slug,
-        runKey,
-        status: "running",
+    return {
+      status: 202,
+      payload: {
+        success: true,
+        run: {
+          id: row.id,
+          sessionId: dispatched.sessionId,
+          conversationId,
+          agentSlug: chosen.slug,
+          runKey,
+          status: "running",
+        },
       },
-    });
+    };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await prisma.artifactAppAgentRun
       .update({ where: { id: row.id }, data: { status: "failed", error: message } })
       .catch(() => undefined);
     log.error(`dispatch failed appRun=${row.id}: ${message}`);
-    res.status(502).json({ success: false, error: "Could not start the agent." });
+    return { status: 502, payload: { success: false, error: "Could not start the agent." } };
   }
+}
+
+artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promise<void> => {
+  const requesterId = getRequesterId(req);
+  const orgId = getOrgId(req);
+  if (!requesterId || !orgId) {
+    res.status(401).json({ success: false, error: "Unauthorized" });
+    return;
+  }
+  const answer = await startArtifactAppRun({
+    requesterId,
+    orgId,
+    workspaceHint: requestWorkspaceHint(req),
+    body: req.body,
+  });
+  res.status(answer.status).json(answer.payload);
 });
 
 async function releaseStuck(id: string, error: string): Promise<void> {
@@ -473,6 +506,8 @@ async function dispatchRun(input: {
   agentSlug: string;
   artifactAppId: string;
   runKey: string;
+  /** The app's manifest-declared agents, for the reachability re-check below. */
+  declaredAgents: string[];
 }): Promise<{ sessionId: string }> {
   const { providerConfigs, providerOrder, parent: providerParent } = await resolveAgentProviderConfigs(
     input.agentRow,
@@ -506,43 +541,6 @@ async function dispatchRun(input: {
   const base = `${CONFIG.internalUrl}/claw/api/v1/internal/agent-chat/${encodeURIComponent(input.agentSlug)}/chat/${encodeURIComponent(input.conversationId)}`;
   const query = `callbackId=${callbackId}&assistantMessageId=${assistantMsg.id}`;
 
-  const dispatchPayload = {
-    userId: input.userId,
-    task: input.prompt,
-    agentSlug: input.agentSlug,
-    orgId: input.agentRow.orgId,
-    conversationId: input.conversationId,
-    traceId: input.conversationId,
-    callbackUrl: `${base}/callback?${query}`,
-    progressUrl: `${base}/progress?${query}`,
-    // Replaying a completed run instead of re-executing it, if the result
-    // callback is ever lost. Keyed on the app-run row, which is unique per run.
-    idempotencyKey: `artifact_app_${input.row.id}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128),
-    // (1) No connection is held. The run outlives the app, the dialog and the tab.
-    detached: true,
-    // (2) The recursion marker. xyne-claw strips create-app and schedule-task
-    //     for these runs — an app must not be able to build another app or arm
-    //     a cron. The conversationId "app_" prefix is the fallback signal.
-    eventType: "artifact_app",
-    // (3) We persist the ChatMessages and the AgentRun ourselves (with
-    //     triggerSource "app"), so the run start must not also insert one and
-    //     race us to the unique sessionId. Same opt-out agent-chat uses.
-    __persistedByCaller: true,
-    ...(input.agentRow.config ? { agentConfig: stripCreateApp(input.agentRow.config) } : {}),
-    ...(providerParent ? { provider: providerParent } : {}),
-    ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
-    ...(providerOrder.length > 1 ? { providerOrder } : {}),
-    fastMode: fastModeEnabled,
-  };
-
-  // The shared boundary, not a direct run-start: identity leaves the body and
-  // travels as the subject, and the artifactApp grant is what permits the five
-  // privileged fields above (callbackUrl, progressUrl, the artifact_app event
-  // type, agentConfig, providerConfigs) — each built here, server-side.
-  //
-  // The agent row was looked up on the requester's own org, so the actor's org
-  // and the subject's are one value; a mismatch would be a 403 rather than a
-  // guess about which to believe.
   const appActor = actorForArtifactApp({
     userId: input.userId,
     orgId: input.agentRow.orgId,
@@ -551,12 +549,71 @@ async function dispatchRun(input: {
   if (!appActor.ok) {
     throw new Error(appActor.error);
   }
+
+  // The canonical run-start path (lib/canonical-run-start.ts). It normalises the
+  // request, re-checks agent visibility and the invocation whitelist, runs this
+  // source's own rules, mints ONE run id and writes ONE AgentRun row before
+  // anything dispatches, and then goes through the shared boundary.
+  //
+  // The app's authorization is NOT re-implemented there: the declared-agent
+  // reachability rule is handed over as `authorize` and runs inside that path,
+  // so there is no way through this door without it. The in-flight and quota
+  // checks stay at the route, deliberately — they are time-sensitive and must
+  // run BEFORE the artifactAppAgentRun row is created, which happens earlier
+  // than this call.
+  const prepared = await prepareCanonicalRun({
+    body: {
+      agent: input.agentSlug,
+      input: { text: input.prompt },
+      conversation: { id: input.conversationId },
+      source: { type: "app" },
+    },
+    identity: { userId: input.userId, orgId: input.agentRow.orgId },
+    source: {
+      authorize: async () => {
+        const reachable = await listReachableAgents(input.userId, input.agentRow.orgId, input.declaredAgents);
+        if (!reachable.some((a) => a.slug === input.agentSlug)) {
+          return { status: 403, error: `You do not have access to the agent "${input.agentSlug}".` };
+        }
+        return undefined;
+      },
+      actor: appActor.actor,
+      triggerSource: "app",
+      conversationId: input.conversationId,
+      metadata: { artifactAppId: input.artifactAppId, runKey: input.runKey, appRunId: input.row.id },
+      fastMode: fastModeEnabled,
+      // Server-built, every one of them, and each permitted by the artifactApp
+      // grant: the two callback URLs, the artifact_app recursion marker, the
+      // agent config with create-app stripped, and the resolved providers.
+      extraDispatch: {
+        traceId: input.conversationId,
+        callbackUrl: `${base}/callback?${query}`,
+        progressUrl: `${base}/progress?${query}`,
+        idempotencyKey: `artifact_app_${input.row.id}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128),
+        detached: true,
+        eventType: "artifact_app",
+        __persistedByCaller: true,
+        ...(input.agentRow.config ? { agentConfig: stripCreateApp(input.agentRow.config) } : {}),
+        ...(providerParent ? { provider: providerParent } : {}),
+        ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
+        ...(providerOrder.length > 1 ? { providerOrder } : {}),
+      },
+    },
+  });
+  if (!prepared.ok) {
+    throw new Error(prepared.error);
+  }
+  const runSessionId = prepared.start.runId;
+
   const body = await startBoundedRun({
-    actor: appActor.actor,
+    actor: prepared.start.actor,
     subject: { userId: input.userId, orgId: input.agentRow.orgId },
-    body: stripIdentityFields(dispatchPayload as unknown as Record<string, unknown>),
+    body: prepared.start.dispatch,
   });
   if (!body.ok) {
+    // The row exists already, so a refusal has to close it or it sits at
+    // "running" forever.
+    await failChatRun(runSessionId, body.error || `HTTP ${body.status}`);
     throw new Error(body.error || `HTTP ${body.status}`);
   }
 
@@ -565,21 +622,7 @@ async function dispatchRun(input: {
     data: { sessionId: body.sessionId, status: "running" },
   });
 
-  await agentRunRepository
-    .start({
-      sessionId: body.sessionId,
-      userId: input.userId,
-      agentSlug: input.agentSlug,
-      orgId: input.agentRow.orgId,
-      triggerSource: "app",
-      task: input.prompt,
-      conversationId: input.conversationId,
-      // Attribution: what makes a run traceable back to the app that issued it
-      // from the Agent Control Center.
-      metadata: { artifactAppId: input.artifactAppId, runKey: input.runKey, appRunId: input.row.id },
-      fastMode: fastModeEnabled,
-    })
-    .catch((e) => log.warn(`AgentRun.start failed: ${e instanceof Error ? e.message : String(e)}`));
+  // (The AgentRun row was written before dispatch, above.)
 
   return { sessionId: body.sessionId };
 }

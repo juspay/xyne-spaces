@@ -49,7 +49,53 @@ export type LiveEvent =
   // viewer can build the turn's step timeline (absent from older pods).
   | { type: "delta"; conversationId: string; agentSlug?: string | undefined; userId: string; textDelta?: string; reasoningDelta?: string; chunks?: LiveDeltaChunk[]; ts: number }
   | { type: "ui-flow"; conversationId: string; agentSlug?: string | undefined; userId: string; flow: unknown; ts: number }
-  | { type: "done"; conversationId: string; agentSlug?: string | undefined; userId: string; status: string; followUpsPending?: boolean; ts: number };
+  // The plan widget's todo list, replacing the deprecated direct-SSE `plan`
+  // frame for viewers: same `{todos, title?}` the driving stream gets.
+  | { type: "plan"; conversationId: string; agentSlug?: string | undefined; userId: string; todos: unknown[]; title?: string | undefined; ts: number }
+  // An attachment ANNOUNCEMENT — name/mime/size only, never the bytes. The
+  // runtime streams multi-megabyte base64 to the driving stream; fanning that
+  // through Redis pub/sub to every pod for every viewer would be the transport
+  // abusing itself. Viewers render a placeholder and the final callback's
+  // persisted attachment (snapshot / messages read) carries the content.
+  | { type: "attachment"; conversationId: string; agentSlug?: string | undefined; userId: string; attachment: { fileName: string; mimeType: string; sizeBytes?: number | undefined }; ts: number }
+  // Debug telemetry for the run inspector. Carried on the bus like the rest,
+  // but a READER only sees it when its stream allows debug (admin/agent-editor
+  // — the same rule the direct stream's allowDebug applies).
+  | { type: "debug"; conversationId: string; agentSlug?: string | undefined; userId: string; debugEvent: Record<string, unknown>; ts: number }
+  // Follow-up suggestions, delivered after `done` (the legacy stream's
+  // `follow-ups` event). `messageId` names the assistant message they belong to.
+  | { type: "follow_ups"; conversationId: string; agentSlug?: string | undefined; userId: string; suggestions: string[]; messageId?: string | undefined; ts: number }
+  | {
+      type: "done";
+      conversationId: string;
+      agentSlug?: string | undefined;
+      userId: string;
+      status: string;
+      followUpsPending?: boolean;
+      // ── The finalization payload, so a T-08 reader's `done` is contract-
+      // equivalent to the legacy driving stream's `complete` and no client
+      // needs a second read to finish a turn. Present when the publisher is
+      // the final callback; absent on older publishers. `attachments` is
+      // metadata-only — canonical ids and names, never bytes (same rule as the
+      // live `attachment` announcement). Fanning one answer per run through
+      // Redis pub/sub is the same order of traffic publishChatEvent already
+      // carries for cross-pod streams.
+      messageId?: string | undefined;
+      userMessageId?: string | undefined;
+      content?: string | undefined;
+      error?: string | undefined;
+      pendingActions?: Array<Record<string, unknown>> | undefined;
+      followUpSuggestions?: string[] | undefined;
+      parts?: unknown[] | undefined;
+      attachments?: Array<{ id?: string | undefined; fileName: string; mimeType: string }> | undefined;
+      /** The assistant row's tree parent — informational, as on the legacy
+       *  `complete` (the client re-stitches from its optimistic ids). */
+      parentId?: string | null | undefined;
+      /** Transit-run citation tokens (lib/data-plane.ts) — the browser checks
+       *  the opened answer's citations against these. */
+      citationTokens?: string[] | undefined;
+      ts: number;
+    };
 
 // In-process fan-out: each /live SSE handler registers a listener keyed by
 // conversationId. setMaxListeners(0) = unbounded (one per concurrent viewer).

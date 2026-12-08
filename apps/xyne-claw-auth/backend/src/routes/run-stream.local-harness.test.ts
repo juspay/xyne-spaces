@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 
 const state = vi.hoisted(() => ({
+  /** false => the agent is not visible to this user. */
+  agentVisible: true as boolean,
   target: null as null | { provider: string; device: { id: string } },
   dispatchArgs: [] as Array<Record<string, unknown>>,
   fetchBodies: [] as Array<Record<string, unknown>>,
@@ -60,6 +62,25 @@ vi.mock("../db.js", () => ({
 }));
 
 vi.mock("../repositories/index.js", () => ({
+  // The route resolves its agent through the VISIBILITY-checked lookup now, and
+  // the canonical run-start path reuses that same row, so this is the one place
+  // the agent comes from. Returns the same shape the prisma mock below did.
+  agentRepository: {
+    findBySlugVisibleTo: vi.fn(async (slug: string) =>
+      state.agentVisible === false
+        ? null
+        : {
+            id: "agent-id",
+            slug,
+            orgId: "org-1",
+            name: "Assistant",
+            description: "",
+            config: { providerOrder: ["codex-cli"] },
+            systemPrompt: null,
+            delegationTier: null,
+          },
+    ),
+  },
   chatMessageRepository: {
     create: vi.fn(async () => ({ id: "msg-1" })),
     update: vi.fn(async (_id: string, data: Record<string, unknown>) => {
@@ -81,7 +102,10 @@ vi.mock("../repositories/index.js", () => ({
     appendToolInvocation: vi.fn(async () => ({})),
     updateProgress: vi.fn(async () => ({})),
   },
-  chatAttachmentRepository: { linkToMessage: vi.fn(async () => ({})) },
+  chatAttachmentRepository: {
+    linkToMessage: vi.fn(async () => ({})),
+    findManyByIdsForUser: vi.fn(async (ids: string[]) => ids.map((id) => ({ id }))),
+  },
   userAgentConfigRepository: { findByUserAndAgent: vi.fn(async () => null) },
 }));
 
@@ -242,6 +266,7 @@ describe("run/stream local harness", () => {
     state.handoffResult = { handedOff: false, reason: "no_active_run" };
     state.runStarts = [];
     state.order = [];
+    state.agentVisible = true;
     vi.stubGlobal("fetch", vi.fn(async (_input: unknown, init?: RequestInit) => {
       if (typeof init?.body === "string") state.fetchBodies.push(JSON.parse(init.body) as Record<string, unknown>);
       return new Response(JSON.stringify({ success: true, sessionId: "server-session" }), {
@@ -554,5 +579,73 @@ describe("run/stream local harness", () => {
     expect(done.data["status"]).toBe("completed");
     expect(done.data["clawRunOrigin"]).toMatchObject({ kind: "local-harness", label: "Ann's Codex CLI" });
     expect(chatMessageRepository.update).toHaveBeenCalled();
+  });
+
+  // ── The canonical run-start path, exercised through the REAL route ────────
+  //
+  // These drive POST /run/stream itself (the same `handle(runStreamRouter, ...)`
+  // the tests above use), not a copied request body, so the wiring is what is
+  // under test rather than a fixture's shape.
+
+  it("refuses an agent the caller may not see, and starts nothing", async () => {
+    // This route used to resolve any agent in the org by orgId_slug, so a user
+    // could start a run on one never shared with them. The lookup is
+    // visibility-checked now.
+    state.agentVisible = false;
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res, capture } = makeResponse();
+    handle(runStreamRouter, makeRequest(runBody), res);
+    await capture.ended;
+
+    const statuses = (res.status as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => c[0]);
+    expect(statuses).toContain(404);
+    expect(state.fetchBodies).toHaveLength(0);
+    expect(state.dispatchArgs).toHaveLength(0);
+    // and no run row, because nothing was authorized
+    expect(state.runStarts).toHaveLength(0);
+  });
+
+  it("writes ONE run row, and dispatches under that same id", async () => {
+    // One run id and one AgentRun row, both owned by the canonical path. The
+    // route no longer mints either, so a dispatch under a different id would be
+    // a stranded row.
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res } = makeResponse();
+    handle(runStreamRouter, makeRequest(runBody), res);
+    await vi.waitFor(() => expect(state.fetchBodies.length).toBeGreaterThan(0));
+
+    expect(state.runStarts).toHaveLength(1);
+    const row = state.runStarts[0]!;
+    expect(row["triggerSource"]).toBe("chat");
+    expect(row["userId"]).toBeTruthy();
+    expect(state.fetchBodies[0]!["sessionId"]).toBe(row["sessionId"]);
+  });
+
+  it("records the run BEFORE it dispatches", async () => {
+    // A turn whose run cannot be recorded must not run; the ordering is what
+    // makes a failed dispatch still visible to the run list and the finalizer.
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res } = makeResponse();
+    handle(runStreamRouter, makeRequest(runBody), res);
+    await vi.waitFor(() => expect(state.fetchBodies.length).toBeGreaterThan(0));
+    expect(state.order[0]).toBe("run-row-written");
+  });
+
+  it("forwards no identity, and no caller-supplied display name", async () => {
+    // Identity travels as the boundary's subject. userName/userEmail used to be
+    // read off the request body and start-run.ts let a body value win over the
+    // user's row, so a caller could set the display name on someone's run.
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res } = makeResponse();
+    handle(
+      runStreamRouter,
+      makeRequest({ ...runBody, userName: "Impostor", userEmail: "impostor@example.invalid" }),
+      res,
+    );
+    await vi.waitFor(() => expect(state.fetchBodies.length).toBeGreaterThan(0));
+
+    const sent = JSON.stringify(state.fetchBodies[0]);
+    expect(sent).not.toContain("Impostor");
+    expect(sent).not.toContain("impostor@example.invalid");
   });
 });

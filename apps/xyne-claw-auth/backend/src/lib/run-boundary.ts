@@ -60,25 +60,6 @@ export const GATED_BODY_FIELDS: readonly string[] = [
 ];
 
 /**
- * The gated fields this body carries that this actor was not granted.
- *
- * Exported so a caller that REPLAYS a stored body can ask the question before
- * dispatching, and route a record it cannot carry down its legacy path instead
- * of learning about it from a refusal. It is the boundary's own expression —
- * `refuseBody` below calls this — so a pre-check cannot drift from the check.
- *
- * This is not a second enforcement point: a caller that skips the question
- * still meets `refuseBody`. It only lets a caller tell "this actor may not
- * carry this field" apart from "this run is unauthorized".
- */
-export function ungrantedGatedFields(
-  caps: ActorCapabilities,
-  body: Record<string, unknown>,
-): string[] {
-  return GATED_BODY_FIELDS.filter((f) => body[f] !== undefined && !caps.privilegedFields.includes(f));
-}
-
-/**
  * Who a run is FOR, as distinct from who started it.
  *
  * The actor is the principal — the caller whose evidence we verified. The
@@ -122,6 +103,8 @@ export interface BoundedRunInput {
    * has already proven equals the actor's own.
    */
   resolveProvidersForSubject?: boolean | undefined;
+  /** Per-message speed override for subject-scoped resolution (composer ⚡). */
+  resolveProvidersSpeed?: "standard" | "fast" | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
 }
 
@@ -176,7 +159,9 @@ function refuseBody(input: BoundedRunInput, caps: ActorCapabilities): { status: 
     return { status: rejected.status, error: rejected.error };
   }
 
-  const overreach = ungrantedGatedFields(caps, input.body);
+  const overreach = GATED_BODY_FIELDS.filter(
+    (f) => input.body[f] !== undefined && !caps.privilegedFields.includes(f),
+  );
   if (overreach.length > 0) {
     log.warn(`[run-boundary] ${input.actor.kind} actor sent privileged fields it is not granted: ${overreach.join(", ")}`);
     return {
@@ -236,20 +221,48 @@ function runInput(input: BoundedRunInput, caps: ActorCapabilities, wantsSse: boo
     ...(input.browser ? { browser: input.browser } : {}),
     // Only when the caller asked, and only ever the proven subject.
     ...(input.resolveProvidersForSubject ? { resolveProvidersForUserId: input.subject.userId } : {}),
+    ...(input.resolveProvidersForSubject && input.resolveProvidersSpeed
+      ? { resolveProvidersSpeed: input.resolveProvidersSpeed }
+      : {}),
     ...(input.resolveSpacesAuth ? { resolveSpacesAuth: input.resolveSpacesAuth } : {}),
   };
 }
 
-export async function startBoundedRun(input: BoundedRunInput): Promise<BoundedRunResult> {
-  const caps = capabilitiesFor(input.actor);
+/**
+ * The door's answer, without dispatching.
+ *
+ * Both exported entry points below go through this, and so do the callers whose
+ * TRANSPORT this module cannot own: the chat surfaces stream claw's SSE and
+ * consume it frame by frame, so they cannot hand their run to `startRun` and
+ * wait. They still have to meet the same checks in the same order, so the checks
+ * live here and the transport stays theirs.
+ *
+ * Returns the body with identity STRIPPED, so a caller that forwards the result
+ * cannot accidentally forward identity it was supposed to pass as an argument.
+ *
+ * This is not a second enforcement point. It IS the enforcement; `startBoundedRun`
+ * and `prepareBoundedRun` are thin wrappers over it.
+ */
+export type BoundedAuthorization =
+  | { ok: true; actor: VerifiedActor; body: Record<string, unknown>; capabilities: ActorCapabilities }
+  | { ok: false; status: number; error: string };
+
+export function authorizeBoundedRun(input: BoundedRunInput): BoundedAuthorization {
+  const capabilities = capabilitiesFor(input.actor);
   // Authorization before shape: who this run acts as is decided before anything
   // in the body is considered.
   const unauthorized = refuseSubject(input);
   if (unauthorized) return { ok: false, ...unauthorized };
-  const refusal = refuseBody(input, caps);
+  const refusal = refuseBody(input, capabilities);
   if (refusal) return { ok: false, ...refusal };
+  return { ok: true, actor: input.actor, body: stripIdentityFields(input.body), capabilities };
+}
 
-  const started = await startRun(runInput(input, caps, false));
+export async function startBoundedRun(input: BoundedRunInput): Promise<BoundedRunResult> {
+  const authorized = authorizeBoundedRun(input);
+  if (!authorized.ok) return { ok: false, status: authorized.status, error: authorized.error };
+
+  const started = await startRun(runInput(input, authorized.capabilities, false));
   if (!started.ok) {
     return { ok: false, status: started.status, error: started.error };
   }
@@ -270,15 +283,10 @@ export async function startBoundedRun(input: BoundedRunInput): Promise<BoundedRu
  * stream, tearing it down on disconnect, and persisting its own run row.
  */
 export async function prepareBoundedRun(input: BoundedRunInput): Promise<BoundedPrepareResult> {
-  const caps = capabilitiesFor(input.actor);
-  // Authorization before shape: who this run acts as is decided before anything
-  // in the body is considered.
-  const unauthorized = refuseSubject(input);
-  if (unauthorized) return { ok: false, ...unauthorized };
-  const refusal = refuseBody(input, caps);
-  if (refusal) return { ok: false, ...refusal };
+  const authorized = authorizeBoundedRun(input);
+  if (!authorized.ok) return { ok: false, status: authorized.status, error: authorized.error };
 
-  const preparation = await prepareRun(runInput(input, caps, true));
+  const preparation = await prepareRun(runInput(input, authorized.capabilities, true));
   if (!preparation.ok) {
     return { ok: false, status: preparation.status, error: preparation.error };
   }

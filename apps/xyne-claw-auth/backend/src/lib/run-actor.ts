@@ -47,6 +47,8 @@ export type SpacesActor =
   | { kind: "goalRefire"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
   | { kind: "chainHandoff"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
   | { kind: "queueDrain"; userId: string; orgId: string; agentSlug: string; eventType: string }
+  | { kind: "queueReplay"; userId: string; orgId: string; agentSlug: string; eventType: string }
+  | { kind: "spacesChat"; userId: string; orgId: string; agentSlug: string }
   | { kind: "artifactApp"; userId: string; orgId: string; agentSlug: string }
   | { kind: "spacesMention"; userId: string; orgId: string; agentSlug: string; verifiedSenderId: string }
   | { kind: "flowCard"; userId: string; orgId?: string; agentSlug: string | undefined }
@@ -347,18 +349,66 @@ export function capabilitiesForKind(kind: SpacesActorKind): ActorCapabilities {
         runShaping: true,
         bodyTrust: true,
         skipOwnershipBackstop: false,
-        // AGENT_CONFIG is here for the VERBATIM drain, which replays a stored
-        // blob: the messaging writer stores a channel-specific transform of the
-        // agent's config (channelAgentConfig), so the run layer cannot rebuild
-        // it from the agent row. The rebuilding drain sends a thin body and
-        // carries none of these beyond the two URLs and its event type.
+        // The REBUILDING drain constructs a thin body server-side, so it needs
+        // nothing beyond the two callback URLs, its event type, and the
+        // recording refs it carries from the record's own column. The verbatim
+        // drain is a separate kind with a separate grant, below.
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, RECORDING],
+        eventTypes: [...QUEUE_DRAIN_EVENTS],
+        triggerSources: [],
+      };
+    case "queueReplay":
+      return {
+        runShaping: true,
+        bodyTrust: true,
+        // Stricter than the live channel dispatch (`channelRun`), which skips
+        // it. A replayed record gets the backstop; for a messaging-channel
+        // conversation Spaces does not know the id, so the verdict is "unknown"
+        // and it passes, which is the same outcome by a safer route.
+        skipOwnershipBackstop: false,
+        // The union of what the TWO stored-blob writers build, and nothing
+        // else. AGENT_CONFIG: the messaging writer stores a channel-specific
+        // transform (channelAgentConfig), not the raw agent row, so the run
+        // layer cannot rebuild it. CHANNEL: the reply's delivery target, set
+        // server-side from the account row.
         //
         // PROVIDER_CONFIGS is deliberately absent, and that is load-bearing: a
         // stored blob may no longer carry decrypted credentials at all
         // (lib/queued-run-payload.ts drops them), so a record that still does
-        // must be refused rather than replayed.
-        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, RECORDING, AGENT_CONFIG],
+        // is refused rather than replayed.
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, RECORDING, AGENT_CONFIG, CHANNEL, TRIGGER_SOURCE],
         eventTypes: [...QUEUE_DRAIN_EVENTS],
+        // Bounded to the messaging channels, and NOT "slack". triggerSource is
+        // the enabling condition for its own delivery target, not a privilege:
+        // start-run.ts:1598 forwards `channelDelivery` only when the trigger
+        // source is a messaging key, so without it a drained channel reply goes
+        // nowhere. "slack" is excluded because it would instead enable
+        // `slackDelivery` (start-run.ts:1597) — a different surface's delivery
+        // target, which no queue record has provenance for. The automation and
+        // scheduled sources are unreachable from here by construction:
+        // triggerSourceForEventType only honours a REQUESTED value when it is
+        // "slack" or a messaging key, deriving the rest from eventType.
+        triggerSources: [...MESSAGING_CHANNEL_KEYS],
+      };
+    case "spacesChat":
+      return {
+        // The caller supplies a message; claw-auth builds the whole dispatch
+        // body itself, including the session id it pre-minted and already
+        // persisted as an AgentRun row, so the run layer must honour it.
+        runShaping: true,
+        bodyTrust: true,
+        // The chat surfaces get the conversation-ownership backstop. This is one
+        // of T-01's stated requirements — "conversation must be owned by, or
+        // shared with, the caller; fail closed" — and both routes already run
+        // their own ACL, so this is a second, independent check rather than the
+        // only one.
+        skipOwnershipBackstop: false,
+        // Exactly what the two server-built bodies carry and nothing else,
+        // measured from agent-chat.ts:1987 and run-stream.ts:1584. Neither sends
+        // eventType, triggerSource, sessionToken, skills, recordingRefs,
+        // slackDelivery, channelDelivery or awakening, so none is granted.
+        privilegedFields: [CALLBACK, PROGRESS, PROVIDER_CONFIGS, AGENT_CONFIG],
+        eventTypes: [],
         triggerSources: [],
       };
     case "artifactApp":
@@ -692,29 +742,6 @@ export function actorForArtifactApp(args: {
   return { ok: true, actor: seal({ kind: "artifactApp", userId, orgId, agentSlug }) };
 }
 
-/**
- * The actor for a caller that presented a credential.
- *
- * Its evidence is `verifiedUser(req)` from middleware/require-auth.ts — a
- * WeakMap the auth module alone writes, and only on the branch that actually
- * verified a cookie, a delegation token or a session token. Nothing outside that
- * module can set it, which is the same trust shape as the seal here.
- *
- * Deliberately takes the already-resolved pair rather than the request: this
- * module must not learn how to authenticate, and a caller cannot hand it a
- * header. An absent or part-resolved identity yields no actor, so the route
- * answers rather than starting a run that names nobody.
- */
-export function actorForCredential(args: {
-  userId: string | undefined;
-  orgId: string | undefined;
-}): SpacesActorResult {
-  const userId = args.userId?.trim();
-  const orgId = args.orgId?.trim();
-  if (!userId) return { ok: false, status: 401, error: "this request names no authenticated user" };
-  if (!orgId) return { ok: false, status: 403, error: "the authenticated user has no organization" };
-  return { ok: true, actor: seal({ kind: "user", userId, orgId }) };
-}
 
 /**
  * The actor for a conversation-mode queue drain.
@@ -756,6 +783,102 @@ export function actorForQueueDrain(args: {
     };
   }
   return { ok: true, actor: seal({ kind: "queueDrain", userId, orgId, agentSlug, eventType }) };
+}
+
+/**
+ * The actor for a VERBATIM queue drain — the one that replays a stored
+ * dispatchPayload instead of rebuilding a thin body.
+ *
+ * Same evidence as actorForQueueDrain, and deliberately the same checks: the
+ * record's own TOP-LEVEL fields, never anything nested in the blob. It is a
+ * separate KIND rather than a wider `queueDrain` because the two doors have
+ * different authorization contracts — this one replays a body someone else
+ * built, so it needs that body's fields, and the rebuilding drain must not
+ * inherit them.
+ *
+ * The kind is a LITERAL at the single call site. Nothing reads an actor kind out
+ * of stored text, and nothing picks one from the blob's SHAPE — which is what
+ * made an earlier attempt at this unsafe. Which of the two writers a record came
+ * from changes only what the ALLOWLIST lets through, never who is acting.
+ */
+export function actorForQueueReplay(args: {
+  userId: string | undefined;
+  orgId: string | undefined;
+  agentSlug: string | undefined;
+  eventType: unknown;
+}): SpacesActorResult {
+  const userId = args.userId?.trim();
+  const orgId = args.orgId?.trim();
+  const agentSlug = args.agentSlug?.trim();
+  if (!userId) return { ok: false, status: 403, error: "queued record names no user" };
+  if (!orgId) return { ok: false, status: 403, error: "queued record has no resolvable org" };
+  if (!agentSlug) return { ok: false, status: 400, error: "queued record names no agent" };
+  const eventType = typeof args.eventType === "string" ? args.eventType : "";
+  if (!(QUEUE_DRAIN_EVENTS as readonly string[]).includes(eventType)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `queued record carries an eventType this drain does not replay: "${String(args.eventType)}"`,
+    };
+  }
+  return { ok: true, actor: seal({ kind: "queueReplay", userId, orgId, agentSlug, eventType }) };
+}
+
+/**
+ * The actor for a Spaces automation firing (Site 4, POST /webhook/automation).
+ *
+ * Its provenance is the three entries of handleAutomationWebhook, all
+ * server-vouched: the HTTP route sits behind requireSpacesService (a SIGNED,
+ * path-bound service assertion with jti replay protection — not a shared static
+ * key), STRIPS body identity and FORCES the agent-owned decision server-side
+ * (webhook.ts); the queued re-admission replays the route's own forced body;
+ * the error-pipeline entry resolves its user from the agent row. Every argument
+ * here is therefore server-resolved — the path agent's org, the ladder-resolved
+ * claw user (or AGENT_RUN_USER for an agent-owned firing) — never a caller's
+ * claim. What authorises skipping the owner's whitelist for agent-owned runs is
+ * the Spaces-side admin approval of the automation itself, which this service
+ * takes on trust across the boundary (recorded in the tracker as such).
+ */
+export function actorForAutomation(args: {
+  userId: string | undefined;
+  orgId: string | undefined;
+  agentSlug: string | undefined;
+}): SpacesActorResult {
+  const userId = args.userId?.trim();
+  const orgId = args.orgId?.trim();
+  const agentSlug = args.agentSlug?.trim();
+  if (!userId) return { ok: false, status: 403, error: "an automation firing names no user" };
+  if (!orgId) return { ok: false, status: 403, error: "an automation firing names no organization" };
+  if (!agentSlug) return { ok: false, status: 400, error: "an automation firing names no agent" };
+  return { ok: true, actor: seal({ kind: "automation", userId, orgId, agentSlug }) };
+}
+
+/**
+ * The actor for a Spaces chat turn — the `/ai` screen and the Spaces chat stream.
+ *
+ * Its evidence is the VERIFIED CREDENTIAL: the same pair `requireAuth` recorded
+ * after checking a Spaces session cookie, a Spaces delegation token or a run
+ * token (middleware/require-auth.ts). Nothing a caller chose — no header, no
+ * body field — reaches this.
+ *
+ * Separate from `user` on purpose. `user` is granted nothing, which is what
+ * makes a credential unable to shape a run; this kind exists because claw-auth
+ * builds the chat dispatch body ITSELF and that body legitimately carries four
+ * gated fields. Widening `user` instead would hand those to every
+ * credential-bearing caller.
+ */
+export function actorForSpacesChat(args: {
+  userId: string | undefined;
+  orgId: string | undefined;
+  agentSlug: string | undefined;
+}): SpacesActorResult {
+  const userId = args.userId?.trim();
+  const orgId = args.orgId?.trim();
+  const agentSlug = args.agentSlug?.trim();
+  if (!userId) return { ok: false, status: 401, error: "this chat turn names no authenticated user" };
+  if (!orgId) return { ok: false, status: 403, error: "the authenticated user has no organization" };
+  if (!agentSlug) return { ok: false, status: 400, error: "this chat turn names no agent" };
+  return { ok: true, actor: seal({ kind: "spacesChat", userId, orgId, agentSlug }) };
 }
 
 /**

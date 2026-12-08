@@ -147,20 +147,43 @@ describe("run-control", () => {
     expect(m.persistRunStart).not.toHaveBeenCalled();
   });
 
-  it("cancelRun stops the data-plane run only for its owner", async () => {
+  it("cancelRun stops both halves for the run's owner", async () => {
     m.internalFetch.mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
-    m.findFirst.mockResolvedValueOnce({ sessionId: "s1" });
+    m.findFirst.mockResolvedValueOnce({ sessionId: "s1", userId: "u1" });
     await expect(cancelRun("s1", "u1")).resolves.toEqual({ status: 200, body: { success: true } });
-    expect(m.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { sessionId: "s1", userId: { in: ["u1"] } } }));
+    // The row is fetched by session alone and ownership compared in code; the
+    // old query folded the owner into the WHERE, which is why a non-match still
+    // let the runtime cancel through.
+    expect(m.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { sessionId: "s1" } }));
     expect(m.cancelDataPlaneRun).toHaveBeenCalledWith("s1");
-
-    m.findFirst.mockResolvedValueOnce(null);
-    await cancelRun("s2", "u9");
-    expect(m.cancelDataPlaneRun).toHaveBeenCalledOnce();
   });
 
-  it("cancelRun without a user is refused before reaching the runtime", async () => {
-    await expect(cancelRun("s1", " ")).resolves.toMatchObject({ status: 400 });
+  it("cancelRun refuses another user's run WITHOUT telling the runtime", async () => {
+    // Bug ONE (#3536): the stop used to be sent first and ownership gated only
+    // the data plane, so this halted someone else's run at the runtime.
+    m.findFirst.mockResolvedValueOnce({ sessionId: "s2", userId: "u-owner" });
+    await expect(cancelRun("s2", "u9")).resolves.toMatchObject({ status: 404 });
+    expect(m.internalFetch).not.toHaveBeenCalled();
+    expect(m.cancelDataPlaneRun).not.toHaveBeenCalled();
+  });
+
+  it("cancelRun answers the same 404 when no run row exists", async () => {
+    m.findFirst.mockResolvedValueOnce(null);
+    await expect(cancelRun("s3", "u1")).resolves.toMatchObject({ status: 404 });
+    expect(m.internalFetch).not.toHaveBeenCalled();
+  });
+
+  it("cancelRun still cancels a run that has no user", async () => {
+    // Bug TWO (#3536): a blank user hit controlRun's 400 and the owner lookup
+    // could never match one, so this stopped nothing at all.
+    m.internalFetch.mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
+    m.findFirst.mockResolvedValueOnce({ sessionId: "s4", userId: null });
+    await expect(cancelRun("s4", " ")).resolves.toMatchObject({ status: 200 });
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledWith("s4");
+  });
+
+  it("cancelRun needs a session id", async () => {
+    await expect(cancelRun("", "u1")).resolves.toMatchObject({ status: 400 });
     expect(m.internalFetch).not.toHaveBeenCalled();
   });
 });

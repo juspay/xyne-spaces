@@ -37,8 +37,7 @@ import { resolveProvidersForDispatch } from "../../lib/provider-resolution.js";
 import { postDroppedNotice, publishQueueNotice, queueEventFor, queueNoticeTargetFor, refreshQueueNotice } from "../../lib/queue-notice.js";
 import { toResolvedAgent } from "../../lib/resolved-agent.js";
 import type { ResolvedAgent } from "../../lib/resolved-agent.js";
-import { actorForQueueDrain, capabilitiesFor, isVerifiedActor } from "../../lib/run-actor.js";
-import { ungrantedGatedFields } from "../../lib/run-boundary.js";
+import { actorForAutomation, actorForQueueDrain, actorForQueueReplay, isVerifiedActor } from "../../lib/run-actor.js";
 import { normalizeQueuedRunPayload, queuedRunPayloadForPersist } from "../../lib/queued-run-payload.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../../lib/run-attachment-store.js";
 import { cancelRun, runFor } from "../../lib/run-control.js";
@@ -1488,56 +1487,58 @@ async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> 
   const dispatch: Record<string, unknown> = { ...replay.body, traceId };
 
   // Identity for the actor comes from the record's own top-level fields, never
-  // from the blob it carries. The kind is the LITERAL `queueDrain` — the same
-  // one the rebuilding drain mints — so nothing here reads an actor out of
-  // stored text or infers one from the blob's shape.
-  const drainActor = actorForQueueDrain({
+  // from the blob it carries. The kind is the LITERAL `queueReplay` — the one
+  // kind this door ever mints — so nothing here reads an actor out of stored
+  // text or picks one from the blob's shape. Which writer a record came from
+  // changes only what the replay ALLOWLIST lets through, never who is acting.
+  const drainActor = actorForQueueReplay({
     userId: msg.userId,
     orgId: msg.orgId,
     agentSlug: msg.agentSlug,
     eventType: msg.eventType,
   });
-  // Asked with the boundary's OWN predicate, so this cannot drift from it: a
-  // messaging-channel blob carries `triggerSource` and `channelDelivery`, which
-  // no actor is granted, so those records keep the legacy path instead of
-  // meeting a refusal they have no way to satisfy. A twin blob carries neither.
-  // This is eligibility, not a fallback from a refusal — once the boundary is
-  // entered its answer is final below.
-  const ungranted = drainActor.ok ? ungrantedGatedFields(capabilitiesFor(drainActor.actor), dispatch) : [];
-
-  let sessionId: string;
-  if (drainActor.ok && ungranted.length === 0) {
-    const res = await dispatchSpacesRun({
-      actor: drainActor.actor,
-      subject: { userId: msg.userId, orgId: msg.orgId },
-      body: dispatch,
-      // The blob no longer carries the credentials its first dispatch resolved,
-      // and the twin writer resolved them for the OWNER (resolveProvidersForDispatch
-      // with targetUserId), so the run layer re-resolves on the same ladder for
-      // the same user. refuseLostProviderIntent then ends a drain whose stored
-      // provider is gone rather than silently substituting another.
-      resolveProvidersForSubject: true,
-    });
-    if (!res.ok) {
-      throw new Error(
-        `run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: HTTP ${res.status}: ${res.error}`,
-      );
-    }
-    sessionId = res.sessionId;
-  } else {
-    // Legacy path, for a blob this actor may not carry. Identity is restated
-    // here because `runFor` resolves it from the body rather than taking it as
-    // an argument.
-    const reason = drainActor.ok ? `ungranted ${ungranted.join(", ")}` : drainActor.error;
-    clog.info(
-      `[msg-queue] drain keeping the legacy path (${reason}) conv=${msg.conversationId} agent=${msg.agentSlug}`,
+  // A mint failure is TERMINAL. Falling back to runFor here would dispatch a
+  // record whose provenance we could not establish, with no actor and therefore
+  // no body check at all — strictly worse than refusing it. The throw keeps the
+  // queue's own failure semantics: drainNextQueued releases the slot and posts
+  // the dropped-message notice.
+  if (!drainActor.ok) {
+    throw new Error(
+      `queued redispatch refused (${drainActor.error}) conv=${msg.conversationId} agent=${msg.agentSlug} user=${msg.userId}`,
     );
-    const legacy = await runFor({ ...dispatch, userId: msg.userId, orgId: msg.orgId }, { userId: msg.userId });
-    if (!legacy.ok) {
-      throw new Error(`run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: ${legacy.error}`);
-    }
-    sessionId = legacy.sessionId;
   }
+
+  // One door, and its answer is final. Both stored-blob writers are inside the
+  // queueReplay grant, so there is nothing left to route around it: an
+  // ungranted field or a triggerSource outside the allowlist is refused HERE,
+  // by the same boundary every other surface goes through.
+  const res = await dispatchSpacesRun({
+    actor: drainActor.actor,
+    subject: { userId: msg.userId, orgId: msg.orgId },
+    body: dispatch,
+    // The blob no longer carries the credentials its first dispatch resolved,
+    // so the run layer resolves fresh ones — and it must do so on the SAME
+    // ladder the writer used, or a drained turn runs on different credentials
+    // than its live sibling would have.
+    //
+    // The twin writer resolved for the OWNER (resolveProvidersForDispatch with
+    // targetUserId); the channel writer resolved for the AGENT
+    // (resolveAgentProviderConfigs), which is the run layer's own default. So
+    // this opts in only for a twin record, and the twin is identified by
+    // `twinUserScopeId` — a TOP-LEVEL field the twin writer sets and the
+    // channel writer does not. Taken from the record, never from the blob's
+    // shape, for the same reason the actor is.
+    //
+    // For a twin it also brings refuseLostProviderIntent into play, ending a
+    // drain whose stored provider is gone rather than substituting another.
+    ...(msg.twinUserScopeId ? { resolveProvidersForSubject: true } : {}),
+  });
+  if (!res.ok) {
+    throw new Error(
+      `run for queued message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: HTTP ${res.status}: ${res.error}`,
+    );
+  }
+  const sessionId = res.sessionId;
   const sessionContext = { ...(msg.sessionContext as unknown as SessionContext), traceId };
   await setSession(sessionId, sessionContext);
   if (sessionContext.channelDelivery) {
@@ -2004,17 +2005,40 @@ export async function handleAutomationWebhook(
     `[webhook] AUTODBG ${sessionId}: provider configs resolved in ${__provMs}ms (configs=${Object.keys(providerConfigs).length}, order=${providerOrder.length}) — starting the run`,
   );
 
+  // ── Site 4, through the one door ─────────────────────────────────────────
+  // The LAST Spaces run-start to migrate. The actor is the LITERAL `automation`
+  // kind, minted from this handler's own server-resolved identity (see
+  // actorForAutomation for the three entries' provenance). The dispatch is the
+  // same body it always was, minus three things the boundary owns or forbids:
+  // identity travels as the SUBJECT, not fields; `userName`/`userEmail` are
+  // dropped (unreachable on the HTTP path — the route strips them — and set by
+  // no internal entry); and `sessionToken` is dropped as the PROVEN no-op it is
+  // (start-run.ts mints its own and never reads the body's).
+  //
+  // No runFor fallback: a boundary refusal is an authorization answer, and the
+  // automation engine is told so (the same success/refusal passthrough below).
+  const automationActor = actorForAutomation({
+    userId: clawUserId,
+    orgId: agent.orgId,
+    agentSlug,
+  });
+  if (!automationActor.ok) {
+    clog.error(`[webhook] automation actor refused for session ${sessionId}: ${automationActor.error}`);
+    await releaseAutomationSlot();
+    await releaseRunSlot();
+    res.status(automationActor.status).json({ success: false, error: automationActor.error });
+    return;
+  }
+
   let runResult: StartRunResult;
   try {
-    runResult = await runFor(
-      {
+    runResult = await dispatchSpacesRun({
+      actor: automationActor.actor,
+      subject: { userId: clawUserId!, orgId: agent.orgId },
+      body: stripIdentityFields({
         sessionId,
         agentSlug,
-        orgId: agent.orgId,
         task,
-        userId,
-        ...(payload.userName ? { userName: payload.userName } : {}),
-        ...(payload.userEmail ? { userEmail: payload.userEmail } : {}),
         eventType: "automation",
         // SDLC callers are callback-driven and only need the accepted session
         // id here. Without detached mode this request enters the SSE bridge,
@@ -2023,7 +2047,6 @@ export async function handleAutomationWebhook(
         // times out even though Claw continues successfully.
         ...(sdlcProfile ? { detached: true } : {}),
         callbackUrl: clawCallbackUrl,
-        ...(resultToken ? { sessionToken: resultToken } : {}),
         ...(forwardedAgentConfig ? { agentConfig: forwardedAgentConfig } : {}),
         fastMode: fastModeEnabled,
         // Primary provider — the pod keys its model off `provider` (defaults to
@@ -2040,9 +2063,8 @@ export async function handleAutomationWebhook(
           : payload.conversationId ? { conversationId: payload.conversationId } : {}),
         ...(payload.channelId ? { channelId: payload.channelId } : {}),
         progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-      },
-      { userId },
-    );
+      }),
+    });
   } catch (err) {
     clog.error(
       `[webhook] AUTODBG starting the run failed for session ${sessionId} after ${Number((process.hrtime.bigint() - __t0) / 1_000_000n)}ms: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,

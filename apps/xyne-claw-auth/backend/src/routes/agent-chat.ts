@@ -2,6 +2,10 @@ import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
 import { openProviderSecret } from "../lib/provider-credential-vault.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor } from "../lib/run-control.js";
+import type { VerifiedActor } from "../lib/run-actor.js";
+import { prepareCanonicalRun } from "../lib/canonical-run-start.js";
+import { authorizeSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
 import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
@@ -14,8 +18,6 @@ import { isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import {
-  mintChatSessionId,
-  beginChatRun,
   failChatRun,
   discardChatRun,
   finalTurnFields,
@@ -95,6 +97,8 @@ import { cancelRunSession } from "../lib/experiment.js";
 import { redisService } from "../redis.js";
 import { subscribeLive, publishLiveEvent, type LiveEvent } from "../lib/live-conversation-bus.js";
 import { pushDelta, pushToolPart, endDeltaCoalescer, liveUserIdForSession } from "../lib/live-delta-coalescer.js";
+import { buildLateFollowUpInvocations, extractLateFollowUpSessionId, parseLateFollowUpCallback } from "../lib/follow-up-suggestions.js";
+import { requireResultToken } from "../middleware/require-auth.js";
 import { resolveSdlcRepositoryForUser } from "../lib/sdlc-repository-context.js";
 
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
@@ -1640,24 +1644,39 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     //
     // Awaited, and fatal on failure: a turn whose run cannot be recorded must not
     // run. The old `.catch(log.warn)` made that loss silent.
-    const runSessionId = mintChatSessionId();
-    try {
-      await beginChatRun({
-        sessionId: runSessionId,
-        userId,
-        agentSlug: slug,
-        orgId: agent.orgId,
-        task: message.trim(),
-        conversationId,
-      });
-      pendingRunSessionId = runSessionId;
-    } catch (err) {
-      log.error("[agent-chat] AgentRun.start failed — refusing the turn:", errMsg(err));
-      const errContent = widgetErrorContent(undefined, "Could not start this run. Please try again.");
+    // The canonical run-start path (lib/canonical-run-start.ts) owns the run id
+    // and the AgentRun row; this route no longer mints either. The agent was
+    // already resolved above with the visibility-checked lookup
+    // (findBySlugVisibleTo) and the invocation whitelist already applied, so
+    // that row is handed over rather than fetched a second time — the canonical
+    // path re-checks the whitelist and adds attachment ownership on top.
+    //
+    // Still BEFORE dispatch, still awaited, still fatal: a turn whose run cannot
+    // be recorded must not run (see lib/chat-run-record.ts).
+    const preparedRun = await prepareCanonicalRun({
+      body: {
+        agent: slug,
+        input: {
+          text: message.trim(),
+          ...(uploadedAttachmentMeta.length > 0
+            ? { attachmentIds: uploadedAttachmentMeta.map((a) => a.id) }
+            : {}),
+        },
+        conversation: { id: conversationId },
+        source: { type: "chat" },
+      },
+      identity: { userId, orgId: agent.orgId },
+      agent: { id: agent.id, slug, orgId: agent.orgId, config: agent.config },
+    });
+    if (!preparedRun.ok) {
+      log.warn(`[agent-chat] run refused: ${preparedRun.error}`);
+      const errContent = widgetErrorContent(undefined, preparedRun.error);
       await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" }).catch(() => {});
-      res.status(500).json({ success: false, error: "Could not start this run" });
+      res.status(preparedRun.status).json({ success: false, error: preparedRun.error });
       return;
     }
+    const runSessionId = preparedRun.start.runId;
+    pendingRunSessionId = runSessionId;
 
     // If this turn requires a branched PI session, clone it now (S2S to claw).
     if (cloneSourcePiConversationId && cloneOwnerSlug && cloneOwnerSlug !== slug) {
@@ -2124,6 +2143,37 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       log.info(`[agent-chat] local sandbox spec unavailable for /${sandboxCommand} conv=${conversationId} — using the server run`);
     }
 
+    // ── The Spaces run boundary ────────────────────────────────────────────
+    // This turn's actor comes from the VERIFIED CREDENTIAL (chatUserId above:
+    // requireAuth's record, never a header or body field), and the body is the
+    // one claw-auth just built. The boundary checks the actor may act for this
+    // subject, that the body carries no identity, and that every gated field in
+    // it is granted — then hands the body back with identity stripped, because
+    // identity travels as an argument from here on.
+    //
+    // Authorized HERE rather than inside a dispatch call because the two server
+    // transports below consume claw's SSE frame by frame and so cannot hand the
+    // run to startRun and wait. Same checks, same order, one implementation
+    // (lib/run-boundary.ts) — the transport stays this route's.
+    const authorized = authorizeSpacesRun({
+      actor: preparedRun.start.actor,
+      subject: { userId, orgId: agent.orgId },
+      // Stripped BEFORE the door, as every other migrated site does: this body
+      // legitimately still carries identity for the local-harness fallback,
+      // which replays it through its own path, but the door's contract is that
+      // identity is an argument. The strip is total (IDENTITY_FIELDS), so what
+      // reaches the door provably carries none.
+      body: stripIdentityFields(forwardBody),
+    });
+    if (!authorized.ok) {
+      log.warn(`[agent-chat] run refused by the boundary: ${authorized.error}`);
+      res.write(`event: error\ndata: ${JSON.stringify({ error: authorized.error })}\n\n`);
+      res.end();
+      return;
+    }
+    // Identity-free from here. The run layer takes it as an argument instead.
+    const boundedBody = authorized.body;
+
     let runBody: { success: boolean; sessionId?: string; error?: string; deferred?: boolean };
     if (workspaceRun && localFolderWorkspace && !localTarget) {
       runBody = { success: false, error: localFolderUnavailableMessage(localFolderWorkspace.name) };
@@ -2174,7 +2224,8 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       runBody = { success: true, sessionId: dispatched.sessionId };
     } else if (CONFIG.clawSseTransport) {
       runBody = await runAgentChatViaSse({
-        forwardBody,
+        forwardBody: boundedBody,
+        actor: preparedRun.start.actor,
         browser,
         callbackId,
         slug,
@@ -2183,7 +2234,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
         assistantMessageId: assistantMsg.id,
       });
     } else {
-      const run = await runFor(forwardBody, { userId, browser });
+      const run = await runFor(boundedBody, { userId, browser, actor: preparedRun.start.actor });
       runBody = run.ok ? { success: true, sessionId: run.sessionId } : { success: false, error: run.error };
     }
 
@@ -2440,7 +2491,11 @@ internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (r
     partId?: string;
     attachment?: { fileName: string; mimeType: string; data: string; metadata?: Record<string, unknown> };
     debugEvent?: Record<string, unknown>;
+    /** Plan-widget todo list — the same body run-stream's handler reads. */
+    todos?: unknown[];
+    planTitle?: string;
   };
+  const { todos, planTitle } = req.body as { todos?: unknown[]; planTitle?: string };
 
   const stream = callbackId ? pendingStreams.get(callbackId) : undefined;
 
@@ -2463,6 +2518,7 @@ internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (r
   // renders it mid-session instead of waiting for finalize.
   if (attachment) events.push({ event: "attachment", data: { attachment } });
   if (debugEvent) events.push({ event: "debug", data: { debugEvent } });
+  if (Array.isArray(todos)) events.push({ event: "plan", data: { todos, ...(typeof planTitle === "string" ? { title: planTitle } : {}) } });
 
   // Artifact card over the default (non-SSE) transport — delivered out of
   // band from `events` because converting + persisting is async.
@@ -2561,6 +2617,37 @@ internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (r
   if (sessionId && CONFIG.liveToolCallsEnabled && ((typeof textDelta === "string" && textDelta) || (typeof reasoningDelta === "string" && reasoningDelta))) {
     const assistantMessageId = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
     pushDelta(sessionId, req.params.convId, req.params.slug, assistantMessageId, textDelta, reasoningDelta, undefined, typeof partId === "string" ? partId : undefined);
+  }
+
+  // Viewer parity for the remaining driving-stream frames. Same shape as the
+  // invocation/label publishes above: userId resolved from the run row, so the
+  // T-08 reader's owner filter has something true to compare against.
+  // Attachments go up as an ANNOUNCEMENT only — see LiveEvent for why the
+  // bytes stay off the bus.
+  if (sessionId && CONFIG.liveToolCallsEnabled && (Array.isArray(todos) || attachment || debugEvent)) {
+    liveUserIdForSession(sessionId)
+      .then((uid) => {
+        if (!uid) return;
+        const base = { conversationId: req.params.convId, agentSlug: req.params.slug, userId: uid, ts: Date.now() };
+        if (Array.isArray(todos)) {
+          publishLiveEvent(req.params.convId, { type: "plan", ...base, todos, ...(typeof planTitle === "string" ? { title: planTitle } : {}) });
+        }
+        if (attachment) {
+          publishLiveEvent(req.params.convId, {
+            type: "attachment",
+            ...base,
+            attachment: {
+              fileName: attachment.fileName,
+              mimeType: attachment.mimeType,
+              ...(typeof attachment.data === "string" ? { sizeBytes: Math.floor(attachment.data.length * 0.75) } : {}),
+            },
+          });
+        }
+        if (debugEvent) {
+          publishLiveEvent(req.params.convId, { type: "debug", ...base, debugEvent });
+        }
+      })
+      .catch(() => {});
   }
 
   if (sessionId && toolLabel) {
@@ -2682,14 +2769,57 @@ internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req
   // Live tap: tell /live viewers the turn finished so they refetch the canonical
   // transcript. userId comes from the callback body (the triggering user).
   if (CONFIG.liveToolCallsEnabled && userId) {
+    // The FULL finalization payload rides along, so a T-08 reader's `done` is
+    // contract-equivalent to the legacy stream's `complete` — content with
+    // citations, the message ids, pending actions, follow-up suggestions and
+    // the ordered parts. Attachments go as metadata only; their bytes are
+    // persisted and fetched, never bussed.
+    const bodyParts = (req.body as { parts?: unknown[] }).parts;
+    const bodyFollowUps = (req.body as { followUpSuggestions?: unknown }).followUpSuggestions;
+    const followUpSuggestions = Array.isArray(bodyFollowUps)
+      ? bodyFollowUps.filter((x): x is string => typeof x === "string")
+      : undefined;
+    // The legacy `complete` also named the turn's tree position (parentId, and
+    // the user message = the placeholder's parent) and, on a transit run, the
+    // citation tokens the browser verifies against. Server-derived, best-effort.
+    const placeholderRow = chatMessageId
+      ? await prisma.chatMessage.findUnique({ where: { id: chatMessageId }, select: { parentId: true } }).catch(() => null)
+      : null;
+    const doneCitationTokens = sessionId ? await transitCitationTokens(sessionId).catch(() => undefined) : undefined;
     publishLiveEvent(req.params.convId, {
       type: "done",
       conversationId: req.params.convId,
       agentSlug: req.params.slug,
       userId,
       status: normalizeRunStatus(status),
+      ...(chatMessageId ? { messageId: chatMessageId } : {}),
+      ...(placeholderRow ? { parentId: placeholderRow.parentId, userMessageId: placeholderRow.parentId ?? undefined } : {}),
+      ...(doneCitationTokens ? { citationTokens: doneCitationTokens } : {}),
+      ...((req.body as { followUpsPending?: unknown }).followUpsPending === true ? { followUpsPending: true } : {}),
+      ...(typeof enrichedResult === "string" && enrichedResult ? { content: enrichedResult } : {}),
+      ...(error ? { error } : {}),
+      ...(pendingActions?.length ? { pendingActions } : {}),
+      ...(followUpSuggestions?.length ? { followUpSuggestions } : {}),
+      ...(Array.isArray(bodyParts) && bodyParts.length ? { parts: bodyParts } : {}),
+      ...(attachments?.length
+        ? { attachments: attachments.map((a) => ({ fileName: a.fileName, mimeType: a.mimeType })) }
+        : {}),
       ts: Date.now(),
     });
+    if (followUpSuggestions?.length) {
+      // Inline suggestions ALSO go out as their own frame, matching the legacy
+      // stream's separate `follow-ups` event so a client keeps one handler for
+      // inline and late arrivals alike.
+      publishLiveEvent(req.params.convId, {
+        type: "follow_ups",
+        conversationId: req.params.convId,
+        agentSlug: req.params.slug,
+        userId,
+        suggestions: followUpSuggestions,
+        ...(chatMessageId ? { messageId: chatMessageId } : {}),
+        ts: Date.now(),
+      });
+    }
   }
 
   // DURABLE write: persist the assistant message + attachments HERE, on
@@ -4571,6 +4701,9 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
 // the background and resolves the pendingStream via the /callback POST.
 interface RunAgentChatViaSseOpts {
   forwardBody: Record<string, unknown>;
+  /** The verified principal, threaded so the run layer re-derives capabilities
+   *  from it rather than trusting a boolean in transit. */
+  actor: VerifiedActor;
   browser: BrowserRun;
   callbackId: string;
   slug: string;
@@ -4587,7 +4720,7 @@ interface RunAgentChatViaSseOpts {
 async function runAgentChatViaSse(
   opts: RunAgentChatViaSseOpts,
 ): Promise<{ success: boolean; sessionId?: string; error?: string; deferred?: boolean }> {
-  const { forwardBody, browser, callbackId, slug, conversationId, callbackUrl, assistantMessageId } = opts;
+  const { forwardBody, actor, browser, callbackId, slug, conversationId, callbackUrl, assistantMessageId } = opts;
   // The triggering user — used to scope live events to /live viewers (same ACL
   // as /messages). v3-driven runs report via THIS path, not /webhook/*.
   const liveUserId = typeof forwardBody["userId"] === "string" ? (forwardBody["userId"] as string) : "";
@@ -4602,7 +4735,7 @@ async function runAgentChatViaSse(
     void (async () => {
       let capturedSessionId: string | undefined;
       try {
-        const consumeResult = await consumeRunStream(forwardBody, { ...(liveUserId ? { userId: liveUserId } : {}), browser }, {
+        const consumeResult = await consumeRunStream(forwardBody, { ...(liveUserId ? { userId: liveUserId } : {}), browser, actor }, {
           ...(liveUserId
             ? {
                 artifactContext: {
@@ -4793,5 +4926,57 @@ async function runAgentChatViaSse(
     })();
   });
 }
+
+/**
+ * POST /:slug/chat/:convId/callback/follow-ups — LATE follow-up suggestions,
+ * generated after the answer and delivered seconds after `done`.
+ *
+ * The runtime only sends these to a callback URL it recognises
+ * (buildLateFollowUpCallbackUrl in apps/xyne-claw routes/run.ts), which until
+ * the v2 run-start existed meant run-stream's streamId-scoped route alone. This
+ * is the conversation-scoped sibling for runs whose callback is the internal
+ * agent-chat pair — i.e. every run the canonical path dispatches.
+ *
+ * Same order as the streamId route: persist FIRST (durable), then deliver —
+ * here by publishing a `follow_ups` live-bus event, which a T-08 reader
+ * receives exactly like the legacy stream's late `follow-ups` frame. Gated on
+ * the per-run result token the runtime echoes, like every other result-bearing
+ * callback.
+ */
+internalRouter.post(
+  "/:slug/chat/:convId/callback/follow-ups",
+  requireResultToken((req) => extractLateFollowUpSessionId(req.body)),
+  async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+    const parsed = parseLateFollowUpCallback(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, error: "Invalid follow-up callback payload" });
+      return;
+    }
+    const { sessionId, suggestions } = parsed.data;
+    try {
+      const invocations = buildLateFollowUpInvocations(parsed.data);
+      const appended = invocations.map((invocation) => agentRunRepository.appendToolInvocation(sessionId, invocation));
+      await agentRunRepository.flushToolInvocations(sessionId);
+      await Promise.all(appended);
+      const uid = await liveUserIdForSession(sessionId).catch(() => undefined);
+      if (uid && CONFIG.liveToolCallsEnabled) {
+        publishLiveEvent(req.params.convId, {
+          type: "follow_ups",
+          conversationId: req.params.convId,
+          agentSlug: req.params.slug,
+          userId: uid,
+          suggestions,
+          ...(typeof req.query["assistantMessageId"] === "string" ? { messageId: req.query["assistantMessageId"] } : {}),
+          ts: Date.now(),
+        });
+      }
+      log.info(`[agent-chat] late follow-ups persisted conv=${req.params.convId} sessionId=${sessionId} count=${suggestions.length}`);
+      res.json({ success: true });
+    } catch (err) {
+      log.warn(`[agent-chat] late follow-ups failed sessionId=${sessionId}: ${errMsg(err)}`);
+      res.status(500).json({ success: false, error: "Failed to persist follow-up suggestions" });
+    }
+  },
+);
 
 export { router as agentChatRouter, internalRouter as agentChatInternalRouter };

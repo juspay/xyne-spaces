@@ -1,28 +1,15 @@
 /**
- * Durable AgentRun bookkeeping for the two interactive chat surfaces
- * (routes/agent-chat.ts and routes/run-stream.ts).
+ * Durable AgentRun bookkeeping for the interactive chat surfaces. The run id is
+ * minted BEFORE dispatch and the row written before the wire, so a run that
+ * never starts can still be seen, reported and reaped (the old post-dispatch
+ * insert left placeholders "running" forever when anything failed in between).
  *
- * Both surfaces used to write the AgentRun row only AFTER a successful dispatch,
- * keyed on a sessionId the dispatch call itself minted. Everything that failed in
- * between — claw unreachable, an SSE stream that closed before `started`, a throw
- * in the pre-dispatch window, or the fire-and-forget insert simply rejecting —
- * left a conversation holding chat_messages and no run at all. Those turns were
- * invisible to GET /runs/paged, and invisible to orphan-run-finalizer too, which
- * only repairs rows that already exist. The assistant placeholder then sat at
- * "running" forever.
- *
- * The id is now minted BEFORE dispatch (prepareRun honours a caller-supplied
- * sessionId on internal runs — see lib/start-run.ts) and the row is written
- * before the wire, so a run that never starts is still a run that can be seen,
- * reported and reaped.
- *
- * Contract for callers:
- *   mintChatSessionId()  → put it in the dispatch body AND pass it to beginChatRun
- *   beginChatRun()       → AWAIT it; a turn whose run cannot be recorded must not run
- *   failChatRun()        → every exit path between begin and a terminal callback
- *   discardChatRun()     → only for deferred/lock-skip, where another run owns the turn
+ * Caller contract: mintChatSessionId() goes in the dispatch body AND to
+ * beginChatRun (AWAIT it); failChatRun() on every exit path before a terminal
+ * callback; discardChatRun() only when another run owns the turn.
  */
 import { randomUUID } from "node:crypto";
+import { buildFollowUpConversationHistory } from "./follow-up-suggestions.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
@@ -37,6 +24,16 @@ export interface BeginChatRunInput {
   orgId: string;
   task: string;
   conversationId: string;
+  /**
+   * How the run was triggered, for the AgentRun row. Defaults to "chat", which
+   * is what the two interactive surfaces are. Artifact-app runs pass "app" so
+   * the Agent Control Center can still tell them apart — the POINT of sharing
+   * this function is one ordering and one failure policy, not one label.
+   */
+  triggerSource?: Parameters<typeof agentRunRepository.start>[0]["triggerSource"] | undefined;
+  /** Attribution the caller needs to trace the run back to what issued it. */
+  metadata?: Record<string, unknown> | undefined;
+  fastMode?: boolean | undefined;
 }
 
 /** Mint the session id for a chat turn. Must satisfy prepareRun's
@@ -67,9 +64,11 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
     userId: input.userId,
     agentSlug: input.agentSlug,
     orgId: input.orgId,
-    triggerSource: "chat",
+    triggerSource: input.triggerSource ?? "chat",
     task: input.task,
     conversationId: input.conversationId,
+    ...(input.metadata ? { metadata: input.metadata } : {}),
+    ...(typeof input.fastMode === "boolean" ? { fastMode: input.fastMode } : {}),
   });
   publishCc({ type: "agent_start", sessionId: input.sessionId, agentSlug: input.agentSlug });
 }
@@ -79,6 +78,231 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
  * returned from) the agent. Safe to call on a session that was never inserted —
  * finalize is an updateMany under the hood, so a missing row is a no-op.
  */
+/**
+ * The turn's ChatMessage rows, created BEFORE dispatch so the canonical
+ * run-start owns the whole persistence lifecycle (T-01: the ids are minted
+ * server-side). The run row is NOT created here — that stays beginChatRun's
+ * job, so a messageless caller still has exactly one way to record a run.
+ */
+export interface ChatTurnMessages {
+  /** Absent on a regenerate: the turn reuses the existing user message. */
+  userMessageId: string | undefined;
+  assistantMessageId: string;
+  /** Set when the turn runs on a branched PI session; rides the dispatch. */
+  piSessionConversationId: string | undefined;
+  isRegenerate: boolean;
+  /** The selected path's turns for follow-up generation (run-stream.ts:1406). */
+  followUpConversationHistory: Array<{ role: "user" | "assistant"; content: string }>;
+}
+
+export interface ChatTurnBranching {
+  isRegenerate: boolean;
+  isEditUserMessage: boolean;
+  parentUserMessageId: string | undefined;
+  parentAssistantMessageId: string | undefined;
+  editedUserMessageId: string | undefined;
+}
+
+export type PersistChatTurnResult =
+  | ({ ok: true } & ChatTurnMessages)
+  | { ok: false; status: number; error: string };
+
+export async function persistChatTurn(input: {
+  conversationId: string;
+  agentSlug: string;
+  userId: string;
+  orgId: string;
+  text: string;
+  /** Persisted onto the user row; folder stickiness and chips read it back. */
+  attachedContext?: unknown;
+  branching?: ChatTurnBranching | undefined;
+}): Promise<PersistChatTurnResult> {
+  // The three turn shapes, transplanted from run-stream.ts:822-1101:
+  // regenerate (no new user row; assistant branches off the existing user, PI
+  // session cloned to before that turn), edit-user (a sibling user row under
+  // the same assistant parent), and normal send. One difference on purpose:
+  // legacy warned-and-continued when a row could not be written; this path
+  // fails the turn, because the v2 contract answers with the ids.
+  const b = input.branching;
+  const { branchPiConversationId, piSessionStoreKey, resolvePiConversationIdForPath, cloneBranchSession } =
+    await import("../routes/lib/branching.js");
+
+  const existingRows = await chatMessageRepository.findByConversation(input.conversationId).catch(() => []);
+  const existingMessages = existingRows.map((m) => ({
+    id: m.id,
+    role: m.role,
+    parentId: (m as { parentId?: string | null }).parentId ?? null,
+    createdAt: m.createdAt,
+  }));
+
+  let assistantParentId: string | null = null;
+  let userMessageId: string | undefined;
+  let followUpHistoryLeafId: string | null = null;
+  let piConversationId: string = input.conversationId;
+  let cloneSourcePiConversationId: string | null = null;
+  let cloneOwnerSlug: string | null = null;
+  const attachedContextData =
+    Array.isArray(input.attachedContext) && input.attachedContext.length > 0
+      ? { attachedContext: input.attachedContext }
+      : {};
+
+  if (b?.isRegenerate && b.parentUserMessageId) {
+    let resolvedParentUserMessageId = b.parentUserMessageId;
+    const userMsgRow = existingMessages.find((m) => m.id === b.parentUserMessageId && m.role === "user");
+    if (!userMsgRow) {
+      // The client may hold an optimistic id from an errored turn; the row IS
+      // persisted, so fall back to the latest user message (run-stream.ts:876).
+      const agentMsgs = await chatMessageRepository
+        .findByConversationAndAgent(input.conversationId, input.agentSlug)
+        .catch(() => []);
+      const latestUser = [...agentMsgs].reverse().find((m) => m.role === "user");
+      if (!latestUser) {
+        return { ok: false, status: 400, error: "Invalid parentUserMessageId for regenerate" };
+      }
+      resolvedParentUserMessageId = latestUser.id;
+      log.warn(
+        `[chat-run-record] regenerate parent ${b.parentUserMessageId} not persisted; using latest user ${latestUser.id}`,
+      );
+    }
+    assistantParentId = resolvedParentUserMessageId;
+    followUpHistoryLeafId =
+      existingMessages.find((message) => message.id === resolvedParentUserMessageId)?.parentId ?? null;
+    const existingAssistantId =
+      b.parentAssistantMessageId &&
+      existingMessages.some(
+        (m) => m.id === b.parentAssistantMessageId && m.role === "assistant" && m.parentId === resolvedParentUserMessageId,
+      )
+        ? b.parentAssistantMessageId
+        : null;
+    cloneSourcePiConversationId = resolvePiConversationIdForPath(
+      existingMessages,
+      existingAssistantId ?? resolvedParentUserMessageId,
+      input.conversationId,
+    );
+    cloneOwnerSlug =
+      existingRows.find((m) => m.id === (existingAssistantId ?? resolvedParentUserMessageId))?.agentSlug ?? null;
+  } else if (b?.isEditUserMessage && b.editedUserMessageId) {
+    const requestedParent = b.parentAssistantMessageId
+      ? existingMessages.find((m) => m.id === b.parentAssistantMessageId && m.role === "assistant")
+      : undefined;
+    const editedUserMsg = existingMessages.find((m) => m.id === b.editedUserMessageId && m.role === "user");
+    if (!editedUserMsg || (editedUserMsg.parentId ?? null) !== (requestedParent?.id ?? null)) {
+      return { ok: false, status: 400, error: "Invalid edited user branch" };
+    }
+    cloneSourcePiConversationId = resolvePiConversationIdForPath(
+      existingMessages,
+      b.editedUserMessageId,
+      input.conversationId,
+    );
+    cloneOwnerSlug = existingRows.find((m) => m.id === b.editedUserMessageId)?.agentSlug ?? null;
+    followUpHistoryLeafId = requestedParent?.id ?? null;
+    const userMsg = await chatMessageRepository.create({
+      conversationId: input.conversationId,
+      agentSlug: input.agentSlug,
+      userId: input.userId,
+      role: "user",
+      content: input.text,
+      status: "completed",
+      parentId: requestedParent?.id ?? null,
+      orgId: input.orgId,
+      ...attachedContextData,
+    });
+    userMessageId = userMsg.id;
+    assistantParentId = userMsg.id;
+  } else {
+    const requestedParent = b?.parentAssistantMessageId
+      ? existingMessages.find((m) => m.id === b.parentAssistantMessageId && m.role === "assistant")
+      : undefined;
+    const lastAssistantMsg = [...existingMessages].reverse().find((m) => m.role === "assistant");
+    const userParentId = requestedParent?.id ?? lastAssistantMsg?.id ?? null;
+    followUpHistoryLeafId = existingRows.some(
+      (message) => message.id === userParentId && message.agentSlug === input.agentSlug,
+    )
+      ? userParentId
+      : [...existingRows].reverse().find(
+          (message) => message.role === "assistant" && message.agentSlug === input.agentSlug,
+        )?.id ?? null;
+    piConversationId = resolvePiConversationIdForPath(existingMessages, userParentId, input.conversationId);
+    const userMsg = await chatMessageRepository.create({
+      conversationId: input.conversationId,
+      agentSlug: input.agentSlug,
+      userId: input.userId,
+      role: "user",
+      content: input.text,
+      status: "completed",
+      parentId: userParentId,
+      orgId: input.orgId,
+      ...attachedContextData,
+    });
+    userMessageId = userMsg.id;
+    assistantParentId = userMsg.id;
+  }
+
+  const assistantMsg = await chatMessageRepository.create({
+    conversationId: input.conversationId,
+    agentSlug: input.agentSlug,
+    userId: input.userId,
+    role: "assistant",
+    content: "",
+    status: "running",
+    parentId: assistantParentId,
+    orgId: input.orgId,
+  });
+
+  // Branched PI session. A branch turn owned by ANOTHER agent has no session of
+  // this agent to clone — it starts fresh (run-stream.ts:1062).
+  if (cloneSourcePiConversationId && cloneOwnerSlug && cloneOwnerSlug !== input.agentSlug) {
+    piConversationId = branchPiConversationId(input.conversationId, assistantMsg.id);
+  } else if (cloneSourcePiConversationId) {
+    piConversationId = branchPiConversationId(input.conversationId, assistantMsg.id);
+    const cloneRes = await cloneBranchSession({
+      sourceConversationId: piSessionStoreKey(cloneSourcePiConversationId, input.agentSlug),
+      targetConversationId: piSessionStoreKey(piConversationId, input.agentSlug),
+      branchMode: "beforeLastUser",
+    }).catch((err: unknown) => {
+      log.warn(`[chat-run-record] branch clone threw: ${errMsg(err)}`);
+      return { success: false } as const;
+    });
+    if (!(cloneRes as { success?: boolean }).success) {
+      log.warn(`[chat-run-record] branch clone failed conv=${input.conversationId} — branch starts fresh`);
+    }
+  }
+
+  return {
+    ok: true,
+    userMessageId,
+    assistantMessageId: assistantMsg.id,
+    piSessionConversationId: piConversationId !== input.conversationId ? piConversationId : undefined,
+    isRegenerate: Boolean(b?.isRegenerate && b.parentUserMessageId),
+    followUpConversationHistory: buildFollowUpConversationHistory(
+      existingRows.map((message) => ({
+        id: message.id,
+        parentId: (message as { parentId?: string | null }).parentId ?? null,
+        role: message.role,
+        content: message.content,
+        agentSlug: message.agentSlug,
+      })),
+      followUpHistoryLeafId,
+      input.agentSlug,
+    ),
+  };
+}
+
+/**
+ * Close a turn that never reached (or never returned from) the agent: the run
+ * row is failed AND the assistant placeholder stops saying "running". Half of
+ * this used to be easy to forget — a refused dispatch that failed only the run
+ * left the placeholder spinning forever.
+ */
+export async function failChatTurn(sessionId: string, assistantMessageId: string | undefined, error: unknown): Promise<void> {
+  await failChatRun(sessionId, error);
+  if (!assistantMessageId) return;
+  const message = typeof error === "string" ? error : errMsg(error);
+  await chatMessageRepository
+    .update(assistantMessageId, { content: message.slice(0, 2000), status: "failed" })
+    .catch((err) => log.warn(`[chat-run-record] placeholder ${assistantMessageId} not failed: ${errMsg(err)}`));
+}
+
 export async function failChatRun(sessionId: string, error: unknown): Promise<void> {
   try {
     const message = typeof error === "string" ? error : errMsg(error);

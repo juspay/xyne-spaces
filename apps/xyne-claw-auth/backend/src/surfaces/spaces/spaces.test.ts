@@ -45,8 +45,8 @@ vi.mock("../../lib/start-run.js", () => ({
 vi.mock("../../lib/spaces-db.js", () => ({ getWorkspaceIdForUser: async () => "ws-from-row" }));
 vi.mock("../../config.js", () => ({ CONFIG: { spacesInternalUrl: "http://spaces" } }));
 
-const { actorFromFlowClick, actorFromResultCallback } = await import("../../lib/run-actor.js");
-const { dispatchSpacesRun, prepareSpacesRun, GATED_BODY_FIELDS } = await import("./dispatch.js");
+const { actorFromFlowClick, actorFromResultCallback, actorForSpacesChat, capabilitiesForKind } = await import("../../lib/run-actor.js");
+const { dispatchSpacesRun, prepareSpacesRun, GATED_BODY_FIELDS, authorizeSpacesRun } = await import("./dispatch.js");
 const { rejectIdentityFields, stripIdentityFields, IDENTITY_FIELDS, TRUST_BEARING_FIELDS } = await import("./schema.js");
 const identity = await import("./identity.js");
 const delivery = await import("./delivery.js");
@@ -459,4 +459,168 @@ describe("delivery is one import point for everything sent back to Spaces", () =
       expect(delivery).toHaveProperty(name);
     },
   );
+});
+
+/**
+ * The chat surfaces' contract with the door.
+ *
+ * Both server-built chat bodies are transcribed from the real construction
+ * sites — agent-chat.ts:1987 and run-stream.ts:1584 — so a writer that starts
+ * sending a new gated field fails HERE rather than in production. The routes
+ * own their SSE transport and so call authorizeSpacesRun directly; what is
+ * pinned is that the same checks, in the same order, still apply to them.
+ */
+describe("a chat turn is authorized by the same door, without dispatching", () => {
+  /** agent-chat.ts:1987 — the gated and identity fields it really sends. */
+  const AGENT_CHAT_BODY = {
+    sessionId: "sess-pre-minted",
+    userId: "u-1",
+    userName: "A Person",
+    userEmail: "a@example.invalid",
+    task: "do the thing",
+    conversationId: "conv-1",
+    orgId: "org-1",
+    agentSlug: "helper",
+    __persistedByCaller: true,
+    provider: "claude",
+    providerOrder: ["claude"],
+    providerConfigs: { claude: { apiKey: "sk-RESOLVED" } },
+    callbackUrl: "http://claw.invalid/cb",
+    progressUrl: "http://claw.invalid/pg",
+    context: "ctx",
+    contextFiles: [],
+    attachedContext: [],
+    attachments: [],
+    additionalInstructions: "be brief",
+    agentConfig: { a: 1 },
+    fastMode: false,
+  };
+
+  /** run-stream.ts:1584 — same gated set, a few extra ungated fields. */
+  const RUN_STREAM_BODY = {
+    ...AGENT_CHAT_BODY,
+    channelId: "c-1",
+    canvasIds: [],
+    ticketIds: [],
+    callIds: [],
+    subagentProviders: {},
+    researchContext: null,
+    webSearchEnabled: false,
+    deepResearchEnabled: false,
+    generateFollowUpSuggestions: true,
+  };
+
+  const actor = () => {
+    const r = actorForSpacesChat({ userId: "u-1", orgId: "org-1", agentSlug: "helper" });
+    if (!r.ok) throw new Error(r.error);
+    return r.actor;
+  };
+
+  it.each([
+    ["agent-chat", AGENT_CHAT_BODY],
+    ["run-stream", RUN_STREAM_BODY],
+  ])("authorizes the real %s body", (_name, body) => {
+    const res = authorizeSpacesRun({
+      actor: actor(),
+      subject: { userId: "u-1", orgId: "org-1" },
+      body: stripIdentityFields({ ...body }),
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it.each([
+    ["agent-chat", AGENT_CHAT_BODY],
+    ["run-stream", RUN_STREAM_BODY],
+  ])("hands back the %s body with identity stripped", (_name, body) => {
+    const res = authorizeSpacesRun({
+      actor: actor(),
+      subject: { userId: "u-1", orgId: "org-1" },
+      body: stripIdentityFields({ ...body }),
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    for (const f of ["userId", "userName", "userEmail", "orgId", "workspaceId"]) {
+      expect(res.body[f]).toBeUndefined();
+    }
+    // and keeps what the run cannot run without
+    expect(res.body["task"]).toBe("do the thing");
+    expect(res.body["sessionId"]).toBe("sess-pre-minted");
+    expect(res.body["callbackUrl"]).toBeTruthy();
+    expect(res.body["providerConfigs"]).toBeTruthy();
+  });
+
+  it("keeps __persistedByCaller, which the route sets for itself", () => {
+    // Rejecting `__*` is a rule for a CLIENT-supplied body. This body is built
+    // by claw-auth, and the flag is how it tells the run layer the user message
+    // is already persisted; dropping it would duplicate the turn.
+    const res = authorizeSpacesRun({
+      actor: actor(),
+      subject: { userId: "u-1", orgId: "org-1" },
+      body: stripIdentityFields({ ...AGENT_CHAT_BODY }),
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.body["__persistedByCaller"]).toBe(true);
+  });
+
+  it.each(["eventType", "triggerSource", "sessionToken", "skills", "recordingRefs", "channelDelivery", "slackDelivery", "awakening"])(
+    "refuses a chat body that starts carrying %s",
+    (field) => {
+      const res = authorizeSpacesRun({
+        actor: actor(),
+        subject: { userId: "u-1", orgId: "org-1" },
+        body: stripIdentityFields({ ...AGENT_CHAT_BODY, [field]: "x" }),
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toContain(field);
+    },
+  );
+
+  it("refuses a chat turn acting for another user", () => {
+    const res = authorizeSpacesRun({
+      actor: actor(),
+      subject: { userId: "u-SOMEONE-ELSE", orgId: "org-1" },
+      body: stripIdentityFields({ ...AGENT_CHAT_BODY }),
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.status).toBe(403);
+  });
+
+  it("grants exactly the four fields those bodies carry", () => {
+    const caps = capabilitiesForKind("spacesChat");
+    expect([...caps.privilegedFields].sort()).toEqual([
+      "agentConfig",
+      "callbackUrl",
+      "progressUrl",
+      "providerConfigs",
+    ]);
+    expect(caps.eventTypes).toHaveLength(0);
+    expect(caps.triggerSources).toHaveLength(0);
+  });
+
+  it("does NOT skip the conversation-ownership backstop", () => {
+    // One of T-01's stated requirements, now enforced for the chat surfaces.
+    expect(capabilitiesForKind("spacesChat").skipOwnershipBackstop).toBe(false);
+  });
+
+  it("shapes the run, because the route pre-minted the session id", () => {
+    expect(capabilitiesForKind("spacesChat").runShaping).toBe(true);
+  });
+
+  it("refuses a turn with no authenticated user, and names no agent-less turn", () => {
+    expect(actorForSpacesChat({ userId: undefined, orgId: "org-1", agentSlug: "helper" })).toMatchObject({ ok: false, status: 401 });
+    expect(actorForSpacesChat({ userId: "u-1", orgId: undefined, agentSlug: "helper" })).toMatchObject({ ok: false, status: 403 });
+    expect(actorForSpacesChat({ userId: "u-1", orgId: "org-1", agentSlug: undefined })).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("still refuses a chat body that reaches it WITH identity", () => {
+    // The strip is the route's job; the door refusing is the backstop to it.
+    // If a future edit drops the strip, this is what it meets.
+    const res = authorizeSpacesRun({
+      actor: actor(),
+      subject: { userId: "u-1", orgId: "org-1" },
+      body: { ...AGENT_CHAT_BODY },
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.toLowerCase()).toContain("identity");
+  });
 });

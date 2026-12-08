@@ -46,7 +46,6 @@ vi.mock("./users-jit.js", () => ({
 const {
   actorForAgentCall,
   actorForArtifactApp,
-  actorForCredential,
   actorForQueueDrain,
   actorFromFlowClick,
   actorFromResultCallback,
@@ -100,6 +99,8 @@ const ALL_KINDS = [
   "goalRefire",
   "chainHandoff",
   "queueDrain",
+  "queueReplay",
+  "spacesChat",
   "artifactApp",
   "spacesMention",
   "flowCard",
@@ -120,9 +121,9 @@ const _everyKindIsListed: [MissingFromList] extends [never] ? true : false = tru
 void _everyKindIsListed;
 
 describe("the policy table covers every caller kind", () => {
-  it("lists all 20, and the type system agrees none is missing", () => {
-    expect(ALL_KINDS).toHaveLength(20);
-    expect(new Set(ALL_KINDS).size).toBe(20);
+  it("lists all 22, and the type system agrees none is missing", () => {
+    expect(ALL_KINDS).toHaveLength(22);
+    expect(new Set(ALL_KINDS).size).toBe(22);
   });
 
   it.each(ALL_KINDS)("%s has a complete, well-formed grant", (kind) => {
@@ -135,9 +136,30 @@ describe("the policy table covers every caller kind", () => {
     expect(Array.isArray(caps.triggerSources)).toBe(true);
   });
 
-  it("only the two messaging surfaces may name a triggerSource", () => {
+  it("only the messaging surfaces and the verbatim queue replay may name a triggerSource", () => {
     const granted = ALL_KINDS.filter((k) => capabilitiesForKind(k).triggerSources.length > 0);
-    expect([...granted].sort()).toEqual(["channelRun", "slackMention"]);
+    expect([...granted].sort()).toEqual(["channelRun", "queueReplay", "slackMention"]);
+  });
+
+  it("no kind may name \"slack\" as a triggerSource except the Slack surface", () => {
+    // triggerSource "slack" is what makes start-run forward `slackDelivery`
+    // (:1597) — another surface's delivery target. A queue replay has no
+    // provenance for that, so its grant stops at the messaging channels.
+    for (const kind of ALL_KINDS) {
+      if (kind === "slackMention") continue;
+      expect(capabilitiesForKind(kind).triggerSources).not.toContain("slack");
+    }
+  });
+
+  it("no kind may name a triggerSource that reaches automation semantics", () => {
+    // "automation"/"scheduled" switch on the headlessBulk provider downgrade
+    // and the automation flag. triggerSourceForEventType only honours a
+    // REQUESTED value when it is "slack" or a messaging key, so these are
+    // unreachable from a body — pinned so a future grant cannot change that.
+    for (const kind of ALL_KINDS) {
+      expect(capabilitiesForKind(kind).triggerSources).not.toContain("automation");
+      expect(capabilitiesForKind(kind).triggerSources).not.toContain("scheduled");
+    }
   });
 
   it("automation and agentTrigger do NOT skip the ownership backstop", () => {
@@ -554,25 +576,26 @@ describe("the user grant stays empty — the credential door may not shape a run
     expect(caps.skipOwnershipBackstop).toBe(false);
   });
 
-  it("seals from a credential-resolved pair, and refuses a partial one", () => {
-    const r = actorForCredential({ userId: "u-1", orgId: "org-1" });
-    expect(r.ok).toBe(true);
-    if (r.ok) expect(r.actor).toMatchObject({ kind: "user", userId: "u-1", orgId: "org-1" });
-    expect(actorForCredential({ userId: undefined, orgId: "org-1" })).toMatchObject({ ok: false, status: 401 });
-    expect(actorForCredential({ userId: "u-1", orgId: undefined })).toMatchObject({ ok: false, status: 403 });
-  });
 });
 
 describe("the queueDrain grant replays a record without buying an exemption", () => {
-  it("grants agentConfig, callbackUrl, progressUrl, eventType and recordingRefs, and nothing else", () => {
+  it("grants callbackUrl, progressUrl, eventType and recordingRefs, and nothing else", () => {
+    // The REBUILDING drain constructs a thin body server-side, so it must not
+    // inherit the verbatim drain's blob fields.
     const caps = capabilitiesForKind("queueDrain");
     expect([...caps.privilegedFields].sort()).toEqual([
-      "agentConfig",
       "callbackUrl",
       "eventType",
       "progressUrl",
       "recordingRefs",
     ]);
+  });
+
+  it("does NOT inherit the verbatim replay's agentConfig or channelDelivery", () => {
+    const caps = capabilitiesForKind("queueDrain");
+    expect(caps.privilegedFields).not.toContain("agentConfig");
+    expect(caps.privilegedFields).not.toContain("channelDelivery");
+    expect(caps.triggerSources).toHaveLength(0);
   });
 
   it("allows exactly the five event types with verified provenance", () => {
@@ -603,11 +626,11 @@ describe("the queueDrain grant replays a record without buying an exemption", ()
     expect(caps.privilegedFields).not.toContain("triggerSource");
   });
 
-  it("agentConfig is granted for the VERBATIM drain, which replays a stored blob", () => {
-    // The messaging writer stores channelAgentConfig(...) — a channel-specific
-    // transform, not the raw agent row — so the run layer cannot rebuild it.
-    // Pinned so the grant is read as deliberate rather than incidental.
-    expect(capabilitiesForKind("queueDrain").privilegedFields).toContain("agentConfig");
+  it("the VERBATIM replay is a separate kind, so this grant stays thin", () => {
+    const thin = capabilitiesForKind("queueDrain").privilegedFields;
+    const verbatim = capabilitiesForKind("queueReplay").privilegedFields;
+    expect(verbatim.length).toBeGreaterThan(thin.length);
+    for (const f of thin) expect(verbatim).toContain(f);
   });
 });
 
@@ -874,3 +897,43 @@ describe("actorForAgentCall: the card's provenance is the authorization", () => 
   });
 });
 
+describe("actorForAutomation: Site 4's server-resolved firing", () => {
+  const args = { userId: "u-a", orgId: "org-1", agentSlug: "helper" };
+
+  it("seals the literal automation kind from the handler's own identity", async () => {
+    const { actorForAutomation, isVerifiedActor } = await import("./run-actor.js");
+    const r = actorForAutomation(args);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.actor).toMatchObject({ kind: "automation", userId: "u-a", orgId: "org-1", agentSlug: "helper" });
+      expect(isVerifiedActor(r.actor)).toBe(true);
+    }
+  });
+
+  it("seals the agent-owned firing under the agent user", async () => {
+    const { actorForAutomation } = await import("./run-actor.js");
+    const r = actorForAutomation({ ...args, userId: "agent" });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.actor.userId).toBe("agent");
+  });
+
+  it("refuses a firing that names no user, org or agent", async () => {
+    const { actorForAutomation } = await import("./run-actor.js");
+    expect(actorForAutomation({ ...args, userId: undefined })).toMatchObject({ ok: false, status: 403 });
+    expect(actorForAutomation({ ...args, orgId: " " })).toMatchObject({ ok: false, status: 403 });
+    expect(actorForAutomation({ ...args, agentSlug: undefined })).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("its grant still carries exactly the five fields the dispatch builds", async () => {
+    const { capabilitiesForKind } = await import("./run-actor.js");
+    const caps = capabilitiesForKind("automation");
+    expect([...caps.privilegedFields].sort()).toEqual([
+      "agentConfig",
+      "callbackUrl",
+      "eventType",
+      "progressUrl",
+      "providerConfigs",
+    ]);
+    expect([...caps.eventTypes]).toEqual(["automation"]);
+  });
+});

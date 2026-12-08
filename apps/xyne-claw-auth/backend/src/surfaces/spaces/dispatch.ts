@@ -28,6 +28,11 @@ import {
 } from "../../lib/run-boundary.js";
 
 export { GATED_BODY_FIELDS } from "../../lib/run-boundary.js";
+/**
+ * The Spaces surface's name for the door's answer without a dispatch, for the
+ * chat surfaces that own their own SSE transport. Same checks, same order.
+ */
+export { authorizeBoundedRun as authorizeSpacesRun, type BoundedAuthorization as SpacesAuthorization } from "../../lib/run-boundary.js";
 export type { RunSubject } from "../../lib/run-boundary.js";
 
 /** The Spaces surface's name for a bounded run-start. Identical shape. */

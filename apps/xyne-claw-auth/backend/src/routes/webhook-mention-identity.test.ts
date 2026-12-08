@@ -437,11 +437,13 @@ describe("the twin drain takes identity from the queue record, not its payload",
     expect(probes.startRun).toHaveLength(1);
   });
 
-  it("carries a sealed queueDrain actor built from the record's own fields", async () => {
+  it("carries a sealed queueReplay actor built from the record's own fields", async () => {
+    // queueReplay, not queueDrain: this door replays a stored body, so it has
+    // its own grant. The rebuilding drain keeps the thinner one.
     state.queued = storedRecord();
     await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
     expect(probes.startRun[0]!["actor"]).toMatchObject({
-      kind: "queueDrain",
+      kind: "queueReplay",
       userId: "u-queue",
       orgId: "org-1",
       agentSlug: "digital-twin",
@@ -576,18 +578,119 @@ describe("a drained twin replays no credential and re-resolves its own", () => {
     expect(probes.droppedNotices.length).toBeGreaterThan(0);
   });
 
-  it("keeps a messaging-channel blob on the legacy path rather than refusing it", async () => {
-    // triggerSource and channelDelivery are granted to NO actor, so a channel
-    // record cannot go through the boundary yet. It must keep working.
-    state.queued = withBlob({
-      task: "t",
-      triggerSource: "whatsapp",
-      channelDelivery: { channel: "whatsapp", chatId: "chat-1", connectedSurfaceId: "acc-1" },
-    });
+  it("asks for AGENT-scoped resolution on a channel record, matching its writer", async () => {
+    // The channel writer resolved with resolveAgentProviderConfigs, which is
+    // the run layer's own default. Opting into subject-scoped resolution here
+    // would run the drained turn on the person's credentials instead of the
+    // agent's. The twin is told apart by twinUserScopeId — a record field, not
+    // the blob's shape.
+    state.queued = { ...withBlob({ task: "t", provider: "claude" }), twinUserScopeId: undefined };
     await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.startRun).toHaveLength(1);
+    expect(probes.startRun[0]!["resolveProvidersForUserId"]).toBeUndefined();
+  });
+});
+
+describe("a messaging-channel record drains through the boundary too", () => {
+  const channelRecord = (over: Record<string, unknown> = {}) => ({
+    conversationId: "conv-q",
+    agentSlug: "digital-twin",
+    userId: "u-queue",
+    orgId: "org-1",
+    eventType: "DIRECT_MESSAGE",
+    // No twinUserScopeId: this is the channel writer's shape.
+    dispatchPayload: {
+      task: "hi",
+      triggerSource: "whatsapp-cloud",
+      channelDelivery: { channel: "whatsapp-cloud", chatId: "chat-1", connectedSurfaceId: "acc-1" },
+      agentConfig: { channel: "whatsapp-cloud" },
+      progressUrl: "http://claw.invalid/progress",
+    },
+    sessionContext: {
+      agentSlug: "digital-twin",
+      agentOrgId: "org-1",
+      channelDelivery: { channel: "whatsapp-cloud", chatId: "chat-1", connectedSurfaceId: "acc-1" },
+    },
+    ...over,
+  });
+
+  it("goes through the boundary rather than calling runFor", async () => {
+    state.queued = channelRecord();
+    await drainNextQueued("conv-q", "digital-twin", "tok");
+    expect(probes.runFor).toHaveLength(0);
+    expect(probes.startRun).toHaveLength(1);
+  });
+
+  it("keeps the delivery target, without which the reply goes nowhere", async () => {
+    state.queued = channelRecord();
+    await drainNextQueued("conv-q", "digital-twin", "tok");
+    const body = probes.startRun[0]!["body"] as Record<string, unknown>;
+    expect(body["channelDelivery"]).toMatchObject({ channel: "whatsapp-cloud", chatId: "chat-1" });
+    expect(body["triggerSource"]).toBe("whatsapp-cloud");
+  });
+
+  it("refuses a record naming slack, which is another surface's delivery", async () => {
+    // The grant is bounded to the messaging channels by VALUE. "slack" would
+    // make start-run forward slackDelivery instead.
+    state.queued = channelRecord({
+      dispatchPayload: { task: "hi", triggerSource: "slack", progressUrl: "http://claw.invalid/progress" },
+    });
+    await drainNextQueued("conv-q", "digital-twin", "tok");
     expect(probes.startRun).toHaveLength(0);
-    expect(probes.runFor).toHaveLength(1);
-    expect(probes.runFor[0]!.dispatch["userId"]).toBe("u-queue");
+    expect(probes.runFor).toHaveLength(0);
+    expect(probes.droppedNotices.length).toBeGreaterThan(0);
+  });
+
+  it("refuses a record naming an automation trigger source", async () => {
+    state.queued = channelRecord({
+      dispatchPayload: { task: "hi", triggerSource: "automation", progressUrl: "http://claw.invalid/progress" },
+    });
+    await drainNextQueued("conv-q", "digital-twin", "tok");
+    expect(probes.startRun).toHaveLength(0);
+    expect(probes.runFor).toHaveLength(0);
+  });
+
+  it("a record whose eventType has no provenance starts NOTHING", async () => {
+    // Terminal on purpose. This used to fall back to runFor, which dispatched
+    // with no actor at all — so a record we could not vouch for got LEAST
+    // PRIVILEGE but skipped the body check entirely. Worse than refusing.
+    state.queued = channelRecord({ eventType: "invented_by_nobody" });
+    await drainNextQueued("conv-q", "digital-twin", "tok");
+    expect(probes.startRun).toHaveLength(0);
+    expect(probes.runFor).toHaveLength(0);
+    expect(probes.releasedSlots.length).toBeGreaterThan(0);
+    expect(probes.droppedNotices.length).toBeGreaterThan(0);
+  });
+
+  it("never reaches runFor on any refusal, so there is no door around the boundary", async () => {
+    for (const bad of [
+      { eventType: "invented_by_nobody" },
+      { dispatchPayload: { task: "t", triggerSource: "slack" } },
+      { dispatchPayload: { task: "t", somethingNobodyVouchedFor: 1 } },
+      { userId: undefined },
+      { orgId: undefined },
+    ]) {
+      probes.startRun.length = 0;
+      probes.runFor.length = 0;
+      state.queued = channelRecord(bad);
+      await drainNextQueued("conv-q", "digital-twin", "tok");
+      expect(probes.runFor).toHaveLength(0);
+    }
+  });
+
+  it("stores and replays no credential, same as the twin half", async () => {
+    state.queued = channelRecord({
+      dispatchPayload: {
+        task: "hi",
+        triggerSource: "whatsapp-cloud",
+        provider: "claude",
+        providerConfigs: { claude: { apiKey: "sk-LEAKED-FROM-REDIS" } },
+      },
+    });
+    await drainNextQueued("conv-q", "digital-twin", "tok");
+    expect(JSON.stringify(probes.startRun)).not.toContain("sk-LEAKED-FROM-REDIS");
+    expect(probes.startRun).toHaveLength(1);
+    expect((probes.startRun[0]!["body"] as Record<string, unknown>)["provider"]).toBe("claude");
   });
 });
 

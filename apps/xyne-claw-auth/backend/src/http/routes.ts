@@ -104,6 +104,7 @@ import { slackRouter } from "../surfaces/slack/routes/index.js";
 import { mcpGatewayRouter } from "../mcpgateway/index.js";
 import { requireAuth, requireUserAuth } from "../middleware/require-auth.js";
 import { runsV2Router } from "../routes/runs-v2.js";
+import { conversationsV2Router } from "../routes/conversations-v2.js";
 import { requireClawAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
@@ -164,6 +165,10 @@ function mountCoreApi(app: Express): void {
   // session cookie, a delegation token or a run token, and stamps the verified
   // user — which is the only identity this route reads.
   app.use(`${BASE_V2}/runs`, requireAuth, runsV2Router);
+  // T-08 — where a run's output is READ. Same credential rules as the start
+  // (requireAuth: session or delegation); the route itself refuses a run token,
+  // which proves which RUN is calling rather than which person is reading.
+  app.use(`${BASE_V2}/conversations`, requireAuth, conversationsV2Router);
 
   app.use(`${BASE}/public/design-shares`, requireUserAuth, publicDesignSharesRouter);
 
