@@ -44,7 +44,7 @@ export function trailingInset(action: TypingBarAction): number {
 /**
  * The text's right inset inside the field. Unfocused it clears the trailing
  * control; focused that control moves to the tool row, and the text keeps the
- * same 16 on the right as on the left (the shell pads 3, the shared input its
+ * same 16 on the right as on the left (the shell pads 6, the shared input its
  * own focused inset, this the rest).
  */
 export function fieldTrailingInset(action: TypingBarAction, focused: boolean): number {

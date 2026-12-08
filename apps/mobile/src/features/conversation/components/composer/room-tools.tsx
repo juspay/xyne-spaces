@@ -41,7 +41,12 @@ export function RoomTools({
     (): void => setIsFormattingVisibleState(true),
     [setIsFormattingVisibleState],
   );
-  const mention = useCallback((): void => inputRef.current?.startMention('@'), [inputRef]);
+  // Android's back hides the keyboard but leaves the field focused, tools showing;
+  // focusing brings the keyboard back so the name can be typed.
+  const mention = useCallback((): void => {
+    inputRef.current?.focus();
+    inputRef.current?.startMention('@');
+  }, [inputRef]);
   const link = useCallback(
     (): void => openLinkModal(getSelection()),
     [getSelection, openLinkModal],

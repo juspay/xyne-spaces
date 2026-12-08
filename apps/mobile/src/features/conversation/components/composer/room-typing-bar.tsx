@@ -25,6 +25,7 @@ import {
   ChatInput,
   useChatInputActions,
   useChatInputConversation,
+  useChatInputHandlers,
   useChatInputPanelState,
   useChatInputText,
   type ConversationInput,
@@ -37,6 +38,7 @@ import { ComposerTwinAssistHost } from '@/src/components/input-composer/composer
 import { useEditComposerSession } from '@/src/components/input-composer/hooks/useEditComposerSession';
 import { getConversationInputComposerKey } from '@/src/components/input-composer/utils/conversation-input.utils';
 import { getChatComposerBottomPadding } from '@/src/features/chat/v2/chatKeyboardConfig';
+import { getEditComposerInitialContent } from '@/src/utils/prepareEditComposerContent';
 
 import {
   TYPING_BAR_CARD_BORDER,
@@ -200,6 +202,8 @@ type RoomFieldProps = {
   disabled: boolean;
   onFocus: ((e: FocusEvent) => void) | undefined;
   onBlur: ((e: BlurEvent) => void) | undefined;
+  /** Editing, where the caret goes when the field first takes focus: the end of the text. */
+  editCaretEnd: number | null;
 };
 
 type RoomFieldOwnProps = RoomFieldProps & {
@@ -216,7 +220,15 @@ type RoomFieldOwnProps = RoomFieldProps & {
  * strip and mic / Send. Re-renders when focus, content, the edit mode or the
  * dictation status changes, since each can move the trailing control or its inset.
  */
-function RoomField({ disabled, onFocus, onBlur, isOpen, plus }: RoomFieldOwnProps): ReactElement {
+function RoomField({
+  disabled,
+  onFocus,
+  onBlur,
+  editCaretEnd,
+  isOpen,
+  plus,
+}: RoomFieldOwnProps): ReactElement {
+  const { inputRef } = useChatInputHandlers();
   const { isEditing, isTwinEditing } = useChatInputConversation();
   const { hasComposerContent } = useChatInputText();
   const { isLinkModalOpen } = useChatInputPanelState();
@@ -247,6 +259,22 @@ function RoomField({ disabled, onFocus, onBlur, isOpen, plus }: RoomFieldOwnProp
     [isLinkModalOpen, onBlur, setIsFormattingVisibleState],
   );
 
+  // Android puts the caret back at the start once the field attaches, which also
+  // cancels the shared composer's move to the end, so an edit would open with
+  // the caret before its first letter. The bar mounts afresh for each edit, so
+  // this runs once per edit, before the person can place the caret themselves.
+  const caretPlaced = useRef(false);
+  const handleFocus = useCallback(
+    (e: FocusEvent): void => {
+      if (editCaretEnd !== null && !caretPlaced.current) {
+        caretPlaced.current = true;
+        inputRef.current?.setSelection(editCaretEnd, editCaretEnd);
+      }
+      onFocus?.(e);
+    },
+    [editCaretEnd, inputRef, onFocus],
+  );
+
   const handleChangeText = useCallback(
     (e: NativeSyntheticEvent<OnChangeTextEvent>): void => {
       onNativeText(e.nativeEvent.value);
@@ -256,7 +284,7 @@ function RoomField({ disabled, onFocus, onBlur, isOpen, plus }: RoomFieldOwnProp
 
   return (
     <ChatInput.Input
-      {...(onFocus ? { onFocus } : {})}
+      onFocus={handleFocus}
       onBlur={handleBlur}
       disabled={disabled}
       surfaceClassName={FIELD_SURFACE_CLASS}
@@ -283,15 +311,15 @@ function RoomField({ disabled, onFocus, onBlur, isOpen, plus }: RoomFieldOwnProp
  * The mentions card floats above, drawn in its own layer from the row's window
  * rect, so the dock keeps the bar's height.
  */
-function RoomBarRow({ disabled, onFocus, onBlur }: RoomFieldProps): ReactElement {
+function RoomBarRow(props: RoomFieldProps): ReactElement {
   return (
     <RoomDictationProvider>
-      <RoomBarCard disabled={disabled} onFocus={onFocus} onBlur={onBlur} />
+      <RoomBarCard {...props} />
     </RoomDictationProvider>
   );
 }
 
-function RoomBarCard({ disabled, onFocus, onBlur }: RoomFieldProps): ReactElement {
+function RoomBarCard({ disabled, onFocus, onBlur, editCaretEnd }: RoomFieldProps): ReactElement {
   const mentionsAnchor = useBarAnchor();
   const { isEditing } = useChatInputConversation();
   const { isInputFocused: hasFocus } = useChatInputPanelState();
@@ -332,6 +360,7 @@ function RoomBarCard({ disabled, onFocus, onBlur }: RoomFieldProps): ReactElemen
                     disabled={disabled}
                     onFocus={onFocus}
                     onBlur={onBlur}
+                    editCaretEnd={editCaretEnd}
                     isOpen={isOpen}
                     plus={plus}
                   />
@@ -368,6 +397,11 @@ function RoomTypingBarComponent({
   const insets = useSafeAreaInsets();
   const isEditing = editingMessage !== null;
   const editSession = useEditComposerSession(editingMessage);
+  const editCaretEnd = useMemo(
+    () =>
+      editingMessage ? getEditComposerInitialContent(editingMessage.content).text.length : null,
+    [editingMessage],
+  );
   const composerKey = getConversationInputComposerKey(conversationId, threadId, editSession);
   const agentSessionId = threadId?.trim() ? threadId.trim() : undefined;
   const resolvedPlaceholder = typingBarPlaceholder(placeholder, threadId) ?? 'Type a message...';
@@ -405,7 +439,12 @@ function RoomTypingBarComponent({
         ) : null}
         <OfflineComposerBanner isEditing={isEditing} View={RoomOfflineBanner} />
 
-        <RoomBarRow disabled={disabled} onFocus={onFocus} onBlur={onBlur} />
+        <RoomBarRow
+          disabled={disabled}
+          onFocus={onFocus}
+          onBlur={onBlur}
+          editCaretEnd={editCaretEnd}
+        />
       </View>
     </ChatInput.Root>
   );

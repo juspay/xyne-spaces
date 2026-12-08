@@ -14,8 +14,10 @@ import { ROOM_RETURN_SETTLE_MS } from '../constants/room';
  *
  * - The typing bar grows (its tools row on focus, the edit strip, the
  *   attachment tray, another line), and the list's end space grows with it
- *   without scrolling, so the newest message went under the bar. The list
- *   scrolls to its end once the bar has settled.
+ *   without scrolling, so the newest message went under the bar. Or it shrinks
+ *   (an edit saved, a long message sent), and on Android the list keeps its
+ *   offset, leaving a gap above the bar. Either way the list scrolls to its end
+ *   once the bar has settled.
  * - The keyboard closes after the bar grew above it (the edit strip, say): the
  *   list gives back only the shift it made for the keyboard, leaving the newest
  *   message under the bar. Once the keyboard is down, the room returns to its end.
@@ -27,7 +29,7 @@ import { ROOM_RETURN_SETTLE_MS } from '../constants/room';
  * an older message, it stays put. Re-opened for another message (a
  * notification or search on the reused room), `openKey` changes and the new
  * target wins. Returns the dock's composer layout callback,
- * wrapped to follow the typing bar's growth.
+ * wrapped to follow the typing bar's height.
  */
 export function useRoomKeepsTail(
   listRef: RefObject<ChatListHandle | null>,
@@ -64,10 +66,10 @@ export function useRoomKeepsTail(
     (event: LayoutChangeEvent): void => {
       onComposerLayout(event);
       const height = event.nativeEvent.layout.height;
-      const grew = barHeight.current !== null && height > barHeight.current;
+      const changed = barHeight.current !== null && height !== barHeight.current;
       barHeight.current = height;
       // Read before the list's end space follows the bar, so it is where the room rested.
-      if (!grew || listRef.current?.isAtEnd() !== true) return;
+      if (!changed || listRef.current?.isAtEnd() !== true) return;
       clearTimeout(growthTimer.current);
       growthTimer.current = setTimeout(() => {
         void listRef.current?.scrollToEnd({ animated: true });

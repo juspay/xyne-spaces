@@ -12,7 +12,7 @@ export const TYPING_BAR_LINE_HEIGHT = 22;
 export const TYPING_BAR_MAX_LINES = 6;
 export const TYPING_BAR_FIELD_PADDING_Y = 10;
 export const TYPING_BAR_FIELD_PADDING_LEFT = 16;
-export const TYPING_BAR_FIELD_PADDING_RIGHT = 3;
+export const TYPING_BAR_FIELD_PADDING_RIGHT = 6;
 const TYPING_BAR_FIELD_HEIGHT = TYPING_BAR_FIELD_PADDING_Y * 2 + TYPING_BAR_LINE_HEIGHT;
 export const TYPING_BAR_ICON_SIZE = 20;
 /** The card's hairline edge, drawn inside its frame: the card is the field plus this on each side. */
@@ -29,16 +29,16 @@ export const TYPING_BAR_CARD_SHADOW = {
 } as const;
 /** The card opens and closes on focus with a linear layout transition. */
 export const TYPING_BAR_CARD_MORPH_MS = 180;
-/** Unfocused, "+" is a 36 tool sitting 3 inside the card's left edge, as mic / Send on the right. */
+/** Unfocused, "+" is a 36 tool sitting 6 inside the card's left edge, as mic / Send on the right. */
 export const TYPING_BAR_PLUS_INSET = TYPING_BAR_FIELD_PADDING_RIGHT;
-/** The mic and Send are 36 circles, 3 inside the field's right edge. */
-export const TYPING_BAR_MIC_SIZE = 36;
-export const TYPING_BAR_SEND_SIZE = 36;
-export const TYPING_BAR_SEND_ICON_SIZE = 21.6;
+/** The mic and Send are 32 circles, 6 inside the field's right edge, so the card's edge shows around them. */
+export const TYPING_BAR_MIC_SIZE = 32;
+export const TYPING_BAR_SEND_SIZE = 32;
+export const TYPING_BAR_SEND_ICON_SIZE = 19.2;
 export const TYPING_BAR_STOP_ICON_SIZE = 14;
 export const TYPING_BAR_DICTATING_WIDTH = 128;
 /**
- * The 36 controls sit on the field's last line, centred on it: on one line
+ * The 32 controls sit on the field's last line, centred on it: on one line
  * that centres them in the 42 field, and on more it keeps them at the bottom
  * edge. This is how far each hangs below the line.
  */
@@ -52,7 +52,7 @@ export const TYPING_BAR_MORPH_SCALE = 0.6;
 /*
  * Typing bar, focused: the pill opens into a card. The text keeps 16 on both
  * sides, and under it, 8 below the text, a row of 36 tools whose 20 glyphs
- * start on the text's edge, with mic / Send 3 inside the card's bottom right
+ * start on the text's edge, with mic / Send 6 inside the card's bottom right
  * corner as in the pill.
  */
 export const TYPING_BAR_CARD_PADDING_BOTTOM = TYPING_BAR_FIELD_PADDING_RIGHT;
