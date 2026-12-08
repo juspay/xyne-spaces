@@ -26,6 +26,14 @@ import { SHARED_SANDBOX_PROFILE_KEYS } from "./git-scope-signer.js";
 export const SHARED_SANDBOX_CLONE_SCRIPT = "/etc/sandbox/clone-repos.sh";
 /** Where the clone script writes one file per cloned repository. */
 export const SHARED_SANDBOX_READY_DIR = "/workspace/.sbx-git-ready";
+/**
+ * The lock the clone script holds while a pass runs: it writes its own pid there and removes the
+ * file when it ends (kata-infra/sbx-git/02 and 04, LOCK). A second start finds the lock and exits
+ * at once, so whether a pass is running is read from the lock, not from the job the runtime started.
+ */
+export const SHARED_SANDBOX_CLONE_LOCK = "/tmp/sbx-git-clone-pass.pid";
+/** At most this much of a .failed mark is shown to an agent: the last line git printed, nothing more. */
+const FAILED_REASON_MAX = 200;
 
 /**
  * How long a run waits for one repository to be cloned in a shared sandbox, when the profile sets
@@ -232,8 +240,10 @@ const sq = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
 type RepoState = "ready" | "failed" | "waiting" | "no-script";
 interface RepoLook {
   readonly state: RepoState;
-  /** For "failed": the last line git printed, as the clone script kept it. */
+  /** For "failed": the last line git printed, as the clone script kept it (printable text only, capped). */
   readonly reason: string;
+  /** Whether a clone pass holds the script's lock right now; undefined when the sandbox did not say. */
+  readonly passRunning: boolean | undefined;
 }
 
 /**
@@ -247,16 +257,34 @@ interface RepoLook {
 async function lookAtRepo(session: SharedRepoSession, repo: SharedSandboxRepo): Promise<RepoLook> {
   const mark = `${SHARED_SANDBOX_READY_DIR}/${repo.name}`;
   const checkout = `${repo.workDir}/.git`;
+  // first line: the state, then whether a pass holds the clone script's lock (its pid is alive)
   const cmd =
-    `if [ -e ${sq(mark)} ] && [ -d ${sq(checkout)} ]; then echo ready; ` +
-    `elif [ -e ${sq(`${mark}.failed`)} ]; then echo failed; tail -n 1 ${sq(`${mark}.failed`)}; ` +
-    `elif [ -e ${sq(SHARED_SANDBOX_CLONE_SCRIPT)} ]; then echo waiting; ` +
-    `elif [ -d ${sq(checkout)} ]; then echo ready; ` +
-    `else echo no-script; fi`;
+    `if p=$(cat ${sq(SHARED_SANDBOX_CLONE_LOCK)} 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then r=running; else r=stopped; fi; ` +
+    `if [ -e ${sq(mark)} ] && [ -d ${sq(checkout)} ]; then echo "ready $r"; ` +
+    `elif [ -e ${sq(`${mark}.failed`)} ]; then echo "failed $r"; tail -n 1 ${sq(`${mark}.failed`)}; ` +
+    `elif [ -e ${sq(SHARED_SANDBOX_CLONE_SCRIPT)} ]; then echo "waiting $r"; ` +
+    `elif [ -d ${sq(checkout)} ]; then echo "ready $r"; ` +
+    `else echo "no-script $r"; fi`;
   const [first = "", ...rest] = ((await session.commands.run(cmd, SHARED_REPO_LOOK_MS)).stdout ?? "").trim().split("\n");
-  const state = first.trim();
-  if (state === "failed") return { state, reason: rest.join(" ").trim() };
-  return { state: state === "ready" || state === "no-script" ? state : "waiting", reason: "" };
+  const [state = "", lock = ""] = first.trim().split(/\s+/);
+  const passRunning = lock === "running" ? true : lock === "stopped" ? false : undefined;
+  if (state === "failed") {
+    // the mark's text is shown to other runs' agents: printable characters only, and short
+    const reason = rest.join(" ").replace(/[^\x20-\x7e]/g, "").trim().slice(0, FAILED_REASON_MAX);
+    return { state, reason, passRunning };
+  }
+  return { state: state === "ready" || state === "no-script" ? state : "waiting", reason: "", passRunning };
+}
+
+/** Whether the pass the runtime started has ended; an answer that cannot be had counts as "not ended". */
+async function jobEnded(session: SharedRepoSession, jobId: string | null): Promise<{ ended: boolean; exitCode: number | null }> {
+  if (jobId === null) return { ended: true, exitCode: null };
+  try {
+    const job = await session.commands.pollJob(jobId);
+    return { ended: job.done, exitCode: job.exitCode };
+  } catch {
+    return { ended: false, exitCode: null };
+  }
 }
 
 /**
@@ -279,7 +307,8 @@ export async function ensureSharedRepoReady(
     error: `Error: \`${repo.name}\` is not available in the shared read-only sandbox: ${why}`,
   });
 
-  let { state } = await lookAtRepo(session, repo);
+  const first = await lookAtRepo(session, repo);
+  let { state } = first;
   if (state === "ready") return { ok: true };
   if (state === "no-script") {
     return fail(`the sandbox has no clone script (${SHARED_SANDBOX_CLONE_SCRIPT}) and no checkout at ${repo.workDir}.`);
@@ -287,16 +316,14 @@ export async function ensureSharedRepoReady(
 
   // Is a clone pass the runtime started still running in this sandbox? If not, start one for this
   // repository. One run at a time decides this, per sandbox.
-  const pass = await inTurn(session.id, async (): Promise<{ jobId: string } | "ready" | "failed-in-running-pass"> => {
+  const pass = await inTurn(session.id, async (): Promise<{ jobId: string | null } | "ready" | "failed-in-running-pass"> => {
     const known = CLONE_PASS_JOB.get(session.id);
+    // a pass is running when the script's lock says so (whoever started it); a sandbox that does
+    // not report its lock falls back to the job the runtime started
+    let running = first.passRunning;
+    if (running === undefined && known !== undefined) running = !(await jobEnded(session, known)).ended;
+    if (running) return state === "failed" ? "failed-in-running-pass" : { jobId: known ?? null };
     if (known !== undefined) {
-      let running = false;
-      try {
-        running = !(await session.commands.pollJob(known)).done;
-      } catch {
-        running = false;
-      }
-      if (running) return state === "failed" ? "failed-in-running-pass" : { jobId: known };
       // that pass has ended: it may have cloned this repository since the first look
       ({ state } = await lookAtRepo(session, repo));
       if (state === "ready") return "ready";
@@ -321,13 +348,18 @@ export async function ensureSharedRepoReady(
       // why, in git's own words (a refusal by git-gateway, or the git host could not be reached)
       return fail(`its clone failed${look.reason ? `: ${look.reason}` : ""}. Ask again to have it tried again.`);
     }
-    const job = await session.commands.pollJob(jobId);
-    if (job.done) {
-      // the pass may have ended between the two looks
+    // Has the pass ended? While the script's lock is held, no: that covers a pass someone else
+    // started, and a start of ours that found the lock taken and exited at once. Without a lock
+    // answer, our own job decides, and a job that cannot be asked about counts as still running.
+    const job = look.passRunning === true ? { ended: false, exitCode: null } : await jobEnded(session, jobId);
+    if (job.ended && look.passRunning !== true) {
+      // the pass may have ended between the two looks, or another may have taken over
       const last = await lookAtRepo(session, repo);
       if (last.state === "ready") return { ok: true };
       if (last.state === "failed") return fail(`its clone failed${last.reason ? `: ${last.reason}` : ""}. Ask again to have it tried again.`);
-      return fail(`the clone pass ended without cloning it${job.exitCode === null ? "" : ` (exit ${job.exitCode})`}. Ask again to have it tried again.`);
+      if (last.passRunning !== true) {
+        return fail(`the clone pass ended without cloning it${job.exitCode === null ? "" : ` (exit ${job.exitCode})`}. Ask again to have it tried again.`);
+      }
     }
     if (Date.now() + pollIntervalMs >= deadline) break;
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));

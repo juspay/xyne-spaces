@@ -471,6 +471,23 @@ describe("a shared read-only sandbox's own profile is not a profile for the norm
     });
   });
 
+  it.each(SHARED_KEYS)("%s: an agent pinned to it gets no sandbox with its list, even when a repoUrl names another profile", async (key) => {
+    await withBothSharedProfiles(async () => {
+      const before = k8s.claimBodies.length;
+      const asked = signer.requests.length;
+      const refusal = new RegExp(`^Error: Sandbox profile "${key}" is the repo list of the shared read-only sandbox`);
+      // the repoUrl matches exactly one other profile (proj-aux), so the name checked first is that one;
+      // the pin would still decide the profile further down
+      const aux = "ssh://git@example.test/acme/aux-app.git";
+      expect(await sandboxRepoSetup.execute({ repoUrl: aux }, chat({ sandboxRepo: key }))).toMatch(refusal);
+      expect(await sandboxRepoSetup.execute({ repoUrl: aux, write: true, branchName: "feat/x" }, chat({ sandboxRepo: key }))).toMatch(refusal);
+      expect(k8s.claimBodies.length).toBe(before);
+      expect(signer.requests.length).toBe(asked);
+      // and nothing was claimed with that list on any template
+      expect(claimsSince(before).filter((claim) => claim.metadata.annotations?.["xyne.ai/git-scope"] && JSON.parse(Buffer.from(String(claim.metadata.annotations["xyne.ai/git-scope"]).split(".")[1]!, "base64url").toString()).profile === key).length).toBe(0);
+    });
+  });
+
   it("sandbox-list-profiles does not offer them", async () => {
     await withBothSharedProfiles(async () => {
       const listed = JSON.parse(await sandboxListProfiles.execute({}, chat())) as { profiles: Array<{ key: string }> };

@@ -429,7 +429,11 @@ function sessionProfile(session: Session): string | undefined {
  * claw-auth signs it; the call goes the way the SDLC credential bootstrap does
  * (runtime service proof + this run's session token).
  */
-function gitScopeOptions(context: ToolExecutionContext, profile: string) {
+function gitScopeOptions(context: ToolExecutionContext, profile: string, use: { sharedSandbox?: true } = {}) {
+  // A shared read-only sandbox's list (every repo of that sandbox) is asked for only by the code
+  // that claims the shared sandbox itself (resolveSbxGit). Any other path that ends up here with
+  // that profile is refused, whatever led it here.
+  if (isSharedSandboxProfileKey(profile) && !use.sharedSandbox) throw new Error(sharedSandboxProfileError(profile).replace(/^Error: /, ""));
   // kata-sdk calls this hook right before it creates the claim
   return {
     gitScope: gitScopeForProfile(profile, {
@@ -2895,7 +2899,7 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
           template: sandbox.template,
           // Each shared sandbox has its own profile key and list (one list for the one
           // sandbox, whichever of its repos the caller asked about).
-          ...gitScopeOptions(context, sandbox.profileKey),
+          ...gitScopeOptions(context, sandbox.profileKey, { sharedSandbox: true }),
         });
         // No owner → shared across conversations; mark it so ownership checks pass.
         // remember its profile, so it is reused only for that profile
@@ -2982,8 +2986,11 @@ export const sandboxRepoSetup: ToolDefinition = {
     // deterministic — the operator picks the repo in the agent UI, not the model.
     const pinnedRepo = context.meta?.["sandboxRepo"]?.trim();
     const repoName = byRepo?.key ?? (pinnedRepo || (params["repoName"] as string));
-    // the shared read-only sandbox's own list is never set up as a sandbox of its own
+    // the shared read-only sandbox's own list is never set up as a sandbox of its own: not by name,
+    // and not through an agent pinned to it (the pin decides the profile further down, even when a
+    // repoUrl names another profile here)
     if (isSharedSandboxProfileKey(repoName)) return sharedSandboxProfileError(repoName);
+    if (isSharedSandboxProfileKey(pinnedRepo)) return sharedSandboxProfileError(pinnedRepo!);
     const wantWrite = params["write"] === true;
     const requestedBranchName = params["branchName"] as string;
     const sessionDurationMs = params["sessionDurationMs"] as number | undefined;

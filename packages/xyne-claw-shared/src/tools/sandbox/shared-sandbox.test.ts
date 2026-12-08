@@ -203,6 +203,58 @@ describe("waiting for a repository in a shared sandbox", () => {
     expect(result).toEqual({ ok: false, error: "Error: `billing` is not available in the shared read-only sandbox: its clone failed. Ask again to have it tried again." });
   });
 
+  it("a start of ours that found the lock taken and ended at once: the run keeps waiting while the lock is held, then gets its repository", async () => {
+    let looks = 0;
+    const box = fakeSandbox("s-lock", {
+      state: (_n, started) => (started === 0 ? "waiting stopped" : (looks += 1) >= 3 ? "ready running" : "waiting running"),
+      // our job is the second start: the script found the lock and exited at once
+      jobDone: () => ({ done: true, exitCode: 0 }),
+    });
+    expect(await ensureSharedRepoReady(box.session, REPO, FAST)).toEqual({ ok: true });
+    expect(box.started).toHaveLength(1);
+    forgetSharedSandboxSession("s-lock");
+  });
+
+  it("the lock says a pass is running: no second pass is started, the run waits for that one", async () => {
+    let looks = 0;
+    const box = fakeSandbox("s-lock-2", { state: () => ((looks += 1) >= 3 ? "ready running" : "waiting running") });
+    expect(await ensureSharedRepoReady(box.session, REPO, FAST)).toEqual({ ok: true });
+    expect(box.started).toEqual([]);
+  });
+
+  it("the runtime cannot ask about its job: no wrong 'ended' answer; while the lock is held the run waits for its repository", async () => {
+    let looks = 0;
+    const box = fakeSandbox("s-poll-err", { state: (_n, started) => (started === 0 ? "waiting stopped" : (looks += 1) >= 3 ? "ready running" : "waiting running") });
+    box.session.commands.pollJob = async () => {
+      throw new Error("job lookup failed");
+    };
+    expect(await ensureSharedRepoReady(box.session, REPO, FAST)).toEqual({ ok: true });
+    forgetSharedSandboxSession("s-poll-err");
+  });
+
+  it("the runtime cannot ask about its job and no lock is held: it waits to its time limit, never says the pass ended", async () => {
+    const box = fakeSandbox("s-poll-err-2", { state: () => "waiting stopped" });
+    box.session.commands.pollJob = async () => {
+      throw new Error("job lookup failed");
+    };
+    const result = await ensureSharedRepoReady(box.session, REPO, { pollIntervalMs: 5, timeoutMs: 40 });
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("it was not cloned within") });
+    forgetSharedSandboxSession("s-poll-err-2");
+  });
+
+  it("a failed mark is shown to an agent as printable text only, at most 200 characters", async () => {
+    const box = fakeSandbox("s-fail-text", {
+      state: (_n, started) => (started === 0 ? "waiting" : "failed"),
+      reason: `fatal: \u001b[31mred\u0007 ${"x".repeat(500)}`,
+    });
+    const result = await ensureSharedRepoReady(box.session, REPO, FAST);
+    if (result.ok) throw new Error("expected a refusal");
+    const shown = /its clone failed: (.*)\. Ask again/.exec(result.error)?.[1] ?? "";
+    expect(shown.length).toBeLessThanOrEqual(200);
+    expect(shown).not.toMatch(/[^\x20-\x7e]/);
+    expect(shown.startsWith("fatal: [31mred ")).toBe(true);
+  });
+
   it("a look inside the sandbox is given five seconds, the runtime's usual time for a one-line look", async () => {
     const limits: (number | undefined)[] = [];
     const box = fakeSandbox("s-limit", { state: () => "ready" });

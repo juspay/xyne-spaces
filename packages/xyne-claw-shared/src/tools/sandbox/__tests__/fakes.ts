@@ -165,7 +165,7 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       const real = router.execute?.(sandbox, command);
       if (real) return send(real);
       // "is this repository cloned yet" in a shared read-only sandbox
-      if (command.includes("/.sbx-git-ready/") && command.includes("echo ready")) {
+      if (command.includes("/.sbx-git-ready/") && /echo "?ready/.test(command)) {
         const started = jobs.some((j) => j.sandbox === sandbox && j.command.includes("clone-repos.sh"));
         const state = router.sharedRepoState ? router.sharedRepoState(sandbox, command) : started ? "ready" : "waiting";
         // "failed" is followed by the last line of the repository's failed mark, as the real look prints it
