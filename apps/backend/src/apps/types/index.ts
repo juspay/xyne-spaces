@@ -78,6 +78,11 @@ export interface AppMentionEventPayload {
     channelName?: string;
     attachments?: AppEventAttachment[];
     metadata?: Record<string, unknown>;
+    /**
+     * Only to a Claw agent (a recipient whose user is an AGENT): the token it calls
+     * /internal/claw/user/... with, as the user who mentioned it (services/clawUserToken.ts).
+     */
+    clawUserToken?: string;
 }
 
 /**

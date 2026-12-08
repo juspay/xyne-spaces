@@ -7,10 +7,10 @@ import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { aclMiddleware } from '@/middleware/acl';
 import { authMiddleware } from '@/middleware/auth';
 import { backfillMountGuard } from '@/middleware/backfillAdminAuth';
-import { authenticateUserOrApp } from '@/middleware/authenticateUserOrApp';
+import { authenticateClawApp } from '@/middleware/authenticateClawApp';
 import { DatabaseClient } from '@/database/client';
 import { CommonDatabaseClient } from '@/database/commonClient';
-import ticketRoutes from '@/routes/tickets';
+import ticketRoutes, { clawTicketRoutes } from '@/routes/tickets';
 // Disabled (LLM)
 // import toolRoutes from '@/routes/tools';
 // import agentToolsMappingRoutes from '@/routes/agent-tools-mappings';
@@ -47,7 +47,6 @@ import callRoutingBackfillRoutes from '@/routes/callRoutingBackfill';
 import vespaSearchRoutes from '@/routes/vespaSearch';
 // Disabled (LLM)
 // import assistantRouteRoutes from '@/routes/assistantRoute';
-import { dashboardClawRouter } from '@/routes/dashboardClaw';
 import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 // Disabled (LLM)
 // import adminBackfillRoutes from '@/routes/adminBackfill';
@@ -108,7 +107,6 @@ import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
 import userMigrationRoutes from '@/routes/userMigration';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
-import sdlcClawRoutes from '@/routes/sdlcClaw';
 import clawInternalRoutes from '@/routes/clawInternal';
 import { createSdkPublicRouter, createSdkRouter } from '@/api/sdk';
 import { RETIRED_SDK_VERSIONS, createSdkRetiredRouter } from '@/api/sdk/retired';
@@ -249,8 +247,9 @@ export class App {
     this.app.use('/api/bots', unifiedBotRoutes); // Unified bot framework routes
 
     // Protected routes (auth first, then ACL middleware)
-    // Claw MCP route (user + app auth) — must be before /api/tickets
-    this.app.use('/api/tickets/claw', authenticateUserOrApp, ticketRoutes);
+    // Claw ticket create (app login), the one /api/tickets/claw route still on Express (the rest are
+    // typed: src/api/tickets/claw) — must be before /api/tickets
+    this.app.use('/api/tickets/claw', requireTransitProxyIngress, authenticateClawApp, clawTicketRoutes);
     this.app.use(
       '/api/tickets',
       authMiddleware.authenticate,
@@ -275,8 +274,6 @@ export class App {
     // POST /api/flow/action (flow card actions) is typed (api.flow); kept out of /api/apps on purpose.
 
     // Calls admin panel — must be before /api/calls, whose /:callId routes would shadow it
-    // Claw MCP route (user + app auth) — must be before /api/calls
-    this.app.use('/api/calls/claw', authenticateUserOrApp, callRoutes);
     this.app.use('/api/calls', authMiddleware.authenticate, callRoutes); // Calling feature routes
 
     // App routes
@@ -327,9 +324,6 @@ export class App {
     );
 
     // Internal canvas read/update (S2S-only, used by MCP tools) is typed (api/internal/canvas.controller.ts).
-    this.app.use('/api/canvas/claw', authenticateUserOrApp, canvasRoutes);
-    this.app.use('/api/vespaSearch/claw', authenticateUserOrApp, vespaSearchRoutes);
-    this.app.use('/api/dashboard/claw', authenticateUserOrApp, dashboardClawRouter);
 
 
     // /api/ysweet/{auth,validate} and /internal/ysweet/{validate,storage-key} are typed (api/ysweet,
@@ -351,10 +345,9 @@ export class App {
     // blocked until access control is fixed. Router logic in routes/secretsVault.ts is untouched.
     // this.app.use('/api/secrets-vault', authMiddleware.authenticate, secretsVaultRoutes);
 
-    // The SDLC screen creates artifacts, artifact types and links through these routes.
-    // User auth only: 25c3a5cc3 took this router away from Claw app tokens
-    // (authenticateUserOrApp), and that stays so.
-    this.app.use('/api/sdlc/claw', authMiddleware.authenticate, sdlcClawRoutes);
+    // /api/sdlc/claw (the SDLC screen's artifact, artifact type and link writes) is typed
+    // (api/sdlc/claw). User auth only: 25c3a5cc3 took it away from Claw app tokens
+    // (the Claw app login), and that stays so (auth map: sdlc 'session').
     // The rest of /api/sdlc is typed (api/sdlc).
 
 

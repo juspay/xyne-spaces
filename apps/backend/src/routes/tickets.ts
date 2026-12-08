@@ -80,3 +80,11 @@ router.post('/:ticketId/unmerge', ticketController.unmergeTicket);
 router.post('/:ticketId/canvas', deskThreadCanvasController.createCanvasFromThread);
 
 export default router;
+
+/**
+ * The Claw app's ticket routes still on Express, mounted by app.ts at /api/tickets/claw after the
+ * Claw app login: ticket create only (its description is not encrypted yet). Every other
+ * /api/tickets/claw route is typed (src/api/tickets/claw, contracts in api.tickets.claw).
+ */
+export const clawTicketRoutes = Router();
+clawTicketRoutes.post('/', uploadMultiple, ticketController.createTicket);

@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { clawUserTokensEnabled, mintClawUserToken } from '@/services/clawUserToken';
 import { BaseSideEffectHandler } from '../base-handler';
 import type { SideEffectJobConfig, MessagePreviousValue } from '../types';
 import { getSlashCommandArtifactDefinition } from '@xyne/shared';
@@ -2332,7 +2333,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // context; retain every legacy payload field unchanged.
     const sender = await db.user.findUnique({
       where: { id: payload.userId },
-      select: { orgMemberId: true },
+      select: { orgMemberId: true, workspaceId: true, userType: true },
     });
     const event: BaseAppEvent = {
       eventType,
@@ -2345,7 +2346,25 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     };
 
     try {
-      await handleEventSubscriptionsForUsers(event, userIds);
+      // A Claw agent mentioned by a person gets the token it calls back with as that person; the
+      // user table says which recipients are agents (UserType.AGENT, set when the app is installed).
+      const person = sender?.orgMemberId && sender.userType !== UserType.APP && sender.userType !== UserType.AGENT && sender.userType !== UserType.BOT
+        ? { workspaceId: sender.workspaceId, memberId: sender.orgMemberId }
+        : undefined;
+      const agentIds = eventType === AppEventType.APP_MENTION && person && clawUserTokensEnabled()
+        ? (await db.user.findMany({ where: { id: { in: userIds }, userType: UserType.AGENT }, select: { id: true } })).map(u => u.id)
+        : [];
+      const token = person && agentIds.length > 0
+        ? mintClawUserToken({ sub: payload.userId, workspaceId: person.workspaceId, memberId: person.memberId })
+        : undefined;
+      if (!token) {
+        await handleEventSubscriptionsForUsers(event, userIds);
+      } else {
+        const agents = new Set(agentIds);
+        const others = userIds.filter(id => !agents.has(id));
+        if (others.length > 0) await handleEventSubscriptionsForUsers(event, others);
+        await handleEventSubscriptionsForUsers({ ...event, payload: { ...event.payload, clawUserToken: token } }, agentIds);
+      }
     } catch (error) {
       logger.error(`Failed to handle message app events`, {
         eventType,

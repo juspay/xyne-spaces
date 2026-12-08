@@ -73,4 +73,15 @@ export const claw = route('/claw', {
       data: z.object({ documents: z.array(memoryDocument), totalCount: z.number(), hasMore: z.boolean() }),
     }),
   },
+  /**
+   * POST /memory/index and POST /memory/claw/index: indexes a document (VespaMemoryDocument) as
+   * the caller's, stored as sent but for its owner. `docId` is required by the backend, which
+   * answers its own 400; it is echoed back as sent.
+   */
+  index: {
+    method: 'POST',
+    path: '/index',
+    body: z.record(z.string(), z.unknown()),
+    response: z.object({ success: z.literal(true), docId: z.unknown(), message: z.string() }),
+  },
 });

@@ -328,6 +328,104 @@ export const createSdlcTrackSchema = z.object({
   description: z.string().trim().max(2000).optional(),
 });
 
+/** A wiki page's folders under its scope; a page title. */
+export const sdlcWikiFolderPathSchema = z
+  .string()
+  .trim()
+  .max(512)
+  .describe('Folders under the wiki scope, separated by "/". Empty is the scope root.');
+
+export const sdlcWikiTitleSchema = z.string().trim().min(1).max(255);
+
+/** A Wiki page on the artifact create endpoint: same row shape, placed by the Wiki store. */
+export const createSdlcClawWikiPageSchema = z.object({
+  artifactType: z.literal("WIKI"),
+  channelId: z.string().min(1),
+  // Absent is the Hub Wiki.
+  repoId: z.string().min(1).optional(),
+  folderPath: sdlcWikiFolderPathSchema.optional(),
+  title: sdlcWikiTitleSchema,
+  markdown: z.string().min(1).max(5_000_000),
+});
+
+export const sdlcRepoIdsSchema = z.array(z.string().min(1)).max(50).optional();
+
+export const createSdlcClawArtifactSchema = z.object({
+  repoId: z.string().min(1).optional(),
+  repoIds: sdlcRepoIdsSchema,
+  // The hub to write into. A repository sits in several, so it cannot be inferred.
+  channelId: z.string().min(1).optional(),
+  // The artifact type (PRDs, Tech Docs, ...), stored as a CanvasFolder; tools call it artifactTypeId.
+  folderId: z.string().min(1),
+  title: z.string().trim().min(1).max(255),
+  markdown: z.string().min(1).max(5_000_000),
+  relatedCanvasIds: z.array(z.string().min(1)).optional(),
+  trackId: z.string().min(1).optional(),
+  // Track folder: an SdlcFolder inside trackId to file the artifact under instead of the track root.
+  trackFolderId: z.string().min(1).optional(),
+});
+
+/** Every SDLC document is a Canvas plus an SdlcArtifact row; artifactType picks the placement. */
+export const createSdlcClawDocumentSchema = z.union([
+  createSdlcClawWikiPageSchema,
+  createSdlcClawArtifactSchema,
+]);
+
+export const updateSdlcClawArtifactSchema = z.object({
+  repoId: z.string().min(1).optional(),
+  channelId: z.string().min(1).optional(),
+  canvasId: z.string().min(1),
+  title: z.string().trim().min(1).max(255).optional(),
+  markdown: z.string().min(1).max(5_000_000).optional(),
+  relatedCanvasIds: z.array(z.string().min(1)).optional(),
+}).refine((input) => input.markdown !== undefined || input.title !== undefined || !!input.relatedCanvasIds?.length, {
+  message: "Provide markdown, title or relatedCanvasIds",
+});
+
+export const editSdlcClawArtifactSectionSchema = z.object({
+  canvasId: z.string().min(1),
+  action: z.enum(["replace_section", "insert_section", "remove_section"]),
+  heading: z.string().trim().min(1).max(255),
+  markdown: z.string().min(1).max(5_000_000).optional(),
+});
+
+/** parentId is a folder inside the artifact's track, or the track itself for its root. */
+export const moveSdlcClawArtifactSchema = z.object({
+  canvasId: z.string().min(1),
+  // Track or track folder; Hub Knowledge has no track, so it ignores this.
+  parentId: z.string().min(1).optional(),
+  // New artifact type; required to file a canvas that is not an SDLC artifact yet.
+  folderId: z.string().min(1).optional(),
+  // Set by claw-auth only on a human-approved call; filing a personal canvas needs it.
+  adoptApproved: z.boolean().optional(),
+});
+
+export const createSdlcClawTrackFolderSchema = z.object({
+  channelId: z.string().min(1),
+  trackId: z.string().min(1),
+  name: z.string().trim().min(1).max(120),
+  parentTrackFolderId: z.string().min(1).optional(),
+});
+
+export const archiveSdlcClawArtifactSchema = z.object({
+  canvasId: z.string().min(1),
+  archived: z.boolean(),
+  generationCommit: z.string().trim().min(1).max(255).optional(),
+  repoId: z.string().min(1).optional(),
+});
+
+export const createSdlcClawLinkSchema = createSdlcLinkSchema.extend({
+  channelId: z.string().min(1).optional(),
+  repoId: z.string().min(1).optional(),
+  repoIds: sdlcRepoIdsSchema,
+});
+
+export const createSdlcArtifactTypeSchema = z.object({
+  repoId: z.string().min(1).optional(),
+  channelId: z.string().min(1),
+  name: z.string().trim().min(1).max(80),
+});
+
 // ─── tags ────────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -401,3 +499,9 @@ export const TagsConfigShapeSchema = z.object({
     }
   }),
 });
+
+// ─── tickets ─────────────────────────────────────────────────────────────────────────────────────
+
+export const flowStepVisibilitySchemaShape = {
+  excludeFlowSteps: z.boolean().optional(),
+} as const;
