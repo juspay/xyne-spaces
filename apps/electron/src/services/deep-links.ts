@@ -378,6 +378,12 @@ function exchangeAuthCode(code: string, state: string, invitationId: string | nu
                 publicEmailDomainError: responseBody.publicEmailDomainError,
                 enterpriseJoinOrgName: responseBody.enterpriseJoinOrgName,
                 enterpriseJoinWorkspaces: responseBody.enterpriseJoinWorkspaces,
+                // Present when the exchange already signed the user in (single workspace).
+                user: responseBody.user,
+                isNewUser: responseBody.isNewUser,
+                selfDmChannelId: responseBody.selfDmChannelId,
+                landingChannelId: responseBody.landingChannelId,
+                accessTokenExpiresAt: responseBody.accessTokenExpiresAt,
               });
               forwardAuthEventToClawOverlay('auth:success');
               mainWindow?.show();

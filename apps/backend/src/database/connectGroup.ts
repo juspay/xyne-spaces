@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
-import type { Prisma } from '@prisma/client';
 import { getConnectAclMode } from '@/services/otel';
 import { isConnectCanvasReachEnabled } from '@/services/connectFlags';
 import { ConnectEntityType } from '@xyne/shared';
+import type { DbTx } from '@/database/db';
 
 // Re-export so existing `@/database/connectGroup` importers can pull the enum from here too.
 export { ConnectEntityType };
@@ -32,7 +32,7 @@ export { ConnectEntityType };
  * `$transaction`/`$connect`/…); the full `PrismaClient` is assignable to it, so this one
  * type accepts both callers.
  */
-type ConnectGroupWriter = Prisma.TransactionClient;
+type ConnectGroupWriter = DbTx;
 
 /** Generate a fresh connectId (opaque handle, unique per entity in Phase 1). */
 export function newConnectId(): string {
@@ -73,7 +73,7 @@ export async function createConnectGroupForEntity(
  * exists — comments, versions, participants added later). Returns null when not yet backfilled.
  */
 export async function resolveCanvasConnectId(
-  client: Prisma.TransactionClient,
+  client: DbTx,
   canvasId: string,
 ): Promise<string | null> {
   const row = await client.canvas.findUnique({
@@ -127,7 +127,7 @@ function recordConnectAcl(
  * by "is the caller's workspace in this set?" instead of materialising every reachable connectId.
  */
 export async function resolveConnectWorkspaces(
-  client: Prisma.TransactionClient,
+  client: DbTx,
   connectId: string,
 ): Promise<string[]> {
   const groups = await client.connectGroup.findMany({
@@ -149,7 +149,7 @@ export async function resolveConnectWorkspaces(
  * query isolates rows by `connectId`, and this gate decides whether the caller is allowed to see them.
  */
 export async function canWorkspaceReachConnect(
-  client: Prisma.TransactionClient,
+  client: DbTx,
   workspaceId: string,
   connectId: string,
 ): Promise<boolean> {
@@ -209,7 +209,7 @@ export interface ConnectReachScope {
  * On a child connect_group lookup failure the gate degrades to plain `{ workspaceId }`.
  */
 export async function connectReachWhere(
-  client: Prisma.TransactionClient,
+  client: DbTx,
   workspaceId: string,
   table = 'unknown',
   op: ConnectAclOp = 'read',
@@ -273,7 +273,7 @@ export async function connectReachWhere(
 
 /** Resolve the connectId of an existing channel (for channel-scoped folders). */
 export async function resolveChannelConnectId(
-  client: Prisma.TransactionClient,
+  client: DbTx,
   channelId: string,
 ): Promise<string | null> {
   const row = await client.channel.findUnique({

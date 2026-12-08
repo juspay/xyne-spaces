@@ -41,7 +41,7 @@ interface PanelProps {
   onSelect: (provider: HarnessProvider) => void;
   connected: HarnessProvider | null;
   onConnected: (provider: HarnessProvider) => void;
-  onBack: () => void;
+  onBack: (() => void) | undefined;
   onNext: () => void;
 }
 
@@ -161,16 +161,18 @@ export const LocalHarnessStepPanel = ({
         </p>
       ) : (
         <div className='mt-auto mb-4 md:mb-0 flex items-center gap-5'>
-          <button
-            type='button'
-            onClick={onBack}
-            disabled={isConnecting}
-            className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors disabled:opacity-50'
-            data-track-category='Questionnaire'
-            data-track-name='LocalHarnessBack'
-          >
-            Back
-          </button>
+          {onBack && (
+            <button
+              type='button'
+              onClick={onBack}
+              disabled={isConnecting}
+              className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors disabled:opacity-50'
+              data-track-category='Questionnaire'
+              data-track-name='LocalHarnessBack'
+            >
+              Back
+            </button>
+          )}
           <button
             type='button'
             onClick={() => void handleConnect()}

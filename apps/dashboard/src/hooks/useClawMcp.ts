@@ -1,12 +1,13 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useAuth } from './useAuth';
 import {
+  checkMcpHealth,
   listMcpAvailability,
   listMcpConnections,
   listMcpServers,
   type McpAvailability,
 } from '../services/claw/clawMcpService';
-import type { McpServer, UserConnection } from '../services/claw/clawMcpTypes';
+import type { HealthResult, McpServer, UserConnection } from '../services/claw/clawMcpTypes';
 
 export interface ClawMcpData {
   servers: McpServer[];
@@ -35,5 +36,24 @@ export const useClawMcp = (): UseQueryResult<ClawMcpData, Error> => {
     },
     enabled: !!userId,
     staleTime: 5 * 60 * 1000,
+  });
+};
+
+/**
+ * Health of one connected connector. A check evicts the connector's MCP session and
+ * re-syncs its tools, so lists pass `check: false` and only show a cached result.
+ */
+export const useMcpHealth = (
+  connectionId: string | undefined,
+  { check = true }: { check?: boolean } = {},
+): UseQueryResult<HealthResult, Error> => {
+  const { user } = useAuth();
+  const userId = user?.id;
+  return useQuery({
+    queryKey: ['claw-mcp-health', connectionId],
+    queryFn: () => checkMcpHealth(userId!, connectionId!),
+    enabled: check && !!userId && !!connectionId,
+    staleTime: 60 * 1000,
+    retry: false,
   });
 };

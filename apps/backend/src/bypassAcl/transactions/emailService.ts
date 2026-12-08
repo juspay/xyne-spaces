@@ -8,9 +8,10 @@ import { syncTicketEmailCount } from '@/database/syncTicketEmailCount';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
 import { EmailService, derivePriorityFromSubject, SUBJECT_PREFIX_REGEX, UpdateExternalInteractionParams } from '@/services/emailService';
 import { transaction } from '../base';
-import type { Conversation } from '@prisma/client';
 import type { ExternalSourceLink } from '@/services/emailService';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
+import type { DbConversation, DbTx } from '@/database/db';
+
 export function updateExternalInteractionTx(self: EmailService, emailChanged: boolean, params: UpdateExternalInteractionParams, currentEmail: any, currentTicket: any, ticketChanged: boolean) {
   return transaction(['Conversation', 'Email', 'Ticket'], 'updateExternalInteraction: email update plus ticket update and conversation md sync must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     const email = emailChanged
@@ -138,7 +139,7 @@ export function addEmailToConversationTx(self: EmailService, emailData: { create
     return created;
   }, { maxWait: 5_000, timeout: 15_000 });
 }
-export function createConversationFromEmailTx(self: EmailService, projectId: string, emailSubject: string, emailBody: string, userId: string, conversation: Conversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
+export function createConversationFromEmailTx(self: EmailService, projectId: string, emailSubject: string, emailBody: string, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
   return transaction(['Project', 'Ticket'], 'createConversationFromEmail: ticket id sequence plus ticket insert must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     // Generate xyneId using project-scoped format
     const xyneId = await generateTicketId(tx, projectId);
@@ -456,7 +457,7 @@ export async function ingestEmailThreadTx(boardId: string | undefined, channelId
  * raising P2002, which would poison the surrounding interactive transaction.
  */
 export async function linkExternalMessageInTx(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   link: ExternalSourceLink,
   emailId: string,
   workspaceId: string,

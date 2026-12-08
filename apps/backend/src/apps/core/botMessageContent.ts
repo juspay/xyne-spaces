@@ -19,7 +19,7 @@ import { CustomEmojiRepository } from '@/database/repositories/customEmojiReposi
 import { resolveBlockKitIdMaps } from '@/integrations/adapters/slack-webhook-tickets/utils/slackBlockKitToFlowJSON';
 import { resolveSlackMentionTargets } from '@/integrations/adapters/slack-webhook-tickets/utils/slackUserResolver';
 import { composeSafe } from '@/services/encryption/compose';
-import { deriveRowFacts, unwrapForWrite } from '@/zero/unreadableTransaction';
+import { deriveRowFacts } from '@/zero/unreadableTransaction';
 import { resolveSlackHandleReplacements } from '../platform-adapters/slack/request-transformers/handleMentions';
 
 /**
@@ -126,17 +126,12 @@ export async function buildBotMessage(input: {
   );
 }
 
-/** The content as it is saved: opened at the write boundary (unwrapForWrite, messages.content). */
-export function forStorage(content: UnreadableString): string {
-  return (unwrapForWrite('messages', { content }) as { content: string }).content;
-}
-
 /**
  * The facts the message insert side effects read (conversations.send's content facts), of the
  * content as saved: by the encryption service while client encryption is on, here otherwise
  * (deriveRowFacts, as tx.read gets them).
  */
-export async function storedContentFacts(content: string, workspaceId: string): Promise<FieldFacts> {
+export async function storedContentFacts(content: string | UnreadableString, workspaceId: string): Promise<FieldFacts> {
   const spec = { content: mutatorContracts['conversations.send'].sourceToDerived.content };
   const [row] = await deriveRowFacts('messages', [{ content }], spec, workspaceId);
   return row?.content ?? {};

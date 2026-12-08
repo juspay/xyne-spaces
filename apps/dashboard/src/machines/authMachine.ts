@@ -439,34 +439,7 @@ export const authMachine = createMachine(
           input: ({ context }) => ({ workspaceId: context.selectedWorkspaceId! }),
           onDone: {
             target: 'authenticated',
-            actions: [
-              assign(({ context, event }) => {
-                const output = (event as XStateEvent).output;
-                if (output?.user) {
-                  localStorage.setItem('user_id', output.user.id);
-                  if (output.user.email) {
-                    localStorage.setItem('user_email', output.user.email);
-                    if (window.electronAPI?.setUserEmail) {
-                      window.electronAPI.setUserEmail(output.user.email);
-                    }
-                    if (output.user.workspaceId) {
-                      setLastActiveWorkspaceId(output.user.email, output.user.workspaceId);
-                    }
-                  }
-                }
-                return {
-                  user: output?.user || context.user,
-                  error: null,
-                  isNewUser: output?.isNewUser ?? context.isNewUser,
-                  selfDmChannelId: output?.selfDmChannelId ?? null,
-                  landingChannelId: output?.landingChannelId ?? null,
-                  workspaces: [],
-                  pendingUserData: null,
-                  selectedWorkspaceId: null,
-                };
-              }),
-              'trackLoginSuccess',
-            ],
+            actions: ['setSignedInUser', 'trackLoginSuccess'],
           },
           onError: {
             target: 'selectingWorkspace',
@@ -529,7 +502,7 @@ export const authMachine = createMachine(
                 return {
                   user: output?.user || context.user,
                   error: null,
-                  isNewUser: true,
+                  isNewUser: output?.isNewUser ?? context.isNewUser,
                   selfDmChannelId: output?.selfDmChannelId ?? null,
                   landingChannelId: output?.landingChannelId ?? null,
                   workspaces: [],
@@ -540,10 +513,17 @@ export const authMachine = createMachine(
               'trackLoginSuccess',
             ],
           },
-          onError: {
-            target: 'creatingOrg',
-            actions: 'setError',
-          },
+          onError: [
+            {
+              target: 'unauthenticated',
+              guard: 'isPendingAuthExpired',
+              actions: 'setError',
+            },
+            {
+              target: 'creatingOrg',
+              actions: 'setError',
+            },
+          ],
         },
       },
       validatingSession: {
@@ -676,6 +656,11 @@ export const authMachine = createMachine(
           },
           OAUTH_CALLBACK_COMPLETE: [
             {
+              guard: 'hasUserInOutput',
+              target: 'authenticated',
+              actions: ['setSignedInUser', 'trackLoginSuccess'],
+            },
+            {
               guard: 'hasLastActiveWorkspace',
               target: 'loggingInToWorkspace',
               actions: assign(({ context, event }) => {
@@ -746,6 +731,11 @@ export const authMachine = createMachine(
             },
           },
           OAUTH_CALLBACK_COMPLETE: [
+            {
+              guard: 'hasUserInOutput',
+              target: 'authenticated',
+              actions: ['setSignedInUser', 'trackLoginSuccess'],
+            },
             {
               // Single-workspace auto-login (e.g. email login with exactly one workspace):
               // skip the picker and log straight into the returned workspace, mirroring OAuth.
@@ -920,6 +910,9 @@ export const authMachine = createMachine(
       hasPendingSdkSso: () => {
         return !!getPendingSdkSso();
       },
+      isPendingAuthExpired: ({ event }) => {
+        return (event as { error?: { code?: string } }).error?.code === 'PENDING_AUTH_EXPIRED';
+      },
     },
     actions: {
       clearSessionCookies: () => {
@@ -1062,6 +1055,32 @@ export const authMachine = createMachine(
           user: event.user,
           error: null,
           isNewUser: event.isNewUser ?? context.isNewUser,
+        };
+      }),
+      /** Signed into a workspace: from login-workspace, or an Electron exchange that already did it. */
+      setSignedInUser: assign(({ context, event }) => {
+        const output = (event as XStateEvent).output;
+        if (output?.user) {
+          localStorage.setItem('user_id', output.user.id);
+          if (output.user.email) {
+            localStorage.setItem('user_email', output.user.email);
+            if (window.electronAPI?.setUserEmail) {
+              window.electronAPI.setUserEmail(output.user.email);
+            }
+            if (output.user.workspaceId) {
+              setLastActiveWorkspaceId(output.user.email, output.user.workspaceId);
+            }
+          }
+        }
+        return {
+          user: output?.user || context.user,
+          error: null,
+          isNewUser: output?.isNewUser ?? context.isNewUser,
+          selfDmChannelId: output?.selfDmChannelId ?? null,
+          landingChannelId: output?.landingChannelId ?? null,
+          workspaces: [],
+          pendingUserData: null,
+          selectedWorkspaceId: null,
         };
       }),
       trackLoginSuccess: ({ context }) => {
@@ -1247,7 +1266,7 @@ export const authMachine = createMachine(
             if (data.user) {
               return {
                 user: data.user,
-                isNewUser: true,
+                isNewUser: data.isNewUser ?? false,
                 selfDmChannelId: data.selfDmChannelId,
                 landingChannelId: data.landingChannelId ?? null,
               };
@@ -1255,7 +1274,19 @@ export const authMachine = createMachine(
             throw new Error('Create org failed: No user data');
           } catch (error) {
             if (axios.isAxiosError(error)) {
-              const errorData = error.response?.data as { error?: string; message?: string };
+              const errorData = error.response?.data as {
+                error?: string;
+                message?: string;
+                code?: string;
+              };
+              if (errorData?.code === 'PENDING_AUTH_EXPIRED') {
+                throw Object.assign(
+                  new Error(
+                    'Your sign-in expired. Please sign in again to create your organization.',
+                  ),
+                  { code: errorData.code },
+                );
+              }
               throw new Error(
                 errorData?.message || errorData?.error || 'Failed to create organization',
               );

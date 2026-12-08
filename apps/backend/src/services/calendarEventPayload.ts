@@ -12,6 +12,7 @@
  */
 
 import { createHash } from 'crypto';
+import type { UnreadableString } from '@xyne/shared';
 
 /**
  * Value of the `xyneOrigin` extended property on a Calendar event that Xyne
@@ -52,7 +53,8 @@ export function escapeHtmlAttribute(value: string): string {
 }
 
 export interface GoogleEventBodyParams {
-  title: string;
+  /** Call.title is sealed: it is the event's `summary` as a whole value (see writeGoogleEventSealed). */
+  title: string | UnreadableString;
   /** Organizer-authored agenda, if any. Rendered above the join block. */
   description?: string | null;
   roomLink: string;
@@ -106,7 +108,11 @@ export function buildGoogleEventBody(params: GoogleEventBodyParams): Record<stri
   };
 }
 
-/** Digest of the exact payload written to Google, used to skip no-op updates. */
-export function hashEventBody(body: Record<string, unknown>): string {
-  return createHash('sha1').update(JSON.stringify(body)).digest('hex');
+/**
+ * Digest of the payload written to Google, used to skip no-op updates. A sealed `summary` cannot
+ * be serialised: the caller passes its text digest, which stands in for it.
+ */
+export function hashEventBody(body: Record<string, unknown>, summaryDigest?: string): string {
+  const hashed = summaryDigest === undefined ? body : { ...body, summary: summaryDigest };
+  return createHash('sha1').update(JSON.stringify(hashed)).digest('hex');
 }

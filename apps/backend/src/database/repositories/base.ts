@@ -1,9 +1,9 @@
-import { PrismaClient } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
 import { QueryOptions, PaginationOptions, PaginatedResult } from '@/types/database';
+import type { Db } from '@/database/db';
 
 export abstract class BaseRepository<T, CreateInput, UpdateInput> {
-  db: PrismaClient;
+  db: Db;
   protected modelName: string;
 
   constructor(modelName: string) {

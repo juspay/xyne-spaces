@@ -1,5 +1,5 @@
 import { toDisplayFilename } from '@/utils/filename';
-import { PrismaClient, Collection, CollectionItem, MessageAttachment } from '@prisma/client';
+import { CollectionItem } from '@prisma/client';
 import { IngestionStatus, CollectionRole, AttachmentEntityType } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import { v4 as uuidv4 } from 'uuid';
@@ -7,8 +7,9 @@ import { queryCollectionFolderTree } from '@/bypassAcl/collectionServices';
 import { updateCollectionTx } from '@/bypassAcl/transactions/collectionRepository';
 import { createItemVersionTx } from '@/bypassAcl/transactions/collectionRepository';
 import { restoreItemVersionTx } from '@/bypassAcl/transactions/collectionRepository';
+import type { Db, DbCollection, DbMessageAttachment } from '@/database/db';
 
-type WithAttachment = { attachment: MessageAttachment | null };
+type WithAttachment = { attachment: DbMessageAttachment | null };
 
 export type CollectionSummary = {
     id: string;
@@ -36,13 +37,13 @@ export type CollectionItemSummary = {
 
 
 export class CollectionRepository {
-    db: PrismaClient;
+    db: Db;
 
     constructor() {
         this.db = DatabaseClient.getInstance();
     }
 
-    private async fetchAttachmentsByItemIds(itemIds: string[]): Promise<Map<string, MessageAttachment>> {
+    private async fetchAttachmentsByItemIds(itemIds: string[]): Promise<Map<string, DbMessageAttachment>> {
         if (itemIds.length === 0) return new Map();
         const attachments = await this.db.messageAttachment.findMany({
             where: { entityId: { in: itemIds }, entityType: AttachmentEntityType.COLLECTION },
@@ -135,7 +136,7 @@ export class CollectionRepository {
     /**
      * Find a folder (Collection row) by ID
      */
-    async findFolderById(id: string): Promise<Collection | null> {
+    async findFolderById(id: string): Promise<DbCollection | null> {
         return await this.db.collection.findUnique({
             where: { id, deletedAt: null },
         });
@@ -144,7 +145,7 @@ export class CollectionRepository {
     /**
      * Find a sub-folder by name within a parent folder
      */
-    async findFolderByName(parentFolderId: string, name: string): Promise<Collection | null> {
+    async findFolderByName(parentFolderId: string, name: string): Promise<DbCollection | null> {
         return await this.db.collection.findFirst({
             where: {
                 parentId: parentFolderId,
@@ -157,7 +158,7 @@ export class CollectionRepository {
     /**
      * Find collection by ID
      */
-    async findCollectionById(id: string): Promise<Collection | null> {
+    async findCollectionById(id: string): Promise<DbCollection | null> {
         return await this.db.collection.findUnique({
             where: { id, deletedAt: null },
         });
@@ -183,7 +184,7 @@ export class CollectionRepository {
         ownerId: string;
         scopeType: string;
         scopeId: string;
-    }): Promise<Collection> {
+    }): Promise<DbCollection> {
         const parent = await this.db.collection.findUnique({
             where: { id: data.parentFolderId },
             select: { parentId: true, rootCollectionId: true, workspaceId: true },
@@ -337,7 +338,7 @@ export class CollectionRepository {
             name?: string;
             permissions?: { userId?: string; userGroupId?: string; role: CollectionRole; canShare?: boolean }[];
         }
-    ): Promise<Collection> {
+    ): Promise<DbCollection> {
         if (data.permissions) {
             return await updateCollectionTx(this, data, collectionId);
         }
@@ -369,7 +370,7 @@ export class CollectionRepository {
     /**
      * Rename a file item or folder. Auth must be enforced by the caller.
      */
-    async updateItem(itemId: string, isFolder: boolean, name: string): Promise<Collection | CollectionItem> {
+    async updateItem(itemId: string, isFolder: boolean, name: string): Promise<DbCollection | CollectionItem> {
         if (isFolder) {
             const folder = await this.db.collection.findUnique({
                 where: { id: itemId, deletedAt: null },

@@ -1,14 +1,15 @@
 import { CanvasRole, CanvasVisibility } from '@xyne/shared';
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getGuestAccessibleCanvasIds, isGuestContext } from './channel-access-helper'
 import { connectReachWhere } from '../../connectGroup'
+import type { Db } from '@/database/db';
 
 export class CanvasParticipantsACL extends BaseQueryACL<
   Prisma.CanvasParticipantWhereInput,
   Prisma.CanvasParticipantUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

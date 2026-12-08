@@ -1,10 +1,10 @@
-import { Prisma, PrismaClient } from '@prisma/client';
 import { BoardType, sanitizeProjectCode, ProjectType, ChannelRole, ChannelScopeType, ChannelVisibility } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { newConnectId } from '@/database/connectGroup';
 import { createChannelWithConnectGroupMaybeTx } from '@/bypassAcl/transactions/connectGroupEntities';
+import type { Db, DbTx } from '@/database/db';
 
-type PrismaClientLike = PrismaClient | Prisma.TransactionClient;
+type PrismaClientLike = Db | DbTx;
 
 interface EnsureGeneralChannelParams {
   db: PrismaClientLike;

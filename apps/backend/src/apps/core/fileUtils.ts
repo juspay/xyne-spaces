@@ -85,6 +85,11 @@ export async function ingestAttachment(
     // Get created attachments from database
     const messageAttachmentRepository = new MessageAttachmentRepository();
     const attachments = await messageAttachmentRepository.findByMessageId(result.messageId);
+    // The stored filename is sealed; echo the name this request uploaded (the row was written from
+    // it), which is plain for a fresh upload.
+    const uploadedNameByUrl = new Map(
+      uploadedFiles.map(file => [file.fileUrl, typeof file.originalName === 'string' ? file.originalName : '']),
+    );
 
     return {
       eventType: FileUploadEventType.FILE_UPLOADED,
@@ -92,7 +97,7 @@ export async function ingestAttachment(
       messageId: result.messageId,
       attachments: attachments.map(att => ({
         fileid: att.id,
-        originalFilename: att.originalFilename,
+        originalFilename: uploadedNameByUrl.get(att.url) ?? '',
         url: att.url,
         size: att.size,
         mimeType: att.mimetype,

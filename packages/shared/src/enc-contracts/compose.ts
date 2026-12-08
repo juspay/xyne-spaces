@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UnreadableString, isUnreadableSchema, reveal, unreadableString } from './unreadable-string.js';
+import { UnreadableString, holdsUnreadableSchema, reveal, unreadableString } from './unreadable-string.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from '../forwardedMessage.js';
 import {
   addReplyToData,
@@ -7,8 +7,9 @@ import {
   parseRepliesMd,
   serializeParentMessageMd,
   serializeRepliesMd,
+  serializeTicketMd,
 } from '../utils/activityMetadataParser.js';
-import type { ConversationAnchorType } from '../utils/activityMetadataParser.js';
+import type { ConversationAnchorType, TicketCardSummary } from '../utils/activityMetadataParser.js';
 import type { MessageType } from '../zero/schema.js';
 import { SlackBlockKitParser } from '../slack/blockKitParser.js';
 import { applySlackHandleMentions, applySlackMentions, type SlackMentionTargets } from '../slack/mentions.js';
@@ -18,50 +19,15 @@ import { validateFlowDefinition } from '../validation/flowSchema.js';
 import { sanitizeMessageContent } from '../sanitize/messageContent.js';
 import type { SlackAttachment, SlackBlock } from '../slack/blockKitTypes.js';
 import { applyCustomEmojis, type CustomEmojiRef } from '../utils/customEmoji.js';
+import { getSlashCommandArtifactProjection, withSlashCommandArtifactEndedCall } from '../utils/slashCommandArtifact.js';
+import { parseLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData } from '../utils/linkPreviewParser.js';
 
-/**
- * A value the server stores encrypted but cannot build itself, because it is made from values it
- * holds only encrypted (a forward's XML from the original message's text, a conversation's
- * `*_md` from its message). The backend sends the inputs, encrypted ones as they are stored;
- * the encryption service decrypts them, runs `build` (here, next to the plaintext) and returns
- * the result encrypted. The backend never reads the text it stores.
- *
- * `inputs` is the shape of what the backend sends: `unreadableString()` marks the values it holds
- * as `UnreadableString` (ciphertext, or plaintext while it is not encrypted); every other field
- * is plain data (ids, timestamps). `build` gets the same fields with the unreadable ones as
- * plain strings and must be pure: same inputs, same output, so a rebuild of an unchanged value
- * can be recognised.
- */
-export interface ComposeTemplate<S extends z.ZodObject = z.ZodObject> {
-  name: string;
-  inputs: S;
-  /** The fields `inputs` marks `unreadableString()`. */
-  unreadableFields: readonly string[];
-  build: (inputs: z.input<S>) => string;
-}
-
-export function defineComposeTemplate<S extends z.ZodObject>(template: {
-  name: string;
-  inputs: S;
-  build: (inputs: z.input<S>) => string;
-}): ComposeTemplate<S> {
-  return {
-    ...template,
-    unreadableFields: Object.entries(template.inputs.shape)
-      .filter(([, field]) => isUnreadableSchema(field))
-      .map(([name]) => name),
-  };
-}
-
-/** A template's inputs as the backend holds them: its unreadable fields as `UnreadableString`. */
-export type ComposeInputs<T> = T extends ComposeTemplate<infer S> ? z.output<S> : never;
-
-/**
- * What a compose gives back: the new value, encrypted the way the column stores it, or
- * `unchanged` when it equals the `current` value the caller passed (so it skips the write: two
- * encryptions of the same text never compare equal, the plaintexts do).
- */
-export type ComposeResult = { unchanged: true } | { unchanged: false; value: UnreadableString };
+export { defineComposeTemplate, type ComposeTemplate, type ComposeInputs, type ComposeResult } from './composeDefine.js';
+import { defineComposeTemplate, type ComposeTemplate } from './composeDefine.js';
+import { APP_MESSAGE_TEMPLATES } from './templates/appMessages.js';
+import { AI_PROMPT_TEMPLATES } from './templates/aiPrompts.js';
+import { MENTION_TEMPLATES } from './templates/mentions.js';
+import { MAIL_TEMPLATES } from './templates/mail.js';
 
 /**
  * A forwarded message's content (`ForwardedMessage` XML): built from the original message as the
@@ -367,6 +333,173 @@ export const markdownContentTemplate = defineComposeTemplate({
   build: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
 });
 
+/** One part of a joinText value: plain text, or a sealed value with the steps applied to it. */
+const joinTextPartSchema = z.union([
+  z.string(),
+  z.object({
+    sealed: unreadableString().nullable(),
+    /**
+     * Applied in order to the sealed value's text: trim, escapeHtml (for HTML output), stripHtml
+     * (HTML to readable plain text), stripTags (only the tags removed, as `cleanContent` always was).
+     */
+    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml', 'stripTags'])).optional(),
+    /** Cut to this many characters after the steps. */
+    maxLength: z.number().int().positive().optional(),
+    /** Used when the sealed value is null or empty after the steps. */
+    fallback: z.string().optional(),
+  }),
+]);
+
+/**
+ * HTML to plain text, as the backend did for desk tickets and previews: block ends and line breaks
+ * become spaces, tags go, the common entities are decoded, whitespace is collapsed and trimmed.
+ */
+const stripHtmlText = (text: string) => {
+  // Tags removed until none is left (`<<b>script>` cannot rebuild one); `&amp;` decoded last
+  // (`&amp;lt;` stays `&lt;`).
+  let stripped = text.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, ' ');
+  for (let previous = ''; previous !== stripped; ) {
+    previous = stripped;
+    stripped = stripped.replace(/<[^>]*>/g, '');
+  }
+  return stripped
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+const escapeHtmlText = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/**
+ * Text built from plain parts and sealed values, for values the backend builds but must not read:
+ * a recording's file name from the call title, a canvas title ("Detailed Summary - <title>"), a
+ * scheduled message's body, an activity line. Each sealed part can be trimmed, HTML-escaped, cut
+ * and given a fallback; the result is encrypted again, so the text never comes back.
+ */
+export const joinTextTemplate = defineComposeTemplate({
+  name: 'joinText',
+  inputs: z.object({ parts: z.array(joinTextPartSchema), maxLength: z.number().int().positive().optional() }),
+  build: inputs => {
+    const text = inputs.parts
+      .map(part => {
+        if (typeof part === 'string') return part;
+        let value = (part.sealed as unknown as string | null) ?? '';
+        for (const step of part.steps ?? []) {
+          value =
+            step === 'trim' ? value.trim()
+            : step === 'stripHtml' ? stripHtmlText(value)
+            : step === 'stripTags' ? value.replace(/<[^>]*>/g, '')
+            : escapeHtmlText(value);
+        }
+        if (part.maxLength !== undefined) value = value.slice(0, part.maxLength);
+        return value === '' && part.fallback !== undefined ? part.fallback : value;
+      })
+      .join('');
+    return inputs.maxLength !== undefined ? text.slice(0, inputs.maxLength) : text;
+  },
+});
+
+/**
+ * `conversations.ticket_md`: the ticket card snapshot (serializeTicketMd), sealed because it
+ * carries the ticket's description. Everything else in it is plain ticket data.
+ */
+export const ticketMdTemplate = defineComposeTemplate({
+  name: 'ticketMd',
+  inputs: z.object({
+    id: z.string().min(1),
+    title: z.string().nullable().optional(),
+    description: unreadableString().nullable().optional(),
+    statusV2: z.string().nullable().optional(),
+    priority: z.string().nullable().optional(),
+    assignedTo: z.string().nullable().optional(),
+    createdBy: z.string().nullable().optional(),
+    createdAt: z.number().nullable().optional(),
+    eta: z.number().nullable().optional(),
+    xyneId: z.string().nullable().optional(),
+    stageName: z.string().nullable().optional(),
+    ticketType: z.string().nullable().optional(),
+    channelId: z.string().nullable().optional(),
+    conversationId: z.string().nullable().optional(),
+  }),
+  build: inputs => {
+    const md = serializeTicketMd(inputs as unknown as TicketCardSummary);
+    if (md === null) throw new Error('ticketMd: no ticket id');
+    return md;
+  },
+});
+
+/**
+ * A ticket's DESCRIPTION activity value: `{ field: 'description', oldValue, newValue }` as one
+ * JSON text, built from the sealed descriptions and encrypted once as a whole (TicketActivity.value
+ * on DESCRIPTION rows is sealed; every other activity row is plain JSON).
+ */
+export const descriptionActivityTemplate = defineComposeTemplate({
+  name: 'descriptionActivity',
+  inputs: z.object({
+    oldValue: unreadableString().nullable(),
+    newValue: unreadableString().nullable(),
+  }),
+  build: inputs => JSON.stringify({ field: 'description', oldValue: inputs.oldValue ?? null, newValue: inputs.newValue ?? null }),
+});
+
+/**
+ * A slash-command artifact message's content with the summary of its finished call baked into
+ * its FlowJSON (withSlashCommandArtifactEndedCall); the content unchanged when it is not an
+ * artifact card.
+ */
+export const slashArtifactEndedCallTemplate = defineComposeTemplate({
+  name: 'slashArtifactEndedCall',
+  inputs: z.object({ content: unreadableString(), endedCall: z.record(z.string(), z.unknown()) }),
+  build: inputs =>
+    withSlashCommandArtifactEndedCall(inputs.content as unknown as string, inputs.endedCall as never) ?? (inputs.content as unknown as string),
+});
+
+/** `message_artifacts.messagePreview`: the artifact card's body text (getSlashCommandArtifactProjection); '' when none. */
+export const slashArtifactPreviewTemplate = defineComposeTemplate({
+  name: 'slashArtifactPreview',
+  inputs: z.object({ content: unreadableString() }),
+  build: inputs => getSlashCommandArtifactProjection(inputs.content as unknown as string)?.messagePreview ?? '',
+});
+
+/**
+ * `messages.link_preview_md` for a link to another message (serializeMessagePreviewMd): the linked
+ * message's sealed content (cut to `contentMaxLength`), its attachments' sealed names (in the order
+ * of `preview.attachments`), its ticket's sealed description and its own link preview (nested).
+ * `preview` carries every other, plain field of MessagePreviewData.
+ */
+export const messagePreviewMdTemplate = defineComposeTemplate({
+  name: 'messagePreviewMd',
+  inputs: z.object({
+    preview: z.record(z.string(), z.unknown()),
+    content: unreadableString(),
+    contentMaxLength: z.number().int().positive().optional(),
+    attachmentNames: z.array(unreadableString()).optional(),
+    ticketDescription: unreadableString().nullable().optional(),
+    nestedLinkPreviewMd: unreadableString().nullable().optional(),
+  }),
+  build: inputs => {
+    const preview = inputs.preview as unknown as MessagePreviewData;
+    const content = inputs.content as unknown as string;
+    const names = (inputs.attachmentNames ?? []) as unknown as string[];
+    const nested = inputs.nestedLinkPreviewMd ? parseLinkPreviewMd(inputs.nestedLinkPreviewMd as unknown as string) : null;
+    const md = serializeMessagePreviewMd({
+      ...preview,
+      content: inputs.contentMaxLength ? content.slice(0, inputs.contentMaxLength) : content,
+      ...(preview.attachments ? { attachments: preview.attachments.map((a, i) => ({ ...a, originalFilename: names[i] ?? '' })) } : {}),
+      ...(preview.ticket ? { ticket: { ...preview.ticket, description: (inputs.ticketDescription as unknown as string | null) ?? '' } } : {}),
+      ...(nested ? { nestedLinkPreview: nested as unknown as Record<string, unknown> } : {}),
+    });
+    if (md === null) throw new Error('messagePreviewMd: no messageId or url');
+    return md;
+  },
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   forwardedMessage: forwardedMessageTemplate,
@@ -376,6 +509,16 @@ export const COMPOSE_TEMPLATES = {
   repliesMdAddReplier: repliesMdAddReplierTemplate,
   botMessageContent: botMessageContentTemplate,
   markdownContent: markdownContentTemplate,
+  joinText: joinTextTemplate,
+  ticketMd: ticketMdTemplate,
+  descriptionActivity: descriptionActivityTemplate,
+  slashArtifactEndedCall: slashArtifactEndedCallTemplate,
+  slashArtifactPreview: slashArtifactPreviewTemplate,
+  messagePreviewMd: messagePreviewMdTemplate,
+  ...APP_MESSAGE_TEMPLATES,
+  ...AI_PROMPT_TEMPLATES,
+  ...MENTION_TEMPLATES,
+  ...MAIL_TEMPLATES,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;
@@ -395,9 +538,16 @@ export function runComposeTemplate(name: string, inputs: unknown): string {
   const template: ComposeTemplate = COMPOSE_TEMPLATES[name];
   const parsed = template.inputs.parse(inputs) as Record<string, unknown>;
   const plain: Record<string, unknown> = { ...parsed };
-  for (const field of template.unreadableFields) {
-    const value = parsed[field];
-    if (value instanceof UnreadableString) plain[field] = reveal(value);
-  }
+  for (const field of template.unreadableFields) plain[field] = openForTemplate(parsed[field]);
   return template.build(plain as z.input<typeof template.inputs>);
+}
+
+/** A parsed input with every UnreadableString in it (at any depth) as the string it holds. */
+function openForTemplate(value: unknown): unknown {
+  if (value instanceof UnreadableString) return reveal(value);
+  if (Array.isArray(value)) return value.map(openForTemplate);
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, openForTemplate(item)]));
+  }
+  return value;
 }

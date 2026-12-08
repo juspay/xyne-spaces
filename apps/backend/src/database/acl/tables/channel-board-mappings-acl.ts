@@ -1,11 +1,12 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { ACLContext, BaseQueryACL } from '../base-acl'
+import type { Db } from '@/database/db';
 
 export class ChannelBoardMappingsACL extends BaseQueryACL<
   Prisma.ChannelBoardMappingWhereInput,
   Prisma.ChannelBoardMappingUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

@@ -1,4 +1,4 @@
-import { type Call, type Prisma } from '@prisma/client';
+import { type Prisma } from '@prisma/client';
 import { CallStatus } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from './index';
@@ -6,6 +6,7 @@ import { createThreadAnchorMessageTx } from '@/bypassAcl/transactions/noteTakerC
 import { handleParticipantLeaveTx } from '@/bypassAcl/transactions/noteTakerCallRepository';
 import { handleRoomFinishedTx } from '@/bypassAcl/transactions/noteTakerCallRepository';
 import { markThreadAnchorDeletedTx, type ThreadAnchorRemoval } from '@/bypassAcl/transactions/noteTakerCallRepository';
+import type { DbCall, DbTx } from '@/database/db';
 
 interface NoteTakerCallMetadata {
   notesCanvasId?: string;
@@ -35,11 +36,11 @@ export class NoteTakerCallRepository {
    * Mirrors createCall's metadata so downstream readers see no difference.
    */
   async activatePendingCall(params: {
-    call: Call;
+    call: DbCall;
     notesCanvasId: string;
     detailedSummaryCanvasId: string;
     now: Date;
-  }): Promise<Call> {
+  }): Promise<DbCall> {
     const { call, notesCanvasId, detailedSummaryCanvasId, now } = params;
     const metadata: NoteTakerCallMetadata = {
       notesCanvasId,
@@ -69,8 +70,8 @@ export class NoteTakerCallRepository {
    * thread (no conversationId/messageId on call.metadata).
    */
   async updateThreadMessageOnEnd(
-    tx: Prisma.TransactionClient,
-    call: Call,
+    tx: DbTx,
+    call: DbCall,
     endedAt: Date,
   ): Promise<boolean> {
     const metadata = (call.metadata as NoteTakerCallMetadata | null) ?? {};
@@ -103,7 +104,7 @@ export class NoteTakerCallRepository {
    * turns off immediately, and drop the isHeadlessRecording metadata flag
    * stamped in createThreadAnchorMessage (merge-safe: only removes that key).
    */
-  async clearConversationRecordingState(tx: Prisma.TransactionClient, conversationId: string): Promise<void> {
+  async clearConversationRecordingState(tx: DbTx, conversationId: string): Promise<void> {
     const conversation = await tx.conversation.findUnique({
       where: { conversationId },
       select: { metadata: true },
@@ -227,7 +228,7 @@ export class NoteTakerCallRepository {
     callExternalId: string;
     userId: string;
     leftAt: Date;
-  }): Promise<{ shouldEndCall: boolean; call: Call | null }> {
+  }): Promise<{ shouldEndCall: boolean; call: DbCall | null }> {
     const { callExternalId, userId, leftAt } = params;
 
     return handleParticipantLeaveTx(this, callExternalId, userId, leftAt);
@@ -242,7 +243,7 @@ export class NoteTakerCallRepository {
   async handleRoomFinished(params: {
     callExternalId: string;
     endedAt: Date;
-  }): Promise<{ shouldEndCall: boolean; call: Call | null }> {
+  }): Promise<{ shouldEndCall: boolean; call: DbCall | null }> {
     const { callExternalId, endedAt } = params;
 
     return handleRoomFinishedTx(this, callExternalId, endedAt);

@@ -1,6 +1,7 @@
 import type { Prisma, EntityAccess } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
 import { EntityUserAccess } from '@xyne/shared';
+import type { DbTx } from '@/database/db';
 
 export interface EntityAccessKey {
   workspaceId: string;
@@ -67,7 +68,7 @@ export class EntityAccessRepository {
       userGroupIds: string[];
       channelIds: string[];
     },
-    tx?: Prisma.TransactionClient
+    tx?: DbTx
   ): Promise<EntityAccess[]> {
     const { workspaceId, shareableEntityType, entityId, userId, userGroupIds, channelIds } = params;
     return (tx ?? this.db).entityAccess.findMany({

@@ -1,6 +1,6 @@
-import { type Prisma } from '@prisma/client';
 import { ChannelScopeType, ConversationParticipation } from '@xyne/shared';
 import { db } from '@/database/client';
+import type { DbTx } from '@/database/db';
 
 export async function ensureDmConversationAuthorParticipant({
   channelId,
@@ -13,7 +13,7 @@ export async function ensureDmConversationAuthorParticipant({
   conversationId: string;
   senderId: string;
   scopeType: ChannelScopeType;
-  tx?: Prisma.TransactionClient;
+  tx?: DbTx;
 }): Promise<void> {
   if (scopeType !== ChannelScopeType.DM && scopeType !== ChannelScopeType.GROUP_DM) {
     return;

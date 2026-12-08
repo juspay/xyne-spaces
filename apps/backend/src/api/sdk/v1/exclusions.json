@@ -85,6 +85,18 @@
       "note": "V2 additionally records formId."
     },
     {
+      "name": "formEntityValue.createV3",
+      "kind": "mutator",
+      "reason": "deferred:client-encrypted text fields in the SDK",
+      "note": "createV2 with a STRING field's text in textValue, which the client encrypts. API clients write values with forms.createValue."
+    },
+    {
+      "name": "formEntityValue.updateV2",
+      "kind": "mutator",
+      "reason": "deferred:client-encrypted text fields in the SDK",
+      "note": "update with a STRING field's text in textValue, which the client encrypts. API clients write values with forms.updateValue."
+    },
+    {
       "name": "formEntityValue.upsertMany",
       "kind": "mutator",
       "reason": "deferred:batch form save for the dashboard stage form",

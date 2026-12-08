@@ -1,12 +1,13 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getGuestVisibleUserIds, isGuestContext } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 export class UsersACL extends BaseQueryACL<
   Prisma.UserWhereInput,
   Prisma.UserUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

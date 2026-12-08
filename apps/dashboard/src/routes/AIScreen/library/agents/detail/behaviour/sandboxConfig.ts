@@ -25,9 +25,25 @@ export function useSandboxRepos(): UseQueryResult<SandboxRepoOption[], Error> {
   });
 }
 
+/** A repo cloned into the shared read-only sandbox. */
+export interface SbxGitRepoOption {
+  readonly key: string;
+  readonly path: string;
+}
+
+export function useSbxGitRepos(): UseQueryResult<SbxGitRepoOption[], Error> {
+  return useQuery({
+    queryKey: ['claw-sbx-git-repos'],
+    queryFn: () => clawApiRequest<SbxGitRepoOption[]>('/sandbox/sbx-git-repos'),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
 export interface SandboxDraft {
   sandboxRepo: string;
   forceReadOnlySandbox: boolean;
+  /** Repos the read-only sandbox agent focuses on; empty means all (config.sbxGitRepos). */
+  sbxGitRepos: string[];
   allowWriteInReadOnlyJob: boolean;
   /** Suppress the "Live preview" thread message when a sandbox starts (config.hideLivePreview). */
   hideLivePreview: boolean;
@@ -38,6 +54,7 @@ export interface SandboxDraft {
 interface SandboxShape {
   sandboxRepo?: unknown;
   forceReadOnlySandbox?: unknown;
+  sbxGitRepos?: unknown;
   allowWriteInReadOnlyJob?: unknown;
   hideLivePreview?: unknown;
   product_id?: unknown;
@@ -51,6 +68,9 @@ export function readSandboxDraft(config: Record<string, unknown> | undefined): S
   return {
     sandboxRepo: str(c.sandboxRepo),
     forceReadOnlySandbox: c.forceReadOnlySandbox === true,
+    sbxGitRepos: Array.isArray(c.sbxGitRepos)
+      ? c.sbxGitRepos.filter(k => typeof k === 'string')
+      : [],
     allowWriteInReadOnlyJob: c.allowWriteInReadOnlyJob === true,
     hideLivePreview: c.hideLivePreview === true,
     researchProductId: str(c.product_id),
@@ -69,6 +89,9 @@ export function applySandbox(
 
   if (draft.forceReadOnlySandbox) next['forceReadOnlySandbox'] = true;
   else delete next['forceReadOnlySandbox'];
+
+  if (draft.sbxGitRepos.length > 0) next['sbxGitRepos'] = draft.sbxGitRepos;
+  else delete next['sbxGitRepos'];
 
   if (draft.allowWriteInReadOnlyJob) next['allowWriteInReadOnlyJob'] = true;
   else delete next['allowWriteInReadOnlyJob'];

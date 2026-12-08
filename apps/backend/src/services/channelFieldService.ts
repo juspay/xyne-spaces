@@ -20,9 +20,10 @@ import {
   upsertFormEntityValue,
 } from '@/database/repositories/formEntityValueRepository';
 import { resolveFormFieldDefinitionsForForm, type ResolvedFormFieldDefinition } from '@/utils/fieldDefinition';
+import type { DbTx } from '@/database/db';
 
 type Client = Pick<
-  Prisma.TransactionClient,
+  DbTx,
   'formContextMapping' | 'formFields' | 'formEntityValues' | 'formEntityValueItems'
 >;
 

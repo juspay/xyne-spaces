@@ -7,7 +7,12 @@ import { z } from 'zod';
 // The answers are claw-auth's, passed through unwrapped: their shape is claw-auth's to define,
 // so the responses stay open (z.unknown()) on purpose, not for lack of a type here.
 
-/** `/daily-brief`: daily brief config and settings. Key order is the mount order. */
+// ─── The briefs (latest, history, dates, by date) and the switch beacon: dashboard login. ───
+// Also claw-auth's answers, passed through unwrapped (see above). Regenerating streams (SSE).
+
+const limit = z.object({ limit: z.string().optional() });
+
+/** `/daily-brief`: the briefs, their config and settings. Key order is the mount order. */
 export const dailyBrief = route('/daily-brief', {
   config: {
     method: 'GET',
@@ -35,5 +40,32 @@ export const dailyBrief = route('/daily-brief', {
     path: '/settings',
     body: z.object({ agentSlug: z.string().nullable().optional() }),
     response: z.unknown(),
+  },
+  latest: { method: 'GET', path: '/latest', response: z.unknown() },
+  history: { method: 'GET', path: '/history', query: limit, response: z.unknown() },
+  dates: { method: 'GET', path: '/dates', query: limit, response: z.unknown() },
+  /** claw-auth's status is passed through (e.g. 400 for a bad date). */
+  byDate: {
+    method: 'GET',
+    path: '/by-date/:date',
+    params: z.object({ date: z.string() }),
+    response: z.unknown(),
+  },
+  /** Beacon: the user switched briefs. 204, no body. `source` falls back to `history_menu`. */
+  switched: {
+    method: 'POST',
+    path: '/switched',
+    body: z.object({ source: z.unknown().optional() }),
+    response: z.null(),
+  },
+  /**
+   * Re-runs and overwrites today's brief, streaming its progress as server-sent events (claw-auth's
+   * stream passed through). Its JSON answers are only refusals (401, 500 before the stream starts).
+   */
+  regenerate: {
+    method: 'POST',
+    path: '/regenerate',
+    response: z.never(),
+    stream: true,
   },
 });

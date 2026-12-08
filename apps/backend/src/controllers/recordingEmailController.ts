@@ -1,6 +1,4 @@
-import type { Request, Response } from 'express';
-import { ChannelType, RecordingType } from '@xyne/shared';
-import z from 'zod';
+import { type api, ChannelType, RecordingType, type RouteBody, type RouteResponse } from '@xyne/shared';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
@@ -15,39 +13,15 @@ import { callSubject, isRecording } from '@/utils/callTypeUtils';
 import { extractEmailAddress } from '@/utils/email';
 import { readFromYSweet } from '@/utils/ysweetUtils';
 import { logger } from '@/utils/logger';
+import { SealedMailTooLargeError, attachmentByteLength, concatMailText, type MailText } from '@/services/email/sealedMail';
 
-const RECORDING_EMAIL_ATTACHMENT_KINDS = [
-  'transcript',
-  'recording',
-  'notes',
-  'detailed-summary',
-] as const;
-
-type RecordingEmailAttachmentKind = (typeof RECORDING_EMAIL_ATTACHMENT_KINDS)[number];
+type SendRecordingEmailInput = RouteBody<typeof api.calls.call.sendEmail>;
+type RecordingEmailAttachmentKind = SendRecordingEmailInput['attachments'][number];
 type RecordingCall = NonNullable<Awaited<ReturnType<typeof repositories.calls.findByExternalId>>>;
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024;
-const MAX_RECIPIENTS = 50;
 const RECORDING_EMAIL_SOURCE_TYPE = 'google-recording-email';
-
-const SendRecordingEmailSchema = z
-  .object({
-    to: z.array(z.string().trim().email()).min(1).max(MAX_RECIPIENTS),
-    cc: z.array(z.string().trim().email()).max(MAX_RECIPIENTS).default([]),
-    subject: z.string().trim().min(1).max(255),
-    body: z.string().max(250_000).default(''),
-    attachments: z.array(z.enum(RECORDING_EMAIL_ATTACHMENT_KINDS)).max(10).default([]),
-  })
-  .superRefine((value, ctx) => {
-    if (!value.body.trim() && value.attachments.length === 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Email body or at least one attachment is required',
-        path: ['body'],
-      });
-    }
-  });
 
 interface RecordingEmailAttachmentDescriptor {
   kind: RecordingEmailAttachmentKind;
@@ -66,7 +40,8 @@ interface RecordingEmailSender {
   name: string;
 }
 
-class RecordingEmailError extends Error {
+/** A refusal, answered as `{ error }` with its status. */
+export class RecordingEmailError extends Error {
   constructor(
     message: string,
     readonly status: number
@@ -81,16 +56,6 @@ const normalizedEmail = (value: string): string => value.trim().toLowerCase();
 const normalizeRecipients = (recipients: readonly string[]): string[] => [
   ...new Set(recipients.map(normalizedEmail).filter(Boolean)),
 ];
-
-const filenameStem = (value: string, fallback: string): string => {
-  const sanitized = value
-    .trim()
-    .replace(/[\\/:*?"<>|]+/g, '-')
-    .replace(/\s+/g, ' ')
-    .replace(/\.+$/g, '')
-    .trim();
-  return sanitized || fallback;
-};
 
 const filenameFromStoragePath = (path: string, fallback: string): string =>
   path.split('/').filter(Boolean).pop() || fallback;
@@ -155,20 +120,19 @@ const streamToBoundedBuffer = async (stream: NodeJS.ReadableStream): Promise<Buf
  * ticket, so recording sharing needs its own small transport boundary.
  */
 export class RecordingEmailController {
-  private async loadAccessibleRecording(req: Request): Promise<{
+  private async loadAccessibleRecording(
+    actor: { id: string; workspaceId?: string },
+    callId: string,
+  ): Promise<{
     call: RecordingCall;
     userId: string;
     workspaceId: string;
   }> {
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    const { callId } = req.params;
+    const userId = actor.id;
+    const workspaceId = actor.workspaceId;
 
     if (!userId || !workspaceId) {
       throw new RecordingEmailError('Unauthorized', 401);
-    }
-    if (!callId) {
-      throw new RecordingEmailError('Recording ID is required', 400);
     }
 
     const call = await repositories.calls.findByExternalId(callId);
@@ -358,7 +322,7 @@ export class RecordingEmailController {
     if (!canvasId) return null;
     const canvas = await db.canvas.findFirst({
       where: { id: canvasId, workspaceId },
-      select: { id: true, title: true },
+      select: { id: true },
     });
     if (!canvas) return null;
 
@@ -366,7 +330,8 @@ export class RecordingEmailController {
     return {
       kind,
       label: isNotes ? 'My notes' : 'Detailed summary',
-      filename: `${filenameStem(canvas.title, isNotes ? 'my-notes' : 'detailed-summary')}.md`,
+      // The canvas title is sealed, so the listed name is the generic one.
+      filename: `${isNotes ? 'my-notes' : 'detailed-summary'}.md`,
       mimeType: 'text/markdown',
       detail: 'Markdown',
     };
@@ -466,11 +431,11 @@ export class RecordingEmailController {
     const markdown = await convertBlockNoteToMarkdown(
       ySweetBlocks.length > 0 ? ySweetBlocks : storedBlocks
     );
-    const content = Buffer.from(
-      `# ${canvas.title || fallbackTitle}\n\n${markdown}`.trimEnd() + '\n',
-      'utf8'
-    );
-    if (content.length > MAX_ATTACHMENT_BYTES) {
+    // The canvas title is sealed: the file's heading and name are built where the mail is built.
+    const body = markdown.trimEnd();
+    const heading: MailText = [{ sealed: canvas.title, fallback: fallbackTitle }];
+    const content = { text: concatMailText('# ', heading, body ? `\n\n${body}\n` : '\n') };
+    if (attachmentByteLength(content) > MAX_ATTACHMENT_BYTES) {
       throw new RecordingEmailError(
         'Canvas attachment exceeds the 25MB email attachment limit',
         400
@@ -478,7 +443,7 @@ export class RecordingEmailController {
     }
 
     return {
-      name: `${filenameStem(canvas.title, fallbackTitle)}.md`,
+      name: [{ sealed: canvas.title, steps: ['filenameStem'], fallback: fallbackTitle }, '.md'],
       contentType: 'text/markdown',
       content,
     };
@@ -556,14 +521,7 @@ export class RecordingEmailController {
       );
     }
 
-    const totalBytes = attachments.reduce(
-      (sum, attachment) =>
-        sum +
-        (Buffer.isBuffer(attachment.content)
-          ? attachment.content.length
-          : Buffer.byteLength(attachment.content)),
-      0
-    );
+    const totalBytes = attachments.reduce((sum, attachment) => sum + attachmentByteLength(attachment.content), 0);
     if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       throw new RecordingEmailError(
         'Selected attachments exceed the 25MB email attachment limit. Remove a file and try again.',
@@ -574,57 +532,61 @@ export class RecordingEmailController {
     return attachments;
   }
 
-  getComposeContext = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { call, userId, workspaceId } = await this.loadAccessibleRecording(req);
-      const [{ account, sender }, attachments] = await Promise.all([
-        this.resolveSender(workspaceId, userId),
-        this.getAttachmentDescriptors(call, workspaceId, userId),
-      ]);
+  /** The sender and the attachments a follow-up email for `callId` can carry. */
+  async composeContext(
+    actor: { id: string; workspaceId?: string },
+    callId: string,
+  ): Promise<RouteResponse<typeof api.calls.call.emailContext>> {
+    const { call, userId, workspaceId } = await this.loadAccessibleRecording(actor, callId);
+    const [{ account, sender }, attachments] = await Promise.all([
+      this.resolveSender(workspaceId, userId),
+      this.getAttachmentDescriptors(call, workspaceId, userId),
+    ]);
 
-      res.json({
-        from: sender
-          ? { name: sender.name, email: sender.email }
-          : { name: account.name, email: account.email },
-        canSend: !!sender,
-        ...(sender ? { channelId: sender.channelId } : { channelId: null }),
-        ...(!sender
-          ? {
-              unavailableReason: `Connect an email account matching your Xyne account before sending ${callSubject(
-                call,
-              )} recaps.`,
-            }
-          : {}),
-        attachments,
-      });
-    } catch (error) {
-      this.handleError(res, error, 'Failed to prepare recording email');
+    return {
+      from: sender
+        ? { name: sender.name, email: sender.email }
+        : { name: account.name, email: account.email },
+      canSend: !!sender,
+      ...(sender ? { channelId: sender.channelId } : { channelId: null }),
+      ...(!sender
+        ? {
+            unavailableReason: `Connect an email account matching your Xyne account before sending ${callSubject(
+              call,
+            )} recaps.`,
+          }
+        : {}),
+      attachments,
+    };
+  }
+
+  /** Send a follow-up email for `callId` from the caller's connected email account. */
+  async send(
+    actor: { id: string; workspaceId?: string },
+    callId: string,
+    input: SendRecordingEmailInput,
+  ): Promise<RouteResponse<typeof api.calls.call.sendEmail>> {
+    const { call, userId, workspaceId } = await this.loadAccessibleRecording(actor, callId);
+    const { sender } = await this.resolveSender(workspaceId, userId);
+    if (!sender) {
+      throw new RecordingEmailError(
+        'No outbound email account matching your user account is connected',
+        409
+      );
     }
-  };
 
-  sendRecordingEmail = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { call, userId, workspaceId } = await this.loadAccessibleRecording(req);
-      const input = SendRecordingEmailSchema.parse(req.body);
-      const { sender } = await this.resolveSender(workspaceId, userId);
-      if (!sender) {
-        throw new RecordingEmailError(
-          'No outbound email account matching your user account is connected',
-          409
-        );
-      }
+    const to = normalizeRecipients(input.to);
+    const toSet = new Set(to);
+    const cc = normalizeRecipients(input.cc).filter((email) => !toSet.has(email));
+    const attachments = await this.buildAttachments(call, workspaceId, userId, input.attachments);
 
-      const to = normalizeRecipients(input.to);
-      const toSet = new Set(to);
-      const cc = normalizeRecipients(input.cc).filter((email) => !toSet.has(email));
-      const attachments = await this.buildAttachments(call, workspaceId, userId, input.attachments);
+    const adapter = adapterRegistry.getAdapter(sender.sourceName);
+    if (!adapter.sendMailNew) {
+      throw new RecordingEmailError('The connected email provider cannot send new email', 400);
+    }
 
-      const adapter = adapterRegistry.getAdapter(sender.sourceName);
-      if (!adapter.sendMailNew) {
-        throw new RecordingEmailError('The connected email provider cannot send new email', 400);
-      }
-
-      const result = await adapter.sendMailNew({
+    const result = await adapter
+      .sendMailNew({
         encryptedCredentials: sender.encryptedCredentials,
         sourceId: sender.sourceId,
         subject: input.subject.trim(),
@@ -634,37 +596,22 @@ export class RecordingEmailController {
         bcc: [],
         fromEmailAddress: sender.email,
         ...(attachments.length > 0 ? { fileAttachments: attachments } : {}),
+      })
+      .catch((error: unknown) => {
+        // A canvas attachment's sealed title puts the whole Gmail message through the encryption service, which takes a bounded size.
+        if (error instanceof SealedMailTooLargeError) throw new RecordingEmailError(error.message, 400);
+        throw error;
       });
 
-      logger.info('[RecordingEmail] sent', {
-        callId: call.externalId,
-        userId,
-        sourceId: sender.sourceId,
-        recipientCount: to.length + cc.length,
-        attachmentKinds: input.attachments,
-        externalMessageId: result.messageId ?? null,
-      });
-      res
-        .status(200)
-        .json({ success: true, messageId: result.messageId, threadId: result.threadId });
-    } catch (error) {
-      this.handleError(res, error, 'Failed to send recording email');
-    }
-  };
-
-  private handleError(res: Response, error: unknown, fallback: string): void {
-    if (error instanceof RecordingEmailError) {
-      res.status(error.status).json({ error: error.message });
-      return;
-    }
-    if (error instanceof z.ZodError) {
-      res.status(400).json({ error: error.issues[0]?.message ?? 'Invalid email request' });
-      return;
-    }
-    logger.error(`[RecordingEmail] ${fallback}`, {
-      error: error instanceof Error ? error.message : String(error),
+    logger.info('[RecordingEmail] sent', {
+      callId: call.externalId,
+      userId,
+      sourceId: sender.sourceId,
+      recipientCount: to.length + cc.length,
+      attachmentKinds: input.attachments,
+      externalMessageId: result.messageId ?? null,
     });
-    res.status(500).json({ error: fallback });
+    return { success: true as const, messageId: result.messageId, threadId: result.threadId };
   }
 }
 

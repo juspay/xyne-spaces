@@ -10,6 +10,8 @@ export interface CallInvitationIcsInput {
   attendeeEmails: string[];
   description: string;
   joinUrl: string;
+  /** DTSTAMP; now when left out (the mailMime compose template passes it, so its output is repeatable). */
+  stampedAt?: Date;
 }
 
 export function buildCallInvitationIcs(input: CallInvitationIcsInput): string {
@@ -39,7 +41,7 @@ export function buildCallInvitationIcs(input: CallInvitationIcsInput): string {
   };
 
   const fullDescription = `${input.description}\n\nJoin: ${input.joinUrl}`;
-  const now = toIcsUtc(new Date());
+  const now = toIcsUtc(input.stampedAt ?? new Date());
 
   const lines: string[] = [
     'BEGIN:VCALENDAR',

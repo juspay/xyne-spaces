@@ -1,5 +1,5 @@
-import type { Prisma } from '@prisma/client';
 import { rawQuery, type TableName } from './base';
+import type { DbTx } from '@/database/db';
 
 /**
  * Postgres transaction-scoped advisory lock, taken via raw SQL because Prisma's query builder
@@ -10,7 +10,7 @@ import { rawQuery, type TableName } from './base';
  * says what the lock is protecting rather than just that a lock was taken.
  */
 export function advisoryXactLock(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   tables: TableName[],
   reason: string,
   key: string,
@@ -26,7 +26,7 @@ export function advisoryXactLock(
  * sites using different hash functions on the same string do NOT exclude each other.
  */
 export function advisoryXactLockExtended(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   tables: TableName[],
   reason: string,
   key: string,
@@ -42,7 +42,7 @@ export function advisoryXactLockExtended(
  * until the transaction times out. SQL unchanged.
  */
 export async function tryAdvisoryXactLock(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   tables: TableName[],
   reason: string,
   key: string,

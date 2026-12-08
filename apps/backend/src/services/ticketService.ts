@@ -13,6 +13,8 @@ import { ticketStageTransitionService } from './stageTransition/ticketStageTrans
 import { assertFlowStepSkippable } from '@/services/flowCascadeService';
 import { updateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
 import { bulkUpdateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
+import type { UnreadableString } from '@xyne/shared';
+import { descriptionActivityValue } from '@/utils/descriptionActivity';
 
 export const prisma = DatabaseClient.getInstance();
 
@@ -291,7 +293,7 @@ export class TicketService {
     // Best-effort: the ticket update above is already committed, so an audit
     // write failure must not fail the request.
     try {
-      const activities: Array<{ activityType: ActivityType; value: Prisma.InputJsonValue }> = [];
+      const activities: Array<{ activityType: ActivityType; value: Prisma.InputJsonValue | UnreadableString }> = [];
       if (prevSnapshot) {
         if (params.assigneeId && prevSnapshot.assignedTo !== params.assigneeId) {
           activities.push({
@@ -322,11 +324,10 @@ export class TicketService {
             value: { field: 'title', oldValue: prevSnapshot.title, newValue: params.title },
           });
         }
-        if (params.description && prevSnapshot.description !== params.description) {
-          activities.push({
-            activityType: ActivityType.DESCRIPTION,
-            value: { field: 'description', oldValue: prevSnapshot.description, newValue: params.description },
-          });
+        if (params.description) {
+          // Sealed: decided on digests; the value is the whole old/new JSON encrypted once.
+          const descriptionActivity = await descriptionActivityValue(prevSnapshot.description, params.description, updatedTicket.workspaceId);
+          if (descriptionActivity) activities.push({ activityType: ActivityType.DESCRIPTION, value: descriptionActivity });
         }
         if (params.priority && prevSnapshot.priority !== params.priority) {
           activities.push({

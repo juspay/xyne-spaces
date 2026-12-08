@@ -1,20 +1,25 @@
-# Gmail Pub/Sub delivery: push or pull
+# Gmail delivery: push, pull or poll
 
 Gmail tells us about new mail through Cloud Pub/Sub. `users.watch` makes Gmail publish
 `{emailAddress, historyId}` to our topic, and the backend then reads the new messages
 with `users.history.list` from the source's `lastSyncCursor`. The backend can receive
-these notifications in one of two ways, set by `GOOGLE_PUBSUB_DELIVERY_MODE`.
+these notifications by push or pull, or skip Pub/Sub and poll Gmail instead, set by
+`GOOGLE_PUBSUB_DELIVERY_MODE`.
 
 | Mode | How a notification arrives | Needs |
 | ---- | -------------------------- | ----- |
 | `push` (default) | Pub/Sub POSTs to `BACKEND_URL/api/external-source-sync/google/ingest` with an OIDC token | A public endpoint Google's push servers can reach |
 | `pull` | A worker holds an outbound StreamingPull connection to `pubsub.googleapis.com` and receives messages as they are published | Outbound access to Google APIs only |
+| `poll` | A worker calls `users.history.list` for each mailbox every 30 seconds. No topic, subscription or `users.watch` | Outbound access to the Gmail and OAuth APIs only |
 
 Use `pull` on stacks that have no public endpoint, such as the external-VPN stack whose
 load balancer admits only VPN addresses. StreamingPull delivers each message as soon as
 it is published; there is no polling interval.
 
-Both modes run the same ingest: the google adapter's preprocess (history from the
+Use `poll` where Gmail can't publish to a topic, for example when a VPC Service Controls
+perimeter doesn't admit Gmail's publisher. See [Polling](#polling).
+
+Push and pull run the same ingest: the google adapter's preprocess (history from the
 cursor, skipping Gmail ids already stored), transform and sync. Only the entry point
 differs. Push checks the OIDC token; pull relies on IAM, since only principals with
 subscriber access can read the subscription.
@@ -23,7 +28,7 @@ subscriber access can read the subscription.
 
 | Variable | Default | Used by | Meaning |
 | -------- | ------- | ------- | ------- |
-| `GOOGLE_PUBSUB_DELIVERY_MODE` | `push` | API, worker | `push` or `pull` |
+| `GOOGLE_PUBSUB_DELIVERY_MODE` | `push` | API, worker | `push`, `pull` or `poll` |
 | `GOOGLE_CLOUD_PROJECT_ID` | — | API, worker | Project that owns the topic and subscriptions |
 | `GOOGLE_PUBSUB_TOPIC` | `gmail-notifications` | API, worker | Topic `users.watch` publishes to |
 | `GOOGLE_PUBSUB_PULL_SUBSCRIPTION` | `gmail-google-shared-<env>-pull` | API, worker | Pull subscription name. `<env>` is `sandbox`, `dev` or `prod`, derived from `BACKEND_URL` as for the push subscription |
@@ -31,6 +36,9 @@ subscriber access can read the subscription.
 | `GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS` | `10` | API, worker | 5–100 |
 | `GOOGLE_PUBSUB_PULL_MAX_MESSAGES` | `16` | worker | Messages one worker holds unacknowledged at a time |
 | `ENABLE_GMAIL_PULL_WORKER` | `false` | worker | Starts the subscriber. It starts only when this is `true` **and** the mode is `pull` |
+| `ENABLE_GMAIL_POLL_WORKER` | `false` | worker | Starts the poller. It starts only when this is `true` **and** the mode is `poll` |
+| `GMAIL_POLL_INTERVAL_SECONDS` | `30` | worker | Poll mode: time between polls of a mailbox |
+| `GMAIL_POLL_CONCURRENCY` | `5` | worker | Poll mode: mailboxes one worker syncs at a time |
 | `GOOGLE_PUBSUB_SERVICE_ACCOUNT_BASE64` | empty | API, worker | Service-account key. Push needs it for the OIDC token. In pull mode, leave it empty to use Application Default Credentials (Workload Identity) |
 | `GOOGLE_PUBSUB_PUSH_SUBSCRIPTION`, `GOOGLE_PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL` | empty | API | Push only: used to verify the push request |
 
@@ -54,6 +62,36 @@ To roll back, set the mode back to `push` and `ENABLE_GMAIL_PULL_WORKER=false`.
 
 Existing `users.watch` registrations need no change, because they point at the topic,
 not at a subscription.
+
+## Polling
+
+To switch a stack to poll:
+
+1. On the API and every worker, set `GOOGLE_PUBSUB_DELIVERY_MODE=poll`. The worker that has
+   `ENABLE_EMAIL_FETCH_WORKER` needs it too, because its reconnect catch-up takes the
+   mailbox lock only in this mode.
+2. On one worker deployment, set `ENABLE_GMAIL_POLL_WORKER=true` and
+   `ENABLE_GMAIL_PULL_WORKER=false`. Several replicas are fine.
+3. Deploy, check for `[GmailPollWorker] started`, then send a mail to a connected desk.
+
+Connected mailboxes continue from their `lastSyncCursor`; nobody reconnects. Watches made
+earlier expire within 7 days, and notifications they still publish are acked without
+ingesting. To go back to push or pull, set the mode back, set
+`ENABLE_GMAIL_POLL_WORKER=false` and trigger `POST /api/admin/gmail-watch-renewal`, because
+poll mode doesn't renew watches.
+
+- **One sync per mailbox**: each mailbox has one job, and a Redis lock keeps polls,
+  reconnect catch-ups and manual fetches apart across pods. Polling of a mailbox pauses while
+  a manual fetch of it runs. Without Redis nothing is polled.
+- **Desk replies**: a message sent less than 60 seconds ago waits for a later poll, with the
+  rest of its thread, so the desk stores its own reply first. The cursor is held until then.
+  A manual fetch leaves such a message to the poller.
+- **Failures**: a failed poll, or one where a message couldn't be ingested, holds the cursor
+  and backs off from 1 to 5 minutes for that mailbox. Mail already stored isn't ingested again.
+- **Dead credentials**: the source is disconnected and the desk's managers are notified, as
+  watch renewal does in the other modes.
+- **Expired cursor**: if Gmail no longer has the history, the cursor restarts from now and
+  the source's owner is told to run a manual fetch.
 
 ## Infrastructure prerequisites (pull)
 
@@ -131,5 +169,8 @@ redelivered to another replica.
 - `apps/backend/src/workers/gmailPubSubPullWorker.ts`: the subscriber.
 - `apps/backend/src/integrations/adapters/google/pubsubNotification.ts`: decoding, the
   mailbox check (shared with the push authenticator) and the ack/nack decisions.
+- `apps/backend/src/workers/gmailPollWorker.ts`: the poller.
+- `apps/backend/src/integrations/adapters/google/mailboxPoll.ts`: what one poll does.
+- `apps/backend/src/services/gmailMailboxLock.ts`: the per-mailbox lock.
 - `apps/backend/src/services/googleService.ts`: `setupPullSubscription`,
   `createPubSubClient` and `getPullSubscriptionName`.

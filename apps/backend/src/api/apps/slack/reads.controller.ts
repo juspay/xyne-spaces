@@ -6,9 +6,10 @@ import type { AppCaller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { slackError, type SlackChannel } from '../../../apps/platform-adapters/slack/access';
 import { resolveSlackChannel } from '../../../apps/platform-adapters/slack/middleware';
-import { transformList, transformUsersConversations } from '../../../apps/platform-adapters/slack/request-transformers/conversations';
+import { transformHistory, transformList, transformReplies, transformUsersConversations } from '../../../apps/platform-adapters/slack/request-transformers/conversations';
 import { transformUsersInfo, transformUsersLookupByEmail } from '../../../apps/platform-adapters/slack/request-transformers/users';
-import { transformInfoResponse, transformListResponse, transformOpenResponse, transformUsersConversationsResponse } from '../../../apps/platform-adapters/slack/response-transformers/conversations';
+import { transformHistoryResponse, transformInfoResponse, transformListResponse, transformOpenResponse, transformRepliesResponse, transformUsersConversationsResponse } from '../../../apps/platform-adapters/slack/response-transformers/conversations';
+import { getChannelHistory, getConversationReplies } from '@/apps/core/conversationUtils';
 import { transformUsergroupsListResponse } from '../../../apps/platform-adapters/slack/response-transformers/usergroups';
 import { transformUsersInfoResponse } from '../../../apps/platform-adapters/slack/response-transformers/users';
 import type { SlackAuthTestResponse } from '../../../apps/platform-adapters/slack/types';
@@ -37,6 +38,22 @@ export async function slackAuthTest({ user: caller, app }: Caller): Promise<Slac
 		bot_id: app?.appId ?? "",
 		is_enterprise_install: false,
 	};
+}
+
+/** conversations.history (the channel already resolved and checked by slackChannel). */
+export async function slackConversationsHistory({ channel, args }: { channel: SlackChannel; args: { limit: number; cursor?: string } }) {
+	const history = transformHistory({ ...args, channel: channel.channelId });
+	return transformHistoryResponse(await getChannelHistory(history.channelId, history.limit, history.cursor));
+}
+
+/** conversations.replies: `ts` is the thread's parent message (the channel resolved and checked by slackChannel). */
+export async function slackConversationsReplies({ channel, args }: { channel: SlackChannel; args: { ts: string; limit: number; cursor?: string } }) {
+	const replies = transformReplies({ ...args, channel: channel.channelId });
+	const parent = await repositories.messages.findById(replies.conversationId);
+	if (!parent) throw slackError("thread_not_found");
+	return transformRepliesResponse(
+		await getConversationReplies(replies.channelId, parent.conversationId, replies.limit, replies.cursor),
+	);
 }
 
 /** conversations.info (the channel already resolved and checked by slackChannel). */

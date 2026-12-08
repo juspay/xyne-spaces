@@ -1,5 +1,5 @@
 import { conversationService } from '@/services/conversationService';
-import { AttachmentEntityType, MessageType } from '@xyne/shared';
+import { AttachmentEntityType, MessageType, type UnreadableString } from '@xyne/shared';
 import type { UploadedFileResult } from '@/services/fileUploadService';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -18,7 +18,8 @@ function attachmentEntityTypeForSource(kind: DeliverySource['kind']): Attachment
 
 interface DeliverServerMessageParams {
   senderId: string;
-  content: string;
+  /** A draft's or delayed message's stored content is sealed: stored on the message as it is. */
+  content: string | UnreadableString;
   msgType: MessageType;
   timestamp: number;
   channelId?: string;
@@ -213,7 +214,7 @@ export async function deliverDelayedServerMessage(params: {
   channelId: string;
   conversationId: string | null | undefined;
   senderId: string;
-  content: string;
+  content: string | UnreadableString;
 }): Promise<DeliverServerMessageResult> {
   return deliverServerMessage({
     senderId: params.senderId,

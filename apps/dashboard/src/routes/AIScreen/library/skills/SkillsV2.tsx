@@ -1,7 +1,7 @@
 import { ReactElement, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { searchByNameThenDescription } from '../shared/librarySearch';
-import { useAuth } from '@/hooks/useAuth';
+import { useClawUserId } from '@/hooks/useIsClawAdmin';
 import { useClawSkills } from '@/hooks/useClawSkills';
 import type { Skill } from '@/services/claw/clawSkillsTypes';
 import { groupSkillsByCategory } from '@/services/claw/agentCategory';
@@ -21,8 +21,7 @@ const SkillsV2 = ({ query }: { query: string }): ReactElement => {
   const { data, isLoading, isError, refetch } = useClawSkills();
   const skills = useMemo(() => data ?? [], [data]);
 
-  const { user } = useAuth();
-  const userId = user?.id;
+  const clawUserId = useClawUserId();
 
   const q = query.trim();
   const searched = useMemo(
@@ -44,13 +43,13 @@ const SkillsV2 = ({ query }: { query: string }): ReactElement => {
     const mine: Skill[] = [];
     const global: Skill[] = [];
     for (const skill of filtered) {
-      (skill.ownerUserId && skill.ownerUserId === userId ? mine : global).push(skill);
+      (skill.ownerUserId && skill.ownerUserId === clawUserId ? mine : global).push(skill);
     }
     return [
       { key: 'mine', label: 'My skills', skills: mine },
       { key: 'global', label: 'Global', skills: global },
     ].filter(section => section.skills.length > 0);
-  }, [filtered, userId]);
+  }, [filtered, clawUserId]);
 
   const emptyState: LibraryEmptyState | undefined =
     skills.length === 0

@@ -1,5 +1,4 @@
 import { ChannelType, type SdlcAgentContext, type SdlcLinkedItem } from '@xyne/shared';
-import type { PrismaClient } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { resolveInheritedOwner } from './entityLinkService';
@@ -7,6 +6,7 @@ import { findSdlcMembershipForActor } from './sdlcChannelMembership';
 import { requireSdlcBaseBranch } from './sdlcRepositoryContext';
 import type { SdlcActor } from './types';
 import { sdlcVcs } from './vcs';
+import type { Db } from '@/database/db';
 
 export type { SdlcAgentContext };
 
@@ -19,7 +19,7 @@ export interface SdlcAgentContextInput {
 }
 
 export class SdlcAgentContextService {
-  constructor(private readonly prisma: PrismaClient = DatabaseClient.getInstance()) {}
+  constructor(private readonly prisma: Db = DatabaseClient.getInstance()) {}
 
   async build(
     actor: SdlcActor,
@@ -141,21 +141,16 @@ export class SdlcAgentContextService {
     };
   }
 
+  // A canvas title and an attachment's file name are sealed: the context carries no name for them
+  // (empty, as for an unknown owner), and the agent reads the item by id with the SDLC tools.
   private async ownerName(type: string, id: string): Promise<string> {
     switch (type) {
-      case 'CANVAS':
-        return (await this.prisma.canvas.findUnique({ where: { id }, select: { title: true } }))?.title ?? '';
       case 'TRACK':
         return (await this.prisma.sdlcTrack.findUnique({ where: { id }, select: { name: true } }))?.name ?? '';
       case 'FOLDER':
         return (await this.prisma.sdlcFolder.findUnique({ where: { id }, select: { name: true } }))?.name ?? '';
       case 'LINK':
         return (await this.prisma.link.findUnique({ where: { id }, select: { title: true } }))?.title ?? '';
-      case 'ATTACHMENT':
-        return (
-          (await this.prisma.messageAttachment.findUnique({ where: { id }, select: { originalFilename: true } }))
-            ?.originalFilename ?? ''
-        );
       default:
         return '';
     }

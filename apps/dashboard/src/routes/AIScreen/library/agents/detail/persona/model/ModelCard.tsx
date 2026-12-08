@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { PencilEditLine } from '@xyne/icons';
+import { ChevronDown, PencilEditLine } from '@xyne/icons';
 import { Loader2 } from 'lucide-react';
 import {
   Select,
@@ -13,7 +13,11 @@ import {
 import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { updateClawAgent } from '@/services/claw/clawAuthAgentsService';
 import { clawErrorText } from '@/services/claw/clawRequest';
-import { PROVIDER_DISPLAY } from '@/services/claw/modelProviderConfig';
+import {
+  PROVIDER_DISPLAY,
+  THINKING_OPTIONS,
+  validateModelProvider,
+} from '@/services/claw/modelProviderConfig';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import {
   DetailCard,
@@ -27,7 +31,6 @@ import { ProviderOrderDialog } from './ProviderOrderDialog';
 import {
   applyModelCard,
   AUTOMATION_OPTIONS,
-  ALWAYS_ON_OPTIONS,
   readModelCardDraft,
   SUBAGENT_OPTIONS,
   type ModelCardDraft,
@@ -71,15 +74,67 @@ const RowSelect = <T extends string>({
     </Select>
   );
 
+const DEFAULT_THINKING = 'default';
+const THINKING_ROWS = THINKING_OPTIONS.map(o => ({
+  value: o.value || DEFAULT_THINKING,
+  label: o.label,
+}));
+
+/** Commits on blur so a half-typed number is never saved; key resets it after a save or rollback. */
+const AdvancedInput = ({
+  value,
+  editable,
+  placeholder,
+  label,
+  trackName,
+  inputMode,
+  onCommit,
+}: {
+  value: string;
+  editable: boolean;
+  placeholder: string;
+  label: string;
+  trackName: string;
+  inputMode?: 'decimal' | 'numeric';
+  onCommit: (next: string) => void;
+}): ReactElement =>
+  !editable ? (
+    <DetailValue>{value || placeholder}</DetailValue>
+  ) : (
+    <input
+      key={value}
+      defaultValue={value}
+      placeholder={placeholder}
+      aria-label={label}
+      inputMode={inputMode}
+      onBlur={e => {
+        const next = e.target.value.trim();
+        if (next !== value) onCommit(next);
+      }}
+      onKeyDown={e => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+      }}
+      data-track-category='Claw Agents'
+      data-track-name={trackName}
+      className='h-9 w-44 rounded-[10px] border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
+    />
+  );
+
 export function ModelCard({ agent, canEdit }: { agent: Agent; canEdit: boolean }): ReactElement {
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
   const [orderOpen, setOrderOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const draft = readModelCardDraft(agent.config);
 
   const persist = async (next: ModelCardDraft, successMessage: string): Promise<void> => {
     if (saving) return;
+    const invalid = validateModelProvider(next);
+    if (invalid) {
+      toast.error(invalid);
+      return;
+    }
     setSaving(true);
     const previous = agent;
     const config = applyModelCard(agent.config, next);
@@ -132,19 +187,6 @@ export function ModelCard({ agent, canEdit }: { agent: Agent; canEdit: boolean }
           )}
         </DetailRow>
 
-        <DetailRow title='Applies To' hint='When the provider order takes effect'>
-          <RowSelect
-            value={draft.alwaysOn ? 'always' : 'upgrade'}
-            options={ALWAYS_ON_OPTIONS}
-            editable={canEdit && !saving}
-            label="When to use the agent's premium provider"
-            trackName='Agent detail v2: set provider applies-to'
-            onChange={next =>
-              void persist({ ...draft, alwaysOn: next === 'always' }, 'Provider policy updated')
-            }
-          />
-        </DetailRow>
-
         <DetailRow title='Subagents' hint='A per-subagent override always wins over this'>
           <RowSelect
             value={draft.subagentMode}
@@ -164,7 +206,6 @@ export function ModelCard({ agent, canEdit }: { agent: Agent; canEdit: boolean }
         <DetailRow
           title='Automated runs'
           hint='Scheduled jobs, automations and error-pipeline runs'
-          last
         >
           <RowSelect
             value={draft.automationMode}
@@ -180,6 +221,74 @@ export function ModelCard({ agent, canEdit }: { agent: Agent; canEdit: boolean }
             }
           />
         </DetailRow>
+
+        <button
+          type='button'
+          onClick={() => setAdvancedOpen(open => !open)}
+          aria-expanded={advancedOpen}
+          data-track-category='Claw Agents'
+          data-track-name='Agent detail v2: toggle model advanced'
+          className='flex w-full items-center justify-between px-4 py-3 text-sm font-medium leading-5 text-foreground transition-colors hover:bg-muted/40'
+        >
+          Advanced
+          <ChevronDown
+            className={`size-4 text-muted-foreground transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
+            aria-hidden
+          />
+        </button>
+        {advancedOpen && (
+          <div className='border-t border-border'>
+            <DetailRow title='Model' hint='Only for runs served by Spaces'>
+              <AdvancedInput
+                value={draft.model}
+                editable={canEdit && !saving}
+                placeholder='Platform default'
+                label='Model id'
+                trackName='Agent detail v2: set model id'
+                onCommit={next => void persist({ ...draft, model: next }, 'Model updated')}
+              />
+            </DetailRow>
+            <DetailRow title='Temperature' hint='0 to 1; needs thinking off'>
+              <AdvancedInput
+                value={draft.temperature}
+                editable={canEdit && !saving}
+                placeholder='Provider default'
+                label='Temperature'
+                inputMode='decimal'
+                trackName='Agent detail v2: set temperature'
+                onCommit={next =>
+                  void persist({ ...draft, temperature: next }, 'Temperature updated')
+                }
+              />
+            </DetailRow>
+            <DetailRow title='Thinking' hint='Reasoning effort per step'>
+              <RowSelect
+                value={draft.thinkingLevel || DEFAULT_THINKING}
+                options={THINKING_ROWS}
+                editable={canEdit && !saving}
+                label='Thinking level'
+                trackName='Agent detail v2: set thinking level'
+                onChange={next =>
+                  void persist(
+                    { ...draft, thinkingLevel: next === DEFAULT_THINKING ? '' : next },
+                    'Thinking updated',
+                  )
+                }
+              />
+            </DetailRow>
+            <DetailRow title='Max output tokens' hint='1024 to 64000' last>
+              <AdvancedInput
+                value={draft.maxTokens}
+                editable={canEdit && !saving}
+                placeholder='Platform default'
+                label='Max output tokens'
+                inputMode='numeric'
+                trackName='Agent detail v2: set max tokens'
+                onCommit={next => void persist({ ...draft, maxTokens: next }, 'Max tokens updated')}
+              />
+            </DetailRow>
+          </div>
+        )}
       </DetailCard>
 
       <ProviderOrderDialog

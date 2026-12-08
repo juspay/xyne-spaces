@@ -1,7 +1,7 @@
 /**
  * Extracts a human-readable message from an error thrown by the REST layer.
  * Prefers the backend's error envelope — `{ error }` (used by the ticket
- * controller) or `{ message }` (axios `error.response.data`) — then a plain
+ * controller), `{ error: { message } }` (analytics queries) or `{ message }` (axios `error.response.data`) — then a plain
  * `Error.message`, then a raw string, falling back to `fallback`.
  */
 export function getApiErrorMessage(err: unknown, fallback = 'Unknown error'): string {
@@ -9,6 +9,8 @@ export function getApiErrorMessage(err: unknown, fallback = 'Unknown error'): st
     ?.response?.data;
   const apiError = data?.error;
   if (typeof apiError === 'string' && apiError.length > 0) return apiError;
+  const nested = (apiError as { message?: unknown } | null | undefined)?.message;
+  if (typeof nested === 'string' && nested.length > 0) return nested;
   const apiMessage = data?.message;
   if (typeof apiMessage === 'string' && apiMessage.length > 0) return apiMessage;
   if (typeof err === 'string' && err.length > 0) return err;

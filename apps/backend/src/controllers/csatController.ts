@@ -1,8 +1,10 @@
-import { Request, Response } from 'express';
+import { api } from '@xyne/shared';
 import { recordCsatRating, getExistingCsatRating, CSAT_MAX_SCORE } from '@/services/csatFields';
 import { db } from '@/database/client';
 import { csatTokenService } from '@/services/csatTokenService';
 import { logger } from '@/utils/logger';
+import { ContractError, controller, html } from '@/framework/api';
+import { apiSupportCsatKey } from '@/middleware/apiSupportCsatAuth';
 
 function escapeHtml(value: string): string {
   return value
@@ -143,35 +145,33 @@ class CsatController {
    * it only renders the star-rating + comment form, pre-selected from which
    * Good/Bad button was clicked in the email. Recording happens on submit.
    */
-  async showForm(req: Request, res: Response): Promise<void> {
+  showForm = controller(api.csat.form, async (input) => {
     try {
-      const { ticketId } = req.params;
-      const token = typeof req.query.token === 'string' ? req.query.token : '';
+      const { ticketId } = input.params;
+      const token = typeof input.query.token === 'string' ? input.query.token : '';
       if (!token || !csatTokenService.verify(ticketId, token)) {
-        res.status(403).send(CONFIRM_HTML('This link is invalid or has expired.', 'warn'));
-        return;
+        return html(CONFIRM_HTML('This link is invalid or has expired.', 'warn'), { status: 403 });
       }
 
       const ticket = await db.ticket.findUnique({ where: { id: ticketId }, select: { boardId: true } });
       if (!ticket) {
-        res.status(404).send(CONFIRM_HTML('This ticket could not be found.', 'warn'));
-        return;
+        return html(CONFIRM_HTML('This ticket could not be found.', 'warn'), { status: 404 });
       }
       const alreadyResponded = await getExistingCsatRating(ticketId, ticket.boardId);
       if (alreadyResponded) {
-        res.status(200).send(CONFIRM_HTML("You've already submitted feedback for this ticket. Thanks again!", 'info'));
-        return;
+        return html(CONFIRM_HTML("You've already submitted feedback for this ticket. Thanks again!", 'info'), { status: 200 });
       }
 
-      const ratingRaw = typeof req.query.rating === 'string' ? req.query.rating.trim().toUpperCase() : '';
+      const ratingRaw = typeof input.query.rating === 'string' ? input.query.rating.trim().toUpperCase() : '';
       const presetScore = ratingRaw === 'BAD' ? 1 : CSAT_MAX_SCORE;
 
-      res.status(200).send(RATING_FORM_HTML(ticketId, token, presetScore));
+      return html(RATING_FORM_HTML(ticketId, token, presetScore), { status: 200 });
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error(`[csat] showForm failed | error=${err}`);
-      res.status(500).send(CONFIRM_HTML('Something went wrong. Please try again later.', 'warn'));
+      return html(CONFIRM_HTML('Something went wrong. Please try again later.', 'warn'), { status: 500 });
     }
-  }
+  });
 
   /**
    * POST /api/csat/:ticketId
@@ -179,72 +179,66 @@ class CsatController {
    * email link. This is the only place a rating actually gets recorded —
    * derives GOOD/BAD from the submitted star score.
    */
-  async record(req: Request, res: Response): Promise<void> {
+  record = controller(api.csat.record, async (input) => {
     try {
-      const { ticketId } = req.params;
-      const body = (req.body ?? {}) as Record<string, unknown>;
+      const { ticketId } = input.params;
+      const body = (input.body ?? {}) as Record<string, unknown>;
       const token = typeof body.token === 'string' ? body.token : '';
       if (!token || !csatTokenService.verify(ticketId, token)) {
-        res.status(403).send(CONFIRM_HTML('This link is invalid or has expired.', 'warn'));
-        return;
+        return html(CONFIRM_HTML('This link is invalid or has expired.', 'warn'), { status: 403 });
       }
 
       const { comment, score } = parseSubmission(body);
       if (score === undefined || !Number.isFinite(score) || score < 1 || score > CSAT_MAX_SCORE) {
-        res.status(400).send(CONFIRM_HTML('Please pick a star rating.', 'warn'));
-        return;
+        return html(CONFIRM_HTML('Please pick a star rating.', 'warn'), { status: 400 });
       }
       const rating: 'GOOD' | 'BAD' = score >= 3 ? 'GOOD' : 'BAD';
 
       const result = await recordCsatRating(ticketId, rating, comment, score);
       if (result.success) {
-        res.status(200).send(CONFIRM_HTML('Thanks for your feedback!'));
-        return;
+        return html(CONFIRM_HTML('Thanks for your feedback!'), { status: 200 });
       }
       if (result.alreadyResponded) {
-        res.status(200).send(CONFIRM_HTML("You've already submitted feedback for this ticket.", 'info'));
-        return;
+        return html(CONFIRM_HTML("You've already submitted feedback for this ticket.", 'info'), { status: 200 });
       }
-      res.status(404).send(CONFIRM_HTML('This ticket could not be found.', 'warn'));
+      return html(CONFIRM_HTML('This ticket could not be found.', 'warn'), { status: 404 });
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error(`[csat] record failed | error=${err}`);
-      res.status(500).send(CONFIRM_HTML('Something went wrong. Please try again later.', 'warn'));
+      return html(CONFIRM_HTML('Something went wrong. Please try again later.', 'warn'), { status: 500 });
     }
-  }
+  });
 
-  async recordExternal(req: Request, res: Response): Promise<void> {
+  recordExternal = controller(api.csat.recordExternal, { checks: { apiKey: apiSupportCsatKey() } }, async (input) => {
     try {
-      const { ticketId } = req.params;
-      const body = (req.body ?? {}) as Record<string, unknown>;
+      const { ticketId } = input.params;
+      const body = (input.body ?? {}) as Record<string, unknown>;
 
       const ratingRaw = typeof body.rating === 'string' ? body.rating.trim().toUpperCase() : '';
       if (ratingRaw !== 'GOOD' && ratingRaw !== 'BAD') {
-        res.status(400).json({ error: 'rating must be GOOD or BAD' });
-        return;
+        throw new ContractError(400, { error: 'rating must be GOOD or BAD' });
       }
       const rating: 'GOOD' | 'BAD' = ratingRaw;
       const { comment, score } = parseSubmission(body);
       if (score !== undefined && (!Number.isFinite(score) || score < 1 || score > CSAT_MAX_SCORE)) {
-        res.status(400).json({ error: `score must be between 1 and ${CSAT_MAX_SCORE}` });
-        return;
+        throw new ContractError(400, { error: `score must be between 1 and ${CSAT_MAX_SCORE}` });
       }
 
       const result = await recordCsatRating(ticketId, rating, comment, score, true);
       if (!result.success && result.notFound) {
-        res.status(404).json({ error: 'Ticket not found' });
-        return;
+        throw new ContractError(404, { error: 'Ticket not found' });
       }
       if (!result.success && !result.alreadyResponded) {
-        res.status(500).json({ error: 'Failed to record rating' });
-        return;
+        throw new ContractError(500, { error: 'Failed to record rating' });
       }
 
-      res.status(200).json({ success: true });
+      return { success: true as const };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error(`[csat] recordExternal failed | error=${err}`);
-      res.status(500).json({ error: 'Internal error' });
+      throw new ContractError(500, { error: 'Internal error' });
     }
-  }
+  });
 }
 
 export const csatController = new CsatController();

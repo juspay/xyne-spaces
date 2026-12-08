@@ -1,13 +1,21 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import type { Request } from 'express';
 import { config } from '@/config/env';
 import { superpositionClient, type SuperpositionContext } from '@/services/superpositionClient';
+import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 
 /** Superposition context for a request: email, workspaceId, and environment for pre-prod. */
 export function cacContextFromRequest(req: Request): SuperpositionContext {
-  const email = req.user?.email?.trim();
-  const workspaceId = req.user?.workspaceId;
-  const isPlayground = req.get('x-route-env')?.trim().toLowerCase() === 'playground';
+  return cacContextOf(req.user, req.headers);
+}
+
+/** The same context from the logged-in user and the request headers (typed routes). */
+export function cacContextOf(user: AuthenticatedUser | undefined, headers: Readonly<IncomingHttpHeaders>): SuperpositionContext {
+  const email = user?.email?.trim();
+  const workspaceId = user?.workspaceId;
+  const routeEnv = headers['x-route-env'];
+  const isPlayground = (Array.isArray(routeEnv) ? routeEnv[0] : routeEnv)?.trim().toLowerCase() === 'playground';
   return {
     ...(email ? { email } : {}),
     ...(workspaceId ? { workspaceId } : {}),

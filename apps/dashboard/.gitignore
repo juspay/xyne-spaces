@@ -6,3 +6,6 @@ public/models/
 
 # Throwaway worker smoke page (no auth needed) — not part of the app
 intent-test.html
+
+stats.html
+stats.json

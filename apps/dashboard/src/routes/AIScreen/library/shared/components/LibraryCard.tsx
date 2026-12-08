@@ -1,5 +1,6 @@
 import { type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { ChevronRight } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Tooltip } from '@/components/ui/Tooltip/Tooltip';
@@ -70,6 +71,8 @@ export interface LibraryCardProps {
   name: string;
   meta?: ReactNode | string | undefined;
   statusDot?: ReactNode;
+  /** A status pill shown after the name. */
+  badge?: ReactNode;
   description?: string | undefined;
   /**
    * Replaces the description line when a tab needs more than text there — the
@@ -79,6 +82,10 @@ export interface LibraryCardProps {
    */
   footer?: ReactNode;
   dimmed?: boolean;
+  /** Opens something in place (a dialog) instead of navigating; shows a chevron. */
+  onClick?: (() => void) | undefined;
+  /** Analytics name for `onClick` cards. */
+  trackName?: string;
 }
 
 export function LibraryCard({
@@ -88,13 +95,16 @@ export function LibraryCard({
   name,
   meta,
   statusDot,
+  badge,
   description,
   footer,
   dimmed = false,
+  onClick,
+  trackName,
 }: LibraryCardProps): ReactElement {
   const className = cn(
     'flex items-start gap-3 overflow-hidden rounded-[20px] border border-border bg-background p-4 transition-colors',
-    to && 'hover:bg-muted/40',
+    (to || onClick) && 'hover:bg-muted/40',
     dimmed && 'opacity-60',
   );
   const body = (
@@ -115,6 +125,7 @@ export function LibraryCard({
             )
           ) : null}
           {statusDot}
+          {badge}
         </div>
         {footer ?? (
           <p className='truncate text-sm leading-5 text-foreground/60'>
@@ -122,8 +133,25 @@ export function LibraryCard({
           </p>
         )}
       </div>
+      {onClick && (
+        <ChevronRight className='size-4 shrink-0 self-center text-muted-foreground' aria-hidden />
+      )}
     </>
   );
+  if (onClick) {
+    return (
+      <button
+        type='button'
+        onClick={onClick}
+        data-testid={testId}
+        data-track-category='Claw Agents'
+        data-track-name={trackName ?? 'Library card'}
+        className={cn(className, 'w-full text-left')}
+      >
+        {body}
+      </button>
+    );
+  }
   return to ? (
     <Link to={to} data-testid={testId} className={className}>
       {body}

@@ -10,6 +10,18 @@ export const agentRequestRepository = {
   findPendingSkill: (skillId: string) =>
     prisma.agentRequest.findFirst({ where: { targetType: "skill", skillId, status: "pending" } }),
 
+  findLatestSkill: (skillId: string) =>
+    prisma.agentRequest.findFirst({
+      where: { targetType: "skill", skillId, requestType: "push_to_global" },
+      orderBy: { createdAt: "desc" },
+    }),
+
+  closePendingSkill: (skillId: string, reviewNote: string) =>
+    prisma.agentRequest.updateMany({
+      where: { targetType: "skill", skillId, status: "pending" },
+      data: { status: "rejected", reviewNote },
+    }),
+
   listPending: (orgId?: string) =>
     prisma.agentRequest.findMany({
       where: { status: "pending", ...(orgId ? { orgId } : {}) },

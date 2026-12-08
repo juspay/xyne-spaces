@@ -1,10 +1,10 @@
-import type { Call } from '@prisma/client';
 import { CallOrigin, CallStatus } from '@xyne/shared';
 import { db } from '@/database/client';
 import { getCalendarSourceType } from '@/database/repositories/externalSourceRepository';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { type TranscriptEntry, transcriptService } from '@/services/transcriptService';
 import { asService, asSystem } from './base';
+import type { DbCall } from '@/database/db';
 
 /**
  * Database access for the Google Meet transcript worker (services/meetTranscriptService.ts),
@@ -12,7 +12,7 @@ import { asService, asSystem } from './base';
  */
 
 export type MeetTranscriptCall = Pick<
-  Call,
+  DbCall,
   'id' | 'externalId' | 'workspaceId' | 'createdByUserId' | 'title' | 'roomLink' | 'startsAt' | 'endsAt' | 'metadata' | 'transcript'
 >;
 
@@ -90,7 +90,7 @@ export async function findMeetTranscriptUserIds(userIds: string[]): Promise<Set<
 }
 
 /** The full call row, for the transcript pipeline. */
-export function findMeetTranscriptCall(id: string): Promise<Call | null> {
+export function findMeetTranscriptCall(id: string): Promise<DbCall | null> {
   return asSystem(
     ['Call'],
     'meet transcript worker has no user context; loads the calendar call a transcript was fetched for',
@@ -98,7 +98,7 @@ export function findMeetTranscriptCall(id: string): Promise<Call | null> {
   );
 }
 
-type OwnedCall = Pick<Call, 'id' | 'createdByUserId' | 'workspaceId'>;
+type OwnedCall = Pick<DbCall, 'id' | 'createdByUserId' | 'workspaceId'>;
 
 /** `fn` as the organiser of `call`, in its workspace. Not exported: callers use the named operations below. */
 function asMeetTranscriptOwner<T>(call: OwnedCall, reason: string, fn: () => Promise<T>): Promise<T> {
@@ -108,7 +108,7 @@ function asMeetTranscriptOwner<T>(call: OwnedCall, reason: string, fn: () => Pro
 
 /** Saves a fetched Meet transcript on the organiser's call, as the organiser. */
 export function storeMeetTranscriptAsOwner(
-  call: OwnedCall & Pick<Call, 'externalId'>,
+  call: OwnedCall & Pick<DbCall, 'externalId'>,
   entries: TranscriptEntry[],
 ): Promise<void> {
   return asMeetTranscriptOwner(
@@ -119,7 +119,7 @@ export function storeMeetTranscriptAsOwner(
 }
 
 /** Runs the transcript pipeline (attach, AI outputs, indexing) for a saved Meet transcript, as the organiser. */
-export function processMeetTranscriptAsOwner(call: Call): Promise<void> {
+export function processMeetTranscriptAsOwner(call: DbCall): Promise<void> {
   return asMeetTranscriptOwner(
     call,
     "meet transcript worker has no HTTP tenant context; runs the transcript pipeline on the organiser's own call",

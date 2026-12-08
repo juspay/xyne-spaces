@@ -1,4 +1,4 @@
-import { BoardType } from '@xyne/shared';
+import { BoardType, type UnreadableString } from '@xyne/shared';
 import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -8,7 +8,8 @@ import { createFlowSubTicketMappingsTx } from '@/bypassAcl/transactions/subTicke
 export interface CreateSubTicketInput {
   parentTicketId: string;
   title: string;
-  description?: string | null;
+  /** SubTicket.description is sealed: a box read from another row is stored as it is. */
+  description?: string | UnreadableString | null;
   createdBy: string;
   assignedTo?: string | null;
   subTicketId?: string;

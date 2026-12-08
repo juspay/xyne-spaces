@@ -6,11 +6,7 @@ import type { Request, Response } from "express";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import { logger } from "@/utils/logger";
-import {
-	findOrCreateConversation,
-	getChannelHistory,
-	getConversationReplies,
-} from "@/apps/core/conversationUtils";
+import { findOrCreateConversation } from "@/apps/core/conversationUtils";
 import { ingestAttachment } from "@/apps/core/fileUtils";
 import { repositories } from "@/database/repositories";
 import {
@@ -18,23 +14,12 @@ import {
 	uploadFiles,
 } from "@/services/fileUploadService";
 import { redisService } from "@/services/redisService";
+import { decodeUploadFilename } from "@/utils/filename";
 import { classifyUpload, screenUploadBuffer, MAX_FILE_SIZE_BYTES } from "@/middleware/upload";
 import { wrapSlackHandler } from "./error-transformer";
 import { resolveSlackThreadConversationId } from "@/api/apps/slack/chat.controller";
-import {
-	getResolvedChannelId,
-	getSlackAuthContext,
-	resolveSlackChannel,
-} from "./middleware";
-import {
-	transformHistory,
-	transformReplies,
-} from "./request-transformers/conversations";
+import { getSlackAuthContext, resolveSlackChannel } from "./middleware";
 import { transformFilesUpload } from "./request-transformers/files";
-import {
-	transformHistoryResponse,
-	transformRepliesResponse,
-} from "./response-transformers/conversations";
 import { deriveFiletype, transformFilesUploadResponse } from "./response-transformers/files";
 import type { SlackFileObject } from "./types";
 
@@ -49,34 +34,11 @@ function parseJsonString(value: unknown): unknown {
 	}
 }
 
-function getSlackParams(req: Request): unknown {
-	return req.method === "GET" ? req.query : req.body;
-}
-
 const SlackOptionalStringSchema = z
 	.string()
 	.nullable()
 	.optional()
 	.transform((value) => value ?? undefined);
-
-const HistorySchema = z.object({
-	channel: z.string().min(1, "channel is required"),
-	limit: z
-		.union([z.number(), z.string()])
-		.optional()
-		.transform((val) => (val ? Number(val) : 100)),
-	cursor: z.string().optional(),
-});
-
-const RepliesSchema = z.object({
-	channel: z.string().min(1, "channel is required"),
-	ts: z.string().min(1, "ts is required"),
-	limit: z
-		.union([z.number(), z.string()])
-		.optional()
-		.transform((val) => (val ? Number(val) : 100)),
-	cursor: z.string().optional(),
-});
 
 const FilesUploadSchema = z.object({
 	channels: z.string().min(1, "channels is required"),
@@ -119,67 +81,31 @@ const CompleteUploadExternalSchema = z.object({
 const UPLOAD_REDIS_PREFIX = "slack_upload:";
 const UPLOAD_TTL_SECONDS = 1800;
 
+/**
+ * An upload's state in Redis between the three upload steps. The upload result is kept without
+ * its file names: UploadedFileResult types them as possibly sealed, and Redis payloads carry no
+ * sealed text. They are this upload's own `filename` (plain, from the app), decoded as
+ * uploadFiles decodes it, and are put back from it (withNames).
+ */
 interface FileUploadV2State {
 	filename: string;
 	userId: string;
 	appId: string;
 	status: "pending" | "uploaded";
-	uploadResult?: UploadedFileResult;
+	uploadResult?: Omit<UploadedFileResult, "originalName" | "fileName">;
+}
+
+/** The stored upload result with its names, from the upload's own (plain) filename. */
+function withNames(
+	state: FileUploadV2State & { uploadResult: NonNullable<FileUploadV2State["uploadResult"]> },
+): UploadedFileResult & { originalName: string; fileName: string } {
+	const name = decodeUploadFilename(state.filename);
+	return { ...state.uploadResult, originalName: name, fileName: name };
 }
 
 // ========== Controller ==========
 
 export class SlackController {
-	conversationsHistory = wrapSlackHandler(
-		async (req: Request, res: Response) => {
-			const parsed = HistorySchema.safeParse(getSlackParams(req));
-			if (!parsed.success) {
-				res.status(200).json({ ok: false, error: "invalid_arguments" });
-				return;
-			}
-
-			const channelId = getResolvedChannelId(req);
-			const args = transformHistory({ ...parsed.data, channel: channelId });
-			const result = await getChannelHistory(
-				args.channelId,
-				args.limit,
-				args.cursor,
-			);
-			const slackResponse = transformHistoryResponse(result);
-			res.status(200).json(slackResponse);
-		},
-	);
-
-	conversationsReplies = wrapSlackHandler(
-		async (req: Request, res: Response) => {
-			const parsed = RepliesSchema.safeParse(getSlackParams(req));
-			if (!parsed.success) {
-				res.status(200).json({ ok: false, error: "invalid_arguments" });
-				return;
-			}
-
-			const channelId = getResolvedChannelId(req);
-			const args = transformReplies({ ...parsed.data, channel: channelId });
-
-			const parentMsg = await repositories.messages.findById(
-				args.conversationId,
-			);
-			if (!parentMsg) {
-				res.status(200).json({ ok: false, error: "thread_not_found" });
-				return;
-			}
-
-			const result = await getConversationReplies(
-				args.channelId,
-				parentMsg.conversationId,
-				args.limit,
-				args.cursor,
-			);
-			const slackResponse = transformRepliesResponse(result);
-			res.status(200).json(slackResponse);
-		},
-	);
-
 	filesUpload = wrapSlackHandler(async (req: Request, res: Response) => {
 		logger.info("[SLACK-FILES-UPLOAD] Received request", { body: req.body, query: req.query, headers: req.headers });
 		const parsed = FilesUploadSchema.safeParse(req.body);
@@ -408,7 +334,15 @@ export class SlackController {
 			}
 
 			state.status = "uploaded";
-			state.uploadResult = uploadResult;
+			state.uploadResult = {
+				fileSize: uploadResult.fileSize,
+				mimeType: uploadResult.mimeType,
+				fileUrl: uploadResult.fileUrl,
+				thumbnailUrl: uploadResult.thumbnailUrl,
+				width: uploadResult.width,
+				height: uploadResult.height,
+				metadata: uploadResult.metadata,
+			};
 			await redisService.set(
 				redisKey,
 				JSON.stringify(state),
@@ -431,7 +365,7 @@ export class SlackController {
 				parsed.data;
 			const { userId } = getSlackAuthContext(req);
 
-			const uploadedResults: UploadedFileResult[] = [];
+			const uploadedResults: (UploadedFileResult & { originalName: string; fileName: string })[] = [];
 			const redisKeys: string[] = [];
 
 			for (const file of files) {
@@ -443,7 +377,8 @@ export class SlackController {
 				}
 
 				const state: FileUploadV2State = JSON.parse(raw);
-				if (state.status !== "uploaded" || !state.uploadResult) {
+				const uploadResult = state.uploadResult;
+				if (state.status !== "uploaded" || !uploadResult) {
 					res.status(200).json({ ok: false, error: "invalid_arguments" });
 					return;
 				}
@@ -452,7 +387,7 @@ export class SlackController {
 					return;
 				}
 
-				uploadedResults.push(state.uploadResult);
+				uploadedResults.push(withNames({ ...state, uploadResult }));
 				redisKeys.push(redisKey);
 			}
 

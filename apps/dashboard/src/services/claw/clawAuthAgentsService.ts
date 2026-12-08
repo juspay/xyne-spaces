@@ -117,6 +117,23 @@ export async function removeClawAgentShare(
   );
 }
 
+/** Owner/admin only. The previous owner is kept on as an EDITOR. */
+export async function transferClawAgentOwnership(
+  slug: string,
+  requesterId: string,
+  newOwnerUserId: string,
+): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/transfer-ownership`, {
+    method: 'POST',
+    userId: requesterId,
+    body: JSON.stringify({ newOwnerUserId }),
+  });
+}
+
+export function getClawUser(id: string, requesterId: string): Promise<ClawUser> {
+  return clawApiRequest<ClawUser>(`/users/${encodeURIComponent(id)}`, { userId: requesterId });
+}
+
 /** Searches claw-auth users for the contributor picker (min 2 chars upstream). */
 export async function searchClawUsers(query: string, requesterId: string): Promise<ClawUser[]> {
   return clawApiRequest<ClawUser[]>(`/users?q=${encodeURIComponent(query)}`, {

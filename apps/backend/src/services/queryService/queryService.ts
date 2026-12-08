@@ -1,7 +1,7 @@
-import { PrismaClient } from '@prisma/client';
-import { AvailableFields, GenericQuery, QueryResult, FieldCondition, LogicalFilter, isLogicalFilter, isOperatorValidForType, FieldInfo, parseGenericQuery, normalizeValueForOperator, FieldType } from './types';
+import { AvailableFields, GenericQuery, QueryResult, FieldCondition, LogicalFilter, isLogicalFilter, isOperatorValidForType, FieldInfo, parseGenericQuery, normalizeValueForOperator, FieldType, PARTIAL_MATCH_OPERATORS } from './types';
 import { GenericFieldRegistry } from './genericFieldRegistry';
 import { GenericQueryBuilder } from './genericQueryBuilder';
+import type { Db } from '@/database/db';
 
 // ============================================================================
 // Generic Query Service
@@ -11,7 +11,7 @@ export class GenericQueryService {
   private registry: GenericFieldRegistry;
   private queryBuilder: GenericQueryBuilder;
 
-  constructor(prisma: PrismaClient) {
+  constructor(prisma: Db) {
     this.registry = GenericFieldRegistry.getInstance(prisma);
     this.queryBuilder = new GenericQueryBuilder(prisma);
   }
@@ -118,6 +118,10 @@ export class GenericQueryService {
         errors.push(`Field '${filter.field}' is not filterable`);
       } else if (!isOperatorValidForType(filter.operator, fieldInfo.type)) {
         errors.push(`Operator '${filter.operator}' is not valid for '${filter.field}' (type: ${fieldInfo.type})`);
+      } else if (fieldInfo.exactMatchOnly && PARTIAL_MATCH_OPERATORS.includes(filter.operator)) {
+        errors.push(
+          `Operator '${filter.operator}' is not supported for '${filter.field}': its text is encrypted and can only be matched whole (equals, notEquals, in, notIn)`,
+        );
       } else {
         const normalizedValue = normalizeValueForOperator(filter.operator, filter.value);
         if (!this.isValueProvidedForOperator(filter.operator, normalizedValue)) {
@@ -191,6 +195,6 @@ export class GenericQueryService {
   }
 }
 
-export function createQueryService(prisma: PrismaClient): GenericQueryService {
+export function createQueryService(prisma: Db): GenericQueryService {
   return new GenericQueryService(prisma);
 }

@@ -3,8 +3,8 @@ import { AuthData, ParticipantOperationType } from '@/zero/mutators';
 import { v4 as uuidv4 } from 'uuid';
 import { zql } from '../queries';
 import { repositories } from '@/database/repositories';
-import { Call, Prisma } from '@prisma/client';
 import type { UnreadableTransaction } from '../unreadableTransaction';
+import type { DbCall, DbTx } from '@/database/db';
 
 type ParticipantMetadata = {
   operationType: ParticipantOperationType;
@@ -349,7 +349,7 @@ export async function updateCallSystemMessageInDatabase(
     callId: string;
     currentUserId: string;
     isHeadlessRecording?: boolean;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }
 ): Promise<void> {
   const durationMs = endedAt - startedAt;
@@ -383,10 +383,10 @@ export async function updateCallSystemMessageIfNeeded(
     endedAt,
     tx,
   }: {
-    call: Call; // Call record with metadata, startedAt, createdByUserId
+    call: DbCall; // Call record with metadata, startedAt, createdByUserId
     callId: string;
     endedAt: Date;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }
 ): Promise<boolean> {
   const callMetadata = call.metadata as any;

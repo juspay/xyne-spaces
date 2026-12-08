@@ -1,5 +1,9 @@
-import { Request, Response } from 'express';
+import type { Readable } from 'node:stream';
+import { api } from '@xyne/shared';
 import { CollectionRepository } from '../database/repositories/collectionRepository';
+import { ContractError, controller, file as fileAnswer } from '@/framework/api';
+import { internal } from '@/api/settings.helpers';
+import { collectionUpload, versionUpload } from '@/middleware/upload';
 import { logger } from '@/utils/logger';
 import { z } from 'zod';
 import { uploadFilesSchema, DuplicateStrategy } from '../validators/fileUploadValidator';
@@ -10,7 +14,7 @@ import { SubApp } from '@/vespa/src/types';
 import vespaClient from '@/vespa/client';
 import { fileSchema } from '@/vespa/src/types';
 import type { VespaFileDocument, VespaChunkMeta } from '@/vespa/src/types';
-import { CollectionPermission, Collection } from '@prisma/client';
+import { CollectionPermission } from '@prisma/client';
 import { CollectionRole, IngestionStatus } from '@xyne/shared';
 import archiver from 'archiver';
 import unzipper from 'unzipper';
@@ -38,6 +42,7 @@ import {
     listAccessibleRootCollections,
     expandCollectionTrees,
 } from '@/services/collectionAccess';
+import type { DbCollection } from '@/database/db';
 
 /**
  * Turn a stored chunk into a snippet the PDF text layer will actually contain,
@@ -127,48 +132,45 @@ export class CollectionController {
         this.collectionRepository = new CollectionRepository();
     }
 
-uploadFiles = async (req: Request, res: Response): Promise<void> => {
+/** POST /collections/:collectionId/upload (multipart `files`, up to 50; streamed to GCS by collectionUpload). */
+uploadFiles = controller(api.collections.upload, { upload: collectionUpload.array('files', 50) }, async (input) => {
         try {
-            const { collectionId } = req.params;
-            const user = req.user;
+            const { collectionId } = input.params;
+            const user = input.user;
 
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!collectionId || typeof collectionId !== 'string' || collectionId.trim() === '') {
-                res.status(400).json({ error: 'Collection ID is required' });
-                return;
+                throw new ContractError(400, { error: 'Collection ID is required' });
             }
 
             const { role } = await this.getCollectionOrRole(collectionId, user.id, user.workspaceId);
             if (!role) {
-                res.status(403).json({ error: 'Forbidden: You do not have access to this collection' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
             if (role === CollectionRole.VIEWER) {
-                res.status(403).json({ error: 'Forbidden: You do not have edit access to this collection' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: You do not have edit access to this collection' });
             }
 
-            if (!req.files || !Array.isArray(req.files) || req.files.length === 0) {
-                res.status(400).json({ error: 'No files provided' });
-                return;
+            if (!input.files || !Array.isArray(input.files) || input.files.length === 0) {
+                throw new ContractError(400, { error: 'No files provided' });
             }
 
             const validatedData = uploadFilesSchema.parse({
-                duplicateStrategy: req.body.duplicateStrategy || 'rename',
-                parentId: req.body.parentId || null,
-                sessionId: req.body.sessionId,
+                duplicateStrategy: input.body.duplicateStrategy || 'rename',
+                parentId: input.body.parentId || null,
+                sessionId: input.body.sessionId,
             });
             let paths: string[] = [];
-            if (req.body.paths) {
+            if (input.body.paths) {
                 try {
-                    paths = JSON.parse(req.body.paths);
+                    paths = JSON.parse(input.body.paths as string);
                     if (!Array.isArray(paths)) paths = [];
                 } catch {
                     logger.warn('Failed to parse paths, using empty array');
                 }
             }
 
-            const files = req.files as Express.Multer.File[];
+            const files = input.files;
             const results: any[] = [];
             const errors: any[] = [];
 
@@ -265,22 +267,25 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
                 }
             }
 
-            res.status(errors.length === files.length ? 500 : 200).json({
+            const summary = {
                 success: errors.length === 0,
                 uploaded: results.length,
                 failed: errors.length,
                 results,
                 errors: errors.length > 0 ? errors : undefined,
-            });
+            };
+            // Every file failed: the same summary, as a 500 (a refusal body without `error`).
+            if (errors.length === files.length) {
+                throw new ContractError(500, summary as unknown as ConstructorParameters<typeof ContractError>[1]);
+            }
+            return summary;
         } catch (error) {
             if (error instanceof z.ZodError) {
-                res.status(400).json({ error: 'Validation failed', details: error.issues });
-                return;
+                throw new ContractError(400, { error: 'Validation failed', details: error.issues });
             }
-            logger.error('[UPLOAD] Error in uploadFiles:', error);
-            res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, '[UPLOAD] Error in uploadFiles:');
         }
-    };
+    });
 
     /**
      * POST /api/collections/:collectionId/upload-drive-link
@@ -291,43 +296,39 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
      * upload from that point on. Folders are imported recursively, recreating their
      * structure. Requires a connected Drive; responds needsDriveAuth otherwise.
      */
-    uploadFromDriveLink = async (req: Request, res: Response): Promise<void> => {
+    uploadFromDriveLink = controller(api.collections.uploadDriveLink, async (input, reply) => {
         try {
-            const { collectionId } = req.params;
-            const user = req.user;
+            const { collectionId } = input.params;
+            const user = input.user;
 
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!collectionId || typeof collectionId !== 'string' || collectionId.trim() === '') {
-                res.status(400).json({ error: 'Collection ID is required' });
-                return;
+                throw new ContractError(400, { error: 'Collection ID is required' });
             }
 
             const { role } = await this.getCollectionOrRole(collectionId, user.id, user.workspaceId);
             if (!role) {
-                res.status(403).json({ error: 'Forbidden: You do not have access to this collection' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
             if (role === CollectionRole.VIEWER) {
-                res.status(403).json({ error: 'Forbidden: You do not have edit access to this collection' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: You do not have edit access to this collection' });
             }
 
-            const driveUrl = z.string().min(1).parse(req.body?.driveUrl);
+            const driveUrl = z.string().min(1).parse(input.body?.driveUrl);
             const validated = uploadFilesSchema.parse({
-                duplicateStrategy: req.body.duplicateStrategy || 'rename',
-                parentId: req.body.parentId || null,
-                sessionId: req.body.sessionId,
+                duplicateStrategy: input.body.duplicateStrategy || 'rename',
+                parentId: input.body.parentId || null,
+                sessionId: input.body.sessionId,
             });
 
             // Imports are OAuth-only: the user must have connected Google Drive so we
             // can read the file as them. No token → prompt the UI to connect.
             const driveToken = await getDriveAccessToken(user.id);
             if (!driveToken) {
-                res.status(400).json({
+                throw new ContractError(400, {
                     error: 'Connect Google Drive to import files.',
                     needsDriveAuth: true,
                 });
-                return;
             }
 
             const target = parseDriveTarget(driveUrl);
@@ -345,8 +346,7 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
             const baseParentFolderId = validated.parentId ?? collectionId;
 
             if (workList.length === 0) {
-                res.status(200).json({ sessionId: null, total: 0, files: [] });
-                return;
+                return { sessionId: null, total: 0, files: [] };
             }
 
             // The download loop moves to the background worker so a big folder never
@@ -381,41 +381,36 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
                 );
             }
 
-            res.status(202).json({
+            reply.status(202);
+            return {
                 sessionId,
                 total: workList.length,
                 files: workList.map(f => ({ name: f.name })),
-            });
+            };
         } catch (error) {
             if (error instanceof z.ZodError) {
-                res.status(400).json({ error: 'Validation failed', details: error.issues });
-                return;
+                throw new ContractError(400, { error: 'Validation failed', details: error.issues });
             }
             if (error instanceof DriveRateLimitedError) {
-                res.status(429).json({ error: error.message });
-                return;
+                throw new ContractError(429, { error: error.message });
             }
             if (error instanceof DriveUnauthorizedError) {
                 // Connected token was rejected (revoked/expired). Clear the stale row
                 // so the DB matches Google, and prompt a reconnect.
-                if (req.user) await clearDriveCredentials(req.user.id);
-                res.status(400).json({ error: error.message, needsDriveAuth: true });
-                return;
+                if (input.user) await clearDriveCredentials(input.user.id);
+                throw new ContractError(400, { error: error.message, needsDriveAuth: true });
             }
             if (error instanceof DriveNotAccessibleError) {
                 // Connected, but the account can't see this file (wrong account / no
                 // access). Not a reconnect case — just surface the error.
-                res.status(400).json({ error: error.message });
-                return;
+                throw new ContractError(400, { error: error.message });
             }
             if (error instanceof DriveInvalidLinkError) {
-                res.status(400).json({ error: error.message });
-                return;
+                throw new ContractError(400, { error: error.message });
             }
-            logger.error('[DRIVE_IMPORT] Error in uploadFromDriveLink:', error);
-            res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, '[DRIVE_IMPORT] Error in uploadFromDriveLink:');
         }
-    };
+    });
 
     /**
      * GET /api/collections/:collectionId/drive-import/:sessionId
@@ -423,20 +418,19 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
      * Poll the progress of a background Drive import started by uploadFromDriveLink.
      * The client polls this to fill the upload card live and know when it's done.
      */
-    getDriveImportStatus = async (req: Request, res: Response): Promise<void> => {
-        const user = req.user;
-        if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
-        const { sessionId } = req.params;
-        if (!sessionId) { res.status(400).json({ error: 'sessionId is required' }); return; }
+    getDriveImportStatus = controller(api.collections.driveImportStatus, async (input) => {
+        const user = input.user;
+        if (!user) throw new ContractError(401, { error: 'Unauthorized' });
+        const { sessionId } = input.params;
+        if (!sessionId) throw new ContractError(400, { error: 'sessionId is required' });
 
         const progress = await readDriveImportProgress(sessionId);
         // Scope to the owner so one user can't read another's import session.
         if (!progress || progress.userId !== user.id) {
-            res.status(404).json({ error: 'Unknown or expired import session' });
-            return;
+            throw new ContractError(404, { error: 'Unknown or expired import session' });
         }
-        res.json(progress);
-    };
+        return progress;
+    });
 
     /**
      * Check user role on a root collection (collectionId must be a root Collection.id).
@@ -450,7 +444,7 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
         collectionId: string,
         userId: string,
         workspaceId: string
-    ): Promise<{ role: CollectionRole | null; collection: ({ permissions: CollectionPermission[] } & Collection) | null }> {
+    ): Promise<{ role: CollectionRole | null; collection: ({ permissions: CollectionPermission[] } & DbCollection) | null }> {
         const collection = await this.collectionRepository.findCollectionByIdWithPermissions(collectionId);
         if (!collection) return { role: null, collection: null };
 
@@ -472,24 +466,23 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
      * each root into its full sub-folder + file tree so the claw KB picker can
      * render a per-file selector.
      */
-    listAccessibleCollections = async (req: Request, res: Response): Promise<void> => {
+    listAccessibleCollections = controller(api.collections.accessible, async (input) => {
         try {
-            const user = req.user;
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            const user = input.user;
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
 
-            const includeItems = req.query.includeItems === '1' || req.query.includeItems === 'true';
-            const scopeType = typeof req.query.scopeType === 'string' ? req.query.scopeType : undefined;
-            const scopeId = typeof req.query.scopeId === 'string' ? req.query.scopeId : undefined;
+            const includeItems = input.query.includeItems === '1' || input.query.includeItems === 'true';
+            const scopeType = typeof input.query.scopeType === 'string' ? input.query.scopeType : undefined;
+            const scopeId = typeof input.query.scopeId === 'string' ? input.query.scopeId : undefined;
 
             const roots = await listAccessibleRootCollections(user.id, user.workspaceId, { scopeType, scopeId });
             const collections = includeItems ? await expandCollectionTrees(roots) : roots;
 
-            res.status(200).json({ success: true, collections });
+            return { success: true as const, collections };
         } catch (error) {
-            logger.error('Error listing accessible collections:', error);
-            res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error listing accessible collections:');
         }
-    };
+    });
 
     /**
      * Ensure all folders in a path exist under the given base folder, creating them if needed.
@@ -698,39 +691,40 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
         return { fileName: finalFileName, itemId: item.id, status: 'success', size: fileSize, mimeType };
     }
 
-    downloadFolder = async (req: Request, res: Response): Promise<void> => {
+    /**
+     * GET /collections/items/:itemId/download-folder: the folder as a zip, streamed as the
+     * archive is built (the archiver stream is the answer; the framework pipes it to the client).
+     */
+    downloadFolder = controller(api.collections.items.downloadFolder, async (input, reply) => {
         try {
-            const { itemId } = req.params;
-            const user = req.user;
+            const { itemId } = input.params;
+            const user = input.user;
 
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!itemId || typeof itemId !== 'string' || itemId.trim() === '') {
-                res.status(400).json({ error: 'Item ID is required' });
-                return;
+                throw new ContractError(400, { error: 'Item ID is required' });
             }
 
             const folder = await this.collectionRepository.findFolderById(itemId.trim());
-            if (!folder) { res.status(404).json({ error: 'Folder not found' }); return; }
+            if (!folder) throw new ContractError(404, { error: 'Folder not found' });
 
             const rootCollectionId = folder.rootCollectionId ?? folder.id;
             const { role } = await this.getCollectionOrRole(rootCollectionId, user.id, user.workspaceId);
             if (!role) {
-                res.status(403).json({ error: 'Forbidden: You do not have access to this collection' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
 
             const files = await this.collectionRepository.findAllFilesInFolderRecursively(itemId.trim(), user.workspaceId);
 
             const escapedFilename = folder.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-            res.setHeader('Content-Type', 'application/zip');
-            res.setHeader('Content-Disposition', `attachment; filename="${escapedFilename}.zip"`);
+            reply.header('Content-Type', 'application/zip');
+            reply.header('Content-Disposition', `attachment; filename="${escapedFilename}.zip"`);
 
             const archive = archiver('zip', { zlib: { level: 9 } });
+            // Streaming has begun by the time the archiver can fail: the framework's pipe ends the response.
             archive.on('error', (err) => {
                 logger.error('Archiver error:', err);
-                if (!res.headersSent) res.status(500).json({ error: 'Failed to create zip archive' });
             });
-            archive.pipe(res);
 
             for (const file of files) {
                 try {
@@ -741,63 +735,61 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
                 }
             }
 
-            await archive.finalize();
-            logger.info(`📦 [DOWNLOAD] Folder "${folder.name}" (${files.length} files) downloaded by user ${user.id}`);
+            // Not awaited: finalize resolves once the archive has been read out, which the
+            // framework does only after this returns the stream.
+            archive.finalize().then(
+                () => logger.info(`📦 [DOWNLOAD] Folder "${folder.name}" (${files.length} files) downloaded by user ${user.id}`),
+                (err: unknown) => logger.error('Error downloading folder:', err),
+            );
+            return fileAnswer(archive);
         } catch (error) {
-            logger.error('Error downloading folder:', error);
-            if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error downloading folder:');
         }
-    };
+    });
 
-    downloadFile = async (req: Request, res: Response): Promise<void> => {
+    downloadFile = controller(api.collections.items.download, async (input, reply) => {
         try {
-            const { itemId } = req.params;
-            const user = req.user;
+            const { itemId } = input.params;
+            const user = input.user;
 
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!itemId || typeof itemId !== 'string' || itemId.trim() === '') {
-                res.status(400).json({ error: 'Item ID is required' });
-                return;
+                throw new ContractError(400, { error: 'Item ID is required' });
             }
 
             const file = await this.collectionRepository.findItemById(itemId.trim());
-            if (!file) { res.status(404).json({ error: 'File not found' }); return; }
+            if (!file) throw new ContractError(404, { error: 'File not found' });
 
             // Version rows are not directly downloadable via this endpoint
             if (!file.isLatest) {
-                res.status(400).json({ error: 'Use the version download endpoint for historical versions' });
-                return;
+                throw new ContractError(400, { error: 'Use the version download endpoint for historical versions' });
             }
 
             if (!file.attachment?.url) {
                 logger.error(`File item ${itemId} has no storage key`);
-                res.status(500).json({ error: 'File storage path missing' });
-                return;
+                throw new ContractError(500, { error: 'File storage path missing' });
             }
 
             const { role } = await this.getCollectionOrRole(file.rootCollectionId, user.id, user.workspaceId);
             if (!role) {
-                res.status(403).json({ error: 'Forbidden: You do not have access to this collection' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
 
             const escapedFilename = file.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-            res.setHeader('Content-Type', file.attachment?.mimetype || 'application/octet-stream');
-            res.setHeader('Content-Disposition', `attachment; filename="${escapedFilename}"`);
+            reply.header('Content-Type', file.attachment?.mimetype || 'application/octet-stream');
+            reply.header('Content-Disposition', `attachment; filename="${escapedFilename}"`);
 
             const stream = await storageService.createReadStream(file.attachment!.url);
-            stream.pipe(res);
             stream.on('error', (err) => {
                 logger.error(`Error streaming file ${itemId}:`, err);
-                if (!res.headersSent) res.status(500).json({ error: 'Failed to stream file' });
             });
 
             logger.info(`📄 [DOWNLOAD] File "${file.name}" downloaded by user ${user.id}`);
+            return fileAnswer(stream as Readable);
         } catch (error) {
-            logger.error('Error downloading file:', error);
-            if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error downloading file:');
         }
-    };
+    });
 
     /**
      * Returns a plain-text snippet + page number for one chunk of a file, used
@@ -808,29 +800,26 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
      * `chunkText: null` when the chunk is missing / has no usable text, so the
      * viewer degrades to a page-only jump.
      */
-    getFileChunk = async (req: Request, res: Response): Promise<void> => {
+    getFileChunk = controller(api.collections.items.chunk, async (input) => {
         try {
-            const { itemId } = req.params;
-            const user = req.user;
+            const { itemId } = input.params;
+            const user = input.user;
 
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!itemId || typeof itemId !== 'string' || itemId.trim() === '') {
-                res.status(400).json({ error: 'Item ID is required' });
-                return;
+                throw new ContractError(400, { error: 'Item ID is required' });
             }
-            const index = Number(req.query.index);
+            const index = Number(input.query.index);
             if (!Number.isInteger(index) || index < 0) {
-                res.status(400).json({ error: 'A non-negative chunk index is required' });
-                return;
+                throw new ContractError(400, { error: 'A non-negative chunk index is required' });
             }
 
             const file = await this.collectionRepository.findItemById(itemId.trim());
-            if (!file) { res.status(404).json({ error: 'File not found' }); return; }
+            if (!file) throw new ContractError(404, { error: 'File not found' });
 
             const { role } = await this.getCollectionOrRole(file.rootCollectionId, user.id, user.workspaceId);
             if (!role) {
-                res.status(403).json({ error: 'Forbidden: You do not have access to this collection' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
 
             // The stable file UUID is the Vespa docId.
@@ -840,121 +829,112 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
             const chunksMap: VespaChunkMeta[] = fields?.chunks_map || [];
 
             if (index >= chunks.length) {
-                res.json({ chunkText: null, pageNumber: null, pages: [] });
-                return;
+                return { chunkText: null, pageNumber: null, pages: [] };
             }
 
             const chunkText = buildHighlightSnippet(chunks[index]);
             const pages = Array.isArray(chunksMap[index]?.page_numbers)
                 ? chunksMap[index]!.page_numbers
                 : [];
-            const pageNumber = pages.length > 0 ? pages[0] : null;
+            const pageNumber = pages.length > 0 ? pages[0]! : null;
 
-            res.json({ chunkText, pageNumber, pages });
+            return { chunkText, pageNumber, pages };
         } catch (error) {
-            logger.error('Error resolving file chunk:', error);
-            if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error resolving file chunk:');
         }
-    };
+    });
 
     /**
      * Returns the raw Vespa fields for a collection file, so the dashboard file
      * viewer can inspect chunks/chunks_map exactly as the search tools see them.
      */
-    getFileVespaDocument = async (req: Request, res: Response): Promise<void> => {
+    getFileVespaDocument = controller(api.collections.items.vespaDoc, async (input) => {
         try {
-            const { itemId } = req.params;
-            const user = req.user;
+            const { itemId } = input.params;
+            const user = input.user;
 
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!itemId || typeof itemId !== 'string' || itemId.trim() === '') {
-                res.status(400).json({ error: 'Item ID is required' });
-                return;
+                throw new ContractError(400, { error: 'Item ID is required' });
             }
 
             const file = await this.collectionRepository.findItemById(itemId.trim());
-            if (!file) { res.status(404).json({ error: 'File not found' }); return; }
+            if (!file) throw new ContractError(404, { error: 'File not found' });
 
             const { role } = await this.getCollectionOrRole(file.rootCollectionId, user.id, user.workspaceId);
             if (!role) {
-                res.status(403).json({ error: 'Forbidden: You do not have access to this collection' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
 
             const rawDoc = await vespaClient.crudService.getDocument(file.fileId, fileSchema);
             const fields = ((rawDoc as { fields?: Record<string, unknown> } | null)?.fields) ?? {};
 
-            res.json({
+            return {
                 docId: file.fileId,
                 itemId: file.id,
                 collectionId: file.rootCollectionId,
                 name: file.name,
                 fields,
-            });
+            };
         } catch (error) {
-            logger.error('Error resolving file Vespa document:', error);
-            if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error resolving file Vespa document:');
         }
-    };
+    });
 
-    searchItems = async (req: Request, res: Response): Promise<void> => {
+    searchItems = controller(api.collections.search, async (input) => {
         try {
-            const { collectionId } = req.params;
-            const { query } = req.query;
-            const user = req.user;
+            const { collectionId } = input.params;
+            const { query } = input.query;
+            const user = input.user;
 
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!collectionId || typeof collectionId !== 'string' || collectionId.trim() === '') {
-                res.status(400).json({ error: 'Collection ID is required' });
-                return;
+                throw new ContractError(400, { error: 'Collection ID is required' });
             }
 
             const { role } = await this.getCollectionOrRole(collectionId, user.id, user.workspaceId);
             if (!role) {
-                res.status(403).json({ error: 'Forbidden: You do not have access to this collection' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
 
             const searchQuery = (query as string) || '';
             if (!searchQuery.trim()) {
-                res.status(400).json({ error: 'Search query is required' });
-                return;
+                throw new ContractError(400, { error: 'Search query is required' });
             }
 
             const items = await this.collectionRepository.searchItemsByCollectionId(collectionId.trim(), searchQuery.trim());
-            res.status(200).json({
-                success: true,
+            return {
+                success: true as const,
                 items: items.map(item => ({ ...item, fileSize: item.fileSize?.toString() ?? null })),
                 query: searchQuery.trim(),
-            });
+            };
         } catch (error) {
-            logger.error('Error searching items:', error);
-            res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error searching items:');
         }
-    };
+    });
 
     // ── Version history endpoints ──────────────────────────────────────────
 
-    uploadNewVersion = async (req: Request, res: Response): Promise<void> => {
+    /** POST /collections/items/:itemId/versions (multipart, one `file`; streamed to GCS by versionUpload). */
+    uploadNewVersion = controller(api.collections.items.versions.upload, { upload: versionUpload.single('file') }, async (input) => {
         try {
-            const user = req.user;
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            const user = input.user;
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
 
-            const { itemId } = req.params;
-            if (!itemId) { res.status(400).json({ error: 'itemId is required' }); return; }
+            const { itemId } = input.params;
+            if (!itemId) throw new ContractError(400, { error: 'itemId is required' });
 
             const item = await this.collectionRepository.findItemById(itemId);
-            if (!item) { res.status(404).json({ error: 'Item not found' }); return; }
-            if (!item.isLatest) { res.status(400).json({ error: 'Item is a historical version' }); return; }
+            if (!item) throw new ContractError(404, { error: 'Item not found' });
+            if (!item.isLatest) throw new ContractError(400, { error: 'Item is a historical version' });
 
             const { role } = await this.getCollectionOrRole(item.rootCollectionId, user.id, user.workspaceId);
             if (!role || role === CollectionRole.VIEWER) {
-                res.status(403).json({ error: 'Forbidden: Only editors and owners can replace files' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: Only editors and owners can replace files' });
             }
 
-            const file = req.file;
-            if (!file) { res.status(400).json({ error: 'No file provided' }); return; }
+            const file = input.files?.[0];
+            if (!file) throw new ContractError(400, { error: 'No file provided' });
 
             // File is already in GCS (streamed by versionUpload middleware)
             const newItem = await this.collectionRepository.createItemVersion({
@@ -971,26 +951,25 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
             await vespaQueue.addJob({ schema: 'file', docId: newItem.fileId, jobType: 'feed', userId: user.id, app: SubApp.COLLECTIONS });
 
             logger.info(`[VERSION] Uploaded version ${newItem.versionNumber} for item ${itemId} by ${user.email}`);
-            res.status(200).json({ success: true, versionNumber: newItem.versionNumber });
+            return { success: true as const, versionNumber: newItem.versionNumber };
         } catch (error) {
-            logger.error('Error uploading new version:', error);
-            res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error uploading new version:');
         }
-    };
+    });
 
-    getItemVersions = async (req: Request, res: Response): Promise<void> => {
+    getItemVersions = controller(api.collections.items.versions.list, async (input) => {
         try {
-            const user = req.user;
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            const user = input.user;
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
 
-            const { itemId } = req.params;
-            if (!itemId) { res.status(400).json({ error: 'itemId is required' }); return; }
+            const { itemId } = input.params;
+            if (!itemId) throw new ContractError(400, { error: 'itemId is required' });
 
             const item = await this.collectionRepository.findItemById(itemId);
-            if (!item) { res.status(404).json({ error: 'Item not found' }); return; }
+            if (!item) throw new ContractError(404, { error: 'Item not found' });
 
             const { role } = await this.getCollectionOrRole(item.rootCollectionId, user.id, user.workspaceId);
-            if (!role) { res.status(403).json({ error: 'Forbidden' }); return; }
+            if (!role) throw new ContractError(403, { error: 'Forbidden' });
 
             const allVersions = await this.collectionRepository.findItemVersions(item.fileId);
 
@@ -1005,35 +984,32 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
                 isCurrent: v.isLatest,
             }));
 
-            res.status(200).json({ success: true, versions });
+            return { success: true as const, versions };
         } catch (error) {
-            logger.error('Error getting item versions:', error);
-            res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error getting item versions:');
         }
-    };
+    });
 
-    restoreItemVersion = async (req: Request, res: Response): Promise<void> => {
+    restoreItemVersion = controller(api.collections.items.versions.restore, async (input) => {
         try {
-            const user = req.user;
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            const user = input.user;
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
 
-            const { itemId, versionId } = req.params;
-            if (!itemId || !versionId) { res.status(400).json({ error: 'itemId and versionId are required' }); return; }
+            const { itemId, versionId } = input.params;
+            if (!itemId || !versionId) throw new ContractError(400, { error: 'itemId and versionId are required' });
 
             // itemId here is the current latest row's id
             const item = await this.collectionRepository.findItemById(itemId);
-            if (!item || !item.isLatest) { res.status(404).json({ error: 'Item not found' }); return; }
+            if (!item || !item.isLatest) throw new ContractError(404, { error: 'Item not found' });
 
             const version = await this.collectionRepository.findItemVersionById(versionId);
             if (!version || version.fileId !== item.fileId || version.isLatest) {
-                res.status(404).json({ error: 'Version not found' });
-                return;
+                throw new ContractError(404, { error: 'Version not found' });
             }
 
             const { role } = await this.getCollectionOrRole(item.rootCollectionId, user.id, user.workspaceId);
             if (!role || role === CollectionRole.VIEWER) {
-                res.status(403).json({ error: 'Forbidden: Only editors and owners can restore versions' });
-                return;
+                throw new ContractError(403, { error: 'Forbidden: Only editors and owners can restore versions' });
             }
 
             const restored = await this.collectionRepository.restoreItemVersion(item.id, versionId);
@@ -1042,48 +1018,47 @@ uploadFiles = async (req: Request, res: Response): Promise<void> => {
             await vespaQueue.addJob({ schema: 'file', docId: restored.fileId, jobType: 'feed', userId: user.id, app: SubApp.COLLECTIONS });
 
             logger.info(`[VERSION] Restored item ${item.fileId} to version ${restored.versionNumber} by ${user.email}`);
-            res.status(200).json({ success: true, versionNumber: restored.versionNumber });
+            return { success: true as const, versionNumber: restored.versionNumber };
         } catch (error) {
-            logger.error('Error restoring item version:', error);
-            res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error restoring item version:');
         }
-    };
+    });
 
-    downloadItemVersion = async (req: Request, res: Response): Promise<void> => {
+    downloadItemVersion = controller(api.collections.items.versions.download, async (input, reply) => {
         try {
-            const user = req.user;
-            if (!user) { res.status(401).json({ error: 'Unauthorized' }); return; }
+            const user = input.user;
+            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
 
-            const { itemId, versionId } = req.params;
-            if (!itemId || !versionId) { res.status(400).json({ error: 'itemId and versionId are required' }); return; }
+            const { itemId, versionId } = input.params;
+            if (!itemId || !versionId) throw new ContractError(400, { error: 'itemId and versionId are required' });
 
             const item = await this.collectionRepository.findItemById(itemId);
-            if (!item) { res.status(404).json({ error: 'Item not found' }); return; }
+            if (!item) throw new ContractError(404, { error: 'Item not found' });
 
             const version = await this.collectionRepository.findItemVersionById(versionId);
-            if (!version || version.fileId !== item.fileId) { res.status(404).json({ error: 'Version not found' }); return; }
+            if (!version || version.fileId !== item.fileId) throw new ContractError(404, { error: 'Version not found' });
 
             const { role } = await this.getCollectionOrRole(item.rootCollectionId, user.id, user.workspaceId);
-            if (!role) { res.status(403).json({ error: 'Forbidden' }); return; }
+            if (!role) throw new ContractError(403, { error: 'Forbidden' });
 
             if (!version.attachment?.url || !version.attachment?.mimetype) {
-                res.status(500).json({ error: 'Version file data missing' });
-                return;
+                throw new ContractError(500, { error: 'Version file data missing' });
             }
 
             const escapedFilename = item.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-            res.setHeader('Content-Type', version.attachment!.mimetype);
-            res.setHeader('Content-Disposition', `attachment; filename="${escapedFilename}"`);
+            reply.header('Content-Type', version.attachment!.mimetype);
+            reply.header('Content-Disposition', `attachment; filename="${escapedFilename}"`);
 
             const stream = await storageService.createReadStream(version.attachment!.url);
-            stream.pipe(res);
             stream.on('error', (err) => {
                 logger.error(`Error streaming version ${versionId} of item ${itemId}:`, err);
-                if (!res.headersSent) res.status(500).json({ error: 'Failed to stream file' });
             });
+            return fileAnswer(stream as Readable);
         } catch (error) {
-            logger.error('Error downloading item version:', error);
-            res.status(500).json({ error: 'Internal server error' });
+            throw internal(error, 'Error downloading item version:');
         }
-    };
+    });
 }
+
+/** The one instance the typed routes mount (was created in routes/collections.ts). */
+export const collectionController = new CollectionController();

@@ -169,6 +169,13 @@ export const assertFormEntityValueFitsType = (fieldType: string, value: unknown,
   throw new Error(`${JSON.stringify(value)} is not a valid ${fieldType} value`);
 };
 
+/** The value args of formEntityValue.createV3 / updateV2: a STRING field's text goes in `textValue`, which the client encrypts. */
+export const toFormEntityValueArgs = (
+  fieldType: FormFieldType | string | null | undefined,
+  newValue: string[],
+): { newValue: string[]; textValue?: string | null } =>
+  fieldType === FormFieldType.STRING ? { newValue: [], textValue: newValue[0]?.trim() || null } : { newValue };
+
 /** A custom-field value as callers work with it: text, number, boolean, ISO date, or a list. */
 export type FormEntityValueRead = string | string[] | number | boolean | null;
 

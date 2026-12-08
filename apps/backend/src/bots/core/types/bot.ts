@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import type { Message } from '@prisma/client';
 import type { BotExecutionSession } from '@/services/bots';
+import type { DbMessage } from '@/database/db';
 
 /**
  * Bot execution result wrapper
@@ -105,7 +105,7 @@ export interface BotExecutionContext {
   readonly startTime: Date;
   readonly conversationId: string;
   readonly userId: string;
-  readonly triggerMessage: Message;
+  readonly triggerMessage: DbMessage;
   readonly session: BotExecutionSession;
   readonly abortSignal?: AbortSignal;
   readonly services?: BotServices;
