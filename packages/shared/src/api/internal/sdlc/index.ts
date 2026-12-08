@@ -74,18 +74,21 @@ const artifactVersions = route('/artifact-versions', {
   },
 });
 
-/** `/internal/sdlc/vcs`: repository credentials and pull requests for a run. */
+/** `/internal/sdlc/vcs`: where a run's repository lives, and pull requests for a run. */
 const vcs = route('/vcs', {
-  /** The sandbox's credential envelope for a repository (or anonymous access). */
-  runtimeCredentialsBootstrap: {
+  /**
+   * A repository's clone address and base branch, and the name and email its commits carry.
+   * No login, token or key: a sandbox's git goes through git-gateway, which holds the
+   * credentials. The answer is cut to exactly these fields before it is sent.
+   */
+  repositoryAccess: {
     method: 'POST',
-    path: '/runtime-credentials/bootstrap',
+    path: '/repository-access',
     body,
     response: z.object({
       success: z.literal(true),
-      envelope: z.unknown().optional(),
-      anonymous: z.literal(true).optional(),
-      repository: z.unknown(),
+      repository: z.object({ name: z.string(), cloneUrl: z.string(), baseBranch: z.string() }),
+      identity: z.object({ name: z.string(), email: z.string() }).nullable(),
     }),
   },
   /** Opens a pull request (201). */
