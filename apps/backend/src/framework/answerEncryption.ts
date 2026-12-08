@@ -4,6 +4,7 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { hasTransitCaller, markAnswerTransformed, transitCaller } from '@/middleware/decryptionMiddleware';
+import { recordApiAnswer, type ApiAnswerResult } from '@/services/otel/apiMetrics';
 
 /**
  * The answer step of every typed route: storage ciphertext (DEK) in an answer is never sent as it
@@ -53,15 +54,28 @@ export type CallerAnswer = { kind: 'as-is'; body: unknown } | { kind: 'converted
  * the encryption service fails or leaves DEK ciphertext behind: such an answer is never sent.
  */
 export async function answerForCaller(req: Request, body: unknown): Promise<CallerAnswer> {
-  if (!answerEncryptionOn() || !body || typeof body !== 'object') return { kind: 'as-is', body };
+  let result: ApiAnswerResult = 'error';
+  try {
+    const answer = await convertAnswer(req, body);
+    result = answer.result;
+    return answer.answer;
+  } finally {
+    recordApiAnswer(result);
+  }
+}
+
+async function convertAnswer(req: Request, body: unknown): Promise<{ answer: CallerAnswer; result: ApiAnswerResult }> {
+  if (!answerEncryptionOn() || !body || typeof body !== 'object') return { answer: { kind: 'as-is', body }, result: 'off' };
   // A route whose caller needs the stored value itself (contract `answerAsStored`).
-  if (req.apiContract?.answerAsStored) return { kind: 'as-is', body };
+  if (req.apiContract?.answerAsStored) return { answer: { kind: 'as-is', body }, result: 'as_stored' };
   const passthrough = isDekPassthrough();
-  if (!passthrough && !containsDekCiphertext(body)) return { kind: 'as-is', body };
+  if (!passthrough && !containsDekCiphertext(body)) return { answer: { kind: 'as-is', body }, result: 'nothing_stored' };
   const caller = transitCaller(req);
   if (!hasTransitCaller(caller)) {
     // Under passthrough with nothing stored in the answer there is nothing to protect: as before.
-    return passthrough && !containsDekCiphertext(body) ? { kind: 'as-is', body } : { kind: 'no-key' };
+    return passthrough && !containsDekCiphertext(body)
+      ? { answer: { kind: 'as-is', body }, result: 'nothing_stored' }
+      : { answer: { kind: 'no-key' }, result: 'no_key' };
   }
   const { body: converted } = await getEncryptionProvider().transformResponse(body, caller);
   if (containsDekCiphertext(converted)) {
@@ -69,5 +83,5 @@ export async function answerForCaller(req: Request, body: unknown): Promise<Call
   }
   // encryptResponseBodyMiddleware must not encrypt it a second time.
   markAnswerTransformed(req);
-  return { kind: 'converted', body: converted };
+  return { answer: { kind: 'converted', body: converted }, result: 'converted' };
 }

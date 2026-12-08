@@ -4,7 +4,8 @@ import { UnreadableString, reveal } from '@xyne/spec';
 import type { DerivedSpec, ExtractorName, FieldFacts } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { recordFactsDerived, recordFactsError } from '@/zero/zeroMetrics';
+import { activeMutatorName, recordFactsDerived, recordFactsError } from '@/zero/zeroMetrics';
+import { recordApiFactsDerived, recordApiFactsError } from '@/services/otel/apiMetrics';
 import { getEncryptionProvider } from './provider';
 
 /**
@@ -74,7 +75,9 @@ export async function deriveFactsFor(
       });
     }
   } catch (error) {
-    recordFactsError({ side: 'db_read', source: metricSource });
+    // Counted with the mutator inside one (Zero tx.read), with the route otherwise (readFacts).
+    if (activeMutatorName()) recordFactsError({ side: 'db_read', source: metricSource });
+    else recordApiFactsError({ side: 'db_read', source: metricSource });
     throw error;
   }
   logDerivedFacts(table, source);
@@ -82,6 +85,8 @@ export async function deriveFactsFor(
   items.forEach(({ row, column }, index) => {
     facts[row][column] = results[index];
   });
-  recordFactsDerived({ side: 'db_read', source: metricSource, table, columns: items.map(({ column }) => column) });
+  const derivedColumns = items.map(({ column }) => column);
+  if (activeMutatorName()) recordFactsDerived({ side: 'db_read', source: metricSource, table, columns: derivedColumns });
+  else recordApiFactsDerived({ side: 'db_read', source: metricSource, table, columns: derivedColumns });
   return facts;
 }

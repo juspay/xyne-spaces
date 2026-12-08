@@ -19,6 +19,7 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
+import { recordApiEgress } from '@/services/otel/apiMetrics';
 
 /** One part of a text: plain, or a sealed value. */
 export type SealedPart = string | UnreadableString;
@@ -130,6 +131,18 @@ export interface ExternalResponse {
 
 /** Sends one request out: through the egress gateway when it is on, direct when it is off. */
 export async function sendExternal(request: ExternalRequest): Promise<ExternalResponse> {
+  const via = request.inCluster ? 'in_cluster' : isEgressGatewayOn() ? 'gateway' : 'direct';
+  let ok = false;
+  try {
+    const response = await sendExternalRequest(request);
+    ok = response.status < 400;
+    return response;
+  } finally {
+    recordApiEgress({ operation: request.operation, via, status: ok ? 'ok' : 'error' });
+  }
+}
+
+async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {
   const body = JSON.stringify(withStoredValues(request.body));
   const timeout = AbortSignal.timeout(request.timeoutMs ?? config.internal.transitProxyEgressTimeoutMs);
 

@@ -5,7 +5,9 @@ import jwt from 'jsonwebtoken';
 import type { z } from 'zod';
 import { isCiphertextValue } from '@xyne/shared';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
+import { fieldsWithFacts, recordApiBodyForm, recordApiBodyWrapped, recordApiContractApplied, recordApiFactsDerived, recordApiFactsError, runWithRoute } from '@/services/otel/apiMetrics';
 import {
+  UnreadableString,
   derivedNames,
   makeUnreadable,
   requestContractOf,
@@ -667,13 +669,21 @@ function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestC
             ? 'is encrypted in the contract but arrived as plaintext'
             : undefined;
       if (problem) {
+        recordApiBodyForm(field, unreadable ? 'plaintext_in_encrypted' : 'ciphertext_in_plain');
         logger.error('[api] request field does not match its type in the contract', { field, problem, path: req.path });
         res.status(400).json({ error: 'Request body does not match its contract', code: 'ENC_CONTRACT_VIOLATION', field, message: problem });
         return;
       }
     }
     if (!req.derived) {
-      const derived = deriveFactsFromPlaintext(body, factNames);
+      let derived;
+      try {
+        derived = deriveFactsFromPlaintext(body, factNames);
+      } catch (error) {
+        recordApiFactsError({ side: 'body', source: 'local' });
+        throw error;
+      }
+      recordApiFactsDerived({ side: 'body', source: 'local', columns: fieldsWithFacts(derived) });
       if (derived) req.derived = derived;
     }
     next();
@@ -848,6 +858,10 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
       // fields whether or not the encryption pipeline ran.
       const requestContract = requestContractOf(contract);
       const body = requestContract ? makeUnreadable(requestContract, req.body ?? {}) : req.body;
+      if (requestContract) {
+        recordApiContractApplied();
+        recordApiBodyWrapped(requestContract.unreadableFields.filter((field) => (body as Record<string, unknown>)[field] instanceof UnreadableString));
+      }
       // multer: `.array()` / `.fields()` fill req.files, `.single()` fills req.file.
       const files = req.files ?? (req.file ? [req.file] : undefined);
       const result = await impl.run(
@@ -974,6 +988,8 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     throw new Error(`[api] ${contract.key} has encrypted fields but its controller sets no \`encryption\``);
   }
   const handlers: RequestHandler[] = [
+    // Every step after this one (and what it calls) counts its metrics under this route.
+    (_req, _res, next) => runWithRoute(contract.key, () => next()),
     throughGate(contract),
     ...(isAppsAddress(contract.path) ? [requireTransitProxyIngress] : []),
     ...(impl.rawBody
@@ -1070,11 +1086,20 @@ export const rateLimitRefusal = (_req: Request, res: Response, next: NextFunctio
  * they fail loudly instead of running without their steps. Nor for a route with a rate limit
  * unless the caller ran it first (`typedRateLimit`) and says so with `rateLimited`.
  */
-export async function callTyped(
+export function callTyped(
   contract: AnyRouteContract,
   req: Request,
   raw: RequestParts,
   options: { rateLimited?: boolean } = {},
+): Promise<TypedAnswer> {
+  return runWithRoute(contract.key, () => callTypedRoute(contract, req, raw, options));
+}
+
+async function callTypedRoute(
+  contract: AnyRouteContract,
+  req: Request,
+  raw: RequestParts,
+  options: { rateLimited?: boolean },
 ): Promise<TypedAnswer> {
   const impl = mountedImpls.get(contract);
   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
@@ -1125,7 +1150,7 @@ export async function callTyped(
  * where callTyped cannot run the route (the SDK's multipart upload: callTyped has no files).
  */
 export async function answerAsContract(contract: AnyRouteContract, req: Request, result: unknown): Promise<unknown> {
-  const answer = await answerForCaller(req, shapeAnswer(contract, result));
+  const answer = await runWithRoute(contract.key, () => answerForCaller(req, shapeAnswer(contract, result)));
   if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
   return answer.body;
 }

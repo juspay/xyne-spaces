@@ -5,7 +5,8 @@ import { UnreadableString, reveal } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from './provider';
 import type { ComposeItemResult } from './types';
-import { recordComposeError, recordComposed, type MetricSource } from '@/zero/zeroMetrics';
+import { activeMutatorName, recordComposeError, recordComposed, type MetricSource } from '@/zero/zeroMetrics';
+import { recordApiComposeError, recordApiComposed } from '@/services/otel/apiMetrics';
 
 /** Entity type of the keys stored values are encrypted under. */
 const WORKSPACE_ENTITY_TYPE = 'WORKSPACE';
@@ -58,7 +59,9 @@ export async function composeBatch(
         ? await getEncryptionProvider().compose({ items, entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE })
         : items.map(composeLocally);
   } catch (error) {
-    for (const template of new Set(items.map(item => item.template))) recordComposeError({ template, source });
+    // Counted with the mutator inside one, with the route (or background) otherwise.
+    const recordError = activeMutatorName() ? recordComposeError : recordApiComposeError;
+    for (const template of new Set(items.map(item => item.template))) recordError({ template, source });
     throw error;
   }
 
@@ -68,7 +71,8 @@ export async function composeBatch(
     list.push(results[index].unchanged);
     byTemplate.set(item.template, list);
   });
-  for (const [template, unchanged] of byTemplate) recordComposed({ template, source, unchanged });
+  const record = activeMutatorName() ? recordComposed : recordApiComposed;
+  for (const [template, unchanged] of byTemplate) record({ template, source, unchanged });
 
   return results.map(result => (result.unchanged ? result : { unchanged: false, value: UnreadableString.make(result.value) }));
 }
