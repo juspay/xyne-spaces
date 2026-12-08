@@ -254,8 +254,12 @@ export enum CanvasVisibility {
 export enum CanvasRole {
   OWNER = 'OWNER',
   EDITOR = 'EDITOR',
+  COMMENTER = 'COMMENTER', // view the canvas, read and write comments; can't edit its content
   VIEWER = 'VIEWER',
 }
+
+/** Roles that may add, reply to and resolve canvas comments. Editing the content is Editor/Owner only. */
+export const CANVAS_COMMENT_ROLES: CanvasRole[] = [CanvasRole.OWNER, CanvasRole.EDITOR, CanvasRole.COMMENTER];
 
 // @ts-ignore TS1294
 export enum CanvasCommentThreadStatus {

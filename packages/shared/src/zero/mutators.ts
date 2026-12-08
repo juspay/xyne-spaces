@@ -24,6 +24,7 @@ import {
   AutoDraftMode,
   CanvasVisibility,
   CanvasRole,
+  CANVAS_COMMENT_ROLES,
   CanvasCommentThreadStatus,
   BookmarkEntityType,
   AttachmentEntityType,
@@ -403,13 +404,14 @@ async function hasCanvasVersionEditAccess(
   canvas: { id: string; createdBy: string },
   userId: string,
   ctx?: { role?: string; workspaceId?: string },
+  roles: CanvasRole[] = [CanvasRole.EDITOR, CanvasRole.OWNER],
 ): Promise<boolean> {
   if (canvas.createdBy === userId) return true;
 
   const participants = await tx.run(
     zql.canvas_participants
       .where('canvasId', canvas.id)
-      .where('role', 'IN', [CanvasRole.EDITOR, CanvasRole.OWNER]),
+      .where('role', 'IN', roles),
   );
 
   if (participants.length === 0) return false;
@@ -508,8 +510,9 @@ async function assertCanvasCommentEditAccess(
     throw new Error('Canvas not found');
   }
 
-  const canEdit = await hasCanvasVersionEditAccess(tx, canvas, userId);
-  if (!canEdit) {
+  // Commenters may comment too; editing the content stays Editor/Owner.
+  const canComment = await hasCanvasVersionEditAccess(tx, canvas, userId, undefined, CANVAS_COMMENT_ROLES);
+  if (!canComment) {
     throw new Error('You do not have permission to comment on this canvas');
   }
 

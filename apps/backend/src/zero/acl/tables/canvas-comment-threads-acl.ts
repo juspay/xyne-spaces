@@ -1,12 +1,12 @@
 import type { InsertValue, Transaction, UpdateValue } from '@rocicorp/zero';
-import { CanvasRole, Schema } from '@xyne/shared';
+import { CANVAS_COMMENT_ROLES, Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
 import { assertConnectMutateAllowed } from '../core/connect-mutation-reach';
 import { zql } from '../../queries';
 
 export class CanvasCommentThreadsACL extends BaseACL<'canvas_comment_threads'> {
-  private async canEditCanvas(canvasId: string, tx: Transaction<Schema>): Promise<boolean> {
+  private async canCommentOnCanvas(canvasId: string, tx: Transaction<Schema>): Promise<boolean> {
     const canvas = await tx.run(zql.canvases.where('id', canvasId).one());
     if (!canvas) {
       throw new MutationACLError('Canvas comment thread failed: canvas not found', 'canvas_comment_threads');
@@ -20,7 +20,7 @@ export class CanvasCommentThreadsACL extends BaseACL<'canvas_comment_threads'> {
       zql.canvas_participants
         .where('workspaceId', this.ctx.workspaceId)
         .where('canvasId', canvasId)
-        .where('role', 'IN', [CanvasRole.EDITOR, CanvasRole.OWNER])
+        .where('role', 'IN', CANVAS_COMMENT_ROLES) // commenters may comment; content edits are checked elsewhere
         .where(({ or, cmp, exists: ex }: any) =>
           or(
             cmp('userId', this.ctx.userID),
@@ -47,8 +47,8 @@ export class CanvasCommentThreadsACL extends BaseACL<'canvas_comment_threads'> {
       'canvas_comment_threads',
     );
 
-    if (!(await this.canEditCanvas(args.canvasId, tx))) {
-      throw new MutationACLError('Canvas comment thread insert failed: edit access required', 'canvas_comment_threads');
+    if (!(await this.canCommentOnCanvas(args.canvasId, tx))) {
+      throw new MutationACLError('Canvas comment thread insert failed: comment access required', 'canvas_comment_threads');
     }
   }
 
@@ -64,8 +64,8 @@ export class CanvasCommentThreadsACL extends BaseACL<'canvas_comment_threads'> {
      return;
     }
 
-    if (!(await this.canEditCanvas(thread.canvasId, tx))) {
-      throw new MutationACLError('Canvas comment thread update failed: edit access required', 'canvas_comment_threads');
+    if (!(await this.canCommentOnCanvas(thread.canvasId, tx))) {
+      throw new MutationACLError('Canvas comment thread update failed: comment access required', 'canvas_comment_threads');
     }
   }
 }

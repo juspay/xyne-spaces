@@ -33,12 +33,14 @@ export interface CanvasAuthResult {
 class CanvasAuthService {
   private roleRank(role: CanvasRole | undefined): number {
     return role === CanvasRole.OWNER
-      ? 3
+      ? 4
       : role === CanvasRole.EDITOR
-        ? 2
-        : role === CanvasRole.VIEWER
-          ? 1
-          : 0;
+        ? 3
+        : role === CanvasRole.COMMENTER
+          ? 2
+          : role === CanvasRole.VIEWER
+            ? 1
+            : 0;
   }
 
   private strongerRole(
@@ -330,7 +332,7 @@ class CanvasAuthService {
         : (participant?.role ?? entityRole?.role);
       const hasOwnerRole = effectiveRole === CanvasRole.OWNER;
       const hasEditorRole = effectiveRole === CanvasRole.EDITOR;
-      const hasViewerRole = effectiveRole === CanvasRole.VIEWER;
+      const hasViewerRole = effectiveRole === CanvasRole.VIEWER || effectiveRole === CanvasRole.COMMENTER;
       const hasGuestContainerAccess = await this.hasGuestContainerAccess(
         canvas,
         userId,
