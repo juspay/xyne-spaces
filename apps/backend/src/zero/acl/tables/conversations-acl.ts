@@ -3,7 +3,7 @@ import { Schema, ChannelVisibility } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
 import { zql } from '../../queries';
-import { hasChannelMutationAccess } from '../core/guest-access';
+import { assertGuestConversationAccess, hasChannelMutationAccess } from '../core/guest-access';
 
 export class ConversationsACL extends BaseACL<'conversations'> {
 
@@ -52,6 +52,7 @@ export class ConversationsACL extends BaseACL<'conversations'> {
 
   async canUpdate(args: UpdateValue<TableSchema<'conversations'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyConversationInWorkspace(args.conversationId, tx);
+    await assertGuestConversationAccess(this.ctx, tx, args.conversationId, 'conversations');
     if (args.channelId || args.createdBy) {
       throw new MutationACLError('Conversation update failed: channelId and createdBy are immutable fields', 'conversations')
     }
@@ -85,6 +86,7 @@ export class ConversationsACL extends BaseACL<'conversations'> {
     if (conversation) {
       await this.verifyConversationInWorkspace(conversation.conversationId, tx);
     }
+    await assertGuestConversationAccess(this.ctx, tx, conversation.conversationId, 'conversations');
     // conversation?.createdBy === 'user' -> This is a hack since system messages currenthave user as createBy. Need to fix the core issue
     if (conversation.createdBy === this.ctx.userID || conversation.createdBy === 'user') {
       return;

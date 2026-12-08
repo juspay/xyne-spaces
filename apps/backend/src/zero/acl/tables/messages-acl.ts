@@ -3,7 +3,7 @@ import { ChannelVisibility, MessageType, Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
 import { zql } from '../../queries';
-import { hasChannelMutationAccess } from '../core/guest-access';
+import { assertGuestConversationAccess, hasChannelMutationAccess } from '../core/guest-access';
 
 export class MessagesACL extends BaseACL<'messages'> {
 
@@ -58,6 +58,7 @@ export class MessagesACL extends BaseACL<'messages'> {
       throw new MutationACLError('Message update failed: message does not exist', 'messages');
     }
     await this.verifyConversationInWorkspace(message.conversationId, tx);
+    await assertGuestConversationAccess(this.ctx, tx, message.conversationId, 'messages');
     if (message.senderId === this.ctx.userID || message.msgType === MessageType.SYSTEM) {
       return;
     }
@@ -70,6 +71,7 @@ export class MessagesACL extends BaseACL<'messages'> {
       throw new MutationACLError('Message delete failed: message does not exist', 'messages');
     }
     await this.verifyConversationInWorkspace(message.conversationId, tx);
+    await assertGuestConversationAccess(this.ctx, tx, message.conversationId, 'messages');
     if (message.senderId === this.ctx.userID || message.msgType === MessageType.SYSTEM) {
       return;
     }

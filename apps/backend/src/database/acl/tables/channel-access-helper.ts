@@ -198,8 +198,8 @@ export async function accessibleTicketWhere(
 
 /**
  * Tickets whose tags, timeline and merge links the caller may write: the ones TicketsACL lets them
- * edit, so a change that spans these tables is allowed or refused as a whole. Guests also keep the
- * tickets they reach by participating in a channel.
+ * edit, so a change that spans these tables is allowed or refused as a whole. A guest's are the
+ * tickets of the channels they have access to.
  */
 export async function writableTicketWhere(
   prisma: Db,
@@ -207,20 +207,7 @@ export async function writableTicketWhere(
 ): Promise<Prisma.TicketWhereInput> {
   if (!isGuestContext(ctx)) return accessibleTicketWhere(prisma, ctx)
 
-  const participates = { participants: { some: { userId: ctx.userId } } }
-  return {
-    workspaceId: ctx.workspaceId,
-    OR: [
-      { id: { in: await getAccessibleTicketIds(prisma, ctx.userId, ctx) } },
-      { channel: { visibility: ChannelVisibility.PRIVATE, ...participates } },
-      {
-        channel: {
-          visibility: ChannelVisibility.PUBLIC,
-          project: { channels: { some: { visibility: ChannelVisibility.PUBLIC, ...participates } } },
-        },
-      },
-    ],
-  }
+  return { workspaceId: ctx.workspaceId, id: { in: await getAccessibleTicketIds(prisma, ctx.userId, ctx) } }
 }
 
 /**

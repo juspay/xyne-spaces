@@ -143,9 +143,18 @@ import {
   AgentProactivityXorQuestionsACL,
 } from './tables/agent-proactivity-decisions-acl'
 import type { Db } from '@/database/db';
+import { gateGuestToChannels } from './guest-channel-gate'
 
 export class ACLFactory {
   static getACL(
+    modelName: Uncapitalize<Prisma.ModelName>,
+    ctx: ACLContext,
+    prisma: Db,
+  ): BaseQueryACL {
+    return gateGuestToChannels(modelName, ACLFactory.getTableACL(modelName, ctx, prisma), ctx, prisma)
+  }
+
+  private static getTableACL(
     modelName: Uncapitalize<Prisma.ModelName>,
     ctx: ACLContext,
     prisma: Db,
