@@ -57,7 +57,7 @@ type RoomTrailingProps = {
   disabled: boolean;
   /**
    * In the pill it hangs below the text's last line; in the focused card's
-   * tool row it sits in the row, centred with the tools.
+   * tool row it sits at the row's bottom, beside the tools.
    */
   hang?: boolean;
 };

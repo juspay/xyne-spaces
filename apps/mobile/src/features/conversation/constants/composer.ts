@@ -85,10 +85,10 @@ export const TYPING_BAR_EMOJI_KEYBOARD_WAIT_MS = 350;
 export const TYPING_BAR_TOOLS_SWAP_SCALE = 0.96;
 
 /**
- * How long the typing bar takes to settle after it grows (its height eases
- * over 160ms), before the list scrolls its newest message above it.
+ * How long the typing bar takes to settle after it grows or shrinks (its
+ * height eases over 160ms), before the list scrolls its newest message above it.
  */
-export const TYPING_BAR_GROWTH_SETTLE_MS = 220;
+export const TYPING_BAR_SETTLE_MS = 220;
 
 /*
  * Typing bar: edit / also send / attachments, in the room's own language:

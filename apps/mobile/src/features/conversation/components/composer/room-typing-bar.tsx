@@ -261,7 +261,7 @@ function RoomField({
   // Android puts the caret back at the start once the field attaches, which also
   // cancels the shared composer's move to the end, so an edit would open with
   // the caret before its first letter. The bar mounts afresh for each edit, so
-  // this runs once per edit, before the person can place the caret themselves.
+  // this runs once per edit, on the focus that opening the edit gives the field.
   const caretPlaced = useRef(false);
   const handleFocus = useCallback(
     (e: FocusEvent): void => {

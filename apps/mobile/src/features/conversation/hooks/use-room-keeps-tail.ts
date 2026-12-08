@@ -6,7 +6,7 @@ import { KeyboardEvents } from 'react-native-keyboard-controller';
 import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import type { ChatListHandle } from '@/src/features/chat/v2/components/chat/chat-list';
 
-import { TYPING_BAR_GROWTH_SETTLE_MS } from '../constants/composer';
+import { TYPING_BAR_SETTLE_MS } from '../constants/composer';
 import { ROOM_RETURN_SETTLE_MS } from '../constants/room';
 
 /**
@@ -41,9 +41,9 @@ export function useRoomKeepsTail(
   const openKeyRef = useLatestRef(openKey);
   // The typing bar's last height; null until it is first laid out.
   const barHeight = useRef<number | null>(null);
-  const growthTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  useEffect(() => (): void => clearTimeout(growthTimer.current), []);
+  useEffect(() => (): void => clearTimeout(settleTimer.current), []);
 
   useEffect(() => {
     let atTailBeforeHide = false;
@@ -70,10 +70,10 @@ export function useRoomKeepsTail(
       barHeight.current = height;
       // Read before the list's end space follows the bar, so it is where the room rested.
       if (!changed || listRef.current?.isAtEnd() !== true) return;
-      clearTimeout(growthTimer.current);
-      growthTimer.current = setTimeout(() => {
+      clearTimeout(settleTimer.current);
+      settleTimer.current = setTimeout(() => {
         void listRef.current?.scrollToEnd({ animated: true });
-      }, TYPING_BAR_GROWTH_SETTLE_MS);
+      }, TYPING_BAR_SETTLE_MS);
     },
     [listRef, onComposerLayout],
   );
