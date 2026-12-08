@@ -13,7 +13,8 @@ import { getContextOrNull, currentWorkspaceId, isRequestContext } from './contex
 import { ACLFactory } from '@/database/acl';
 import { logger } from '@/utils/logger';
 
-type TransactionFrame = { tx: Prisma.TransactionClient; open: boolean };
+/** `denied` holds the first refusal raised inside it; the transaction rolls back on it. */
+type TransactionFrame = { tx: Prisma.TransactionClient; open: boolean; denied?: Error };
 const txStorage = new AsyncLocalStorage<TransactionFrame>();
 
 /**
@@ -27,22 +28,9 @@ export function currentTransactionClient(): Prisma.TransactionClient | undefined
 }
 
 /**
- * What the extension does for a query issued inside an interactive transaction.
- *   off     - today's behaviour: the query runs unscoped.
- *   report  - run the write checks (create / update / delete / upsert) on the transaction's
- *             own connection and log what would have been refused; nothing is blocked or
- *             filtered.
- *   enforce - scope reads and refuse writes exactly as outside a transaction. A refusal
- *             throws, which rolls the whole transaction back.
- * Read per query so it can be flipped without a restart-sensitive cache.
- */
-export type TransactionAclMode = 'off' | 'report' | 'enforce';
-export function transactionAclMode(): TransactionAclMode {
-  const v = process.env.ACL_IN_TRANSACTION;
-  return v === 'enforce' || v === 'report' ? v : 'off';
-}
-
-/**
+ * Queries inside an interactive transaction are scoped and checked exactly as outside one.
+ * A refusal throws and rolls the whole transaction back, even if the caller catches it.
+ *
  * Set while the extension runs its own lookups on a transaction client. That client is the
  * extended one, so without this the lookups would re-enter the hook and recurse.
  */
@@ -50,9 +38,6 @@ const internalLookup = new AsyncLocalStorage<true>();
 
 /** A refusal raised by this file, as opposed to a database or caller error. */
 export class AclDeniedError extends Error {}
-
-/** Operations whose refusal is always raised before the query itself runs. */
-const REPORTABLE_OPS = new Set(['create', 'createMany', 'createManyAndReturn', 'update', 'delete', 'upsert']);
 
 /** Model names (lowercased) with a scalar workspaceId column. */
 const WORKSPACE_MODELS = new Set(
@@ -230,13 +215,6 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
 
           const frame = txStorage.getStore();
           const inTx = !!frame?.open;
-          const mode: TransactionAclMode = inTx ? transactionAclMode() : 'enforce';
-          if (inTx) {
-            notePattern('[acl] ran inside a transaction', model, operation, { mode });
-            if (mode === 'off') return query(args);
-            // Report mode must not change results, so it only covers refusals, never filters.
-            if (mode === 'report' && !REPORTABLE_OPS.has(operation)) return query(args);
-          }
           // Inside a transaction every lookup has to run on the transaction's own connection:
           // another connection cannot see its uncommitted rows.
           const lookup = inTx ? (frame!.tx as unknown as PrismaClient) : base;
@@ -455,14 +433,14 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           return query(args);
           };
 
-          if (mode !== 'report') return scoped();
+          if (!inTx) return scoped();
           try {
             return await scoped();
           } catch (err) {
-            if (!(err instanceof AclDeniedError)) throw err;
-            // Not deduped: each one is a call site that enforce mode would break.
-            logger.warn('[acl] would block inside a transaction', { model, operation, reason: err.message });
-            return query(args);
+            // Remember the refusal on the transaction so it rolls back even if the caller
+            // swallows this error.
+            if (err instanceof AclDeniedError) frame!.denied ??= err;
+            throw err;
           }
         },
       },
@@ -478,7 +456,10 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           return runTransaction(async (tx: Prisma.TransactionClient) => {
             const frame: TransactionFrame = { tx, open: true };
             try {
-              return await txStorage.run(frame, () => fn(tx));
+              const result = await txStorage.run(frame, () => fn(tx));
+              // A refusal the callback caught must not commit: throwing here rolls back.
+              if (frame.denied) throw frame.denied;
+              return result;
             } finally {
               frame.open = false;
             }
