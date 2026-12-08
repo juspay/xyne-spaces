@@ -125,7 +125,7 @@ export const getForm = controller(api.forms.get, async (input) => {
   }
 });
 
-/** PUT /forms/:id: replaces the form's name, description and fields. */
+/** POST /forms/:id: replaces the form's name, description and fields. */
 export const updateForm = controller(api.forms.update, async (input) => {
   const user = requireUser(input.user);
   try {

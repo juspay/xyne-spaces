@@ -97,7 +97,7 @@ export class PriorityClassificationController {
   };
 
   /**
-   * PUT /channels/:channelId/priority-classification/config
+   * POST /channels/:channelId/priority-classification/config
    * Update priority classification configuration.
    */
   updateConfig = async (req: Request, res: Response): Promise<void> => {

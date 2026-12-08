@@ -1338,8 +1338,8 @@ export class TicketController {
   };
 
   /**
-   * A ticket's update, from the request body (PATCH /tickets/:ticketId, and the typed
-   * PATCH /tickets/claw/:ticketId). `description` is plaintext or workspace-DEK ciphertext and is
+   * A ticket's update, from the request body (POST /tickets/:ticketId, and the typed
+   * POST /tickets/claw/:ticketId). `description` is plaintext or workspace-DEK ciphertext and is
    * stored as given. The answer is returned, never written: refusals as their status and body.
    */
   async applyTicketUpdate(

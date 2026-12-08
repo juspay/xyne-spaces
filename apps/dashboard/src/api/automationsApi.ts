@@ -357,7 +357,7 @@ export function setDeskLabelRuleStatus(
   status: 'ACTIVE' | 'DISABLED',
 ): Promise<{ automation: Automation }> {
   return unwrap(
-    apiInstance.patch<SuccessEnvelope<{ automation: Automation }>>(
+    apiInstance.post<SuccessEnvelope<{ automation: Automation }>>(
       `/automations/desk-label-rules/${encodeURIComponent(id)}`,
       { status },
     ),

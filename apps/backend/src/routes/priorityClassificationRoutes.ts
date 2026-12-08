@@ -7,7 +7,7 @@ const controller = new PriorityClassificationController();
 // POST /channels/:channelId/priority-classification/preview
 router.post('/preview', controller.previewClassification);
 
-// PUT /channels/:channelId/priority-classification/config
+// POST /channels/:channelId/priority-classification/config
 router.put('/config', controller.updateConfig);
 
 export default router;

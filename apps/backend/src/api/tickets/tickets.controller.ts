@@ -44,7 +44,7 @@ export async function createTicketAnswer(
   return outcome.body as Record<string, unknown>;
 }
 
-/** A ticket's update (TicketController.applyTicketUpdate): the dashboard's PATCH /tickets/:ticketId and Claw's twin. */
+/** A ticket's update (TicketController.applyTicketUpdate): the dashboard's POST /tickets/:ticketId and Claw's twin. */
 export async function updateTicketAnswer(
   user: AuthenticatedUser | undefined,
   ticketId: string,
@@ -73,7 +73,7 @@ export const ticketCreate = controller(
     createTicketAnswer({ user, body, files, supportTicket: headers['x-support-ticket'] === 'true' }, reply),
 );
 
-/** PATCH /tickets/:ticketId */
+/** POST /tickets/:ticketId */
 export const ticketUpdate = controller(
   api.tickets.update,
   { encryption, invalidRequest, checks: acl },
