@@ -82,7 +82,6 @@ describe('withParked / withoutParked', () => {
   it('keeps at most six, letting the least recently parked go', () => {
     let parked: readonly ParkedThread[] = [];
     for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) parked = withParked(parked, thread(id));
-    assert.equal(BUBBLE_PARKED_MAX, 6);
     assert.deepEqual(
       parked.map(entry => entry.threadId),
       ['g', 'f', 'e', 'd', 'c', 'b'],

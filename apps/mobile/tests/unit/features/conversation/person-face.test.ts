@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import {
-  initialsOf,
-  isGeneratedInitialsPicture,
-} from '@/src/features/conversation/model/person-face';
+import { isGeneratedInitialsPicture } from '@/src/features/conversation/model/person-face';
+import { initialsOf } from '@/src/ui/avatar/avatar.initials';
 
 describe('isGeneratedInitialsPicture', () => {
   it('spots pictures that only draw initials', () => {

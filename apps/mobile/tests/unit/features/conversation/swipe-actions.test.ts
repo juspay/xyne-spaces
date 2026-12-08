@@ -112,14 +112,14 @@ describe('swipeCommitAction', () => {
     assert.equal(swipeCommitAction(swipeOffset(SWIPE_REPLY_THRESHOLD - 1, BOTH)), null);
   });
 
-  it('does not ask AI at Figma 12’s 104, which only reveals the pill', () => {
+  it('does not ask AI at the mid-swipe 104, which only reveals the pill', () => {
     assert.equal(swipeCommitAction(-104), null);
   });
 });
 
 describe('swipeAffordanceTop', () => {
   it('centres on the row, as Figma draws a one-line and a two-paragraph row', () => {
-    // Figma 11: the reply circle sits 18 down a 68 row; Figma 12: the pill 42 down a 119 row.
+    // The reply circle sits 18 down a 68 row; the pill 42 down a 119 row.
     assert.equal(swipeAffordanceTop(68, 32), 18);
     assert.equal(swipeAffordanceTop(119, 36), 41.5);
   });
