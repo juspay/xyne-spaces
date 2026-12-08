@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useSyncExternalStore } from 'react';
-import { Platform, type View, type ViewStyle } from 'react-native';
+import { Platform, type ViewStyle, type ViewInstance } from 'react-native';
 
 export const DEFAULT_PORTAL_HOST = 'LOTUS_DEFAULT_HOST_NAME';
 
@@ -108,7 +108,7 @@ const WindowOverlay = Platform.OS === "ios" ? FullWindowOverlay : Fragment
 <WindowOverlay><PortalHost/></WindowOverlay>
  */
 export function useModalPortalRoot() {
-  const ref = React.useRef<View>(null);
+  const ref = React.useRef<ViewInstance>(null);
   const [offset, setSideOffSet] = React.useState(0);
 
   const onLayout = React.useCallback(() => {

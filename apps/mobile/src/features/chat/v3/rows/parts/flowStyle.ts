@@ -9,6 +9,9 @@
  */
 import type { ViewStyle } from 'react-native';
 
+/** `ViewStyle` is read-only in React Native's strict types; the style is built up in place. */
+type MutableViewStyle = { -readonly [K in keyof ViewStyle]: ViewStyle[K] };
+
 export type FlowDimension = number | `${number}%`;
 
 /**
@@ -49,7 +52,7 @@ export const parseCssSpacing = (value: unknown): number[] | undefined => {
 };
 
 const applyCssSpacing = (
-  nativeStyle: ViewStyle,
+  nativeStyle: MutableViewStyle,
   property: 'padding' | 'margin',
   value: unknown,
 ): void => {
@@ -98,7 +101,7 @@ export const parseColorFromBorder = (value: unknown): string | undefined => {
  */
 export const flowStyleToNativeStyle = (style: unknown): ViewStyle => {
   const styleRecord = toFlowStyleRecord(style);
-  const nativeStyle: ViewStyle = {};
+  const nativeStyle: MutableViewStyle = {};
   applyCssSpacing(nativeStyle, 'padding', styleRecord['padding']);
   applyCssSpacing(nativeStyle, 'margin', styleRecord['margin']);
   const gap = parseCssLength(styleRecord['gap']);

@@ -15,6 +15,7 @@ import {
   View,
   type StyleProp,
   type ViewStyle,
+  type ViewInstance,
 } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 import { ChevronRight } from 'lucide-react-native';
@@ -94,7 +95,7 @@ function Trigger({
   children,
 }: ContextMenuTriggerProps): ReactElement {
   const { open, isOpen } = useContextMenuState('ContextMenu.Trigger');
-  const ref = useRef<View>(null);
+  const ref = useRef<ViewInstance>(null);
 
   const highlight = useCSSVariable(cssVar('surface')) as string;
   const ripple = useCSSVariable(cssVar('fill')) as string;

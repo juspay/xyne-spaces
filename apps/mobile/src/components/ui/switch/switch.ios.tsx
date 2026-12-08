@@ -1,5 +1,5 @@
 import { forwardRef, useMemo } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle, type ViewInstance } from 'react-native';
 import { Host, Toggle } from '@expo/ui/swift-ui';
 import { disabled, labelsHidden, toggleStyle } from '@expo/ui/swift-ui/modifiers';
 import { useCSSVariable, useUniwind } from 'uniwind';
@@ -20,7 +20,7 @@ const [SwitchProvider, useSwitch] = createContext<SwitchContextValue>({
  * applicable to the system control — callers that need those should keep
  * using the Android implementation's compound API.
  */
-const Switch = forwardRef<View, SwitchProps>((props, ref) => {
+const Switch = forwardRef<ViewInstance, SwitchProps>((props, ref) => {
   const {
     isSelected = false,
     isDisabled = false,
