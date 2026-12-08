@@ -81,7 +81,7 @@ export const useCreateClawSkill = (
         await submitSkillRequest(skill.slug, userId);
       } catch {
         toast.error(
-          'Skill added, but the approval request was not sent. Send it from its row menu.',
+          'Skill added, but the approval request was not sent. Request it from the skill page.',
         );
         return { skill, sentForApproval: false };
       }

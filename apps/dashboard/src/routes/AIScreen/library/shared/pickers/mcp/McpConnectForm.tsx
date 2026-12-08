@@ -9,6 +9,7 @@ interface McpConnectFormProps {
   error: string | null;
   onCancel: () => void;
   onSubmit: (credentials: Record<string, string>) => void;
+  submitLabel?: string;
 }
 
 export function McpConnectForm({
@@ -17,6 +18,7 @@ export function McpConnectForm({
   error,
   onCancel,
   onSubmit,
+  submitLabel = 'Connect',
 }: McpConnectFormProps): ReactElement {
   const [values, setValues] = useState<Record<string, string>>({});
 
@@ -88,7 +90,7 @@ export function McpConnectForm({
           )}
         >
           {isPending && <Loader2 className='size-3.5 animate-spin' aria-hidden />}
-          {isPending ? 'Verifying…' : 'Connect'}
+          {isPending ? 'Verifying…' : submitLabel}
         </button>
       </div>
     </form>

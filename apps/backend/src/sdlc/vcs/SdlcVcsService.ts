@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
   ACLAuditEventType,
   ACLAuditTargetType,
@@ -45,6 +45,7 @@ import { deleteCredentialTx } from '@/bypassAcl/transactions/SdlcVcsService';
 import { performRepositoryCheckTx } from '@/bypassAcl/transactions/SdlcVcsService';
 import { performRepositoryCheckTx2 } from '@/bypassAcl/transactions/SdlcVcsService';
 import { invalidateCredentialTx } from '@/bypassAcl/transactions/SdlcVcsService';
+import type { Db as DbClient, DbOrTx } from '@/database/db';
 
 const ACCESS_REFRESH_CHUNK = 5;
 
@@ -53,7 +54,7 @@ export const PROVIDER_LABEL: Record<VcsProvider, string> = {
   BITBUCKET_SERVER: 'Bitbucket',
 };
 
-type Db = PrismaClient | Prisma.TransactionClient;
+type Db = DbOrTx;
 
 export interface RepositoryRow {
   id: string;
@@ -88,7 +89,7 @@ export class SdlcVcsService implements SdlcVcs {
   private readonly github = new GitHubVcsAdapter();
   private readonly bitbucket = new Map<string, BitbucketServerVcsAdapter>();
 
-  constructor(readonly prisma: PrismaClient = DatabaseClient.getInstance()) {}
+  constructor(readonly prisma: DbClient = DatabaseClient.getInstance()) {}
 
   parseRepositoryUrl(url: string): ParsedRepository {
     try {

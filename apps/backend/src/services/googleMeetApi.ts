@@ -3,7 +3,7 @@
  * makes Meet transcribe a meeting automatically.
  *
  * Calls are made as one user, with their Google Calendar connection's access token
- * (scopes: GOOGLE_MEET_TRANSCRIPT_SCOPES in routes/calendarOAuth.ts). Google only
+ * (scopes: GOOGLE_MEET_TRANSCRIPT_SCOPES in api/calendar/oauth/oauth.controller.ts). Google only
  * shows a user the records of meetings they organise, and only the organiser can
  * change a meeting's settings.
  *

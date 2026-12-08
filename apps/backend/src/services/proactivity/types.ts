@@ -3,6 +3,26 @@
  * pipeline from the database and Redis, so the policy itself never reads either.
  */
 
+import type { UnreadableString } from '@xyne/shared';
+
+/**
+ * A message's sealed text, in the forms the policy reads, each built by compose next to the
+ * plaintext (snapshot.ts): the backend never reads it.
+ */
+export interface SealedMessageText {
+  /** No visible text (a fact). */
+  empty: boolean;
+  /** The stored content, for the draft task. */
+  content: UnreadableString;
+  /** As plain text, cut to the policy's limit with an ellipsis (policy `clip`). */
+  clip: UnreadableString;
+  /** `clip`, with quote runs collapsed and backticks as quotes (policy `clean`). */
+  clean: UnreadableString;
+}
+
+/** A message's text: plain (tests, replay), or sealed. */
+export type MessageText = string | SealedMessageText;
+
 /** What a channel admin chose. SHADOW runs everything and posts nothing. */
 export type ProactivityMode = 'OFF' | 'ANSWER' | 'SHADOW';
 
@@ -26,8 +46,8 @@ export interface NewMessage {
   tagsAgent: boolean;
   /** @mentions people: they get longer to answer first. */
   mentionsPeople: boolean;
-  /** Plain text, mentions rendered as @Name. */
-  text: string;
+  /** Whether it has visible text (a fact): the policy reads only that of a new message. */
+  hasText: boolean;
   createdAt: number;
 }
 
@@ -91,7 +111,7 @@ export interface SnapshotMessage {
   senderId: string;
   senderName: string;
   fromAgent: boolean;
-  text: string;
+  text: MessageText;
   at: number;
 }
 

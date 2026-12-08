@@ -1,7 +1,7 @@
-import { PrismaClient } from '@prisma/client';
 import { FormFieldType } from '@xyne/shared';
 import { FieldInfo, FieldType, AvailableFields, getPrismaModelName, isSupportedEntityType, isValidFormEntityType } from './types';
 import {logger} from '@/utils/logger';
+import type { Db } from '@/database/db';
 
 const FORM_FIELD_TYPE_MAPPING: Record<FormFieldType, FieldType> = {
   STRING: 'string',
@@ -132,9 +132,9 @@ function extractFieldsFromModel(modelName: string): FieldInfo[] {
 
 export class GenericFieldRegistry {
   private static instance: GenericFieldRegistry | null = null;
-  private prisma: PrismaClient;
+  private prisma: Db;
 
-  private constructor(prisma: PrismaClient) {
+  private constructor(prisma: Db) {
     this.prisma = prisma;
   }
 
@@ -145,7 +145,7 @@ export class GenericFieldRegistry {
     await initSchemaCache();
   }
 
-  static getInstance(prisma: PrismaClient): GenericFieldRegistry {
+  static getInstance(prisma: Db): GenericFieldRegistry {
     if (!GenericFieldRegistry.instance) {
       GenericFieldRegistry.instance = new GenericFieldRegistry(prisma);
     }
@@ -212,6 +212,7 @@ export class GenericFieldRegistry {
           filterable: true,
           aggregatable,
           description: `Custom field: ${resolvedName}`,
+          ...(rawFieldType === 'STRING' && { exactMatchOnly: true }),
         });
       }
 

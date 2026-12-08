@@ -4,8 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ActivityType, MessageType, TicketStageRequestStatus } from '@xyne/shared';
 import { randomUUID } from 'crypto';
 import { lockTicketStageName } from '@/bypassAcl/rowLockServices';
-
-
+import type { DbTx } from '@/database/db';
 
 export function maybeCreateEntryApprovalRequestTx(ticket: any, targetStageId: string, landedStageName: string, targetStageName: string | null, actorId: string, actorName: any) {
   return transaction(['Ticket', 'TicketStageRequest'], 'maybeCreateEntryApprovalRequest: locks the ticket row and creates the stage-entry approval request atomically so two concurrent moves cannot both create one; tx is not ACL-wrapped', db, tx =>
@@ -52,7 +51,7 @@ export function maybeCreateEntryApprovalRequestTx(ticket: any, targetStageId: st
  * mid-UPDATE on this same ticket, rather than racing it.
  */
 export async function claimEntryApprovalRequest(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   ticket: { id: string; conversationId: string; workspaceId: string },
   stageId: string,
   landedStageName: string,

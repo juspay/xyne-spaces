@@ -1,10 +1,10 @@
-import type { Prisma } from '@prisma/client';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { radarExecutionService } from '@/services/radar/radarExecutionService';
 import { radarPrMergeResolver, type PrMergedEvent } from '@/services/radar/radarPrMergeResolver';
 import { asSystem, asService, rawQuery } from './base';
+import type { DbTx } from '@/database/db';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -64,7 +64,7 @@ export function sweepRunLogsQuery(): Promise<void> {
  * pendingOn array in a single statement, so two concurrent dismissals cannot write back each
  * other's removal. The workspace, conversation and status predicates are written explicitly.
  */
-export async function removeExecutionItemPendingOn(tx: Prisma.TransactionClient, itemId: string, workspaceId: string, conversationId: string, actorId: string): Promise<number> {
+export async function removeExecutionItemPendingOn(tx: DbTx, itemId: string, workspaceId: string, conversationId: string, actorId: string): Promise<number> {
   return rawQuery(
     ['ExecutionItem'],
     'radar: array_remove of one actor from pendingOn so two concurrent dismissals cannot write back each other\'s removal',

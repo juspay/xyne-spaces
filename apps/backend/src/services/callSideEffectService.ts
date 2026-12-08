@@ -1,4 +1,3 @@
-import type { Call } from '@prisma/client';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
@@ -17,6 +16,7 @@ import {
   CallOrigin,
   isSilentChannelCall,
 } from '@xyne/shared';
+import type { DbCall } from '@/database/db';
 
 class CallSideEffectService {
     private logger = logger.child({ module: 'CallSideEffectService' });
@@ -265,7 +265,7 @@ class CallSideEffectService {
      * emits the Calls-dashboard analytics. Shared by the CallValidationWorker sweep and
      * the calls admin panel's force-end, so both leave the call in the same state.
      */
-    async endOrphanedCall(call: Call, reason: string): Promise<void> {
+    async endOrphanedCall(call: DbCall, reason: string): Promise<void> {
         const endedAt = new Date();
 
         await validateCallTx(call.id, endedAt, call.externalId, call.status, reason, call);

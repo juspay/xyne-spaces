@@ -1,10 +1,10 @@
-import { PrismaClient } from '@prisma/client';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
+import type { Db } from '@/database/db';
 
 const TAG = '[TicketTagDualWrite]';
 
-type PrismaLike = PrismaClient | Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
+type PrismaLike = Db | Omit<Db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
 
 /**
  * Dual-write helper: writes to both ticket_tags (old) and
@@ -18,7 +18,7 @@ export async function dualWriteTicketTag(
   tagName: string,
   prisma: PrismaLike = db,
 ): Promise<void> {
-  const ticket = await (prisma as PrismaClient).ticket.findUnique({
+  const ticket = await (prisma as Db).ticket.findUnique({
     where: { id: ticketId },
     select: { projectId: true, workspaceId: true },
   });
@@ -30,7 +30,7 @@ export async function dualWriteTicketTag(
 
   try {
     // Upsert project_tags (idempotent by unique projectId+name)
-    const projectTag = await (prisma as PrismaClient).projectTag.upsert({
+    const projectTag = await (prisma as Db).projectTag.upsert({
       where: { projectId_name: { projectId: ticket.projectId, name: tagName } },
       create: { name: tagName, projectId: ticket.projectId, workspaceId: ticket.workspaceId },
       update: {},
@@ -38,7 +38,7 @@ export async function dualWriteTicketTag(
     });
 
     // Insert ticket_tag_mapping (skip if already exists)
-    await (prisma as PrismaClient).ticketTagMapping.createMany({
+    await (prisma as Db).ticketTagMapping.createMany({
       data: [{ ticketId, tagId: projectTag.id, tagName, workspaceId: ticket.workspaceId }],
       skipDuplicates: true,
     });
@@ -57,7 +57,7 @@ export async function dualWriteTicketTags(
   tagNames: string[],
   prisma: PrismaLike = db,
 ): Promise<void> {
-  const ticket = await (prisma as PrismaClient).ticket.findUnique({
+  const ticket = await (prisma as Db).ticket.findUnique({
     where: { id: ticketId },
     select: { projectId: true, workspaceId: true },
   });
@@ -69,13 +69,13 @@ export async function dualWriteTicketTags(
 
   try {
     // Batch create project_tags
-    await (prisma as PrismaClient).projectTag.createMany({
+    await (prisma as Db).projectTag.createMany({
       data: tagNames.map(name => ({ name, projectId: ticket.projectId, workspaceId: ticket.workspaceId })),
       skipDuplicates: true,
     });
 
     // Fetch IDs
-    const projectTags = await (prisma as PrismaClient).projectTag.findMany({
+    const projectTags = await (prisma as Db).projectTag.findMany({
       where: { projectId: ticket.projectId, name: { in: tagNames } },
       select: { id: true, name: true },
     });
@@ -91,7 +91,7 @@ export async function dualWriteTicketTags(
       .filter((m): m is NonNullable<typeof m> => m !== null);
 
     if (mappings.length > 0) {
-      await (prisma as PrismaClient).ticketTagMapping.createMany({
+      await (prisma as Db).ticketTagMapping.createMany({
         data: mappings,
         skipDuplicates: true,
       });
@@ -112,7 +112,7 @@ export async function dualDeleteTicketTag(
   prisma: PrismaLike = db,
 ): Promise<void> {
   try {
-    await (prisma as PrismaClient).ticketTagMapping.deleteMany({
+    await (prisma as Db).ticketTagMapping.deleteMany({
       where: { ticketId, tagName },
     });
   } catch (error) {

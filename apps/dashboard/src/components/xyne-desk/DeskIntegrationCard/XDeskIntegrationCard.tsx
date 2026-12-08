@@ -1,7 +1,7 @@
 import { ReactElement, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SOCIAL_MEDIA_SOURCE_TYPE } from '@xyne/shared';
-import { Lock, LockOpen } from 'lucide-react';
+import { KeyRound, Lock, LockOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   addXAccount,
@@ -12,6 +12,7 @@ import {
   getXChatGuessesRemaining,
   getXErrorCode,
   reconnectXAccount,
+  updateXAppKeys,
   type XAccountStatus,
   type XAppKeys,
 } from '../../../services/clients/socialMediaDeskApi';
@@ -25,7 +26,6 @@ import { oauthPlatform, openOAuthUrl } from '../../../utils/oauthRedirect';
 import { xErrorMessage } from '../../../utils/xErrors';
 import { Dialog } from '../../ui/Dialog';
 import Button from '../../ui/Button';
-import { Checkbox } from '../../ui/Checkbox/Checkbox';
 import Input from '../../ui/Input';
 import { MultiAccountDeskCard } from './MultiAccountDeskCard';
 import {
@@ -51,8 +51,11 @@ function formatSyncedAt(iso: string | null): string | null {
   return Number.isNaN(at.getTime()) ? null : at.toLocaleString();
 }
 
-/** Which keys dialog is open: adding an account, or reconnecting one. */
-type KeysDialog = { mode: 'add' } | { mode: 'reconnect'; sourceId: string; label: string } | null;
+/** Which account is about to be authorized on X: a new one, or one to reconnect. */
+type ConnectDialog =
+  | { mode: 'add' }
+  | { mode: 'reconnect'; sourceId: string; label: string }
+  | null;
 
 interface XDeskIntegrationCardProps {
   channelId: string;
@@ -60,8 +63,8 @@ interface XDeskIntegrationCardProps {
 }
 
 /**
- * X on the shared multi-account card, plus what only X has: the customer's own app keys (asked
- * for when adding or reconnecting with different keys) and per-account XChat.
+ * X on the shared multi-account card, plus what only X has: the desk's own X app keys (one set,
+ * shared by all its accounts) and per-account XChat.
  */
 export const XDeskIntegrationCard = ({
   channelId,
@@ -84,10 +87,13 @@ export const XDeskIntegrationCard = ({
     enabled: isXDesk,
   });
 
-  const [keysDialog, setKeysDialog] = useState<KeysDialog>(null);
-  const [useNewKeys, setUseNewKeys] = useState(false);
-  const [keys, setKeys] = useState<XAppKeys>(EMPTY_X_APP_KEYS);
+  const [connectDialog, setConnectDialog] = useState<ConnectDialog>(null);
   const [isRedirecting, setIsRedirecting] = useState(false);
+
+  const [isKeysDialogOpen, setIsKeysDialogOpen] = useState(false);
+  const [keys, setKeys] = useState<XAppKeys>(EMPTY_X_APP_KEYS);
+  const [keysError, setKeysError] = useState<string | null>(null);
+  const [isSavingKeys, setIsSavingKeys] = useState(false);
 
   const [xchatTarget, setXchatTarget] = useState<{ sourceId: string; label: string } | null>(null);
   const [passcode, setPasscode] = useState('');
@@ -106,35 +112,48 @@ export const XDeskIntegrationCard = ({
     void queryClient.invalidateQueries({ queryKey: accountsQueryKey });
   };
 
-  const openKeysDialog = (dialog: Exclude<KeysDialog, null>): void => {
+  const openKeysDialog = (): void => {
     setKeys(EMPTY_X_APP_KEYS);
-    // Reconnecting an account with no stored keys needs new ones up front.
-    const storedKeys =
-      dialog.mode === 'reconnect' ? statusById.get(dialog.sourceId)?.hasAppKeys : true;
-    setUseNewKeys(storedKeys === false);
-    setKeysDialog(dialog);
+    setKeysError(null);
+    setIsKeysDialogOpen(true);
   };
   const closeKeysDialog = (): void => {
-    setKeysDialog(null);
+    setIsKeysDialogOpen(false);
     setKeys(EMPTY_X_APP_KEYS); // never keep secrets in state longer than needed
+    setKeysError(null);
+  };
+
+  const handleSaveKeys = async (): Promise<void> => {
+    setIsSavingKeys(true);
+    setKeysError(null);
+    try {
+      await updateXAppKeys(channelId, trimXAppKeys(keys));
+      closeKeysDialog();
+      refresh();
+      toast.success('X app keys updated for this desk.');
+    } catch (error) {
+      setKeysError(xErrorMessage(error, 'Failed to update the X app keys.'));
+    } finally {
+      setIsSavingKeys(false);
+    }
   };
 
   const handleContinueToX = async (): Promise<void> => {
-    if (!keysDialog) {
+    if (!connectDialog) {
       return;
     }
-    const app = useNewKeys ? trimXAppKeys(keys) : undefined;
     setIsRedirecting(true);
     try {
       const authUrl =
-        keysDialog.mode === 'add'
-          ? await addXAccount(channelId, oauthPlatform(), app)
-          : await reconnectXAccount(channelId, keysDialog.sourceId, oauthPlatform(), app);
-      closeKeysDialog();
+        connectDialog.mode === 'add'
+          ? await addXAccount(channelId, oauthPlatform())
+          : await reconnectXAccount(channelId, connectDialog.sourceId, oauthPlatform());
+      setConnectDialog(null);
       openOAuthUrl(authUrl);
     } catch (error) {
       if (getXErrorCode(error) === 'x_keys_required') {
-        setUseNewKeys(true);
+        setConnectDialog(null);
+        openKeysDialog();
       }
       toast.error(xErrorMessage(error, 'Failed to start X authorization.'));
     } finally {
@@ -202,8 +221,6 @@ export const XDeskIntegrationCard = ({
     toast.success(`XChat turned off for ${label}.`);
   };
 
-  const canContinueToX = !useNewKeys || isXAppKeysComplete(keys);
-
   return (
     <MultiAccountDeskCard
       trackCategory={TRACK}
@@ -231,9 +248,9 @@ export const XDeskIntegrationCard = ({
       ]}
       errorMessage={xErrorMessage}
       onReconnect={(account, label) =>
-        openKeysDialog({ mode: 'reconnect', sourceId: account.id, label })
+        setConnectDialog({ mode: 'reconnect', sourceId: account.id, label })
       }
-      onAdd={() => openKeysDialog({ mode: 'add' })}
+      onAdd={() => setConnectDialog({ mode: 'add' })}
       onChanged={refresh}
       accountDetails={account => {
         const status = statusById.get(account.id);
@@ -276,76 +293,74 @@ export const XDeskIntegrationCard = ({
         );
       }}
       notice={
-        accountsFailed && (
-          <div className='flex items-center justify-between gap-3 rounded-md border border-border p-3 text-xs text-muted-foreground'>
-            <span>Could not load XChat and sync status for these accounts.</span>
+        <>
+          <div className='flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3'>
+            <div className='min-w-0'>
+              <p className='text-sm font-medium text-foreground'>X app keys</p>
+              <p className='text-xs text-muted-foreground'>
+                Used by every account on this desk. Update them if you regenerate them in the X
+                Developer Console.
+              </p>
+            </div>
             <Button
               type='button'
               variant='outline'
               size='sm'
-              loading={accountsLoading}
-              onClick={() => void refetchAccounts()}
+              onClick={openKeysDialog}
               data-track-category={TRACK}
-              data-track-name='retry-x-accounts'
+              data-track-name='update-x-app-keys'
             >
-              Retry
+              <KeyRound size={14} />
+              Update keys
             </Button>
           </div>
-        )
+          {accountsFailed && (
+            <div className='flex items-center justify-between gap-3 rounded-md border border-border p-3 text-xs text-muted-foreground'>
+              <span>Could not load XChat and sync status for these accounts.</span>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                loading={accountsLoading}
+                onClick={() => void refetchAccounts()}
+                data-track-category={TRACK}
+                data-track-name='retry-x-accounts'
+              >
+                Retry
+              </Button>
+            </div>
+          )}
+        </>
       }
     >
       <Dialog
-        open={keysDialog !== null}
-        onOpenChange={open => !open && closeKeysDialog()}
-        title={keysDialog?.mode === 'reconnect' ? `Reconnect ${keysDialog.label}` : 'Add X account'}
+        open={connectDialog !== null}
+        onOpenChange={open => !open && setConnectDialog(null)}
+        title={
+          connectDialog?.mode === 'reconnect' ? `Reconnect ${connectDialog.label}` : 'Add X account'
+        }
         description='Authorize an X account for this desk.'
       >
         <div className='flex flex-col gap-4 p-5'>
           <div>
             <h2 className='text-base font-semibold text-foreground'>
-              {keysDialog?.mode === 'reconnect' ? `Reconnect ${keysDialog.label}` : 'Add X account'}
+              {connectDialog?.mode === 'reconnect'
+                ? `Reconnect ${connectDialog.label}`
+                : 'Add X account'}
             </h2>
             <p className='mt-1 text-sm text-muted-foreground'>
-              {keysDialog?.mode === 'reconnect'
-                ? `Sign in to ${keysDialog.label} on x.com first — X authorizes whichever account is signed in.`
+              {connectDialog?.mode === 'reconnect'
+                ? `Sign in to ${connectDialog.label} on x.com first — X authorizes whichever account is signed in.`
                 : 'Sign in to the X account you want to add on x.com first — X authorizes whichever account is signed in.'}
             </p>
           </div>
-
-          <div className='flex flex-col gap-1'>
-            <Checkbox
-              checked={useNewKeys}
-              onChange={setUseNewKeys}
-              label='Use different X app keys'
-              size='sm'
-              data-track-category={TRACK}
-              data-track-name='toggle-x-new-keys'
-            />
-            <span className='pl-6 text-xs text-muted-foreground'>
-              {keysDialog?.mode === 'reconnect'
-                ? 'Only needed if you regenerated the keys in the X Developer Console.'
-                : "Leave unchecked to use this desk's X app."}
-            </span>
-          </div>
-
-          {useNewKeys && (
-            <XAppKeysFields
-              idPrefix='x-desk-keys'
-              value={keys}
-              onChange={setKeys}
-              showSetupSteps={false}
-              trackCategory={TRACK}
-            />
-          )}
-
           <div className='flex justify-end gap-2'>
-            <Button type='button' variant='outline' onClick={closeKeysDialog}>
+            <Button type='button' variant='outline' onClick={() => setConnectDialog(null)}>
               Cancel
             </Button>
             <Button
               type='button'
               loading={isRedirecting}
-              disabled={!canContinueToX}
               onClick={() => void handleContinueToX()}
               data-track-category={TRACK}
               data-track-name='continue-to-x'
@@ -354,6 +369,58 @@ export const XDeskIntegrationCard = ({
             </Button>
           </div>
         </div>
+      </Dialog>
+
+      <Dialog
+        open={isKeysDialogOpen}
+        onOpenChange={open => !open && !isSavingKeys && closeKeysDialog()}
+        title='Update X app keys'
+        description='Replace the X app keys used by every account on this desk.'
+      >
+        <form
+          className='flex flex-col gap-4 p-5'
+          onSubmit={event => {
+            event.preventDefault();
+            void handleSaveKeys();
+          }}
+        >
+          <div>
+            <h2 className='text-base font-semibold text-foreground'>Update X app keys</h2>
+            <p className='mt-1 text-sm text-muted-foreground'>
+              The new keys replace the current ones for every account using this X app, on this desk
+              and others in this workspace. Update them right after regenerating: an account whose X
+              login renews before that is disconnected and must be reconnected. To switch to a
+              different X app, disconnect all accounts on this desk first.
+            </p>
+          </div>
+          <XAppKeysFields
+            idPrefix='x-desk-keys'
+            value={keys}
+            onChange={setKeys}
+            showSetupSteps={false}
+            trackCategory={TRACK}
+          />
+          {keysError && <p className='text-xs text-destructive'>{keysError}</p>}
+          <div className='flex justify-end gap-2'>
+            <Button
+              type='button'
+              variant='outline'
+              disabled={isSavingKeys}
+              onClick={closeKeysDialog}
+            >
+              Cancel
+            </Button>
+            <Button
+              type='submit'
+              loading={isSavingKeys}
+              disabled={!isXAppKeysComplete(keys)}
+              data-track-category={TRACK}
+              data-track-name='save-x-app-keys'
+            >
+              Update keys
+            </Button>
+          </div>
+        </form>
       </Dialog>
 
       <Dialog

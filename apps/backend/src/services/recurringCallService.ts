@@ -1,7 +1,6 @@
 import rruleLib from 'rrule';
 const { RRule } = rruleLib;
 import { v4 as uuidv4 } from 'uuid';
-import { type Call, type Prisma } from '@prisma/client';
 import { CallOrigin, CallType, RecurringCallSeriesStatus } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
@@ -16,6 +15,7 @@ import { replenishInstanceBufferTx } from '@/bypassAcl/transactions/recurringCal
 import { regenerateFutureInstancesTx } from '@/bypassAcl/transactions/recurringCallService';
 import { scheduleJobsForNextInstanceTx } from '@/bypassAcl/transactions/recurringCallService';
 import { cancelSeriesTx } from '@/bypassAcl/transactions/recurringCallService';
+import type { DbCall, DbTx } from '@/database/db';
 import { deleteSeriesTx } from '@/bypassAcl/transactions/recurringCallService';
 
 // Number of milliseconds to buffer recurring call instances ahead of time (60 days)
@@ -71,7 +71,7 @@ export class RecurringCallService {
     startsAt: Date,
     endsAt: Date,
     notifyParticipants: boolean,
-    tx: Prisma.TransactionClient,
+    tx: DbTx,
     scheduleJobs = true,
     callUpdatesChannel?: string | null,
   ): Promise<string> {
@@ -188,7 +188,7 @@ export class RecurringCallService {
     afterDate: Date,
     inclusive: boolean,
     notifyParticipants: boolean,
-    tx: Prisma.TransactionClient,
+    tx: DbTx,
   ): Promise<string | null> {
     const recurringSeries = await repositories.recurringCallSeries.findById(seriesId, tx);
 
@@ -331,7 +331,7 @@ export class RecurringCallService {
    * status checks; `context` labels the calendar push for tracing.
    */
   async cancelScheduledCall(
-    call: Pick<Call, 'id' | 'externalId' | 'recurringSeriesId' | 'endsAt'>,
+    call: Pick<DbCall, 'id' | 'externalId' | 'recurringSeriesId' | 'endsAt'>,
     context: string,
   ): Promise<void> {
     // Remove Bull jobs for this instance

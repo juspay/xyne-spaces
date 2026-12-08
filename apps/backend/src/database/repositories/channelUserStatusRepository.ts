@@ -1,9 +1,9 @@
-import { ChannelUserStatus, PrismaClient } from '@prisma/client';
 import { BaseRepository } from './base';
 import { QueryOptions } from '@/types/database';
 import { withWorkspaceScope } from '@/database/tenant/context';
+import type { Db, DbChannelUserStatus } from '@/database/db';
 
-type TransactionClient = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
+type TransactionClient = Parameters<Parameters<Db['$transaction']>[0]>[0];
 
 export interface CreateChannelUserStatusInput {
   channelId: string;
@@ -31,7 +31,7 @@ export interface ChannelUserStatusFilters {
   includeDeleted?: boolean;
 }
 
-export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatus, CreateChannelUserStatusInput, UpdateChannelUserStatusInput> {
+export class ChannelUserStatusRepository extends BaseRepository<DbChannelUserStatus, CreateChannelUserStatusInput, UpdateChannelUserStatusInput> {
   constructor() {
     super('channelUserStatus')
   }
@@ -61,7 +61,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
   /**
    * Create a new channel user status record
    */
-  async create(data: CreateChannelUserStatusInput): Promise<ChannelUserStatus> {
+  async create(data: CreateChannelUserStatusInput): Promise<DbChannelUserStatus> {
     const now = new Date();
     const lastViewedAt = data.lastViewedAt ?? now;
     const conversationSeenCutoffAt = await this.getConversationSeenCutoffAt(
@@ -84,7 +84,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
     });
   }
 
-    async findById(id: string): Promise<ChannelUserStatus | null> {
+    async findById(id: string): Promise<DbChannelUserStatus | null> {
       return await this.db.channelUserStatus.findUnique({
         where: { 
           id,
@@ -93,9 +93,9 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
       });
     }
   
-    async findMany(options?: QueryOptions): Promise<ChannelUserStatus[]>;
-    async findMany(filters?: ChannelUserStatusFilters): Promise<ChannelUserStatus[]>;
-    async findMany(optionsOrFilters?: QueryOptions | ChannelUserStatusFilters): Promise<ChannelUserStatus[]> {
+    async findMany(options?: QueryOptions): Promise<DbChannelUserStatus[]>;
+    async findMany(filters?: ChannelUserStatusFilters): Promise<DbChannelUserStatus[]>;
+    async findMany(optionsOrFilters?: QueryOptions | ChannelUserStatusFilters): Promise<DbChannelUserStatus[]> {
       const filters = optionsOrFilters as ChannelUserStatusFilters;
       const where: any = {};
   
@@ -130,7 +130,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
   /**
    * Find status by channel and user (excluding soft deleted)
    */
-  async findByChannelAndUser(channelId: string, userId: string): Promise<ChannelUserStatus | null> {
+  async findByChannelAndUser(channelId: string, userId: string): Promise<DbChannelUserStatus | null> {
     return this.db.channelUserStatus.findFirst({
       where: {
         channelId,
@@ -143,7 +143,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
   /**
    * Update status record
    */
-  async update(id: string, data: UpdateChannelUserStatusInput): Promise<ChannelUserStatus> {
+  async update(id: string, data: UpdateChannelUserStatusInput): Promise<DbChannelUserStatus> {
     return this.db.channelUserStatus.update({
       where: { id },
       data: {
@@ -161,7 +161,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
     userId: string,
     data: UpdateChannelUserStatusInput,
     tx: TransactionClient
-  ): Promise<ChannelUserStatus> {
+  ): Promise<DbChannelUserStatus> {
     const now = new Date();
     const lastViewedAt = data.lastViewedAt ?? now;
     const conversationSeenCutoffAt = await this.getConversationSeenCutoffAt(channelId, lastViewedAt);
@@ -202,7 +202,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
     lastViewedAt: Date,
     lastViewedConversationId: string | undefined,
     tx: TransactionClient
-  ): Promise<ChannelUserStatus> {
+  ): Promise<DbChannelUserStatus> {
     const now = new Date();
     const viewedAt = lastViewedAt ?? now;
     const conversationSeenCutoffAt = await this.getConversationSeenCutoffAt(channelId, viewedAt);
@@ -214,7 +214,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
     }, tx);
   }
 
-  async findParticipant(channelId: string, userId: string): Promise<ChannelUserStatus | null> {
+  async findParticipant(channelId: string, userId: string): Promise<DbChannelUserStatus | null> {
     return await this.db.channelUserStatus.findUnique({
       where: {
         channelId_userId: {
@@ -228,7 +228,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
   /**
    * Toggle starred status
    */
-  async toggleStarred(channelId: string, userId: string): Promise<ChannelUserStatus> {
+  async toggleStarred(channelId: string, userId: string): Promise<DbChannelUserStatus> {
     const existing = await this.findByChannelAndUser(channelId, userId);
     if (!existing) {
       throw new Error('Channel user status not found');
@@ -247,7 +247,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
     userId: string,
     isClosed: boolean,
     tx: TransactionClient
-  ): Promise<ChannelUserStatus> {
+  ): Promise<DbChannelUserStatus> {
     return this.upsert(channelId, userId, {
       isClosed,
     }, tx);
@@ -279,7 +279,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
   async findByUserAndChannels(
     userId: string,
     channelIds: string[]
-  ): Promise<ChannelUserStatus[]> {
+  ): Promise<DbChannelUserStatus[]> {
     return this.db.channelUserStatus.findMany({
       where: {
         userId,
@@ -293,7 +293,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
   /**
    * Get all statuses for a channel
    */
-  async findByChannel(channelId: string): Promise<ChannelUserStatus[]> {
+  async findByChannel(channelId: string): Promise<DbChannelUserStatus[]> {
     return this.db.channelUserStatus.findMany({
       where: {
         channelId,
@@ -304,7 +304,7 @@ export class ChannelUserStatusRepository extends BaseRepository<ChannelUserStatu
   /**
    * Delete status record
    */
-  async delete(id: string): Promise<ChannelUserStatus> {
+  async delete(id: string): Promise<DbChannelUserStatus> {
     return await this.db.channelUserStatus.delete({
       where: { id },
     });

@@ -1,4 +1,4 @@
-import { Ticket, StageTransition } from '@prisma/client';
+import { StageTransition } from '@prisma/client';
 import { ActivitySource } from '@/types/ticket';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -11,6 +11,7 @@ import {
   etaSignalsFromResult,
 } from '@/services/etaManagement';
 import { transitionTicketTx } from '@/bypassAcl/transactions/ticketStageTransitionService';
+import type { DbTicket } from '@/database/db';
 
 export const prisma = DatabaseClient.getInstance();
 
@@ -25,7 +26,7 @@ interface TransitionOptions {
 interface TransitionResult {
   success: boolean;
   // null only on the failure path (e.g. ticket not found). Callers must check `success` first.
-  ticket: Ticket | null;
+  ticket: DbTicket | null;
   transition?: StageTransition;
   requiresApproval?: boolean;
   approvalRequestId?: string;

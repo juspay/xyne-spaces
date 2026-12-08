@@ -1,4 +1,3 @@
-import type { Request, Response } from 'express';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { convertMarkdownToBlockNote } from '@/services/canvasService';
@@ -14,15 +13,16 @@ const isUnfilled = (blocks: unknown[]): boolean =>
 /** A failure whose message is safe to show in the canvas body. */
 class CanvasFailure extends Error {}
 
-/** Terminal callback for a dispatched canvas generation. Mirrors
+/** Terminal callback for a dispatched canvas generation (POST
+ *  /api/internal/desk-canvas/callback/:canvasId, api/internal/s2s.controller.ts). Mirrors
  *  handleDeskReportCallback: claw always gets a 200 once the run's fate is
  *  recorded, so it never retries a deterministic failure. */
 export async function handleDeskThreadCanvasCallback(
-  req: Request<{ canvasId: string }>,
-  res: Response
-): Promise<void> {
-  const { canvasId } = req.params;
-  const payload = (req.body ?? {}) as Record<string, unknown>;
+  params: { canvasId: string },
+  body: unknown
+): Promise<{ success: true; persisted: boolean }> {
+  const { canvasId } = params;
+  const payload = (body ?? {}) as Record<string, unknown>;
   const status = typeof payload['status'] === 'string' ? payload['status'] : undefined;
 
   logger.info('[DeskThreadCanvas] callback received', { canvasId, status });
@@ -51,8 +51,7 @@ export async function handleDeskThreadCanvasCallback(
     });
     if (!canvas) {
       logger.warn('[DeskThreadCanvas] callback: canvas not found — dropping', { canvasId });
-      res.json({ success: true, persisted: false });
-      return;
+      return { success: true, persisted: false };
     }
     author = canvas.createdBy;
 
@@ -73,8 +72,7 @@ export async function handleDeskThreadCanvasCallback(
       logger.warn('[DeskThreadCanvas] callback: canvas already has content — dropping', {
         canvasId,
       });
-      res.json({ success: true, persisted: false });
-      return;
+      return { success: true, persisted: false };
     }
     const blocks = await convertMarkdownToBlockNote(markdown, existingBlocks);
     if (blocks.length === 0) throw new CanvasFailure('Markdown produced no blocks');
@@ -83,7 +81,7 @@ export async function handleDeskThreadCanvasCallback(
     }
 
     logger.info('[DeskThreadCanvas] callback: canvas persisted', { canvasId });
-    res.json({ success: true, persisted: true });
+    return { success: true, persisted: true };
   } catch (err) {
     logger.warn('[DeskThreadCanvas] callback: marking failed', { canvasId, status, error: err });
     // Mark failed and 200 — the fate is decided; a 500 would invite claw to retry
@@ -93,6 +91,6 @@ export async function handleDeskThreadCanvasCallback(
     } catch (markErr) {
       logger.error('[DeskThreadCanvas] failed even to mark FAILED', { canvasId, error: markErr });
     }
-    res.json({ success: true, persisted: false });
+    return { success: true, persisted: false };
   }
 }

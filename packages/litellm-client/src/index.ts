@@ -1,10 +1,12 @@
-import { Agent, fetch as undiciFetch } from "undici";
+import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 
 // LiteLLM completions are non-streaming here: the gateway can send response
 // headers only after generating the full completion. Disable undici's default
 // headers/body timeouts so the caller's per-attempt timeout is the sole clock.
 // A genuinely unreachable gateway still fails quickly during connection setup.
-const llmDispatcher = new Agent({
+// Honors HTTPS_PROXY/NO_PROXY: an explicit dispatcher bypasses NODE_USE_ENV_PROXY,
+// and stacks whose egress goes through a proxy cannot reach the gateway directly.
+const llmDispatcher = new EnvHttpProxyAgent({
   headersTimeout: 0,
   bodyTimeout: 0,
   connectTimeout: 10_000,

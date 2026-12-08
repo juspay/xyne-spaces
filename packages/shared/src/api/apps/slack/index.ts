@@ -182,7 +182,61 @@ function slackRead<A extends z.ZodType, P extends string>(path: P, args: A) {
   };
 }
 
+/**
+ * conversations.history / conversations.replies: stored messages, whose `text` (the message's
+ * content) and files' names are sealed, opened as the answer goes out.
+ */
+const slackStoredFile = z.object({
+  id: z.string(),
+  name: unreadableString(),
+  title: unreadableString(),
+  filetype: z.string(),
+  size: z.number(),
+  mimetype: z.string(),
+  url_private: z.string(),
+  permalink: z.string(),
+});
+const slackStoredMessage = z.object({
+  type: z.literal('message'),
+  ts: z.string(),
+  user: z.string().optional(),
+  text: unreadableString(),
+  thread_ts: z.string().nullable().optional(),
+  files: z.array(slackStoredFile).optional(),
+});
+const slackStoredMessages = z.object({
+  ok: z.literal(true),
+  messages: z.array(slackStoredMessage),
+  has_more: z.boolean(),
+  response_metadata: z.object({ next_cursor: z.string() }).optional(),
+});
+const conversationsHistoryArgs = z.object({ channel: z.string().min(1, 'channel is required'), limit: slackListLimit, cursor: z.string().optional() });
+const conversationsRepliesArgs = z.object({
+  channel: z.string().min(1, 'channel is required'),
+  ts: z.string().min(1, 'ts is required'),
+  limit: slackListLimit,
+  cursor: z.string().optional(),
+});
+
+/** slackRead for the stored-message reads: the same GET / POST pair, with their answer. */
+function slackMessagesRead<A extends z.ZodType, P extends string>(path: P, args: A) {
+  return {
+    get: defineRoute({ method: 'GET', path, query: args, response: slackStoredMessages }),
+    post: defineRoute({ method: 'POST', path, body: args as z.ZodType, response: slackStoredMessages }) as unknown as RouteContract<
+      'POST',
+      P,
+      undefined,
+      undefined,
+      A,
+      typeof slackStoredMessages,
+      undefined
+    >,
+  };
+}
+
 const authTest = slackRead('/auth.test', z.object({}));
+const conversationsHistory = slackMessagesRead('/conversations.history', conversationsHistoryArgs);
+const conversationsReplies = slackMessagesRead('/conversations.replies', conversationsRepliesArgs);
 const conversationsInfo = slackRead('/conversations.info', conversationsInfoArgs);
 const conversationsList = slackRead('/conversations.list', conversationsListArgs);
 const usersInfo = slackRead('/users.info', usersInfoArgs);
@@ -221,6 +275,10 @@ export const slack = route('/slack', {
   },
   authTestGet: authTest.get,
   authTestPost: authTest.post,
+  conversationsHistoryGet: conversationsHistory.get,
+  conversationsHistoryPost: conversationsHistory.post,
+  conversationsRepliesGet: conversationsReplies.get,
+  conversationsRepliesPost: conversationsReplies.post,
   conversationsInfoGet: conversationsInfo.get,
   conversationsInfoPost: conversationsInfo.post,
   conversationsListGet: conversationsList.get,

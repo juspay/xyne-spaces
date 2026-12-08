@@ -1,5 +1,6 @@
-import type { PrismaClient } from '@prisma/client';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
+import type { Db } from '@/database/db';
+import type { SealedPart, SealedText } from '@/services/encryption/egress';
 
 export interface SdlcContextLinkTarget {
   targetType: string;
@@ -7,11 +8,13 @@ export interface SdlcContextLinkTarget {
 }
 
 export async function resolveAuthorizedSdlcLinkedContext(
-  prisma: PrismaClient,
+  prisma: Db,
   links: SdlcContextLinkTarget[],
   userId: string,
   workspaceId: string
-): Promise<string[]> {
+): Promise<SealedText[]> {
+  // Each entry is a SealedText (plain parts and sealed values, kept apart): sealed columns stay
+  // boxes until the LLM call sends them.
   const values = await Promise.all(
     links.map(async (link) => {
       if (!(await canAccessLinkedEntity(prisma, link.targetType, link.targetId, userId, workspaceId))) {
@@ -21,39 +24,39 @@ export async function resolveAuthorizedSdlcLinkedContext(
       switch (link.targetType) {
         case 'MESSAGE': {
           const value = await prisma.message.findUnique({ where: { messageId: link.targetId } });
-          return value ? `Message ${value.messageId}: ${value.content}` : null;
+          return value ? [`Message ${value.messageId}: `, value.content] : null;
         }
         case 'CONVERSATION': {
           const value = await prisma.conversation.findUnique({
             where: { conversationId: link.targetId },
             include: { messages: { orderBy: { createdAt: 'asc' }, take: 200 } },
           });
-          return value
-            ? `Conversation ${value.conversationId}:\n${value.messages.map((item) => item.content).join('\n')}`
-            : null;
+          if (!value) return null;
+          const lines: SealedPart[] = value.messages.flatMap((item, index) => (index === 0 ? [item.content] : ['\n', item.content]));
+          return [`Conversation ${value.conversationId}:\n`, ...lines];
         }
         case 'EMAIL': {
           const value = await prisma.email.findUnique({ where: { id: link.targetId } });
-          return value ? `Email ${value.subject}:\n${value.body}` : null;
+          return value ? [`Email ${value.subject}:\n${value.body}`] : null;
         }
         case 'TICKET': {
           const value = await prisma.ticket.findUnique({ where: { id: link.targetId } });
-          return value ? `Ticket ${value.xyneId} ${value.title}:\n${value.description}` : null;
+          return value ? [`Ticket ${value.xyneId} ${value.title}:\n`, value.description] : null;
         }
         case 'CANVAS': {
           const value = await prisma.canvas.findUnique({ where: { id: link.targetId } });
           if (!value) return null;
           const markdown = await convertBlockNoteToMarkdown(value.content as unknown[]);
-          return `Canvas ${value.title}:\n${markdown}`;
+          return ['Canvas ', value.title, `:\n${markdown}`];
         }
         case 'CHANNEL': {
           const value = await prisma.channel.findUnique({ where: { id: link.targetId } });
-          return value ? `Channel: ${value.name}` : null;
+          return value ? [`Channel: ${value.name}`] : null;
         }
         case 'CALL': {
           const value = await prisma.call.findUnique({ where: { id: link.targetId } });
           return value
-            ? `Call ${value.title || value.externalId}:\n${value.aiSummary || value.transcript || value.description || ''}`
+            ? ['Call ', value.title ?? value.externalId, ':\n', value.aiSummary ?? (value.transcript || value.description || '')]
             : null;
         }
         case 'RECORDING': {
@@ -62,16 +65,16 @@ export async function resolveAuthorizedSdlcLinkedContext(
             include: { call: { select: { title: true, transcript: true, aiSummary: true } } },
           });
           return value
-            ? `Recording ${value.name || value.id} (${value.call.title || 'Call'}):\n${value.call.aiSummary || value.call.transcript || ''}`
+            ? [`Recording ${value.name || value.id} (`, value.call.title ?? 'Call', '):\n', value.call.aiSummary ?? (value.call.transcript || '')]
             : null;
         }
         case 'ATTACHMENT': {
           const value = await prisma.messageAttachment.findUnique({ where: { id: link.targetId } });
-          return value ? `Attachment ${value.originalFilename}: ${value.url}` : null;
+          return value ? ['Attachment ', value.originalFilename, `: ${value.url}`] : null;
         }
         case 'PULL_REQUEST': {
           const value = await prisma.pullRequests.findUnique({ where: { id: link.targetId } });
-          return value ? `Pull request ${value.prUrl} (${value.status})` : null;
+          return value ? [`Pull request ${value.prUrl} (${value.status})`] : null;
         }
         default:
           return null;
@@ -79,11 +82,11 @@ export async function resolveAuthorizedSdlcLinkedContext(
     })
   );
 
-  return values.filter((value): value is string => Boolean(value));
+  return values.filter((value): value is SealedPart[] => value !== null);
 }
 
 async function canAccessLinkedEntity(
-  prisma: PrismaClient,
+  prisma: Db,
   type: string,
   id: string,
   userId: string,

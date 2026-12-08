@@ -428,7 +428,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
       data-slash-command-artifact-message-id={messageId}
     >
       <div className='flex items-center gap-2 px-4 pt-4 text-xs'>
-        <span className='rounded border border-orange-200 bg-orange-50 px-2 py-0.5 font-bold text-orange-600 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-400'>
+        <span className='rounded border border-warning/30 bg-warning/10 px-2 py-0.5 font-bold text-warning'>
           {definition.badge}
         </span>
         <span className='min-w-0 truncate text-muted-foreground'>
@@ -510,7 +510,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
               className='inline-flex h-10 items-center gap-2 rounded-lg bg-muted px-3 text-sm font-medium text-muted-foreground'
               aria-live='polite'
             >
-              <span className='size-2.5 animate-pulse rounded-full bg-orange-500 motion-reduce:animate-none' />
+              <span className='size-2.5 animate-pulse rounded-full bg-warning motion-reduce:animate-none' />
               <PhoneDefault className='size-4' />
               <span>Call live{activeDuration ? ` · ${activeDuration}` : ''}</span>
             </div>

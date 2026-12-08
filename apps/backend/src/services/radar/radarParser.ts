@@ -1,5 +1,9 @@
+import { UnreadableString } from '@xyne/shared';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import type { SealedChatMessage } from '@/services/encryption/egress';
+import { chatCompletion } from '@/services/llm/llmTransport';
+import { JoinedSealed, type ShapedSealed, sealedJson, shaped } from '@/services/llm/sealedPrompt';
 import { logLLMCallStart } from '@/agents/agentLogger';
 import { formatErrors, validate } from '@/services/entityExtraction/pipeline';
 
@@ -20,7 +24,11 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export interface ParserWindowMessage {
   id: string;
   author: { id: string; name: string };
-  text: string;
+  /**
+   * Plain (a merge notice), a sealed message body, or a body joined with its attachment names
+   * (`joined`): sealed text is cut and placed by the prompt's compose, never read here.
+   */
+  text: string | UnreadableString | ShapedSealed | JoinedSealed;
   /** Users explicitly @mentioned in this message — the only legal pending_on sources. */
   mentions: Array<{ id: string; name: string }>;
   timestamp_iso: string;
@@ -243,55 +251,54 @@ Output:
  "operations":[{"op":"create","tempId":"t1","title":"Share the deploy logs","contextSummary":"A asked B for the deploy logs.","requestedBy":["u_a"],"pendingOn":["u_b"],"sourceMessageId":"m_50","reason":"Direct request to B; open_items is empty so nothing already covers it."},
                {"op":"resolve","itemId":"t1","sourceMessageId":"m_51","reason":"B attached the logs that were asked for."}]}`;
 
-interface LiteLLMResponse {
-  choices?: Array<{ message?: { content?: string } }>;
-}
-
 /**
- * One LiteLLM /chat/completions call. Plain fetch, mirroring
- * services/messageClassification — single-shot, no tools.
+ * One LiteLLM /chat/completions call through chatCompletion (the user message holds sealed
+ * message text). Single-shot, no tools; temperature 0, glm's thinking off, 429s backed off.
  */
 async function callLiteLLM(
   auth: { apiKey: string; baseUrl: string; keyName: string },
   model: string,
-  messages: Array<{ role: string; content: string }>,
+  messages: readonly SealedChatMessage[],
+  workspaceId: string | undefined,
 ): Promise<string> {
-  const url = `${auth.baseUrl.replace(/\/$/, '')}/chat/completions`;
   const supportsThinkingToggle = /glm/i.test(model);
 
   logLLMCallStart(AGENT_NAME, model, auth.keyName);
 
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.apiKey}`,
-      },
-      body: JSON.stringify({
+    try {
+      const { content } = await chatCompletion({
+        credential: { baseUrl: auth.baseUrl, apiKey: auth.apiKey },
         model,
         messages,
-        // State transitions want determinism, not variety.
-        temperature: 0,
-        ...(supportsThinkingToggle && { chat_template_kwargs: { enable_thinking: false } }),
-      }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-
-    if (response.status === 429 && attempt < RATE_LIMIT_MAX_RETRIES) {
+        ...(workspaceId ? { workspaceId } : {}),
+        options: {
+          // State transitions want determinism, not variety.
+          temperature: 0,
+          ...(supportsThinkingToggle && { chat_template_kwargs: { enable_thinking: false } }),
+        },
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        operation: AGENT_NAME,
+      });
+      return content;
+    } catch (error) {
+      const rateLimited = error instanceof Error && error.message.endsWith('answered 429');
+      if (!rateLimited || attempt >= RATE_LIMIT_MAX_RETRIES) throw error;
       const waitMs = Math.min(30_000, 1500 * 2 ** attempt) + Math.floor(Math.random() * 500);
       logger.warn(`${TAG} Rate limited, backing off`, { attempt: attempt + 1, waitMs, model });
-      await response.body?.cancel();
       await sleep(waitMs);
-      continue;
     }
-
-    if (!response.ok) {
-      throw new Error(`LiteLLM error: ${response.status} ${(await response.text()).slice(0, 500)}`);
-    }
-    const data = (await response.json()) as LiteLLMResponse;
-    return data.choices?.[0]?.message?.content ?? '';
   }
+}
+
+/** A message's text cut to the per-message cap; sealed text is cut inside the prompt's compose. */
+function capText(text: ParserWindowMessage['text']): ParserWindowMessage['text'] {
+  if (typeof text === 'string') return text.slice(0, MAX_MESSAGE_TEXT_CHARS);
+  if (text instanceof UnreadableString) return shaped(text, { maxLength: MAX_MESSAGE_TEXT_CHARS });
+  if (!(text instanceof JoinedSealed)) {
+    return shaped(text.value, { ...(text.steps ? { steps: text.steps } : {}), maxLength: Math.min(text.maxLength ?? MAX_MESSAGE_TEXT_CHARS, MAX_MESSAGE_TEXT_CHARS) });
+  }
+  return new JoinedSealed(text.parts, Math.min(text.maxLength ?? MAX_MESSAGE_TEXT_CHARS, MAX_MESSAGE_TEXT_CHARS));
 }
 
 /** Tolerates code fences, <think> traces and surrounding prose around the JSON. */
@@ -317,7 +324,8 @@ function tryParseJson(raw: string): { ok: true; value: unknown } | { ok: false; 
     const sliced = attempt(cleaned.slice(start, end + 1));
     if (sliced) return sliced;
   }
-  return { ok: false, error: cleaned.slice(0, 200) || '(empty response)' };
+  // Never the reply itself (it is logged and fed back as the error): its size only.
+  return { ok: false, error: cleaned ? `no JSON object in ${cleaned.length} chars` : '(empty response)' };
 }
 
 class RadarParser {
@@ -351,6 +359,8 @@ class RadarParser {
     contextMessages: ParserWindowMessage[] = [],
     pass?: ParserPass,
     semanticCheck?: SemanticCheck,
+    /** The workspace the messages belong to: their sealed text is under its keys. */
+    workspaceId?: string,
   ): Promise<ParsedTransitions> {
     const { apiKey, baseUrl, keyName } = this.resolveAuth();
 
@@ -363,24 +373,27 @@ class RadarParser {
       open_items: openItems,
       new_messages: newMessages.map(m => ({
         ...m,
-        text: m.text.slice(0, MAX_MESSAGE_TEXT_CHARS),
+        text: capText(m.text),
       })),
       context_messages: contextMessages.map(m => ({
         ...m,
-        text: m.text.slice(0, MAX_MESSAGE_TEXT_CHARS),
+        text: capText(m.text),
       })),
       known_users: knownUsers,
       ...(pass ?? {}),
     };
 
-    const messages = [
+    // The input holds sealed message text: it is printed as JSON by a compose (one sealed value).
+    if (!workspaceId) throw new Error('Radar parser: the workspace is required (message text is sealed)');
+    const userContent = await sealedJson(input, { workspaceId, indent: 2 });
+    const messages: SealedChatMessage[] = [
       {
         role: 'system',
         content:
           `${SYSTEM_PROMPT}\n\nRespond with JSON only — no prose, no code fences — ` +
           `matching this JSON Schema:\n${JSON.stringify(TRANSITIONS_SCHEMA)}`,
       },
-      { role: 'user', content: JSON.stringify(input, null, 2) },
+      { role: 'user', content: userContent },
     ];
 
     let lastError = '';
@@ -389,7 +402,7 @@ class RadarParser {
     // Two separate budgets: schema repairs keep their cap, and the single
     // semantic round-trip never eats into it.
     for (;;) {
-      const raw = await callLiteLLM({ apiKey, baseUrl, keyName }, model, messages);
+      const raw = await callLiteLLM({ apiKey, baseUrl, keyName }, model, messages, workspaceId);
       const parsed = tryParseJson(raw);
 
       if (parsed.ok) {

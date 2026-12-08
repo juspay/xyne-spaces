@@ -26,6 +26,7 @@ export interface TicketField {
   name: string;
   type:
     | 'text'
+    | 'number'
     | 'select'
     | 'multiselect'
     | 'date'
@@ -52,6 +53,8 @@ export const mapFromFormFieldType = (fieldType: FormFieldType): TicketField['typ
   switch (fieldType) {
     case FormFieldType.STRING:
       return 'text';
+    case FormFieldType.NUMBER:
+      return 'number';
     case FormFieldType.SINGLE_SELECT:
       return 'select';
     case FormFieldType.MULTI_SELECT:
@@ -76,6 +79,8 @@ export const mapToFormFieldType = (type: TicketField['type']): FormFieldType => 
   switch (type) {
     case 'text':
       return FormFieldType.STRING;
+    case 'number':
+      return FormFieldType.NUMBER;
     case 'select':
       return FormFieldType.SINGLE_SELECT;
     case 'multiselect':

@@ -78,6 +78,7 @@ overrides:
   'uuid@7': 11.1.1
   'uuid@8': 11.1.1
   'uuid@9': 11.1.1
+  websocket-driver: 0.8.0
   'zod@4': 4.6.6
   'ws@6': 6.2.6
   'ws@7': 7.5.13

@@ -1,9 +1,10 @@
 import { DatabaseClient } from '../client';
-import { Email, Prisma } from '@prisma/client';
+import { Email } from '@prisma/client';
 import { EmailType } from '@xyne/shared';
 import { withWorkspaceScope } from '../tenant/context';
 import { syncTicketEmailCount } from '../syncTicketEmailCount';
 import { normalizeRfcMessageId, normalizeRfcMessageIds } from '@/utils/emailRfcMessageId';
+import type { DbTx } from '@/database/db';
 
 export class EmailRepository {
   private db = DatabaseClient.getInstance();
@@ -27,7 +28,7 @@ export class EmailRepository {
     clientVersionName?: string;
     clientVersionCode?: string;
     createdAt?: Date;
-  }, tx?: Prisma.TransactionClient, options?: { workspaceId?: string }): Promise<Email> {
+  }, tx?: DbTx, options?: { workspaceId?: string }): Promise<Email> {
     const db = tx ?? this.db;
     const rfcMessageId = normalizeRfcMessageId(data.rfcMessageId);
     const workspaceId = options?.workspaceId ?? (await db.channel.findUnique({
@@ -272,7 +273,7 @@ export class EmailRepository {
     channelId: string,
     externalMessageId: string,
     rfcMessageId?: string | null,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<{ count: number }> {
     const normalized = normalizeRfcMessageId(rfcMessageId);
     if (!normalized) return { count: 0 };

@@ -1,4 +1,6 @@
+import type { UnreadableString } from '@xyne/shared';
 import { config } from '@/config/env';
+import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
 
 export interface ClawSyncOrgPayload {
@@ -14,7 +16,8 @@ export interface ClawSyncWorkspacePayload {
   spacesOrgId: string;
   name?: string | null;
   orgName?: string | null;
-  description?: string | null;
+  /** The workspace description (sealed): opened only by the egress gateway. */
+  description?: UnreadableString | null;
   createdBySpacesUserId?: string | null;
   status?: string;
 }
@@ -59,14 +62,18 @@ class ClawSpacesSyncClient {
   }
 
   async syncWorkspace(payload: ClawSyncWorkspacePayload): Promise<unknown> {
-    return this.post('/workspace', payload);
+    return this.post('/workspace', payload, payload.spacesWorkspaceId);
   }
 
   async syncUser(payload: ClawSyncUserPayload): Promise<unknown> {
     return this.post('/user', payload);
   }
 
-  private async post(path: string, payload: unknown): Promise<unknown> {
+  /**
+   * POST to claw-auth's spaces-sync API: through the egress gateway's claw-spaces target when it
+   * is on (a sealed value in the payload is opened only there), direct otherwise.
+   */
+  private async post(path: string, payload: unknown, workspaceId?: string): Promise<unknown> {
     const baseUrl = config.aiProvisioning.xyneClawAuthInternalUrl.replace(/\/+$/, '');
     if (!baseUrl) {
       throw new ClawSpacesSyncError('XYNE_CLAW_AUTH_INTERNAL_URL is not configured', {
@@ -80,25 +87,19 @@ class ClawSpacesSyncClient {
       });
     }
 
-    const controller = new AbortController();
-    const timeout = setTimeout(
-      () => controller.abort(),
-      config.aiProvisioning.requestTimeoutMs,
-    );
-
+    const clawPath = `/claw/api/v1/internal/spaces-sync${path}`;
     try {
-      const response = await fetch(`${baseUrl}/claw/api/v1/internal/spaces-sync${path}`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-s2s-key': config.aiProvisioning.s2sKey,
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
+      const response = await sendExternal({
+        operation: `claw-spaces-sync${path}`,
+        inCluster: true,
+        direct: { url: `${baseUrl}${clawPath}`, headers: { 'x-s2s-key': config.aiProvisioning.s2sKey } },
+        body: payload,
+        ...(workspaceId ? { workspaceId } : {}),
+        timeoutMs: config.aiProvisioning.requestTimeoutMs,
       });
 
-      const responseBody = await this.safeParseBody(response);
-      if (!response.ok) {
+      const responseBody = response.body;
+      if (response.status < 200 || response.status >= 300) {
         throw new ClawSpacesSyncError(
           `Claw spaces sync ${path} failed with ${response.status}: ${this.summarizeBody(responseBody)} request=${this.summarizePayload(payload)}`,
           {
@@ -129,26 +130,13 @@ class ClawSpacesSyncClient {
         url: `${baseUrl}/claw/api/v1/internal/spaces-sync${path}`,
         method: 'POST',
         payload: this.summarizePayload(payload),
-        error: String(error),
+        error: errorMessage,
       });
 
       throw new ClawSpacesSyncError(
         `Claw spaces sync ${path} request failed: ${errorMessage}`,
         { retryable: true, cause: error },
       );
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-
-  private async safeParseBody(response: Response): Promise<unknown> {
-    const text = await response.text();
-    if (!text) return null;
-
-    try {
-      return JSON.parse(text);
-    } catch {
-      return text;
     }
   }
 

@@ -1,5 +1,14 @@
 import type { SlashCommandArtifactClosed } from '@xyne/shared';
-import React, { JSX, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  JSX,
+  Suspense,
+  lazy,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getArtifactApp } from '../../../services/claw/artifactAppsService';
@@ -42,9 +51,10 @@ import { useUsers } from '../../../hooks/useUsers';
 import { GroupHoverWrapper } from '../../ui/GroupMentionPopover/GroupMentionPopover';
 import { LinkHoverCard } from '../LinkHoverCard/LinkHoverCard';
 import { getUserDisplayNameById } from '../../../utils/userDisplayName';
-import { ToolOutputRenderer } from '../../Charts';
 import type { ToolOutput as GeniusToolOutput } from '../../../types/toolOutput';
 import { cn } from '../../../utils/classNames';
+import { isUndecryptableMessage } from '../../../utils/undecryptableMessage';
+import { UndecryptableMessage } from '../UndecryptableMessage/UndecryptableMessage';
 import { isElectronApp, isElectronStandaloneWindow } from '../../../utils/electronApp';
 import { openLink } from '../../../utils/openLink';
 import { logger, Event } from '../../../utils/logger';
@@ -61,6 +71,8 @@ import { withWorkspacePrefix } from '../../../hooks/useShareableOrigin';
 import { formatChannelLabel } from '../ChatDirectory/ChatDirectory.utils';
 import { useReportExpandedToMessage } from '../ExpandableMessage/ExpandableMessageContext';
 import { discussionTitleOfBody } from '../ChatInput/ChatInput.utils';
+
+const ToolOutputRenderer = lazy(() => import('../../Charts/ToolOutputRenderer'));
 
 interface RenderMessageWithHTMLProps {
   message: string;
@@ -1121,10 +1133,12 @@ const parseNode = (
               {toolOutput.description}
             </div>
           )}
-          <ToolOutputRenderer
-            toolOutput={toolOutput}
-            className={toolOutput.singleStat ? '' : 'border border-border rounded-lg'}
-          />
+          <Suspense fallback={null}>
+            <ToolOutputRenderer
+              toolOutput={toolOutput}
+              className={toolOutput.singleStat ? '' : 'border border-border rounded-lg'}
+            />
+          </Suspense>
         </div>
       );
     } catch {
@@ -1449,7 +1463,7 @@ const parseNode = (
   return React.createElement(tag, props, ...children);
 };
 
-export const RenderMessageWithHTML: React.FC<RenderMessageWithHTMLProps> = ({
+const RenderMessageWithHTMLContent: React.FC<RenderMessageWithHTMLProps> = ({
   message,
   showEdited = false,
   isSystemMessage: _isSystemMessage = false,
@@ -1471,6 +1485,9 @@ export const RenderMessageWithHTML: React.FC<RenderMessageWithHTMLProps> = ({
   const artifactSenderId = slashCommandArtifactContext?.senderId;
   const artifactCreatedAt = slashCommandArtifactContext?.createdAt;
   const artifactSurface = slashCommandArtifactContext?.surface;
+  // The close lives in message metadata, so it is the only field here that changes after send.
+  const artifactClosedAt = slashCommandArtifactContext?.closed?.closedAt;
+  const artifactClosedBy = slashCommandArtifactContext?.closed?.closedBy;
   const artifactContext = useMemo<RenderMessageWithHTMLProps['slashCommandArtifactContext']>(
     () =>
       hasArtifactContext
@@ -1479,9 +1496,21 @@ export const RenderMessageWithHTML: React.FC<RenderMessageWithHTMLProps> = ({
             ...(artifactSenderId !== undefined && { senderId: artifactSenderId }),
             ...(artifactCreatedAt !== undefined && { createdAt: artifactCreatedAt }),
             ...(artifactSurface !== undefined && { surface: artifactSurface }),
+            ...(artifactClosedAt !== undefined &&
+              artifactClosedBy !== undefined && {
+                closed: { closedAt: artifactClosedAt, closedBy: artifactClosedBy },
+              }),
           }
         : undefined,
-    [hasArtifactContext, artifactChannelId, artifactSenderId, artifactCreatedAt, artifactSurface],
+    [
+      hasArtifactContext,
+      artifactChannelId,
+      artifactSenderId,
+      artifactCreatedAt,
+      artifactSurface,
+      artifactClosedAt,
+      artifactClosedBy,
+    ],
   );
 
   const parsedContent = useMemo<React.ReactNode[]>(() => {
@@ -1597,3 +1626,10 @@ export const RenderMessageWithHTML: React.FC<RenderMessageWithHTMLProps> = ({
 
   return <div className='message-html-root jp-message-html'>{contentWithEdited}</div>;
 };
+
+export const RenderMessageWithHTML: React.FC<RenderMessageWithHTMLProps> = props =>
+  isUndecryptableMessage(props.message) ? (
+    <UndecryptableMessage />
+  ) : (
+    <RenderMessageWithHTMLContent {...props} />
+  );

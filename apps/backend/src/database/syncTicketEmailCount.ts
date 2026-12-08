@@ -1,7 +1,7 @@
-import { Prisma } from '@prisma/client';
+import type { DbTx } from '@/database/db';
 
 export async function syncTicketEmailCount(
-  db: Prisma.TransactionClient,
+  db: DbTx,
   conversationId: string,
 ): Promise<void> {
   const count = await db.email.count({ where: { conversationId } });

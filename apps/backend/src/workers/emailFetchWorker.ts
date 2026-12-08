@@ -16,6 +16,9 @@ import {
 import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
 import { getHttpStatus } from '@/services/googleService';
 import { seedSyncCursor } from '@/services/syncCursorRecovery';
+import { runExclusiveMailboxSync } from '@/services/gmailMailboxLock';
+import { isPollableSource, POLL_CATCH_UP_OPTIONS, type CatchUpOptions } from '@/integrations/adapters/google/mailboxPoll';
+import { config } from '@/config/env';
 import { toGooglePlayErrorResponse } from '@/integrations/adapters/social-media/google-play/client';
 import { db } from '@/database/client';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
@@ -23,6 +26,11 @@ import { isPlainAddress } from '@/services/dlResolver';
 import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 
 const externalSourceRepo = new ExternalSourceRepository();
+
+// How long a reconnect catch-up waits for a poll of the same mailbox to finish.
+const MAILBOX_LOCK_WAIT_MS = 60_000;
+// A manual fetch must run, so it waits longer.
+const FETCH_LOCK_WAIT_MS = 5 * 60_000;
 
 const DL_MEMBER_SYNC_SOURCE = /^(google|microsoft)-dl-sync--/;
 
@@ -77,6 +85,27 @@ class EmailFetchWorker {
   private async processCursorCatchup(
     job: Bull.Job<CursorCatchupJobData>,
   ): Promise<void> {
+    if (config.google.pubsubDeliveryMode !== 'poll') {
+      await this.runCursorCatchup(job);
+      return;
+    }
+    // In poll mode the poller syncs the same mailbox, so take its lock.
+    const run = await runExclusiveMailboxSync(
+      job.data.sourceId,
+      shouldContinue => this.runCursorCatchup(job, { ...POLL_CATCH_UP_OPTIONS, shouldContinue }),
+      { waitMs: MAILBOX_LOCK_WAIT_MS },
+    );
+    if (!run.acquired) {
+      logger.info('[EMAIL-FETCH-WORKER] Catchup: the poller is syncing this mailbox — skipping', {
+        sourceId: job.data.sourceId,
+      });
+    }
+  }
+
+  private async runCursorCatchup(
+    job: Bull.Job<CursorCatchupJobData>,
+    options?: CatchUpOptions,
+  ): Promise<void> {
     const { sourceId, watchHistoryId, requesterUserId } = job.data;
     if (!/^\d+$/.test(watchHistoryId)) {
       logger.warn(`[EMAIL-FETCH-WORKER] Catchup: invalid watchHistoryId on job ${job.id} — skipping`);
@@ -110,7 +139,7 @@ class EmailFetchWorker {
 
     const adapter = adapterRegistry.getAdapter(source.sourceType);
     try {
-      const result = await catchUpEmailSource(workspaceId, source, adapter, cursor);
+      const result = await catchUpEmailSource(workspaceId, source, adapter, cursor, options);
 
       logger.info(
         `[EMAIL-FETCH-WORKER] Catchup done — source ${source.name}: processed=${result.processed} new=${result.newTickets} skipped=${result.skipped} errors=${result.errors?.length ?? 0}`,
@@ -199,7 +228,15 @@ class EmailFetchWorker {
     try {
       // Background job → open a tenant scope from the source's workspaceId so ingested
       // emails/drafts/assignments get workspaceId stamped instead of leaking NULL.
-      result = await refetchEmailSource(source.workspaceId, adapter, source, options);
+      const fetch = () => refetchEmailSource(source.workspaceId, adapter, source, options);
+      if (config.google.pubsubDeliveryMode === 'poll' && isPollableSource(source)) {
+        // A poll in the middle could open a second ticket for a thread this is importing.
+        const run = await runExclusiveMailboxSync(source.id, fetch, { waitMs: FETCH_LOCK_WAIT_MS });
+        if (!run.acquired) throw new Error('This mailbox is still syncing. Try the fetch again in a few minutes.');
+        result = run.value;
+      } else {
+        result = await fetch();
+      }
     } catch (error) {
       if (isDlMemberSync && this.isFinalAttempt(job)) {
         await this.cleanupDlMemberSyncSource(source.id, source.workspaceId);

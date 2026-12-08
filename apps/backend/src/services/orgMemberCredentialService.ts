@@ -1,5 +1,5 @@
-import { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
+import type { DbTx } from '@/database/db';
 
 /**
  * Returns the stored password hash for a member from OrgMemberCredential, or null when none is set.
@@ -31,7 +31,7 @@ export interface SetPasswordHashInput {
  */
 export async function setPasswordHash(
   input: SetPasswordHashInput,
-  tx?: Prisma.TransactionClient,
+  tx?: DbTx,
 ): Promise<void> {
   const client = tx ?? db;
   await client.orgMemberCredential.upsert({

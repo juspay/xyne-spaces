@@ -1,9 +1,10 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { AttachmentEntityType } from '@xyne/shared';
 import { rawQuery } from './base';
 import type { FilteredMessage } from '@/database/repositories/analyticsRepository';
+import type { Db, DbTx } from '@/database/db';
 
-type AnalyticsClient = PrismaClient | Prisma.TransactionClient;
+type AnalyticsClient = Db | DbTx;
 
 /**
  * Relocated from database/repositories/analyticsRepository's chatAttachmentsFrom. A shared FROM +

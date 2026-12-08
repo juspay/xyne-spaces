@@ -1,13 +1,14 @@
 import * as XLSX from 'xlsx';
-import type { Ticket, Board, Project, Channel, User } from '@prisma/client';
+import type { Board, Project } from '@prisma/client';
+import type { DbChannel, DbTicket, DbUser } from '@/database/db';
 
-export interface TicketExportTicket extends Ticket {
+export interface TicketExportTicket extends DbTicket {
   board: Board & { project: Project | null };
   project: Project | null;
-  channel: Channel | null;
-  assignee: User | null;
-  createdByUser: User | null;
-  updatedByUser: User | null;
+  channel: DbChannel | null;
+  assignee: DbUser | null;
+  createdByUser: DbUser | null;
+  updatedByUser: DbUser | null;
   tags: { id: string; name: string }[];
   group?: { id: string; name: string } | null;
   customFields: Record<string, string | number | Date | null | undefined>;

@@ -1,0 +1,125 @@
+import { route } from '../../enc-contracts/api-route.js';
+import { z } from 'zod';
+import { claw } from './claw/index.js';
+import { unreadableString } from '../../enc-contracts/unreadable-string.js';
+
+// ─── Canvases (/canvas/...): dashboard login. ────────────────────────────────────────────
+// A canvas's labels, @mention notifications, a canvas made from markdown, and a file uploaded
+// into a canvas (multipart). Claw's routes are `claw` (/canvas/claw/...).
+//
+// The query and bodies are open here (each field `unknown`): the controller checks them itself,
+// in the order it always has (labels: after the canvas access check), with its own answers.
+
+const canvasId = z.object({ canvasId: z.string() });
+
+/** A canvas label; `createdAt` is epoch milliseconds. */
+const canvasLabel = z.object({
+  id: z.string(),
+  canvasId: z.string(),
+  name: z.string(),
+  createdAt: z.number(),
+});
+
+/** `/canvas`: canvas labels, mentions, create and file upload. Key order is the mount order. */
+export const canvas = route('/canvas', {
+  /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
+  claw,
+  /** Label names used on the workspace's canvases (`query` filters; `offset`/`limit` page, limit max 100, default 50). */
+  labelSuggestions: {
+    method: 'GET',
+    path: '/labels/suggestions',
+    query: z.object({ query: z.unknown().optional(), offset: z.unknown().optional(), limit: z.unknown().optional() }),
+    response: z.object({ labels: z.array(z.string()), offset: z.number(), limit: z.number() }),
+  },
+  /** Labels of the canvases in `canvasIds` (comma-separated; up to 200), keyed by the id asked for. */
+  labels: {
+    method: 'GET',
+    path: '/labels',
+    query: z.object({ canvasIds: z.unknown().optional() }),
+    response: z.object({ labels: z.record(z.string(), z.array(canvasLabel)) }),
+  },
+  /** Adds labels (`names`, 1 to 20) to a canvas the caller can edit; existing ones are returned as they are. */
+  addLabels: {
+    method: 'POST',
+    path: '/:canvasId/labels',
+    params: canvasId,
+    body: z.object({ names: z.unknown().optional() }),
+    response: z.object({ labels: z.array(canvasLabel) }),
+  },
+  /** Removes labels (`labelIds`, 1 to 20) from a canvas the caller can edit. */
+  removeLabels: {
+    method: 'DELETE',
+    path: '/:canvasId/labels',
+    params: canvasId,
+    body: z.object({ labelIds: z.unknown().optional() }),
+    response: z.object({ success: z.literal(true) }),
+  },
+  /** One @mention picked in a canvas or its comments: notifies the user or group members who can see the canvas. */
+  mentions: {
+    method: 'POST',
+    path: '/:canvasId/mentions',
+    params: canvasId,
+    // Checked by the handler (its own 400 with zod's `flatten()`), before the access check.
+    body: z.unknown(),
+    // `skippedReason`: a direct comment mention of a user who cannot open the canvas (nobody notified).
+    response: z.object({ success: z.literal(true), notified: z.number(), skippedReason: z.literal('no_canvas_access').optional() }),
+  },
+  /**
+   * The canvas's content as Markdown, when the caller can view it (the SDK's
+   * GET /canvases/:canvasId/markdown). `title` is sealed (Canvas.title).
+   */
+  markdown: {
+    method: 'GET',
+    path: '/:canvasId/markdown',
+    params: canvasId,
+    response: z.object({ id: z.string(), title: unreadableString(), markdown: z.string(), url: z.string() }),
+  },
+  /** Replaces the canvas's content with `markdown`, when the caller can edit it (the SDK's PATCH). The controller checks the body. */
+  updateMarkdown: {
+    method: 'PATCH',
+    path: '/:canvasId/markdown',
+    params: canvasId,
+    body: z.unknown(),
+    response: z.object({ id: z.string(), title: unreadableString(), url: z.string() }),
+  },
+  /** A new canvas from `title` and `markdown`, owned by the caller (201). */
+  create: {
+    method: 'POST',
+    path: '/create',
+    body: z.object({
+      title: z.unknown().optional(),
+      markdown: z.unknown().optional(),
+      visibility: z.unknown().optional(),
+      channelId: z.unknown().optional(),
+      sdlcFolderId: z.unknown().optional(),
+    }),
+    response: z.object({
+      id: z.string(),
+      title: z.string(),
+      url: z.string(),
+      visibility: z.enum(['PUBLIC', 'PRIVATE']),
+      channelId: z.string().nullable(),
+    }),
+  },
+  /**
+   * A file (multipart field `file`) stored as an attachment of canvas `canvasId`; `width` and
+   * `height` are the image/video size the client measured. The controller checks the fields
+   * (and removes the stored file when it refuses).
+   */
+  upload: {
+    method: 'POST',
+    path: '/upload',
+    body: z.object({
+      canvasId: z.unknown().optional(),
+      width: z.unknown().optional(),
+      height: z.unknown().optional(),
+    }),
+    response: z.object({
+      attachmentId: z.string(),
+      fileName: z.string(),
+      fileSize: z.number(),
+      mimeType: z.string(),
+      thumbnailUrl: z.string().nullable(),
+    }),
+  },
+});

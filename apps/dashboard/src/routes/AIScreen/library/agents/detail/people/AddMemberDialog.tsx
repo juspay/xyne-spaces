@@ -17,6 +17,10 @@ interface AddMemberDialogProps {
   existingUserIds: ReadonlySet<string>;
   defaultRole: AgentShareRole;
   saving: boolean;
+  /** Hide the role picker when the dialog picks people for something other than a share. */
+  hideRole?: boolean;
+  title?: string;
+  description?: string;
   onAdd: (user: ClawUser, role: AgentShareRole) => void;
 }
 
@@ -26,6 +30,9 @@ export function AddMemberDialog({
   existingUserIds,
   defaultRole,
   saving,
+  hideRole = false,
+  title = 'Add people',
+  description = 'Give someone access to this agent.',
   onAdd,
 }: AddMemberDialogProps): ReactElement {
   const { user } = useAuth();
@@ -58,8 +65,8 @@ export function AddMemberDialog({
     <V2Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title='Add people'
-      description='Give someone access to this agent.'
+      title={title}
+      description={description}
       testId='add-member-dialog'
       footer={
         <Button
@@ -89,15 +96,17 @@ export function AddMemberDialog({
             className='h-9 w-full rounded-[10px] border border-border bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
           />
         </div>
-        <BehaviourSelect
-          value={role}
-          options={ROLE_OPTIONS}
-          editable
-          disabled={saving}
-          label='Role for the person being added'
-          trackName='Agent detail v2: set new member role'
-          onChange={next => setRole(next as AgentShareRole)}
-        />
+        {!hideRole && (
+          <BehaviourSelect
+            value={role}
+            options={ROLE_OPTIONS}
+            editable
+            disabled={saving}
+            label='Role for the person being added'
+            trackName='Agent detail v2: set new member role'
+            onChange={next => setRole(next as AgentShareRole)}
+          />
+        )}
       </div>
 
       <div className={cn('w-full overflow-hidden rounded-2xl border border-border bg-card')}>

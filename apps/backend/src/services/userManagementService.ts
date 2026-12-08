@@ -1,8 +1,9 @@
 import { repositories } from '../database/repositories/index';
 import { aclService } from './aclService';
 import { getStorageService } from './storage';
-import { Prisma, PrismaClient } from '@prisma/client';
-import { GuestEntity, AccessType, WorkspaceRole } from '@xyne/shared';
+import { Prisma } from '@prisma/client';
+import { GuestEntity, AccessType, WorkspaceRole, UnreadableString, joinTextTemplate } from '@xyne/shared';
+import { composeSafe } from '@/services/encryption/compose';
 import { logger } from '../utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { config } from '@/config/env';
@@ -27,6 +28,7 @@ import {
 } from '../types/database';
 import { v4 as uuidv4 } from 'uuid';
 import { revokeGuestEntityAccessTx } from '@/bypassAcl/transactions/userManagementService';
+import type { Db, DbUser } from '@/database/db';
 
 const DIRECTORY_USER_SELECT = {
   id: true,
@@ -35,7 +37,7 @@ const DIRECTORY_USER_SELECT = {
   status: true,
 } satisfies Prisma.UserSelect;
 
-export type DirectoryUser = Prisma.UserGetPayload<{ select: typeof DIRECTORY_USER_SELECT }>;
+export type DirectoryUser = DbUser<{ select: typeof DIRECTORY_USER_SELECT }>;
 
 /**
  * User Management Service
@@ -63,7 +65,7 @@ function unresolvedEntityName(entityType: string): string {
 
 export class UserManagementService {
   private static instance: UserManagementService;
-  prisma: PrismaClient;
+  prisma: Db;
 
   private constructor() {
     this.prisma = DatabaseClient.getInstance();
@@ -314,7 +316,7 @@ export class UserManagementService {
       id: string;
       accessibleEntityId: string;
       accessibleEntityType: string;
-      entityName: string;
+      entityName: UnreadableString;
       createdAt: Date;
       invitedBy: string;
       invitedByName: string | null;
@@ -379,30 +381,46 @@ export class UserManagementService {
       id: string;
       accessibleEntityId: string;
       accessibleEntityType: string;
-      entityName: string;
+      entityName: UnreadableString;
       createdAt: Date;
       invitedBy: string;
       invitedByName: string | null;
     }>>();
 
-    for (const mapping of mappings) {
-      if (!guestUserMap.has(mapping.userId)) continue;
-      const entityName =
-        mapping.accessibleEntityType === GuestEntity.CHANNEL
-          ? channelNameById.get(mapping.accessibleEntityId)
-          : canvasTitleById.get(mapping.accessibleEntityId);
+    const guestMappings = mappings.filter(mapping => guestUserMap.has(mapping.userId));
+    // A canvas title is sealed, so the name is composed as a box for every row (the response field
+    // is unreadable); a missing or empty name falls back to the generic one.
+    const entityNames = await Promise.all(
+      guestMappings.map(async mapping => {
+        const fallback = unresolvedEntityName(mapping.accessibleEntityType);
+        const name =
+          mapping.accessibleEntityType === GuestEntity.CHANNEL
+            ? channelNameById.get(mapping.accessibleEntityId)
+            : canvasTitleById.get(mapping.accessibleEntityId);
+        const result = await composeSafe(
+          { template: joinTextTemplate, inputs: { parts: [name instanceof UnreadableString ? { sealed: name, fallback } : name || fallback] } },
+          { workspaceId },
+        );
+        // No `current` is passed, so the result is always a new value.
+        if (result.unchanged) throw new Error('guest entity name: compose returned unchanged without a current value');
+        return result.value;
+      }),
+    );
+
+    guestMappings.forEach((mapping, index) => {
+      const entityName = entityNames[index];
       const access = accessByUserId.get(mapping.userId) ?? [];
       access.push({
         id: mapping.id,
         accessibleEntityId: mapping.accessibleEntityId,
         accessibleEntityType: mapping.accessibleEntityType,
-        entityName: entityName ?? unresolvedEntityName(mapping.accessibleEntityType),
+        entityName,
         createdAt: mapping.createdAt,
         invitedBy: mapping.invitedBy,
         invitedByName: userMap.get(mapping.invitedBy)?.name ?? null,
       });
       accessByUserId.set(mapping.userId, access);
-    }
+    });
 
     return guestUsers
       .map(user => ({

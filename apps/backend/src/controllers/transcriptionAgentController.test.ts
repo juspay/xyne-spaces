@@ -26,15 +26,9 @@ jest.mock('@xyne/shared', () => ({
   TicketStatusV2: {},
 }));
 
-import type { Request, Response } from 'express';
 import { transcriptionAgentController } from './transcriptionAgentController';
 
-const session = async (body: Record<string, unknown>) => {
-  const res = { set: jest.fn(), status: jest.fn(), json: jest.fn() };
-  res.status.mockReturnValue(res);
-  await transcriptionAgentController.callSession({ params: { callId: 'room-1' }, body } as unknown as Request, res as unknown as Response);
-  return res;
-};
+const session = (body: Record<string, unknown>) => transcriptionAgentController.callSessionAnswer('room-1', body);
 const body = { publicKey: 'pk', dispatchId: 'd-1', transitKeyVersion: 2 };
 
 beforeEach(() => {
@@ -48,7 +42,7 @@ describe('POST /transcriptionAgent/:callId/session', () => {
     credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
     const res = await session(body);
     expect(credentialsForAgent).toHaveBeenCalledWith(expect.anything(), expect.any(Function), 2);
-    expect(res.json).toHaveBeenCalledWith({ success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc' });
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc' } });
     expect(sealKeyForAgent).not.toHaveBeenCalled();
   });
 
@@ -58,19 +52,19 @@ describe('POST /transcriptionAgent/:callId/session', () => {
     const res = await session({ publicKey: 'pk', dispatchId: 'd-1' });
     expect(credentialsForAgent).toHaveBeenCalledWith(expect.anything(), expect.any(Function), undefined);
     expect(sealKeyForAgent).toHaveBeenCalledWith('room-1', 'derived', 'pk');
-    expect(res.json).toHaveBeenCalledWith({ success: true, encrypted: true, sealedKey: { nonce: 'n', ciphertext: 'c' } });
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, sealedKey: { nonce: 'n', ciphertext: 'c' } } });
   });
 
   it('fetches no key for a dispatch the caller did not claim', async () => {
     claimAgentDispatch.mockResolvedValue('claimed');
     const res = await session(body);
-    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.status).toBe(403);
     expect(credentialsForAgent).not.toHaveBeenCalled();
   });
 
   it('rejects a transit key version that is not a positive integer', async () => {
     const res = await session({ ...body, transitKeyVersion: 0 });
-    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.status).toBe(400);
     expect(credentialsForAgent).not.toHaveBeenCalled();
   });
 });

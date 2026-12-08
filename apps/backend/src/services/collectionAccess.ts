@@ -1,6 +1,6 @@
-import { PrismaClient, Collection } from '@prisma/client';
 import { CollectionRole, IngestionStatus } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
+import type { Db, DbCollection } from '@/database/db';
 
 /**
  * Centralised collection-permission logic.
@@ -29,7 +29,7 @@ export interface AccessibleCollectionItem {
     updatedAt: Date;
 }
 
-export interface AccessibleCollectionNode extends Pick<Collection, 'id' | 'name' | 'description' | 'isPrivate' | 'ownerId' | 'scopeType' | 'scopeId' | 'parentId' | 'rootCollectionId'> {
+export interface AccessibleCollectionNode extends Pick<DbCollection, 'id' | 'name' | 'description' | 'isPrivate' | 'ownerId' | 'scopeType' | 'scopeId' | 'parentId' | 'rootCollectionId'> {
     effectiveRole: EffectiveRole;
     /** Channel display name resolved from scopeId when scopeType='CHANNEL'.
      *  Populated only on ROOT collection nodes — sub-folders inherit through the tree. */
@@ -58,7 +58,7 @@ function maxRole(a: CollectionRole | null, b: CollectionRole | null): Collection
     return ROLE_RANK[a] >= ROLE_RANK[b] ? a : b;
 }
 
-async function getUserGroupIds(db: PrismaClient, userId: string): Promise<string[]> {
+async function getUserGroupIds(db: Db, userId: string): Promise<string[]> {
     const rows = await db.userGroupMapping.findMany({
         where: { userId },
         select: { userGroupId: true },
@@ -66,7 +66,7 @@ async function getUserGroupIds(db: PrismaClient, userId: string): Promise<string
     return rows.map(r => r.userGroupId);
 }
 
-async function getUserChannelIds(db: PrismaClient, userId: string): Promise<string[]> {
+async function getUserChannelIds(db: Db, userId: string): Promise<string[]> {
     const rows = await db.channelParticipant.findMany({
         where: { userId },
         select: { channelId: true },
@@ -82,7 +82,7 @@ async function getUserChannelIds(db: PrismaClient, userId: string): Promise<stri
  */
 export async function resolveCollectionAccess(
     userId: string,
-    collection: Pick<Collection, 'ownerId' | 'isPrivate'> & {
+    collection: Pick<DbCollection, 'ownerId' | 'isPrivate'> & {
         permissions?: Array<{ userId: string | null; userGroupId: string | null; channelId?: string | null; role: CollectionRole }>;
     },
     options?: { userGroupIds?: string[]; userChannelIds?: string[] }

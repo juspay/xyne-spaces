@@ -56,11 +56,27 @@ export interface RouteContract<
   /** The route may answer with an HTML page: its controller returns `html(markup)`. */
   readonly html: boolean;
   /**
+   * The route may answer with a file (a download, an image, a PDF): its controller returns
+   * `file(body, { contentType, filename })`. Its JSON answers, if any, are still `response`.
+   */
+  readonly file: boolean;
+  /**
+   * The route may answer with a stream it writes itself (server-sent events, a long-running
+   * answer): its controller returns `stream(res => …)`. Its JSON answers, if any, are still `response`.
+   */
+  readonly stream: boolean;
+  /**
    * The cookies the route may set or clear, by name; a trailing `*` matches a prefix (the
    * per-workspace login cookie). Any other cookie is refused, so a review sees every route that
    * touches a cookie.
    */
   readonly cookies: readonly string[];
+  /**
+   * The answer goes to its caller exactly as stored: the framework's answer step neither
+   * re-encrypts nor refuses the storage ciphertext in it (framework/answerEncryption.ts). Only
+   * for a service caller that needs a stored value byte-for-byte (y-sweet's doc key).
+   */
+  readonly answerAsStored: boolean;
   readonly [routeBrand]: true;
 }
 
@@ -96,6 +112,8 @@ type RouteSpec<
   F,
   R extends boolean = false,
   H extends boolean = false,
+  FI extends boolean = false,
+  ST extends boolean = false,
 > = {
   method: M;
   /** The path under the router's prefix: `/info`, or `''` for the router's own address. */
@@ -109,8 +127,14 @@ type RouteSpec<
   redirect?: R;
   /** The route may answer with an HTML page (`html(markup)` in its controller). */
   html?: H;
+  /** The route may answer with a file (`file(body, …)` in its controller). */
+  file?: FI;
+  /** The route may answer with a stream it writes itself (`stream(res => …)` in its controller). */
+  stream?: ST;
   /** The cookies the route may set or clear, by name; a trailing `*` matches a prefix. */
   cookies?: readonly string[];
+  /** The answer goes to its caller exactly as stored (no answer-step re-encryption or refusal). */
+  answerAsStored?: boolean;
 } & FactsSpec<Body, F>;
 
 /**
@@ -135,29 +159,50 @@ function unreadableFieldsOf(body: unknown): string[] {
   return shape ? Object.entries(shape).filter(([, field]) => isUnreadableSchema(field)).map(([name]) => name) : [];
 }
 
-/** A field of an answer: object keys, and `[]` for every element of an array (`items`, `[]`, `text`). */
+/**
+ * A field of an answer: object keys, and `[]` for every element of an array (`items`, `[]`,
+ * `text`). A path ending in `@repeat:<n>` marks a recursive schema (`z.lazy`, e.g. a folder's
+ * `children` of the same shape): at that point every field found under the first `n` segments
+ * applies again, as deep as the answer goes.
+ */
 export type ResponseFieldPath = readonly string[];
+
+/** The segment that marks a recursive schema; `<n>` is the length of the path it repeats from. */
+export const REPEAT_SEGMENT_PREFIX = '@repeat:';
 
 const responsePaths = new WeakMap<object, ResponseFieldPath[]>();
 
-function collectUnreadable(schema: unknown, path: string[], out: ResponseFieldPath[]): void {
+function collectUnreadable(schema: unknown, path: string[], out: ResponseFieldPath[], ancestors: Map<unknown, number> = new Map()): void {
   if (isUnreadableSchema(schema)) {
     out.push(path);
     return;
   }
-  const def = (schema as { def?: { type?: string; innerType?: unknown; shape?: Record<string, unknown>; element?: unknown } } | undefined)?.def;
+  const def = (schema as { def?: { type?: string; innerType?: unknown; shape?: Record<string, unknown>; element?: unknown; getter?: () => unknown } } | undefined)?.def;
   switch (def?.type) {
+    case 'lazy': {
+      const inner = def.getter?.();
+      const repeatFrom = ancestors.get(inner);
+      // Already inside this schema: repeat its fields here instead of walking it again forever.
+      if (repeatFrom !== undefined) {
+        out.push([...path, `${REPEAT_SEGMENT_PREFIX}${repeatFrom}`]);
+        return;
+      }
+      collectUnreadable(inner, path, out, ancestors);
+      return;
+    }
     case 'optional':
     case 'nullable':
     case 'default':
     case 'readonly':
-      collectUnreadable(def.innerType, path, out);
+      collectUnreadable(def.innerType, path, out, ancestors);
       return;
-    case 'object':
-      for (const [key, field] of Object.entries(def.shape ?? {})) collectUnreadable(field, [...path, key], out);
+    case 'object': {
+      const inside = new Map(ancestors).set(schema, path.length);
+      for (const [key, field] of Object.entries(def.shape ?? {})) collectUnreadable(field, [...path, key], out, inside);
       return;
+    }
     case 'array':
-      collectUnreadable(def.element, [...path, '[]'], out);
+      collectUnreadable(def.element, [...path, '[]'], out, ancestors);
       return;
     default:
       // Unions, records and the rest are not looked into: an UnreadableString there is not a
@@ -170,7 +215,7 @@ function collectUnreadable(schema: unknown, path: string[], out: ResponseFieldPa
  * The answer's `unreadableString()` fields, at any depth (`message.text`, `items[].text`): the
  * fields a controller hands back as an UnreadableString, which the backend opens only as the
  * answer goes out (framework/unreadableResponse.ts). Looks through objects, arrays,
- * `.optional()`, `.nullable()` and `.default()`.
+ * `.optional()`, `.nullable()`, `.default()` and recursive `z.lazy` schemas (see ResponseFieldPath).
  */
 export function unreadableResponsePaths(contract: { response: unknown }): ResponseFieldPath[] {
   const key = contract as object;
@@ -232,9 +277,11 @@ export function defineRoute<
   const F extends FactsFor<Body> | undefined = undefined,
   const R extends boolean = false,
   const H extends boolean = false,
+  const FI extends boolean = false,
+  const ST extends boolean = false,
 >(
-  spec: RouteSpec<M, P, Params, Query, Body, Res, F, R, H>,
-): RouteContract<M, P, Params, Query, Body, Res, F> & { readonly redirect: R; readonly html: H } {
+  spec: RouteSpec<M, P, Params, Query, Body, Res, F, R, H, FI, ST>,
+): RouteContract<M, P, Params, Query, Body, Res, F> & { readonly redirect: R; readonly html: H; readonly file: FI; readonly stream: ST } {
   // No throw here: a bad spec must not stop the backend from starting. The package's tests run
   // routeSpecProblems over every contract in the API table.
   return {
@@ -249,8 +296,11 @@ export function defineRoute<
     sourceToDerived: spec.sourceToDerived as F,
     redirect: (spec.redirect ?? false) as R,
     html: (spec.html ?? false) as H,
+    file: (spec.file ?? false) as FI,
+    stream: (spec.stream ?? false) as ST,
     cookies: spec.cookies ?? [],
-  } as RouteContract<M, P, Params, Query, Body, Res, F> & { readonly redirect: R; readonly html: H };
+    answerAsStored: spec.answerAsStored ?? false,
+  } as RouteContract<M, P, Params, Query, Body, Res, F> & { readonly redirect: R; readonly html: H; readonly file: FI; readonly stream: ST };
 }
 
 // ─── Routers: a prefix over a table of routes and routers ───────────────────────
@@ -261,7 +311,7 @@ export type RouteTable = { readonly [name: string]: AnyRouteContract | RouteTabl
 /** `T` with `Pre` in front of every path (and key) in it, at any depth. */
 export type Prefixed<Pre extends string, T> = {
   readonly [K in keyof T]: T[K] extends RouteContract<infer M, infer P, infer Pa, infer Q, infer B, infer R, infer F>
-    ? RouteContract<M, `${Pre}${P}`, Pa, Q, B, R, F> & Pick<T[K], 'redirect' | 'html'>
+    ? RouteContract<M, `${Pre}${P}`, Pa, Q, B, R, F> & Pick<T[K], 'redirect' | 'html' | 'file' | 'stream'>
     : Prefixed<Pre, T[K]>;
 };
 
@@ -302,7 +352,10 @@ type InlineSpec = {
   readonly sourceToDerived?: unknown;
   readonly redirect?: boolean;
   readonly html?: boolean;
+  readonly file?: boolean;
+  readonly stream?: boolean;
   readonly cookies?: readonly string[];
+  readonly answerAsStored?: boolean;
 };
 
 /** What a `route()` table holds, by name: contracts (inline, or built by a helper) and nested routes. */
@@ -315,6 +368,8 @@ type ContractOf<S> = S extends { readonly method: infer M extends RouteMethod; r
   ? RouteContract<M, P, SpecSchema<S, 'params'>, SpecSchema<S, 'query'>, SpecSchema<S, 'body'>, R, S extends { readonly sourceToDerived: infer F extends SourceToDerived } ? F : undefined> & {
       readonly redirect: S extends { readonly redirect: true } ? true : false;
       readonly html: S extends { readonly html: true } ? true : false;
+      readonly file: S extends { readonly file: true } ? true : false;
+      readonly stream: S extends { readonly stream: true } ? true : false;
     }
   : never;
 
@@ -358,8 +413,12 @@ export function route<const Pre extends string, const T extends RouteEntries>(
 
 // ─── The login each route needs (the API's auth map) ────────────────────────────
 
-/** The login a route needs: a session, a Xyne App's bot token, a Slack-compatible bot token, or none. */
-export type RouteAuth = 'session' | 'app' | 'slack-app' | 'public';
+/**
+ * The login a route needs: a session, a Xyne App's bot token, a Slack-compatible bot token, a
+ * session or a bot token (the Claw mounts), another Xyne service (S2S key, the transcription
+ * agent, the internal service secret, the SAM service's Basic key, the y-sweet server token), or none.
+ */
+export type RouteAuth = 'session' | 'app' | 'slack-app' | 'user-or-app' | 's2s' | 'transcription-agent' | 'internal-service' | 'sam-service' | 'ysweet-token' | 'public';
 
 /**
  * One login per route of `T`, in the shape of the API tree: a route's own login, or one login for

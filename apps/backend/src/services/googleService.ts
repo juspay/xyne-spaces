@@ -5,7 +5,7 @@
  */
 
 import { google, gmail_v1 } from 'googleapis';
-import { DeskType } from '@xyne/shared';
+import { DeskType, UnreadableString } from '@xyne/shared';
 import { OAuth2Client } from 'google-auth-library';
 import { PubSub, type ClientConfig } from '@google-cloud/pubsub';
 import { decrypt, encrypt } from './encryptionService';
@@ -21,6 +21,9 @@ import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
+import { gmailGatewayAdapter } from './gmailGateway';
+import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
+import { buildGmailRaw, sendSealedGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/sealedMail';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -50,6 +53,14 @@ interface WatchResult {
   expiration: string;
 }
 
+interface MailboxSyncStart {
+  historyId: string;
+  /** Null in poll mode, which sets up no watch. */
+  expiration: string | null;
+  /** Null in poll mode, which uses no Pub/Sub subscription. */
+  subscriptionName: string | null;
+}
+
 export interface GmailMessageRef {
   id: string;
   threadId: string;
@@ -68,12 +79,13 @@ interface SetupExternalSourceResult {
   sourceName: string;
   webhookUrl: string;
   historyId: string;
-  expiration: string;
-  subscriptionName: string;
+  expiration: string | null;
+  subscriptionName: string | null;
 }
 
 interface ReplyParams {
-  content: string;
+  /** HTML body; may hold sealed parts (a call invite). */
+  content: MailText;
   subject: string;
   to: string[];
   cc?: string[];
@@ -82,36 +94,12 @@ interface ReplyParams {
   latestExternalMessageId: string;
   fromEmailAddress?: string;
   /** Optional file attachments (e.g. ICS calendar invite or user-uploaded files). */
-  attachments?: Array<{
-    name: string;
-    contentType: string;
-    content: Buffer | string;
-    cid?: string;
-    isInline?: boolean;
-  }>;
+  attachments?: OutgoingAttachment[];
 }
 
 interface ReplyResult {
   threadId: string;
   messageId: string;
-}
-
-interface MimeOptions {
-  from: string;
-  to: string[];
-  cc?: string[];
-  bcc?: string[];
-  subject: string;
-  body: string;
-  inReplyTo?: string;
-  references?: string;
-  attachments?: Array<{
-    name: string;
-    contentType: string;
-    content: Buffer | string;
-    cid?: string;
-    isInline?: boolean;
-  }>;
 }
 
 // ─── Service ────────────────────────────────────────────────────────────────
@@ -259,12 +247,20 @@ export class GoogleService {
   /** Current mailbox historyId — used to seed the cursor when history is unavailable. */
   async getCurrentHistoryId(): Promise<string | null> {
     try {
-      const response = await this.gmail.users.getProfile({ userId: 'me' });
-      return response.data.historyId ?? null;
+      return await this.fetchCurrentHistoryId();
     } catch (error) {
       logger.warn(`${TAG} Failed to fetch current historyId`, error);
       return null;
     }
+  }
+
+  async fetchCurrentHistoryId(): Promise<string> {
+    const response = await withGmailRetry('users.getProfile', () =>
+      this.gmail.users.getProfile({ userId: 'me' }),
+    );
+    const { historyId } = response.data;
+    if (!historyId) throw new Error('Gmail returned no historyId');
+    return historyId;
   }
 
   async listMessagesByDateRange(params: {
@@ -538,8 +534,8 @@ export class GoogleService {
   }): Promise<{
     sourceName: string;
     webhookUrl: string;
-    subscriptionName: string;
-    watchResult: WatchResult;
+    subscriptionName: string | null;
+    watchResult: Pick<MailboxSyncStart, 'historyId' | 'expiration'>;
     encryptedCredentials: string;
   }> {
     const { emailAddress, accessToken, refreshToken } = params;
@@ -547,9 +543,8 @@ export class GoogleService {
     const credentials: GoogleCredentials = { accessToken, refreshToken, email: emailAddress };
     const encryptedCredentials = encrypt(JSON.stringify(credentials));
 
-    const watchResult = await new GoogleService(credentials).setupGmailWatch();
+    const { subscriptionName, ...watchResult } = await GoogleService.startMailboxSync(credentials);
     const webhookUrl = GoogleService.generateWebhookUrl();
-    const subscriptionName = await GoogleService.setupPubSubSubscription();
 
     return { sourceName, webhookUrl, subscriptionName, watchResult, encryptedCredentials };
   }
@@ -562,10 +557,9 @@ export class GoogleService {
     const credentials: GoogleCredentials = { accessToken, refreshToken, email: emailAddress };
     const encryptedCredentials = encrypt(JSON.stringify(credentials));
 
-    const watchResult = await new GoogleService(credentials).setupGmailWatch();
+    const { subscriptionName, ...watchResult } = await GoogleService.startMailboxSync(credentials);
 
     const webhookUrl = GoogleService.generateWebhookUrl();
-    const subscriptionName = await GoogleService.setupPubSubSubscription();
 
     const repo = new ExternalSourceRepository();
     const legacySourceName = `${SOURCE_NAME_PREFIX}${emailAddress.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '-')}`;
@@ -621,6 +615,16 @@ export class GoogleService {
       expiration: watchResult.expiration,
       subscriptionName,
     };
+  }
+
+  /** What a newly connected mailbox needs in the configured delivery mode, plus its starting historyId. */
+  private static async startMailboxSync(credentials: GoogleCredentials): Promise<MailboxSyncStart> {
+    const service = new GoogleService(credentials);
+    if (appConfig.google.pubsubDeliveryMode === 'poll') {
+      return { historyId: await service.fetchCurrentHistoryId(), expiration: null, subscriptionName: null };
+    }
+    const watchResult = await service.setupGmailWatch();
+    return { ...watchResult, subscriptionName: await GoogleService.setupPubSubSubscription() };
   }
 
   /**
@@ -959,6 +963,8 @@ export class GoogleService {
   }
 
   static validatePushInfrastructure(): void {
+    if (appConfig.google.pubsubDeliveryMode === 'poll') return;
+
     if (!appConfig.google.cloudProjectId) {
       throw new Error('Google channel email mailbox requires GOOGLE_CLOUD_PROJECT_ID to be configured');
     }
@@ -1098,29 +1104,44 @@ export class GoogleService {
 
     const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any });
 
+    /** Sends a built `raw`: a plain one through the Gmail client, a sealed one as one whole value through the gateway. */
+    const sendRaw = async (raw: string | UnreadableString, threadId?: string): Promise<{ id: string; threadId: string }> => {
+      if (typeof raw === 'string') {
+        const response = await gmail.users.messages.send({
+          userId: 'me',
+          requestBody: { raw, ...(threadId && { threadId }) },
+        });
+        return { id: response.data.id || '', threadId: response.data.threadId || '' };
+      }
+      const { token } = await oauth2Client.getAccessToken();
+      if (!token) throw new Error('Gmail access token unavailable');
+      const workspaceId = await workspaceIdOfSource(sourceId);
+      if (!workspaceId) throw new Error(`External source ${sourceId} not found`);
+      return sendSealedGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }) });
+    };
+
     return {
       async replyToConversation(params: ReplyParams): Promise<ReplyResult> {
         const { inReplyTo, references } = await fetchThreadingHeaders(gmail, params.latestExternalMessageId);
 
-        const mime = await buildMimeMessage({
-          from: params.fromEmailAddress || credentials.email,
-          to: params.to,
-          cc: params.cc,
-          bcc: params.bcc,
-          subject: ensureReplyPrefix(params.subject),
-          body: params.content,
-          inReplyTo,
-          references,
-          ...(params.attachments && { attachments: params.attachments }),
-        });
+        // Bcc is not written into the message (MailComposer left it out too).
+        const raw = await buildGmailRaw(
+          {
+            from: params.fromEmailAddress || credentials.email,
+            to: params.to,
+            ...(params.cc?.length && { cc: params.cc }),
+            subject: ensureReplyPrefix(params.subject),
+            html: params.content,
+            ...(inReplyTo && { inReplyTo }),
+            ...(references && { references }),
+            ...(params.attachments && { attachments: params.attachments }),
+          },
+          await workspaceIdOfSource(sourceId),
+        );
 
-        const response = await gmail.users.messages.send({
-          userId: 'me',
-          requestBody: { raw: base64UrlEncode(mime), threadId: params.threadId },
-        });
-
-        const messageId = response.data.id || '';
-        const threadId = response.data.threadId || params.threadId;
+        const sent = await sendRaw(raw, params.threadId);
+        const messageId = sent.id;
+        const threadId = sent.threadId || params.threadId;
 
         logger.info(`${TAG} Gmail reply sent`, { messageId, threadId });
         return { messageId, threadId };
@@ -1128,37 +1149,29 @@ export class GoogleService {
 
       async sendNewEmail(params: {
         subject: string;
-        content: string;
+        content: MailText;
         to: string[];
         cc?: string[];
         bcc?: string[];
         fromEmailAddress?: string;
-        attachments?: Array<{
-          name: string;
-          contentType: string;
-          content: Buffer | string;
-          cid?: string;
-          isInline?: boolean;
-        }>;
+        attachments?: OutgoingAttachment[];
       }): Promise<{ messageId: string; threadId: string; fromEmail: string }> {
         const fromHeader = params.fromEmailAddress || credentials.email;
-        const mime = await buildMimeMessage({
-          from: fromHeader,
-          to: params.to,
-          cc: params.cc,
-          bcc: params.bcc,
-          subject: params.subject,
-          body: params.content,
-          ...(params.attachments && { attachments: params.attachments }),
-        });
+        const raw = await buildGmailRaw(
+          {
+            from: fromHeader,
+            to: params.to,
+            ...(params.cc?.length && { cc: params.cc }),
+            subject: params.subject,
+            html: params.content,
+            ...(params.attachments && { attachments: params.attachments }),
+          },
+          await workspaceIdOfSource(sourceId),
+        );
 
-        const response = await gmail.users.messages.send({
-          userId: 'me',
-          requestBody: { raw: base64UrlEncode(mime) },
-        });
-
-        const messageId = response.data.id || '';
-        const threadId = response.data.threadId || messageId;
+        const sent = await sendRaw(raw);
+        const messageId = sent.id;
+        const threadId = sent.threadId || messageId;
 
         logger.info(`${TAG} Gmail new email sent`, { messageId, threadId, from: fromHeader });
         return { messageId, threadId, fromEmail: fromHeader };
@@ -1169,11 +1182,12 @@ export class GoogleService {
   // ─── Private helpers ─────────────────────────────────────────────────────
 
   private static createOAuth2Client(credentials: GoogleCredentials): OAuth2Client {
-    const client = new google.auth.OAuth2(
-      appConfig.email.clientId,
-      appConfig.email.clientSecret,
-      appConfig.email.redirectUri,
-    ) as unknown as OAuth2Client;
+    const client = new google.auth.OAuth2({
+      clientId: appConfig.email.clientId,
+      clientSecret: appConfig.email.clientSecret,
+      redirectUri: appConfig.email.redirectUri,
+      transporterOptions: { adapter: gmailGatewayAdapter },
+    }) as unknown as OAuth2Client;
 
     client.setCredentials({
       access_token: credentials.accessToken,
@@ -1222,11 +1236,6 @@ function parseEmailList(value: string | undefined): string[] {
     .filter(e => e.includes('@'));
 }
 
-function base64UrlEncode(value: string | Buffer): string {
-  const buf = typeof value === 'string' ? Buffer.from(value, 'utf8') : value;
-  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 function decodeBase64Url(data: string): string {
   try {
     const base64 = data.replace(/-/g, '+').replace(/_/g, '/');
@@ -1240,32 +1249,6 @@ function decodeBase64Url(data: string): string {
 
 function ensureReplyPrefix(subject: string): string {
   return subject.toLowerCase().startsWith('re:') ? subject : `Re: ${subject}`;
-}
-
-async function buildMimeMessage(opts: MimeOptions): Promise<Buffer> {
-  const MailComposer = (await import('nodemailer/lib/mail-composer')).default;
-  return new MailComposer({
-    from: opts.from,
-    to: opts.to,
-    ...(opts.cc?.length && { cc: opts.cc }),
-    ...(opts.bcc?.length && { bcc: opts.bcc }),
-    subject: opts.subject,
-    html: opts.body,
-    ...(opts.inReplyTo && { inReplyTo: opts.inReplyTo }),
-    ...(opts.references && { references: opts.references }),
-    ...(opts.attachments?.length && {
-      attachments: opts.attachments.map(a => ({
-        ...(a.cid ? {} : { filename: a.name }),
-        content: a.content,
-        contentType: a.contentType,
-        ...(a.cid && {
-          cid: a.cid,
-          contentDisposition: 'inline',
-          headers: { 'X-Attachment-Id': a.cid },
-        }),
-      })),
-    }),
-  } as never).compile().build() as unknown as Promise<Buffer>;
 }
 
 async function fetchThreadingHeaders(

@@ -6,9 +6,9 @@ import {
 } from '@/services/radar/radarAcl';
 import { radarScopeFor, scopeKeyFor, type RadarScope } from '@/services/radar/radarScope';
 import { explainItemMute, mutedItemIds } from '@/services/radar/radarRuleEvaluator';
-import { compile } from 'html-to-text';
-import { parseInitialMessageMd } from '@xyne/shared';
-import { replaceCustomEmojiImagesWithAltText } from '@/utils/contentUtils';
+import { type UnreadableString, radarThreadPreviewTemplate } from '@xyne/shared';
+import { composeSafe } from '@/services/encryption/compose';
+import { shapedText } from '@/services/llm/sealedPrompt';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -19,64 +19,29 @@ export const MAX_FEED_ITEMS = 500;
 export const MAX_MUTED_ITEMS = 500;
 /** Over-fetch: capping before the ACL filter would silently shorten the feed. */
 export const FEED_SCAN_LIMIT = MAX_FEED_ITEMS * 4;
-const THREAD_PREVIEW_CHARS = 200;
 /** Worker runs shown in one thread's debug drawer, newest first. */
 const MAX_DEBUG_RUNS = 50;
 
-const stripHtml = (html: string): string =>
-  html
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+/** Characters of a message shown in the debug drawer. */
+const MESSAGE_PREVIEW_CHARS = 300;
 
-/** Tags the rich editor writes. Matching only these keeps markdown such as a
- *  `<https://…>` autolink, or prose like "use <select>", out of the converter,
- *  which would otherwise drop it as an unknown tag. */
-const EDITOR_HTML = /<\/?(p|div|span|br|ul|ol|li|a|strong|b|em|i|u|s|code|pre|blockquote|h[1-6]|img)\b[^>]*>/i;
-/** How much of an HTML message is converted: enough to fill the preview after
- *  markup is stripped, without parsing a long message to keep 200 characters. */
-const PREVIEW_SOURCE_CHARS = THREAD_PREVIEW_CHARS * 10;
-/** Built once — a feed read converts every card's opening message, and
- *  rebuilding the options per call dominated the cost. Only the text matters
- *  for a one-line preview: links keep their label, images drop out, headings
- *  keep their case. */
-const htmlToPreviewText = compile({
-  wordwrap: false,
-  selectors: [
-    { selector: 'a', options: { ignoreHref: true } },
-    { selector: 'img', format: 'skip' },
-    ...(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const).map(selector => ({
-      selector,
-      options: { uppercase: false },
-    })),
-  ],
-});
-const previewTextOf = (html: string): string => {
-  try {
-    return htmlToPreviewText(replaceCustomEmojiImagesWithAltText(html));
-  } catch {
-    return stripHtml(html);
-  }
-};
-
-/** A thread's opening message as a one-line headline. Rich-editor messages are
- *  stored as HTML with escaped entities, so they are converted to text before
- *  the cut — cutting first could end mid-tag. A thread opened from a forwarded
- *  message stores a `:::initialMessage` key:value snapshot instead, whose real
- *  text lives under `content:`; it is unwrapped here so the preview is the
- *  message and never the carrier block or a fragment of one. */
-const threadPreviewOf = (md: string | null | undefined): string | null => {
+/**
+ * A thread's opening message as a one-line headline (the radarThreadPreview template:
+ * a forwarded `:::initialMessage` snapshot unwrapped, HTML to text, cut). The md is sealed, so
+ * the headline is built next to the plaintext and comes back sealed.
+ */
+const threadPreviewOf = async (
+  md: UnreadableString | null | undefined,
+  workspaceId: string
+): Promise<UnreadableString | null> => {
   if (!md) return null;
-  const source = md.trimStart().startsWith(':::initialMessage')
-    ? parseInitialMessageMd(md)?.content || md
-    : md;
-  const isHtml = !source.trimStart().startsWith(':::initialMessage') && EDITOR_HTML.test(source);
-  const text = isHtml
-    ? previewTextOf(source.slice(0, PREVIEW_SOURCE_CHARS)).replace(/\s+/g, ' ').trim()
-    : source;
-  return text.slice(0, THREAD_PREVIEW_CHARS) || null;
+  const result = await composeSafe({ template: radarThreadPreviewTemplate, inputs: { md } }, { workspaceId });
+  return result.unchanged ? null : result.value;
 };
+
+/** A message's opening as text (HTML stripped, cut), sealed like the message. */
+const messagePreviewOf = (content: UnreadableString, workspaceId: string): Promise<UnreadableString> =>
+  shapedText(content, { workspaceId, steps: ['stripHtml'], maxLength: MESSAGE_PREVIEW_CHARS });
 
 interface AuthContext {
   userId: string;
@@ -108,7 +73,7 @@ export interface FeedItem {
 interface FeedConversation {
   conversationId: string;
   channelId: string;
-  initial_message_md: string | null;
+  initial_message_md: UnreadableString | null;
   lastActivityAt: Date;
   /** Decides whether this conversation is a card of its own or folds into its channel. */
   scopeType: string | null;
@@ -157,7 +122,8 @@ export interface FeedThreadCard {
    *  navigation uses the item's own conversationId, not this. */
   conversationId: string;
   channelId: string;
-  threadPreview: string | null;
+  /** Sealed (built from the opening message); null for a DM card. */
+  threadPreview: UnreadableString | null;
   lastActivityAt: Date | null;
   items: FeedItem[];
 }
@@ -326,7 +292,7 @@ class RadarFeedService {
     };
     const livePage = slice(live, query.page);
     const mutedPage = slice(hushed, query.mutedPage);
-    await this.attachPreviews([...livePage.rows, ...mutedPage.rows]);
+    await this.attachPreviews([...livePage.rows, ...mutedPage.rows], auth.workspaceId);
 
     return {
       threads: livePage.rows,
@@ -343,7 +309,7 @@ class RadarFeedService {
 
   /** Thread previews for the cards actually being sent. A DM card spans
    *  conversations and has no single opening message, so it stays null. */
-  private async attachPreviews(cards: FeedThreadCard[]): Promise<void> {
+  private async attachPreviews(cards: FeedThreadCard[], workspaceId: string): Promise<void> {
     const threadCards = cards.filter((c) => c.scopeKey === c.conversationId);
     if (threadCards.length === 0) return;
     const rows = await prisma.conversation.findMany({
@@ -351,9 +317,11 @@ class RadarFeedService {
       select: { conversationId: true, initial_message_md: true },
     });
     const byId = new Map(rows.map((r) => [r.conversationId, r.initial_message_md]));
-    for (const card of threadCards) {
-      card.threadPreview = threadPreviewOf(byId.get(card.conversationId));
-    }
+    await Promise.all(
+      threadCards.map(async (card) => {
+        card.threadPreview = await threadPreviewOf(byId.get(card.conversationId), workspaceId);
+      })
+    );
   }
 
   /**
@@ -395,7 +363,18 @@ class RadarFeedService {
     );
     for (const item of allowed) item.muted = muted.has(item.id);
     const visible = this.capByVerdict(allowed);
-    return this.groupByThread(visible, conversations);
+    const cards = this.groupByThread(visible, conversations);
+    // Headlines are sealed and built by compose: only for the cards kept, never for a DM card.
+    await Promise.all(
+      cards.map(async (card) => {
+        if (card.scopeKey !== card.conversationId) return;
+        card.threadPreview = await threadPreviewOf(
+          conversations.get(card.conversationId)?.initial_message_md,
+          auth.workspaceId
+        );
+      })
+    );
+    return cards;
   }
 
   /**
@@ -545,15 +524,17 @@ class RadarFeedService {
         })
       : [];
     const sourceMessages = Object.fromEntries(
-      messages.map((m) => [
-        m.messageId,
-        {
-          senderId: m.senderId,
-          senderName: m.sender?.name ?? 'Unknown',
-          text: stripHtml(m.content).slice(0, 300),
-          createdAt: m.createdAt,
-        },
-      ])
+      await Promise.all(
+        messages.map(async (m) => [
+          m.messageId,
+          {
+            senderId: m.senderId,
+            senderName: m.sender?.name ?? 'Unknown',
+            text: await messagePreviewOf(m.content, auth.workspaceId),
+            createdAt: m.createdAt,
+          },
+        ] as const)
+      )
     );
 
     const itemScope = await this.scopeOf(item.conversationId);
@@ -653,21 +634,21 @@ class RadarFeedService {
         })
       : null;
 
-    const asPreview = (
-      m: { messageId: string; createdAt: Date; senderId: string | null; content: string } | null
+    const asPreview = async (
+      m: { messageId: string; createdAt: Date; senderId: string | null; content: UnreadableString } | null
     ) =>
       m && {
         messageId: m.messageId,
         createdAt: m.createdAt,
         senderId: m.senderId,
-        text: stripHtml(m.content).slice(0, 300),
+        text: await messagePreviewOf(m.content, auth.workspaceId),
       };
 
     return {
       runs,
       threadState,
-      latestMessage: asPreview(latestMessage),
-      watermarkMessage: asPreview(watermarkMessage),
+      latestMessage: await asPreview(latestMessage),
+      watermarkMessage: await asPreview(watermarkMessage),
       items,
     };
   }
@@ -714,7 +695,6 @@ class RadarFeedService {
       // ACL above: one migration path moves a conversation without it.
       const channelId = conversation?.channelId ?? item.channelId;
       const scopeKey = scopeKeyFor(conversation?.scopeType, channelId, item.conversationId);
-      const isDmCard = scopeKey !== item.conversationId;
 
       let card = cards.get(scopeKey);
       if (!card) {
@@ -725,7 +705,8 @@ class RadarFeedService {
           // A DM card spans conversations, so one conversation's opening message
           // is not the card's subject. The channel label is, and the header
           // already renders it.
-          threadPreview: isDmCard ? null : threadPreviewOf(conversation?.initial_message_md),
+          // Filled after grouping (a compose): the opening message is sealed.
+          threadPreview: null,
           lastActivityAt: conversation?.lastActivityAt ?? null,
           items: [],
         };

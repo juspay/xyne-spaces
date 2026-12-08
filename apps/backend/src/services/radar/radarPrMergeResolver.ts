@@ -1,7 +1,9 @@
+import { type UnreadableString, derive } from '@xyne/shared';
+import { readFacts } from '@/database/readFacts';
+import { shaped } from '@/services/llm/sealedPrompt';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { extractUserMentions } from '@/utils/mentionParser';
 import {
   radarParser,
   type ParserPrMerged,
@@ -10,7 +12,6 @@ import {
 import { radarApplier, type ApplyOperation } from '@/services/radar/radarApplier';
 import { dmChannelIdFromScopeKey, radarScopeFor, type RadarScope } from '@/services/radar/radarScope';
 import { namesAnotherPr, normalisePrUrl } from '@/services/radar/radarPrLinks';
-import { stripHtml } from '@/services/radar/radarExecutionService';
 
 const prisma = DatabaseClient.getInstance();
 const TAG = '[RADAR-PR-MERGE]';
@@ -67,7 +68,7 @@ interface LinkMessage {
   messageId: string;
   conversationId: string;
   senderId: string;
-  content: string;
+  content: UnreadableString;
   createdAt: Date;
 }
 
@@ -182,6 +183,11 @@ class RadarPrMergeResolver {
         .filter(m => !seen.has(m.messageId) && seen.add(m.messageId))
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 
+      // The content is sealed: its mentions come as facts (the span rule extractUserMentions used).
+      const contextFacts = contextMessages.length
+        ? await readFacts('Message', contextMessages, { content: { spanMentionUserIds: derive.spanMentionUserIds } }, event.workspaceId)
+        : [];
+
       const nameById = await this.namesFor([
         ...candidates.flatMap(c => [...c.requestedBy, ...c.pendingOn]),
         ...contextMessages.map(m => m.senderId),
@@ -218,14 +224,16 @@ class RadarPrMergeResolver {
           })),
           [mergeMessage],
           Object.fromEntries(nameById),
-          contextMessages.map(m => ({
+          contextMessages.map((m, index) => ({
             id: m.messageId,
             author: { id: m.senderId, name: nameById.get(m.senderId) ?? m.senderId },
-            text: stripHtml(m.content),
-            mentions: extractUserMentions(m.content).map(id => ({ id, name: nameById.get(id) ?? id })),
+            text: shaped(m.content, { steps: ['stripHtml'] }),
+            mentions: (contextFacts[index]?.content?.spanMentionUserIds ?? []).map(id => ({ id, name: nameById.get(id) ?? id })),
             timestamp_iso: m.createdAt.toISOString(),
           })),
           { pr_merged: pr },
+          undefined,
+          event.workspaceId,
         ),
       );
 

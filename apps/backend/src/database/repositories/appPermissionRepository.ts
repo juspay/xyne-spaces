@@ -4,12 +4,12 @@ import { currentWorkspaceId } from '@/database/tenant/context';
 import { type Prisma, type AvailableAppPermission } from '@prisma/client';
 
 // ─── Prisma transaction client type ──────────────────────────────────────────
-import { PrismaClient } from '@prisma/client';
 import { AppPermissionStatus, AppPermissionType } from '@xyne/shared';
 import { setInstalledPermissionsTx } from '@/bypassAcl/transactions/appPermissionRepository';
 import { activateInstalledPermissionsTx } from '@/bypassAcl/transactions/appPermissionRepository';
+import type { Db } from '@/database/db';
 import { syncFromAppApprovedTx } from '@/bypassAcl/transactions/appPermissionRepository';
-export type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
+export type Tx = Omit<Db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
 
 // ─── Typed row shapes from Prisma includes ────────────────────────────────────
 type AppPermissionWithPerm = Prisma.AppPermissionGetPayload<{

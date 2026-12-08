@@ -1,8 +1,9 @@
 import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
 
 // ─── Xyne Apps calls and ticket metadata (/apps/calls, /apps/ticket), bot token ──
-// Reads only: ids, names, settings and call/ticket metadata; nothing encrypted. Rules are the
+// Reads only: ids, names, settings and call/ticket metadata; the call title is sealed. Rules are the
 // controllers' own (AppCallController, TicketController), moved here.
 
 /** `/apps/calls`: calls, for bots (literal paths before `/:callId`). Key order is the mount order. */
@@ -61,7 +62,7 @@ export const calls = route('/calls', {
       success: z.literal(true),
       call: z.object({
         callId: z.string(),
-        title: z.string().nullable(),
+        title: unreadableString().nullable(),
         description: z.string().nullable(),
         status: z.string(),
         callType: z.string(),

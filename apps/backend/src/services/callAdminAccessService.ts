@@ -1,9 +1,10 @@
-import type { Call, RecurringCallSeries } from '@prisma/client';
+import type { RecurringCallSeries } from '@prisma/client';
 import { CallStatus, RecurringCallSeriesStatus } from '@xyne/shared';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { hasResourceAdminAccess } from '@/database/acl/admin-access';
 import { CALENDAR_CALL_ORIGINS } from '@/utils/callTypeUtils';
+import type { DbCall } from '@/database/db';
 
 /**
  * Who may do what in the calls admin panel. Single source of truth for the panel:
@@ -46,7 +47,7 @@ const LIVE_STATUSES = new Set<string>([CallStatus.ACTIVE, CallStatus.IN_PROGRESS
 
 const CALENDAR_ORIGINS = new Set<string>(CALENDAR_CALL_ORIGINS);
 
-type CallActionState = Pick<Call, 'status' | 'transcript' | 'callOrigin'>;
+type CallActionState = Pick<DbCall, 'status' | 'transcript' | 'callOrigin'>;
 type SeriesActionState = Pick<RecurringCallSeries, 'status'>;
 
 export class CallAdminError extends Error {
@@ -91,7 +92,7 @@ class CallAdminAccessService {
   }
 
   async getCallRelation(
-    call: Pick<Call, 'id' | 'createdByUserId'>,
+    call: Pick<DbCall, 'id' | 'createdByUserId'>,
     userId: string,
     scope: CallAdminScope,
   ): Promise<CallAdminRelation> {

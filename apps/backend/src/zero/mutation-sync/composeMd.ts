@@ -38,8 +38,17 @@ type StoredMessage = {
 
 type TargetConversation = { conversationId: string; workspaceId: string };
 
-function seal(value: string | null | undefined): UnreadableString | null | undefined {
-  return value === null || value === undefined ? value : UnreadableString.make(value);
+/**
+ * The sealed values compose needs, read through unreadableTransaction (the reader boxes them): the
+ * message's content and link preview, and the conversation's current md column.
+ */
+async function sealedParts(tx: Transaction<Schema>, workspaceId: string, messageId: string, conversationId: string) {
+  const sealedTx = unreadableTransaction(tx, workspaceId);
+  const [message, conversation] = await Promise.all([
+    sealedTx.run(zql.messages.where('messageId', messageId).one()),
+    sealedTx.run(zql.conversations.where('conversationId', conversationId).one()),
+  ]);
+  return { message, conversation };
 }
 
 /** Rebuilds `conversation.initial_message_md` from `message`; writes it only when it changed. */
@@ -48,6 +57,8 @@ export async function composeInitialMessageMd(
   message: StoredMessage,
   conversation: TargetConversation & { initial_message_md: string | null },
 ): Promise<void> {
+  const sealed = await sealedParts(tx, conversation.workspaceId, message.messageId, conversation.conversationId);
+  if (!sealed.message) return;
   const result = await composeSafe(
     {
       template: initialMessageMdTemplate,
@@ -56,7 +67,7 @@ export async function composeInitialMessageMd(
         conversationId: message.conversationId,
         workspaceId: message.workspaceId,
         senderId: message.senderId,
-        content: UnreadableString.make(message.content),
+        content: sealed.message.content,
         msgType: message.msgType,
         createdAt: message.createdAt,
         hasAttachment: message.hasAttachment,
@@ -68,10 +79,10 @@ export async function composeInitialMessageMd(
         nudgeCount: message.nudgeCount,
         isSent: message.isSent,
         reactions_md: message.reactions_md,
-        link_preview_md: seal(message.link_preview_md),
+        link_preview_md: sealed.message.link_preview_md ?? null,
         childConversationId: message.childConversationId,
       },
-      current: seal(conversation.initial_message_md),
+      current: sealed.conversation?.initial_message_md ?? null,
     },
     { workspaceId: conversation.workspaceId },
   );
@@ -89,6 +100,8 @@ export async function composeParentMessageMd(
   message: Pick<StoredMessage, 'messageId' | 'conversationId' | 'senderId' | 'content' | 'msgType' | 'createdAt'>,
   conversation: TargetConversation & { parent_message_md: string | null },
 ): Promise<void> {
+  const sealed = await sealedParts(tx, conversation.workspaceId, message.messageId, conversation.conversationId);
+  if (!sealed.message) return;
   const result = await composeSafe(
     {
       template: parentMessageMdTemplate,
@@ -96,11 +109,11 @@ export async function composeParentMessageMd(
         messageId: message.messageId,
         conversationId: message.conversationId,
         senderId: message.senderId,
-        content: UnreadableString.make(message.content),
+        content: sealed.message.content,
         msgType: message.msgType,
         createdAt: message.createdAt,
       },
-      current: seal(conversation.parent_message_md),
+      current: sealed.conversation?.parent_message_md ?? null,
     },
     { workspaceId: conversation.workspaceId },
   );
@@ -147,6 +160,7 @@ export async function composeSubTicketAnchorMd(
         conversationId: parent.conversationId,
         channelId: parent.channelId ?? null,
         senderId: parent.createdBy,
+        // New text from plain ticket fields (xyneId, title are not sealed), sealed for the md.
         content: UnreadableString.make(`${parent.xyneId} · ${parent.title}`),
         msgType: 'SYSTEM',
         createdAt: parent.createdAt,

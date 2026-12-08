@@ -1,12 +1,12 @@
 import { emitDomainEvent } from '@/events/emitDomainEvent';
 import { z } from 'zod';
-import { MessageType } from '@xyne/shared';
+import { MessageType, derive } from '@xyne/shared';
+import { readRowFacts } from '@/database/readFacts';
 import { BaseTrigger, type FilterMatchResult } from './base-trigger';
 import { TriggerCategory } from '../types/categories';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { extractGroupMentions, extractUserMentions } from '@/utils/mentionParser';
 import { toReadableMessageContent } from '@/utils/flowJson';
 import { stripHtml } from '@/agents/xyne-ai/tools/helpers';
 import type { MessageReceivedEventPayload } from '../types/automation-events';
@@ -367,8 +367,18 @@ async function hydrateMessageReceivedPayload(
   let mentionedGroupNames: string | undefined;
   let hasGroupMention = false;
 
-  if (messageRow?.content) {
-    mentionedUserIds = extractUserMentions(messageRow.content);
+  // The content is sealed: the mentions come as facts, and the payload (stored with the run)
+  // carries no text, only the message id; content filters and {{message.content}} see null.
+  const facts = messageRow
+    ? await readRowFacts(
+        'Message',
+        messageRow,
+        { content: { userIds: derive.userIds, groupIds: derive.groupIds } },
+        messageRow.workspaceId,
+      )
+    : {};
+  if (facts.content) {
+    mentionedUserIds = facts.content.userIds;
 
     if (mentionedUserIds.length > 0) {
       hasMention = true;
@@ -387,7 +397,7 @@ async function hydrateMessageReceivedPayload(
         .join(', ');
     }
 
-    mentionedGroupIds = extractGroupMentions(messageRow.content);
+    mentionedGroupIds = facts.content.groupIds;
 
     if (mentionedGroupIds.length > 0) {
       hasGroupMention = true;
@@ -411,8 +421,8 @@ async function hydrateMessageReceivedPayload(
     ...payload,
     message: {
       id: messageId,
-      content: toReadableMessageContent(messageRow?.content),
-      rawContent: messageRow?.content ?? null,
+      content: null,
+      rawContent: null,
       conversationId,
       channelId,
       createdAt: messageRow?.createdAt ?? new Date(),

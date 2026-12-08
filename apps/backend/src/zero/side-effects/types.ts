@@ -1,5 +1,5 @@
 import type { TableName } from '../acl/core/types';
-import type { DerivedFacts } from '@xyne/shared';
+import type { DerivedFacts, UnreadableString } from '@xyne/shared';
 export type SideEffectOperation = 'insert' | 'update' | 'delete' | 'upsert';
 
 export interface ConversationPreviousValue {
@@ -39,7 +39,14 @@ export interface MessagePreviousValue {
   conversationId: string;
   senderId: string;
   msgType: string;
-  content?: string;
+  /**
+   * The content, sealed, when the update is handled in the same process (REST paths read the row
+   * through `db`). A queued job (the Zero collector) carries `contentFacts` instead: its payload is
+   * serialized, and must not hold the text.
+   */
+  content?: UnreadableString;
+  /** The facts the handlers decide on, worked out from the content when the job was collected. */
+  contentFacts?: { slashArtifactCommand: string | null; textDigest: string | null };
   isDeleted?: boolean;
   channelId?: string;
   isThreadReply: boolean;

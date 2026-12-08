@@ -1,16 +1,14 @@
+import type { DbDynamicDashboard } from '@/database/db';
 import { Request, Response } from 'express';
 import { X509Certificate } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
-import {
-  DashboardAiCreateRequestSchema,
-  QueryVisualizationType as SharedVisualizationType,
-  DashboardRole,
-  DashboardVisibility } from '@xyne/shared';
+import { AccessType, api, DashboardAiCreateRequestSchema, DashboardRole, DashboardVisibility, QueryVisualizationType as SharedVisualizationType } from '@xyne/shared';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
+import { ContractError, controller } from '@/framework/api';
 import { AppError } from '@/middleware/errorHandler';
 import { AgentsConfig } from '@/agents/config';
 import { runClawAgentStream, cancelClawAgentRun, type ClawRunRequest } from '@/services/clawAgentService';
@@ -40,6 +38,10 @@ import { removeParticipantTx } from '@/bypassAcl/transactions/dashboardControlle
 import { updateParticipantRoleTx } from '@/bypassAcl/transactions/dashboardController';
 import { updatePositionsTx } from '@/bypassAcl/transactions/dashboardController';
 import { aiCreateTx } from '@/bypassAcl/transactions/dashboardController';
+import { resourceAccess } from '@/framework/dashboardAccess';
+
+const readDataSources = resourceAccess('DATA_SOURCES', AccessType.READ);
+const writeDataSources = resourceAccess('DATA_SOURCES', AccessType.WRITE);
 
 export const notFound = (message: string): AppError => new AppError(message, 404);
 export const forbidden = (message: string): AppError => new AppError(message, 403);
@@ -53,7 +55,7 @@ const STATUS_LABEL: Record<number, string> = {
 
 const ms = (d: Date): number => d.getTime();
 
-type DashboardRow = Prisma.DynamicDashboardGetPayload<{}>;
+type DashboardRow = DbDynamicDashboard;
 type ParticipantRow = Prisma.DashboardParticipantGetPayload<{}>;
 type QueryRow = Prisma.DynamicDashboardQueryGetPayload<{}>;
 type MappingRow = Prisma.DynamicDashboardQueryMappingGetPayload<{}>;
@@ -207,21 +209,28 @@ export class DashboardController {
   private readonly dataSourceService = new DataSourceService();
 
   // ---- context / response helpers ----
-  private requireAuth(
-    req: Request,
-    res: Response,
-  ): { userId: string; workspaceId: string } | null {
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    if (!userId || !workspaceId) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return null;
-    }
+  /** The caller's user and workspace, or 401. */
+  private authOf(user: { id?: string; workspaceId?: string } | undefined): { userId: string; workspaceId: string } {
+    const userId = user?.id;
+    const workspaceId = user?.workspaceId;
+    if (!userId || !workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
     return { userId, workspaceId };
   }
 
-  private badRequest(res: Response, parsed: z.ZodSafeParseError<unknown>): void {
-    res.status(400).json({
+  /** authOf for the untyped AI chat stream: writes the 401 and answers null. */
+  private requireAuth(req: Request, res: Response): { userId: string; workspaceId: string } | null {
+    try {
+      return this.authOf(req.user);
+    } catch (error) {
+      if (!(error instanceof ContractError)) throw error;
+      res.status(error.status).json(error.body);
+      return null;
+    }
+  }
+
+  /** The 400 for a body that fails the handler's own schema (its field errors in `details`). */
+  private invalidBody(parsed: z.ZodSafeParseError<unknown>): ContractError {
+    return new ContractError(400, {
       error: 'ValidationError',
       message: 'Request body failed validation.',
       details: parsed.error.flatten(),
@@ -231,23 +240,16 @@ export class DashboardController {
   // Business/permission failures are thrown as AppError with an explicit
   // status code; everything else is an unexpected 500. Prisma's unique-
   // constraint violation (the DB backstop behind assertNoNameClash) maps to 409.
-  private respondWithError(res: Response, e: unknown, tag: string): void {
+  private errorFor(e: unknown, tag: string): ContractError {
+    if (e instanceof ContractError) return e;
     if (e instanceof AppError) {
-      res.status(e.statusCode).json({
-        error: STATUS_LABEL[e.statusCode] ?? 'Error',
-        message: e.message,
-      });
-      return;
+      return new ContractError(e.statusCode, { error: STATUS_LABEL[e.statusCode] ?? 'Error', message: e.message });
     }
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-      res.status(409).json({
-        error: 'Conflict',
-        message: 'A dashboard with these values already exists in this workspace.',
-      });
-      return;
+      return new ContractError(409, { error: 'Conflict', message: 'A dashboard with these values already exists in this workspace.' });
     }
     logger.error(`[DashboardCrud] ${tag} failed:`, e);
-    res.status(500).json({ error: 'InternalServerError', message: 'Request failed' });
+    return new ContractError(500, { error: 'InternalServerError', message: 'Request failed' });
   }
 
   // Creates the dashboard + OWNER participant (+ optional components) in one
@@ -266,12 +268,11 @@ export class DashboardController {
   // =====================================================================
 
   // GET /api/dashboards?scope=mine|shared|all&limit=&offset=
-  list = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const scope = (req.query.scope as string) ?? 'all';
-    const limit = Math.min(Number(req.query.limit) || 50, 200);
-    const offset = Math.max(Number(req.query.offset) || 0, 0);
+  list = controller(api.dashboards.list, async (input) => {
+    const ctx = this.authOf(input.user);
+    const scope = (input.query.scope as string) ?? 'all';
+    const limit = Math.min(Number(input.query.limit) || 50, 200);
+    const offset = Math.max(Number(input.query.offset) || 0, 0);
 
     // Only list dashboards the requester can read (port of the old
     // DashboardsACL.canSelect): creator, PUBLIC, or a participant. Without
@@ -300,31 +301,29 @@ export class DashboardController {
         }),
         db.dynamicDashboard.count({ where }),
       ]);
-      res.json({
+      return {
         dashboards: rows.map(toDashboard),
         total,
         hasMore: offset + rows.length < total,
-      });
+      };
     } catch (e) {
-      this.respondWithError(res, e, 'list');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'list');
     }
-  };
+  });
 
   // GET /api/dashboards/:id?queryType=internal|external|all
-  getById = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const id = req.params.id!;
-    const queryType = (req.query.queryType as string) ?? 'all';
+  getById = controller(api.dashboards.get, async (input) => {
+    const ctx = this.authOf(input.user);
+    const id = input.params.id!;
+    const queryType = (input.query.queryType as string) ?? 'all';
     try {
       const dashboard = await db.dynamicDashboard.findUnique({ where: { id } });
       if (!dashboard || dashboard.workspaceId !== ctx.workspaceId) {
-        res.status(404).json({ error: 'NotFound', message: 'Dashboard not found' });
-        return;
+        throw new ContractError(404, { error: 'NotFound', message: 'Dashboard not found' });
       }
       if (!(await userCanReadDashboard(dashboard as Parameters<typeof userCanReadDashboard>[0], ctx.userId))) {
-        res.status(404).json({ error: 'NotFound', message: 'Dashboard not found' });
-        return;
+        throw new ContractError(404, { error: 'NotFound', message: 'Dashboard not found' });
       }
       const [participants, mappings] = await Promise.all([
         db.dashboardParticipant.findMany({ where: { dashboardId: id } }),
@@ -339,222 +338,224 @@ export class DashboardController {
           queryType === 'all' ? true : m.query.queryType === queryType,
         )
         .map((m) => ({ mapping: toMapping(m), query: toQuery(m.query) }));
-      res.json({
+      return {
         dashboard: toDashboard(dashboard),
         participants: participants.map(toParticipant),
         tiles,
-      });
+      };
     } catch (e) {
-      this.respondWithError(res, e, 'getById');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'getById');
     }
-  };
+  });
 
   // GET /api/dashboards/:id/participants
-  listParticipants = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const id = req.params.id!;
+  listParticipants = controller(api.dashboards.participants, async (input) => {
+    const ctx = this.authOf(input.user);
+    const id = input.params.id!;
     try {
       const dashboard = await db.dynamicDashboard.findUnique({ where: { id } });
       if (!dashboard || dashboard.workspaceId !== ctx.workspaceId) {
-        res.status(404).json({ error: 'NotFound', message: 'Dashboard not found' });
-        return;
+        throw new ContractError(404, { error: 'NotFound', message: 'Dashboard not found' });
       }
       if (!(await userCanReadDashboard(dashboard as Parameters<typeof userCanReadDashboard>[0], ctx.userId))) {
-        res.status(404).json({ error: 'NotFound', message: 'Dashboard not found' });
-        return;
+        throw new ContractError(404, { error: 'NotFound', message: 'Dashboard not found' });
       }
       const participants = await db.dashboardParticipant.findMany({
         where: { dashboardId: id },
         orderBy: { joinedAt: 'asc' },
       });
-      res.json({ participants: participants.map(toParticipant) });
+      return { participants: participants.map(toParticipant) };
     } catch (e) {
-      this.respondWithError(res, e, 'listParticipants');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'listParticipants');
     }
-  };
+  });
 
   // =====================================================================
   // DASHBOARD WRITES
   // =====================================================================
 
   // POST /api/dashboards  — creates the dashboard + OWNER participant.
-  create = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const parsed = createBody.safeParse(req.body);
-    if (!parsed.success) return this.badRequest(res, parsed);
+  create = controller(api.dashboards.create, async (input, reply) => {
+    const ctx = this.authOf(input.user);
+    const parsed = createBody.safeParse(input.body);
+    if (!parsed.success) throw this.invalidBody(parsed);
     try {
       const dashboard = await this.createDashboardTx(ctx, parsed.data, []);
-      res.status(201).json({ dashboard: toDashboard(dashboard) });
+      reply.status(201);
+      return { dashboard: toDashboard(dashboard) };
     } catch (e) {
-      this.respondWithError(res, e, 'create');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'create');
     }
-  };
+  });
 
   // POST /api/dashboards/with-components
-  createWithComponents = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const parsed = createWithComponentsBody.safeParse(req.body);
-    if (!parsed.success) return this.badRequest(res, parsed);
+  createWithComponents = controller(api.dashboards.createWithComponents, async (input, reply) => {
+    const ctx = this.authOf(input.user);
+    const parsed = createWithComponentsBody.safeParse(input.body);
+    if (!parsed.success) throw this.invalidBody(parsed);
     try {
       const dashboard = await this.createDashboardTx(ctx, parsed.data, parsed.data.components);
-      res.status(201).json({ dashboard: toDashboard(dashboard) });
+      reply.status(201);
+      return { dashboard: toDashboard(dashboard) };
     } catch (e) {
-      this.respondWithError(res, e, 'createWithComponents');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'createWithComponents');
     }
-  };
+  });
 
   // PATCH /api/dashboards/:id — permission rules live in setDashboardMeta
   // (shared with the AI's set_dashboard_meta tool).
-  update = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const id = req.params.id!;
-    const parsed = updateBody.safeParse(req.body);
-    if (!parsed.success) return this.badRequest(res, parsed);
+  update = controller(api.dashboards.update, async (input) => {
+    const ctx = this.authOf(input.user);
+    const id = input.params.id!;
+    const parsed = updateBody.safeParse(input.body);
+    if (!parsed.success) throw this.invalidBody(parsed);
     try {
       const updated = await setDashboardMeta(id, parsed.data, ctx);
-      res.json({ dashboard: toDashboard(updated) });
+      return { dashboard: toDashboard(updated) };
     } catch (e) {
-      this.respondWithError(res, e, 'update');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'update');
     }
-  };
+  });
 
   // DELETE /api/dashboards/:id  (owner-only cascade)
-  remove = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const id = req.params.id!;
+  remove = controller(api.dashboards.remove, async (input) => {
+    const ctx = this.authOf(input.user);
+    const id = input.params.id!;
     try {
       await removeTx(id, ctx);
-      res.json({ success: true });
+      return { success: true };
     } catch (e) {
-      this.respondWithError(res, e, 'remove');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'remove');
     }
-  };
+  });
 
   // =====================================================================
   // PARTICIPANTS
   // =====================================================================
 
   // POST /api/dashboards/:id/participants
-  addParticipants = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const dashboardId = req.params.id!;
-    const parsed = addParticipantsBody.safeParse(req.body);
-    if (!parsed.success) return this.badRequest(res, parsed);
+  addParticipants = controller(api.dashboards.addParticipants, async (input) => {
+    const ctx = this.authOf(input.user);
+    const dashboardId = input.params.id!;
+    const parsed = addParticipantsBody.safeParse(input.body);
+    if (!parsed.success) throw this.invalidBody(parsed);
     try {
       await addParticipantsTx(dashboardId, ctx, parsed);
       const participants = await db.dashboardParticipant.findMany({
         where: { dashboardId },
         orderBy: { joinedAt: 'asc' },
       });
-      res.json({ participants: participants.map(toParticipant) });
+      return { participants: participants.map(toParticipant) };
     } catch (e) {
-      this.respondWithError(res, e, 'addParticipants');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'addParticipants');
     }
-  };
+  });
 
   // DELETE /api/dashboards/:id/participants/:userId
-  removeParticipant = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const dashboardId = req.params.id!;
-    const targetUserId = req.params.userId!;
+  removeParticipant = controller(api.dashboards.removeParticipant, async (input) => {
+    const ctx = this.authOf(input.user);
+    const dashboardId = input.params.id!;
+    const targetUserId = input.params.userId!;
     try {
       await removeParticipantTx(dashboardId, ctx, targetUserId);
-      res.json({ success: true });
+      return { success: true };
     } catch (e) {
-      this.respondWithError(res, e, 'removeParticipant');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'removeParticipant');
     }
-  };
+  });
 
   // PATCH /api/dashboards/:id/participants/:userId
-  updateParticipantRole = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const dashboardId = req.params.id!;
-    const targetUserId = req.params.userId!;
-    const parsed = updateRoleBody.safeParse(req.body);
-    if (!parsed.success) return this.badRequest(res, parsed);
+  updateParticipantRole = controller(api.dashboards.updateParticipantRole, async (input) => {
+    const ctx = this.authOf(input.user);
+    const dashboardId = input.params.id!;
+    const targetUserId = input.params.userId!;
+    const parsed = updateRoleBody.safeParse(input.body);
+    if (!parsed.success) throw this.invalidBody(parsed);
     const { role } = parsed.data;
     try {
       const updated = await updateParticipantRoleTx(dashboardId, ctx, targetUserId, role);
-      res.json({ participant: toParticipant(updated) });
+      return { participant: toParticipant(updated) };
     } catch (e) {
-      this.respondWithError(res, e, 'updateParticipantRole');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'updateParticipantRole');
     }
-  };
+  });
 
   // =====================================================================
   // TILES / COMPONENTS  (external queries linked via mapping)
   // =====================================================================
 
   // POST /api/dashboards/:id/components
-  createComponent = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const dashboardId = req.params.id!;
-    const parsed = componentCreateBody.safeParse(req.body);
-    if (!parsed.success) return this.badRequest(res, parsed);
+  createComponent = controller(api.dashboards.createComponent, async (input, reply) => {
+    const ctx = this.authOf(input.user);
+    const dashboardId = input.params.id!;
+    const parsed = componentCreateBody.safeParse(input.body);
+    if (!parsed.success) throw this.invalidBody(parsed);
     const c = parsed.data;
     try {
       const result = await createDashboardComponent(dashboardId, c, ctx);
-      res.status(201).json({
+      reply.status(201);
+      return {
         query: toQuery(result.query),
         mapping: toMapping(result.mapping),
-      });
+      };
     } catch (e) {
-      this.respondWithError(res, e, 'createComponent');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'createComponent');
     }
-  };
+  });
 
   // PATCH /api/dashboards/components/:queryId
-  updateComponent = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const queryId = req.params.queryId!;
-    const parsed = componentUpdateBody.safeParse(req.body);
-    if (!parsed.success) return this.badRequest(res, parsed);
+  updateComponent = controller(api.dashboards.updateComponent, async (input) => {
+    const ctx = this.authOf(input.user);
+    const queryId = input.params.queryId!;
+    const parsed = componentUpdateBody.safeParse(input.body);
+    if (!parsed.success) throw this.invalidBody(parsed);
     const c = parsed.data;
     try {
       const updated = await updateDashboardComponent(queryId, c, ctx);
-      res.json({ query: toQuery(updated) });
+      return { query: toQuery(updated) };
     } catch (e) {
-      this.respondWithError(res, e, 'updateComponent');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'updateComponent');
     }
-  };
+  });
 
   // PATCH /api/dashboards/:id/components/positions  (batch drag/resize)
-  updatePositions = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const dashboardId = req.params.id!;
-    const parsed = positionsBody.safeParse(req.body);
-    if (!parsed.success) return this.badRequest(res, parsed);
+  updatePositions = controller(api.dashboards.updatePositions, async (input) => {
+    const ctx = this.authOf(input.user);
+    const dashboardId = input.params.id!;
+    const parsed = positionsBody.safeParse(input.body);
+    if (!parsed.success) throw this.invalidBody(parsed);
     try {
       await updatePositionsTx(dashboardId, ctx, parsed);
-      res.json({ success: true });
+      return { success: true };
     } catch (e) {
-      this.respondWithError(res, e, 'updatePositions');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'updatePositions');
     }
-  };
+  });
 
   // DELETE /api/dashboards/components/:queryId
-  deleteComponent = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const queryId = req.params.queryId!;
+  deleteComponent = controller(api.dashboards.deleteComponent, async (input) => {
+    const ctx = this.authOf(input.user);
+    const queryId = input.params.queryId!;
     try {
       await deleteDashboardComponent(queryId, ctx);
-      res.json({ success: true });
+      return { success: true };
     } catch (e) {
-      this.respondWithError(res, e, 'deleteComponent');
+      if (e instanceof ContractError) throw e;
+      throw this.errorFor(e, 'deleteComponent');
     }
-  };
+  });
 
   // =====================================================================
   // AI CHAT (SSE proxy to the dashboard-ai Claw agent)
@@ -710,46 +711,40 @@ export class DashboardController {
   };
 
 
-  aiCancel = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const runId = req.params['runId'];
+  aiCancel = controller(api.dashboard.ai.cancel, async (input) => {
+    const ctx = this.authOf(input.user);
+    const runId = input.params['runId'];
     if (!runId) {
-      res.status(400).json({ error: 'BadRequest', message: 'runId is required' });
-      return;
+      throw new ContractError(400, { error: 'BadRequest', message: 'runId is required' });
     }
     const result = await cancelClawAgentRun(
-      req,
+      input,
       ctx.userId,
       runId,
-      req.user?.workspaceId,
+      input.user?.workspaceId,
     );
     if (!result.success) {
-      res.status(502).json({ success: false, error: result.error ?? 'Cancel failed' });
-      return;
+      throw new ContractError(502, { success: false, error: result.error ?? 'Cancel failed' });
     }
-    res.json({ success: true, runId, status: result.status });
-  };
+    return { success: true, runId, status: result.status };
+  });
 
   // =====================================================================
   // QUERY EXECUTION (component data + preview)
   // =====================================================================
 
-  queryGetComponentData = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
+  queryGetComponentData = controller(api.dashboard.query.componentData, async (input) => {
+    const ctx = this.authOf(input.user);
     const { userId, workspaceId } = ctx;
 
-    const componentId = req.params['id'];
+    const componentId = input.params['id'];
     if (!componentId) {
-      res.status(400).json({ error: 'BadRequest', message: 'componentId is required' });
-      return;
+      throw new ContractError(400, { error: 'BadRequest', message: 'componentId is required' });
     }
 
     const component = await db.dynamicDashboardQuery.findUnique({ where: { id: componentId } });
     if (!component) {
-      res.status(404).json({ error: 'NotFound', message: 'Component not found' });
-      return;
+      throw new ContractError(404, { error: 'NotFound', message: 'Component not found' });
     }
 
     const mapping = await db.dynamicDashboardQueryMapping.findFirst({ where: { queryId: componentId } });
@@ -760,126 +755,121 @@ export class DashboardController {
       if (!dashboard) {
         logger.warn('[DashboardQuery] orphan query (no dashboard mapping)', { componentId });
       }
-      res.status(404).json({ error: 'NotFound', message: 'Component not found' });
-      return;
+      throw new ContractError(404, { error: 'NotFound', message: 'Component not found' });
     }
 
     if (!(await userCanReadDashboard(dashboard as Parameters<typeof userCanReadDashboard>[0], userId))) {
-      res.status(404).json({ error: 'NotFound', message: 'Component not found' });
-      return;
+      throw new ContractError(404, { error: 'NotFound', message: 'Component not found' });
     }
 
     const plan: unknown = component.queryJson;
     const componentType = (component.visualType ?? undefined) as SharedVisualizationType | undefined;
     const bypassCache =
-      req.query['bypassCache'] === '1' || req.query['bypassCache'] === 'true';
+      input.query['bypassCache'] === '1' || input.query['bypassCache'] === 'true';
 
     try {
       const result = await executeQueryPlan(plan, { workspaceId, componentType, bypassCache });
-      res.json({
+      return {
         componentId,
         visualType: component.visualType,
         data: result.data,
         rows: result.rows,
         rowCount: result.rowCount,
         executedAt: new Date().toISOString(),
-      });
+      };
     } catch (e) {
-      this.respondWithExecError(res, e);
+      if (e instanceof ContractError) throw e;
+      throw this.execErrorFor(e);
     }
-  };
+  });
 
-  queryPreview = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
+  queryPreview = controller(api.dashboard.query.preview, { checks: { dataSources: readDataSources } }, async (input) => {
+    const ctx = this.authOf(input.user);
     const { workspaceId } = ctx;
 
     let plan: unknown;
     let visualType: SharedVisualizationType | undefined;
     let bypassCache = false;
-    if (req.body && typeof req.body === 'object' && 'plan' in req.body) {
-      plan = (req.body as { plan: unknown }).plan;
-      const rawType = (req.body as { visualType?: unknown }).visualType;
+    if (input.body && typeof input.body === 'object' && 'plan' in input.body) {
+      plan = (input.body as { plan: unknown }).plan;
+      const rawType = (input.body as { visualType?: unknown }).visualType;
       if (rawType !== undefined) {
         if (
           typeof rawType !== 'string' ||
           !(Object.values(SharedVisualizationType) as string[]).includes(rawType)
         ) {
-          res.status(400).json({
+          throw new ContractError(400, {
             error: 'BadRequest',
             message: `Invalid visualType: ${String(rawType)}`,
           });
-          return;
         }
         visualType = rawType as SharedVisualizationType;
       }
-      bypassCache = (req.body as { bypassCache?: unknown }).bypassCache === true;
+      bypassCache = (input.body as { bypassCache?: unknown }).bypassCache === true;
     } else {
-      plan = req.body;
+      plan = input.body;
     }
 
     try {
       const result = await executeQueryPlan(plan, { workspaceId, componentType: visualType, bypassCache });
-      res.json({
+      return {
         visualType,
         data: result.data,
         rows: result.rows,
         rowCount: result.rowCount,
         debug: result.debug,
         executedAt: new Date().toISOString(),
-      });
+      };
     } catch (e) {
-      this.respondWithExecError(res, e);
+      if (e instanceof ContractError) throw e;
+      throw this.execErrorFor(e);
     }
-  };
+  });
 
   // =====================================================================
   // DATA SOURCES
   // =====================================================================
 
-  dataSourcesList = async (req: Request, res: Response): Promise<void> => {
-    const workspaceId = this.requireWorkspace(req, res);
-    if (!workspaceId) return;
+  dataSourcesList = controller(api.dashboard.datasource.list, { checks: { dataSources: readDataSources } }, async (input) => {
+    const workspaceId = this.workspaceOf(input.user);
     try {
       const dataSources = await this.dataSourceService.list(workspaceId);
-      res.json({ dataSources });
+      return { dataSources };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[DataSource] list failed:', err);
-      res.status(500).json({ error: 'InternalServerError' });
+      throw new ContractError(500, { error: 'InternalServerError' });
     }
-  };
+  });
 
-  dataSourcesGetConfig = async (_req: Request, res: Response): Promise<void> => {
-    res.json({ ingestTableLimit: config.dataSource.ingestTableLimit });
-  };
+  dataSourcesGetConfig = controller(api.dashboard.datasource.config, { checks: { dataSources: readDataSources } }, async () => {
+    return { ingestTableLimit: config.dataSource.ingestTableLimit };
+  });
 
-  dataSourcesCreate = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
+  dataSourcesCreate = controller(api.dashboard.datasource.create, { checks: { dataSources: writeDataSources } }, async (input, reply) => {
+    const ctx = this.authOf(input.user);
     const { userId, workspaceId } = ctx;
 
-    const parsed = createDataSourceBodySchema.safeParse(req.body);
+    const parsed = createDataSourceBodySchema.safeParse(input.body);
     if (!parsed.success) {
-      res.status(400).json({
+      throw new ContractError(400, {
         error: 'ValidationError',
         message: 'Request body failed validation.',
         details: parsed.error.flatten(),
       });
-      return;
     }
 
     const agentsConfig = await AgentsConfig.fetch().catch(() => AgentsConfig.defaults());
     const ingestLimit = agentsConfig.dataSourceIngestTableLimit;
     if (parsed.data.includedTables && parsed.data.includedTables.length > ingestLimit) {
-      res.status(400).json({
+      throw new ContractError(400, {
         error: 'ValidationError',
         message: `Too many tables selected: requested ${parsed.data.includedTables.length}, max is ${ingestLimit}.`,
         limit: ingestLimit,
       });
-      return;
     }
 
-    const input: CreateDataSourceInput = {
+    const createInput: CreateDataSourceInput = {
       workspaceId,
       name: parsed.data.name,
       description: parsed.data.description,
@@ -889,83 +879,77 @@ export class DashboardController {
     };
 
     try {
-      const { dataSource } = await this.dataSourceService.create(input);
+      const { dataSource } = await this.dataSourceService.create(createInput);
       const queued = await this.dataSourceService.enqueueIngestion(
         dataSource.id,
         parsed.data.includedTables,
       );
       if (!queued) {
-        res.status(503).json({
+        throw new ContractError(503, {
           error: 'ServiceUnavailable',
           message:
             'Data source was created but ingestion could not be queued. Retry from the admin panel once the queue recovers.',
           id: dataSource.id,
         });
-        return;
       }
-      res.status(202).json({
+      reply.status(202);
+      return {
         id: dataSource.id,
         status: dataSource.ingestionStatus,
         name: dataSource.name,
         sourceType: dataSource.sourceType,
         createdAt: dataSource.createdAt,
-      });
+      };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       if (err instanceof DataSourceConnectionError) {
-        res.status(400).json({ error: 'DataSourceConnectionError', message: err.message });
-        return;
+        throw new ContractError(400, { error: 'DataSourceConnectionError', message: err.message });
       }
       logger.error('[DataSource] create failed:', err);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'InternalServerError',
         message: 'Failed to create data source.',
       });
     }
-  };
+  });
 
-  dataSourcesGetById = async (req: Request, res: Response): Promise<void> => {
-    const workspaceId = this.requireWorkspace(req, res);
-    if (!workspaceId) return;
-    const id = this.requireId(req, res);
-    if (!id) return;
+  dataSourcesGetById = controller(api.dashboard.datasource.get, { checks: { dataSources: readDataSources } }, async (input) => {
+    const workspaceId = this.workspaceOf(input.user);
+    const id = this.idOf(input.params);
     try {
       const detail = await this.dataSourceService.getDetail(id, workspaceId);
       if (!detail) {
-        res.status(404).json({ error: 'NotFound' });
-        return;
+        throw new ContractError(404, { error: 'NotFound' });
       }
-      res.json(detail);
+      return detail;
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[DataSource] getById failed:', err);
-      res.status(500).json({ error: 'InternalServerError' });
+      throw new ContractError(500, { error: 'InternalServerError' });
     }
-  };
+  });
 
-  dataSourcesGetSchema = async (req: Request, res: Response): Promise<void> => {
-    const workspaceId = this.requireWorkspace(req, res);
-    if (!workspaceId) return;
-    const id = this.requireId(req, res);
-    if (!id) return;
+  dataSourcesGetSchema = controller(api.dashboard.datasource.schema, { checks: { dataSources: readDataSources } }, async (input) => {
+    const workspaceId = this.workspaceOf(input.user);
+    const id = this.idOf(input.params);
     try {
       const schema = await this.dataSourceService.getSchema(id, workspaceId);
       if (!schema) {
-        res.status(404).json({ error: 'NotFound' });
-        return;
+        throw new ContractError(404, { error: 'NotFound' });
       }
-      res.json(schema);
+      return schema;
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[DataSource] getSchema failed:', err);
-      res.status(500).json({ error: 'InternalServerError' });
+      throw new ContractError(500, { error: 'InternalServerError' });
     }
-  };
+  });
 
-  dataSourcesTest = async (req: Request, res: Response): Promise<void> => {
-    const workspaceId = this.requireWorkspace(req, res);
-    if (!workspaceId) return;
-    const parsed = discoverTablesBodySchema.safeParse(req.body);
+  dataSourcesTest = controller(api.dashboard.datasource.test, { checks: { dataSources: writeDataSources } }, async (input) => {
+    this.workspaceOf(input.user);
+    const parsed = discoverTablesBodySchema.safeParse(input.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'ValidationError', details: parsed.error.flatten() });
-      return;
+      throw new ContractError(400, { error: 'ValidationError', details: parsed.error.flatten() });
     }
     try {
       const probe = await this.dataSourceService.testConnection(
@@ -973,41 +957,39 @@ export class DashboardController {
         parsed.data.connectionConfig,
       );
       if (probe.ok) {
-        res.json({ ok: true, version: probe.version });
+        return { ok: true, version: probe.version };
       } else {
-        res.status(400).json({ ok: false, error: probe.error ?? 'connection failed' });
+        throw new ContractError(400, { ok: false, error: probe.error ?? 'connection failed' });
       }
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       if (err instanceof SsrfBlockedError) {
-        res.status(400).json({ ok: false, error: err.message });
-        return;
+        throw new ContractError(400, { ok: false, error: err.message });
       }
       logger.error('[DataSource] testConnection failed:', err);
-      res.status(500).json({ ok: false, error: 'Internal error while testing connection.' });
+      throw new ContractError(500, { ok: false, error: 'Internal error while testing connection.' });
     }
-  };
+  });
 
-  dataSourcesDiscoverTables = async (req: Request, res: Response): Promise<void> => {
-    const workspaceId = this.requireWorkspace(req, res);
-    if (!workspaceId) return;
-    const parsed = discoverTablesBodySchema.safeParse(req.body);
+  dataSourcesDiscoverTables = controller(api.dashboard.datasource.discoverTables, { checks: { dataSources: writeDataSources } }, async (input) => {
+    this.workspaceOf(input.user);
+    const parsed = discoverTablesBodySchema.safeParse(input.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'ValidationError', details: parsed.error.flatten() });
-      return;
+      throw new ContractError(400, { error: 'ValidationError', details: parsed.error.flatten() });
     }
     try {
       const tables = await this.dataSourceService.discoverTables(
         parsed.data.sourceType as SourceType,
         parsed.data.connectionConfig,
       );
-      res.json({ tables });
+      return { tables };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       if (err instanceof SsrfBlockedError) {
-        res.status(400).json({ error: 'SsrfBlockedError', message: err.message });
-        return;
+        throw new ContractError(400, { error: 'SsrfBlockedError', message: err.message });
       }
       logger.error('[DataSource] discoverTables failed:', err);
-      res.status(400).json({
+      throw new ContractError(400, {
         error: 'DiscoveryError',
         message:
           err instanceof Error
@@ -1015,31 +997,28 @@ export class DashboardController {
             : 'Could not list tables for the supplied connection.',
       });
     }
-  };
+  });
 
-  dataSourcesRemove = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const id = this.requireId(req, res);
-    if (!id) return;
+  dataSourcesRemove = controller(api.dashboard.datasource.remove, { checks: { dataSources: writeDataSources } }, async (input, reply) => {
+    const ctx = this.authOf(input.user);
+    const id = this.idOf(input.params);
     try {
       const ok = await this.dataSourceService.remove(id, ctx.workspaceId, ctx.userId);
       if (!ok) {
-        res.status(404).json({ error: 'NotFound' });
-        return;
+        throw new ContractError(404, { error: 'NotFound' });
       }
-      res.status(204).end();
+      reply.status(204);
+      return null;
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[DataSource] remove failed:', err);
-      res.status(500).json({ error: 'InternalServerError' });
+      throw new ContractError(500, { error: 'InternalServerError' });
     }
-  };
+  });
 
-  dataSourcesRefresh = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const id = this.requireId(req, res);
-    if (!id) return;
+  dataSourcesRefresh = controller(api.dashboard.datasource.refresh, { checks: { dataSources: writeDataSources } }, async (input, reply) => {
+    const ctx = this.authOf(input.user);
+    const id = this.idOf(input.params);
     try {
       const { found, includedTables } = await this.dataSourceService.requestRefresh(
         id,
@@ -1047,73 +1026,54 @@ export class DashboardController {
         ctx.userId,
       );
       if (!found) {
-        res.status(404).json({ error: 'NotFound' });
-        return;
+        throw new ContractError(404, { error: 'NotFound' });
       }
       const queued = await this.dataSourceService.enqueueIngestion(id, includedTables);
       if (!queued) {
-        res.status(503).json({
+        throw new ContractError(503, {
           error: 'ServiceUnavailable',
           message: 'Refresh accepted but ingestion could not be queued. Retry once the queue recovers.',
           id,
         });
-        return;
       }
-      res.status(202).json({ id, status: 'pending' });
+      reply.status(202);
+      return { id, status: 'pending' };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[DataSource] refresh failed:', err);
-      res.status(500).json({ error: 'InternalServerError' });
+      throw new ContractError(500, { error: 'InternalServerError' });
     }
-  };
+  });
 
-  private requireWorkspace(req: Request, res: Response): string | null {
-    const workspaceId = req.user?.workspaceId;
-    if (!workspaceId) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return null;
-    }
-    return workspaceId;
+  private workspaceOf(user: { workspaceId?: string } | undefined): string {
+    if (!user?.workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
+    return user.workspaceId;
   }
 
-  private requireId(req: Request, res: Response): string | null {
-    const id = req.params.id;
-    if (!id) {
-      res.status(400).json({ error: 'BadRequest', message: 'Missing id.' });
-      return null;
-    }
-    return id;
+  private idOf(params: { id?: string }): string {
+    if (!params.id) throw new ContractError(400, { error: 'BadRequest', message: 'Missing id.' });
+    return params.id;
   }
 
-  private respondWithExecError(res: Response, e: unknown): void {
+  private execErrorFor(e: unknown): ContractError {
+    if (e instanceof ContractError) return e;
     if (e instanceof QueryExecError) {
       switch (e.kind) {
         case 'not_found':
-          res.status(404).json({ error: 'NotFound', message: e.message });
-          return;
+          return new ContractError(404, { error: 'NotFound', message: e.message });
         case 'unauthorized':
-          res.status(403).json({ error: 'Forbidden', message: e.message });
-          return;
+          return new ContractError(403, { error: 'Forbidden', message: e.message });
         case 'invalid_plan':
-          res.status(400).json({ error: 'BadRequest', message: e.message });
-          return;
+          return new ContractError(400, { error: 'BadRequest', message: e.message });
         case 'shape_mismatch':
-          res.status(422).json({
-            error: 'ShapeMismatch',
-            message: e.message,
-            details: e.details,
-          });
-          return;
+          return new ContractError(422, { error: 'ShapeMismatch', message: e.message, details: e.details });
         case 'execution_failed':
           // Return a generic message; the detail is logged server-side in QueryExecutor.
-          res.status(500).json({
-            error: 'InternalServerError',
-            message: 'Query execution failed.',
-          });
-          return;
+          return new ContractError(500, { error: 'InternalServerError', message: 'Query execution failed.' });
       }
     }
     logger.error('[DashboardQuery] unexpected error', { error: e });
-    res.status(500).json({ error: 'InternalServerError' });
+    return new ContractError(500, { error: 'InternalServerError' });
   }
 }
 

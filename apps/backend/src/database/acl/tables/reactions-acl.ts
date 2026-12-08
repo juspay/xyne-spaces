@@ -1,16 +1,17 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import {
   getAccessibleChannelIds,
   hasGuestChannelAccess,
   isGuestContext,
 } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 export class ReactionsACL extends BaseQueryACL<
   Prisma.ReactionWhereInput,
   Prisma.ReactionUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

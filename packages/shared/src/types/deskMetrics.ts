@@ -15,6 +15,7 @@ export interface DeskMetricsStageMove {
   to: string;
   at: number; // epoch ms
   seconds: number | null;
+  by: string | null; // who made the change; 'Automation' when an automation did
 }
 
 /** Per-ticket drill-down row (newest cohort tickets). */
@@ -39,6 +40,8 @@ export interface DeskMetricsTicketRow {
   csatRating: string | null; // GOOD | BAD
   customFields: Record<string, string> | null; // form field name → value; only fields with non-empty values included
   tags: Array<{ tagCategory: string; tag: string }> | null; // desk-email tags from the ticket's conversation
+  /** Other tickets were merged into this one. Merged tickets are archived, so they are never rows. */
+  hasMergedTickets: boolean;
 }
 
 /** Ticket metrics use current ownership; emailReplies uses the sending actor. */
@@ -47,6 +50,8 @@ export interface DeskMetricsAgentRow {
   assigneeName: string | null;
   assigned: number;
   stageCounts: Array<{ stageName: string; count: number }>;
+  /** Assigned tickets now in a stage whose default status is not To Do or Started. */
+  disposed: number;
   responded: number;
   resolved: number;
   reopened: number;
@@ -205,7 +210,8 @@ export interface DeskMetricsCustomFieldSummary {
 export interface DeskMetricsCustomFieldBreakdown {
   field: string;
   multiValue: boolean;
-  values: Array<{ value: string; tickets: number }>;
+  /** `key` is what equal values share (the hash for text); used to merge desks, not in the response. */
+  values: Array<{ value: string; tickets: number; key?: string }>;
   truncated?: boolean;
 }
 

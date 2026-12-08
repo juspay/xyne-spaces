@@ -1,18 +1,17 @@
-import { Request, Response } from 'express';
 import { AuthorizationCode } from 'simple-oauth2';
 import { logger } from '../utils/logger';
 import { UserService } from '../services/userService';
 import { MissingDeviceKeyError } from '../services/authSessionService';
-import { completeLogin, respondDeviceKeyRequired } from '../services/loginCompletionService';
+import { completeLogin, deviceKeyRequiredAnswer } from '../services/loginCompletionService';
 import { oauthStateServiceV2 } from '../services/oauthStateServiceV2';
 import { pkceServiceV2 } from '../services/pkceServiceV2';
 
 import '../types/express';
 import { config } from '@/config/env';
 import { signPendingAuthToken } from '@/utils/pendingAuthToken';
-import { getFrontendUrl, resolveConfiguredOAuthRedirectUrl } from '@/utils/publicUrls';
+import { getFrontendUrl, resolveConfiguredOAuthRedirectUrl, type CookieRequest } from '@/utils/publicUrls';
 import { jwtVerify, createRemoteJWKSet } from 'jose';
-import { AuthProvider } from '@xyne/shared';
+import { api, AuthProvider } from '@xyne/shared';
 import {
   OrganizationDomainConflictError,
   organizationDomainService,
@@ -24,6 +23,7 @@ import { redisService } from '@/services/redisService';
 import { randomUUID } from 'crypto';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
+import { ContractError, controller, type HandlerInput, redirect, type Reply } from '@/framework/api';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 const workspaceOutcome = (count: number): string =>
@@ -100,13 +100,13 @@ export class MicrosoftAuthController {
     );
   }
 
-  private getRedirectUrl(req: Request, params: Record<string, string>): string {
+  private getRedirectUrl(req: CookieRequest, params: Record<string, string>): string {
     const query = new URLSearchParams(params).toString();
     const frontendUrl = getFrontendUrl(req);
     return `${frontendUrl}?${query}`;
   }
 
-  private getMicrosoftRedirectUri(req: Request): string {
+  private getMicrosoftRedirectUri(req: CookieRequest): string {
     return resolveConfiguredOAuthRedirectUrl(
       config.microsoftAuthRedirectUri,
       config.backendUrl,
@@ -150,7 +150,7 @@ export class MicrosoftAuthController {
     return undefined;
   }
 
-  initiateLogin = async (req: Request, res: Response): Promise<void> => {
+  initiateLogin = controller(api.authV2.microsoftLogin, async (input, reply) => {
     const flowId = randomUUID();
     const tag = (): string => authTag(flowId);
 
@@ -159,15 +159,14 @@ export class MicrosoftAuthController {
         // return an error that MS auth not setup
         logger.info(`${tag()} Microsoft OAuth login initiated`);
 
-        const platformQuery = req.query.platform;
+        const platformQuery = input.query.platform;
         if (platformQuery === 'mobile') {
           logger.warn(`${tag()} Rejected unsupported Microsoft login platform=mobile`);
-          res.status(400).json({
+          throw new ContractError(400, {
             success: false,
             error: 'unsupported_flow',
             message: 'Mobile sign-in must use the on-device flow',
           });
-          return;
         }
         const platform: 'electron' | 'web' = platformQuery === 'electron' ? 'electron' : 'web';
         logger.info(`${tag()} Platform detected: ${platform}`);
@@ -176,15 +175,14 @@ export class MicrosoftAuthController {
         let codeVerifier: string | undefined;
         let codeChallenge: string;
         if (platform === 'electron') {
-          const clientChallenge = req.query.code_challenge;
+          const clientChallenge = input.query.code_challenge;
           if (!pkceServiceV2.isValidCodeChallenge(clientChallenge)) {
             logger.warn(`${tag()} Electron login without a valid code_challenge - rejecting`);
-            res.status(400).json({
+            throw new ContractError(400, {
               success: false,
               error: 'invalid_request',
               message: 'Electron login requires a code_challenge',
             });
-            return;
           }
           codeChallenge = clientChallenge;
         } else {
@@ -193,7 +191,7 @@ export class MicrosoftAuthController {
         }
 
         let validatedRedirectTo: string | undefined;
-        const redirectToParam = req.query['redirect_to'] as string | undefined;
+        const redirectToParam = input.query['redirect_to'] as string | undefined;
         if (redirectToParam) {
           const allowedOrigins = config.allowedRedirectOrigins
             .split(',')
@@ -201,26 +199,26 @@ export class MicrosoftAuthController {
             .filter(Boolean);
           try {
             const origin = new URL(redirectToParam).origin;
-            const frontendOrigin = new URL(getFrontendUrl(req)).origin;
+            const frontendOrigin = new URL(getFrontendUrl(input)).origin;
             if (allowedOrigins.includes(origin) || origin === frontendOrigin) {
               validatedRedirectTo = redirectToParam;
             }
           } catch (_error) {
+            if (_error instanceof ContractError) throw _error;
             // Ignore malformed redirect targets; only configured/current frontend origins are allowed.
           }
         }
 
         // Get invitationId from query (for invitation flow)
-        const invitationId = req.query.invitationId as string | undefined;
+        const invitationId = input.query.invitationId as string | undefined;
 
-        const enterpriseLogin = req.query.enterpriseLogin === 'true';
+        const enterpriseLogin = input.query.enterpriseLogin === 'true';
 
         const state = await oauthStateServiceV2.generateState(
           platform,
           codeChallenge,
           validatedRedirectTo,
           'microsoft',
-          undefined,
           invitationId,
           enterpriseLogin,
           flowId,
@@ -232,7 +230,7 @@ export class MicrosoftAuthController {
         // cookie ride Microsoft's top-level callback redirect. Mirrors the Google flow; only
         // the web callback verifies it.
         const isProduction = config.env === 'production';
-        res.cookie('oauth_state', state, {
+        reply.cookie('oauth_state', state, {
           httpOnly: true,
           secure: isProduction,
           sameSite: 'lax' as const,
@@ -240,7 +238,7 @@ export class MicrosoftAuthController {
           path: '/',
         });
 
-        const redirectUri = this.getMicrosoftRedirectUri(req);
+        const redirectUri = this.getMicrosoftRedirectUri(input);
 
         logger.info(`${tag()} Redirect URI: ${redirectUri}`);
 
@@ -254,24 +252,21 @@ export class MicrosoftAuthController {
         } as Record<string, string | string[]>);
 
         logger.info(`${tag()} Redirecting to Microsoft OAuth`);
-        res.redirect(authorizationUri);
+        return redirect(authorizationUri);
       } else {
         logger.error(`${tag()} Microsoft OAuth not configured`);
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(
-          `${frontendUrl}?error=microsoft_not_configured&message=${encodeURIComponent('Microsoft SSO is not configured')}`
-        );
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=microsoft_not_configured&message=${encodeURIComponent('Microsoft SSO is not configured')}`);
       }
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       logger.error(`${tag()} Microsoft OAuth login initiate failed: ${errorMessage}`);
 
-      const frontendUrl = getFrontendUrl(req);
-      res.redirect(
-        `${frontendUrl}?error=oauth_init_failed&message=${encodeURIComponent(errorMessage)}`
-      );
+      const frontendUrl = getFrontendUrl(input);
+      return redirect(`${frontendUrl}?error=oauth_init_failed&message=${encodeURIComponent(errorMessage)}`);
     }
-  };
+  });
 
   private async verifyMicrosoftIdToken(idToken: string) {
     const { payload } = await jwtVerify(idToken, this.msJwks, {
@@ -289,7 +284,7 @@ export class MicrosoftAuthController {
     };
   }
 
-  handleCallback = async (req: Request, res: Response): Promise<void> => {
+  handleCallback = controller(api.authV2.microsoftCallback, async (input, reply) => {
     let resolvedPlatform: string = 'web';
     let peekedState: Awaited<ReturnType<typeof oauthStateServiceV2.validateState>> = null;
     let flowId = 'web-login';
@@ -297,7 +292,7 @@ export class MicrosoftAuthController {
 
     try {
       if (this.oauthClient && this.userService) {
-        const { code, state, error } = req.query;
+        const { code, state, error } = input.query;
 
         logger.info(`${tag()} Microsoft OAuth callback received`);
 
@@ -314,36 +309,27 @@ export class MicrosoftAuthController {
         if (resolvedPlatform === 'mobile') {
           logger.warn(`${tag()} Rejected stored platform=mobile state on Microsoft callback`);
           await oauthStateServiceV2.deleteState(state as string);
-          res.redirect(
-            this.getRedirectUrl(req, {
+          return redirect(this.getRedirectUrl(input, {
               error: 'unsupported_flow',
               message: 'This sign-in flow is no longer supported. Please try again.',
-            })
-          );
-          return;
+            }));
         }
 
         if (error) {
           logger.error(`${tag()} Microsoft OAuth provider returned error: ${error}`);
           if (state) await oauthStateServiceV2.deleteState(state as string);
-          res.redirect(
-            this.getRedirectUrl(req, {
+          return redirect(this.getRedirectUrl(input, {
               error: 'oauth_error',
               message: error as string,
-            })
-          );
-          return;
+            }));
         }
 
         if (!code || !state) {
           logger.error(`${tag()} Missing code or state`);
-          res.redirect(
-            this.getRedirectUrl(req, {
+          return redirect(this.getRedirectUrl(input, {
               error: 'missing_params',
               message: 'Missing authorization code or state',
-            })
-          );
-          return;
+            }));
         }
 
         // Electron: defer the MS code exchange to the desktop app.
@@ -354,7 +340,7 @@ export class MicrosoftAuthController {
         // record and routes Microsoft states to the Microsoft exchange handler.
         // State and PKCE verifier must remain intact until that exchange.
         if (resolvedPlatform === 'electron') {
-          const frontendUrl = getFrontendUrl(req);
+          const frontendUrl = getFrontendUrl(input);
           const launchParams = new URLSearchParams({
             code: code as string,
             state: state as string,
@@ -364,24 +350,20 @@ export class MicrosoftAuthController {
           }
           const launchUrl = `${frontendUrl}/launch?${launchParams.toString()}`;
           logger.info(`${tag()} Microsoft OAuth login handed off to Electron (outcome=electron_handoff) — redirecting to launch page: ${launchUrl}`);
-          res.redirect(launchUrl);
-          return;
+          return redirect(launchUrl);
         }
 
         // The state must match the oauth_state cookie. Electron returned above; the mobile
         // app posts code+state directly to exchange-mobile and never reaches this callback.
-        const boundState = req.cookies?.oauth_state as string | undefined;
-        res.clearCookie('oauth_state', { path: '/' });
+        const boundState = input.cookies?.oauth_state as string | undefined;
+        reply.clearCookie('oauth_state', { path: '/' });
         if (!boundState || boundState !== state) {
           logger.error(`${tag()} OAuth state cookie missing or mismatched — rejecting`);
           await oauthStateServiceV2.deleteState(state as string);
-          res.redirect(
-            this.getRedirectUrl(req, {
+          return redirect(this.getRedirectUrl(input, {
               error: 'invalid_state',
               message: 'Login session expired or invalid. Please try signing in again.',
-            })
-          );
-          return;
+            }));
         }
 
         // Now consume the state (delete it)
@@ -391,16 +373,13 @@ export class MicrosoftAuthController {
         const codeVerifier = await pkceServiceV2.getAndDeleteVerifier(state as string);
         if (!codeVerifier) {
           logger.error(`${tag()} PKCE verifier not found`);
-          res.redirect(
-            this.getRedirectUrl(req, {
+          return redirect(this.getRedirectUrl(input, {
               error: 'pkce_error',
               message: 'PKCE verification failed',
-            })
-          );
-          return;
+            }));
         }
 
-        const redirectUri = this.getMicrosoftRedirectUri(req);
+        const redirectUri = this.getMicrosoftRedirectUri(input);
 
         // Exchange code for tokens
         const tokenParams = {
@@ -427,8 +406,7 @@ export class MicrosoftAuthController {
         const loginDenial = getProviderLoginDenial(verifiedEmail, isMicrosoftEmailVerified(idTokenClaims.xms_edov));
         if (loginDenial) {
           logger.warn(`${tag()} Microsoft login rejected (reason=${loginDenial.error})`);
-          res.redirect(this.getRedirectUrl(req, { error: loginDenial.error, message: loginDenial.message }));
-          return;
+          return redirect(this.getRedirectUrl(input, { error: loginDenial.error, message: loginDenial.message }));
         }
 
         const accessToken = token.access_token as string;
@@ -486,14 +464,11 @@ export class MicrosoftAuthController {
           logger.warn(
             `${tag()} Provider mismatch for ${microsoftUserData.email}: account registered with ${existingIdentity.authProvider}, attempted login with MICROSOFT`,
           );
-          res.redirect(
-            this.getRedirectUrl(req, {
+          return redirect(this.getRedirectUrl(input, {
               error: 'provider_mismatch',
               message: 'This account uses a different login method. Please continue with your original sign-in method.',
               existingProvider: existingIdentity.authProvider,
-            })
-          );
-          return;
+            }));
         }
 
         logger.info(`${tag()} Microsoft auth success for: ${microsoftUserData.email}`);
@@ -505,7 +480,7 @@ export class MicrosoftAuthController {
 
         // Keep Microsoft provider tokens in Redis; the cookie contains identity
         // plus only the short-lived Redis lookup key.
-        const cookieInvitationId = req.cookies?.pending_invitation_id as string | undefined;
+        const cookieInvitationId = input.cookies?.pending_invitation_id as string | undefined;
         const pendingInvitationId = cookieInvitationId || peekedState?.invitationId;
         if (pendingInvitationId) {
           const tokenKey = await this.storePendingOAuthTokens(
@@ -513,7 +488,7 @@ export class MicrosoftAuthController {
             accessToken,
             accessTokenExpiry,
           );
-          res.cookie(
+          reply.cookie(
             PENDING_AUTH_COOKIE,
             signMicrosoftInvitationPendingAuthToken(
               microsoftUserData,
@@ -528,18 +503,17 @@ export class MicrosoftAuthController {
             },
           );
 
-          const frontendUrl = peekedState?.redirectTo ?? getFrontendUrl(req);
+          const frontendUrl = peekedState?.redirectTo ?? getFrontendUrl(input);
           logger.info(
             `${tag()} Microsoft OAuth login succeeded (platform=${resolvedPlatform}, outcome=pending_invitation, invitationId=${pendingInvitationId})`,
           );
-          res.clearCookie('pending_invitation_id', { path: '/' });
+          reply.clearCookie('pending_invitation_id', { path: '/' });
           const inviteParams = new URLSearchParams({
             loginComplete: 'true',
             invitationId: pendingInvitationId,
             loggedInEmail: microsoftUserData.email,
           });
-          res.redirect(`${frontendUrl}/invite?${inviteParams.toString()}`);
-          return;
+          return redirect(`${frontendUrl}/invite?${inviteParams.toString()}`);
         }
 
         if (workspaces.length === 0) {
@@ -556,6 +530,7 @@ export class MicrosoftAuthController {
               try {
                 await organizationDomainService.assertCanCreateOrgForEmail(microsoftUserData.email);
               } catch (error) {
+                if (error instanceof ContractError) throw error;
                 if (error instanceof OrganizationDomainConflictError) {
                   domainConflictError = error;
                 }
@@ -575,7 +550,7 @@ export class MicrosoftAuthController {
             accessToken,
             accessTokenExpiry,
           );
-          res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+          reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
             providerUserId: microsoftUserData.providerUserId,
             email: microsoftUserData.email,
             name: microsoftUserData.name,
@@ -590,7 +565,7 @@ export class MicrosoftAuthController {
             maxAge: 10 * 60 * 1000,
           });
 
-          const frontendUrl = peekedState?.redirectTo ?? getFrontendUrl(req);
+          const frontendUrl = peekedState?.redirectTo ?? getFrontendUrl(input);
           const params = new URLSearchParams({
             success: 'true',
             email: microsoftUserData.email,
@@ -608,8 +583,7 @@ export class MicrosoftAuthController {
           logger.info(
             `${tag()} Microsoft OAuth login succeeded (platform=${resolvedPlatform}, outcome=no_workspace, count=0) — redirecting for org creation`,
           );
-          res.redirect(`${frontendUrl}?${params.toString()}`);
-          return;
+          return redirect(`${frontendUrl}?${params.toString()}`);
         }
 
         logger.info(`${tag()} Finding/creating user: ${microsoftUserData.email}`);
@@ -641,7 +615,7 @@ export class MicrosoftAuthController {
           accessToken,
           accessTokenExpiry,
         );
-        res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+        reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           providerUserId: microsoftUserData.providerUserId,
           email: microsoftUserData.email,
           name: microsoftUserData.name,
@@ -653,7 +627,7 @@ export class MicrosoftAuthController {
           maxAge: 10 * 60 * 1000, // 10 minutes pending auth window
         });
 
-        const frontendUrl = peekedState?.redirectTo ?? getFrontendUrl(req);
+        const frontendUrl = peekedState?.redirectTo ?? getFrontendUrl(input);
         const params = new URLSearchParams({
           success: 'true',
           email: microsoftUserData.email,
@@ -670,21 +644,19 @@ export class MicrosoftAuthController {
           // identity and the frontend completes the login through POST /auth/login-workspace.
           params.set('autoLoginWorkspace', workspaceId);
           logger.info(`${tag()} Microsoft OAuth login succeeded (platform=web, outcome=single_workspace, count=1)`);
-          res.redirect(`${frontendUrl}?${params.toString()}`);
-          return;
+          return redirect(`${frontendUrl}?${params.toString()}`);
         }
         logger.info(`${tag()} Microsoft OAuth login succeeded (platform=web, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
-        res.redirect(`${frontendUrl}?${params.toString()}`);
+        return redirect(`${frontendUrl}?${params.toString()}`);
       } else {
         logger.error(`${tag()} Microsoft OAuth not configured`);
-        res.redirect(
-          this.getRedirectUrl(req, {
+        return redirect(this.getRedirectUrl(input, {
             error: 'microsoft_not_configured',
             message: 'Microsoft SSO is not configured',
-          })
-        );
+          }));
       }
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       logger.error(`${tag()} Microsoft OAuth login failed (platform=${resolvedPlatform}): ${errorMessage}`);
 
@@ -693,18 +665,15 @@ export class MicrosoftAuthController {
           error: 'auth_failed',
           message: errorMessage,
         });
-        res.redirect(`${peekedState.redirectTo}?${params.toString()}`);
-        return;
+        return redirect(`${peekedState.redirectTo}?${params.toString()}`);
       }
 
-      res.redirect(
-        this.getRedirectUrl(req, {
+      return redirect(this.getRedirectUrl(input, {
           error: 'auth_failed',
           message: errorMessage,
-        })
-      );
+        }));
     }
-  };
+  });
 
   /**
    * Electron code-exchange handler for Microsoft login.
@@ -716,58 +685,54 @@ export class MicrosoftAuthController {
    * method runs the MS token exchange, user/session creation, and returns
    * Set-Cookie headers that Electron applies to its session.
    */
-  exchangeElectron = async (req: Request, res: Response): Promise<void> => {
+  async exchangeElectron(input: HandlerInput<typeof api.auth.exchangeElectron, Record<never, never>>, reply: Reply) {
     let flowId = 'electron-login';
     const tag = (): string => authTag(flowId);
 
     try {
       if (!this.oauthClient || !this.userService) {
         logger.error(`${tag()} Microsoft OAuth not configured`);
-        res.status(500).json({
+        throw new ContractError(500, {
           success: false,
           error: 'microsoft_not_configured',
           message: 'Microsoft SSO is not configured',
         });
-        return;
       }
 
-      const code = (req.body?.code as string | undefined)?.trim();
-      const state = (req.body?.state as string | undefined)?.trim();
-      const bodyInvitationId = (req.body?.invitationId as string | undefined)?.trim();
+      const code = (input.body?.code as string | undefined)?.trim();
+      const state = (input.body?.state as string | undefined)?.trim();
+      const bodyInvitationId = (input.body?.invitationId as string | undefined)?.trim();
 
       logger.info(`${tag()} Microsoft OAuth callback received (electron exchange)`);
 
       if (!code || !state) {
         logger.error(`${tag()} Missing code or state`);
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: 'missing_params',
           message: 'code and state are required',
         });
-        return;
       }
 
       const isCodeUsed = await oauthStateServiceV2.isCodeUsed(code);
       if (isCodeUsed) {
         logger.error(`${tag()} Authorization code already used`);
-        res.status(409).json({
+        throw new ContractError(409, {
           success: false,
           error: 'code_already_used',
           message: 'Authorization code has already been exchanged',
         });
-        return;
       }
 
       // Validate + consume state
       const stateData = await oauthStateServiceV2.validateState(state);
       if (!stateData) {
         logger.error(`${tag()} Invalid or expired state`);
-        res.status(401).json({
+        throw new ContractError(401, {
           success: false,
           error: 'invalid_state',
           message: 'State parameter is invalid or expired',
         });
-        return;
       }
 
       flowId = stateData.flowId ?? 'electron-login';
@@ -775,28 +740,26 @@ export class MicrosoftAuthController {
 
       if (stateData.platform !== 'electron') {
         logger.error(`${tag()} Invalid platform: ${stateData.platform}`);
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: 'invalid_platform',
           message: 'This endpoint is only for Electron platform',
         });
-        return;
       }
 
-      const codeVerifier: unknown = req.body?.codeVerifier;
+      const codeVerifier: unknown = input.body?.codeVerifier;
       if (!stateData.codeChallenge || !pkceServiceV2.matchesChallenge(codeVerifier, stateData.codeChallenge)) {
         logger.error(`${tag()} PKCE verifier missing or does not match the login's code_challenge`);
-        res.status(401).json({
+        throw new ContractError(401, {
           success: false,
           error: 'pkce_failed',
           message: 'PKCE verification failed',
         });
-        return;
       }
 
       await oauthStateServiceV2.markCodeAsUsed(code);
 
-      const redirectUri = this.getMicrosoftRedirectUri(req);
+      const redirectUri = this.getMicrosoftRedirectUri(input);
 
       logger.info(`${tag()} Exchanging code for tokens`);
       const tokenResult = await this.oauthClient.getToken({
@@ -825,8 +788,7 @@ export class MicrosoftAuthController {
       const loginDenial = getProviderLoginDenial(email, isMicrosoftEmailVerified(idTokenClaims.xms_edov));
       if (loginDenial) {
         logger.warn(`${tag()} Microsoft login rejected (reason=${loginDenial.error})`);
-        res.status(403).json({ success: false, ...loginDenial });
-        return;
+        throw new ContractError(403, { success: false, ...loginDenial });
       }
 
       // Identity comes from the verified ID token — no Microsoft Graph call needed.
@@ -866,13 +828,12 @@ export class MicrosoftAuthController {
         logger.warn(
           `${tag()} Provider mismatch for ${email}: account registered with ${existingIdentity.authProvider}, attempted login with MICROSOFT`,
         );
-        res.status(403).json({
+        throw new ContractError(403, {
           success: false,
           error: 'provider_mismatch',
           message: 'This account uses a different login method. Please continue with your original sign-in method.',
           existingProvider: existingIdentity.authProvider,
         });
-        return;
       }
 
       logger.info(`${tag()} Microsoft auth success for: ${email}`);
@@ -899,6 +860,7 @@ export class MicrosoftAuthController {
           try {
             await organizationDomainService.assertCanCreateOrgForEmail(email);
           } catch (error) {
+            if (error instanceof ContractError) throw error;
             if (error instanceof OrganizationDomainConflictError) {
               domainConflictError = error;
             }
@@ -917,7 +879,7 @@ export class MicrosoftAuthController {
           accessToken,
           accessTokenExpiry,
         );
-        res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+        reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           providerUserId: profile.id,
           email,
           name: profile.displayName,
@@ -932,7 +894,7 @@ export class MicrosoftAuthController {
           maxAge: 10 * 60 * 1000,
         });
         logger.info(`${tag()} xyne_pending_auth set for potential invite redirect (sameSite=lax, maxAge=10min)`);
-        res.status(200).json({
+        return {
           success: true,
           workspaces: [],
           userExistsButRemoved: false,
@@ -942,8 +904,7 @@ export class MicrosoftAuthController {
           ...(domainConflictError ? { domainConflictError: domainConflictError.message } : {}),
           ...(domainConflict ? { enterpriseJoinOrgName: domainConflict.name } : {}),
           ...(domainConflict ? { enterpriseJoinWorkspaces: JSON.stringify(domainConflict.workspaces) } : {}),
-        });
-        return;
+        };
       }
 
       // If an invitation is pending: set xyne_pending_auth so the Electron renderer can later
@@ -961,7 +922,7 @@ export class MicrosoftAuthController {
           accessToken,
           accessTokenExpiry,
         );
-        res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+        reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           providerUserId: profile.id,
           email,
           name: profile.displayName,
@@ -976,7 +937,7 @@ export class MicrosoftAuthController {
           maxAge: 10 * 60 * 1000,
         });
         logger.info(`${tag()} xyne_pending_auth set for invitation (provider=microsoft, hasRefreshToken=${!!(token.refresh_token)}, sameSite=lax, maxAge=10min)`);
-        res.status(200).json({
+        return {
           success: true,
           hasInvitation: true,
           invitationId: effectiveInvitationId,
@@ -984,8 +945,7 @@ export class MicrosoftAuthController {
           email,
           name: profile.displayName,
           picture: undefined,
-        });
-        return;
+        };
       }
 
       logger.info(`${tag()} No invitation — proceeding to workspace login (workspaces=${workspaces.length}, userExistsButRemoved=${userExistsButRemoved})`);
@@ -1018,17 +978,18 @@ export class MicrosoftAuthController {
         // without x-device-id the auto-login is skipped and the renderer completes the login
         // through /auth/login-workspace using the pending cookie set below.
         try {
-          await completeLogin(req, res, {
+          await completeLogin(input, reply, {
             user: { ...user, workspaceId },
             loginMethod: AuthProvider.MICROSOFT,
             providerTokens: { refreshToken, accessToken, accessTokenExpiry },
           });
-          setOnboardingCookie(res, isNewUser, {
+          setOnboardingCookie(reply, isNewUser, {
             secure: isProduction,
             sameSite: 'strict' as const,
             maxAge: 24 * 60 * 60 * 1000,
           });
         } catch (error) {
+          if (error instanceof ContractError) throw error;
           if (!(error instanceof MissingDeviceKeyError)) throw error;
           logger.warn(`${tag()} Electron exchange without x-device-id - deferring login to login-workspace`);
         }
@@ -1038,7 +999,7 @@ export class MicrosoftAuthController {
           accessToken,
           accessTokenExpiry,
         );
-        res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+        reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           providerUserId: profile.id,
           email,
           name: profile.displayName,
@@ -1056,15 +1017,14 @@ export class MicrosoftAuthController {
         logger.info(`${tag()} Microsoft OAuth login succeeded (platform=electron, outcome=single_workspace, count=1) — auto-login, cookies set`);
 
         // Return JSON with workspaces (Electron expects this for renderer to handle)
-        res.status(200).json({
+        return {
           success: true,
           email: user.email,
           name: user.name,
           picture: user.picture ?? undefined,
           workspaces,
           userExistsButRemoved: false,
-        });
-        return;
+        };
       }
 
       // MULTIPLE workspaces (or removed user) → SELECTION (Path B): pending cookie ONLY. No auth
@@ -1075,7 +1035,7 @@ export class MicrosoftAuthController {
         accessToken,
         accessTokenExpiry,
       );
-      res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+      reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         providerUserId: profile.id,
         email,
         name: profile.displayName,
@@ -1091,25 +1051,27 @@ export class MicrosoftAuthController {
       });
 
       logger.info(`${tag()} Microsoft OAuth login succeeded (platform=electron, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length}) — returning to selector`);
-      res.status(200).json({
+      return {
         success: true,
         email,
         name: profile.displayName,
         picture: undefined,
         workspaces,
         userExistsButRemoved: workspaces.length === 0,
-      });
+      };
     } catch (error) {
-      if (respondDeviceKeyRequired(res, error)) return;
+      if (error instanceof ContractError) throw error;
+      const deviceKeyRefusal = deviceKeyRequiredAnswer(error);
+      if (deviceKeyRefusal) throw new ContractError(deviceKeyRefusal.status, deviceKeyRefusal.body);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       logger.error(`${tag()} Microsoft OAuth login failed (platform=electron): ${errorMessage}`);
-      res.status(500).json({
+      throw new ContractError(500, {
         success: false,
         error: 'exchange_failed',
         message: errorMessage,
       });
     }
-  };
+  }
 
   /**
    * Mobile-native exchange endpoint for Microsoft login.
@@ -1123,7 +1085,7 @@ export class MicrosoftAuthController {
    *
    * Body: { code: string, code_verifier: string, redirect_uri: string }
    */
-  exchangeMobile = async (req: Request, res: Response): Promise<void> => {
+  exchangeMobile = controller(api.authV2.microsoftExchangeMobile, async (input, reply) => {
     const flowId = 'native-mobile';
     const tag = (): string => authTag(flowId);
 
@@ -1131,26 +1093,24 @@ export class MicrosoftAuthController {
       logger.info(`${tag()} Microsoft OAuth callback received (mobile exchange, native)`);
       if (!this.oauthClient || !this.userService) {
         logger.error(`${tag()} Microsoft OAuth not configured`);
-        res.status(500).json({
+        throw new ContractError(500, {
           success: false,
           error: 'microsoft_not_configured',
           message: 'Microsoft SSO is not configured',
         });
-        return;
       }
 
-      const code = (req.body?.code as string | undefined)?.trim();
-      const codeVerifier = (req.body?.code_verifier as string | undefined)?.trim();
-      const redirectUri = (req.body?.redirect_uri as string | undefined)?.trim();
+      const code = (input.body?.code as string | undefined)?.trim();
+      const codeVerifier = (input.body?.code_verifier as string | undefined)?.trim();
+      const redirectUri = (input.body?.redirect_uri as string | undefined)?.trim();
 
       if (!code || !codeVerifier || !redirectUri) {
         logger.error(`${tag()} Missing code, code_verifier, or redirect_uri`);
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: 'missing_params',
           message: 'code, code_verifier, and redirect_uri are required',
         });
-        return;
       }
 
       // Exchange the authorization code for tokens with Microsoft (server-side).
@@ -1208,8 +1168,7 @@ export class MicrosoftAuthController {
       const loginDenial = getProviderLoginDenial(verifiedEmail, isMicrosoftEmailVerified(idTokenClaims.xms_edov));
       if (loginDenial) {
         logger.warn(`${tag()} Microsoft login rejected (reason=${loginDenial.error})`);
-        res.status(403).json({ success: false, ...loginDenial });
-        return;
+        throw new ContractError(403, { success: false, ...loginDenial });
       }
 
       // Identity comes from the verified ID token — no Microsoft Graph call needed.
@@ -1251,13 +1210,12 @@ export class MicrosoftAuthController {
         logger.warn(
           `${tag()} Provider mismatch for ${email}: account registered with ${existingIdentity.authProvider}, attempted login with MICROSOFT`,
         );
-        res.status(403).json({
+        throw new ContractError(403, {
           success: false,
           error: 'provider_mismatch',
           message: 'This account uses a different login method. Please continue with your original sign-in method.',
           existingProvider: existingIdentity.authProvider,
         });
-        return;
       }
 
       logger.info(`${tag()} Microsoft auth success for: ${email}`);
@@ -1290,7 +1248,7 @@ export class MicrosoftAuthController {
         accessToken,
         mobileAccessTokenExpiry,
       );
-      res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+      reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         providerUserId: profile.id,
         email,
         name: profile.displayName,
@@ -1316,21 +1274,21 @@ export class MicrosoftAuthController {
         }, workspaceId);
         await this.userService.ensureUserPresence(user.id, user.workspaceId);
 
-        const { sessionId } = await completeLogin(req, res, {
+        const { sessionId } = await completeLogin(input, reply, {
           user: { ...user, workspaceId },
           loginMethod: AuthProvider.MICROSOFT,
           providerTokens: { refreshToken, accessToken, accessTokenExpiry: mobileAccessTokenExpiry },
           cookieOptions: { sameSite: 'lax' },
         });
 
-        setOnboardingCookie(res, isNewUser, {
+        setOnboardingCookie(reply, isNewUser, {
           secure: isProduction,
           sameSite: 'lax' as const,
           maxAge: 24 * 60 * 60 * 1000,
         });
 
         logger.info(`${tag()} Microsoft OAuth login succeeded (platform=mobile, outcome=single_workspace, count=1)`);
-        res.json({
+        return {
           success: true,
           userId: user.id,
           sessionId,
@@ -1339,8 +1297,7 @@ export class MicrosoftAuthController {
           name: user.name,
           workspaces,
           userExistsButRemoved: false,
-        });
-        return;
+        };
       }
 
       // 0 or MULTIPLE workspaces → SELECTION / ORG-CREATION (Path B): pending cookie only. Return the
@@ -1364,7 +1321,7 @@ export class MicrosoftAuthController {
       }
 
       logger.info(`${tag()} Microsoft OAuth login succeeded (platform=mobile, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
-      res.json({
+      return {
         success: true,
         email,
         name: profile.displayName,
@@ -1373,16 +1330,18 @@ export class MicrosoftAuthController {
         ...(domainConflictError ? { domainConflictError: domainConflictError.message } : {}),
         ...(domainConflict ? { enterpriseJoinOrgName: domainConflict.name } : {}),
         ...(domainConflict ? { enterpriseJoinWorkspaces: JSON.stringify(domainConflict.workspaces) } : {}),
-      });
+      };
     } catch (error) {
-      if (respondDeviceKeyRequired(res, error)) return;
+      if (error instanceof ContractError) throw error;
+      const deviceKeyRefusal = deviceKeyRequiredAnswer(error);
+      if (deviceKeyRefusal) throw new ContractError(deviceKeyRefusal.status, deviceKeyRefusal.body);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       logger.error(`${tag()} Microsoft OAuth login failed (platform=mobile): ${errorMessage}`);
-      res.status(500).json({
+      throw new ContractError(500, {
         success: false,
         error: 'exchange_failed',
         message: errorMessage,
       });
     }
-  };
+  });
 }

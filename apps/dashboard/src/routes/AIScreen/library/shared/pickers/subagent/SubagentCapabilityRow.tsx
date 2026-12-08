@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { Ai01, PlusDefault } from '@xyne/icons';
+import { Ai01, UserBot } from '@xyne/icons';
 import { Tooltip } from '@/components/ui/Tooltip/Tooltip';
 import { DotGridLoader } from '../mcp/DotGridLoader';
+import { CapabilitySection, SuggestedRow, type CapabilityItem } from '../CapabilitySection';
 import { BrowseSubagentsDialog } from './BrowseSubagentsDialog';
 import { SubagentChip } from './SubagentChip';
 import {
@@ -18,6 +19,8 @@ interface SubagentCapabilityRowProps {
   onSelectionChange: (next: SubagentSelection) => void;
   suggestContext: { systemPrompt: string; description: string };
   showSuggestions?: boolean;
+  shown?: boolean;
+  openSignal?: number;
 }
 
 export function SubagentCapabilityRow({
@@ -25,6 +28,8 @@ export function SubagentCapabilityRow({
   onSelectionChange,
   suggestContext,
   showSuggestions = true,
+  shown,
+  openSignal,
 }: SubagentCapabilityRowProps): ReactElement {
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseName, setBrowseName] = useState<string | null>(null);
@@ -94,64 +99,61 @@ export function SubagentCapabilityRow({
     );
   };
 
+  const items = selectedEntries.map(
+    (entry): CapabilityItem => ({
+      key: entry.name,
+      name: entry.name,
+      description: entry.description,
+      edit: {
+        label: 'Details',
+        onClick: (): void => {
+          setBrowseName(entry.name);
+          setBrowseOpen(true);
+        },
+      },
+    }),
+  );
+
+  const suggestionNote =
+    suggestedChips.length > 0 ? (
+      <SuggestedRow>
+        {suggestedChips.map(entry => (
+          <SubagentChip
+            key={`suggested-${entry.name}`}
+            label={entry.name}
+            selected={false}
+            onToggle={() => onSelectionChange(enableSubagent(selection, entry))}
+          />
+        ))}
+      </SuggestedRow>
+    ) : suggestions.status === 'ready' && suggestions.suggested.length === 0 ? (
+      <p className='text-xs text-muted-foreground'>
+        No subagent matched this agent — add one yourself from the full list.
+      </p>
+    ) : null;
+
   return (
-    <div className='flex w-full flex-col gap-1.5'>
-      <div className='flex w-full items-center justify-between gap-4'>
-        <div className='flex min-w-0 items-center gap-4'>
-          <div className='flex shrink-0 items-center gap-2'>
-            <span className='text-sm leading-[1.2] tracking-[-0.1px] text-foreground'>
-              Subagent
-            </span>
-          </div>
-          {showSuggestions && renderSuggestAction()}
-        </div>
-
-        <button
-          type='button'
-          onClick={() => {
-            setBrowseName(null);
-            setBrowseOpen(true);
-          }}
-          aria-label='Browse subagents'
-          data-track-category='Claw Agents'
-          data-track-name='Create agent v2: browse subagents'
-          className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-        >
-          <PlusDefault className='size-4' aria-hidden />
-        </button>
-      </div>
-
-      {(selectedEntries.length > 0 || suggestedChips.length > 0) && (
-        <div className='flex flex-wrap items-start gap-2 pt-1'>
-          {selectedEntries.map(entry => (
-            <SubagentChip
-              key={`selected-${entry.name}`}
-              label={entry.name}
-              selected
-              onOpen={() => {
-                setBrowseName(entry.name);
-                setBrowseOpen(true);
-              }}
-              onToggle={() => onSelectionChange(disableSubagent(selection, entry))}
-            />
-          ))}
-          {suggestedChips.map(entry => (
-            <SubagentChip
-              key={`suggested-${entry.name}`}
-              label={entry.name}
-              selected={false}
-              onToggle={() => onSelectionChange(enableSubagent(selection, entry))}
-            />
-          ))}
-        </div>
-      )}
-
-      {suggestions.status === 'ready' && suggestions.suggested.length === 0 && (
-        <p className='text-xs text-muted-foreground'>
-          No subagent matched this agent — browse the full list to pick one yourself.
-        </p>
-      )}
-
+    <CapabilitySection
+      icon={<UserBot className='size-4' />}
+      title='Subagents'
+      hint='Specialist helpers it can hand a whole task to.'
+      addLabel='Add subagent'
+      onAdd={() => {
+        setBrowseName(null);
+        setBrowseOpen(true);
+      }}
+      trackName='Create agent v2: browse subagents'
+      emptyLabel='Choose subagents'
+      items={items}
+      onRemove={item => {
+        const entry = entries.find(candidate => candidate.name === item.key);
+        if (entry) onSelectionChange(disableSubagent(selection, entry));
+      }}
+      shown={shown}
+      openSignal={openSignal}
+      {...(showSuggestions ? { headerAction: renderSuggestAction() } : {})}
+      below={suggestionNote}
+    >
       <BrowseSubagentsDialog
         open={browseOpen}
         onOpenChange={next => {
@@ -167,6 +169,6 @@ export function SubagentCapabilityRow({
         onSelectionChange={onSelectionChange}
         suggested={suggestions.suggested}
       />
-    </div>
+    </CapabilitySection>
   );
 }

@@ -14,7 +14,15 @@ import { redisService } from './redisService';
 import { db } from '../database/client';
 import { config } from '../config/env';
 import { ExternalSourceRepository } from '../database/repositories/externalSourceRepository';
-import { AttachmentUploadError } from '../integrations/core/baseMailReplySender';
+import { AttachmentUploadError, type OutgoingAttachment } from '../integrations/core/baseMailReplySender';
+import {
+  graphJsonRequest,
+  graphMailField,
+  mailTextLabel,
+  plainContentBytes,
+  workspaceIdOfSource,
+  type MailText,
+} from './email/sealedMail';
 import { CHANNEL_EMAIL_SOURCE_TYPES } from './channelEmailAliasService';
 import { createChannelAndSourceTx } from '@/bypassAcl/transactions/microsoftDeskService';
 
@@ -671,64 +679,67 @@ export class MicrosoftDeskService {
   private static async attachFileToDraft(
     accessToken: string,
     draftId: string,
-    att: {
-      name: string;
-      contentType: string;
-      content: Buffer | string;
-      cid?: string;
-      isInline?: boolean;
-    },
+    att: OutgoingAttachment,
+    workspaceId: string | undefined,
   ): Promise<void> {
-    const buffer = Buffer.isBuffer(att.content)
-      ? att.content
-      : Buffer.from(att.content, 'utf8');
+    const label = mailTextLabel(att.name);
+    const buffer = plainContentBytes(att.content);
+    if (!buffer) {
+      // A text with sealed parts (an invite's ICS): small, and its bytes exist only past the
+      // gateway, so it is always one inline POST with its base64 built there.
+      await MicrosoftDeskService.attachFileInline(accessToken, draftId, att, null, workspaceId);
+      return;
+    }
 
     if (buffer.length > MicrosoftDeskService.MICROSOFT_GRAPH_UPLOAD_SESSION_LIMIT_BYTES) {
       const sizeMb = (buffer.length / (1024 * 1024)).toFixed(1);
       const limitMb =
         MicrosoftDeskService.MICROSOFT_GRAPH_UPLOAD_SESSION_LIMIT_BYTES / (1024 * 1024);
       throw new Error(
-        `Attachment "${att.name}" is ${sizeMb}MB which exceeds the ${limitMb}MB Microsoft Graph upload limit.`,
+        `Attachment "${label}" is ${sizeMb}MB which exceeds the ${limitMb}MB Microsoft Graph upload limit.`,
       );
     }
 
     if (buffer.length <= MicrosoftDeskService.MICROSOFT_GRAPH_INLINE_ATTACHMENT_LIMIT_BYTES) {
-      await MicrosoftDeskService.attachFileInline(accessToken, draftId, att, buffer);
+      await MicrosoftDeskService.attachFileInline(accessToken, draftId, att, buffer, workspaceId);
       return;
     }
 
-    await MicrosoftDeskService.attachFileViaUploadSession(accessToken, draftId, att, buffer);
+    await MicrosoftDeskService.attachFileViaUploadSession(accessToken, draftId, att, buffer, workspaceId);
   }
 
-  /** Inline attach for files ≤ 3 MB (single base64 POST). */
+  /** Inline attach for files ≤ 3 MB (single base64 POST). `buffer` is null for a text with sealed parts. */
   private static async attachFileInline(
     accessToken: string,
     draftId: string,
-    att: { name: string; contentType: string; cid?: string; isInline?: boolean },
-    buffer: Buffer,
+    att: OutgoingAttachment,
+    buffer: Buffer | null,
+    workspaceId: string | undefined,
   ): Promise<void> {
-    const contentBytes = buffer.toString('base64');
-    const res = await fetch(
-      `${config.microsoftGraph.baseUrl}/me/messages/${draftId}/attachments`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          '@odata.type': '#microsoft.graph.fileAttachment',
-          name: att.name,
-          contentType: att.contentType,
-          contentBytes,
-          ...(att.isInline && { isInline: true }),
-          ...(att.cid && { contentId: att.cid }),
-        }),
+    const label = mailTextLabel(att.name);
+    const contentBytes =
+      buffer?.toString('base64') ??
+      (typeof att.content === 'object' && !Buffer.isBuffer(att.content)
+        ? await graphMailField(att.content.text, workspaceId, 'base64')
+        : '');
+    const res = await graphJsonRequest({
+      url: `${config.microsoftGraph.baseUrl}/me/messages/${draftId}/attachments`,
+      method: 'POST',
+      accessToken,
+      body: {
+        '@odata.type': '#microsoft.graph.fileAttachment',
+        name: await graphMailField(att.name, workspaceId),
+        contentType: att.contentType,
+        contentBytes,
+        ...(att.isInline && { isInline: true }),
+        ...(att.cid && { contentId: att.cid }),
       },
-    );
+      workspaceId,
+      operation: 'graph.attachments.add',
+    });
     if (!res.ok) {
       const errBody = await res.text();
-      logger.error(`Microsoft attachment add failed (${res.status}) for ${att.name}: ${errBody}`);
+      logger.error(`Microsoft attachment add failed (${res.status}) for ${label}: ${errBody}`);
       throw new Error(`${res.status}: ${extractGraphErrorMessage(errBody)}`);
     }
   }
@@ -744,36 +755,36 @@ export class MicrosoftDeskService {
   private static async attachFileViaUploadSession(
     accessToken: string,
     draftId: string,
-    att: { name: string; contentType: string; cid?: string; isInline?: boolean },
+    att: OutgoingAttachment,
     buffer: Buffer,
+    workspaceId: string | undefined,
   ): Promise<void> {
     const totalSize = buffer.length;
+    const label = mailTextLabel(att.name);
 
     // 1. Create upload session.
-    const sessionRes = await fetch(
-      `${config.microsoftGraph.baseUrl}/me/messages/${draftId}/attachments/createUploadSession`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
+    const sessionRes = await graphJsonRequest({
+      url: `${config.microsoftGraph.baseUrl}/me/messages/${draftId}/attachments/createUploadSession`,
+      method: 'POST',
+      accessToken,
+      body: {
+        AttachmentItem: {
+          attachmentType: 'file',
+          name: await graphMailField(att.name, workspaceId),
+          size: totalSize,
+          contentType: att.contentType,
+          ...(att.isInline && { isInline: true }),
+          ...(att.cid && { contentId: att.cid }),
         },
-        body: JSON.stringify({
-          AttachmentItem: {
-            attachmentType: 'file',
-            name: att.name,
-            size: totalSize,
-            contentType: att.contentType,
-            ...(att.isInline && { isInline: true }),
-            ...(att.cid && { contentId: att.cid }),
-          },
-        }),
       },
-    );
+      workspaceId,
+      operation: 'graph.attachments.createUploadSession',
+      answer: 'outlookUploadSession',
+    });
     if (!sessionRes.ok) {
       const errBody = await sessionRes.text();
       logger.error(
-        `Microsoft createUploadSession failed (${sessionRes.status}) for ${att.name}: ${errBody}`,
+        `Microsoft createUploadSession failed (${sessionRes.status}) for ${label}: ${errBody}`,
       );
       throw new Error(`${sessionRes.status}: ${extractGraphErrorMessage(errBody)}`);
     }
@@ -781,7 +792,7 @@ export class MicrosoftDeskService {
     const uploadUrl = session.uploadUrl;
     if (!uploadUrl) {
       throw new Error(
-        `Microsoft createUploadSession returned no uploadUrl for ${att.name}.`,
+        `Microsoft createUploadSession returned no uploadUrl for ${label}.`,
       );
     }
 
@@ -806,7 +817,7 @@ export class MicrosoftDeskService {
       if (putRes.status !== 202 && putRes.status !== 200 && putRes.status !== 201) {
         const errBody = await putRes.text();
         logger.error(
-          `Microsoft upload session chunk failed (${putRes.status}) for ${att.name} range ${contentRange}: ${errBody}`,
+          `Microsoft upload session chunk failed (${putRes.status}) for ${label} range ${contentRange}: ${errBody}`,
         );
         throw new Error(
           `${putRes.status}: ${extractGraphErrorMessage(errBody)}`,
@@ -834,7 +845,8 @@ export class MicrosoftDeskService {
        * mailbox sends as-is.
        */
       async replyToConversation(params: {
-        content: string;
+        /** HTML body; may hold sealed parts (a call invite). */
+        content: MailText;
         subject: string;
         to: string[];
         cc?: string[];
@@ -843,13 +855,7 @@ export class MicrosoftDeskService {
         threadId: string;
         fromEmailAddress?: string;
         /** Optional inline attachments (e.g. an ICS calendar invite or user-uploaded files). */
-        attachments?: Array<{
-          name: string;
-          contentType: string;
-          content: Buffer | string;
-          cid?: string;
-          isInline?: boolean;
-        }>;
+        attachments?: OutgoingAttachment[];
       }): Promise<{ threadId: string; messageId: string }> {
         const {
           content,
@@ -863,6 +869,8 @@ export class MicrosoftDeskService {
           attachments,
         } = params;
         const accessToken = await getAccessToken();
+        // The keys a sealed body or attachment name is built under.
+        const workspaceId = await workspaceIdOfSource(sourceId);
         const fromOverride = fromEmailAddress
           ? { from: { emailAddress: { address: fromEmailAddress } } }
           : {};
@@ -908,24 +916,22 @@ export class MicrosoftDeskService {
           //    NB: `from` is intentionally NOT set in the createReply body —
           //    Graph silently ignores it there. The reliable path is a
           //    follow-up PATCH on the draft (step 1b below).
-          const createReplyResponse = await fetch(
-            `${config.microsoftGraph.baseUrl}/me/messages/${graphMessageId}/createReply`,
-            {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${accessToken}`,
-                'Content-Type': 'application/json',
+          const createReplyResponse = await graphJsonRequest({
+            url: `${config.microsoftGraph.baseUrl}/me/messages/${graphMessageId}/createReply`,
+            method: 'POST',
+            accessToken,
+            body: {
+              message: {
+                toRecipients: formatRecipients(to),
+                ...(cc && cc.length > 0 && { ccRecipients: formatRecipients(cc) }),
+                ...(bcc && bcc.length > 0 && { bccRecipients: formatRecipients(bcc) }),
               },
-              body: JSON.stringify({
-                message: {
-                  toRecipients: formatRecipients(to),
-                  ...(cc && cc.length > 0 && { ccRecipients: formatRecipients(cc) }),
-                  ...(bcc && bcc.length > 0 && { bccRecipients: formatRecipients(bcc) }),
-                },
-                comment: content,
-              }),
-            }
-          );
+              comment: await graphMailField(content, workspaceId),
+            },
+            workspaceId,
+            operation: 'graph.messages.createReply',
+            answer: 'outlookDraft',
+          });
 
           if (!createReplyResponse.ok) {
             const errorBody = await createReplyResponse.text();
@@ -975,7 +981,7 @@ export class MicrosoftDeskService {
           if (attachments?.length) {
             const settled = await Promise.allSettled(
               attachments.map(att =>
-                MicrosoftDeskService.attachFileToDraft(accessToken, draft.id, att),
+                MicrosoftDeskService.attachFileToDraft(accessToken, draft.id, att, workspaceId),
               ),
             );
             const failedAttachments: Array<{ name: string; reason: string }> = [];
@@ -983,7 +989,7 @@ export class MicrosoftDeskService {
               if (r.status === 'rejected') {
                 const att = attachments[i];
                 failedAttachments.push({
-                  name: att?.name ?? `attachment-${i}`,
+                  name: att ? mailTextLabel(att.name, `attachment-${i}`) : `attachment-${i}`,
                   reason: r.reason instanceof Error ? r.reason.message : String(r.reason),
                 });
               }
@@ -1053,7 +1059,7 @@ export class MicrosoftDeskService {
         const sendMailPayload = {
           message: {
             subject: `Re: ${subject}`,
-            body: { contentType: 'html', content },
+            body: { contentType: 'html', content: await graphMailField(content, workspaceId) },
             toRecipients: formatRecipients(to),
             ...(cc && cc.length > 0 && { ccRecipients: formatRecipients(cc) }),
             ...(bcc && bcc.length > 0 && { bccRecipients: formatRecipients(bcc) }),
@@ -1062,13 +1068,13 @@ export class MicrosoftDeskService {
           saveToSentItems: true,
         };
 
-        const sendMailResponse = await fetch(`${config.microsoftGraph.baseUrl}/me/sendMail`, {
+        const sendMailResponse = await graphJsonRequest({
+          url: `${config.microsoftGraph.baseUrl}/me/sendMail`,
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(sendMailPayload),
+          accessToken,
+          body: sendMailPayload,
+          workspaceId,
+          operation: 'graph.sendMail',
         });
 
         if (!sendMailResponse.ok) {
@@ -1114,51 +1120,56 @@ export class MicrosoftDeskService {
 
       async sendNewEmail(params: {
         subject: string;
-        content: string;
+        content: MailText;
         to: string[];
         cc?: string[];
         bcc?: string[];
         fromEmailAddress?: string;
-        attachments?: Array<{
-          name: string;
-          contentType: string;
-          content: Buffer | string;
-          cid?: string;
-          isInline?: boolean;
-        }>;
+        attachments?: OutgoingAttachment[];
       }): Promise<{ threadId: string; messageId: string; fromEmail: string }> {
         const accessToken = await getAccessToken();
+        const workspaceId = await workspaceIdOfSource(sourceId);
+        // Sealed names and text contents are built (as boxes) before the payload.
+        const attachments = await Promise.all(
+          (params.attachments ?? []).map(async a => {
+            const bytes = plainContentBytes(a.content);
+            return {
+              '@odata.type': '#microsoft.graph.fileAttachment',
+              name: await graphMailField(a.name, workspaceId),
+              contentType: a.contentType,
+              contentBytes:
+                bytes?.toString('base64') ??
+                (typeof a.content === 'object' && !Buffer.isBuffer(a.content)
+                  ? await graphMailField(a.content.text, workspaceId, 'base64')
+                  : ''),
+              ...(a.isInline && { isInline: true }),
+              ...(a.cid && { contentId: a.cid }),
+            };
+          }),
+        );
 
         const sendMailPayload: Record<string, unknown> = {
           message: {
             subject: params.subject,
-            body: { contentType: 'html', content: params.content },
+            body: { contentType: 'html', content: await graphMailField(params.content, workspaceId) },
             toRecipients: formatRecipients(params.to),
             ...(params.cc?.length && { ccRecipients: formatRecipients(params.cc) }),
             ...(params.bcc?.length && { bccRecipients: formatRecipients(params.bcc) }),
             ...(params.fromEmailAddress && {
               from: { emailAddress: { address: params.fromEmailAddress } },
             }),
-            ...(params.attachments?.length && {
-              attachments: params.attachments.map(a => ({
-                '@odata.type': '#microsoft.graph.fileAttachment',
-                name: a.name,
-                contentType: a.contentType,
-                contentBytes: Buffer.isBuffer(a.content)
-                  ? a.content.toString('base64')
-                  : Buffer.from(a.content).toString('base64'),
-                ...(a.isInline && { isInline: true }),
-                ...(a.cid && { contentId: a.cid }),
-              })),
-            }),
+            ...(attachments.length && { attachments }),
           },
           saveToSentItems: true,
         };
 
-        const sendMailResponse = await fetch(`${config.microsoftGraph.baseUrl}/me/sendMail`, {
+        const sendMailResponse = await graphJsonRequest({
+          url: `${config.microsoftGraph.baseUrl}/me/sendMail`,
           method: 'POST',
-          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify(sendMailPayload),
+          accessToken,
+          body: sendMailPayload,
+          workspaceId,
+          operation: 'graph.sendMail',
         });
 
         if (!sendMailResponse.ok) {

@@ -95,8 +95,9 @@ import { EmojiClickData } from 'emoji-picker-react';
 import { InlineEmoji } from '../EditorToolbar/InlineEmoji';
 import { useCustomEmojis } from '../../../hooks/useCustomEmojis';
 import { LinkSyncPlugin } from '../TipTapExtensions/LinkSyncPlugin';
-import { CanvasAttachmentModal, CanvasLinkPreview } from '../../Canvas';
-import type { Canvas } from '../../Canvas';
+import { lazyComponent } from '../../../utils/lazyComponent';
+import { CanvasLinkPreview } from '../../Canvas/CanvasLinkPreview';
+import type { Canvas } from '../../Canvas/Canvas.types';
 import { CanvasVisibility, getSlashCommandArtifactDefinition } from '@xyne/shared';
 import { useShareableOrigin } from '../../../hooks/useShareableOrigin';
 import { canvasService } from '../../../services/Canvas/canvasService';
@@ -133,6 +134,11 @@ type SendTrigger =
   | 'mobile_editor'
   | 'unknown';
 import { useChannel } from '../../../hooks/useChannels';
+
+const CanvasAttachmentModal = lazyComponent(async () => ({
+  default: (await import('../../Canvas/CanvasAttachmentModal/CanvasAttachmentModal'))
+    .CanvasAttachmentModal,
+}));
 
 const lowlight = createLowlight(all);
 
@@ -289,6 +295,7 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
       showSchedulePresets = false,
       hasTicket = false,
       disableEnterToSend = false,
+      enterHintInFlow = false,
       hideSendButton = false,
       hideComposerTools = false,
       hideVoiceInput = false,
@@ -2480,12 +2487,19 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
         </div>
 
         {/* Enter-behavior hint - Always reserve space to prevent layout shift */}
-        <div className='mt-1 h-4 flex items-baseline justify-end gap-2 px-1 mb-1 absolute -bottom-1 right-0 left-0 translate-y-full'>
+        <div
+          hidden={enterHintInFlow && (isMobile || disableEnterToSend)}
+          className={
+            enterHintInFlow
+              ? 'min-h-4 px-2 text-right'
+              : 'mt-1 h-4 flex items-baseline justify-end gap-2 px-1 mb-1 absolute -bottom-1 right-0 left-0 translate-y-full'
+          }
+        >
           {!isMobile && !disableEnterToSend && hasSendableContent && (
             <button
               type='button'
               onClick={() => setIsPreferencesOpen(true)}
-              className='text-[10px] text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap shrink-0'
+              className={`text-[10px] text-muted-foreground hover:text-foreground transition-colors ${enterHintInFlow ? 'max-w-full text-right align-top' : 'whitespace-nowrap shrink-0'}`}
               title='Change message send behavior'
               data-track-category='CHAT_INPUT'
               data-track-name='OpenMessagingPreferences'
