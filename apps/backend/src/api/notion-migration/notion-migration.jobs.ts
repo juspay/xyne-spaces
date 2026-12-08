@@ -3,8 +3,8 @@
  * personal access token. The token reads every page they can see (content);
  * OAuth tells which pages they fully control and who created each page (a personal access token
  * can't look anyone up but its own creator). Their role on others' pages: full access → owner,
- * can edit (a write that changes nothing succeeds) → editor, otherwise viewer. "Can comment" is detected
- * (Notion returns its comments) and maps to viewer until the Commenter role (#3951) lands.
+ * can edit (a write that changes nothing succeeds) → editor, can comment (Notion returns its comments) →
+ * commenter, otherwise viewer.
  *
  *   POST /combined-import { token }        → token checked, held 10 min (encrypted) → Notion consent URL
  *   GET /oauth/callback                    → email must match → both → collect → awaiting_review (Organise)

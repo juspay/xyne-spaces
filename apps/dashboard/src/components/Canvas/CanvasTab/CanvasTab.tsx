@@ -106,8 +106,10 @@ function nextChannelFolderName(channelId: string, folders: CanvasFolder[]): stri
 const getCanvasRolePriority = (role?: CanvasRole | null): number => {
   switch (role) {
     case CanvasRole.OWNER:
-      return 3;
+      return 4;
     case CanvasRole.EDITOR:
+      return 3;
+    case CanvasRole.COMMENTER:
       return 2;
     case CanvasRole.VIEWER:
       return 1;
@@ -1415,6 +1417,9 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
                 channelId={channelId}
                 title={currentTitle}
                 editable={canEdit}
+                canComment={
+                  canEdit || (!canvas.isArchived && effectiveAccessLevel === CanvasRole.COMMENTER)
+                }
                 placeholder='Start writing your canvas...'
                 onFileUpload={handleFileUpload}
                 onChange={handleCollaborativeContentChange}
