@@ -118,7 +118,7 @@ const getPayloadOptions = (field: BuilderField): BuilderFieldOption[] | undefine
   isSelectFieldType(field.fieldType) ? normalizeOptions(field.fieldEnum) : field.fieldEnum;
 
 /**
- * REST field payload — the same shape for POST /forms and PUT /forms/:id. Options always
+ * REST field payload — the same shape for POST /forms and POST /forms/:id. Options always
  * travel as canonical `fieldOptions: {id,value}[]`, never as `fieldEnum`. Only not-started
  * rows are left out; the caller must have passed validateFormBuilder first.
  */

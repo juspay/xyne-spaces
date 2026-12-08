@@ -219,7 +219,7 @@ export const clawCreateTicket = controller(
     createTicketAnswer({ user, body, files, supportTicket: headers['x-support-ticket'] === 'true' }, reply),
 );
 
-/** PATCH /tickets/claw/:ticketId: the dashboard's ticket update (applyTicketUpdate), `description` encrypted. */
+/** POST /tickets/claw/:ticketId: the dashboard's ticket update (applyTicketUpdate), `description` encrypted. */
 export const clawUpdateTicket = controller(
   api.tickets.claw.update,
   { invalidRequest, encryption },

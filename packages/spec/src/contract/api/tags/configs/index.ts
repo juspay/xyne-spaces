@@ -86,6 +86,6 @@ export const tagsConfigs = route('/configs', {
   get: { method: 'GET', path: '/:configKey', params: configKeyParam, response: z.object({ config: configRow }) },
   /** Answers 201. */
   create: { method: 'POST', path: '', body: CreateTagsConfigBodySchema, response: z.object({ config: configRow }) },
-  update: { method: 'PATCH', path: '/:configKey', params: configKeyParam, body: UpdateTagsConfigBodySchema, response: z.object({ config: configRow }) },
-  delete: { method: 'DELETE', path: '/:configKey', params: configKeyParam, response: z.object({ success: z.boolean() }) },
+  update: { method: 'POST', path: '/:configKey/update', params: configKeyParam, body: UpdateTagsConfigBodySchema, response: z.object({ config: configRow }) },
+  delete: { method: 'POST', path: '/:configKey/delete', params: configKeyParam, response: z.object({ success: z.boolean() }) },
 });

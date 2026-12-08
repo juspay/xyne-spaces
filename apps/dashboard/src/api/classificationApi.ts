@@ -27,7 +27,7 @@ export const classificationApi = {
     fieldName: string,
     fieldValue: string,
   ): Promise<void> => {
-    await apiInstance.patch(`/channels/${channelId}/classification/tickets/${ticketId}/raw-field`, {
+    await apiInstance.post(`/channels/${channelId}/classification/tickets/${ticketId}/raw-field`, {
       fieldName,
       fieldValue,
     });
@@ -39,7 +39,7 @@ export const classificationApi = {
     category: string,
     subCategory: string | null,
   ): Promise<{ resolvedGroupId: string | null }> => {
-    const res = await apiInstance.put<{ success: boolean; resolvedGroupId: string | null }>(
+    const res = await apiInstance.post<{ success: boolean; resolvedGroupId: string | null }>(
       `/channels/${channelId}/classification/tickets/${ticketId}/override-values`,
       { category, subCategory },
     );
