@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { isDocxAttachment } from "../src/docx-attachment.js";
-import { isHtmlAttachment } from "../src/html-attachment.js";
-import { isPdfAttachment } from "../src/pdf-attachment.js";
-import { isPptxAttachment } from "../src/pptx-attachment.js";
+import { isDocxAttachment } from "xyne-claw-shared/attachments";
+import { isHtmlAttachment } from "xyne-claw-shared/attachments";
+import { isPdfAttachment } from "xyne-claw-shared/attachments";
+import { isPptxAttachment } from "xyne-claw-shared/attachments";
 import { isVideoAttachment } from "../src/video-attachment.js";
-import { isXlsxAttachment } from "../src/xlsx-attachment.js";
-import { isZipAttachment } from "../src/zip-attachment.js";
+import { isXlsxAttachment } from "xyne-claw-shared/attachments";
+import { isZipAttachment } from "xyne-claw-shared/attachments";
 
 type AttachmentMatcher = (fileName: string, mimeType?: string | null) => boolean;
 

@@ -122,6 +122,16 @@ interface ErrorClassMapping extends AskAIErrorInfo {
 
 const ERROR_CLASS_MAPPINGS: ErrorClassMapping[] = [
   {
+    // xyneAIStream.worker.ts: the run couldn't be signed (or Claw refused its signature:
+    // approval-required, xyne-claw-auth start-run.ts). The turn card offers approving this
+    // browser with the passkey and sends the message again.
+    keywords: ['claw-device-required', 'approval-required'],
+    code: 'CLAW_DEVICE_REQUIRED',
+    title: 'Approve this browser',
+    message: 'Claw needs your passkey to approve this browser before it can answer.',
+    retryable: false,
+  },
+  {
     keywords: ['contextexceedederror', 'contextwindowexceedederror'],
     code: 'CONTEXT_LIMIT_EXCEEDED',
     title: 'Context too large',

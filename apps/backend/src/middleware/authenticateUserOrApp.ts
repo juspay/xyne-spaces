@@ -5,6 +5,8 @@ import { authMiddleware } from './auth';
 import { decrypt } from '@/services/encryptionService';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
+import { UserType } from '@xyne/shared';
+import { clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
 
 /**
  * Dual-auth middleware: accepts both regular user auth and app auth.
@@ -58,52 +60,72 @@ async function handleAppAuth(
   next: NextFunction
 ): Promise<void> {
   try {
-    const parseResult = TokenPayloadSchema.safeParse(decoded);
-    if (!parseResult.success) {
-      logger.warn('[AUTH] App token payload structure invalid');
+    // A Claw agent's 10-minute token (claw/agentApps.ts), or a normal app's JWT.
+    let userId: string;
+    let appId: string;
+    const agent = isAgentAppToken(token) ? await verifyAgentAppToken(token) : undefined;
+    if (agent === null) {
+      logger.warn('[AUTH] Agent app token rejected');
       res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
       return;
     }
+    if (agent) {
+      userId = agent.botUserId;
+      appId = agent.appId;
+    } else {
+      const parseResult = TokenPayloadSchema.safeParse(decoded);
+      if (!parseResult.success) {
+        logger.warn('[AUTH] App token payload structure invalid');
+        res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
+        return;
+      }
 
-    const { appId, userId } = parseResult.data;
+      const installedApp = await repositories.installedApps.findFirst({
+        where: { appId: parseResult.data.appId, userId: parseResult.data.userId },
+      });
 
-    const installedApp = await repositories.installedApps.findFirst({
-      where: { appId, userId },
-    });
+      if (!installedApp) {
+        logger.warn('[AUTH] Installed app not found');
+        res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
+        return;
+      }
 
-    if (!installedApp) {
-      logger.warn('[AUTH] Installed app not found');
-      res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
-      return;
+      const app = await repositories.apps.findById(parseResult.data.appId);
+      if (!app?.signingSecret) {
+        logger.warn('[AUTH] App signing secret missing');
+        res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
+        return;
+      }
+      const signingSecret = decrypt(app.signingSecret);
+
+      let verified: unknown;
+      try {
+        verified = jwt.verify(token, signingSecret, { algorithms: ['HS256'] });
+      } catch {
+        logger.warn('[AUTH] App JWT verification failed');
+        res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
+        return;
+      }
+
+      const verifiedResult = TokenPayloadSchema.safeParse(verified);
+      if (!verifiedResult.success) {
+        logger.warn('[AUTH] Verified app token payload invalid');
+        res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
+        return;
+      }
+      userId = verifiedResult.data.userId;
+      appId = verifiedResult.data.appId;
     }
 
-    const app = await repositories.apps.findById(appId);
-    if (!app?.signingSecret) {
-      logger.warn('[AUTH] App signing secret missing');
-      res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
-      return;
-    }
-    const signingSecret = decrypt(app.signingSecret);
-
-    let verified: unknown;
-    try {
-      verified = jwt.verify(token, signingSecret, { algorithms: ['HS256'] });
-    } catch {
-      logger.warn('[AUTH] App JWT verification failed');
-      res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
-      return;
-    }
-
-    const verifiedResult = TokenPayloadSchema.safeParse(verified);
-    if (!verifiedResult.success) {
-      logger.warn('[AUTH] Verified app token payload invalid');
-      res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
-      return;
-    }
-
-    const user = await repositories.users.findById(verifiedResult.data.userId);
+    const user = await repositories.users.findById(userId);
     if (!user) {
       logger.warn('[AUTH] User not found for app token');
+      res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
+      return;
+    }
+    // A Claw agent never uses the app's long-lived JWT: only its short-lived Spaces token.
+    if (!agent && user.userType === UserType.AGENT) {
+      logger.warn('[AUTH] Long-lived app token refused for a Claw agent');
       res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
       return;
     }
@@ -122,8 +144,13 @@ async function handleAppAuth(
       orgRole: orgMember?.role ?? 'MEMBER',
     };
 
+    if (agent) {
+      const lane = clawTransitLane(req);
+      if (lane) req.proxyClient = lane;
+    }
+
     logger.info(`[AUTH] App-authenticated user: ${user.email} (${user.id})`, {
-      appId: verifiedResult.data.appId,
+      appId,
       method: req.method,
       path: req.path,
     });

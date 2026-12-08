@@ -26,7 +26,7 @@ import type {
 } from "../plugin.js";
 import type { BoundAgent } from "../store.js";
 import { loadChatState, mergeChatState, renderStateBlock } from "./state.js";
-import { createTask, openTasks, taskForReply, type ChatTask } from "./registry.js";
+import { createTask, openTasks, taskForReply } from "./registry.js";
 import { planInbound } from "./planner.js";
 
 const log = createLogger("channel-threads");
@@ -74,7 +74,7 @@ export function taskText(raw: string, reading: string, run: { split: boolean; ha
 }
 
 export async function handleThreaded(args: ThreadedInboundArgs): Promise<{ accepted: boolean }> {
-  const { plugin, account, agent, userId, msg, rawTask, contextBlock, target } = args;
+  const { plugin, account, agent, msg, rawTask, contextBlock } = args;
   const accountId = account.id;
   const chatId = msg.chatId;
 

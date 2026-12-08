@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { getClawIdentity, getMe, getLoginUrl, upsertUser } from "../lib/api";
 import { frontendConfig } from "../lib/config";
-import { setCurrentUserIds } from "../lib/identity";
+import { setCurrentUserIds, setPasskeyAccount } from "../lib/identity";
 import type { User } from "../lib/types";
 
 type AuthState =
@@ -82,9 +82,11 @@ function resolveAuth(): Promise<ResolvedAuth> {
       // rows may store either, so ownership comparisons check the whole set.
       const identity = await getClawIdentity();
       setCurrentUserIds([user.id, identity?.userId, identity?.spacesUserId]);
+      setPasskeyAccount(user);
       return { status: "authenticated", user } as const;
     } catch {
       setCurrentUserIds([]);
+      setPasskeyAccount(undefined);
       return { status: "unauthenticated" } as const;
     }
   })();

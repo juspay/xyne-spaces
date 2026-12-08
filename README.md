@@ -360,8 +360,7 @@ xyne-spaces/
 ├── packages/
 │   ├── shared/             Zero schema, query ACLs, shared types
 │   ├── framework/          Agentic framework library
-│   ├── icons/              Icon set
-│   └── xyne-claw-mcp/      MCP server + plugin for Xyne Claw agents
+│   └── icons/              Icon set
 ├── vespa-core/             Search schemas and deployment
 ├── docker/                 Container configuration
 ├── docs/                   Setup documentation

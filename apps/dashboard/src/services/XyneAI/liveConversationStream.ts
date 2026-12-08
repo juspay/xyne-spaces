@@ -22,9 +22,48 @@
  * `fetch` rather than axios because the browser needs a readable response body,
  * and rather than `EventSource` so this works identically everywhere without
  * depending on that API.
+ *
+ * Claw transit runs (packages/xyne-claw-shared/browser/transit.ts): `ENC:s1` chunks are
+ * decrypted and the cards' markers opened here, in order, before `onEvent`. Only a tab of the
+ * browser that started the run holds its key; elsewhere the chunks stay unreadable and the
+ * answer arrives when the transcript is fetched (and opened) at `done`.
  */
 
+import {
+  LiveDeltaChunks,
+  TransitReader,
+} from '../../../../../packages/xyne-claw-shared/browser/transit';
+import { CLAW_API_BASE } from '../claw/clawRequest';
 import { BASE_URL } from '../clients/apiClient';
+
+/** One live event with its transit content opened; anything else passes as it came. */
+async function openLiveEvent(
+  transit: TransitReader,
+  conversationId: string,
+  event: string,
+  data: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const delta = event === 'delta' ? LiveDeltaChunks.safeParse(data).data : undefined;
+  if (delta) {
+    const chunks = await Promise.all(
+      delta.chunks.map(async c =>
+        c.delta?.startsWith('ENC:s1|')
+          ? {
+              ...c,
+              delta: await transit
+                .text(c.delta, c.partId, c.type === 'reasoning' ? 'reasoning' : 'text')
+                .catch(() => ''),
+            }
+          : c,
+      ),
+    );
+    return { ...data, chunks };
+  }
+  if (event === 'snapshot' || event === 'invocation') {
+    return transit.openMarkers(conversationId, data).catch(() => data);
+  }
+  return data;
+}
 
 /** Silent EOFs to ride out before giving up. Reset on any received event. */
 const MAX_RECONNECTS = 3;
@@ -57,6 +96,17 @@ export async function consumeConversationLiveStream(
 ): Promise<void> {
   const { conversationId, agentSlug, signal, isClosed, onEvent } = options;
   let reconnects = 0;
+  const transit = new TransitReader(
+    `${CLAW_API_BASE}/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat`,
+    {},
+  );
+  // Events are opened one after another and delivered in the order they came.
+  let queue: Promise<void> = Promise.resolve();
+  const deliver = (event: string, data: Record<string, unknown>): void => {
+    queue = queue
+      .then(async () => onEvent(event, await openLiveEvent(transit, conversationId, event, data)))
+      .catch(() => undefined);
+  };
 
   while (!isClosed() && !signal.aborted) {
     try {
@@ -90,7 +140,7 @@ export async function consumeConversationLiveStream(
               parsed = {};
             }
             reconnects = 0; // events are flowing — reset the retry budget
-            onEvent(currentEvent, parsed);
+            deliver(currentEvent, parsed);
           }
           currentEvent = '';
           dataLines = [];
@@ -118,9 +168,11 @@ export async function consumeConversationLiveStream(
       /* aborted or network error — fall through to the retry decision */
     }
 
+    await queue;
     if (isClosed() || signal.aborted) break;
     reconnects += 1;
     if (reconnects > MAX_RECONNECTS) break;
     await new Promise(resolve => setTimeout(resolve, RECONNECT_DELAY_MS));
   }
+  await queue;
 }

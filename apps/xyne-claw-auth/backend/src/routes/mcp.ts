@@ -1,10 +1,9 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { AWAKENING_SEND_TOOL } from "../awakening/send-tool.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
 import { prisma } from "../db.js";
-import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { listToolsForUser, callTool } from "../mcp/runner.js";
 import { agentRunRepository } from "../repositories/index.js";
@@ -46,13 +45,14 @@ import {
   isPrivateUserCredential,
   type EffectiveCredentials,
 } from "../lib/credentials-loader.js";
-import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import {
   loadSubagentMcpListingEntries,
   type SubagentMcpListingEntry,
 } from "../lib/subagent-mcp-listing.js";
 import { requireSessionToken } from "../middleware/require-session-token.js";
-import { requireStrictS2S } from "../middleware/require-auth.js";
+import { runFor } from "../lib/run-control.js";
+import { callerService, requireRuntime, requireService } from "../lib/service-assertion.js";
+import { DATA_PLANE_LANE_HEADER, parseLane, withSpacesTransitLane } from "../lib/spaces-transit-lane.js";
 import { validateWriteAction } from "../mcp/validators.js";
 import {
   loadForSession as loadAttachedContextForSession,
@@ -95,6 +95,8 @@ import {
   type SubagentToolRefs,
 } from "./mcp-agent-tools.js";
 import { keywordQueryWords, listTools, searchToolsWithFallback } from "../services/tool-index/index.js";
+import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
+import { spacesDbAvailable } from "../lib/spaces-db.js";
 
 const log = createLogger("mcp");
 
@@ -134,12 +136,6 @@ async function resolveSessionAgentOrgId(userId: string, spacesAppId?: string): P
   }
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   return user?.orgId;
-}
-
-function decryptStoredToken(stored: string): string {
-  const [ciphertext, iv, authTag] = stored.split(":");
-  if (!ciphertext || !iv || !authTag) throw new Error("Invalid encrypted token format");
-  return decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey);
 }
 
 type GatewayToolDescriptor = {
@@ -567,8 +563,12 @@ async function postAgentCallProposal(
           where: { orgId_slug: { orgId: context.orgId, slug: context.agentSlug } },
         })
       : null;
-  if (!proposer?.spacesAppToken || !proposer.spacesAppUserId || !proposer.spacesAppId) {
-    return "propose-agent-call failed: running agent has no Spaces app identity.";
+  const proposerBot: BotRef | null = proposer
+    ? { clawAgentId: proposer.id, workspaceId: runContext?.bot?.workspaceId ?? null }
+    : null;
+  const proposerAuth = proposerBot ? await getAgentBotAuth(proposerBot.clawAgentId, proposerBot.workspaceId) : null;
+  if (!proposer || !proposerBot || !proposerAuth) {
+    return "propose-agent-call failed: running agent cannot post in this Spaces workspace.";
   }
   if (proposer.slug === targetSlug) {
     return "propose-agent-call failed: an agent cannot propose calling itself.";
@@ -605,17 +605,16 @@ async function postAgentCallProposal(
     channelId,
     signature: signAction(actionPayload),
   });
-  flow.data = { ...(flow.data ?? {}), spacesAppId: proposer.spacesAppId };
+  flow.data = { ...(flow.data ?? {}), ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
 
-  const appToken = decryptStoredToken(proposer.spacesAppToken);
-  const postRes = await fetch(`${CONFIG.spacesInternalUrl}/api/apps/chat/postMessage`, {
+  const postRes = await fetch(spacesBotUrl("/chat/postMessage"), {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${appToken}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(proposerBot)}` },
     body: JSON.stringify({
       channelId,
       conversationId,
       flow,
-      userId: proposer.spacesAppUserId,
+      userId: proposerAuth.botUserId,
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -831,25 +830,29 @@ function injectCustomTools(data: McpServerTools[], entries: ListEntry[]): void {
 }
 
 /**
- * Fallback credentials for xyne-spaces when no userMcpConnection exists.
- * Looks up the agent by spacesAppUserId and uses its app token.
+ * Fallback credentials for xyne-spaces when no userMcpConnection exists: the
+ * agent's bot (a 10-minute bot token, "app" mode → /api/claw-agents/bot/*).
+ * The agent comes from the run's session when known; otherwise from the legacy
+ * bot-user column. No stored token is used.
  */
-async function getAppTokenCredentials(userId: string): Promise<Record<string, unknown> | null> {
-  const agent = await prisma.agent.findFirst({
-    where: { spacesAppUserId: userId },
-    select: { spacesAppToken: true },
-  });
-  if (!agent?.spacesAppToken) return null;
-  const [ciphertext, iv, authTag] = agent.spacesAppToken.split(":");
-  if (!ciphertext || !iv || !authTag) return null;
-  const appToken = decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey);
-  const workspaceId = await getWorkspaceIdForUser(userId, "mcp-runner").catch(() => null);
+async function getAppTokenCredentials(
+  userId: string,
+  runCtx?: { bot?: BotRef | undefined; agentId?: string | undefined } | null,
+): Promise<Record<string, unknown> | null> {
+  let ref: BotRef | null = runCtx?.bot ?? (runCtx?.agentId ? { clawAgentId: runCtx.agentId, workspaceId: null } : null);
+  if (!ref) {
+    const agent = await prisma.agent.findFirst({ where: { spacesAppUserId: userId }, select: { id: true } });
+    if (agent) ref = { clawAgentId: agent.id, workspaceId: null };
+  }
+  if (!ref) return null;
+  const auth = await getAgentBotAuth(ref.clawAgentId, ref.workspaceId);
+  if (!auth) return null;
   return {
     url: CONFIG.spacesBackendUrl,
-    token: appToken,
+    token: auth.token,
     authMode: "app",
-    userId,
-    ...(workspaceId ? { workspaceId } : {}),
+    userId: auth.botUserId,
+    workspaceId: auth.workspaceId,
   };
 }
 
@@ -1015,7 +1018,10 @@ async function loadEffectiveCredentialsWithSpacesFallback(
   if (effective) return effective;
 
   if (serverType === "xyne-spaces") {
-    const appCreds = await getAppTokenCredentials(userId);
+    const appCreds = await getAppTokenCredentials(
+      userId,
+      sessionId ? await (await import("./webhook.js")).getSession(sessionId).catch(() => null) : null,
+    );
     if (appCreds) {
       // App-token creds are the agent's Spaces app token. Mark as user-sourced
       // for type compatibility; xyne-spaces is ambient, so isPrivateUserCredential
@@ -1051,6 +1057,22 @@ export function verifyActionSignatureAny(
   }
 }
 
+/**
+ * Who may call what under /:sessionId/mcp. A tool call (/call) runs only through the data
+ * plane, so its result never reaches the runtime; the data plane may call nothing else here.
+ * Listing, catalog and the rest stay with the runtime (and claw-auth itself).
+ */
+function mcpCallerGate(req: Request, res: Response, next: NextFunction): void {
+  const caller = callerService(req);
+  const isCall = req.path === "/call";
+  if (isCall ? caller === "xyne-claw-data-plane" : caller !== "xyne-claw-data-plane") {
+    next();
+    return;
+  }
+  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${req.originalUrl ?? req.path}`);
+  res.status(403).json({ success: false, error: isCall ? "MCP tool calls go through the data plane" : "Not allowed for this caller" });
+}
+
 const router = Router();
 
 // Scope the Bearer gate to the subpaths this router actually serves
@@ -1058,10 +1080,10 @@ const router = Router();
 // SHADOWED every other route under /sessions/:id — most damagingly
 // POST /sessions/:id/result in run.ts (the handoff/result callback fallback),
 // which 401'd "Bearer token required" on every delivery: claw callbacks send
-// x-s2s-key + x-session-token, never a Bearer. Found 2026-07-16 when a drain
+// a service assertion + x-session-token, never a Bearer. Found 2026-07-16 when a drain
 // dropped ~50 handoff callbacks; the route had never worked.
-router.use("/:sessionId/mcp", requireStrictS2S, requireSessionToken);
-router.use("/:sessionId/actions", requireStrictS2S, requireSessionToken);
+router.use("/:sessionId/mcp", requireService("xyne-claw", "xyne-claw-auth", "xyne-claw-data-plane"), mcpCallerGate, requireSessionToken);
+router.use("/:sessionId/actions", requireRuntime, requireSessionToken);
 
 /**
  * Every server this session has a credential path to, in resolution order —
@@ -1071,8 +1093,8 @@ router.use("/:sessionId/actions", requireStrictS2S, requireSessionToken);
  */
 /**
  * Whether this session's Spaces calls are served in app mode, by xyne-spaces-app-tools
- * acting as the agent's bot instead of the user's xyne-spaces server. Automation runs
- * always are; without SPACES_DB_URL there is no user Spaces session, so every run is.
+ * acting as the agent's bot instead of the user's xyne-spaces server: automation runs.
+ * Others reach Spaces as the agent's bot, through its app token.
  * The swap applies only when the bot's app token resolves AND the app-tools server row
  * exists — otherwise it would strip Spaces access and silently break the run.
  * Shared by the listing and by /mcp/call + /actions/sign, which route the runner's
@@ -1096,7 +1118,7 @@ async function resolveAppModeSwap(
     runCtx?.isAutomation === true ||
     runCtx?.resolveMentions === true ||
     !!runCtx?.externalResultCallback;
-  const useAppMode = isAutomationRun || !CONFIG.spacesDbUrl;
+  const useAppMode = isAutomationRun;
   if (!useAppMode) {
     return { swap: false, useAppMode, appUserId: userId, hasAppCreds: false, hasAppToolsRow: false, runCtx };
   }
@@ -1109,7 +1131,7 @@ async function resolveAppModeSwap(
           ?.spacesAppUserId
       : null) ||
     userId;
-  const hasAppCreds = !!(await getAppTokenCredentials(appUserId));
+  const hasAppCreds = !!(await getAppTokenCredentials(appUserId, runCtx));
   const hasAppToolsRow = !!(await prisma.mcpServer.findUnique({ where: { type: "xyne-spaces-app-tools" } }));
   return { swap: hasAppCreds && hasAppToolsRow, useAppMode, appUserId, hasAppCreds, hasAppToolsRow, runCtx };
 }
@@ -1196,9 +1218,6 @@ async function buildMcpResolutionEntries(args: {
   // splicing the listing afterwards. `isAutomation` is the explicit dispatch
   // flag; resolveMentions/externalResultCallback is the legacy proxy kept
   // for sessions dispatched before the flag existed.
-  //
-  // Without SPACES_DB_URL there is no source for a user's Spaces session, so
-  // every run is served in app mode: Spaces calls act as the agent's bot.
   const appMode = await resolveAppModeSwap(userId, sessionId, spacesAppId);
   const { runCtx, appUserId } = appMode;
   const automationAppSwap = appMode.swap;
@@ -1225,14 +1244,14 @@ async function buildMcpResolutionEntries(args: {
     }
   }
 
-  // Virtual xyne-spaces entry: if SPACES_DB_URL is configured the user can
-  // use Spaces tools without ever clicking "Connect" — loadEffectiveCredentials
-  // synthesizes the creds from the live session row. Only add when there's
+  // Virtual xyne-spaces entry: when claw-auth can call Spaces (its service key
+  // is set) the user can use Spaces tools without ever clicking "Connect" —
+  // the run's agent acts as its bot with its app token. Only add when there's
   // no existing user/global row for xyne-spaces (else we'd duplicate).
   // Skipped under the automation app-mode swap — Spaces is served by
   // xyne-spaces-app-tools for those runs.
   const hasSpacesEntry = entries.some((e) => e.serverType === "xyne-spaces");
-  if (!hasSpacesEntry && !automationAppSwap && CONFIG.spacesDbUrl) {
+  if (!hasSpacesEntry && !automationAppSwap && spacesDbAvailable()) {
     const spacesServer = await prisma.mcpServer.findUnique({ where: { type: "xyne-spaces" } });
     log.info(`[mcp/tools] spaces virtual-entry check: mcpServerRow=${!!spacesServer}`);
     if (spacesServer) {
@@ -1247,8 +1266,8 @@ async function buildMcpResolutionEntries(args: {
   }
 
   // Virtual xyne-spaces-app-tools entry: same pattern as xyne-spaces above.
-  // The adapter declares credentialFields: [] (the app_token is auto-sourced
-  // from the default agent's spacesAppToken, not user-supplied), so existing
+  // The adapter declares credentialFields: [] (the bot token is sourced from
+  // the agent's Spaces bot, not user-supplied), so existing
   // users have no user_mcp_connections row for this server. Without this
   // virtual fallback they'd never see apps-send-message in the picker, and
   // the runtime listToolsForUser path would never spawn the MCP server.
@@ -1391,7 +1410,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   const appTokenToolsPromise: Promise<Awaited<ReturnType<typeof listToolsForUser>> | null> =
     !hasSpacesConnection && !automationAppSwap
       ? (async () => {
-          const appCreds = await getAppTokenCredentials(userId);
+          const appCreds = await getAppTokenCredentials(userId, runCtx);
           if (!appCreds) return null;
           return await listToolsForUser(userId, "xyne-spaces", "Xyne Spaces", appCreds, undefined, { cutoff: true });
         })().catch((err) => {
@@ -1791,7 +1810,15 @@ router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, 
   }
 });
 
-router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, res: Response) => {
+// A call from Claw's data plane may name its Spaces transit lane: the Spaces data the tool reads
+// then comes back encrypted to the data plane (lib/spaces-transit-lane.ts).
+function inSpacesTransitLane(req: Request, _res: Response, next: NextFunction): void {
+  const version = callerService(req) === "xyne-claw-data-plane" ? parseLane(req.headers[DATA_PLANE_LANE_HEADER]) : undefined;
+  if (version) withSpacesTransitLane(version, next);
+  else next();
+}
+
+router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ sessionId: string }>, res: Response) => {
   const startedAt = Date.now();
   try {
     const userId = req.session!.userId;
@@ -2499,26 +2526,20 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
           return;
         }
 
-        const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
-        const runRes = await fetch(runUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-          },
-          body: JSON.stringify({
-            userId,
-            task: `${task}\n\n## Session Metadata\n- channelId: ${chanId ?? "unknown"}\n- conversationId: ${convId ?? "unknown"}`,
-            agentSlug: targetAgent,
-            orgId: targetAgentRow.orgId,
-            ...(chanId ? { channelId: chanId } : {}),
-            // Don't pass conversationId — it causes session resume with prior agent context.
-            // Session Metadata is injected into the task text instead.
-            callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-          }),
-        });
+        const run = await runFor({
+          userId,
+          task: `${task}\n\n## Session Metadata\n- channelId: ${chanId ?? "unknown"}\n- conversationId: ${convId ?? "unknown"}`,
+          agentSlug: targetAgent,
+          orgId: targetAgentRow.orgId,
+          ...(chanId ? { channelId: chanId } : {}),
+          // Don't pass conversationId — it causes session resume with prior agent context.
+          // Session Metadata is injected into the task text instead.
+          callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+        }, { userId });
 
-        const runBody = (await runRes.json()) as { success: boolean; sessionId?: string; error?: string };
+        const runBody: { success: boolean; sessionId?: string; error?: string } = run.ok
+          ? { success: true, sessionId: run.sessionId }
+          : { success: false, error: run.error };
 
         if (!runBody.success) {
           res.json({
@@ -2529,14 +2550,14 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         }
 
         // Store session context for the callback
-        const { setSession } = await import("./webhook.js");
-        if (targetAgentRow?.spacesAppToken && targetAgentRow.spacesAppId && chanId && convId) {
-          const appToken = decrypt(
-            ...(targetAgentRow.spacesAppToken.split(":") as [string, string, string]),
-            CONFIG.encryptionKey,
-          );
+        const { setSession, getSession } = await import("./webhook.js");
+        const triggerBot: BotRef | null = targetAgentRow
+          ? { clawAgentId: targetAgentRow.id, workspaceId: (await getSession(req.params.sessionId).catch(() => null))?.bot?.workspaceId ?? null }
+          : null;
+        const triggerBotUserId = triggerBot ? (await getAgentBotAuth(triggerBot.clawAgentId, triggerBot.workspaceId))?.botUserId ?? "" : "";
+        if (targetAgentRow && triggerBot && triggerBotUserId && chanId && convId) {
           await setSession(runBody.sessionId!, {
-            mentionedUserId: targetAgentRow.spacesAppUserId ?? "",
+            mentionedUserId: triggerBotUserId,
             senderId: userId,
             senderName: "",
             channelId: chanId,
@@ -2547,9 +2568,9 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
             agentOrgId: targetAgentRow.orgId ?? null,
             agentSlug: targetAgent,
             responseMode: "conversation",
-            appToken,
-            spacesAppId: targetAgentRow.spacesAppId,
-            spacesAppUserId: targetAgentRow.spacesAppUserId ?? "",
+            bot: triggerBot,
+            spacesAppId: targetAgentRow.spacesAppId ?? "",
+            spacesAppUserId: triggerBotUserId,
           });
         }
 
@@ -2677,7 +2698,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
       // Initial-signing shape (2026-07-15): claw's custom-tool write wrapper
       // (custom-tools.ts signWriteAction) sends the bare action — it CANNOT
       // pre-sign because the HMAC key lives only here. The session token +
-      // S2S key on this route already authenticate the caller as the run
+      // service assertion on this route already authenticate the caller as the run
       // itself, which is exactly the authority the /mcp/call path uses when
       // it mints signatures for MCP-server write tools inline. Without this
       // branch, claw-side custom write tools (create-skill was the first)
@@ -2884,7 +2905,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
  * Backs the `search-tools` meta-tool for whole-deployment queries. Org comes
  * from the session, not a query param a caller could set.
  *
- * Must stay nested under `/mcp/`: `requireStrictS2S` + `requireSessionToken`
+ * Must stay nested under `/mcp/`: `requireRuntime` + `requireSessionToken`
  * are registered on that prefix — a sibling path would be unauthenticated.
  */
 router.get("/:sessionId/mcp/tools/search", async (req: Request<{ sessionId: string }>, res: Response) => {

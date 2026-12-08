@@ -27,7 +27,6 @@ same function within a few frames of stack.
 | `claw/proxy.ts` | `/claw/api/*`: Claw's product API, forwarded as the caller |
 | `claw/allowlist.ts` | Which Claw routes the proxy forwards |
 | `claw/session.ts` | The caller's session, rebuilt as the cookie Claw reads |
-| `claw/run-stream.ts` | `/claw/runs/stream`: a run as a live event stream |
 | `query.ts` | Run one catalog query |
 | `mutation.ts` | Run one catalog mutator |
 | `direct.ts` | Call the product controllers behind the catalog gaps |
@@ -284,18 +283,15 @@ Xyne Claw (`apps/xyne-claw-auth`) is a separate service. Two ways in:
 | | |
 |---|---|
 | `GET /api/sdk/v3/claw/agents` | Agents this caller can dispatch |
-| `POST /api/sdk/v3/claw/runs` | Dispatch a run → `{ sessionId }` |
-| `GET /api/sdk/v3/claw/runs/:sessionId` | Poll status and result |
+| `GET /api/sdk/v3/claw/runs/:sessionId` | Status and result of a run |
 
-`runScopedClawAgent` takes an explicit identity that maps one-to-one onto
-`AuthData`, and returns a pollable session id.
+The SDK can't start a run: under encryption a run needs a passkey-approved
+browser (or a scheduled job's delegation), and an SDK caller has neither.
 
 **As the caller**:
 
 | | |
 |---|---|
-| `POST /api/sdk/v3/claw/runs/stream` | `{ agent, task, conversationId?, channelId?, provider?, attachedContext?, thinkingLevel?, … }` → `text/event-stream` |
-| `POST /api/sdk/v3/claw/runs/stream/cancel` | `{ sessionId }` (the `traceId` of `start`) → `{ sessionId, status }` |
 | `* /api/sdk/v3/claw/api/<path>` | Claw's `/claw/api/v1/<path>`, if `claw/allowlist.ts` allows it |
 
 How "as the caller" works: claw-auth never checks a Spaces JWT itself. It

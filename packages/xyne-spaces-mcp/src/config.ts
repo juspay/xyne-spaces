@@ -4,7 +4,7 @@
  * The credential is a Spaces session — the `xyne_ws_<workspaceId>_token` cookie
  * Xyne SSO issues — sent as a `Cookie` header by `@xyne/spaces-sdk`. Resolution
  * is env → `~/.xyne/agent/spaces.json` → none, sharing the agent directory the
- * Xyne CLI and xyne-claw-mcp already use. `spaces_login` and `xyne-spaces-mcp
+ * Xyne CLI already uses. `spaces_login` and `xyne-spaces-mcp
  * login` write the file; `XYNE_SPACES_COOKIE` overrides it.
  *
  * A signed-in session carries a refresh token. The SDK client renews the

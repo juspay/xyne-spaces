@@ -239,15 +239,12 @@ export function isStaleSessionError(err: unknown): boolean {
 
 /**
  * The conversation identity the SANDBOX is keyed by — which is NOT always the
- * conversation the SESSION lives under. Two overrides fold in here, and this is
+ * conversation the SESSION lives under. The override folds in here, and this is
  * the single chokepoint both `storeKeyFromContext` and `ownerFromContext` read,
  * so the store key and the ownership check can never disagree:
  *
- *   meta.sandboxConversationId — generic explicit override. A run whose session
- *     lives under a synthetic conversation (the PR review room's
- *     `review-room_<sha>`) but which must REUSE the parent run's already-warm
- *     sandbox passes the parent's raw conversationId here. Without it the room
- *     run keys a different, empty sandbox and pays a cold repo setup.
+ *   meta.sandboxConversationId — generic explicit override, for a run with no
+ *     conversationId of its own (claw keys it by the session id).
  */
 export function sandboxConversationIdFromMeta(
   meta: Record<string, string> | undefined,
@@ -325,26 +322,22 @@ async function postToExperiment(
     process.env["XYNE_CLAW_AUTH_URL"] ??
     AUTH_URL_DEFAULT
   ).replace(/\/+$/, "");
-  const s2sKey =
-    context.s2sKey ??
-    context.config["XYNE_CLAW_S2S_KEY"] ??
-    process.env["XYNE_CLAW_S2S_KEY"] ??
-    "";
 
   const warn = (error: string) =>
     sandboxLog.warn(`[sandbox] experiment ${suffix} report failed; continuing`, { experimentId, ...logContext, error });
 
-  if (!s2sKey) {
-    warn("XYNE_CLAW_S2S_KEY is unavailable");
+  if (!context.serviceAuth) {
+    warn("no service signer in the tool context");
     return;
   }
 
   try {
+    const experimentUrl = `${authUrl}/claw/api/v1/internal/experiments/${encodeURIComponent(experimentId)}${suffix}`;
     const response = await fetch(
-      `${authUrl}/claw/api/v1/internal/experiments/${encodeURIComponent(experimentId)}${suffix}`,
+      experimentUrl,
       {
         method: "POST",
-        headers: { "content-type": "application/json", "x-s2s-key": s2sKey },
+        headers: { "content-type": "application/json", ...context.serviceAuth("POST", experimentUrl) },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(10_000),
       },
@@ -464,13 +457,11 @@ function evictSession(session: Session, storeKey?: string): void {
 //      network glitch shouldn't trigger eviction.
 async function probeSession(session: Session, storeKey?: string): Promise<boolean> {
   if (isFreshSession(session, storeKey)) return true;
-  let lastErr: unknown;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       await session.commands.run("true", 5_000);
       return true;
     } catch (err) {
-      lastErr = err;
       if (!isStaleSessionError(err)) return true;          // non-stale error: don't evict
       if (attempt < 3) await new Promise((r) => setTimeout(r, 1_000 * attempt));
     }
@@ -1442,15 +1433,26 @@ export const sandboxEditFile: ToolDefinition = {
  * read tools are granted). Absolute inputs and `..` traversal that escape that
  * root are rejected, so this can't read another user's session or arbitrary
  * pod files.
+ *
+ * It also copies an attachment `spaces-fetch-attachment` saved into the
+ * workspace's `.context/` (`context.meta.contextRoot`), by file name only.
+ * Saved tool results and uploaded files aren't on this pod (the data plane
+ * holds them sealed), so they can't be copied in.
  */
+/** A bare file name: no separators, no leading dot (so no `..`), no NUL. */
+export function isAttachmentName(name: string): boolean {
+  return name.length > 0 && name.length <= 255 && !/[/\\\0]/.test(name) && !name.startsWith(".");
+}
+
+
 export const sandboxCopyIn: ToolDefinition = {
   slug: "sandbox-copy-in",
   name: "Sandbox Copy Skill File",
   description:
     "Copy a file directly into a sandbox session WITHOUT pasting its content — the bytes stream server-side, so large/binary files stay intact and don't bloat context. " +
     "Pass EITHER `skillPath` (a companion file bundled with a loaded skill, relative to the skill's <location>, e.g. 'sandbox-record-video/scripts/recorder.mjs') " +
-    "OR `contextPath` (a spilled tool-result / attachment file under this run's .context, e.g. 'tool-results/<file>.json'). " +
-    "Prefer contextPath to forward a whole MCP result file into the sandbox byte-for-byte instead of retyping it with sandbox-write-file.",
+    "OR `attachment` (the file name of an attachment spaces-fetch-attachment saved, e.g. 'report.xlsx' or 'report.xlsx.md'). " +
+    "Saved tool results and uploaded files can't be copied in: read them with the saved-result tools instead.",
   source: "custom:sandbox",
   configSchema: SANDBOX_CONFIG_SCHEMA,
   inputSchema: {
@@ -1465,10 +1467,10 @@ export const sandboxCopyIn: ToolDefinition = {
         description:
           "Path of the skill companion file RELATIVE to this run's session-skills root, e.g. '<skill-slug>/scripts/run.sh'. Leading '/' and '..' are rejected.",
       },
-      contextPath: {
+      attachment: {
         type: "string",
         description:
-          "Path of a spilled tool-result / attachment file RELATIVE to this run's .context root, e.g. 'tool-results/<file>.json'. Use this to forward a whole MCP result file into the sandbox. Leading '/' and '..' are rejected.",
+          "File name of an attachment spaces-fetch-attachment saved, as its status line names it (e.g. 'report.xlsx', or 'report.xlsx.md' for the markdown copy). A name only: paths are rejected.",
       },
       destPath: {
         type: "string",
@@ -1482,23 +1484,28 @@ export const sandboxCopyIn: ToolDefinition = {
     if (!context) return "Error: No execution context available.";
     const sessionId = params["sessionId"] as string;
     const skillPathRaw = params["skillPath"] as string | undefined;
-    const contextPathRaw = params["contextPath"] as string | undefined;
+    const attachmentRaw = params["attachment"] as string | undefined;
     const destPathRaw = params["destPath"] as string | undefined;
 
-    // Exactly one source: a skill companion file (skillsRoot) or a spilled
-    // tool-result file (.context root). Each is confined to its own root.
+    // Exactly one source: a skill companion file (skillsRoot) or a saved
+    // attachment (.context root). Each is confined to its own root.
     const hasSkill = typeof skillPathRaw === "string" && skillPathRaw.trim().length > 0;
-    const hasContext = typeof contextPathRaw === "string" && contextPathRaw.trim().length > 0;
-    if (hasSkill === hasContext) {
-      return "Error: pass exactly one of skillPath (a loaded skill's companion file) or contextPath (a spilled tool-result file under .context).";
+    const hasAttachment = typeof attachmentRaw === "string" && attachmentRaw.trim().length > 0;
+    if (hasSkill === hasAttachment) {
+      return "Error: pass exactly one of skillPath (a loaded skill's companion file) or attachment (a saved attachment's file name).";
+    }
+    // An attachment is named, never pathed: the names attachment-write.ts gives have no
+    // separators and no leading dot.
+    if (hasAttachment && !isAttachmentName(attachmentRaw!.trim())) {
+      return "Error: attachment must be a file name only (no '/', '\\' or leading '.'), as the attachment's status line gives it.";
     }
     const rootRaw = hasSkill ? context.meta?.["skillsRoot"] : context.meta?.["contextRoot"];
     if (!rootRaw) {
       return hasSkill
         ? "Error: No skills are materialized for this run (context.meta.skillsRoot is unset). Use sandbox-write-file for ad-hoc content."
-        : "Error: No .context root for this run (context.meta.contextRoot is unset), so there is no tool-result file to copy in.";
+        : "Error: No attachments are saved for this run (context.meta.contextRoot is unset).";
     }
-    const relPath = (hasSkill ? skillPathRaw! : contextPathRaw!).trim();
+    const relPath = (hasSkill ? skillPathRaw! : attachmentRaw!).trim();
 
     // Confine the source to its root. Reject absolute inputs and any '..'
     // traversal that escapes it — otherwise this becomes an arbitrary
@@ -1512,10 +1519,11 @@ export const sandboxCopyIn: ToolDefinition = {
       return JSON.stringify({ error: "Refused: path looks like a credential file" });
     }
 
+    const sourceName = sourceAbs.split("/").pop() ?? "";
     const destPath =
       typeof destPathRaw === "string" && destPathRaw.trim().length > 0
         ? destPathRaw.trim()
-        : `/workspace/${sourceAbs.split("/").pop()}`;
+        : `/workspace/${sourceName}`;
 
     const session = SESSION_STORE.get(sessionId);
     if (!session) return `Error: Session ${sessionId} not found.`;
@@ -1555,7 +1563,9 @@ export const sandboxCopyIn: ToolDefinition = {
         return `Error: Session ${sessionId} died (sandbox pod replaced). Call sandbox-repo-setup to re-provision.`;
       }
       if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
-        return `Error: file not found at '${relPath}'. Check the path is relative to the ${hasSkill ? "skill's <location> directory" : "run's .context root"}.`;
+        return hasSkill
+          ? `Error: file not found at '${relPath}'. Check the path is relative to the skill's <location> directory.`
+          : `Error: no saved attachment named '${relPath}'. Use the name from spaces-fetch-attachment's status line; saved tool results and uploaded files can't be copied in.`;
       }
       return sandboxErr(err);
     }
@@ -2962,7 +2972,7 @@ export const sdlcRepositoryAccess: ToolDefinition = {
         { repoId, workspaceId, actorUserId },
         {
           authUrl: context.config["XYNE_CLAW_AUTH_URL"] ?? process.env["XYNE_CLAW_AUTH_URL"] ?? AUTH_URL_DEFAULT,
-          s2sKey: context.s2sKey ?? context.config["XYNE_CLAW_S2S_KEY"] ?? process.env["XYNE_CLAW_S2S_KEY"] ?? "",
+          ...(context.serviceAuth ? { serviceAuth: context.serviceAuth } : {}),
           runSessionId,
           sessionToken,
         },

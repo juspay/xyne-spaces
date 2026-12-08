@@ -2,12 +2,9 @@ import { clawApiRequest, clawRequest } from './clawRequest';
 import type {
   AddableOrgRole,
   ConnectedSurface,
-  MintedServiceAccessToken,
-  MintServiceAccessTokenInput,
   OrgDetail,
   OrgRole,
   OrgSummary,
-  ServiceAccessToken,
 } from './clawOrgTypes';
 
 export const listClawOrganizations = (userId: string): Promise<OrgSummary[]> =>
@@ -36,40 +33,6 @@ export const storeClawSlackConfigToken = async (
     userId,
     body: JSON.stringify({ orgId, accessToken, refreshToken }),
   });
-};
-
-export const listClawOrganizationServiceTokens = (
-  orgId: string,
-  userId: string,
-): Promise<ServiceAccessToken[]> =>
-  clawApiRequest<ServiceAccessToken[]>(
-    `/organizations/${encodeURIComponent(orgId)}/service-tokens`,
-    { userId },
-  );
-
-export const mintClawOrganizationServiceToken = (
-  orgId: string,
-  input: MintServiceAccessTokenInput,
-  userId: string,
-): Promise<MintedServiceAccessToken> =>
-  clawApiRequest<MintedServiceAccessToken>(
-    `/organizations/${encodeURIComponent(orgId)}/service-tokens`,
-    {
-      method: 'POST',
-      userId,
-      body: JSON.stringify(input),
-    },
-  );
-
-export const revokeClawOrganizationServiceToken = async (
-  orgId: string,
-  tokenId: string,
-  userId: string,
-): Promise<void> => {
-  await clawApiRequest<unknown>(
-    `/organizations/${encodeURIComponent(orgId)}/service-tokens/${encodeURIComponent(tokenId)}`,
-    { method: 'DELETE', userId },
-  );
 };
 
 export const addClawOrganizationMember = async (

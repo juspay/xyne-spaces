@@ -70,8 +70,8 @@ export class AuthMiddleware {
 
   /**
    * The only authentication for user routes. Reads the JWT from the `xyne_ws_<workspaceId>_token`
-   * cookie (workspace from `x-workspace-id`, else `xyne_last_workspace`); an Authorization header
-   * is never read. The user and org member are re-checked on every request.
+   * cookie (workspace from `x-workspace-id`, else `xyne_last_workspace`). The user and org member
+   * are re-checked on every request.
    */
   authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const logPrefix = `[AUTH] [${req.method} ${req.path}]`;

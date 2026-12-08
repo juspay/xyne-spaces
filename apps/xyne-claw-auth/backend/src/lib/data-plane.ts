@@ -1,0 +1,468 @@
+/**
+ * claw-auth's side of the data plane (xyne-claw-data-plane).
+ *
+ * Every run starts there. claw-auth hands over the run's scope token with what the run
+ * starts from (task, context, the files the user attached: run-files.ts); the data plane
+ * mints the run id and seals them in the run's conversation itself. The provider keys the run
+ * may use are listed in its scope token (`creds`); they stay in claw-auth's tables, sealed by
+ * the vault, which opens one for the data plane per model call. The runtime gets references,
+ * facts, file names and credential handles, never the text or the keys, and makes its model
+ * calls through the data plane.
+ *
+ * The run waits in the queue holding only references. When a pod picks it up it asks
+ * claw-auth for a claim ticket (POST /data-plane/ticket, routes/run.ts) and binds the run
+ * to its own key at the data plane; a retried attempt asks again.
+ *
+ * The reply's text never passes through the runtime: the data plane streams its text and
+ * thinking deltas to claw-auth (POST /data-plane/stream, routes/run.ts), which forwards them
+ * to the progress target stored with the run here (data-plane-reply.ts). The runtime can't
+ * name that target. What the runtime gets in place of a key: data-plane-credentials.ts.
+ */
+
+import { internalFetch } from "./safe-fetch.js";
+import { z } from "zod";
+import { CONFIG } from "../config.js";
+import { redisService } from "../redis.js";
+import { prisma } from "../db.js";
+import { TransitKey } from "./transit.js";
+import { createLogger } from "../logger.js";
+import type { RunFile } from "./run-files.js";
+import { errMsg } from "./errors.js";
+import { serviceAuthHeaders } from "./service-assertion.js";
+import { ENCRYPTION_SCOPE_TOKEN_HEADER, MAX_RUN_CREDENTIALS, runEncryptionScopeToken } from "./encryption-scope-token.js";
+import type { ProviderConfig } from "./agent-provider-config.js";
+import { runtimeKey } from "./providers.js";
+import { credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
+
+const log = createLogger("data-plane");
+
+const TIMEOUT_MS = 10_000;
+/** runs/start seals every attached file (vault, GCS, database) before it answers. */
+const START_TIMEOUT_MS = 60_000;
+/** As long as the run's session token. */
+const RUN_KEY_TTL_SECONDS = 6 * 60 * 60;
+const runKey = (sessionId: string) => `claw:data-plane-run:${sessionId}`;
+
+const RefFacts = z.object({ chars: z.number(), tokens: z.number(), empty: z.boolean() });
+type RefFacts = z.infer<typeof RefFacts>;
+const SealedText = z.object({ ref: z.string().min(1), marker: z.string().min(1), facts: RefFacts });
+type SealedText = z.infer<typeof SealedText>;
+
+/** What the runtime names the platform model's and the classifier's keys by: the data plane's own config. */
+export const PLATFORM_CREDENTIAL = "platform";
+export const CLASSIFIER_CREDENTIAL = "classifier";
+
+const CredentialScopeShape = z.object({ org: z.string(), user: z.string(), agent: z.string().optional(), path: z.string() });
+
+/** Who a run's scope token is for and what it lists: kept to mint it again with more credentials. */
+const RunTokenScope = z.object({
+  sessionId: z.string(),
+  orgId: z.string(),
+  userId: z.string(),
+  agentId: z.string().optional(),
+  conversationId: z.string().optional(),
+  ttlSeconds: z.number().optional(),
+  creds: z.array(CredentialScopeShape),
+  automation: z.boolean(),
+});
+export type RunTokenScope = z.infer<typeof RunTokenScope>;
+
+/**
+ * Where a run's live reply goes: the progress URL its caller gave, plus the conversation
+ * fields every progress POST carries (the bridge stamps the same ones).
+ */
+const ProgressTarget = z.object({ url: z.string(), conversationId: z.string().optional(), agentSlug: z.string().optional() });
+export type ProgressTarget = z.infer<typeof ProgressTarget>;
+
+const nonEmpty = z.string().min(1);
+/** A run's progress target from its /run fields; undefined when it has no progress URL. */
+const ProgressFields = z
+  .object({ progressUrl: nonEmpty, conversationId: nonEmpty.optional().catch(undefined), agentSlug: nonEmpty.optional().catch(undefined) })
+  .transform(({ progressUrl, ...conv }): ProgressTarget => ({ url: progressUrl, ...conv }));
+
+export const progressTargetOf = (run: unknown): ProgressTarget | undefined => ProgressFields.safeParse(run).data;
+
+/**
+ * What the runtime may know about the task without its text: its reference, facts, and the
+ * slash command it starts with (the runtime looks the name up in its own command table).
+ */
+const TaskMeta = z.object({ ref: z.string(), facts: RefFacts, command: z.string().optional() });
+type TaskMeta = z.infer<typeof TaskMeta>;
+
+/**
+ * The user's approval for a run (the data plane's devices.rs): their browser's device signature
+ * over the conversation and transit key, or a scheduled job's delegation (the job named here;
+ * the data plane looks up what its owner signed and checks the run's task and context).
+ */
+const RunApproval = z.union([z.object({ deviceSignature: z.string() }), z.object({ delegation: z.object({ job: z.string() }) })]);
+type RunApproval = z.infer<typeof RunApproval>;
+
+/** What claw-auth keeps per session (in Redis): the run, its token's scope, the task's metadata. */
+const StoredRun = z.object({
+  runId: z.string(),
+  progress: ProgressTarget.optional(),
+  token: RunTokenScope.optional(),
+  task: TaskMeta.optional(),
+});
+type StoredRun = z.infer<typeof StoredRun>;
+
+/** The `/name` a task starts with (followed by whitespace or the end), lowercased. */
+export function taskCommandName(task: string): string | undefined {
+  return /^(\/[a-z0-9][a-z0-9_-]*)(?:\s|$)/.exec(task.trimStart().toLowerCase())?.[1];
+}
+
+export class DataPlaneError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    /** The data plane's own reason (its reply's `error`), e.g. "no-passkey". */
+    readonly reason?: string,
+  ) {
+    super(message);
+    this.name = "DataPlaneError";
+  }
+}
+
+/** History opens carry up to 500 texts. */
+const MAX_REPLY_BYTES = 64 * 1024 * 1024;
+
+const AnyObject = z.record(z.string(), z.unknown());
+const ErrorReply = z.object({ error: z.string() });
+
+/** POST `body` to the data plane and parse its JSON reply with `schema` (502 when it doesn't fit). */
+async function call<S extends z.ZodType>(
+  path: string,
+  body: Record<string, unknown>,
+  schema: S,
+  headers: Record<string, string> = {},
+  timeoutMs = TIMEOUT_MS,
+): Promise<z.output<S>> {
+  if (!CONFIG.clawDataPlaneUrl) throw new DataPlaneError(503, "CLAW_DATA_PLANE_URL not configured");
+  let res: Response;
+  try {
+    res = await internalFetch(
+      `${CONFIG.clawDataPlaneUrl}${path}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path), ...headers },
+        body: JSON.stringify(body),
+      },
+      { timeoutMs, maxResponseBytes: MAX_REPLY_BYTES },
+    );
+  } catch (err) {
+    throw new DataPlaneError(503, `data plane unreachable: ${errMsg(err)}`);
+  }
+  const json: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const reason = ErrorReply.safeParse(json).data?.error;
+    throw new DataPlaneError(res.status, `data plane ${path} ${res.status}: ${reason ?? "unknown"}`, reason);
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) throw new DataPlaneError(502, `data plane: bad ${path} reply`);
+  return parsed.data;
+}
+
+async function storeRun(sessionId: string, run: StoredRun): Promise<void> {
+  await redisService.getConnection().setex(runKey(sessionId), RUN_KEY_TTL_SECONDS, JSON.stringify(run));
+}
+
+/** `raw` (JSON kept in Redis) as `schema`; undefined when absent or not that shape. */
+export function fromJson<S extends z.ZodType>(schema: S, raw: string | null): z.output<S> | undefined {
+  if (!raw) return undefined;
+  try {
+    return schema.safeParse(JSON.parse(raw)).data;
+  } catch {
+    return undefined;
+  }
+}
+
+async function storedRun(sessionId: string): Promise<StoredRun | undefined> {
+  return fromJson(StoredRun, await redisService.getConnection().get(runKey(sessionId)));
+}
+
+const transitRunKey = (runId: string) => `claw-dp:transit:${runId}`;
+
+/** A transit run's browser side, by run id: its user and the run key wrapped for their browser. */
+const TransitRunRecord = z.object({ userId: z.string(), streamKeys: z.array(z.unknown()) });
+
+const StartReply = z.object({
+  runId: z.string().min(1),
+  task: SealedText,
+  context: SealedText.optional(),
+  /** The names the run's files were saved under (a taken name gets a suffix). */
+  files: z.array(z.string()).optional(),
+  streamKeys: z.array(z.unknown()).optional(),
+});
+
+/** A transit run's wrapped run key, for `userIds` (the requester's ids) only; null otherwise. */
+export async function streamKeysForRun(runId: string, userIds: readonly string[]): Promise<unknown[] | null> {
+  const record = fromJson(TransitRunRecord, await redisService.getConnection().get(transitRunKey(runId)));
+  return record && userIds.includes(record.userId) ? record.streamKeys : null;
+}
+
+/** The session's run is a transit run: its answer and cards stay markers (lib/transit.ts). */
+export async function isTransitRun(sessionId: string): Promise<boolean> {
+  const runId = (await storedRun(sessionId).catch(() => null))?.runId;
+  return Boolean(runId && (await redisService.getConnection().exists(transitRunKey(runId)).catch(() => 0)));
+}
+
+/**
+ * A transit run's citation tokens for the browser, which checks the answer itself once it has
+ * opened it (stored by finalize in `AgentRun.metadata.citationTokens`). Undefined for other runs.
+ */
+export async function transitCitationTokens(sessionId: string): Promise<string[] | undefined> {
+  if (!(await isTransitRun(sessionId))) return undefined;
+  const run = await prisma.agentRun.findUnique({ where: { sessionId }, select: { metadata: true } }).catch(() => null);
+  return citationTokensOf(run?.metadata);
+}
+
+/** `AgentRun.metadata.citationTokens` (finalize stores them: agentRunRepository.ts), or undefined when it has none. */
+const RunCitationTokens = z.object({ citationTokens: z.array(z.string()) });
+export const citationTokensOf = (metadata: unknown): string[] | undefined => RunCitationTokens.safeParse(metadata).data?.citationTokens;
+
+/**
+ * Texts for one browser key (history): `{ keyId, epk, items }`, references not found left out.
+ * `deviceSignature`: the browser's signature over the conversation, key and references.
+ */
+export async function openForBrowser(scopeToken: string, refs: string[], key: TransitKey, deviceSignature?: string): Promise<Record<string, unknown>> {
+  return call("/v1/refs/open-for", { refs, key, ...(deviceSignature ? { deviceSignature } : {}) }, AnyObject, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken });
+}
+
+/**
+ * The user's passkeys and devices, kept by the data plane (devices.rs). claw-auth names the
+ * user; what the browser signed (a passkey, a device signature) is passed through unread.
+ */
+export async function deviceCall(op: string, user: { orgId: string; userId: string }, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject);
+}
+
+export async function dataPlaneRunFor(sessionId: string): Promise<string | null> {
+  return (await storedRun(sessionId))?.runId ?? null;
+}
+
+/**
+ * The progress target of `sessionId`'s run, when `runId` is that run. The data plane names
+ * both; a run id that isn't the session's current one gets nothing.
+ */
+export async function progressTargetFor(sessionId: string, runId: string): Promise<ProgressTarget | null> {
+  const run = await storedRun(sessionId);
+  return run && run.runId === runId ? (run.progress ?? null) : null;
+}
+
+/** The stored credentials `configs` use, each once (by handle). */
+function credentialsOf(configs: Array<Record<string, ProviderConfig> | undefined>): CredentialScope[] {
+  const out = new Map<string, CredentialScope>();
+  for (const cfg of configs.flatMap((c) => Object.values(c ?? {}))) {
+    if (cfg.credential) out.set(credentialHandle(cfg.credential), cfg.credential);
+  }
+  return [...out.values()];
+}
+
+/**
+ * The credentials a run's token lists: the run's own providers first, then its callees'; at
+ * most MAX_RUN_CREDENTIALS (a callee whose key doesn't fit uses the next provider or the
+ * platform model).
+ */
+export function runCredentials(own: Record<string, ProviderConfig> | undefined, callees: Array<Record<string, ProviderConfig> | undefined> = []): CredentialScope[] {
+  const all = credentialsOf([own, ...callees]);
+  if (all.length > MAX_RUN_CREDENTIALS) log.warn(`[data-plane] ${all.length} credentials for one run; the token lists the first ${MAX_RUN_CREDENTIALS}`);
+  return all.slice(0, MAX_RUN_CREDENTIALS);
+}
+
+/**
+ * Replace each config's key with its credential's handle: the runtime sends it as the key to
+ * its data-plane shim, so its "is a provider configured" checks hold, and the data plane has
+ * the vault open the real key. A config whose credential the run's token doesn't list is
+ * left out. Copilot is left out too: its GitHub token is exchanged for a Copilot token inside
+ * the runtime today, which the data plane doesn't do yet; those runs use the next provider or
+ * the platform model.
+ */
+export function handOutProviderConfigs(
+  configs: Record<string, ProviderConfig> | undefined,
+  listed: CredentialScope[],
+): Record<string, ProviderConfig> | undefined {
+  const handles = new Set(listed.map(credentialHandle));
+  const entries = Object.entries(configs ?? {}).flatMap(([provider, cfg]): Array<[string, ProviderConfig]> => {
+    if (provider === "copilot") {
+      log.warn("[data-plane] copilot is not supported through the data plane yet; dropped");
+      return [];
+    }
+    const handle = cfg.credential && credentialHandle(cfg.credential);
+    if (!handle || !handles.has(handle)) {
+      log.warn(`[data-plane] ${provider}: credential not listed for the run; dropped`);
+      return [];
+    }
+    const apiKey = runtimeKey(provider, cfg, handle);
+    const { credential: _credential, ...rest } = cfg;
+    return [[provider, { ...rest, apiKey }]];
+  });
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+/**
+ * A callee's providers inside a running run (it delegates mid-run): the run's token is minted
+ * again with the callee's credentials added and swapped in at the data plane (runs/credentials),
+ * for the same run only. Returns the callee's configs with handles.
+ */
+export async function addRunCredentials(sessionId: string, configs: Record<string, ProviderConfig> | undefined): Promise<Record<string, ProviderConfig> | undefined> {
+  const run = await storedRun(sessionId);
+  if (!run?.token) throw new DataPlaneError(409, "no data-plane run for this session");
+  const known = new Set(run.token.creds.map(credentialHandle));
+  const added = credentialsOf([configs]).filter((c) => !known.has(credentialHandle(c)));
+  const creds = [...run.token.creds, ...added].slice(0, MAX_RUN_CREDENTIALS);
+  if (creds.length > run.token.creds.length) {
+    const token = { ...run.token, creds };
+    const scopeToken = runEncryptionScopeToken(token);
+    if (!scopeToken) throw new DataPlaneError(503, "no scope token for the run");
+    await call("/v1/runs/credentials", { runId: run.runId }, z.unknown(), { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken });
+    await storeRun(sessionId, { ...run, token });
+  }
+  return handOutProviderConfigs(configs, creds);
+}
+
+interface DataPlaneRunInput {
+  sessionId: string;
+  scopeToken: string | undefined;
+  /** What `scopeToken` was minted from (runEncryptionScopeToken): kept for addRunCredentials. */
+  tokenScope: RunTokenScope;
+  task: string;
+  context: string | undefined;
+  providerConfigs: Record<string, ProviderConfig> | undefined;
+  /** Where the data plane's reply deltas are forwarded. */
+  progress?: ProgressTarget | undefined;
+  /** A transit run: the browser's key and the run's user (lib/transit.ts). */
+  transit?: { key: TransitKey; userId: string } | undefined;
+  approval?: RunApproval | undefined;
+  /** What the user attached, as text (run-files.ts). */
+  files?: RunFile[] | undefined;
+}
+
+export interface DataPlaneRun {
+  runId: string;
+  task: SealedText;
+  /** See TaskMeta. */
+  taskMeta: TaskMeta;
+  context?: SealedText;
+  providerConfigs?: Record<string, ProviderConfig>;
+  /** The platform model's ("spaces") key: the data plane's own (PLATFORM_CREDENTIAL). */
+  platformCredentialRef: string;
+  /** The classifier's key: the data plane's own (CLASSIFIER_CREDENTIAL). */
+  classifierCredentialRef: string;
+  /** The names the run's files are saved under at the data plane. */
+  files?: string[];
+}
+
+/**
+ * Start the run at the data plane and seal its inputs. Throws DataPlaneError; a run that
+ * can't get here doesn't start.
+ */
+export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<DataPlaneRun> {
+  if (!input.scopeToken) throw new DataPlaneError(503, "no scope token for the run (CLAW_ENCRYPTION_URL and CLAW_SERVICE_PRIVATE_KEY are required)");
+  const { transit } = input;
+  const context = input.context?.trim() ? input.context : undefined;
+  // Everything the run starts from is sealed at the data plane here: the task, the context
+  // and what the user attached (run-files.ts). claw gets references and names.
+  const { runId, streamKeys, task, context: sealedContext, files } = await call(
+    "/v1/runs/start",
+    {
+      task: input.task,
+      ...(context ? { context } : {}),
+      ...(input.files?.length ? { files: input.files } : {}),
+      ...(transit ? { transitKeys: [transit.key] } : {}),
+      // None for a run the agent owns (lib/agent-owned-run.ts): no person to approve it.
+      ...(input.approval ?? {}),
+    },
+    StartReply,
+    { [ENCRYPTION_SCOPE_TOKEN_HEADER]: input.scopeToken },
+    START_TIMEOUT_MS,
+  );
+  if (transit) {
+    // The browser fetches the wrapped run key by run id (GET …/chat/stream-keys/:runId).
+    if (!streamKeys?.length) throw new DataPlaneError(502, "data plane: no stream keys for a transit run");
+    const record: z.infer<typeof TransitRunRecord> = { userId: transit.userId, streamKeys };
+    await redisService.getConnection().setex(transitRunKey(runId), RUN_KEY_TTL_SECONDS, JSON.stringify(record));
+  }
+  const providerConfigs = handOutProviderConfigs(input.providerConfigs, input.tokenScope.creds);
+  const command = taskCommandName(input.task);
+  const taskMeta: TaskMeta = { ref: task.ref, facts: task.facts, ...(command ? { command } : {}) };
+  await storeRun(input.sessionId, {
+    runId,
+    ...(input.progress ? { progress: input.progress } : {}),
+    token: input.tokenScope,
+    task: taskMeta,
+  });
+  return {
+    runId,
+    task,
+    taskMeta,
+    ...(sealedContext ? { context: sealedContext } : {}),
+    ...(files?.length ? { files } : {}),
+    ...(providerConfigs ? { providerConfigs } : {}),
+    platformCredentialRef: PLATFORM_CREDENTIAL,
+    classifierCredentialRef: CLASSIFIER_CREDENTIAL,
+  };
+}
+
+/**
+ * A claim ticket for the pod that picked the run up. Fails while another pod still holds
+ * the run (its lease hasn't lapsed) or after the run ended.
+ */
+export async function claimTicketFor(
+  sessionId: string,
+): Promise<{ runId: string; claimTicket: string; expiresAt: number; platformCredentialRef: string; classifierCredentialRef: string; task?: TaskMeta }> {
+  const run = await storedRun(sessionId);
+  if (!run) throw new DataPlaneError(404, "no data-plane run for this session");
+  const { claimTicket, expiresAt } = await call("/v1/runs/reissue", { runId: run.runId }, z.object({ claimTicket: z.string().min(1), expiresAt: z.coerce.number() }));
+  return {
+    runId: run.runId,
+    claimTicket,
+    expiresAt,
+    platformCredentialRef: PLATFORM_CREDENTIAL,
+    classifierCredentialRef: CLASSIFIER_CREDENTIAL,
+    ...(run.task ? { task: run.task } : {}),
+  };
+}
+
+/**
+ * Stop the session's data-plane run (the user pressed Stop): it ends, and its model streams and
+ * tool calls in flight there are cut, whatever the runtime does. Best effort; false when there
+ * is no run or the data plane didn't answer.
+ */
+export async function cancelDataPlaneRun(sessionId: string): Promise<boolean> {
+  const runId = await dataPlaneRunFor(sessionId).catch(() => null);
+  if (!runId) return false;
+  try {
+    await call("/v1/runs/cancel", { runId }, z.unknown());
+    return true;
+  } catch (err) {
+    log.warn(`[data-plane] cancel failed session=${sessionId}: ${errMsg(err)}`);
+    return false;
+  }
+}
+
+const COPY_BATCH = 500;
+
+/**
+ * A fork: re-seal `refs` (the ids the cloned history points at) from the transfer token's
+ * source conversation for its target, under the same ids, and the source's saved tool
+ * results with their names (the first call asks for those). `missing` were not found for the
+ * source (expired or never stored). Throws when the data plane refuses or can't be reached.
+ */
+export async function copyRefs(transferToken: string, refs: string[]): Promise<{ copied: number; missing: number; failed: number }> {
+  const out = { copied: 0, missing: 0, failed: 0 };
+  const ids = z.array(z.unknown()).catch([]);
+  const CopyReply = z.object({ copied: ids, missing: ids, failed: ids });
+  let i = 0;
+  do {
+    const body = { refs: refs.slice(i, i + COPY_BATCH), ...(i === 0 ? { files: true } : {}) };
+    const res = await call("/v1/refs/copy", body, CopyReply, { "x-claw-transfer-token": transferToken });
+    for (const k of ["copied", "missing", "failed"] as const) out[k] += res[k].length;
+    i += COPY_BATCH;
+  } while (i < refs.length);
+  return out;
+}
+
+/** The texts of `refs` the model wrote in `runId` (lib/reveal-answer.ts); others are left out. */
+export async function revealRefs(runId: string, refs: string[]): Promise<Record<string, string>> {
+  return (await call("/v1/refs/reveal", { runId, refs }, z.object({ texts: z.record(z.string(), z.string()) }))).texts;
+}

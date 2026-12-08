@@ -8,7 +8,6 @@ export const ICON_COLORS: Record<string, string> = {
   microsoft: "#00a4ef",
   grafana: "#f46800",
   deepwiki: "#7c3aed",
-  context7: "#059669",
   sandbox: "#6366f1",
 };
 

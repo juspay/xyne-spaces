@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../db.js", () => ({ prisma: {} }));
 vi.mock("../config.js", () => ({ CONFIG: { encryptionKey: "k", litellmUrl: "", litellmApiKey: "" } }));
-vi.mock("../crypto.js", () => ({ decrypt: (enc: string) => `dec:${enc}` }));
+vi.mock("./provider-credential-vault.js", () => ({ openProviderKey: async (_provider: string, row: { encryptedKey: string }) => `dec:${row.encryptedKey}` }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }));
 
 const state = {

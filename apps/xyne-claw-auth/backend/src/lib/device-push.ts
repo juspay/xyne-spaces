@@ -50,10 +50,6 @@ export async function markDeviceConnected(deviceId: string, capabilities: Device
     .catch((err) => log.warn(`[device-push] capability write failed device=${deviceId}: ${errMsg(err)}`));
 }
 
-export async function markDeviceDisconnected(deviceId: string): Promise<void> {
-  await redisService.getConnection().del(capabilityKey(deviceId)).catch(() => undefined);
-}
-
 export async function deviceCapabilities(deviceId: string): Promise<Set<DeviceCapability>> {
   const raw = await redisService.getConnection().get(capabilityKey(deviceId)).catch(() => null);
   if (!raw) return new Set();

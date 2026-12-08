@@ -135,6 +135,7 @@ import {
   TicketTagMappingsACL,
   TicketUserMailboxACL,
   UnscopedACL,
+  ClawUserBindingsACL,
 } from './tables'
 import { UserActivityEventsAcl } from './tables/user_activity_acl'
 import {
@@ -410,6 +411,9 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'auditLog':
       return new BaseQueryACL(ctx, prisma)
+    case 'clawUserBinding':
+      // Person-level (org member), not workspace-scoped: each person sees and binds only their own.
+      return new ClawUserBindingsACL(ctx, prisma)
     case 'auditLogChange':
       return new BaseQueryACL(ctx, prisma)
     case 'activityAlias':

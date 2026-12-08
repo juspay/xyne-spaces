@@ -1,0 +1,28 @@
+import { Prisma, PrismaClient } from '@prisma/client'
+import { BaseQueryACL, ACLContext } from '../base-acl'
+
+/**
+ * A Claw user binding (claw/passkeyVouch.ts) belongs to one person (org member), not to a
+ * workspace: the person sees and binds only their own. A binding is never moved, so no
+ * updates or deletes.
+ */
+export class ClawUserBindingsACL extends BaseQueryACL<
+  Prisma.ClawUserBindingWhereInput,
+  Prisma.ClawUserBindingUncheckedCreateInput
+> {
+  constructor(ctx: ACLContext, prisma: PrismaClient) {
+    super(ctx, prisma)
+  }
+
+  async getWhereClause(): Promise<Prisma.ClawUserBindingWhereInput> {
+    return { orgMemberId: this.ctx.memberId ?? '' }
+  }
+
+  async getMutateWhere(): Promise<Prisma.ClawUserBindingWhereInput> {
+    return { orgMemberId: '' }
+  }
+
+  async canCreate(data: Prisma.ClawUserBindingUncheckedCreateInput): Promise<boolean> {
+    return !!this.ctx.memberId && data.orgMemberId === this.ctx.memberId
+  }
+}

@@ -74,8 +74,9 @@ declare global {
        * Set by authenticateApp when the request was relayed by a Xyne transit proxy
        * (`x-xyne-transit-proxy: <role>;<version>`). The encryption service then encrypts to the
        * proxy key pinned for that role and version, never to a key the request names.
+       * `claw`: Claw's data plane, for a Claw agent's token that asks (claw/agentApps.ts).
        */
-      proxyClient?: { role: 'ingress' | 'egress'; version: number };
+      proxyClient?: { role: 'ingress' | 'egress' | 'claw'; version: number };
     }
   }
 }

@@ -1,4 +1,6 @@
 import { detectStall, firstTokenLimitMs } from "./stall-check.js";
+import { hasMarker } from "./markers.js";
+import { checkReplyFormatAnywhere, extractToolCall, learnRefFacts, matchCounts, REPLY_STEP_HEADER, requireRun, sealToolResults, toolResultAsReturned } from "./data-plane.js";
 import {
   createAgentSession,
   AuthStorage,
@@ -13,18 +15,19 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { createLogger } from "./logger.js";
 import { buildTwinSystemPrompt, TWIN_DELIVER_NUDGE } from "./twin-prompts.js";
-import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_TOOL_NAME, type TwinDeliverRef } from "./twin-deliver.js";
+import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_EXTRACT_FIELDS, TWIN_DELIVER_TOOL_NAME, twinDeliveryFromArgs, type TwinDeliverRef } from "./twin-deliver.js";
 import { checkTwinDelivery } from "./twin-delivery-check.js";
 import { installMidTurnCompaction, forceCompaction } from "./mid-turn-compaction.js";
 import { promoteIfOversized } from "./tool-output.js";
-import { createScopedToolMap } from "./scoped-tools.js";
+import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
+import { createReadSkillTool, READ_SKILL } from "./read-skill-tool.js";
+import { createSavedResultTools, SAVED_RESULT_TOOL_NAMES } from "./saved-result-tools.js";
 import { metric } from "./metrics.js";
 import { isFencedSession } from "./run-ownership.js";
 import { compactionExtension, fitTask, setCompactionSubmitTool } from "./compaction-extension.js";
 import { takeCitations, takeDebug } from "./citations.js";
 import { applyAutoCitations } from "./auto-citations.js";
-import { extractSessionClfTokens } from "./citation-sanitizer.js";
-import { checkReplyFormat, replyFormatNudge, type ResultSectionLimits, getSandboxSession } from "xyne-claw-shared";
+import { extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits, getSandboxSession } from "xyne-claw-shared";
 import type {
   ClawAttachmentPayload,
   ClawSandboxPreviewPayload,
@@ -32,8 +35,8 @@ import type {
   Todo,
   UiWidget,
 } from "xyne-claw-shared";
-import { getModels, getProviders, type ThinkingLevel } from "@earendil-works/pi-ai";
-import { AGENT, LITELLM, PATHS, SANDBOX_PREVIEW, SERVER } from "./config.js";
+import { getModels, getProviders } from "@earendil-works/pi-ai";
+import { AGENT, LITELLM, PATHS, SANDBOX_PREVIEW } from "./config.js";
 import {
   hasSession,
   ensureSessionDir,
@@ -44,11 +47,8 @@ import {
   flushSessionNow,
   markSessionActive,
   markSessionIdle,
-  registerLiveSession,
-  unregisterLiveSession,
 } from "./session-store.js";
 import { acquireSessionLock, refreshSessionLock, releaseSessionLock, startSessionLockHeartbeat, SessionLockedError } from "./session-lock.js";
-import { kickOffPrReviewRoom, registerLivePrRunContext, unregisterLivePrRunContext } from "./pr-review-room.js";
 import { judgeRunSummary, recordJudgeOutcome, setJudgeDebugSink } from "./judge-trace.js";
 import { effectiveOptimizations, optEnabled } from "./optimizations.js";
 import { xorThreshold } from "./xor.js";
@@ -81,7 +81,6 @@ import {
   type RunStatus,
   type DebugEventKind,
   type DebugEventRecord,
-  type DebugSessionSnapshot,
   type DebugThinkingConfiguration,
   type DebugSpeedConfiguration,
   type StreamRateSample,
@@ -92,11 +91,12 @@ import { writeSessionSkills, deleteSessionSkills } from "./session-skills.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { withUsageScope } from "./llm-usage.js";
 import { LlmTurnRecorder, type LlmCallStat } from "./llm-turn-stats.js";
-import { installFastMode, isAdaptiveThinkingClaudeModel, type ModelSpeed } from "./model-speed.js";
+import { installFastMode, isAdaptiveThinkingClaudeModel } from "./model-speed.js";
 import { installToolBudget } from "./tool-budget.js";
 import { installAwakeningInbox } from "./awakening-inbox.js";
 import { TurnParts, type TurnPart } from "./turn-parts.js";
 import type { FastToolRuntimeController } from "./tool-catalog.js";
+import { clawAuthHeaders } from "./run-credentials.js";
 
 const log = createLogger("agent");
 
@@ -196,6 +196,18 @@ const CHECKPOINT_HEADINGS = [
   "## Next Steps",
   "## Critical Context",
 ];
+
+/**
+ * looksLikeCompactionCheckpoint for an answer that may hold reference markers: the data plane
+ * counts the headings over the text (`match`, data-plane.ts). A count that can't be made reads
+ * as no checkpoint, so the answer goes out as it is.
+ */
+export async function looksLikeCompactionCheckpointAnywhere(text: string | undefined | null): Promise<boolean> {
+  if (!text) return false;
+  if (!hasMarker(text)) return looksLikeCompactionCheckpoint(text);
+  const counts = await matchCounts(text, CHECKPOINT_HEADINGS.map((h) => `(?m)^${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`));
+  return (counts ?? []).filter((c) => c > 0).length >= 2;
+}
 
 export function looksLikeCompactionCheckpoint(text: string | undefined | null): boolean {
   if (!text) return false;
@@ -505,6 +517,17 @@ export class ProviderRefusalError extends Error {
 }
 
 /**
+ * A model call the provider refused for good, as the data plane reports it (data-plane.ts
+ * providerShapedError): 400-404 (bad request, no access, over budget, model blocked or not
+ * found), 413, 422, or a reference the data plane no longer has. Waiting won't fix these, so
+ * they are not capacity problems: the run fails with the reason instead of being retried.
+ */
+export function isPermanentProviderDetail(detail: string | null | undefined): boolean {
+  if (!detail) return false;
+  return /provider error 4(0[0-4]|13|22)\b/i.test(detail) || /data plane: ref-unavailable/i.test(detail);
+}
+
+/**
  * Transient provider/network failures that should FALL BACK to the next provider
  * (ultimately "spaces") instead of dropping the run — connection resets, DNS
  * blips, fetch failures, socket hangups, request timeouts/aborts, 5xx gateways,
@@ -519,7 +542,7 @@ export class ProviderRefusalError extends Error {
 export function isTransientProviderError(err: unknown): boolean {
   if (err instanceof ProviderRefusalError) return false;
   if (err instanceof ProviderStallError) return true;
-  if (err instanceof ProviderTerminalError) return true;
+  if (err instanceof ProviderTerminalError) return !isPermanentProviderDetail(err.detail);
   const msg = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
   if (!msg) return false;
   return (
@@ -546,24 +569,6 @@ export function isTransientProviderError(err: unknown): boolean {
     // outage that survived the SDK's own retries. Must fall back, not dead-end.
     msg.includes("server_error") ||
     msg.includes("internal server error")
-  );
-}
-
-/**
- * The union of the three conditions run.ts's provider-fallback walk treats as
- * "this provider cannot serve this run — advance to the next one": quota
- * exhaustion, a present-but-bad credential (401/403/revoked OAuth), and a
- * transient/terminal provider failure. Secondary callers that run a single
- * task outside runWithProviderFallback (e.g. the PR review room's findings
- * run) use this to decide whether a one-shot hop to the platform provider is
- * worth attempting, without restating any of the matching rules.
- */
-export function isProviderFallbackEligibleError(err: unknown): boolean {
-  return (
-    err instanceof QuotaExhaustedError ||
-    isQuotaExhaustedError(err) ||
-    isProviderAuthError(err) ||
-    isTransientProviderError(err)
   );
 }
 
@@ -650,14 +655,6 @@ export function buildUserDetails(
   return lines.join("\n");
 }
 
-export interface CopilotConfig {
-  apiKey: string;
-  model: string;
-  baseUrl?: string;
-  /** "low" | "medium" | "high" — reasoning effort, only meaningful for reasoning-capable models. Falls back to provider default when undefined. */
-  reasoningEffort?: string;
-}
-
 export interface ClaudeConfig {
   apiKey: string;
   model: string;
@@ -678,25 +675,6 @@ export interface CodexConfig {
   reasoningEffort?: string;
 }
 
-/**
- * Applies the local Copilot proxy to a provider config (copilot only).
- * Returns the config rewritten to point at the proxy URL, or the original if non-copilot / proxy unavailable.
- */
-export async function applyCopilotProxyIfNeeded<T extends { apiKey: string; model: string; baseUrl?: string }>(
-  provider: string | undefined,
-  config: T | undefined,
-): Promise<T | undefined> {
-  if (provider !== "copilot" || !config?.apiKey) return config;
-  try {
-    const { getOrCreateCopilotProxy } = await import("./copilot-proxy.js");
-    const proxyUrl = await getOrCreateCopilotProxy(config.apiKey);
-    return { ...config, apiKey: "none", baseUrl: proxyUrl };
-  } catch (err) {
-    log.error("[agent] Copilot proxy unavailable, falling back to direct:", err instanceof Error ? err.message : err);
-    return config;
-  }
-}
-
 // ── Tool-output guard ────────────────────────────────────────────────────────
 // A single tool call (sandbox grep/read returning tens of thousands of tokens)
 // can blow the model's context window in one shot, before compaction gets a
@@ -704,9 +682,10 @@ export async function applyCopilotProxyIfNeeded<T extends { apiKey: string; mode
 // EMPTY completion (observed: euler/codex runs going silent after a heavy
 // investigation). Sandbox/custom tools take the customTools path, so pi's
 // built-in over-large-output promotion never sees them (mcp.ts already applies
-// the same fix to MCP tools). We reuse that spill-to-file logic (tool-output.ts):
-// oversized output is written to .context/tool-results/ and the model gets a
-// preview + path, so NOTHING is lost — it reads/greps the file on demand.
+// the same fix to MCP tools). We reuse that spill logic (tool-output.ts):
+// oversized output is saved by name at the data plane and the model gets a
+// preview + the name, so NOTHING is lost — it pages or searches it on demand
+// (saved_result_read / saved_result_grep).
 /**
  * Wrap each custom tool's execute() so its returned text content is sanitized
  * (NUL/control stripped) and, when oversized, spilled to a file with a preview
@@ -766,6 +745,8 @@ export function capCustomToolOutput(tools: ToolDefinition[], outputBaseDir: stri
  */
 export function wrapAutoCitations(tools: ToolDefinition[]): ToolDefinition[] {
   return tools.map((tool) => {
+    // MCP results are held, and tokenized, at the data plane (mcp.ts): this text is markers.
+    if ((tool as { mcpToolName?: string }).mcpToolName) return tool;
     const orig = tool.execute.bind(tool);
     const wrapped: ToolDefinition["execute"] = async (...args) => {
       const result = await orig(...args);
@@ -883,75 +864,18 @@ function describeThinkingWireMode(
 export function resolveModel(
   modelRegistry: ModelRegistry,
   provider?: string,
-  providerConfig?: CopilotConfig | ClaudeConfig | CodexConfig,
+  providerConfig?: ClaudeConfig | CodexConfig,
   // Per-agent overrides (agentConfig.modelSettings). `model` only applies to
   // the default LiteLLM branch — provider branches already receive an
   // overridden providerConfig.model from runTask. `maxTokens` applies to all.
-  // `litellmApiKey` swaps the platform key on the default LiteLLM branch only
-  // (automation/scheduled runs use the low-priority automation key).
-  overrides?: { model?: string | undefined; maxTokens?: number | undefined; litellmApiKey?: string | undefined },
+  overrides?: { model?: string | undefined; maxTokens?: number | undefined },
 ) {
   const maxTokens = overrides?.maxTokens ?? 16384;
-  if (provider === "copilot" && providerConfig?.apiKey) {
-    // Copilot mode: use user's own API key.
-    //
-    // Copilot exposes THREE endpoints; the right one depends on the model:
-    //
-    //   /v1/messages        — Anthropic-native shim (Claude family)
-    //                         Full thinking-block support. Opencode uses this
-    //                         path for all claude-* models. Targeted via
-    //                         pi-ai's "anthropic-messages" adapter.
-    //
-    //   /v1/responses       — OpenAI reasoning (gpt-5.x, o-series, codex)
-    //                         Required for tools+reasoning_effort. Targeted
-    //                         via pi-ai's "openai-responses" adapter.
-    //
-    //   /v1/chat/completions — OpenAI-compat fallback (gpt-4*, others)
-    //                         Targeted via "openai-completions" adapter.
-    //
-    // Why each model needs a specific endpoint:
-    //   - Claude on /chat/completions: Copilot translates OpenAI→Anthropic
-    //     and breaks on thinking, returning a fabricated "Invalid signature
-    //     in thinking block" 400.
-    //   - Claude on /responses: rejected outright ("model does not support
-    //     Responses API").
-    //   - gpt-5.x on /chat/completions: rejected when tools+reasoning
-    //     ("Please use /v1/responses instead").
-    const isClaudeViaCopilot = /^claude-/i.test(providerConfig.model);
-    const isOpenAiReasoning = /^(o\d|gpt-5|codex)/i.test(providerConfig.model);
-    const isReasoning = isClaudeViaCopilot || isOpenAiReasoning;
-    const apiAdapter: "openai-completions" | "openai-responses" | "anthropic-messages" =
-      isClaudeViaCopilot ? "anthropic-messages"
-      : isOpenAiReasoning ? "openai-responses"
-      : "openai-completions";
-
-    const providerName = "copilot-user";
-    modelRegistry.registerProvider(providerName, {
-      baseUrl: providerConfig.baseUrl || "https://api.openai.com/v1",
-      apiKey: providerConfig.apiKey,
-      api: apiAdapter,
-      authHeader: true,
-      models: [
-        {
-          id: providerConfig.model,
-          name: providerConfig.model,
-          reasoning: isReasoning,
-          input: ["text", "image"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: contextWindowFor(providerConfig.model),
-          maxTokens,
-        },
-      ],
-    });
-
-    const model = modelRegistry.find(providerName, providerConfig.model);
-    if (!model) {
-      throw new Error(`Failed to register copilot model "${providerConfig.model}" at ${providerConfig.baseUrl ?? "openai"}`);
-    }
-    log.info(`[agent] Using copilot model: ${providerConfig.model} (api=${apiAdapter}${isReasoning ? ", reasoning" : ""})`);
-    return model;
-  }
-
+  // Every model call goes through the data plane: clients call the run's loopback shim, and
+  // `apiKey` is a credential handle: the data plane has the vault open the key (sealed with the
+  // endpoint it may reach), or uses its own platform key for this kind of run (data-plane.ts).
+  const dataPlane = requireRun();
+  const baseUrl = dataPlane.baseUrl;
   if (provider === "codex" && providerConfig?.apiKey) {
     const codexCfg = providerConfig as CodexConfig;
     const isOauth = codexCfg.authType === "oauth_token";
@@ -963,10 +887,8 @@ export function resolveModel(
     // OpenAI-Beta=responses=experimental).
     const providerName = isOauth ? "openai-codex-user" : "openai-user";
     if (isOauth) {
-      // OAuth tokens are only valid on the ChatGPT backend — ignore any
-      // baseUrl carried over from a previous API-key setup (e.g. /v1 default).
       modelRegistry.registerProvider(providerName, {
-        baseUrl: "https://chatgpt.com/backend-api",
+        baseUrl,
         apiKey: codexCfg.apiKey,
         api: "openai-codex-responses",
         authHeader: true,
@@ -984,7 +906,7 @@ export function resolveModel(
       });
     } else {
       modelRegistry.registerProvider(providerName, {
-        baseUrl: codexCfg.baseUrl || "https://api.openai.com/v1",
+        baseUrl,
         apiKey: codexCfg.apiKey,
         api: "openai-completions",
         authHeader: true,
@@ -1002,7 +924,7 @@ export function resolveModel(
       });
     }
     const model = modelRegistry.find(providerName, codexCfg.model);
-    if (!model) throw new Error(`Failed to register OpenAI model "${codexCfg.model}" at ${codexCfg.baseUrl ?? (isOauth ? "chatgpt.com/backend-api" : "openai")}`);
+    if (!model) throw new Error(`Failed to register OpenAI model "${codexCfg.model}" (${isOauth ? "oauth" : "api key"})`);
     log.info(`[agent] Using OpenAI (codex${isOauth ? " oauth" : ""}) model: ${codexCfg.model}${isReasoning ? " (reasoning)" : ""}`);
     return model;
   }
@@ -1017,7 +939,7 @@ export function resolveModel(
     // models) actually accept a thinking-enabled request.
     const adaptiveThinking = isAdaptiveThinkingClaudeModel(providerConfig.model);
     modelRegistry.registerProvider(providerName, {
-      baseUrl: providerConfig.baseUrl || "https://api.anthropic.com",
+      baseUrl,
       apiKey: providerConfig.apiKey,
       api: "anthropic-messages",
       // api_key → x-api-key (authHeader: false). oauth_token → Authorization: Bearer (authHeader: true).
@@ -1038,7 +960,7 @@ export function resolveModel(
     });
     const model = modelRegistry.find(providerName, providerConfig.model);
     if (!model) {
-      throw new Error(`Failed to register Claude model "${providerConfig.model}" at ${providerConfig.baseUrl ?? "anthropic"}`);
+      throw new Error(`Failed to register Claude model "${providerConfig.model}"`);
     }
     log.info(`[agent] Using Claude model: ${providerConfig.model} (${isOauthToken ? "oauth_token" : "api_key"}, ${adaptiveThinking ? "adaptive thinking" : "reasoning"})`);
     return model;
@@ -1049,12 +971,9 @@ export function resolveModel(
     // model was chosen from a dropdown populated by THIS key's /v1/models, so
     // it's guaranteed accessible on whatever proxy the credential targets.
     // Registered under its own provider name so it never collides with the
-    // platform-key "litellm" terminal fallback below (different key/baseUrl/
-    // model). baseUrl falls back to the platform proxy when the credential
-    // omits it (i.e. the user's key lives on the platform proxy). LiteLLM is
-    // OpenAI-compatible → openai-completions adapter, Bearer auth.
+    // platform-key "litellm" terminal fallback below (different key and
+    // model). LiteLLM is OpenAI-compatible → openai-completions adapter.
     const providerName = "litellm-user";
-    const baseUrl = providerConfig.baseUrl || LITELLM.url;
     modelRegistry.registerProvider(providerName, {
       baseUrl,
       apiKey: providerConfig.apiKey,
@@ -1088,9 +1007,10 @@ export function resolveModel(
   // selected "Off". The grid accepts `none` as the explicit off value.
   const litellmModel = overrides?.model ?? LITELLM.model;
   const litellmCompat = liteLlmThinkingCompat(litellmModel);
+  if (!dataPlane.platformCredentialRef) throw new Error("no platform model credential for this run (the data plane's CLAW_PLATFORM_MODEL_URL / _KEY)");
   modelRegistry.registerProvider("litellm", {
-    baseUrl: LITELLM.url,
-    apiKey: overrides?.litellmApiKey || LITELLM.apiKey,
+    baseUrl,
+    apiKey: dataPlane.platformCredentialRef,
     api: "openai-completions",
     authHeader: true,
     models: [
@@ -1110,7 +1030,7 @@ export function resolveModel(
 
   const model = modelRegistry.find("litellm", litellmModel);
   if (!model) {
-    throw new Error(`Failed to register LiteLLM model "${litellmModel}" at ${LITELLM.url}`);
+    throw new Error(`Failed to register LiteLLM model "${litellmModel}"`);
   }
   if (overrides?.model) {
     log.info(`[agent] Using per-agent model override on LiteLLM: ${litellmModel}`);
@@ -1156,7 +1076,6 @@ export interface ProgressEmitter {
    *  progress POST → renderPrCard). */
   pr(sessionId: string, pr: Record<string, unknown>): void;
   uiWidget(sessionId: string, widget: UiWidget): void;
-  streamChunk(sessionId: string, payload: { reasoningDelta?: string; textDelta?: string; partId?: string }): void;
   debugProgress(sessionId: string, event: DebugEventRecord): void;
   progressLabel(sessionId: string, toolLabel: string, meta?: ClawStreamMeta): void;
   /** Final result frame. Returns once flushed so the route handler can close
@@ -1409,25 +1328,6 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
       ...(sourceBranch ? { sourceBranch } : {}),
     };
 
-    if (status === "created") {
-      try {
-        kickOffPrReviewRoom(sessionId, {
-          provider,
-          status,
-          title,
-          url,
-          desc,
-          ticketId,
-          number,
-          repo,
-          targetBranch,
-          sourceBranch,
-        });
-      } catch (err) {
-        log.warn(`[pr-card] review room kickoff threw: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-
     // Dispatch on the progress channel type. SSE/streaming runs (spaces threads
     // go through claw-auth's SSE bridge, and the dashboard chat) carry an
     // EMITTER: hand the fact to `emitter.pr()`, which frames a `pr` SSE event
@@ -1454,7 +1354,7 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+        ...clawAuthHeaders("POST", progressUrl),
       },
       body: JSON.stringify({ sessionId, kind: "pr", pr }),
       signal: AbortSignal.timeout(5_000),
@@ -1475,7 +1375,6 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
 // Send a single tool invocation to the progress endpoint — NOT throttled,
 // fires on every tool_execution_end so the Control Center sees live tool streams.
 export function pushInvocation(progressUrl: ProgressDest, sessionId: string, invocation: unknown): void {
-  flushStreamChunks(progressUrl, sessionId);
   if (!progressUrl) return;
   // Emit a PR card when this invocation is a completed create/merge PR (guards
   // internally; no-op for every other tool). Runs for parent + nested tools.
@@ -1493,7 +1392,7 @@ export function pushInvocation(progressUrl: ProgressDest, sessionId: string, inv
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+      ...clawAuthHeaders("POST", progressUrl),
     },
     body: JSON.stringify({ sessionId, toolInvocation: invocation }),
     signal: AbortSignal.timeout(5_000),
@@ -1524,7 +1423,7 @@ export function pushInterimMessage(progressUrl: ProgressDest, sessionId: string,
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+      ...clawAuthHeaders("POST", progressUrl),
     },
     body: JSON.stringify({ sessionId, kind: "interim", text: text.slice(0, INTERIM_MESSAGE_MAX_CHARS) }),
     signal: AbortSignal.timeout(5_000),
@@ -1551,7 +1450,7 @@ export function pushAttachment(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+      ...clawAuthHeaders("POST", progressUrl),
     },
     body: JSON.stringify({ sessionId, attachment }),
     signal: AbortSignal.timeout(15_000),
@@ -1583,7 +1482,7 @@ export function pushSandboxPreview(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+      ...clawAuthHeaders("POST", progressUrl),
     },
     body: JSON.stringify({
       sessionId,
@@ -1594,90 +1493,6 @@ export function pushSandboxPreview(
     signal: AbortSignal.timeout(5_000),
   }).catch((err) => {
     log.warn(`[agent] Sandbox preview push failed: ${err instanceof Error ? err.message : String(err)}`);
-  });
-}
-
-// Stream raw text fragments (reasoning deltas, assistant text deltas) to the progress endpoint.
-// These are fired on every pi-ai text_delta / thinking_delta event — high-frequency, keep it lean.
-const STREAM_CHUNK_FLUSH_MS = 200;
-
-type StreamChunkKind = "reasoningDelta" | "textDelta";
-
-interface PendingStreamChunk {
-  url: string;
-  sessionId: string;
-  kind: StreamChunkKind;
-  partId: string | undefined;
-  text: string;
-  timer: ReturnType<typeof setTimeout>;
-}
-
-const pendingStreamChunks = new Map<string, PendingStreamChunk>();
-
-function postStreamChunk(chunk: PendingStreamChunk): void {
-  fetch(chunk.url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
-    },
-    body: JSON.stringify({
-      sessionId: chunk.sessionId,
-      [chunk.kind]: chunk.text,
-      ...(chunk.partId !== undefined ? { partId: chunk.partId } : {}),
-    }),
-    signal: AbortSignal.timeout(5_000),
-  }).catch(() => {
-    // Best-effort — don't spam logs on every chunk
-  });
-}
-
-function streamChunkKey(url: string, sessionId: string): string {
-  return `${url}\u0000${sessionId}`;
-}
-
-function flushStreamChunkKey(key: string): void {
-  const chunk = pendingStreamChunks.get(key);
-  if (!chunk) return;
-  clearTimeout(chunk.timer);
-  pendingStreamChunks.delete(key);
-  postStreamChunk(chunk);
-}
-
-export function flushStreamChunks(progressUrl: ProgressDest, sessionId: string): void {
-  if (!progressUrl || isEmitter(progressUrl)) return;
-  flushStreamChunkKey(streamChunkKey(progressUrl, sessionId));
-}
-
-function pushStreamChunk(
-  progressUrl: ProgressDest,
-  sessionId: string,
-  payload: { reasoningDelta?: string; textDelta?: string; partId?: string },
-): void {
-  if (!progressUrl) return;
-  if (isEmitter(progressUrl)) {
-    try { progressUrl.streamChunk(sessionId, payload); } catch {
-      // Best-effort — don't spam logs on every chunk
-    }
-    return;
-  }
-  const kind: StreamChunkKind = payload.reasoningDelta !== undefined ? "reasoningDelta" : "textDelta";
-  const text = payload[kind];
-  if (text === undefined) return;
-  const key = streamChunkKey(progressUrl, sessionId);
-  const pending = pendingStreamChunks.get(key);
-  if (pending && pending.kind === kind && pending.partId === payload.partId) {
-    pending.text += text;
-    return;
-  }
-  if (pending) flushStreamChunkKey(key);
-  pendingStreamChunks.set(key, {
-    url: progressUrl,
-    sessionId,
-    kind,
-    partId: payload.partId,
-    text,
-    timer: setTimeout(() => flushStreamChunkKey(key), STREAM_CHUNK_FLUSH_MS),
   });
 }
 
@@ -1697,7 +1512,7 @@ export function pushDebugProgress(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+      ...clawAuthHeaders("POST", progressUrl),
     },
     body: JSON.stringify({ sessionId, debugEvent: event }),
     signal: AbortSignal.timeout(5_000),
@@ -1749,7 +1564,7 @@ function createProgressReporter(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+        ...clawAuthHeaders("POST", dest),
       },
       body: JSON.stringify({
         sessionId,
@@ -1850,7 +1665,7 @@ export interface RunTaskOptions {
   /** Session key — `${userId}_${rawConversationId}_${agentSlug}` (see progressMeta). */
   conversationId?: string | undefined;
   provider?: string | undefined;
-  providerConfig?: CopilotConfig | ClaudeConfig | CodexConfig | undefined;
+  providerConfig?: ClaudeConfig | CodexConfig | undefined;
   /** Progress destination — either a URL (legacy HTTP-POST-per-chunk path) or
    *  an in-process emitter (SSE response stream owned by the route handler).
    *  Anything outside the route handler should remain unaware of the choice. */
@@ -1864,7 +1679,7 @@ export interface RunTaskOptions {
   extraSkillPaths?: string[] | undefined;
   skillTriggers?: import("./subagent-tools.js").SkillTrigger[] | undefined;
   promptInjections?: PromptInjection[] | undefined;
-  /** Task-command contract (routes/run.ts parseTaskCommand): the run may not
+  /** Task-command contract (routes/run.ts taskCommandNamed): the run may not
    *  finish until this tool has run — enforced by a post-loop nudge pass. */
   requiredTool?: { name: string; nudge: string } | undefined;
   /** Digital Twin persona (soul.md, …) folded into the actual system prompt on
@@ -2042,7 +1857,7 @@ export interface PiLoopAgent {
   >;
 }
 
-const LOCAL_FILE_TOOL_NAMES = ["read", "write", "grep", "find", "ls"] as const;
+const LOCAL_FILE_TOOL_NAMES = [READ_SKILL, ...SAVED_RESULT_TOOL_NAMES] as const;
 
 /** Pi's global tool allowlist for the path-scoped local Claw workspace. */
 export function localFileToolNames(): string[] {
@@ -2138,6 +1953,8 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     new RunHandoffError({ lastTurn: lastHandoffTurn, aborted: handoff?.isCapAborted() === true });
   let waitForCapAbortIdle: (() => Promise<void>) | undefined;
   let sessionReadyForFinalArchive = false;
+  // Set when the transcript is sealed (encryption on): flushed before the final archive.
+  let sealedTranscript: SealedTranscript | undefined;
   let stopSessionLockHeartbeat: (() => void) | undefined;
   // HA: acquire the per-conversation lock BEFORE touching the session, so two
   // pods can't restore + run the same session concurrently and corrupt the
@@ -2165,101 +1982,44 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   log.info(`[agent] ${isResume ? "Resuming" : "Starting"} task for user ${userId} (${userName ?? "unknown"}): ${task.slice(0, 100)}`);
   const workingDir = cwd ?? PATHS.dataDir;
 
-  // Get (or start) the persistent local proxy for GitHub Copilot
-  let effectiveProviderConfig = providerConfig;
-  // NOTE: modelSettings.model is the Spaces/platform-default model override.
-  // It deliberately does NOT touch provider credentials — premium providers
-  // (claude/codex/copilot) pick their model on the credential itself. It only
-  // applies when the run is served by the default LiteLLM branch, via the
-  // resolveModel overrides below.
-  if (provider === "copilot" && providerConfig?.apiKey) {
-    try {
-      const { getOrCreateCopilotProxy } = await import("./copilot-proxy.js");
-      const proxyUrl = await getOrCreateCopilotProxy(providerConfig.apiKey);
-      effectiveProviderConfig = { ...(effectiveProviderConfig ?? providerConfig), apiKey: "none", baseUrl: proxyUrl };
-    } catch (err) {
-      log.error("[agent] Failed to start copilot proxy, falling back to direct:", err instanceof Error ? err.message : err);
-    }
-  }
-
   const authStorage = AuthStorage.create();
-  if (LITELLM.apiKey) {
-    authStorage.setRuntimeApiKey("litellm", LITELLM.apiKey);
-  }
   // Pi v0.75 made the ModelRegistry constructor private — must use the
   // static factory. `.create(authStorage)` uses the default models.json path
   // (~/.pi/agent/models.json); for in-memory use ModelRegistry.inMemory().
   const modelRegistry = ModelRegistry.create(authStorage);
-  const model = resolveModel(modelRegistry, provider, effectiveProviderConfig, {
+  const model = resolveModel(modelRegistry, provider, providerConfig, {
     // Spaces default-model override — only the LiteLLM branch reads it;
     // provider-credential runs keep the model configured on the credential.
     // Precedence on the platform branch: per-agent modelSettings.model, then
     // the automation default model (batch runs), then LITELLM.model.
-    model: effectiveProviderConfig
+    model: providerConfig
       ? undefined
       : modelSettings?.model ?? (opts.automationRun ? LITELLM.automationModel : undefined),
     maxTokens: modelSettings?.maxTokens,
-    litellmApiKey: opts.automationRun ? LITELLM.automationApiKey : undefined,
   });
 
   // Use persistent session if conversationId provided, otherwise in-memory
   let sessionManager: SessionManager;
   if (conversationId) {
     try {
-      const sessionDirPath = await ensureSessionDir(conversationId);
-      if (isResume) {
-        sessionManager = SessionManager.continueRecent(workingDir, sessionDirPath);
-        // continueRecent NEVER fails loudly: when it finds no match it returns a
-        // valid, EMPTY SessionManager, so "resuming" and "silently started over"
-        // look identical from here. That cost a day of debugging when a per-run
-        // cwd made its internal cwd filter miss every time (see the workspace
-        // key note in routes/run.ts). Assert we actually got history back.
-        const resumedEntries = sessionManager.getEntries().length;
-        if (resumedEntries === 0) {
-          log.error(
-            `[agent] RESUME FOUND NO HISTORY for ${sessionDirPath} (cwd=${workingDir}) — ` +
-              `the session dir exists but pi matched no prior session, so this turn starts ` +
-              `with no context. Usually means cwd differs from the turn that created it.`,
-          );
-          metric.count("session_resume_empty", {});
-        } else {
-          log.info(
-            `[agent] Resuming session in ${sessionDirPath} (cwd=${workingDir}, ${resumedEntries} entries)`,
-          );
-        }
-      } else {
-        sessionManager = SessionManager.create(workingDir, sessionDirPath);
-        log.info(`[agent] Created persistent session in ${sessionDirPath} (cwd=${workingDir})`);
-      }
+      const sealed = await openSealedSession(workingDir, await ensureSessionDir(conversationId), isResume === true, sessionId);
+      sessionManager = sealed.sessionManager;
+      sealedTranscript = sealed.transcript;
+      log.info(
+        `[agent] Sealed session ${isResume ? "resumed" : "created"} at ${sealed.transcript.absPath} (${sessionManager.getEntries().length} entries)`,
+      );
+      if (isResume && sessionManager.getEntries().length === 0) metric.count("session_resume_empty", {});
     } catch (err) {
-      // Some environments disallow writes to the underlying default PI session path.
-      // Fall back to in-memory sessions so requests still complete.
-      log.warn(`[agent] Persistent session setup failed, using in-memory session: ${err instanceof Error ? err.message : String(err)}`);
+      // The transcript exists but can't be opened for this run (another scope, or the
+      // encryption service is down). Never start a new file over it, and never write
+      // plaintext: this turn runs without history and persists nothing.
+      log.error(`[agent] Sealed session could not be opened; running in memory without history: ${err instanceof Error ? err.message : String(err)}`);
+      metric.count("sealed_session_open_failed", {});
       sessionManager = SessionManager.inMemory(workingDir);
     }
   } else {
     sessionManager = SessionManager.inMemory(workingDir);
   }
-
-  registerLiveSession([sessionId, conversationId], {
-    conversationId,
-    getCwd: () => sessionManager.getCwd(),
-    getHeader: () => sessionManager.getHeader(),
-    getLeafId: () => sessionManager.getLeafId(),
-    getBranch: (fromId?: string) => sessionManager.getBranch(fromId),
-    getEntries: () => sessionManager.getEntries(),
-    isPersisted: () => sessionManager.isPersisted(),
-  });
-  registerLivePrRunContext(sessionId, {
-    userId,
-    conversationId,
-    cwd: workingDir,
-    provider,
-    providerConfig: effectiveProviderConfig,
-    progressMeta: opts.progressMeta,
-    modelSettings,
-    automationRun: opts.automationRun,
-  });
 
   // NOTE: regenerate is now handled entirely by claw-auth's /clone-session
   // call with mode="beforeLastUser" BEFORE this run dispatches. The cloned
@@ -2377,62 +2137,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   });
   await resourceLoader.reload();
 
-  // The read/grep/find/ls gate (createScopedToolMap below) confines the agent to
-  // workingDir. Skills, however, live OUTSIDE workingDir — bundled skills under
-  // the repo `skills/` dir and session skills under <dataDir>/session-skills/<id>
-  // — and pi advertises them to the model with ABSOLUTE <location> paths. Without
-  // an exception, the model's read of any SKILL.md is denied ("outside the session
-  // working directory") and every skill is unreadable. Allow each LOADED skill's
-  // directory (+ the session-skills roots) as READ-ONLY roots; write stays gated
-  // to workingDir.
-  const skillReadRoots = Array.from(
-    new Set<string>([
-      ...additionalSkillPaths,
-      ...resourceLoader
-        .getSkills()
-        .skills.map((s) => (s as { filePath?: string }).filePath)
-        .filter((p): p is string => typeof p === "string" && isAbsolute(p))
-        .map((p) => dirname(p)),
-    ]),
-  );
-  if (skillReadRoots.length > 0) {
-    log.info(`[agent] Skill read roots (read-only, outside cwd): ${skillReadRoots.join(", ")}`);
-  }
-
-  // Over-large MCP/custom tool output is offloaded to `<outputBaseDir>/.context/`
-  // (the persistent session dir when a conversation is active — see
-  // toolOutputBaseDir). The scoped read tool gates to workingDir, but that dir is
-  // NOT under workingDir for a persistent session, so a spilled result was
-  // unreadable ("<path> is outside the session working directory"). Allow ONLY the
-  // `.context` subdir as a read-only root so the agent can read back its own
-  // spilled tool results + fetched attachments — the rest of the session dir
-  // (transcript / debug-session.json) stays out of reach.
   const outputBaseDir = toolOutputBaseDir(conversationId, workingDir);
-  // `conversationId` here is the store/session KEY (`<cid>_<agentSlug>`, or a
-  // branched piSessionConversationId), so `outputBaseDir` = sessions/<key>.
-  // Custom (sandbox) tools spill there (capCustomToolOutput below), but MCP
-  // tools spill to sessions/<RAW conversationId>/.context — run.ts froze
-  // mcpOutputDir with the raw id (progressMeta.conversationId, threaded
-  // separately) before the key existed. Add BOTH `.context` dirs as READ-ONLY
-  // roots so a slugged/branched agent can read either spill.
-  const rawMcpBaseDir = progressMeta?.conversationId
-    ? toolOutputBaseDir(progressMeta.conversationId, workingDir)
-    : outputBaseDir;
-  const fileToolReadRoots = [
-    ...skillReadRoots,
-    // THIS session's own materialized skills always live here. Add it
-    // UNCONDITIONALLY — not just when `skills` are re-passed this turn. On a
-    // RESUME turn `additionalSkillPaths` is empty (skills weren't re-sent), but
-    // the skill's SKILL.md + its `scripts/`/asset files are still on disk AND
-    // still advertised to the model with absolute paths — so a read of e.g.
-    // session-skills/<id>/<slug>/scripts/foo.py was denied ("outside the session
-    // working directory") on those turns even though the file exists. Scoped to
-    // THIS sessionId only (guarded against empty id → never the shared parent),
-    // so no cross-session exposure.
-    ...(sessionId ? [join(PATHS.dataDir, "session-skills", sessionId)] : []),
-    join(outputBaseDir, ".context"),
-    ...(rawMcpBaseDir !== outputBaseDir ? [join(rawMcpBaseDir, ".context")] : []),
-  ];
 
   // Reasoning effort selection — precedence:
   //   1. per-agent modelSettings.thinkingLevel (agent owner, Dashboard)
@@ -2448,7 +2153,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // pi-agent-core's ThinkingLevel (the session option type) includes "off";
   // pi-ai's narrower one (imported as ThinkingLevel above) does not.
   type SessionThinkingLevel = import("@earendil-works/pi-agent-core").ThinkingLevel;
-  const credEffort = effectiveProviderConfig?.reasoningEffort;
+  const credEffort = providerConfig?.reasoningEffort;
   const credEffortValid =
     credEffort === "low" || credEffort === "medium" || credEffort === "high";
   let thinkingSource: DebugThinkingConfiguration["source"] = modelSettings?.thinkingLevel
@@ -2470,23 +2175,14 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     effectiveThinking = "off";
     thinkingSource = "temperature_override";
   }
-  // SECURITY (cross-session read): pi's built-in read/write/grep/find/ls are
-  // NOT confined to cwd. `createReadTool(cwd)` uses cwd only as the default base
-  // for RELATIVE paths — an absolute path or a `..` traversal escapes freely
-  // (no containment check; verified in pi's path-utils.resolveToCwd). With pi's
-  // raw built-ins an agent could read another session's files
-  // (`data/sessions/<other>/debug/debug-session.json` = another user's history)
-  // or host secrets. An earlier comment here wrongly assumed the v0.75 factories
-  // were self-confining and dropped createScopedTools() — that opened the hole.
-  //
-  // Fix: do NOT use pi's built-ins. Register cwd-GATED versions
-  // (createScopedToolMap → the denyOutside/isWithin guard in scoped-tools.ts,
-  // which rejects absolute + `..` escapes) as customTools. They reuse the
-  // built-in names, so they OVERRIDE pi's unscoped built-ins in the session's
-  // tool registry (agent-session.js:1844-1847 — customTools win on name
-  // collision at execution time). The names stay in the allowlist below so they
-  // remain active.
-  const scopedFileTools = Object.values(createScopedToolMap(workingDir, fileToolReadRoots));
+  // No file tools: pi's built-in read/write/grep/find/ls aren't in the allowlist (they reach
+  // any path on the pod). The model opens a skill with read_skill and a saved result or
+  // attached file with the saved-result tools, by name only. Leaving `read` out also drops
+  // pi's skill block (file paths); read_skill lists the skills instead.
+  // Skills only from where claw put them: the bundled and caller-given dirs, and this
+  // session's materialized skills (a resumed turn doesn't re-send them).
+  const skillRoots = [...additionalSkillPaths, ...(sessionId ? [join(PATHS.dataDir, "session-skills", sessionId)] : [])];
+  const scopedFileTools = [await createReadSkillTool(resourceLoader.getSkills().skills, skillRoots), ...createSavedResultTools()];
   //
   // "bash" is EXCLUDED from the allowlist (and we never register a scoped bash)
   // — preserves the pre-migration security model. Pi would otherwise enable it.
@@ -2538,10 +2234,14 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // Opt-in: chunk + inline-tokenize every tool's result so the model can cite
   // any tool's output. Outermost wrap — runs after capCustomToolOutput and
   // skips tools that already self-cite. See wrapAutoCitations.
-  options.customTools = autoToolCitations
-    ? wrapAutoCitations(allCustomTools)
-    : allCustomTools;
+  // Sealed last: the history (and the transcript in GCS) holds references, not tool output.
+  options.customTools = sealToolResults(
+    autoToolCitations ? wrapAutoCitations(allCustomTools) : allCustomTools,
+  );
 
+  // A resumed history holds references from earlier runs: learn their sizes for the
+  // compaction estimates (data-plane.ts refTokenAdjustment).
+  if (isResume) await learnRefFacts(sessionManager.getEntries());
   const { session } = await createAgentSession(options);
   const debugThinking: DebugThinkingConfiguration = {
     requestedLevel: effectiveThinking,
@@ -2732,6 +2432,22 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   let capture: CaptureHandles | null = null;
   let debugRunStore: RunStore | null = null;
   let llmCallSeq = 0;
+  // The data plane streams this run's reply to the user, by model call: tell it which call
+  // this is, so its part ids match the ones in this run's tool and timeline events. A callee
+  // run in this process shares the parent's data-plane run and streams nothing.
+  // Not after a compaction in this run: the next reply may restate the checkpoint as its answer
+  // (the guard after the run replaces it), and a streamed reply can't be taken back. Those
+  // replies reach the user with the final answer instead.
+  if (progressUrl && requireRun().sessionId === sessionId) {
+    const baseStreamFn = session.agent.streamFn;
+    session.agent.streamFn = (streamModel, streamContext, streamOptions) =>
+      compactedThisRun
+        ? baseStreamFn(streamModel, streamContext, streamOptions)
+        : baseStreamFn(streamModel, streamContext, {
+            ...(streamOptions ?? {}),
+            headers: { ...(streamOptions?.headers ?? {}), [REPLY_STEP_HEADER]: String(llmCallSeq) },
+          });
+  }
   let currentPromptText = "";
   let currentPromptKind: "fresh" | "resume" = "fresh";
   let currentPromptImagesCount = 0;
@@ -2816,7 +2532,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   const pushDebugEvent = (kind: DebugEventKind, data: Record<string, unknown> = {}, extras?: Partial<DebugEventRecord>): void => {
     recorder?.record(kind, data, extras);
   };
-  pinRunTask(task);
+  pinRunTask(task, sessionId);
   // Lazy view of the live transcript for classifier call sites (result sift,
   // context gate): read at call time, so a tool mid-loop sees every prior turn.
   attachRunMessages(() => (session as unknown as { messages?: readonly unknown[] }).messages);
@@ -3295,7 +3011,8 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         // already bounded by the in-execute spill (32KB bulk / 128KB retrieval),
         // and MAX_TOOL_INVOCATIONS in agentRunRepository bounds the row count, so
         // the full invocation set is persisted verbatim.
-        const fullResult = coerceResult(event.result);
+        // The card shows the result as the tool returned it; the history has its markers.
+        const fullResult = coerceResult(toolResultAsReturned(event.toolCallId, event.result));
         const citations = takeCitations(event.toolCallId);
         const debug = takeDebug(event.toolCallId);
         // A subagent spawned with run_in_background returned its "started" ack
@@ -3376,9 +3093,8 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         }
       }
     }
-    // Tier 3: stream reasoning tokens + partial assistant text to the progress endpoint.
-    // We no longer persist the raw deltas in debug artifacts. Instead we only
-    // accumulate stream-rate summaries for the current turn.
+    // Reply deltas: the data plane streams the text to the user (the step header below);
+    // here they are markers, kept only for the turn's parts and stream-rate stats.
     if (event.type === "message_update") {
       const ame = (event as { assistantMessageEvent?: { type?: string; delta?: string; contentIndex?: number } }).assistantMessageEvent;
       const partId = TurnParts.partId(llmCallSeq, ame?.contentIndex);
@@ -3403,7 +3119,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           turnStreamThinkingChars += ame.delta.length;
           turnStreamChars += ame.delta.length;
           turnParts.delta("reasoning", partId, ame.delta);
-          pushStreamChunk(progressUrl, sessionId ?? conversationId ?? "unknown", { reasoningDelta: ame.delta, partId });
         } else if (ame.type === "text_delta") {
           turnStreamCount += 1;
           streamWindowCount += 1;
@@ -3412,12 +3127,10 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           turnStreamTextChars += ame.delta.length;
           turnStreamChars += ame.delta.length;
           turnParts.delta("text", partId, ame.delta);
-          pushStreamChunk(progressUrl, sessionId ?? conversationId ?? "unknown", { textDelta: ame.delta, partId });
         }
       }
     }
     if (event.type === "message_end") {
-      flushStreamChunks(progressUrl, sessionId ?? conversationId ?? "unknown");
       const msg = (event as { message?: { role?: string; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number } } }).message;
       if (msg?.role === "assistant") modelActive = false; // turn finished — next turn_start re-arms the watchdog
       if (msg?.role === "assistant" && msg.usage) {
@@ -3806,18 +3519,14 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     } else {
       // Normal resume — send the new user message as a follow-up.
       //
-      // Copilot delivers every message through the respond-to-user tool, which
-      // aborts the run the instant it fires — so the persisted history can end
-      // with a dangling respond-to-user tool_use (no tool_result). Anthropic/
-      // Copilot message APIs reject a tool_use that has no matching tool_result,
-      // so satisfy it with a synthetic tool_result before prompting, reusing the
-      // same repair the handoff path relies on. Non-copilot histories are already
-      // well-formed, so this is a no-op for them.
-      if (provider === "copilot") {
-        const repaired = repairDanglingToolUses("Response delivered to the user.");
-        if (repaired > 0) {
-          log.info(`[agent] Copilot resume repaired ${repaired} dangling respond-to-user tool_use block(s) before prompting`);
-        }
+      // A terminal delivery tool (submit-response, or respond-to-user in older Copilot
+      // conversations) aborts the run the instant it fires, so the history can end with a
+      // dangling tool_use, which the providers reject. Satisfy it with a synthetic
+      // tool_result before prompting (the handoff path's repair). No-op on well-formed
+      // histories.
+      const repaired = repairDanglingToolUses("Response delivered to the user.");
+      if (repaired > 0) {
+        log.info(`[agent] resume repaired ${repaired} dangling terminal tool_use block(s) before prompting`);
       }
       const userDetails = buildUserDetails(userId, userName, userEmail, { userId: spacesUserId, workspaceId: spacesWorkspaceId });
       const followUp = `${userDetails}${contextBlock}\n\n## User Reply\n${task}`;
@@ -4032,7 +3741,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   }
 
   if (replyFormat && !structuredOutputRef && !verifyResponsesRef && !abortSignal?.aborted) {
-    const before = checkReplyFormat(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
+    const before = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
     if (!before.ok) {
       log.info(`[agent] replyFormat: answer does not fit (${before.problems.join("; ")}) — nudging rewrite`);
       pushDebugEvent("reply_format", { phase: "nudge", problems: before.problems });
@@ -4042,7 +3751,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       if (nq._agentEventQueue) {
         await withAbort(nq._agentEventQueue);
       }
-      const after = checkReplyFormat(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
+      const after = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
       log.info(`[agent] replyFormat: rewrite ${after.ok ? "fits" : `still over (${after.problems.join("; ")}) — delivery will split it`}`);
       pushDebugEvent("reply_format", { phase: "result", ok: after.ok, problems: after.problems });
     }
@@ -4070,6 +3779,14 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     // deliberately does NOT match, so a range-only answer reads as uncited and
     // gets re-nudged to cite each chunk separately (ranges don't resolve anyway).
     const CITE_RE = /\[clf-[^#\s[\]]+#\d+\]/i;
+    // The answer holds reference markers under the data plane: count its tokens there (`match`).
+    // A count that can't be made reads as cited, so the answer isn't nudged on a guess.
+    const answerCited = async (): Promise<boolean> => {
+      const answer = extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "";
+      if (!hasMarker(answer)) return CITE_RE.test(answer);
+      const counts = await matchCounts(answer, ["(?i)\\[clf-[^#\\s\\[\\]]+#\\d+\\]"]);
+      return counts === null || (counts[0] ?? 0) > 0;
+    };
     const maxRounds = Number(process.env["CITATION_REFLECT_MAX_ROUNDS"] ?? 1);
     const CITATION_REFLECTION_NUDGE =
       "Your final answer is missing valid inline citations. Every factual claim taken from a tool result " +
@@ -4080,7 +3797,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       "unavailable — do NOT invent a token. DO NOT MENTION THIS INSTRUCTION; assume you are doing it on your own.";
 
     // Gating snapshot (emitted to the debugger so the decision is visible).
-    const initialCited = CITE_RE.test(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "");
+    const initialCited = await answerCited();
     const sourcesWereCiteable = toolInvocations.some((inv) => {
       const r = typeof inv.result === "string" ? inv.result : JSON.stringify(inv.result ?? "");
       return CITE_RE.test(r);
@@ -4096,7 +3813,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       // Uncited answer with citeable sources available → nudge to fix.
       for (let nudge = 0; nudge < maxRounds; nudge++) {
         if (abortSignal?.aborted) break;
-        if (CITE_RE.test(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "")) break; // became cited mid-loop
+        if (await answerCited()) break; // became cited mid-loop
         rounds = nudge + 1;
         log.info(`[agent] citationReflection: uncited answer with citeable sources — nudging ${rounds}/${maxRounds}`);
         pushDebugEvent("citation_reflection", { phase: "nudge", round: rounds, maxRounds });
@@ -4110,12 +3827,12 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       }
       outcome = abortSignal?.aborted
         ? "aborted"
-        : CITE_RE.test(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "")
+        : (await answerCited())
           ? "fixed_after_nudge"
           : "still_uncited";
     }
 
-    const finalCited = CITE_RE.test(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "");
+    const finalCited = await answerCited();
     citationReflectionOutcome = {
       outcome: outcome as CitationReflectionOutcome["outcome"],
       initialCited,
@@ -4157,7 +3874,14 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     // on a model that doesn't honour tool_calls.
     if (twinDeliverRef.value === undefined) {
       const lastText = extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "";
-      const recovered = recoverTwinDeliveryFromText(lastText);
+      // Under the data plane the last text is markers: the data plane reads the leaked call
+      // (`extract`), handing back the action and ids, and the words as markers.
+      let recovered = recoverTwinDeliveryFromText(lastText);
+      if (!recovered && hasMarker(lastText)) {
+        const args = await extractToolCall(lastText, TWIN_DELIVER_TOOL_NAME, TWIN_DELIVER_EXTRACT_FIELDS);
+        recovered = args ? twinDeliveryFromArgs(args) : null;
+        if (args && !recovered) metric.count("twin_deliver_leak_unrecoverable", { provider: provider ?? "spaces" });
+      }
       if (recovered) {
         twinDeliverRef.value = recovered;
         log.info(`[agent] twin_deliver recovered from leaked tool markup (action=${recovered.action})`);
@@ -4181,11 +3905,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     if (!delivery) log.warn("[agent] twin_deliver: model never delivered (no tool_call, nothing to recover) — staying silent (fail-closed)");
   }
 
-  // NOTE: there used to be a raw `debug-session-<conv>.json` dump of these
-  // messages at the dataDir ROOT here. It was write-only, duplicated the
-  // debug snapshot below, and — living outside sessions/ — was invisible to
-  // the TTL sweep, so it accumulated one ever-growing file per conversation.
-  const sessionMessages = (session as unknown as { messages: Array<Record<string, unknown>> }).messages;
 
   // Structured output replaces the assistant's prose as the run's final text.
   // For type "markdown" the captured value is already a string; for type
@@ -4204,16 +3923,16 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       const last = msgs ? [...msgs].reverse().find((m) => m["role"] === "assistant") : undefined;
       return !!last && last["stopReason"] !== "tool_use";
     };
-    const isCheckpointAnswer = (): boolean =>
-      looksLikeCompactionCheckpoint(extractFinalAnswerText(session, opts.finalAnswerMaxTurns)) && endedWithoutTools();
+    const isCheckpointAnswer = async (): Promise<boolean> =>
+      endedWithoutTools() && (await looksLikeCompactionCheckpointAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns)));
     // Jev confirms the text-pattern match before paying for a full LLM turn.
     const confirmedAnswer =
-      isCheckpointAnswer() &&
+      (await isCheckpointAnswer()) &&
       (await checkpointPrecheck(task, extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "").catch(() => false));
     if (confirmedAnswer) {
       log.info("[agent] Checkpoint-looking final text confirmed as a real answer by the classifier — no nudge");
     }
-    if (!confirmedAnswer && isCheckpointAnswer()) {
+    if (!confirmedAnswer && (await isCheckpointAnswer())) {
       metric.count("agent_summary_as_answer", { provider: provider ?? "spaces" });
       log.warn("[agent] Final text looks like a compaction checkpoint, not an answer — nudging once to continue the task");
       if (!abortSignal?.aborted) {
@@ -4223,7 +3942,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         const cq = session as unknown as { _agentEventQueue?: Promise<void> };
         if (cq._agentEventQueue) await withAbort(cq._agentEventQueue);
       }
-      if (isCheckpointAnswer()) {
+      if (await isCheckpointAnswer()) {
         checkpointSuppressed = true;
         log.warn("[agent] Compaction checkpoint persisted after the nudge — suppressing it as the final answer");
       }
@@ -4456,6 +4175,10 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     // active set, and release the conversation lock so another pod can take
     // over. All best-effort — never mask the run's own result/error.
     if (conversationId) {
+      // Sealed writes are queued; the archive below must see them all.
+      await sealedTranscript?.flush().catch((err: unknown) =>
+        log.error(`[agent] Sealed transcript incomplete for ${conversationId}: ${err instanceof Error ? err.message : String(err)}`),
+      );
       if (handoff?.isCapAborted() === true) {
         await waitForCapAbortIdle?.();
       }
@@ -4474,8 +4197,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       stopSessionLockHeartbeat?.();
       await releaseSessionLock(conversationId);
     }
-    unregisterLiveSession([sessionId, conversationId]);
-    unregisterLivePrRunContext(sessionId);
     // Skills are materialized under session-skills/<sessionId> at the top of
     // each run and re-written on resume — delete them so they don't accumulate
     // on disk forever. (Re-created next turn; safe to remove here.)
