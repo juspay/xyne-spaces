@@ -67,7 +67,9 @@ export async function encryptFieldsByRule(
   if (!keyring || !manifest) return fields;
   const rule = findRequestRule(manifest, method, path);
   if (!rule) return fields;
-  const encrypted = await encryptBodyWithRule(fields, rule, (value, field) => encryptField(value, keyring, field));
+  const encrypted = await encryptBodyWithRule(fields, rule, (value, field) =>
+    encryptField(value, keyring, field),
+  );
   return encrypted.body as Record<string, string | string[]>;
 }
 

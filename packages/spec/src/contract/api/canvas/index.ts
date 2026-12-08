@@ -4,7 +4,7 @@ import { claw } from './claw/index.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
 
 // ─── Canvases (/canvas/...): dashboard login. ────────────────────────────────────────────
-// A canvas's labels, @mention notifications, a canvas made from markdown, and a file uploaded
+// Opening a canvas (its socket ticket and key), a canvas's labels, @mention notifications, a canvas made from markdown, and a file uploaded
 // into a canvas (multipart). Claw's routes are `claw` (/canvas/claw/...).
 //
 // The query and bodies are open here (each field `unknown`): the controller checks them itself,
@@ -24,6 +24,43 @@ const canvasLabel = z.object({
 export const canvas = route('/canvas', {
   /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
   claw,
+  /**
+   * Opens a canvas's socket (`docId`; `createCanvas`: create it when missing; `migrate`: give a
+   * migrating canvas its key): the Y-Sweet `ticket`, and `canvasContentKey` transit-encrypted to
+   * the session (`null`: the canvas has no key). Checked by the handler, with its own answers.
+   */
+  open: {
+    method: 'POST',
+    path: '/open',
+    // `title` is encrypted: canvases.title is encrypted at rest.
+    body: z.object({
+      docId: z.string().min(1),
+      title: unreadableString().optional(),
+      createCanvas: z.boolean().optional(),
+      migrate: z.boolean().optional(),
+      channelId: z.string().optional(),
+      projectId: z.string().optional(),
+      folderId: z.string().optional(),
+    }),
+    sourceToDerived: { title: {} },
+    response: z.object({
+      url: z.string(),
+      docId: z.string(),
+      authorization: z.string().optional(),
+      ticket: z.string().optional(),
+      canvasContentKey: z.string().nullable(),
+      /** the `_migrating` marker's state vector at ticket time; null when the row is not a marker. */
+      legacySv: z.string().nullable().optional(),
+      migrationEnabled: z.boolean(),
+    }),
+  },
+  /** A canvas's `canvasContentKey` only (`docId`), for a caller who can view it. */
+  key: {
+    method: 'POST',
+    path: '/key',
+    body: z.object({ docId: z.string().min(1) }),
+    response: z.object({ canvasContentKey: z.string().nullable() }),
+  },
   /** Label names used on the workspace's canvases (`query` filters; `offset`/`limit` page, limit max 100, default 50). */
   labelSuggestions: {
     method: 'GET',
@@ -72,7 +109,15 @@ export const canvas = route('/canvas', {
     method: 'GET',
     path: '/:canvasId/markdown',
     params: canvasId,
-    response: z.object({ id: z.string(), title: unreadableString(), markdown: z.string(), url: z.string() }),
+    // a keyed canvas, to a session with a transit key: its content blob and its key sealed to that key.
+    response: z.object({
+      id: z.string(),
+      title: unreadableString(),
+      url: z.string(),
+      markdown: z.string().optional(),
+      content: z.record(z.string(), z.unknown()).optional(),
+      canvasContentKey: z.string().optional(),
+    }),
   },
   /** Replaces the canvas's content with `markdown`, when the caller can edit it (the SDK's PATCH). The controller checks the body. */
   updateMarkdown: {
@@ -99,6 +144,7 @@ export const canvas = route('/canvas', {
       url: z.string(),
       visibility: z.enum(['PUBLIC', 'PRIVATE']),
       channelId: z.string().nullable(),
+      viewAccessId: z.string(),
     }),
   },
   /**

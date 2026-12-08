@@ -2832,7 +2832,8 @@ async function forwardResult(
     if (publicSelfOrigins.includes(targetOrigin)) {
       try {
         const target = new URL(url);
-        const internal = new URL(CONFIG.spacesInternalUrl);
+        // a shared public host serves claw-auth under /claw: those paths stay on claw-auth, not the backend.
+        const internal = new URL(target.pathname.startsWith("/claw/") ? CONFIG.internalUrl : CONFIG.spacesInternalUrl);
         target.protocol = internal.protocol;
         target.host = internal.host;
         deliveryUrl = target.toString();

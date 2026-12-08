@@ -308,6 +308,19 @@ const envSchema = Joi.object({
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
+  // Canvas content encryption: new canvases get a key in the encryption service, and Y-Sweet
+  // holds their letters and values encrypted. Needs transit encryption.
+  // all or nothing: a canvas key needs the transit lane, the workspace canvas DEK and its provisioning.
+  CANVAS_CONTENT_ENCRYPTION_ENABLED: Joi.boolean()
+    .default(false)
+    .when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ZERO_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
+    .when('ENC_WORKSPACE_PROVISION', { is: false, then: Joi.valid(false) })
+    .messages({
+      'any.only':
+        'CANVAS_CONTENT_ENCRYPTION_ENABLED needs API_CLIENT_ENCRYPTION_ENABLED, ZERO_CLIENT_ENCRYPTION_ENABLED, ENABLE_DB_ENCRYPTION and ENC_WORKSPACE_PROVISION all true',
+    }),
   // LiteLLM Configuration for AI Agents
   LITELLM_BASE_URL: Joi.string().default(''),
   LITELLM_API_KEY: Joi.string().allow('').default(''),
@@ -1266,6 +1279,7 @@ export const config = {
     url: envVars.Y_SWEET_URL,
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
+    contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },
   entityExtraction: {
     enabled: envVars.ENABLE_ENTITY_EXTRACTION,

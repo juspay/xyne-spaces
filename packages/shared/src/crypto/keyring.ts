@@ -46,7 +46,7 @@ export class TransitKeyUnavailableError extends Error {
 
 const TRANSIT_KEY_ID_PREFIX = 'tk-';
 const DERIVE_INFO = 'transit/v1';
-const SOCKET_DERIVE_INFO = 'ysweet-ws/v1';
+const CANVAS_OPEN_INFO = 'canvas-open/v1';
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const;
 
 export function transitKeyId(version: number): string {
@@ -102,25 +102,6 @@ export async function deriveTransitKey(
   serverPublicKey: string,
 ): Promise<TransitAesKey> {
   return deriveFromShared(pair, serverPublicKey, new TextEncoder().encode(DERIVE_INFO));
-}
-
-/**
- * The canvas WebSocket key for one socket: the same ECDH secret and salt as the transit key,
- * with info "ysweet-ws/v1" || nonce || docId. The encryption service derives the same key.
- */
-export async function deriveSocketKey(
-  pair: TransitKeyPair,
-  serverPublicKey: string,
-  nonce: Uint8Array,
-  docId: string,
-): Promise<TransitAesKey> {
-  const label = new TextEncoder().encode(SOCKET_DERIVE_INFO);
-  const doc = new TextEncoder().encode(docId);
-  const info = new Uint8Array(label.length + nonce.length + doc.length);
-  info.set(label, 0);
-  info.set(nonce, label.length);
-  info.set(doc, label.length + nonce.length);
-  return deriveFromShared(pair, serverPublicKey, info);
 }
 
 async function deriveFromShared(
@@ -181,15 +162,17 @@ export class TransitKeyring {
     this.derived.clear();
   }
 
-  /** The key for one canvas socket, from the nonce and server key version the ticket carries. */
-  async socketKey(version: number, nonce: string, docId: string): Promise<TransitAesKey> {
-    if (!this.has(version)) {
-      await this.refetch();
-      if (!this.has(version))
-        throw new Error(`Server transit key version ${version} is not available`);
-    }
+  /** the key an open-key answer (`CK:v1|tk-N|…`) is sealed under, info "canvas-open/v1" ‖ canvasId. */
+  async canvasOpenKey(keyId: string, canvasId: string): Promise<TransitAesKey> {
+    await this.forKeyId(keyId);
+    const version = parseTransitKeyId(keyId)!;
     const server = this.serverKeys.keys.find(k => k.version === version)!;
-    return deriveSocketKey(this.pair, server.publicKey, fromBase64(nonce), docId);
+    const label = new TextEncoder().encode(CANVAS_OPEN_INFO);
+    const id = new TextEncoder().encode(canvasId);
+    const info = new Uint8Array(label.length + id.length);
+    info.set(label, 0);
+    info.set(id, label.length);
+    return deriveFromShared(this.pair, server.publicKey, info);
   }
 
   private has(version: number): boolean {

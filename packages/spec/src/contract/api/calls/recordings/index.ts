@@ -90,7 +90,8 @@ export const recordingSendEmail = {
         ctx.addIssue({ code: 'custom', message: 'Email body or at least one attachment is required', path: ['body'] });
       }
     }),
-  response: z.object({ success: z.literal(true), messageId: z.string().optional(), threadId: z.string() }),
+  // no threadId when Graph sends an encrypted canvas through the egress proxy (sendMail answers 202).
+  response: z.object({ success: z.literal(true), messageId: z.string().optional(), threadId: z.string().optional() }),
 } as const;
 
 /** `/calls/recordings` (literal paths before `/:callId`). Key order is the mount order. */

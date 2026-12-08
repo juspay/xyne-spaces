@@ -21,10 +21,10 @@ import {
 	timeLine,
 	toIST,
 } from "../render.js";
-import { MAX_LIMIT, type Activity, type Call, type Canvas } from "@xyne/spaces-sdk";
+import { AuthError, MAX_LIMIT, NotFoundError, SdkError, type Activity, type Call, type Canvas } from "@xyne/spaces-sdk";
 import type { Related } from "../render.js";
 import { first } from "../render.js";
-import type { ToolDef } from "./shared.js";
+import type { ToolContext, ToolDef } from "./shared.js";
 import { users } from "./shared.js";
 
 
@@ -409,7 +409,6 @@ const draftsList: ToolDef = {
 interface CanvasRow {
 	id?: string;
 	title?: string;
-	content?: unknown;
 	channelId?: string | null;
 	folderId?: string | null;
 	projectId?: string | null;
@@ -425,84 +424,20 @@ interface CanvasRow {
 	viewAccessId?: string | null;
 }
 
-/**
- * Flatten a BlockNote document to readable markdown.
- *
- * A canvas stores its body as a nested block array — `{ type, props, content:
- * [{ type: "text", text }], children: [...] }`. Handing that to a model as JSON
- * spends nearly every token on structure, so the block types that carry meaning
- * are mapped to markdown and the rest are flattened to their text.
- */
-function blocksToText(value: unknown, depth = 0): string {
-	if (!Array.isArray(value)) return "";
-	const out: string[] = [];
-	// Ordered lists are numbered as they run rather than all emitted as "1.".
-	// Markdown renderers renumber automatically, but a model reads this as plain
-	// text, and "step 4" has to actually say 4.
-	let ordinal = 0;
-	for (const raw of value) {
-		if (!raw || typeof raw !== "object") continue;
-		const block = raw as Record<string, unknown>;
-		const before = out.length;
-		const type = typeof block["type"] === "string" ? block["type"] : "paragraph";
-		const props = (block["props"] ?? {}) as Record<string, unknown>;
-		const text = inlineText(block["content"]);
-		const pad = "  ".repeat(depth);
-
-		if (type === "heading") {
-			const level = Number(props["level"] ?? 1);
-			out.push(`${"#".repeat(Math.min(Math.max(level, 1), 6))} ${text}`);
-		} else if (type === "bulletListItem") {
-			out.push(`${pad}- ${text}`);
-		} else if (type === "numberedListItem") {
-			ordinal += 1;
-			out.push(`${pad}${ordinal}. ${text}`);
-		} else if (type === "checkListItem") {
-			out.push(`${pad}- [${props["checked"] === true ? "x" : " "}] ${text}`);
-		} else if (type === "codeBlock") {
-			out.push(`\`\`\`${typeof props["language"] === "string" ? props["language"] : ""}\n${text}\n\`\`\``);
-		} else if (type === "image" || type === "video" || type === "file") {
-			const url = typeof props["url"] === "string" ? props["url"] : "";
-			out.push(`[${type}${text ? `: ${text}` : ""}]${url ? ` ${url}` : ""}`);
-		} else if (type === "table") {
-			out.push(inlineText(block["content"]) || "[table]");
-		} else if (text) {
-			out.push(`${pad}${text}`);
-		}
-
-		// Reset only when a block that actually rendered something interrupts the
-		// run. Empty paragraphs are common between list items and emit nothing, so
-		// resetting on every non-numbered block would restart the count mid-list.
-		if (type !== "numberedListItem" && out.length > before) ordinal = 0;
-
-		const children = blocksToText(block["children"], depth + 1);
-		if (children) out.push(children);
-	}
-	const joined = out.join("\n").replace(/\n{3,}/g, "\n\n");
-	// Only the outermost call may trim: trimming a nested result would strip the
-	// indent that makes a child list read as a child.
-	return depth === 0 ? joined.trim() : joined.replace(/\s+$/, "");
-}
-
-/** Concatenate a block's inline runs, keeping links as their text plus target. */
-function inlineText(value: unknown): string {
-	if (typeof value === "string") return value;
-	if (!Array.isArray(value)) return "";
-	return value
-		.map((raw) => {
-			if (typeof raw === "string") return raw;
-			if (!raw || typeof raw !== "object") return "";
-			const node = raw as Record<string, unknown>;
-			if (typeof node["text"] === "string") return node["text"];
-			if (node["type"] === "link") {
-				const label = inlineText(node["content"]);
-				const href = typeof node["href"] === "string" ? node["href"] : "";
-				return href ? `[${label}](${href})` : label;
-			}
-			if (node["content"]) return inlineText(node["content"]);
-			return "";
-		})
-		.join("");
+// TODO(claw-enc): move to the claw encryption service
+/** The body as markdown from claw-auth, which decrypts an encrypted canvas and reads a legacy one as is. Session cookie only. */
+async function canvasMarkdown(canvasId: string, { baseUrl, config }: ToolContext): Promise<string> {
+	const session = config.session;
+	const res = await fetch(`${baseUrl}/claw/api/v1/canvases/${encodeURIComponent(canvasId)}/markdown`, {
+		headers: session ? { Cookie: `${session.cookie.name}=${session.cookie.value}; xyne_last_workspace=${session.workspaceId}` } : {},
+		signal: AbortSignal.timeout(config.timeoutMs),
+	});
+	const body = (await res.json().catch(() => ({}))) as { markdown?: unknown; error?: unknown };
+	if (res.ok) return typeof body.markdown === "string" ? body.markdown.trim() : "";
+	const message = typeof body.error === "string" ? body.error : `Canvas read failed (${res.status})`;
+	if (res.status === 401) throw new AuthError(message);
+	if (res.status === 404) throw new NotFoundError(message);
+	throw new SdkError(res.status === 403 ? "forbidden" : "api_error", message);
 }
 
 const canvasesList: ToolDef = {
@@ -570,7 +505,8 @@ const canvasGet: ToolDef = {
 		required: ["canvas_id"],
 		additionalProperties: false,
 	},
-	async handler(args, { sdk }) {
+	async handler(args, ctx) {
+		const { sdk } = ctx;
 		await users.prime(sdk);
 		const canvasId = requiredString(args, "canvas_id");
 		// Nullable single in the SDK, where the old client normalised it to a list.
@@ -595,7 +531,7 @@ const canvasGet: ToolDef = {
 		if (row.channelId) lines.push(`  Channel ID: ${row.channelId}`);
 		lines.push(`  Canvas ID: ${row.id ?? canvasId}`);
 
-		const body = blocksToText(row.content);
+		const body = await canvasMarkdown(row.id ?? canvasId, ctx);
 		lines.push("");
 		lines.push(body || "  (empty)");
 

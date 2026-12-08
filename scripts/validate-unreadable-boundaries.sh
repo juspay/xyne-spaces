@@ -42,7 +42,9 @@ set -euo pipefail
 # Paths are resolved from the repo root, not the cwd: pnpm runs `prebuild` in apps/backend, and
 # the image build has no .git, so fall back to the parent of scripts/ (as validate-no-acl-bypass.sh).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "${SCRIPT_DIR%/*}")"
+# scripts/ sits at the repo root. Not git rev-parse: in a worktree hook GIT_DIR is set, so it
+# answers the cwd and the scan finds no files.
+REPO_ROOT="${SCRIPT_DIR%/*}"
 EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.tsx?$'
 
 # One rule per line: scanned directory | name | kind (word: any reference, and any import of the

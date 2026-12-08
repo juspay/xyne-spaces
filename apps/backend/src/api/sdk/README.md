@@ -274,9 +274,9 @@ scope apply as they do for the dashboard.
 | `GET /api/sdk/v3/emojis/:emojiId` | → one emoji |
 | `POST /api/sdk/v3/emojis` | Multipart `file` (≤ 256 KB) + `name` → the emoji |
 | `DELETE /api/sdk/v3/emojis/:emojiId` | → `{}`; creator only |
-| `POST /api/sdk/v3/canvases/create` | `{ title, markdown, visibility?, channelId? }` → `{ id, title, url, visibility, channelId }`; a `channelId` must be one the caller belongs to |
-| `GET /api/sdk/v3/canvases/:canvasId/markdown` | → `{ id, title, markdown, url }`; the content of the live document, converted to Markdown; view access required |
-| `PATCH /api/sdk/v3/canvases/:canvasId/markdown` | `{ markdown }` → `{ id, title, url }`; replaces the content (whiteboards in it are kept); edit access required |
+| `POST /api/sdk/v3/canvases/create` | `{ title, markdown?, visibility?, channelId? }` → `{ id, title, url, visibility, channelId }`; a `channelId` must be one the caller belongs to. A transit client sends no `markdown` and writes it with the PATCH |
+| `GET /api/sdk/v3/canvases/:canvasId/markdown` | → `{ id, title, markdown, url }`; the content of the live document, converted to Markdown; view access required. A canvas with a content key answers a transit session `{ id, title, url, content, canvasContentKey }` (the blob and its key sealed for that session; the backend never decrypts) and anyone else 409 `CANVAS_ENCRYPTED` |
+| `PATCH /api/sdk/v3/canvases/:canvasId/markdown` | `{ markdown }` → `{ id, title, url }`; replaces the content (whiteboards in it are kept); edit access required. A canvas with a content key takes `{ content, baseRev }` instead: `{ v: 1, blocks: null, markdown }` sealed under its key; the backend applies it to the live document (if that fails, it stays a markdown reply that the next editor applies); 409 `CANVAS_REV_CONFLICT` when `baseRev` is not the stored `rev` |
 | `POST /api/sdk/v3/canvases/upload` | Multipart `file` + `canvasId`, `width?`, `height?` → `{ attachmentId, fileName, fileSize, mimeType, thumbnailUrl }`; edit access required |
 | `GET /api/sdk/v3/canvases/labels` | `?canvasIds` (comma-separated, ≤ 200) → `{ labels: { [canvasId]: Label[] } }` |
 | `GET /api/sdk/v3/canvases/labels/suggestions` | `?query&offset&limit` → `{ labels, offset, limit }` |

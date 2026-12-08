@@ -45,6 +45,10 @@ schema file {
       match: exact
     }
 
+    field keyed type bool {
+      indexing: attribute | summary
+    }
+
     field fileName type string {
       indexing: attribute | summary | index
       attribute: fast-search
@@ -312,6 +316,7 @@ schema file {
   }
 
   document-summary default {
+    summary keyed {}
     summary fileName {
       bolding: on
     }

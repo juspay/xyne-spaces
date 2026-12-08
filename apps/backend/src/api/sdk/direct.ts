@@ -858,7 +858,8 @@ const ROUTES: readonly DirectRoute[] = [
     // No sdlcFolderId: SDLC is not exposed, and the schema strips it.
     body: z.object({
       title: z.string().min(1),
-      markdown: z.string().min(1),
+      // none from a transit client: it seals the content itself, with the PATCH below.
+      markdown: z.string().min(1).optional(),
       visibility: z.enum(['PUBLIC', 'PRIVATE']).optional(),
       channelId: z.string().min(1).optional(),
     }),
@@ -880,7 +881,11 @@ const ROUTES: readonly DirectRoute[] = [
     method: 'patch',
     path: '/canvases/:canvasId/markdown',
     typed: { contract: api.canvas.updateMarkdown },
-    body: z.object({ markdown: z.string().min(1) }),
+    // a keyed canvas takes only `content` sealed under the key its GET returned, on that GET's `rev`.
+    body: z.union([
+      z.object({ markdown: z.string().min(1) }),
+      z.object({ content: z.object({ _enc: z.literal('v1'), keyVersion: z.number().int(), data: z.string().min(1) }), baseRev: z.number().int().min(0) }),
+    ]),
   },
   {
     method: 'post',
@@ -1507,7 +1512,7 @@ function unwrapDeskReportGenerate(raw: unknown): unknown {
 }
 
 function controllerError(status: number, body: unknown): SdkApiError {
-  const payload = body as { error?: unknown; message?: unknown } | undefined;
+  const payload = body as { error?: unknown; message?: unknown; code?: unknown } | undefined;
   const message =
     // Plain-text controllers (the desk report's HTML route) fail with a string body.
     (typeof body === 'string' && body) ||
