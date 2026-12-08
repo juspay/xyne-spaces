@@ -9,7 +9,7 @@ import { logger } from '@/utils/logger';
 import { UserRepository } from '@/database/repositories/users';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
 import { evaluateAssignmentRule, evaluateRoleSlots, AssignmentType } from '@/utils/assignmentEngine';
-import { syncUserWorkload } from '@/utils/workloadUtils';
+import { syncWorkloadForUsers } from '@/utils/workloadUtils';
 import { userResponsibilityFromRoleId, roleIdFromEnum } from '@/utils/roleFrameworkUtils';
 import { PullRequestActivityHandler } from '@/zero/side-effects/tables/pull-requests-handler';
 import { prThreadNotificationService } from '@/services/prThreadNotificationService';
@@ -644,6 +644,9 @@ export class PRTicketStatusSyncService {
    *   - `prOpenedRoleId`: idempotent — skip if the user is already assigned
    *     (multiple PR-open events shouldn't duplicate the assignment).
    *   - `prMergedRoleId`: upsert — update the existing row's user, or create.
+   *
+   * Returns the slot's previous holder when this replaced one, so the caller can
+   * refresh their workload as well; otherwise null.
    */
   private async assignUserToTicket(
     ticket: TicketInfo,
@@ -653,7 +656,7 @@ export class PRTicketStatusSyncService {
     fieldName: 'prReviewerId' | 'qaId',
     roleName: string,
     updatedBy: string,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const isPrOpened = eventKey === 'prOpenedRoleId';
 
     const lookupWhere =
@@ -673,7 +676,7 @@ export class PRTicketStatusSyncService {
       logger.info(
         `[PR-Ticket-Sync] User ${assignedUserId} already assigned for ticket ${ticket.xyneId}`
       );
-      return;
+      return null;
     }
 
     if (existingAssignment && !isPrOpened) {
@@ -756,6 +759,9 @@ export class PRTicketStatusSyncService {
       updatedBy,
       roleName,
     );
+
+    // PR-merged rewrites the existing row in place, so its old user no longer holds the slot.
+    return !isPrOpened && oldValue && oldValue !== assignedUserId ? oldValue : null;
   }
 
   /**
@@ -889,7 +895,7 @@ export class PRTicketStatusSyncService {
     const assignedUserId = slotResult.assignedUserId;
     const fieldToUpdate: 'prReviewerId' | 'qaId' = isPrOpened ? 'prReviewerId' : 'qaId';
 
-    await this.assignUserToTicket(
+    const previousUserId = await this.assignUserToTicket(
       ticket,
       assignedUserId,
       { roleId: eventRoleId },
@@ -900,8 +906,9 @@ export class PRTicketStatusSyncService {
     );
 
     try {
-      await syncUserWorkload(
-        assignedUserId,
+      // A replaced slot holder loses the ticket from their workload, so refresh them too.
+      await syncWorkloadForUsers(
+        [assignedUserId, previousUserId].filter((id): id is string => Boolean(id)),
         userGroupId,
         ticket.boardId,
         updatedBy,
@@ -972,7 +979,7 @@ export class PRTicketStatusSyncService {
     const assignedUserId = assignmentResult.assignedUserId;
     const responsibility = fieldToUpdate === 'prReviewerId' ? UserResponsibility.PR_REVIEWER : UserResponsibility.QA;
 
-    await this.assignUserToTicket(
+    const previousUserId = await this.assignUserToTicket(
       ticket,
       assignedUserId,
       { responsibility },
@@ -983,8 +990,9 @@ export class PRTicketStatusSyncService {
     );
 
     try {
-      await syncUserWorkload(
-        assignedUserId,
+      // A replaced slot holder loses the ticket from their workload, so refresh them too.
+      await syncWorkloadForUsers(
+        [assignedUserId, previousUserId].filter((id): id is string => Boolean(id)),
         ticket.userGroupId!,
         ticket.boardId,
         updatedBy,
