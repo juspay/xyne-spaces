@@ -12,6 +12,7 @@ colleague's key, not the transcription agent's) or a derived key sealed to the j
 Run: python colleague_main.py start   (dev: python colleague_main.py dev)
 """
 import os
+import ssl
 
 import redis.asyncio as redis
 from dotenv import load_dotenv
@@ -46,8 +47,9 @@ def _memory() -> "redis.Redis | None":
     host = os.getenv("REDIS_HOST")
     if not host:
         return None
+    # TLS without verification, as main.py: Memorystore's server CA isn't in the image's trust store.
     return redis.Redis(host=host, port=int(os.getenv("REDIS_PORT", "6379")), password=os.getenv("REDIS_PASSWORD") or None,
-                       ssl=os.getenv("REDIS_TLS", "").lower() == "true", decode_responses=True)
+                       ssl=os.getenv("REDIS_TLS", "").lower() == "true", ssl_cert_reqs=ssl.CERT_NONE, decode_responses=True)
 
 
 async def entrypoint(ctx: JobContext) -> None:
