@@ -16,7 +16,7 @@ import { isRecording } from '@/utils/callTypeUtils';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
 import type { LoadedRecording, SharePost, AccessChange, RecordingShareIntent } from '@/services/recordingSharingService';
 import type { DbTx } from '@/database/db';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /** A recording's sealed title, trimmed, as a message content (`fallback` when it is empty). */
 async function composeTitle(title: UnreadableString | null, fallback: string, workspaceId: string): Promise<UnreadableString> {

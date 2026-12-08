@@ -19,7 +19,7 @@ import { getPromptFromLangfuse, PROMPT_NAMES } from '../xyne-ai/langfuse/index.j
 import { logger } from '../../utils/logger.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
 import { chatCompletionSealed, type ChatCompletionRequest } from '@/services/llm/llmTransport';
 

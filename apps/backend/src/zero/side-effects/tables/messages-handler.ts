@@ -4,7 +4,7 @@ import type { SideEffectJobConfig, MessagePreviousValue } from '../types';
 import { getSlashCommandArtifactDefinition } from '@xyne/shared';
 import { botMentionQuestionHtmlTemplate, joinTextTemplate, messagePreviewMdTemplate } from '@xyne/spec';
 import { derive, type UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { readRowFacts, type RowFacts } from '@/database/readFacts';
 
 /**

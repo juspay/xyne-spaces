@@ -44,7 +44,7 @@ import {
 } from '@/utils/ticketMd';
 import { processIssuesChunkTx } from '@/bypassAcl/transactions/jiraMigrationImportService';
 import { readRowFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import {
   createFormEntityValue,
   createFormEntityValues,

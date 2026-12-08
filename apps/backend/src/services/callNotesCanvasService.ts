@@ -6,7 +6,7 @@ import { db } from '@/database/client';
 import { resolveCanvasConnectId } from '@/database/connectGroup';
 import { repositories } from '@/database/repositories';
 import { canvasAuthService } from '@/services/canvasAuthService';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { readFromYSweet } from '@/utils/ysweetUtils.js';

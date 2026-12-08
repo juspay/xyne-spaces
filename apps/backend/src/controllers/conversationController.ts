@@ -55,7 +55,7 @@ import { messageSchema } from '@/vespa/src/types';
 import { db } from '@/database/client';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import { pulseItemSentTemplate, pulseMerchantTemplate, ticketSuggestionCreatedTemplate } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { ConversationV3Repository } from '../database/repositories/conversationV3Repository';
 import { RecentConversationsRepository } from '../database/repositories/recentConversationsRepository';

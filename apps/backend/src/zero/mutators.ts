@@ -156,7 +156,7 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import { defineContractMutator } from './encryptedMutation';
 import type { AnyTransaction, UnreadableTransaction } from './unreadableTransaction';
-import { composeSubTicketAnchorMd } from './mutation-sync/composeMd';
+import { composeSubTicketAnchorMd } from './mutation-sync/conversationMd';
 import { detectVcsProvider } from '@/utils/repoUrlParser';
 import { getStorageService } from '@/services/storage';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
@@ -230,7 +230,7 @@ import { ensureFlowSkippedStage } from '@/services/flowStageTransitionRecovery';
 import { assertTicketUpdateAccess } from './acl/tables/tickets-acl';
 import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
 import { getEncryptionProvider } from '@/services/encryption';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { escapeHtml } from '@/utils/htmlEscape';
 
 function sortCallParticipantsForPreview<T extends {

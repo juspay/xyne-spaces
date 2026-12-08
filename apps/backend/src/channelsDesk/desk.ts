@@ -10,7 +10,7 @@ import { db } from '@/database/client';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { vespaQueue } from '@/queues/vespaQueue';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import type { DbTicket } from '@/database/db';

@@ -9,7 +9,7 @@ import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { quotedCandidateQuestionTemplate } from '@xyne/spec';
 import { UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
 import { shapedText } from '@/services/llm/sealedPrompt';

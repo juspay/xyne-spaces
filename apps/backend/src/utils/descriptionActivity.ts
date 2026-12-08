@@ -7,7 +7,7 @@
 import { descriptionActivityTemplate } from '@xyne/spec';
 import { UnreadableString, derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /** A description as a caller has it: sealed (read through db, or from a contract) or request text. */
 type Description = UnreadableString | string | null | undefined;

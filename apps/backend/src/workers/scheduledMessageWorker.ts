@@ -3,7 +3,7 @@ import { MessageType, AuthProvider, UserStatus, UserType, OrgRole } from '@xyne/
 import { joinTextTemplate } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { conversationService } from '@/services/conversationService';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import {

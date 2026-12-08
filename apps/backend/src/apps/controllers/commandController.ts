@@ -12,7 +12,7 @@ import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
 import { ConversationParticipation, MessageType } from '@xyne/shared';
 import { appShortcutFlowJsonTemplate, appShortcutTextTemplate } from '@xyne/spec';
 import { UnreadableString, derive } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { readRowFacts } from '@/database/readFacts';
 import { decrypt } from '@/services/encryptionService';

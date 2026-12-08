@@ -43,7 +43,7 @@ import { buildUserQueryContext } from '@/utils/queryContext';
 import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { channelsDeskTicketForConversation } from '@/bypassAcl/channelsDeskServices';
 import type { DbConversation, DbMessage } from '@/database/db';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { readRowFacts } from '@/database/readFacts';
 import { CustomEmojiRepository } from '@/database/repositories/customEmojiRepository';
 

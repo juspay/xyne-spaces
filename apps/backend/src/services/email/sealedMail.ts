@@ -13,7 +13,7 @@ import { mailTextTemplate, mailMimeTemplate, type ComposeInputs } from '@xyne/sp
 import { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 

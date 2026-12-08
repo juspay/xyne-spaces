@@ -4,7 +4,7 @@ import { zql } from '../../queries';
 import { serializeRepliesMd } from '@xyne/shared';
 import type { MessagePreviousValue } from '../types';
 import { BaseMutationSyncHandler } from '../base-handler';
-import { composeInitialMessageMd, composeParentMessageMd } from '../composeMd';
+import { composeInitialMessageMd, composeParentMessageMd } from '../conversationMd';
 
 export class MessagesMutationSyncHandler extends BaseMutationSyncHandler {
   async onInsert(args: unknown, tx: Transaction<Schema>): Promise<void> {

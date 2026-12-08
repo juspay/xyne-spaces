@@ -5,7 +5,7 @@
  */
 import { sealedJsonTemplate, joinTextTemplate } from '@xyne/spec';
 import { UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import type { SealedPart, SealedText } from '@/services/encryption/egress';
 
 type TextStep = 'trim' | 'stripHtml';

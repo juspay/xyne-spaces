@@ -27,7 +27,7 @@ import { botStreamTextTemplate, joinTextTemplate } from '@xyne/spec';
 import { UnreadableString } from '@xyne/spec';
 import { type ExternalResponse, externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerSealed } from '@/services/callAi/gatewayLlm';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /**
  * External Bot Runtime

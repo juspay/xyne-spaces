@@ -2,7 +2,7 @@ import { conversationService } from '@/services/conversationService';
 import { AttachmentEntityType, MessageType } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
 import { derive, type DerivedFacts, type UnreadableString } from '@xyne/spec';
-import { composeBatch, composeSafe } from '@/services/encryption/compose';
+import { composeBatch, composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '@/utils/logger';
 import { ChatEventType, ChatActionResponse, ChannelHistoryResponse, ChannelHistoryCursor, ChannelHistoryItem, ConversationRepliesResponse, ConversationRepliesCursor, ConversationRepliesItem } from '../types';
 import { UploadedFileResult } from '@/services/fileUploadService';

@@ -38,7 +38,7 @@ import { handleUnreadCount } from '@/zero/utils/unreadCountUtlis';
 import {
   CreateChannelResponse } from '../api/types/ChannelTypes';
 import { openForSocket, websocketService } from '../services/websocketService';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { readRowFacts } from '@/database/readFacts';
 import { createChannelCreatedActivity } from '../utils/channelActivityUtils';
 import { ChannelUserStatusRepository } from '@/database/repositories/channelUserStatusRepository';

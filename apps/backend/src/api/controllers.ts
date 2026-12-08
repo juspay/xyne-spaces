@@ -105,10 +105,9 @@ export { userManagementController } from '@/controllers/userManagementController
 export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
 export { zohoUploadController } from '@/controllers/zohoUploadController';
 export { sdlcRepoCredentialBackfillRun, sdlcRepoCredentialBackfillStatus } from '@/api/admin/admin.controller';
-export { backfillProvisionWorkspaces } from '@/api/encryption/encryption.controller';
+export { backfillProvisionWorkspaces, encryptionManifest } from '@/api/sealing/sealing.controller';
 export { listMerchants } from '@/api/merchants/merchants.controller';
 export { transitConfig, transitRegister, transitServerKeys } from '@/api/transit/transit.controller';
-export { encryptionManifest } from '@/api/encryption-manifest/encryptionManifest.controller';
 export { draftAttachmentController } from '@/controllers/draftAttachmentController';
 export { AuditLogController } from '@/controllers/auditLogController';
 export { BoardConfigCopyController } from '@/controllers/boardConfigCopyController';

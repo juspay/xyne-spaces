@@ -7,7 +7,7 @@ import {
   type SummarizerContext,
   type EnhancedEntityMetadata,
 } from '../agents/summariser';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { AgentsConfig } from '../agents/config';
 import { calculateUnreadCount } from '../utils/recapUtils';
 import { ChannelScopeType, RecapEntityType } from '@xyne/shared';

@@ -63,10 +63,10 @@ const REVEAL_IMPORT_PATTERNS = [
 ];
 
 // @xyne/transform runs on plaintext. The backend reaches it only through services/encryption
-// (facts.ts, compose.ts: in-process when client encryption is off) and the /internal/content
+// (facts.ts, sealedBuilder.ts: in-process when client encryption is off) and the /internal/content
 // routes the encryption service calls (api/internal/s2s.controller.ts). See the overrides.
 const TRANSFORM_MESSAGE =
-  'Extraction and compose go through services/encryption (facts.ts / compose.ts), which picks the encryption service or @xyne/transform.';
+  'Extraction and compose go through services/encryption (facts.ts / sealedBuilder.ts), which picks the encryption service or @xyne/transform.';
 const TRANSFORM_IMPORT_PATHS = [
   { name: '@xyne/transform', importNames: ['runExtractors', 'runComposeTemplate', 'deriveFactsFromPlaintext'], message: TRANSFORM_MESSAGE },
 ];
@@ -172,14 +172,14 @@ module.exports = {
       // search index (the Vespa encryption gateway needs the text); and facts.ts, which hands stored
       // values to the extractors as they are held (in-process when client encryption is off).
       // scripts/validate-unreadable-boundaries.sh holds the same list.
-      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts', 'src/services/encryption/facts.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts', 'src/services/encryption/egress.ts', 'src/vespa/indexText.ts'],
+      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/sealedBuilder.ts', 'src/services/encryption/facts.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts', 'src/services/encryption/egress.ts', 'src/vespa/indexText.ts'],
       rules: {
         'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: GCS_IMPORT_PATTERNS }],
       },
     },
     {
       // The doors to @xyne/transform: services/encryption (also allowed to reveal, above)...
-      files: ['src/services/encryption/compose.ts', 'src/services/encryption/facts.ts'],
+      files: ['src/services/encryption/sealedBuilder.ts', 'src/services/encryption/facts.ts'],
       rules: {
         'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: GCS_IMPORT_PATTERNS }],
       },
