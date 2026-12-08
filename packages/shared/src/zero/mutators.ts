@@ -4108,6 +4108,11 @@ export const mutators = defineMutators({
         );
 
         if (!conversation) {
+          // The thread can be on screen without its conversation row in the client's Zero store
+          // (fallback mode, or an old thread this client never synced). Throwing here would drop
+          // the mutation before it is pushed, so the server would never mark the thread read.
+          // Skip the optimistic update and let the server, which has the row, do the work.
+          if (tx.location === 'client') return;
           throw new Error('Conversation not found');
         }
 
