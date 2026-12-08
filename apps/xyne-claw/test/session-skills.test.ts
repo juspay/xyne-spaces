@@ -26,3 +26,11 @@ test("deleteSessionSkills on a missing/empty scope is a safe no-op", async () =>
   await expect(deleteSessionSkills("does-not-exist")).resolves.toBeUndefined();
   await expect(deleteSessionSkills("")).resolves.toBeUndefined();
 });
+
+test("writeSessionSkills refuses a scope that would leave session-skills/", async () => {
+  const { writeSessionSkills } = await import("../src/session-skills.js");
+  for (const scope of ["../escape", "a/b", "..", "/abs"]) {
+    expect(await writeSessionSkills(scope, [{ name: "Foo", content: "do foo" }])).toBeNull();
+  }
+  expect(existsSync(join(dataDir, "escape"))).toBe(false);
+});

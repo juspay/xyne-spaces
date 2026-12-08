@@ -12,7 +12,7 @@
  * same skill-trigger / resource-API availability inside the model loop.
  */
 
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { PATHS } from "./config.js";
 import { documentBufferToMarkdown } from "./attachment-ingest.js";
@@ -255,12 +255,20 @@ export async function writeSessionSkills(
 
   // PATHS.dataDir can be relative — pi resolves `additionalSkillPaths`
   // against the session cwd, not process.cwd(), so absolute is mandatory.
-  const skillsDir = resolve(join(PATHS.dataDir, "session-skills", sessionScope));
+  const root = resolve(join(PATHS.dataDir, "session-skills"));
+  const skillsDir = resolve(root, sessionScope);
+  // One directory directly under session-skills/: a scope with separators or `..` never
+  // writes elsewhere, and its skills never widen read_skill's roots.
+  if (dirname(skillsDir) !== root) {
+    log.warn(`[skill] refusing session skills for an unsafe scope`);
+    return null;
+  }
   await mkdir(skillsDir, { recursive: true });
 
   for (const skill of skills) {
     const rawSlug = skill.slug || skill.name.replace(/\.md$/i, "");
-    const slug = toPiSlug(rawSlug);
+    // Never empty: an empty slug would make the session's skills dir itself this skill's dir.
+    const slug = toPiSlug(rawSlug) || "skill";
     const skillSubdir = join(skillsDir, slug);
     await mkdir(skillSubdir, { recursive: true });
     const fullPath = join(skillSubdir, "SKILL.md");

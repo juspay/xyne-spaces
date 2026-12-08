@@ -3,17 +3,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const shared = vi.hoisted(() => {
   const row = (id: string, provider: string, key: string) => ({
     id,
-    orgId: null,
+    orgId: "org-a",
     provider,
     name: id,
     encryptedKey: key,
-    iv: `${key}-iv`,
-    authTag: `${key}-tag`,
+    iv: null,
+    authTag: null,
     model: `${id}-model`,
     baseUrl: null,
     authType: "oauth_token",
     reasoningEffort: null,
-    ownerUserId: null,
+    ownerUserId: "user-1",
     createdAt: new Date(0),
     updatedAt: new Date(0),
   });
@@ -55,6 +55,7 @@ function binding(agentId: string) {
     createdByUserId: null,
     sharedCredentialId: "sonnet",
     sharedCredential: shared.rows.get("sonnet")!,
+    agent: { orgId: "org-a" },
     createdAt: new Date(0),
     updatedAt: new Date(0),
   };

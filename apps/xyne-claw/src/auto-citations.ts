@@ -64,6 +64,21 @@ export function chunkToolText(text: string): string[] {
 }
 
 /**
+ * Record the generic citations for `chunks` chunks tokenized elsewhere (the data plane does
+ * it for MCP results it holds), as applyAutoCitations records its own.
+ */
+export function recordAutoCitations(toolCallId: string, toolName: string, chunks: number): void {
+  const label = toolName || "Tool result";
+  // Wrench mark, colored deterministically per tool call so each source is visually distinct
+  // (stable across reloads). Set explicitly so stampIconKeys leaves it.
+  const iconKey = toolIconKey(toolCallId);
+  recordCitations(
+    toolCallId,
+    Array.from({ length: chunks }, (_, i): Citation => ({ kind: "external", label, chunkIndex: i + 1, iconKey })),
+  );
+}
+
+/**
  * Prefix each chunk of `text` with an inline `[clf-<toolCallId>#N]` token and
  * record one generic citation per chunk under `toolCallId`. Returns the
  * tokenized text. No-op (returns the input unchanged) when the text is empty or
@@ -78,21 +93,9 @@ export function applyAutoCitations(
   if (CLF_TOKEN_RE.test(text)) return text; // already self-cited — leave it alone
   const chunks = chunkToolText(text);
   if (chunks.length === 0) return text;
-  const label = toolName || "Tool result";
-  // Wrench mark, colored deterministically per tool call so each source is
-  // visually distinct (stable across reloads). Set on iconKey explicitly so
-  // stampIconKeys leaves it (citationIconKey returns nothing for a url-less
-  // external).
-  const iconKey = toolIconKey(toolCallId);
-  const citations: Citation[] = [];
-  const tokenized = chunks.map((chunk, i) => {
-    const chunkIndex = i + 1;
-    // Generic citation: no url (not a linkable resource). The dashboard chip
-    // opens the tool call in the debug panel; the v3 panel shows the chunk text
-    // parsed straight from this tokenized result.
-    citations.push({ kind: "external", label, chunkIndex, iconKey });
-    return `[clf-${toolCallId}#${chunkIndex}] ${chunk}`;
-  });
-  recordCitations(toolCallId, citations);
+  // Generic citations (no url: not a linkable resource). The dashboard chip opens the tool
+  // call in the debug panel; the v3 panel shows the chunk text parsed from this result.
+  recordAutoCitations(toolCallId, toolName, chunks.length);
+  const tokenized = chunks.map((chunk, i) => `[clf-${toolCallId}#${i + 1}] ${chunk}`);
   return tokenized.join("\n\n");
 }

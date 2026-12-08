@@ -18,6 +18,7 @@ import { makeCanvasContentCipher } from "@xyne/shared/crypto/canvasContentCipher
 import { CONFIG } from "../config.js";
 import { HttpError } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { createLogger } from "../logger.js";
 import type { SectionAction } from "@xyne/shared/canvas/markdownSection";
 import type { LooseBlock } from "./canvasMarkdown.js";
@@ -165,7 +166,7 @@ export async function openCanvasChunks(
   }));
 }
 
-// ── Backend: INTERNAL_S2S_KEY + acting user ──
+// ── Backend: claw-auth's service assertion + acting user ──
 
 /** `null` acts as the canvas creator (`?as=creator`), as the backend desk callback did. `undefined`: no user. */
 type Actor = string | null | undefined;
@@ -196,7 +197,7 @@ async function backend<T>(path: string, actor: Actor, init: { method: "GET" | "P
       method: init.method,
       headers: {
         "Content-Type": "application/json",
-        "x-s2s-key": process.env["INTERNAL_S2S_KEY"] ?? "",
+        ...serviceAuthHeaders("xyne-spaces", init.method, url.pathname),
         ...(actor ? { "x-user-id": actor } : {}),
       },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),

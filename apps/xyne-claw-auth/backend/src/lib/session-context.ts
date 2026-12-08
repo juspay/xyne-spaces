@@ -15,10 +15,17 @@ import type { SlackDeliveryTarget } from "../surfaces/slack/delivery.js";
 import type { ChannelDeliveryTarget, MessagingChannelKey } from "../surfaces/messaging/plugin.js";
 import type { RootAttachmentRef } from "./workflow-handoff.js";
 import { twinScopedKey } from "./twin-scope.js";
+import type { BotRef } from "./spaces-bot.js";
 
 
 export interface SessionContext {
   mentionedUserId: string;
+  /**
+   * The sender's device signature that approved this run (tagged from the Spaces dashboard),
+   * for a server-side retry of it: the data plane allows 3 starts per signature within its 5
+   * minutes. After that a retry needs the user again.
+   */
+  runApproval?: string;
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
    * under (run.ts uses the dispatch `userId`). For a twin USER_MENTIONED run
@@ -79,7 +86,8 @@ export interface SessionContext {
    * the thread.
    */
   suppressThreadReply?: boolean;
-  appToken: string;
+  /** Posts as the agent's bot in Spaces (a fresh token per call; never a stored token). */
+  bot: BotRef;
   spacesAppId: string;
   spacesAppUserId: string;
   traceId?: string;
@@ -145,7 +153,7 @@ export interface SessionContext {
    * mentions into clickable/notifying Spaces mentions (name→userId via
    * user-search, then HTML-span expansion) BEFORE forwarding. Set by the Spaces
    * automation path (handleAutomationWebhook), where there is no human session —
-   * resolution uses the agent's bot token (`appToken`). Left unset for the email
+   * resolution uses the agent's bot (`bot`). Left unset for the email
    * auto-draft forward, which must NOT inject mention spans into a draft body.
    */
   resolveMentions?: boolean;

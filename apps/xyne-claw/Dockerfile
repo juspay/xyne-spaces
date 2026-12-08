@@ -99,7 +99,6 @@ USER root
 EXPOSE 3002
 
 ENV NODE_ENV=production
-ENV MCP_STORE_ROOT=/repo/apps/xyne-claw/data/.mcp-store
 ENV XYNE_REPO_WORKSPACE=/repos
 ENV GIT_AUTHOR_NAME="Xyne Claw"
 ENV GIT_AUTHOR_EMAIL="john.doe@gmail.com"

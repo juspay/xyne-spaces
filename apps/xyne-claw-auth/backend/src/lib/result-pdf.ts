@@ -492,15 +492,6 @@ export function renderMarkdownToPdf(markdown: string, opts: PdfRenderOptions = {
 }
 
 /**
- * @deprecated Kept for backward-compatibility. Prefer `renderMarkdownToPdf`.
- * Existing callers that pass plain (non-markdown) text will get sensible
- * output here since marked's lexer treats the whole thing as a paragraph.
- */
-export function renderTextToPdf(text: string, opts: PdfRenderOptions = {}): Promise<Buffer> {
-  return renderMarkdownToPdf(text, opts);
-}
-
-/**
  * Input shape for `renderAttachmentsToPdf` — matches the OutgoingAttachment
  * type webhook.ts already handles, kept inline to avoid a circular import.
  */

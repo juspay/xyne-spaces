@@ -4,6 +4,7 @@ import { config } from '@/config/env';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
+import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import type { AgentCard, DraftContext, Snapshot } from './types';
 
 export interface DraftRequest {
@@ -106,7 +107,7 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
       why: request.why,
       callbackUrl,
     };
-    const headers = { 'x-s2s-key': config.internalS2sKey };
+    const headers = serviceAuthHeaders('xyne-claw-auth', 'POST', `${config.xyneClaw.authUrl}${draftPath}`);
     // Through the egress gateway (claw-spaces target) when it is on: a sealed task is opened only there.
     const { status, body: reply } = await sendExternal({
       operation: 'proactivity:draft',
@@ -173,7 +174,7 @@ export async function fetchDrafts(episodeId: string, channelId: string): Promise
   );
   url.searchParams.set('channelId', channelId);
   const response = await fetch(url, {
-    headers: { 'x-s2s-key': config.internalS2sKey },
+    headers: serviceAuthHeaders('xyne-claw-auth', 'GET', url.toString()),
     signal: AbortSignal.timeout(10_000),
   });
   const body = (await response.json().catch(() => null)) as {

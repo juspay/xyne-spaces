@@ -7,7 +7,6 @@ const log = createLogger("channel-threads-registry");
 
 const TASK_TTL_S = 6 * 60 * 60;
 const MSGMAP_TTL_S = 24 * 60 * 60;
-const MAX_OPEN_TASKS = 6;
 
 export interface ChatTask {
   conversationId: string;
@@ -59,14 +58,6 @@ export async function createTask(accountId: string, chatId: string, task: ChatTa
   }
 }
 
-export async function closeTask(accountId: string, chatId: string, conversationId: string): Promise<void> {
-  try {
-    await redisService.getConnection().hdel(tasksKey(accountId, chatId), conversationId);
-  } catch (err) {
-    log.warn(`[threads-registry] close failed account=${accountId} chat=${chatId}: ${errMsg(err)}`);
-  }
-}
-
 /** /new: every open task in the chat is from before the fresh start. */
 export async function forgetChatTasks(accountId: string, chatId: string): Promise<void> {
   try {
@@ -74,11 +65,6 @@ export async function forgetChatTasks(accountId: string, chatId: string): Promis
   } catch (err) {
     log.warn(`[threads-registry] forget failed account=${accountId} chat=${chatId}: ${errMsg(err)}`);
   }
-}
-
-export async function atOpenTaskCap(accountId: string, chatId: string): Promise<boolean> {
-  const tasks = await openTasks(accountId, chatId);
-  return tasks.length >= MAX_OPEN_TASKS;
 }
 
 /** Record that an outbound message we sent belongs to a task's conversation,

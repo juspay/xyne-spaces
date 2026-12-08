@@ -1,0 +1,57 @@
+/**
+ * A mention the data plane refused for want of the sender's approval (start-run
+ * RUN_APPROVAL_REQUIRED): no passkey yet, or this browser not approved. Kept here under a
+ * single-use token, which the agent's reply names in its `clawApproval` metadata. The sender's
+ * dashboard registers or approves their passkey from that reply, signs a run for the same
+ * conversation and sends the token back (routes/approval-retry.ts); the run starts then, as
+ * theirs, with that signature.
+ *
+ * Only what a capacity retry keeps (RetryRedispatch): the message's attachments don't carry over.
+ * With it, the session context the mention would have run with (where to post its answer), saved
+ * for the new run's session when it starts.
+ */
+import { randomUUID } from "node:crypto";
+import { redisService } from "../redis.js";
+import type { RetryRedispatch } from "../queue/provider-retry-worker.js";
+import type { SessionContext } from "./session-context.js";
+
+const PREFIX = "approval-retry:";
+/** Long enough to set up a passkey later in the day; the signature itself is made at the click. */
+const TTL_SECONDS = 24 * 60 * 60;
+
+export type ApprovalRetry = Omit<RetryRedispatch, "runApproval">;
+
+interface Kept {
+  retry: ApprovalRetry;
+  context?: SessionContext;
+}
+
+/** Keep `retry` (and the context it runs in); the token to name in the agent's reply. */
+export async function keepApprovalRetry(retry: ApprovalRetry, context?: SessionContext): Promise<string> {
+  const token = randomUUID();
+  await put(token, { retry, ...(context ? { context } : {}) });
+  return token;
+}
+
+async function put(token: string, kept: Kept): Promise<void> {
+  await redisService.getConnection().set(`${PREFIX}${token}`, JSON.stringify(kept), "EX", TTL_SECONDS);
+}
+
+/**
+ * The run kept under `token`, once, for `userId` (its sender) only. Another user's call leaves it
+ * in place for the sender.
+ */
+export async function takeApprovalRetry(token: string, userId: string): Promise<Kept | undefined> {
+  const conn = redisService.getConnection();
+  const raw = await conn.get(`${PREFIX}${token}`);
+  if (!raw) return undefined;
+  const kept = JSON.parse(raw) as Kept;
+  if (kept.retry.userId !== userId) return undefined;
+  // Single use: only the call that deletes it starts the run.
+  return (await conn.del(`${PREFIX}${token}`)) === 1 ? kept : undefined;
+}
+
+/** Put back what takeApprovalRetry returned when the run then couldn't start, so the sender can try again. */
+export async function returnApprovalRetry(token: string, kept: Kept): Promise<void> {
+  await put(token, kept);
+}

@@ -21,6 +21,7 @@
 
 import { shouldCompact, calculateContextTokens, estimateTokens } from "@earendil-works/pi-coding-agent";
 import { estimateContextTokens } from "@earendil-works/pi-agent-core";
+import { refTokenAdjustment } from "./data-plane.js";
 import { metric } from "./metrics.js";
 
 import { createLogger } from "./logger.js";
@@ -75,7 +76,7 @@ function estimateBaseTokens(internals: PiCompactionInternals): number {
   try {
     const msgs = internals.messages;
     if (!Array.isArray(msgs)) return 0;
-    return estimateContextTokens(msgs as Parameters<typeof estimateContextTokens>[0]).tokens;
+    return estimateContextTokens(msgs as Parameters<typeof estimateContextTokens>[0]).tokens + refTokenAdjustment(msgs);
   } catch {
     return 0;
   }
@@ -128,7 +129,7 @@ export function installMidTurnCompaction(session: object): void {
       const toolResults = Array.isArray(ctx.toolResults) ? ctx.toolResults : [];
       let trailing = 0;
       for (const t of toolResults) {
-        trailing += estimateTokens(t as Parameters<typeof estimateTokens>[0]);
+        trailing += estimateTokens(t as Parameters<typeof estimateTokens>[0]) + refTokenAdjustment(t);
       }
       const stop = shouldCompact(baseTokens + trailing, ctxWindow, settings);
       if (stop) {

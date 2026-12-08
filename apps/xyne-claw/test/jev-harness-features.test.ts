@@ -15,7 +15,6 @@ import {
   type CandidateCheckSummary,
 } from "../src/user-memory-candidate-check.js";
 import { goalFromJev } from "../src/goal-judge.js";
-import { prefetchGateFromJev } from "../src/prefetch.js";
 import { checkpointFromJev, contextGate, contextGateFromJev } from "../src/answer-gates.js";
 import { stalledFromJev } from "../src/tool-budget.js";
 import { siftState } from "../src/result-sift.js";
@@ -365,12 +364,6 @@ describe("routing and gates", () => {
     expect(goalFromJev({ status: choice("completed", 0.85) })).toBeNull();
     expect(goalFromJev({ status: choice("continue", 0.85) })).toMatchObject({ done: false });
     expect(goalFromJev({ status: choice("stuck", 0.99) })).toBeNull();
-  });
-
-  it("prefetch gate: skip only on a clear 'nothing to look up'", () => {
-    expect(prefetchGateFromJev({ names_entity: noul(0.1) })).toBe("skip");
-    expect(prefetchGateFromJev({ names_entity: noul(0.5) })).toBe("extract");
-    expect(prefetchGateFromJev({})).toBeNull();
   });
 
   it("checkpoint pre-check: skip the nudge only when clearly a real answer", () => {

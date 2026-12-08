@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { z } from "zod";
 import type { MessagingChannelKey } from "../surfaces/messaging/plugin.js";
 import { prisma, type AppTransactionClient } from "../db.js";
 import { formatDayIST } from "../lib/ist-time.js";
@@ -254,6 +255,9 @@ export interface FinalizeRunInput {
   };
   /** Per-LLM-call series from claw, stored as-is (shape owned by xyne-claw's llm-turn-stats.ts). */
   llmCalls?: unknown;
+  /** A data-plane run's valid citation tokens (`[clf-<call>#n]`, ids and numbers only); merged
+   *  into `metadata.citationTokens` so a transit browser can check the answer it opens. */
+  citationTokens?: string[];
   judge?: { backend?: string | null; calls?: number; failed?: number; compactionCalls?: number };
 }
 
@@ -264,6 +268,7 @@ export interface ClawMetricsPayload {
   latency?: FinalizeRunInput["latency"];
   citationReflection?: FinalizeRunInput["citationReflection"];
   llmCalls?: unknown;
+  citationTokens?: unknown;
   provider?: unknown;
   model?: unknown;
   toolsUsed?: unknown;
@@ -272,7 +277,7 @@ export interface ClawMetricsPayload {
 
 type ClawMetricsFields = Pick<
   FinalizeRunInput,
-  "toolInvocations" | "tokenUsage" | "latency" | "citationReflection" | "llmCalls" | "provider" | "model" | "toolsUsed" | "judge"
+  "toolInvocations" | "tokenUsage" | "latency" | "citationReflection" | "llmCalls" | "citationTokens" | "provider" | "model" | "toolsUsed" | "judge"
 >;
 
 const nonEmptyString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
@@ -283,12 +288,14 @@ const stringArray = (v: unknown): v is string[] =>
 /** Picks the fields a callback carried; absent stays ABSENT because finalize() writes a column only when its key is present. */
 export function clawMetricsFields(payload: ClawMetricsPayload | Record<string, unknown>): ClawMetricsFields {
   const p = payload as ClawMetricsPayload;
+  const citationTokens = z.array(z.string()).safeParse(p.citationTokens).data;
   return {
     ...(p.toolInvocations !== undefined ? { toolInvocations: p.toolInvocations } : {}),
     ...(p.tokenUsage ? { tokenUsage: p.tokenUsage } : {}),
     ...(p.latency ? { latency: p.latency } : {}),
     ...(p.citationReflection ? { citationReflection: p.citationReflection } : {}),
     ...(p.llmCalls !== undefined ? { llmCalls: p.llmCalls } : {}),
+    ...(citationTokens ? { citationTokens } : {}),
     // Type-guarded: handlers pass request bodies through unchecked.
     ...(nonEmptyString(p.provider) ? { provider: p.provider } : {}),
     ...(nonEmptyString(p.model) ? { model: p.model } : {}),
@@ -666,6 +673,7 @@ export const agentRunRepository = {
     // Merge, never replace: start() and the callback path write their own keys here.
     const metadataPatch: Record<string, unknown> = {
       ...(input.citationReflection ? { citationReflection: input.citationReflection } : {}),
+      ...(input.citationTokens ? { citationTokens: input.citationTokens.slice(0, 2000) } : {}),
       ...(llm.dropped > 0 ? { llmCallsDropped: llm.dropped } : {}),
     };
     const existingMetadata = existingRow?.metadata;

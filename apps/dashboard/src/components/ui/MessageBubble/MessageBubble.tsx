@@ -1482,6 +1482,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       conversationId={message.conversationId}
                     />
                   )}
+                  {afterTextContent}
                 </>
               ) : isForwardedMessage && forwardedMessageData ? (
                 // Forwarded message display (parsed from XML)

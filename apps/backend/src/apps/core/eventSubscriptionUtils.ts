@@ -11,6 +11,7 @@ import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import { externalBody, type ExternalResponse } from '@/services/encryption/egress';
 import crypto from 'crypto';
 import { repositories } from '@/database/repositories';
+import { agentInstallsForUsers, dispatchAgentEvent } from '@/claw/events';
 
 const installedAppsRepository = new InstalledAppsRepository();
 
@@ -140,7 +141,38 @@ export async function handleEventSubscriptionsForUsers(
         return;
     }
 
-    const installedAppsWithWebhooks = await installedAppsRepository.findWithWebhooksByUserIds(userIds);
+    const senderUserId = 'userId' in event.payload ? event.payload.userId : undefined;
+
+    // Claw agents (apps with an AGENT bot): delivered to claw-auth with a Spaces-signed,
+    // body-bound event token (claw/events.ts), never the app webhook + signing secret.
+    const agentUserIds = new Set<string>();
+    try {
+        const agents = await agentInstallsForUsers(userIds);
+        for (const agent of agents) agentUserIds.add(agent.botUserId);
+        agents
+            .filter((agent) => agent.botUserId !== senderUserId)
+            .map(async (agent) => {
+                try {
+                    await dispatchAgentEvent(agent, event);
+                } catch (error) {
+                    logger.error('Failed to deliver event to Claw agent', {
+                        appId: agent.appId,
+                        eventType: event.eventType,
+                        error: error instanceof Error ? error.message : String(error),
+                    });
+                }
+            });
+    } catch (error) {
+        logger.error('Failed to resolve Claw agent recipients', {
+            eventType: event.eventType,
+            error: error instanceof Error ? error.message : String(error),
+        });
+    }
+
+    // Normal apps only: an agent never gets the HMAC webhook, even with an old webhookUrl set.
+    const installedAppsWithWebhooks = await installedAppsRepository.findWithWebhooksByUserIds(
+        userIds.filter((id) => !agentUserIds.has(id)),
+    );
 
     const appsWithValidWebhooks = installedAppsWithWebhooks.filter(
         app => app.webhookUrl && isValidUrl(app.webhookUrl)

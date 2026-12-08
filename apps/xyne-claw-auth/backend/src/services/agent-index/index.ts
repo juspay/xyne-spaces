@@ -9,7 +9,7 @@
  * `bank.ts` owns bank identity and the one-time configuration that makes the
  * bank a plain vector store rather than a fact store.
  */
-export { agentIndexBankConfig, agentIndexBankId, ensureAgentIndexBank, memory, resetBankCache } from "./bank.js";
+export { agentIndexBankConfig, agentIndexBankId, ensureAgentIndexBank, memory } from "./bank.js";
 export {
   renderAgentBlobs,
   isIndexable,

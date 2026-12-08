@@ -58,6 +58,7 @@ import type { FocusPosition } from '@tiptap/react';
 import type { MentionResult } from '@xyne/shared';
 import { getSlashCommandArtifactDefinition } from '@xyne/shared';
 import { sendMessage, type ConversationRef, type PendingAttachment } from '@xyne/shared/messages';
+import { agentRunApproval } from '../../../services/claw/clawAgentApproval';
 import { useCanCreateTicket } from '../../../hooks/usePermissions';
 import { mutators } from '../../../zero/mutators';
 import {
@@ -899,7 +900,7 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
     );
 
     const handleSendMessage = useCallback(
-      (_plainText: string, html: string, files: File[]): void => {
+      async (_plainText: string, html: string, files: File[]): Promise<void> => {
         if (twinEdit) {
           if (isOffline) {
             toast.warning("You're offline", {
@@ -1136,12 +1137,19 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
               ...(a.width !== null && { width: a.width }),
               ...(a.height !== null && { height: a.height }),
             }));
+            // Tagging a Claw agent starts its run: this browser approves it (clawAgentApproval.ts).
+            const clawRunApproval = await agentRunApproval(
+              zero as Parameters<typeof agentRunApproval>[0],
+              processedHtml,
+              conversationId,
+            );
             sendMessage(zero as Parameters<typeof sendMessage>[0], threadRef, {
               content: processedHtml,
               type: MessageType.USER,
               messageId: newMessageId,
               timestamp: messageCreatedAt,
               alsoSendToChannel,
+              ...(clawRunApproval && { clawRunApproval }),
               ...(replyAttachments.length > 0 && { attachments: replyAttachments }),
             });
             saveDraft(lookupId, '', '');
@@ -1209,12 +1217,18 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
               ...(a.width !== null && { width: a.width }),
               ...(a.height !== null && { height: a.height }),
             }));
+            const clawRunApproval = await agentRunApproval(
+              zero as Parameters<typeof agentRunApproval>[0],
+              processedHtml,
+              newConversationId,
+            );
             sendMessage(zero as Parameters<typeof sendMessage>[0], channelRef, {
               content: processedHtml,
               type: MessageType.USER,
               conversationId: newConversationId,
               messageId: newMessageId,
               timestamp: messageCreatedAt,
+              ...(clawRunApproval && { clawRunApproval }),
               ...(pendingAttachments.length > 0 && { attachments: pendingAttachments }),
               ...(entityLinkScope && {
                 entityLinkContext: {

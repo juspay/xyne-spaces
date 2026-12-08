@@ -28,10 +28,6 @@ export function extractTopLevelString(obj: Record<string, unknown>, keys: string
   return "";
 }
 
-export function joinNonEmpty(parts: (string | undefined | null)[], sep = "\n"): string {
-  return parts.filter((p): p is string => typeof p === "string" && p.trim().length > 0).join(sep);
-}
-
 /**
  * Uniform turn model shared by the OpenCode and Codex parsers.
  *

@@ -468,7 +468,7 @@ export function AgentDetailRightColumn({
             />
           )}
           {activeTab === "scheduled-jobs" && (
-            <ScheduledJobsTab jobs={scheduledJobs} onJobsChange={onJobsChange} />
+            <ScheduledJobsTab jobs={scheduledJobs} onJobsChange={onJobsChange} agentId={agent.id} userId={userId} />
           )}
           {activeTab === "workflows" && (
             <WorkflowsTab

@@ -8,8 +8,8 @@
  * Stale detection: lock is stale if owning PID is dead OR lock is >5 minutes old.
  * Cleanup: registered on SIGINT/SIGTERM/exit.
  */
-import { existsSync, rmSync } from "node:fs";
-import { open, rm, writeFile } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { open, rm } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { mkdirSync } from "node:fs";
 

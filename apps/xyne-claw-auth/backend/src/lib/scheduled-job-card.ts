@@ -4,6 +4,7 @@ import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { SpacesApiError, spacesAppFetch, spacesAppFetchMultipart } from "./spaces-api.js";
+import type { BotRef } from "./spaces-bot.js";
 
 const log = createLogger("scheduled-job-card");
 
@@ -20,7 +21,8 @@ export interface JobCardTarget {
   channelId: string;
   workspaceId: string;
   spacesAppUserId: string;
-  appToken: string;
+  /** The agent's bot, which posts the card and results. */
+  bot: BotRef;
 }
 
 export interface JobCardJob {
@@ -173,7 +175,7 @@ async function postCard(target: JobCardTarget, markdownText: string): Promise<Jo
       workspaceId: target.workspaceId,
       metadata: { contentFormat: "markdown" },
     },
-    target.appToken,
+    target.bot,
   )) as { messageId?: string; conversationId?: string } | null;
   if (!resp?.messageId || !resp.conversationId) return null;
   return { channelId: target.channelId, conversationId: resp.conversationId, messageId: resp.messageId };
@@ -189,7 +191,7 @@ async function editCard(target: JobCardTarget, ref: JobCardRef, markdownText: st
       userId: target.spacesAppUserId,
       metadata: { contentFormat: "markdown" },
     },
-    target.appToken,
+    target.bot,
   );
 }
 
@@ -209,7 +211,7 @@ async function postReply(
     form.append("workspaceId", target.workspaceId);
     form.append("markdownText", delivery.markdownText);
     form.append("metadata", JSON.stringify({ contentFormat: "markdown" }));
-    const resp = (await spacesAppFetchMultipart("/files/filesUpload", form, target.appToken)) as { messageId?: string } | null;
+    const resp = (await spacesAppFetchMultipart("/files/filesUpload", form, target.bot)) as { messageId?: string } | null;
     return resp?.messageId;
   }
   const resp = (await spacesAppFetch(
@@ -222,7 +224,7 @@ async function postReply(
       workspaceId: target.workspaceId,
       metadata: { contentFormat: "markdown" },
     },
-    target.appToken,
+    target.bot,
   )) as { messageId?: string } | null;
   return resp?.messageId;
 }
