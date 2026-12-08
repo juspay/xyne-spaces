@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { withWorkspaceScope } from '@/database/tenant/context';
+import type { DbTx } from '@/database/db';
 
 /**
  * THE ONLY WAY to change tickets.lastEmailAt after the ticket is created.
@@ -16,7 +17,7 @@ import { withWorkspaceScope } from '@/database/tenant/context';
  * Pass a transaction client to make both writes atomic.
  */
 export async function advanceLastEmailAt(
-  client: Prisma.TransactionClient,
+  client: DbTx,
   target: { ticketId: string } | { conversationId: string },
   lastEmailAt: Date,
 ): Promise<void> {

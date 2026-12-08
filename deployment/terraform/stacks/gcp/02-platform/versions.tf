@@ -1,18 +1,18 @@
 terraform {
-  required_version = ">= 1.6.0"
+  required_version = "1.17.0"
 
   required_providers {
     google = {
       source  = "hashicorp/google"
-      version = "~> 6.20"
+      version = "6.50.0"
     }
     kubernetes = {
       source  = "hashicorp/kubernetes"
-      version = "~> 2.35"
+      version = "2.38.0"
     }
     helm = {
       source  = "hashicorp/helm"
-      version = "~> 2.17"
+      version = "2.17.0"
     }
   }
 }

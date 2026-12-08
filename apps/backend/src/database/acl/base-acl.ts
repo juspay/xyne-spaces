@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client'
+import type { Db } from '@/database/db';
 
 /** Who is asking. Resolved from the request/context and handed to every table ACL. */
 export interface ACLContext {
@@ -24,7 +24,7 @@ export class BaseQueryACL<
 > {
   constructor(
     protected readonly ctx: ACLContext,
-    protected readonly prisma: PrismaClient,
+    protected readonly prisma: Db,
   ) {}
 
   /**

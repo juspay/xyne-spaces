@@ -1,4 +1,3 @@
-import type { PrismaClient } from '@prisma/client';
 import {
   AccessType,
   ChannelRole,
@@ -20,6 +19,7 @@ import {
 import { canonicalizeRepositoryUrl } from './canonicalizeRepositoryUrl';
 import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
+import type { Db } from '@/database/db';
 
 export interface SandboxProfileRoles {
   clawAdmin: boolean;
@@ -68,7 +68,7 @@ interface WorkspaceRepo {
   canonicalUrl: string | null;
 }
 
-async function loadRoles(db: PrismaClient, actor: SdlcActor) {
+async function loadRoles(db: Db, actor: SdlcActor) {
   const [clawAdmin, sdlcAdmin, repos, adminLinks] = await Promise.all([
     isClawAdminUser(actor.userId),
     hasSdlcAdmin(actor.userId),
@@ -126,7 +126,7 @@ function overview(config: SandboxProfileConfig): SandboxProfileConfig {
 }
 
 export async function listSandboxProfiles(
-  db: PrismaClient,
+  db: Db,
   actor: SdlcActor
 ): Promise<SdlcSandboxProfileList> {
   const [{ roles, repos, adminRepoIds }, profiles] = await Promise.all([
@@ -154,7 +154,7 @@ export async function listSandboxProfiles(
 }
 
 async function editableProfile(
-  db: PrismaClient,
+  db: Db,
   actor: SdlcActor,
   key: string
 ): Promise<ClawSandboxProfile> {
@@ -170,7 +170,7 @@ async function editableProfile(
 }
 
 export async function createSandboxProfile(
-  db: PrismaClient,
+  db: Db,
   actor: SdlcActor,
   input: { repoId: string; key: string; config: SandboxProfileConfig }
 ): Promise<void> {
@@ -191,7 +191,7 @@ export async function createSandboxProfile(
 }
 
 export async function updateSandboxProfile(
-  db: PrismaClient,
+  db: Db,
   actor: SdlcActor,
   key: string,
   config: SandboxProfileConfig
@@ -208,7 +208,7 @@ export async function updateSandboxProfile(
 }
 
 export async function setSandboxProfileEnabled(
-  db: PrismaClient,
+  db: Db,
   actor: SdlcActor,
   key: string,
   enabled: boolean
@@ -224,7 +224,7 @@ export async function setSandboxProfileEnabled(
 
 /** Built-ins only (so claw admins only): back to the code version. */
 export async function resetSandboxProfile(
-  db: PrismaClient,
+  db: Db,
   actor: SdlcActor,
   key: string
 ): Promise<void> {

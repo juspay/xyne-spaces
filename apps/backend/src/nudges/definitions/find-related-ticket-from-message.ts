@@ -24,8 +24,10 @@ import type {
   NudgeCandidate,
   NudgeDefinition,
 } from '../types';
-import { isEligibleMessage, buildMessageNudgeContext } from './helpers';
+import { isEligibleMessage, buildMessageNudgeContext, nudgeText, readNudgeMessageText } from './helpers';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
+import { sealedJson, shaped } from '@/services/llm/sealedPrompt';
+import { UnreadableString } from '@xyne/spec';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -53,6 +55,8 @@ type SearchTicketsArgs = {
 
 type NudgeToolContext = {
   senderId: string;
+  /** The workspace whose keys the sealed ticket titles in a tool result are under. */
+  workspaceId: string;
 };
 
 function createSearchTicketsTool(): Tool<SearchTicketsArgs, NudgeToolContext> {
@@ -85,7 +89,11 @@ function createSearchTicketsTool(): Tool<SearchTicketsArgs, NudgeToolContext> {
             ticketId: r.id,
             title: r.title,
             status: r.searchContext?.ticketStatus || r.metadata.status || 'UNKNOWN',
-            description: (r.context || '').slice(0, 200),
+            // Hit text can be sealed: it is cut inside the compose that builds the result JSON.
+            description:
+              r.context instanceof UnreadableString
+                ? shaped(r.context, { maxLength: 200 })
+                : (r.context || '').slice(0, 200),
             relevance: r.relevanceScore,
             channelId: r.searchContext?.channelId || '',
           }));
@@ -99,7 +107,8 @@ function createSearchTicketsTool(): Tool<SearchTicketsArgs, NudgeToolContext> {
           return 'No tickets found matching the query.';
         }
 
-        return JSON.stringify(tickets, null, 2);
+        // Ticket titles in search results are sealed: the JSON is built by a compose.
+        return await sealedJson(tickets, { workspaceId: context.workspaceId, indent: 2 });
       } catch (error) {
         logger.warn('[FIND_RELATED_TICKET] search_tickets tool error', {
           error: error instanceof Error ? error.message : String(error),
@@ -185,16 +194,22 @@ async function runRelatedTicketAgent(
   }
   const provider = makeLiteLLMProvider(credential.baseUrl, credential.apiKey);
 
-  const userInput = {
-    message: {
-      id: context.message.messageId,
-      text: context.message.messageText,
-      channel_id: context.message.channelId,
+  // Message bodies are sealed: the event no longer carries the text, so it is re-read by id,
+  // and the input is built as JSON by a compose (HTML stripped there), one sealed value.
+  const current = await readNudgeMessageText(context.message.messageId);
+  const userInput = await sealedJson(
+    {
+      message: {
+        id: context.message.messageId,
+        text: current.text,
+        channel_id: context.message.channelId,
+      },
+      recent_thread_messages: context.threadMessages.slice(-5).map((m) => ({
+        text: nudgeText(m.content),
+      })),
     },
-    recent_thread_messages: context.threadMessages.slice(-5).map((m) => ({
-      text: m.content,
-    })),
-  };
+    { workspaceId: current.workspaceId ?? '', indent: 2 },
+  );
 
   const tools = [createSearchTicketsTool()];
 
@@ -208,9 +223,9 @@ async function runRelatedTicketAgent(
   const initialState: RunState<NudgeToolContext> = {
     runId: generateRunId(),
     traceId: generateTraceId(),
-    messages: [{ role: 'user', content: JSON.stringify(userInput, null, 2) }],
+    messages: [{ role: 'user', content: userInput }],
     currentAgentName: 'FindRelatedTicketAgent',
-    context: { senderId: context.message.senderId },
+    context: { senderId: context.message.senderId, workspaceId: current.workspaceId ?? '' },
     turnCount: 0,
   };
 

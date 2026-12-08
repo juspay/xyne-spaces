@@ -93,7 +93,7 @@ class SocialMediaService {
         workspaceId: params.workspaceId,
         type: EmailType.DEFAULT,
       },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
     });
     if (!inboundEmail) throw new Error('Conversation not found');
 

@@ -1,8 +1,9 @@
 import { transaction } from '../base';
 import { JiraIssue, JiraUser, db, mapPriority, mapJiraIssueTypeToTicketType, JiraMigrationImportService } from '@/services/jiraMigrationImportService';
-import { TicketStatusV2, MessageType, buildInitialMessageMd, type InitialMessageSummary, ConversationParticipation, serializeTicketMd, type TicketCardSummary, MessageDirection, ExternalEntityType } from '@xyne/shared';
+import { TicketStatusV2, MessageType, buildInitialMessageMd, type InitialMessageSummary, ConversationParticipation, MessageDirection, ExternalEntityType } from '@xyne/shared';
 import { randomUUID } from 'crypto';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
+import { composeTicketMd } from '@/utils/ticketMd';
 
 
 export function processIssuesChunkTx(generatedConversationId: string, channel: any, resolvedReporterId: string, initialMessageId: string, workspaceId: string, createdAt: Date, initialTicketMessageSenderId: any, rootMessageContent: string, project: any, issue: JiraIssue, self: JiraMigrationImportService, summary: any, description: string, fallbackUserId: any, assignee: JiraUser | undefined, resolvedAssigneeId: string, board: any, stageMatch: { stageName: string; statusV2: TicketStatusV2; }, externalSourceId: string) {
@@ -111,22 +112,8 @@ export function processIssuesChunkTx(generatedConversationId: string, channel: a
   	                tx as any,
   	              );
 
-                const ticketMd = serializeTicketMd({
-                  id: createdTicket.id,
-                  title: createdTicket.title,
-                  description: createdTicket.description,
-                  statusV2: createdTicket.statusV2 as TicketCardSummary['statusV2'],
-                  priority: createdTicket.priority as TicketCardSummary['priority'],
-                  assignedTo: createdTicket.assignedTo ?? null,
-                  createdBy: createdTicket.createdBy,
-                  createdAt: createdTicket.createdAt.getTime(),
-                  eta: createdTicket.eta ? createdTicket.eta.getTime() : null,
-                  xyneId: createdTicket.xyneId,
-                  stageName: createdTicket.stageName,
-                  ticketType: createdTicket.ticketType ?? null,
-                  channelId: createdTicket.channelId,
-                  conversationId: createdTicket.conversationId,
-                });
+                // ticket_md carries the sealed description: composed (ticketMdTemplate), never built here.
+                const ticketMd = await composeTicketMd(createdTicket);
 
                 await tx.conversation.update({
                   where: { conversationId: generatedConversationId },

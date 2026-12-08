@@ -15,6 +15,7 @@ import { ExternalSourceRepository } from '@/database/repositories/externalSource
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
 import { seedSyncCursor } from '@/services/syncCursorRecovery';
+import { config } from '@/config/env';
 
 export class GmailWatchProvider extends BaseWatchProvider {
   readonly name = 'gmail';
@@ -68,6 +69,9 @@ export class GmailWatchProvider extends BaseWatchProvider {
    * Since users.watch() is idempotent and cheap, we renew ALL active sources.
    */
   async findExpiring(_beforeDate: Date): Promise<SubscriptionRecord[]> {
+    // Poll mode has no watches.
+    if (config.google.pubsubDeliveryMode === 'poll') return [];
+
     const sources = await this.externalSourceRepo.findAll({
       sourceType: { in: [ExternalSourcePlatform.GOOGLE, 'google-channel-email'] },
       isActive: true,

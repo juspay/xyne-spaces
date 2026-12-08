@@ -11,7 +11,7 @@ import {
   toTypedFormEntityValue,
 } from '../utils/formEntityValueColumns.js';
 import { zql } from './builder.js';
-import { mutatorContracts } from '../enc-contracts/mutator-contracts.js';
+import { mutatorContracts } from '@xyne/spec';
 
 export type BranchableMutatorField = {
   fieldName: string;
@@ -212,6 +212,10 @@ async function assertDocAttachmentBound(
     throw new Error('Attachment is not bound to this form value');
   }
 }
+
+/** The value createV3 / updateV2 were given: textValue for a STRING field, else newValue. */
+export const newValueOf = (args: { newValue: string[]; textValue?: string | null | undefined }): string[] =>
+  args.textValue === undefined ? args.newValue : args.textValue ? [args.textValue] : [];
 
 export type CreateFormEntityValueInput = {
   workspaceId: string;

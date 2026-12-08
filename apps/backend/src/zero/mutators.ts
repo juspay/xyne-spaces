@@ -1,4 +1,5 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
+import { canvasAuthService } from '@/services/canvasAuthService';
 import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
 import { buildAutomationMetadata, parseAutomationMetadata } from '../automations/types/workflow-adapter';
@@ -110,12 +111,9 @@ import {
   withSlashCommandArtifactClosedMetadata,
 } from '@xyne/shared';
 import { ConnectEntityType } from '@xyne/shared';
-import type { ExtractorOutput } from '@xyne/shared';
-import { forwardedMessageEditTemplate, forwardedMessageTemplate, repliesMdAddReplierTemplate } from '@xyne/shared';
-import {
-  derive,
-} from '@xyne/shared';
-import { SDLC_HUB_KNOWLEDGE_FOLDER } from '@xyne/shared';
+import type { ExtractorOutput } from '@xyne/spec';
+import { forwardedMessageEditTemplate, forwardedMessageTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { derive } from '@xyne/spec';
 import { isSdlcTreeItemType, refileSdlcFolderEdges } from '@xyne/shared';
 import {
   ChannelPublishedEntityType,
@@ -141,9 +139,21 @@ import {
 } from '@xyne/shared';
 import {
   ATTACHMENT_STILL_UPLOADING,
+  checkCanvasContentWrite,
   isAttachmentUploaded,
   isAttachmentUploadInFlight,
+  isCanvasContentKeyed,
+  canvasVersionContent,
+  isCanvasMigrating,
 } from '@xyne/shared/zero/mutators';
+
+const isSealedText = (text: string): boolean => {
+  try {
+    return isEncryptedBlob(JSON.parse(text));
+  } catch {
+    return false;
+  }
+};
 import {
   validateFieldBranches,
   validateUniqueFieldNames,
@@ -153,11 +163,12 @@ import {
   writeFormEntityValueUpdate,
   deleteFormEntityValue,
   moveFormEntityValue,
+  toFormEntityText,
 } from './formsMutatorHelpers';
 import { v4 as uuidv4 } from 'uuid';
 import { defineContractMutator } from './encryptedMutation';
 import type { AnyTransaction, UnreadableTransaction } from './unreadableTransaction';
-import { composeSubTicketAnchorMd } from './mutation-sync/composeMd';
+import { composeSubTicketAnchorMd } from './mutation-sync/conversationMd';
 import { detectVcsProvider } from '@/utils/repoUrlParser';
 import { getStorageService } from '@/services/storage';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
@@ -180,14 +191,13 @@ import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
 import { releaseDevTicketNotifyService } from '@/services/release/releaseDevTicketNotifyService';
 import { EntitySequenceService } from '@/services/entitySequenceService';
-import { syncToYSweet } from '@/utils/ysweetUtils';
-import type { BlockNoteBlock } from '@/types/blockNoteTypes';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 
 import { nudgeRegistry } from '@/nudges/registry';
 import { initializeRotationForGroup } from '@/utils/rotationEngine';
 import { livekitService } from '@/services/liveKitService';
 import { evaluateAssignmentRule, AssignmentType } from '@/utils/assignmentEngine';
-import { syncUserWorkload } from '@/utils/workloadUtils';
+import { syncUserWorkload, syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
 import { calculateETADeadline, calculateWorkingDurationMs } from '@/utils/etaCalculation';
 import { DEFAULT_ROLE_NAME_TO_ENUM } from '@/utils/roleFrameworkUtils';
@@ -201,7 +211,14 @@ import { deleteVideoRenditions, isVideoMimetype } from '@/services/videoRenditio
 import { deliverDraftServerMessage } from '@/services/messageDeliveryService';
 import { organizationDomainService } from '@/services/organizationDomainService';
 // Data-driven visit versioning + ETA reset/continue decision for NON_LINEAR transitions.
-import { decideVisitVersion, foldFormRowsToValues } from '@/services/stageTransition/visitVersioning';
+import {
+  decideVisitVersion,
+  foldFormRowsToValues,
+  hashSubmittedText,
+  keepCaseOnlyEdits,
+  newestDrafts,
+  reconcileDrafts,
+} from '@/services/stageTransition/visitVersioning';
 import {
   executionOrchestrator,
   unifiedDMService,
@@ -210,7 +227,6 @@ import {
 
 import { generateKeyBetween } from 'fractional-indexing';
 import { zql } from './queries';
-import { hasGuestChannelAccess } from './acl/core/guest-access';
 import { hasProjectAdminAccess } from './acl/core/admin-access';
 import vespaClient from '@/vespa/client';
 import { fileSchema } from '@/vespa/src/types';
@@ -224,7 +240,7 @@ import { ensureFlowSkippedStage } from '@/services/flowStageTransitionRecovery';
 import { assertTicketUpdateAccess } from './acl/tables/tickets-acl';
 import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
 import { getEncryptionProvider } from '@/services/encryption';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { escapeHtml } from '@/utils/htmlEscape';
 
 function sortCallParticipantsForPreview<T extends {
@@ -733,32 +749,13 @@ async function assertCanvasChannelNotArchived(
 }
 
 
+/** The one edit rule of the socket, claw-auth and canvas.update. */
 async function hasCanvasVersionEditAccess(
-  tx: AnyTransaction,
+  _tx: AnyTransaction,
   canvas: { id: string; createdBy: string },
   userId: string,
 ): Promise<boolean> {
-  if (canvas.createdBy === userId) return true;
-
-  const participant = await tx.run(
-    zql.canvas_participants
-      .where('canvasId', canvas.id)
-      .where('role', 'IN', [CanvasRole.EDITOR, CanvasRole.OWNER])
-      .where(({ or, cmp, exists: ex }: any) =>
-        or(
-          cmp('userId', userId),
-          ex('userGroup', (ug: any) =>
-            ug.whereExists('userGroupMappings', (m: any) => m.where('userId', userId)),
-          ),
-          ex('channel', (ch: any) =>
-            ch.whereExists('participants', (cp: any) => cp.where('userId', userId)),
-          ),
-        ),
-      )
-      .one(),
-  );
-
-  return Boolean(participant);
+  return (await canvasAuthService.checkCanvasAccess(canvas.id, userId)).canEdit;
 }
 
 async function assertCanvasCommentEditAccess(
@@ -6869,15 +6866,16 @@ export function createMutators(
             }
           }
 
-          // Sync workload for statusV2 changes that affect active task count (async, non-blocking)
-          if (params.statusV2 !== undefined && params.statusV2 !== ticket.statusV2 && ticket.assignedTo && ticket.userGroupId && ticket.boardId) {
+          // Sync workload for statusV2 changes that affect active task count (async, non-blocking).
+          // That count moves for the people in the ticket's role slots as well as the assignee.
+          if (params.statusV2 !== undefined && params.statusV2 !== ticket.statusV2 && ticket.userGroupId && ticket.boardId) {
             const ACTIVE_STATUSES = ['TODO', 'STARTED'];
             const wasActive = ACTIVE_STATUSES.includes(ticket.statusV2);
             const isActive = ACTIVE_STATUSES.includes(params.statusV2);
             if (wasActive !== isActive) {
               asyncTasks.push(async () => {
                 try {
-                  await syncUserWorkload(ticket.assignedTo!, ticket.userGroupId!, ticket.boardId!, authData.sub);
+                  await syncWorkloadForTicket(ticket, authData.sub);
                 } catch (error) {
                   logger.error(`[Workload Sync] Failed after status change:`, error);
                 }
@@ -7198,6 +7196,17 @@ export function createMutators(
             isArchived: true,
             updatedAt,
             updatedBy: authData.sub,
+          });
+
+          // Archived tickets no longer count toward workload, so refresh the counts of the
+          // assignee and the people in its role slots now rather than leaving them stale until
+          // their next assignment evaluation.
+          asyncTasks.push(async () => {
+            try {
+              await syncWorkloadForTicket(ticket, authData.sub);
+            } catch (error) {
+              logger.error(`[Workload Sync] Failed after archiving ticket ${id}:`, error);
+            }
           });
 
           await tx.mutate.ticket_activities.insert({
@@ -9487,6 +9496,7 @@ export function createMutators(
             workspaceId: authData.workspaceId,
             id,
             title,
+            // a non-collaborative canvas (SDK v1 canvases.create) gets no key.
             content: content || [],
             channelId: resolvedChannelId,
             folderId,
@@ -10006,48 +10016,13 @@ export function createMutators(
       update: defineContractMutator(
         'canvas.update',
         async ({ tx, args: params }) => {
-          const getGuestSharedCanvasEditRole = async (
-            canvasId: string,
-          ): Promise<CanvasRole | null> => {
-            const requester = await tx.run(zql.users.where('id', authData.sub).one());
-            if (!requester || requester.role !== WorkspaceRole.GUEST) {
-              return null;
-            }
-
-            const guestCtx = {
-              userID: authData.sub,
-              workspaceId: requester.workspaceId,
-              role: requester.role,
-              orgRole: '',
-              memberId: '',
-            };
-
-            const sharedParticipants = await tx.run(
-              zql.canvas_participants.where('canvasId', canvasId),
-            );
-
-            let strongestRole: CanvasRole | null = null;
-            const roleRank = (role: CanvasRole | null): number =>
-              role === CanvasRole.OWNER ? 3 : role === CanvasRole.EDITOR ? 2 : role === CanvasRole.VIEWER ? 1 : 0;
-
-            for (const sharedParticipant of sharedParticipants) {
-              if (!sharedParticipant.channelId) continue;
-
-              const hasAccess = await hasGuestChannelAccess(
-                guestCtx,
-                tx,
-                sharedParticipant.channelId,
-              );
-              if (!hasAccess) continue;
-
-              if (roleRank(sharedParticipant.role) > roleRank(strongestRole)) {
-                strongestRole = sharedParticipant.role;
-              }
-            }
-
-            return strongestRole;
-          };
-
+          // before the row lock, so the lock is not held during the access reads.
+          // the same rule as the socket and claw-auth (hub knowledge channel admins included).
+          const { canEdit } = await canvasAuthService.checkCanvasAccess(params.id, authData.sub);
+          // hold the row, so the rev check below and the write see the same content.
+          if (params.content !== undefined && tx.location === 'server') {
+            await tx.dbTransaction.query('SELECT 1 FROM "canvases" WHERE "id" = $1 FOR UPDATE', [params.id]);
+          }
           // Verify user has edit access
           const canvas = await tx.run(zql.canvases.where('id', params.id).one());
           if (!canvas) {
@@ -10058,12 +10033,6 @@ export function createMutators(
             params.folderId !== undefined ||
             params.projectId !== undefined ||
             params.channelId !== undefined;
-
-          const participant = await tx.run(zql.canvas_participants
-            .where('canvasId', canvas.id)
-            .where('userId', authData.sub)
-            .one());
-          const guestSharedRole = await getGuestSharedCanvasEditRole(canvas.id);
 
           const currentFolder = canvas.folderId
             ? await tx.run(zql.canvas_folders.where('id', canvas.folderId).one())
@@ -10081,22 +10050,7 @@ export function createMutators(
             )
             : false;
 
-          const canEdit =
-            canvas.createdBy === authData.sub ||
-            (participant &&
-              (participant.role === CanvasRole.EDITOR || participant.role === CanvasRole.OWNER)) ||
-            guestSharedRole === CanvasRole.EDITOR ||
-            guestSharedRole === CanvasRole.OWNER;
-          const canvasFolder = canvas.folderId
-            ? await tx.run(zql.canvas_folders.where('id', canvas.folderId).one())
-            : null;
-          const knowledgeChannel =
-            canvasFolder?.name === SDLC_HUB_KNOWLEDGE_FOLDER && canvasFolder.channelId
-              ? await tx.run(zql.channels.where('id', canvasFolder.channelId).one())
-              : null;
-          const isHubKnowledge = knowledgeChannel?.type === ChannelType.SDLC;
-
-          if (!canEdit && !(isChannelAdmin && (isMoveOperation || isHubKnowledge))) {
+          if (!canEdit && !(isChannelAdmin && isMoveOperation)) {
             throw new Error('You do not have permission to edit this canvas');
           }
 
@@ -10146,13 +10100,19 @@ export function createMutators(
             collaborationCreatorName = creator?.name ?? null;
           }
 
+          const content = params.content === undefined ? undefined : checkCanvasContentWrite(canvas, params.content, params.baseRev);
+          // writing the migration marker is not an edit.
+          const markerOnly = isCanvasMigrating(params.content) && params.title === undefined;
+          // a Slack import's HTML copy goes once the content is sealed.
+          const { sourceHtml, ...metadataWithoutHtml } = (canvas.metadata ?? {}) as Record<string, unknown>;
+          const dropSourceHtml = sourceHtml !== undefined && isEncryptedBlob(content);
           await tx.mutate.canvases.update({
             id: canvas.id,
-            lastEditedBy: authData.sub,
-            lastEditedAt: params.timestamp,
+            ...(!markerOnly && { lastEditedBy: authData.sub, lastEditedAt: params.timestamp }),
             updatedAt: params.timestamp,
             ...(params.title !== undefined && { title: params.title }),
-            ...(params.content !== undefined && { content: params.content }),
+            ...(content !== undefined && { content: content as never }),
+            ...(dropSourceHtml && { metadata: metadataWithoutHtml as never }),
             ...(params.visibility !== undefined && { visibility: params.visibility }),
             ...(params.isCollaborative !== undefined && { isCollaborative: params.isCollaborative }),
             ...(params.folderId !== undefined && { folderId: params.folderId }),
@@ -10305,7 +10265,7 @@ export function createMutators(
     canvasComment: {
       createThread: defineContractMutator(
         'canvasComment.createThread',
-        async ({ tx, facts, args: { threadId, commentId, canvasId, blockId, anchorText, body, mentionedUserIds, timestamp } }) => {
+        async ({ tx, args: { threadId, commentId, canvasId, blockId, anchorText, body, mentionedUserIds, timestamp } }) => {
           await assertCanvasCommentEditAccess(
             tx,
             canvasId,
@@ -10315,14 +10275,17 @@ export function createMutators(
 
           // Slack Connect: inherit the parent canvas's connectId (null until backfilled).
           const canvas = await tx.run(zql.canvases.where('id', canvasId).one());
+          // an old bundle or an SDK call can send an unsealed anchorText.
+          if (anchorText && canvas && isCanvasContentKeyed(canvas) && !isSealedText(anchorText)) {
+            throw new Error('CANVAS_ANCHOR_NOT_SEALED: a keyed canvas takes only a sealed anchorText');
+          }
 
           await tx.mutate.canvas_comment_threads.insert({
             id: threadId,
             workspaceId: authData.workspaceId,
             canvasId,
             blockId,
-            // No facts means the anchor text was empty (or missing), as `anchorText || null` had it.
-            anchorText: facts.anchorText ? anchorText : null,
+            anchorText: anchorText || null,
             initialCommentId: commentId,
             commentCount: 1,
             status: CanvasCommentThreadStatus.OPEN,
@@ -10510,7 +10473,7 @@ export function createMutators(
     },
     canvasVersion: {
       save: defineContractMutator('canvasVersion.save',
-        async ({ tx, args: { id, canvasId, name, content, contentHash, timestamp } }) => {
+        async ({ tx, args: { id, canvasId, name, timestamp, ...sent } }) => {
           const canvas = await tx.run(zql.canvases.where('id', canvasId).one());
           if (!canvas) {
             throw new Error('Canvas not found');
@@ -10521,6 +10484,7 @@ export function createMutators(
           if (!canEdit) {
             throw new Error('You do not have permission to edit this canvas');
           }
+          const { content, contentHash } = canvasVersionContent(canvas, id, sent);
 
           const existingVersion = await tx.run(
             zql.canvas_versions
@@ -10593,6 +10557,8 @@ export function createMutators(
             throw new Error('You do not have permission to edit this canvas');
           }
 
+          // a collaborative canvas is restored by the browser, through its editor, whatever
+          // the version format; the server never writes its content.
           await tx.mutate.canvases.update({
             id: canvas.id,
             lastEditedBy: authData.sub,
@@ -10605,16 +10571,29 @@ export function createMutators(
             id: version.id,
             updatedAt: timestamp,
           });
-
-          if (canvas.isCollaborative) {
-            asyncTasks.push(async () => {
-              try {
-                await syncToYSweet(canvas.id, version.content as unknown as BlockNoteBlock[], authData.sub);
-              } catch (error) {
-                logger.error('[MUTATOR-CANVAS-VERSION-RESTORE] Failed to sync Y-Sweet:', error);
-              }
-            });
+        },
+      ),
+      reseal: defineContractMutator('canvasVersion.reseal',
+        async ({ tx, args: { id, content, contentHash, timestamp } }) => {
+          const version = await tx.run(zql.canvas_versions.where('id', id).one());
+          if (!version) {
+            throw new Error('Canvas version not found');
           }
+          const canvas = await tx.run(zql.canvases.where('id', version.canvasId).one());
+          if (!canvas) {
+            throw new Error('Canvas not found');
+          }
+          if (!(await hasCanvasVersionEditAccess(tx, canvas, authData.sub))) {
+            throw new Error('You do not have permission to edit this canvas');
+          }
+          // only plaintext → blob, so a crashed migration can resume and nothing goes back.
+          // only once the canvas has its key, or an editor could destroy a legacy history.
+          if (!isCanvasContentKeyed(canvas) || !isEncryptedBlob(content)) {
+            throw new Error('CANVAS_VERSION_RESEAL_REFUSED: only a plaintext version can be resealed, with a blob');
+          }
+          // A replay (Zero rebase, push retry) finds its own blob: no-op, never blob over blob.
+          if (isEncryptedBlob(version.content)) return;
+          await tx.mutate.canvas_versions.update({ id, content: content as never, contentHash, updatedAt: timestamp });
         },
       ),
     },
@@ -12543,6 +12522,26 @@ export function createMutators(
           await assertFormEntityValueWrites(tx, [write]);
         },
       ),
+      // createV3 / updateV2 cannot read a STRING field's text (see the contracts).
+      createV3: defineContractMutator('formEntityValue.createV3',
+        async ({ tx, args, facts }) => {
+          const write = await writeFormEntityValueCreate(tx, {
+            ...args,
+            text: toFormEntityText(args.textValue, facts.textValue),
+            workspaceId: authData.workspaceId,
+          });
+          await assertFormEntityValueWrites(tx, [write]);
+        },
+      ),
+      updateV2: defineContractMutator('formEntityValue.updateV2',
+        async ({ tx, args, facts }) => {
+          const write = await writeFormEntityValueUpdate(tx, {
+            ...args,
+            text: toFormEntityText(args.textValue, facts.textValue),
+          });
+          await assertFormEntityValueWrites(tx, [write]);
+        },
+      ),
       // Saves a whole form (e.g. a stage form) in one transaction. Use this instead of one
       // createV2/update per field whenever several values change together: branch fields are
       // validated after every value is written, so their order doesn't matter.
@@ -13730,9 +13729,7 @@ export function createMutators(
                   .related('items'),
               );
               // submittedValues = the frontend's guessed submission (version > maxVisitIndex).
-              const guessedRows = allFormValuesForVersioning.filter(
-                r => (r.version ?? 1) > maxVisitIndex,
-              );
+              const guessedRows = newestDrafts(allFormValuesForVersioning, maxVisitIndex);
               const submittedValues = foldFormRowsToValues(guessedRows, fieldIdToName);
               // latestValues = the prior visit's values (version === maxVisitIndex). Empty when
               // there is no prior visit (maxVisitIndex === 0).
@@ -13744,7 +13741,6 @@ export function createMutators(
               const {
                 newVersion: newVisitIndex,
                 existingEtaId,
-                isNewVersion,
                 rebaseEta,
               } = decideVisitVersion({
                 maxVersion: maxVisitIndex,
@@ -13818,38 +13814,12 @@ export function createMutators(
                 // newVisitIndex. Values at version <= maxVisitIndex are real prior visits and
                 // must never be moved or deleted — the old "updatedAt > prevLeftAt" heuristic
                 // could mis-flag them, collapsing two visits onto one version (lost submissions).
-                const staleValues = allFormValues.filter(
-                  fv =>
-                    (fv.version ?? 1) > maxVisitIndex &&
-                    (fv.version ?? 1) !== newVisitIndex,
-                );
-                for (const fv of staleValues) {
-                  const existingAtTarget = allFormValues.find(
-                    other =>
-                      other.id !== fv.id &&
-                      other.fieldId === fv.fieldId &&
-                      (other.version ?? 1) === newVisitIndex,
-                  );
-                  if (existingAtTarget) {
-                    // newVisitIndex is already occupied for this field. NEW version: the
-                    // occupant is a DIFFERENT visit's form — never overwrite it (leave this
-                    // guessed row at its own version). REUSE: the occupant is the identical
-                    // prior-visit row — delete the redundant guess and bump the survivor.
-                    if (!isNewVersion) {
-                      await deleteFormEntityValue(tx, fv.id);
-                      await moveFormEntityValue(tx, {
-                        id: existingAtTarget.id,
-                        updatedAt: now,
-                      });
-                    }
-                    continue;
-                  }
-                  await moveFormEntityValue(tx, {
-                    id: fv.id,
-                    version: newVisitIndex,
-                    updatedAt: now,
-                  });
-                }
+                const { deleteIds, moves } = reconcileDrafts(allFormValues, {
+                  maxVersion: maxVisitIndex,
+                  newVersion: newVisitIndex,
+                });
+                for (const id of deleteIds) await deleteFormEntityValue(tx, id);
+                for (const move of moves) await moveFormEntityValue(tx, { ...move, updatedAt: now });
               };
               // Always run: leftover guessed rows (version > maxVisitIndex) would otherwise
               // orphan at a version above the reused one, violating the unique constraint on
@@ -17303,10 +17273,11 @@ export function createMutators(
                   .sort((a, b) => b.stageEnteredAt - a.stageEnteredAt)[0]?.id ?? null);
 
           // submittedValues is fieldName → value (the UI sends it keyed by fieldName).
-          const submittedValues: Record<string, unknown> = formValues ?? {};
+          let submittedValues: Record<string, unknown> = formValues ?? {};
           // latestValues is the prior visit's stored form at maxVersion, folded to fieldName →
           // value. Empty (no prior visit / no form on this edge) → equality → reuse path.
           let latestValues: Record<string, unknown> = {};
+          let visitFormRows: Parameters<typeof keepCaseOnlyEdits>[0] = [];
           if (maxVersion > 0 && effectiveFormId) {
             const priorFormFields = await tx.run(
               zql.form_fields.where('formId', effectiveFormId).related('globalField'),
@@ -17320,12 +17291,23 @@ export function createMutators(
                 })
                 .filter((entry): entry is readonly [string, string] => entry !== null),
             );
+            submittedValues = hashSubmittedText(
+              submittedValues,
+              new Map(
+                priorFormFields.flatMap(f => {
+                  const name = f.globalField?.fieldName ?? f.fieldName;
+                  const type = f.globalField?.fieldType ?? f.fieldType;
+                  return name && type ? [[name, type] as const] : [];
+                }),
+              ),
+            );
             const priorRows = await tx.run(
               zql.form_entity_values
                 .where('entityId', ticketId)
                 .where('contextId', targetStage.id)
                 .related('items'),
             );
+            visitFormRows = priorRows.filter(r => fieldIdToName.has(r.fieldId));
             const rowsAtMaxVersion = priorRows.filter(r => (r.version ?? 1) === maxVersion);
             latestValues = foldFormRowsToValues(rowsAtMaxVersion, fieldIdToName);
           }
@@ -17333,6 +17315,7 @@ export function createMutators(
           const {
             newVersion: newVisitIndex,
             existingEtaId,
+            isNewVersion,
             rebaseEta,
           } = decideVisitVersion({
             maxVersion,
@@ -17427,6 +17410,27 @@ export function createMutators(
               createdAt: now,
               updatedBy: authData.sub,
             });
+          }
+
+          if (!isNewVersion) {
+            const { deleteIds, moves } = keepCaseOnlyEdits(visitFormRows, maxVersion);
+            // A pending approval for this stage owns the drafts.
+            const pendingRequest =
+              moves.length > 0 &&
+              (await tx.run(
+                zql.ticket_stage_requests
+                  .where('ticketId', ticketId)
+                  .where('stageId', targetStage.id)
+                  .where('status', 'IN', [
+                    TicketStageRequestStatus.DRAFT,
+                    TicketStageRequestStatus.SUBMITTED,
+                  ])
+                  .one(),
+              ));
+            if (!pendingRequest) {
+              for (const id of deleteIds) await deleteFormEntityValue(tx, id);
+              for (const move of moves) await moveFormEntityValue(tx, { ...move, updatedAt: now });
+            }
           }
 
           const etaCtx = await loadZeroEtaContext(tx, {

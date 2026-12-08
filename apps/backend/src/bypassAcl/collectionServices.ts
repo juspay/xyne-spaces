@@ -1,8 +1,8 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
 import type { DriveImportJobData } from '@/services/driveImport/driveImportWorker';
 import { asService, rawQuery } from './base';
+import type { Db, DbTx } from '@/database/db';
 
-type CollectionClient = PrismaClient | Prisma.TransactionClient;
+type CollectionClient = Db | DbTx;
 
 /**
  * Relocated from collectionRepository. A recursive CTE Prisma cannot express; the workspace

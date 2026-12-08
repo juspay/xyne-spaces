@@ -27,8 +27,11 @@ RUN corepack enable && corepack prepare pnpm@10.15.0 --activate
 WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY packages/shared/package.json           packages/shared/
+COPY packages/spec/package.json        packages/spec/
+COPY packages/transform/package.json        packages/transform/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
+COPY packages/litellm-client/package.json   packages/litellm-client/
 COPY packages/secrets-vault/package.json    packages/secrets-vault/
 COPY apps/backend/package.json              apps/backend/
 COPY apps/backend/eslint-rules/package.json apps/backend/eslint-rules/
@@ -39,10 +42,13 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 # COPY below do that work instead.
     pnpm install --frozen-lockfile --prod=false --ignore-scripts --filter xyne-spaces-backend...
 COPY packages/shared        packages/shared
+COPY packages/spec     packages/spec
+COPY packages/transform     packages/transform
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
+COPY packages/litellm-client packages/litellm-client
 COPY packages/secrets-vault packages/secrets-vault
-RUN pnpm --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/secrets-vault run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/litellm-client --filter @xyne/secrets-vault run build
 COPY apps/backend apps/backend
 RUN ln -s /repo/apps/backend /app
 WORKDIR /repo/apps/backend

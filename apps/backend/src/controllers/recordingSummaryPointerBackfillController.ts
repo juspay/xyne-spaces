@@ -1,5 +1,9 @@
-import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
+import { ContractError, controller } from '@/framework/api';
+import { resourceAccess } from '@/framework/dashboardAccess';
+import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import {
@@ -70,6 +74,9 @@ type CandidateCall = {
   externalId: string;
   metadata: Prisma.JsonValue;
 };
+
+/** The backfill admins (TICKET-MIGRATION admin), as backfillMountGuard and the router's own check required. */
+const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
 
 type LinkablePair = {
   call: CandidateCall;
@@ -239,23 +246,22 @@ export class RecordingSummaryPointerBackfillController {
    * is what stops each new request re-scanning the rows that have no canvas and
    * never will.
    */
-  static run = async (req: Request, res: Response): Promise<void> => {
-    const options = RecordingSummaryPointerBackfillController.buildOptions(req.body);
+  static run = controller(api.admin.recordingPointerBackfill.run, { checks: backfillAdmin }, async (input) => {
+    const options = RecordingSummaryPointerBackfillController.buildOptions(input.body);
     const startedAt = Date.now();
 
     logger.info(`${TAG} started`, { ...options });
 
     try {
-      const result = await runRecordingSummaryPointerBackfill(options, startedAt);
-      res.json(result);
+      return await runRecordingSummaryPointerBackfill(options, startedAt);
     } catch (error) {
       logger.error(`${TAG} failed`, {
         error: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       });
-      res.status(500).json({ success: false, error: 'Recording pointer backfill failed' });
+      throw new ContractError(500, { success: false, error: 'Recording pointer backfill failed' });
     }
-  };
+  });
 
   /**
    * GET /api/admin/recording-pointer-backfill/status
@@ -263,15 +269,14 @@ export class RecordingSummaryPointerBackfillController {
    * have no canvas to link and never will (no transcript, or a short summary
    * only), which is why the two differ.
    */
-  static status = async (_req: Request, res: Response): Promise<void> => {
+  static status = controller(api.admin.recordingPointerBackfill.status, { checks: backfillAdmin }, async () => {
     try {
-      const result = await getRecordingSummaryPointerBackfillStatus();
-      res.json(result);
+      return await getRecordingSummaryPointerBackfillStatus();
     } catch (error) {
       logger.error(`${TAG} status failed`, {
         error: error instanceof Error ? error.message : String(error),
       });
-      res.status(500).json({ success: false, error: 'Failed to read backfill status' });
+      throw new ContractError(500, { success: false, error: 'Failed to read backfill status' });
     }
-  };
+  });
 }

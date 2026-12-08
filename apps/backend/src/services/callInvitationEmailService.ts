@@ -1,14 +1,26 @@
-import { Prisma } from '@prisma/client';
-import { renderCallInvitationHtml, buildCallInvitationIcs } from '@xyne/shared';
+import { renderCallInvitationHtml } from '@xyne/shared';
+import { buildCallInvitationIcs } from '@xyne/transform';
+import { callInvitationHtmlTemplate, callInvitationIcsTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+import {
+  concatMailText,
+  escapeHtmlMailText,
+  mailTextParts,
+  plainMailText,
+  type MailText,
+} from '@/services/email/sealedMail';
 import { repositories } from '@/database/repositories';
 import { emailService } from '@/services/emailService';
 import { sanitizeEmailBodyHtml } from '@/utils/contentUtils';
 import { logger } from '@/utils/logger';
 import { normalizeEmailList } from '@/utils/email';
+import type { DbTx } from '@/database/db';
 
 export interface CallInvitationParams {
   externalId: string;
-  callTitle: string;
+  /** Call.title is sealed; it goes into the mail (subject, HTML, ICS) as it is. */
+  callTitle: string | UnreadableString;
   startsAt: Date;
   endsAt: Date;
   organizerUserId: string;
@@ -23,6 +35,16 @@ export interface CallInvitationParams {
   };
 }
 
+/** The title shown when the mail must be stored without the sealed one (Email.body is not sealed). */
+const GENERIC_INVITE_TITLE = 'Scheduled call';
+
+/** A box from a compose (it never answers `unchanged`: no current value is passed). */
+async function composed(result: Promise<{ unchanged: true } | { unchanged: false; value: UnreadableString }>): Promise<UnreadableString> {
+  const r = await result;
+  if (r.unchanged) throw new Error('compose returned no value');
+  return r.value;
+}
+
 async function buildInvitationPayload(params: CallInvitationParams) {
   const [organizer, call] = await Promise.all([
     repositories.users.findById(params.organizerUserId),
@@ -32,15 +54,15 @@ async function buildInvitationPayload(params: CallInvitationParams) {
     throw new Error(`Stored roomLink not found for call ${params.externalId}`);
   }
 
-  const title = params.invitation.title || params.callTitle;
+  const title: MailText = params.invitation.title || params.callTitle;
   const organizerName =
     params.invitation.organizerName || organizer?.name || organizer?.email || 'A colleague';
   const organizerEmail = params.invitation.organizerEmail || organizer?.email || '';
   const timezone = params.invitation.timezone || 'UTC';
   const joinUrl = call.roomLink;
+  const userBodyHtml = sanitizeEmailBodyHtml(params.invitation.bodyHtml);
 
-  const renderedBody = renderCallInvitationHtml({
-    title,
+  const htmlInput = {
     startsAt: params.startsAt,
     endsAt: params.endsAt,
     timezone,
@@ -48,41 +70,86 @@ async function buildInvitationPayload(params: CallInvitationParams) {
     organizerEmail,
     ...(params.invitation.orgName && { orgName: params.invitation.orgName }),
     joinUrl,
-    userBodyHtml: sanitizeEmailBodyHtml(params.invitation.bodyHtml),
-  });
-
-  const ics = buildCallInvitationIcs({
+    userBodyHtml,
+  };
+  const icsInput = {
     uid: params.externalId,
-    title,
     startsAt: params.startsAt,
     endsAt: params.endsAt,
     organizerName,
     organizerEmail,
     attendeeEmails: params.externalInvitees,
-    description: `You have been invited to "${title}" by ${organizerName}.`,
     joinUrl,
-  });
+  };
 
-  return { title, organizerName, organizerEmail, timezone, joinUrl, renderedBody, ics };
+  const plainTitle = plainMailText(title);
+  if (plainTitle !== null) {
+    const renderedBody = renderCallInvitationHtml({ ...htmlInput, title: plainTitle });
+    const ics = buildCallInvitationIcs({
+      ...icsInput,
+      title: plainTitle,
+      description: `You have been invited to "${plainTitle}" by ${organizerName}.`,
+    });
+    return { title, organizerName, organizerEmail, timezone, joinUrl, renderedBody, storedBody: renderedBody, ics };
+  }
+
+  // The call's title is sealed: the HTML and the ICS are built where it can be read.
+  const workspaceId = call.workspaceId;
+  const titleParts = mailTextParts(title);
+  const [renderedBody, ics] = await Promise.all([
+    composed(
+      composeSafe(
+        {
+          template: callInvitationHtmlTemplate,
+          inputs: {
+            ...htmlInput,
+            startsAt: params.startsAt.getTime(),
+            endsAt: params.endsAt.getTime(),
+            title: titleParts,
+            userBodyHtml: [userBodyHtml],
+          },
+        },
+        { workspaceId },
+      ),
+    ),
+    composed(
+      composeSafe(
+        {
+          template: callInvitationIcsTemplate,
+          inputs: {
+            ...icsInput,
+            startsAt: params.startsAt.getTime(),
+            endsAt: params.endsAt.getTime(),
+            stampedAt: Date.now(),
+            title: titleParts,
+          },
+        },
+        { workspaceId },
+      ),
+    ),
+  ]);
+  const storedBody = renderCallInvitationHtml({ ...htmlInput, title: GENERIC_INVITE_TITLE });
+  return { title, organizerName, organizerEmail, timezone, joinUrl, renderedBody, storedBody, ics, workspaceId };
 }
 
 export async function sendCallInvitationReply(
   params: CallInvitationParams & { conversationId: string },
-  tx?: Prisma.TransactionClient,
+  tx?: DbTx,
 ): Promise<void> {
   logger.info(
     `[sendCallInvitationReply] Starting call invitation reply | callExternalId=${params.externalId} conversationId=${params.conversationId} organizerUserId=${params.organizerUserId} invitees=${params.externalInvitees.length}`,
   );
 
-  const { title, organizerName, organizerEmail, timezone, joinUrl, renderedBody, ics } =
+  const { organizerName, organizerEmail, timezone, joinUrl, renderedBody, storedBody, ics } =
     await buildInvitationPayload(params);
 
+  // The title is not logged: it may be sealed.
   logger.info(
-    `[sendCallInvitationReply] Rendering invitation | title="${title}" organizer="${organizerName}" organizerEmail="${organizerEmail}" timezone=${timezone} joinUrl=${joinUrl}`,
+    `[sendCallInvitationReply] Rendering invitation | organizer="${organizerName}" organizerEmail="${organizerEmail}" timezone=${timezone} joinUrl=${joinUrl}`,
   );
 
   logger.info(
-    `[sendCallInvitationReply] Sending reply on conversation | conversationId=${params.conversationId} recipients=[${params.externalInvitees.join(', ')}] icsSize=${ics.length} bytes`,
+    `[sendCallInvitationReply] Sending reply on conversation | conversationId=${params.conversationId} recipients=[${params.externalInvitees.join(', ')}]`,
   );
 
   try {
@@ -90,9 +157,12 @@ export async function sendCallInvitationReply(
       {
         conversationId: params.conversationId,
         body: renderedBody,
+        storedBody,
         type: 'REPLY',
         to: params.externalInvitees,
-        fileAttachments: [{ name: 'invite.ics', contentType: 'text/calendar', content: ics }],
+        fileAttachments: [
+          { name: 'invite.ics', contentType: 'text/calendar', content: typeof ics === 'string' ? ics : { text: ics } },
+        ],
       },
       tx,
     );
@@ -117,32 +187,34 @@ export async function sendCallInvitationEmail(params: CallInvitationParams): Pro
     `[sendCallInvitationEmail] Starting standalone call invitation | callExternalId=${params.externalId} organizerUserId=${params.organizerUserId} invitees=${params.externalInvitees.length}`,
   );
 
-  const { title, organizerName, organizerEmail, timezone, joinUrl, renderedBody, ics } =
+  const { title, organizerName, organizerEmail, timezone, joinUrl, renderedBody, ics, workspaceId } =
     await buildInvitationPayload(params);
 
+  // The title is not logged: it may be sealed.
   logger.info(
-    `[sendCallInvitationEmail] Rendering invitation | title="${title}" organizer="${organizerName}" organizerEmail="${organizerEmail}" timezone=${timezone} joinUrl=${joinUrl}`,
+    `[sendCallInvitationEmail] Rendering invitation | organizer="${organizerName}" organizerEmail="${organizerEmail}" timezone=${timezone} joinUrl=${joinUrl}`,
   );
 
   // Import the generic email service factory for sending standalone emails
   const { emailService: genericEmailService } = await import('@/services/email/factory');
 
   logger.info(
-    `[sendCallInvitationEmail] Sending standalone invitation email | callExternalId=${params.externalId} recipients=[${params.externalInvitees.join(', ')}] icsSize=${ics.length} bytes`,
+    `[sendCallInvitationEmail] Sending standalone invitation email | callExternalId=${sanitizeForLog(params.externalId)} recipients=[${sanitizeForLog(params.externalInvitees.join(', '))}]`,
   );
 
   try {
     const result = await genericEmailService.sendEmail({
       to: params.externalInvitees,
-      subject: `Invitation: ${title}`,
+      subject: concatMailText('Invitation: ', title),
       html: renderedBody,
       attachments: [
         {
           filename: 'invite.ics',
-          content: ics,
+          content: typeof ics === 'string' ? ics : { text: ics },
           contentType: 'text/calendar',
         },
       ],
+      ...(workspaceId && { workspaceId }),
     });
 
     if (result.success) {
@@ -184,7 +256,8 @@ export interface CallChangeEmailParams {
   kind: CallChangeEmailKind;
   /** Any instance of the call; supplies the join link. */
   externalId: string;
-  callTitle: string;
+  /** Call.title is sealed; it goes into the mail as it is. */
+  callTitle: string | UnreadableString;
   startsAt: Date;
   endsAt: Date;
   timezone?: string | null | undefined;
@@ -193,8 +266,8 @@ export interface CallChangeEmailParams {
   /** Skipped entirely when there are more than MAX_INTERNAL_EMAIL_RECIPIENTS. */
   internalUserIds: string[];
   excludeUserIds?: string[];
-  /** Plain-text lines shown in the body (what changed). Escaped here. */
-  changeLines?: string[];
+  /** Plain-text lines shown in the body (what changed), maybe with sealed parts (an old title). Escaped here. */
+  changeLines?: MailText[];
   bodyHtml?: string;
 }
 
@@ -257,29 +330,60 @@ export async function sendCallChangeEmails(params: CallChangeEmailParams): Promi
   const timezone = resolveEmailTimezone(params.timezone || call?.timezone);
   const joinUrl = call?.roomLink ?? '';
   const lines = params.changeLines ?? [];
-  const userBodyHtml =
+  const userBodyHtml: MailText =
     params.kind === 'created' && params.bodyHtml
       ? sanitizeEmailBodyHtml(params.bodyHtml)
-      : `<ul style="margin:0;padding-left:20px">${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>`;
+      : concatMailText(
+          '<ul style="margin:0;padding-left:20px">',
+          lines.flatMap((l) => concatMailText('<li>', escapeHtmlMailText(l, escapeHtml), '</li>')),
+          '</ul>',
+        );
 
-  const html = renderCallInvitationHtml({
-    title: params.callTitle,
+  const htmlInput = {
     startsAt: params.startsAt,
     endsAt: params.endsAt,
     timezone,
     organizerName: organizer?.name || organizer?.email || 'A colleague',
     organizerEmail: organizer?.email ?? '',
     joinUrl,
-    userBodyHtml,
     heading: copy.heading,
     hideJoin: params.kind === 'cancelled' || !joinUrl,
-  });
+  };
+  const plainTitle = plainMailText(params.callTitle);
+  const plainBody = plainMailText(userBodyHtml);
+  let html: MailText;
+  if (plainTitle !== null && plainBody !== null) {
+    html = renderCallInvitationHtml({ ...htmlInput, title: plainTitle, userBodyHtml: plainBody });
+  } else if (call?.workspaceId) {
+    // A sealed title (or old title in a change line): the HTML is built where it can be read.
+    html = await composed(
+      composeSafe(
+        {
+          template: callInvitationHtmlTemplate,
+          inputs: {
+            ...htmlInput,
+            startsAt: params.startsAt.getTime(),
+            endsAt: params.endsAt.getTime(),
+            title: mailTextParts(params.callTitle),
+            userBodyHtml: mailTextParts(userBodyHtml),
+          },
+        },
+        { workspaceId: call.workspaceId },
+      ),
+    );
+  } else {
+    logger.error(
+      `[sendCallChangeEmails] Call not found, cannot build the mail | externalId=${sanitizeForLog(params.externalId)} kind=${params.kind}`,
+    );
+    return;
+  }
 
   const { emailService: genericEmailService } = await import('@/services/email/factory');
   const result = await genericEmailService.sendEmail({
     to: recipients,
-    subject: `${copy.subject}: ${params.callTitle}`,
+    subject: concatMailText(`${copy.subject}: `, params.callTitle),
     html,
+    ...(call?.workspaceId && { workspaceId: call.workspaceId }),
   });
   if (!result.success) {
     logger.error(

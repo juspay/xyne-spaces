@@ -1,9 +1,10 @@
-import { Request, Response } from 'express';
 import { ChannelRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
+import { ContractError, controller } from '@/framework/api';
 
 /**
  * Test-only fixture endpoints, mounted under /api/test/* only when
@@ -22,42 +23,38 @@ export class TestFixturesController {
    * uses -- so participant, channelUserStatus and channelStats.participantCount
    * all land the way the product writes them.
    */
-  addChannelParticipants = async (req: Request, res: Response): Promise<void> => {
+  addChannelParticipants = controller(api.test.channelParticipants, async (input) => {
     const requestId = `TEST_FIXTURE_PARTICIPANTS_${Date.now()}`;
 
     try {
       if (!config.isTestEnv) {
-        res.status(403).json({
+        throw new ContractError(403, {
           error: 'Forbidden',
           message: 'Test fixture endpoints are only available when NODE_ENV=test',
         });
-        return;
       }
 
-      const { channelId, emails } = req.body as { channelId?: unknown; emails?: unknown };
+      const { channelId, emails } = input.body as { channelId?: unknown; emails?: unknown };
 
       if (typeof channelId !== 'string' || !channelId) {
-        res.status(400).json({ error: 'Invalid request', message: 'channelId is required' });
-        return;
+        throw new ContractError(400, { error: 'Invalid request', message: 'channelId is required' });
       }
 
       if (!Array.isArray(emails) || emails.length === 0) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'Invalid request',
           message: 'emails must be a non-empty array',
         });
-        return;
       }
 
       const db = DatabaseClient.getInstance();
 
       const channel = await db.channel.findUnique({ where: { id: channelId } });
       if (!channel) {
-        res.status(404).json({
+        throw new ContractError(404, {
           error: 'Channel not found',
           message: `No channel with id ${channelId}`,
         });
-        return;
       }
 
       // Email is not unique on User (one row per workspace), so scope the
@@ -70,11 +67,10 @@ export class TestFixturesController {
       const found = new Set(users.map((u) => u.email));
       const missing = (emails as string[]).filter((email) => !found.has(email));
       if (missing.length > 0) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'Unknown user email(s)',
           message: `Not found in workspace ${channel.workspaceId}: ${missing.join(', ')}`,
         });
-        return;
       }
 
       for (const user of users) {
@@ -87,19 +83,20 @@ export class TestFixturesController {
           .join(', ')}`
       );
 
-      res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         message: 'Participants added',
         channelId,
         added: users.map((u) => ({ userId: u.id, email: u.email })),
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`[${requestId}] Failed to add channel participants:`, error);
 
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to add channel participants',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Internal server error',
       });
     }
-  };
+  });
 }

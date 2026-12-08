@@ -10,6 +10,11 @@ import { useAuth } from '../../../hooks/useAuth';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useCanvasConnectId } from '../../../hooks/useCanvasConnectId';
 import { useMentionSearch } from '../../../hooks/useMentionSearch';
+import {
+  renderCanvasCommentChannelReferences,
+  useCanvasCommentChannelNames,
+  useCanvasCommentChannelPicker,
+} from '../useCanvasCommentChannelPicker';
 import { useUsers } from '../../../hooks/useUsers';
 import { useZero } from '../../../hooks/useZero';
 import { queries } from '../../../zero/queries';
@@ -18,6 +23,8 @@ import { cn } from '../../../utils/classNames';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { logger, Event } from '../../../utils/logger';
 import { apiInstance } from '../../../services/clients/apiClient';
+import { anchorTextToStore } from '../../../utils/canvasDbSnapshot';
+import { useOpenedAnchorText } from '../../../hooks/useCanvasDbSnapshot';
 import { MentionRenderer } from '../../Chat/RenderMessageWithHTML/RenderMessageWithHTML';
 import Avatar from '../../ui/Avatar/Avatar';
 import Button from '../../ui/Button';
@@ -28,6 +35,7 @@ import { formatRelativeCommentTime } from '../canvasCommentTime';
 import { CanvasCommentDeleteDialog } from '../CanvasCommentDeleteDialog';
 import { CanvasCommentActions } from '../CanvasCommentActions';
 import { useCanvasCommentMutations } from '../useCanvasCommentMutations';
+import { showCanvasCommentMentionAccessToast } from '../canvasCommentMentionToast';
 
 type UserLite = {
   id: string;
@@ -85,6 +93,7 @@ interface CanvasCommentsPanelProps {
   onSelectBlock: (blockId: string) => void;
   onBeforeCreateThread?: ((threadId: string, anchor: CanvasCommentAnchor) => boolean) | undefined;
   onCreateThreadCreated?: (() => void) | undefined;
+  onShareCanvas?: ((canvasId: string) => void) | undefined;
   onCreateThreadFailed?: ((anchor: CanvasCommentAnchor) => void) | undefined;
 }
 
@@ -225,6 +234,7 @@ export function CanvasCommentComposer({
   const selectedMentionIdsRef = useRef<Set<string>>(new Set());
   const initialValueRef = useRef(value);
   const [fallbackMentionQuery, setFallbackMentionQuery] = useState('');
+  const channelPicker = useCanvasCommentChannelPicker();
   const { results, allUsers, searchMentions } = useMentionSearch(channelId, undefined, undefined, {
     includeSpecialMentions: false,
   });
@@ -299,10 +309,12 @@ export function CanvasCommentComposer({
         id={id}
         {...(channelId && { channelId })}
         onSendMessage={handleSend}
+        enterHintInFlow
         clearOnSend={!preserveOnSubmit}
         mentionItems={mentionItems}
         onMentionSearch={handleMentionSearch}
         onMentionSelect={handleMentionSelect}
+        {...channelPicker}
         placeholder={placeholder}
         value={preserveOnSubmit ? initialValueRef.current : value}
         disabled={disabled}
@@ -343,6 +355,7 @@ function CanvasCommentThreadSection({
   onDeleteComment,
   onUpdateComment,
 }: CanvasCommentThreadSectionProps): React.JSX.Element {
+  const channelNames = useCanvasCommentChannelNames();
   const [loadedComments = []] = useCachedQuery(
     queries.canvasThreadComments({ threadId: thread.id }),
     {
@@ -361,6 +374,7 @@ function CanvasCommentThreadSection({
   const expandedComments = [initialComment, ...replies].filter(Boolean) as CanvasComment[];
 
   const isResolved = thread.status === CanvasCommentThreadStatus.RESOLVED;
+  const anchorText = useOpenedAnchorText(thread.canvasId, thread.id, thread.anchorText);
 
   return (
     <section
@@ -432,11 +446,11 @@ function CanvasCommentThreadSection({
               )}
             </div>
 
-            {isInitialComment && thread.anchorText && (
+            {isInitialComment && anchorText && (
               <div className='flex min-w-0 gap-2'>
                 <span className='w-[2px] shrink-0 rounded-sm bg-[#e5a93d]' aria-hidden='true' />
                 <span className='min-w-0 flex-1 whitespace-pre-wrap wrap-break-word text-[12.5px] leading-normal text-muted-foreground'>
-                  {thread.anchorText}
+                  {anchorText}
                 </span>
               </div>
             )}
@@ -478,10 +492,13 @@ function CanvasCommentThreadSection({
               >
                 {isDeleted
                   ? 'Comment deleted'
-                  : renderCommentBody(
-                      comment.body,
-                      parseMentionedUserIds(comment.mentionedUserIds),
-                      allUsers,
+                  : renderCanvasCommentChannelReferences(
+                      renderCommentBody(
+                        comment.body,
+                        parseMentionedUserIds(comment.mentionedUserIds),
+                        allUsers,
+                      ),
+                      channelNames,
                     )}
               </p>
             )}
@@ -544,6 +561,7 @@ export function CanvasCommentsPanel({
   onSelectBlock,
   onBeforeCreateThread,
   onCreateThreadCreated,
+  onShareCanvas,
   onCreateThreadFailed,
 }: CanvasCommentsPanelProps): React.JSX.Element {
   const zero = useZero();
@@ -608,7 +626,7 @@ export function CanvasCommentsPanel({
 
       uniqueMentionedUserIds.forEach(mentionId => {
         apiInstance
-          .post(`/canvas/${canvasId}/mentions`, {
+          .post<{ skippedReason?: string }>(`/canvas/${canvasId}/mentions`, {
             mentionType: 'user',
             mentionId,
             blockId,
@@ -616,6 +634,14 @@ export function CanvasCommentsPanel({
             canvasTitle,
             mentionContext: 'comment',
             slackUrl,
+          })
+          .then(({ data }) => {
+            if (data.skippedReason !== 'no_canvas_access') return;
+            const mentionedUser = allUsers.find(candidate => candidate.id === mentionId);
+            showCanvasCommentMentionAccessToast(
+              mentionedUser ? getUserDisplayName(mentionedUser) : undefined,
+              onShareCanvas ? (): void => onShareCanvas(canvasId) : undefined,
+            );
           })
           .catch(error => {
             logger.error(Event.API_CALL_FAILED, {
@@ -625,7 +651,7 @@ export function CanvasCommentsPanel({
           });
       });
     },
-    [canvasId, canvasTitle, user?.id],
+    [allUsers, canvasId, canvasTitle, onShareCanvas, user?.id],
   );
 
   const selectedTextAnchor =
@@ -655,19 +681,22 @@ export function CanvasCommentsPanel({
       return;
     }
 
-    const mutationResult = zero.mutate(
-      mutators.canvasComment.createThread({
-        threadId,
-        commentId: uuidv4(),
-        canvasId,
-        blockId: activeBlockId,
-        anchorText: selectedTextAnchor.anchorText,
-        body,
-        mentionedUserIds,
-        timestamp: Date.now(),
-      }),
-    );
-    void mutationResult.server
+    void anchorTextToStore(canvasId, threadId, selectedTextAnchor.anchorText)
+      .then(
+        anchorText =>
+          zero.mutate(
+            mutators.canvasComment.createThread({
+              threadId,
+              commentId: uuidv4(),
+              canvasId,
+              blockId: activeBlockId,
+              anchorText,
+              body,
+              mentionedUserIds,
+              timestamp: Date.now(),
+            }),
+          ).server,
+      )
       .then(result => {
         if (result.type !== 'error') {
           sendMentionNotifications(activeBlockId, mentionedUserIds, threadId);

@@ -9,6 +9,8 @@ interface FollowUpSuggestionsProps {
   messageId: string;
   trackContext?: Record<string, unknown> | undefined;
   className?: string;
+  /** The list's heading; "Follow up" under an answer. */
+  title?: string;
 }
 
 /**
@@ -25,10 +27,11 @@ export function FollowUpSuggestions({
   messageId,
   trackContext,
   className,
+  title = 'Follow up',
 }: FollowUpSuggestionsProps): ReactElement {
   return (
     <div className={cn('mt-3', className)} data-testid='ask-ai-follow-ups'>
-      <p className='mb-1 px-1 text-xs font-medium text-muted-foreground'>Follow up</p>
+      <p className='mb-1 px-1 text-xs font-medium text-muted-foreground'>{title}</p>
       <ul className='flex flex-col'>
         {suggestions.map((suggestion, index) => (
           <li

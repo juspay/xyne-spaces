@@ -11,11 +11,12 @@ import {
   toTypedFormEntityValue,
   type FormFieldValue,
 } from '@xyne/shared';
+import { hasText, type UnreadableString } from '@xyne/spec';
 import { stringFromFormValue } from '@xyne/shared/zero';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { zql } from './queries';
 import type { UnreadableTransaction } from './unreadableTransaction';
-import { mutatorContracts } from '@xyne/shared';
+import { mutatorContracts } from '@xyne/spec';
 
 export type BranchableMutatorField = {
   fieldName: string;
@@ -120,7 +121,8 @@ export async function assertFieldIsCurrentlyActive(
       .limit(1)
       .related('items'),
   );
-  const parentRaw = readFormEntityValue(parentValues[0]);
+  // The parent is a SINGLE_SELECT, so its (unreadable) text column is never the value.
+  const parentRaw = parentValues[0] ? readFormEntityValue({ ...parentValues[0], textValue: null }) : null;
   const parentEffectiveValue = typeof parentRaw === 'string' ? parentRaw : null;
 
   if (resolved.option.value !== parentEffectiveValue) {
@@ -129,6 +131,23 @@ export async function assertFieldIsCurrentlyActive(
     );
   }
 }
+
+/**
+ * A STRING field's new text as the mutator stores it, without reading it. Undefined: the mutator takes
+ * text in newValue (older ones). 'none': it takes text in textValue, and none was sent.
+ */
+export type FormEntityText = { textValue: UnreadableString | null; textHash: string | null } | 'none';
+
+/** The text createV3 / updateV2 were sent (null clears it), with the hash derived from it. */
+export const toFormEntityText = (
+  textValue: UnreadableString | null | undefined,
+  facts: { textHash: string | null } | undefined,
+): FormEntityText => {
+  if (textValue === undefined) return 'none';
+  if (!hasText(textValue)) return { textValue: null, textHash: null };
+  if (!facts) throw new Error('textValue came without its textHash');
+  return facts.textHash === null ? { textValue: null, textHash: null } : { textValue, textHash: facts.textHash };
+};
 
 export const FORM_VALUE_CHANGED_MESSAGE =
   'Form value changed. Review the latest form changes before saving.';
@@ -225,6 +244,7 @@ export type CreateFormEntityValueInput = {
   fieldId: string;
   formId: string;
   newValue: string[];
+  text?: FormEntityText;
   timestamp: number;
   contextId?: string;
   version?: number;
@@ -236,7 +256,7 @@ export async function writeFormEntityValueCreate(
   tx: UnreadableTransaction,
   input: CreateFormEntityValueInput,
 ): Promise<FormEntityValueWrite> {
-  const { workspaceId, id, entityId, entityType, fieldId, formId, newValue, timestamp, contextId, version } = input;
+  const { workspaceId, id, entityId, entityType, fieldId, formId, newValue, text, timestamp, contextId, version } = input;
 
   // fieldId may reference a new global_fields definition or a legacy form_fields row.
   const globalField = await tx.run(zql.global_fields.where('id', fieldId).one());
@@ -282,6 +302,7 @@ export async function writeFormEntityValueCreate(
     version: version ?? 1,
     fieldType: assertFormFieldType(fieldType, resolvedFieldId),
     value: valueToStore,
+    text,
     timestamp,
   });
 
@@ -299,6 +320,7 @@ export async function writeFormEntityValueCreate(
 export type UpdateFormEntityValueInput = {
   formEntityValueId: string;
   newValue: string[];
+  text?: FormEntityText;
   updatedAt: number;
   expectedValueUpdatedAt?: number | null;
 };
@@ -320,7 +342,7 @@ export async function writeFormEntityValueUpdate(
   input: UpdateFormEntityValueInput,
   scope?: FormEntityValueBatchScope,
 ): Promise<FormEntityValueWrite> {
-  const { formEntityValueId, newValue, updatedAt, expectedValueUpdatedAt } = input;
+  const { formEntityValueId, newValue, text, updatedAt, expectedValueUpdatedAt } = input;
 
   const formEntityValue = await tx.run(
     zql.form_entity_values
@@ -374,6 +396,7 @@ export async function writeFormEntityValueUpdate(
     workspaceId: formEntityValue.workspaceId,
     fieldType: assertFormFieldType(fieldType, formEntityValue.fieldId),
     value: valueToStore,
+    text,
     updatedAt,
   });
 
@@ -470,7 +493,15 @@ const legacyJsonValue = (value: unknown): FormFieldValue => {
   return String(value);
 };
 
-const storedFormEntityValueFields = (fieldType: FormFieldType, value: unknown, fieldId: string) => {
+const storedFormEntityValueFields = (fieldType: FormFieldType, value: unknown, fieldId: string, text?: FormEntityText) => {
+  if (text === 'none') {
+    if (fieldType === FormFieldType.STRING) throw new Error('A STRING field is saved with textValue, not newValue');
+  } else if (text) {
+    if (fieldType !== FormFieldType.STRING) throw new Error('Only a STRING field is saved with textValue');
+    const { columns, items } = toTypedFormEntityValue(FormFieldType.STRING, null);
+    // No dual write: the text can't be read here, and a copy an older write left must not stay.
+    return { fields: { ...columns, ...text, actualFieldValue: null }, items };
+  }
   const typed = toTypedFormEntityValue(assertFormFieldType(fieldType, fieldId), value);
   assertFormEntityValueFitsType(fieldType, value, typed);
   const textHash = typed.textHashInput === null ? null : formEntityValueTextHash(typed.textHashInput);
@@ -521,10 +552,11 @@ export async function insertFormEntityValue(
     version: number;
     fieldType: FormFieldType;
     value: unknown;
+    text?: FormEntityText | undefined;
     timestamp: number;
   },
 ): Promise<void> {
-  const stored = storedFormEntityValueFields(input.fieldType, input.value, input.id);
+  const stored = storedFormEntityValueFields(input.fieldType, input.value, input.id, input.text);
   await tx.mutate.form_entity_values.insert({
     workspaceId: input.workspaceId,
     id: input.id,
@@ -544,9 +576,16 @@ export async function insertFormEntityValue(
 
 export async function updateFormEntityValue(
   tx: UnreadableTransaction,
-  input: { id: string; workspaceId: string; fieldType: FormFieldType; value: unknown; updatedAt: number },
+  input: {
+    id: string;
+    workspaceId: string;
+    fieldType: FormFieldType;
+    value: unknown;
+    text?: FormEntityText | undefined;
+    updatedAt: number;
+  },
 ): Promise<void> {
-  const stored = storedFormEntityValueFields(input.fieldType, input.value, input.id);
+  const stored = storedFormEntityValueFields(input.fieldType, input.value, input.id, input.text);
   await tx.mutate.form_entity_values.update({ id: input.id, ...stored.fields, updatedAt: input.updatedAt });
   await replaceFormEntityValueItems(tx, input, stored.items, input.updatedAt);
 }

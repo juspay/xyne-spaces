@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { canvasLabelsApi, type CanvasLabelsByCanvasId } from '../../api/canvasLabelsApi';
 import type { Canvas } from './Canvas.types';
 
@@ -277,12 +277,18 @@ export const useCanvasLabelMapResult = (canvasIds: string[]): CanvasLabelMapResu
     [ids],
   );
 
+  const previousMapRef = useRef<CanvasLabelMap>({});
   const labelsByCanvasId = useMemo(() => {
+    const previous = previousMapRef.current;
     const mapped: CanvasLabelMap = {};
+    let changed = false;
     for (const canvasId of ids) {
       const labels = labelCache.get(canvasId);
       if (labels !== undefined) mapped[canvasId] = labels;
+      if (labels !== previous[canvasId]) changed = true;
     }
+    if (!changed && Object.keys(previous).length === Object.keys(mapped).length) return previous;
+    previousMapRef.current = mapped;
     return mapped;
     // `version` is the signal that the store changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps

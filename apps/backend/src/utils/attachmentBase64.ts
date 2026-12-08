@@ -8,8 +8,9 @@
 import { getStorageService } from '@/services/storage';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { MessageAttachment } from '@prisma/client';
 import { AttachmentEntityType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
+import type { DbMessageAttachment } from '@/database/db';
 
 // ============================================================================
 // Types
@@ -26,8 +27,8 @@ export type MediaCategory = 'image' | 'video' | 'audio' | 'document' | 'other';
 export interface Base64AttachmentResult {
     /** Original attachment ID */
     id: string;
-    /** Original filename */
-    originalFilename: string;
+    /** Original filename (sealed) */
+    originalFilename: UnreadableString;
     /** MIME type (e.g., 'image/png', 'video/mp4') */
     mimetype: string;
     /** Categorized media type */
@@ -115,7 +116,7 @@ export function hasMediaDimensions(mimetype: string): boolean {
  * @param url - GCS path (e.g., "attachments/..." or "gs://bucket/path")
  * @returns { bucketName, filePath }
  */
-function parseGcsUrl(url: string, attachment?: MessageAttachment): { bucketName: string; filePath: string } {
+function parseGcsUrl(url: string, attachment?: DbMessageAttachment): { bucketName: string; filePath: string } {
     // Handle gs://bucket/path format
     if (url.startsWith('gs://')) {
         const match = url.match(/^gs:\/\/([^\/]+)\/(.+)$/);
@@ -156,7 +157,7 @@ function parseGcsUrl(url: string, attachment?: MessageAttachment): { bucketName:
  * }
  */
 export async function convertToBase64(
-    attachment: MessageAttachment,
+    attachment: DbMessageAttachment,
     options: Base64ConversionOptions = {}
 ): Promise<Base64AttachmentResult | null> {
     const { preferThumbnail = false, allowedCategories, excludedCategories } = options;
@@ -262,7 +263,7 @@ export async function convertToBase64(
  * @returns Array of successful conversions (failed ones are filtered out)
  */
 export async function convertManyToBase64(
-    attachments: MessageAttachment[],
+    attachments: DbMessageAttachment[],
     options: Base64ConversionOptions = {}
 ): Promise<Base64AttachmentResult[]> {
     logger.info(`[AttachmentBase64] Converting ${attachments.length} attachments`);
@@ -289,7 +290,7 @@ export async function convertManyToBase64(
  * @returns Array of image/video attachments as base64
  */
 export async function convertMediaToBase64(
-    attachments: MessageAttachment[],
+    attachments: DbMessageAttachment[],
     preferThumbnail = false
 ): Promise<Base64AttachmentResult[]> {
     return convertManyToBase64(attachments, {

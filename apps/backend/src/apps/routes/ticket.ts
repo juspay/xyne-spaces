@@ -19,7 +19,7 @@ router.post('/enableEmailSend', requirePermission('tickets:write'), validateChan
 router.post('/list/search', requirePermission('tickets:read'), ticketController.searchTickets);
 // Must stay above '/:xyneId' so "boards" isn't captured as a xyneId.
 router.get('/:ticketId/conversation', requirePermission('tickets:read'), ticketController.getConversation);
-router.get('/:xyneId', requirePermission('tickets:read'), ticketController.getInfo);
+// GET /:xyneId is a typed route (api.apps.ticket.info): it answers the sealed description.
 
 
 export default router;

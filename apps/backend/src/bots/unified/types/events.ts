@@ -6,6 +6,7 @@
  */
 
 import type { ToolOutput, FlowJson } from './unified-bot.js';
+import type { UnreadableString } from '@xyne/spec';
 
 // ============================================================================
 // Event Types
@@ -16,6 +17,7 @@ import type { ToolOutput, FlowJson } from './unified-bot.js';
  */
 export type BotEventType =
   | 'content'
+  | 'sealed_content'
   | 'tool_input'
   | 'tool_output'
   | 'message_created'
@@ -47,6 +49,16 @@ export interface ContentEvent extends BotEventBase {
   readonly messageId?: string | null;
   /** Channel ID */
   readonly channelId?: string;
+}
+
+/**
+ * Sealed content event: the whole reply of a bot answered through the egress gateway, as the
+ * message stores it (workspace-key ciphertext); never opened in the backend.
+ */
+export interface SealedContentEvent extends BotEventBase {
+  readonly type: 'sealed_content';
+  readonly content: UnreadableString;
+  readonly messageId?: string | null;
 }
 
 /**
@@ -139,6 +151,7 @@ export interface ErrorEvent extends BotEventBase {
  */
 export type BotEvent =
   | ContentEvent
+  | SealedContentEvent
   | ToolInputEvent
   | ToolOutputEvent
   | MessageCreatedEvent
@@ -148,6 +161,11 @@ export type BotEvent =
 // ============================================================================
 // Event Factories
 // ============================================================================
+
+/** Create a sealed content event: a reply the backend stores without opening. */
+export function createSealedContentEvent(content: UnreadableString): SealedContentEvent {
+  return { type: 'sealed_content', content, timestamp: new Date() };
+}
 
 /**
  * Create a content event

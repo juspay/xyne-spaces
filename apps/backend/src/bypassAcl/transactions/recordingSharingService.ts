@@ -1,6 +1,8 @@
 import { RecordingSharingService, RecordingSharingActor, asMetadata, RecordingSharingError, RecordingShareTarget, RECORDING_SHARE_INTENT, asSharePost, targetData, targetWhere, canvasRoleFor } from '@/services/recordingSharingService';
 import { shareEntityTypeFor } from '@/utils/callTypeUtils';
-import { EntityUserAccess, MessageType, serializeRepliesMd, addReplyToData, parseRepliesMd, ConversationParticipation, CallVisibility, CanvasVisibility, type GrantableEntityUserAccess, buildInitialMessageMd } from '@xyne/shared';
+import { EntityUserAccess, MessageType, serializeRepliesMd, ConversationParticipation, CallVisibility, CanvasVisibility, type GrantableEntityUserAccess, buildInitialMessageMd } from '@xyne/shared';
+import { initialMessageMdTemplate, joinTextTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { randomUUID } from 'node:crypto';
 import { Prisma, EntityAccess } from '@prisma/client';
 import type { RecordingAccessActivity } from '@/services/recordingSharingNotificationService';
@@ -13,6 +15,18 @@ import { repositories } from '@/database/repositories';
 import { isRecording } from '@/utils/callTypeUtils';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
 import type { LoadedRecording, SharePost, AccessChange, RecordingShareIntent } from '@/services/recordingSharingService';
+import type { DbTx } from '@/database/db';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+
+/** A recording's sealed title, trimmed, as a message content (`fallback` when it is empty). */
+async function composeTitle(title: UnreadableString | null, fallback: string, workspaceId: string): Promise<UnreadableString> {
+  const result = await composeSafe(
+    { template: joinTextTemplate, inputs: { parts: [{ sealed: title, steps: ['trim'], fallback }] } },
+    { workspaceId },
+  );
+  if (result.unchanged) throw new Error('recording title: compose returned unchanged without a current value');
+  return result.value;
+}
 
 /**
  * Relocated from services/recordingSharingService.ts's runTransaction: serializable transaction,
@@ -22,7 +36,7 @@ import type { LoadedRecording, SharePost, AccessChange, RecordingShareIntent } f
 async function runTransaction<T>(
   tables: TableName[],
   reason: string,
-  operation: (tx: Prisma.TransactionClient) => Promise<T>,
+  operation: (tx: DbTx) => Promise<T>,
 ): Promise<T> {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -213,8 +227,8 @@ export function linkTicketTx(self: RecordingSharingService, callId: string, acto
 
     const messageId = randomUUID();
     const now = new Date();
-    const title = recording.title?.trim() || 'Untitled Recording';
-    // Use the recording title as the anchor content.
+    // Use the recording title as the anchor content; it is sealed, so the content is composed.
+    const title = await composeTitle(recording.title, 'Untitled Recording', actor.workspaceId);
     const durationMs = recording.endedAt
       ? recording.endedAt.getTime() - recording.startedAt.getTime()
       : null;
@@ -237,15 +251,17 @@ export function linkTicketTx(self: RecordingSharingService, callId: string, acto
       },
     });
 
-    const repliesMd = serializeRepliesMd(
-      addReplyToData(parseRepliesMd(conversation.replies_md), actor.userId),
+    // replies_md is sealed: the replier is added by compose.
+    const repliesMd = await composeSafe(
+      { template: repliesMdAddReplierTemplate, inputs: { repliesMd: conversation.replies_md, replierId: actor.userId }, current: conversation.replies_md },
+      { workspaceId: actor.workspaceId },
     );
     await tx.conversation.update({
       where: { conversationId: ticket.conversationId },
       data: {
         lastActivityAt: now,
         replyCount: { increment: 1 },
-        replies_md: repliesMd,
+        ...(repliesMd.unchanged ? {} : { replies_md: repliesMd.value }),
       },
     });
     await tx.conversationParticipant.updateMany({
@@ -318,12 +334,15 @@ export function unlinkTicketTx(self: RecordingSharingService, callId: string, ac
 }
 
   /** Creates the recording share conversation. */
-export async function createRecordingPostMessage(tx: Prisma.TransactionClient, recording: LoadedRecording, actor: RecordingSharingActor, channelId: string, messageContent?: string): Promise<SharePost> {
+export async function createRecordingPostMessage(tx: DbTx, recording: LoadedRecording, actor: RecordingSharingActor, channelId: string, messageContent?: string): Promise<SharePost> {
     const conversationId = randomUUID();
     const messageId = randomUUID();
-    const title =
-      recording.title?.trim() || (isRecording(recording) ? 'Untitled Recording' : 'Untitled Call');
-    // Store the recording title as the anchor content.
+    // Store the recording title as the anchor content; it is sealed, so the content is composed.
+    const title = await composeTitle(
+      recording.title,
+      isRecording(recording) ? 'Untitled Recording' : 'Untitled Call',
+      actor.workspaceId,
+    );
     const durationMs = recording.endedAt
       ? recording.endedAt.getTime() - recording.startedAt.getTime()
       : null;
@@ -345,8 +364,8 @@ export async function createRecordingPostMessage(tx: Prisma.TransactionClient, r
       ...(sanitizedMessageContent ? { messageContent: sanitizedMessageContent } : {}),
     };
 
-    // Store the initial message snapshot for conversation lists.
-    const initialMessageMd = buildInitialMessageMd({
+    // Store the initial message snapshot for conversation lists (composed: the content is sealed).
+    const initialMessageMd = await composeSafe({ template: initialMessageMdTemplate, inputs: {
       messageId,
       conversationId,
       workspaceId: actor.workspaceId,
@@ -365,7 +384,8 @@ export async function createRecordingPostMessage(tx: Prisma.TransactionClient, r
       reactions_md: null,
       link_preview_md: null,
       childConversationId: null,
-    });
+    } }, { workspaceId: actor.workspaceId });
+    if (initialMessageMd.unchanged) throw new Error('initial_message_md: compose returned unchanged without a current value');
 
     await tx.conversation.create({
       data: {
@@ -376,7 +396,7 @@ export async function createRecordingPostMessage(tx: Prisma.TransactionClient, r
         initialMessageId: messageId,
         createdAt: now,
         lastActivityAt: now,
-        initial_message_md: initialMessageMd,
+        initial_message_md: initialMessageMd.value,
       },
     });
     await tx.message.create({
@@ -409,7 +429,7 @@ export async function createRecordingPostMessage(tx: Prisma.TransactionClient, r
   }
 
   /** Deletes a recording share conversation or tombstones its message. */
-export async function deleteRecordingPostMessage(tx: Prisma.TransactionClient, post: SharePost): Promise<void> {
+export async function deleteRecordingPostMessage(tx: DbTx, post: SharePost): Promise<void> {
     const conversation = await tx.conversation.findFirst({
       where: {
         conversationId: post.conversationId,
@@ -489,7 +509,7 @@ export async function deleteRecordingPostMessage(tx: Prisma.TransactionClient, p
     });
   }
 
-export async function removeLinkedTicket(self: RecordingSharingService, tx: Prisma.TransactionClient, recording: LoadedRecording, actor: RecordingSharingActor, expectedChannelId?: string): Promise<{ share: EntityAccess; channelId: string }> {
+export async function removeLinkedTicket(self: RecordingSharingService, tx: DbTx, recording: LoadedRecording, actor: RecordingSharingActor, expectedChannelId?: string): Promise<{ share: EntityAccess; channelId: string }> {
     const metadata = asMetadata(recording.metadata);
     const linkedTicketId = metadata['linkedTicketId'];
     const linkedMessageId = metadata['linkedTicketMessageId'];
@@ -634,7 +654,7 @@ export async function removeLinkedTicket(self: RecordingSharingService, tx: Pris
     return { share: revokedShare, channelId: ticket.channelId };
   }
 
-export async function loadManageableRecording(tx: Prisma.TransactionClient, callId: string, actor: RecordingSharingActor, required: CallAccessLevel = 'edit'): Promise<LoadedRecording> {
+export async function loadManageableRecording(tx: DbTx, callId: string, actor: RecordingSharingActor, required: CallAccessLevel = 'edit'): Promise<LoadedRecording> {
   const call = await tx.call.findUnique({
     where: { externalId: callId },
     select: {
@@ -670,7 +690,7 @@ export async function loadManageableRecording(tx: Prisma.TransactionClient, call
   );
 }
 
-export async function setAccess(self: RecordingSharingService, tx: Prisma.TransactionClient, recording: LoadedRecording, workspaceId: string, target: RecordingShareTarget, access: GrantableEntityUserAccess, intent: RecordingShareIntent): Promise<AccessChange> {
+export async function setAccess(self: RecordingSharingService, tx: DbTx, recording: LoadedRecording, workspaceId: string, target: RecordingShareTarget, access: GrantableEntityUserAccess, intent: RecordingShareIntent): Promise<AccessChange> {
   const existing = await self.findShare(tx, recording, workspaceId, target, intent);
   const activated = !existing || existing.entityUserAccess === EntityUserAccess.REVOKED;
   const levelChanged = !!existing && !activated && existing.entityUserAccess !== access;
@@ -701,7 +721,7 @@ export async function setAccess(self: RecordingSharingService, tx: Prisma.Transa
   return { share, activated, levelChanged };
 }
 
-export async function syncCanvasAccess(self: RecordingSharingService, tx: Prisma.TransactionClient, recording: LoadedRecording, workspaceId: string, target: RecordingShareTarget): Promise<void> {
+export async function syncCanvasAccess(self: RecordingSharingService, tx: DbTx, recording: LoadedRecording, workspaceId: string, target: RecordingShareTarget): Promise<void> {
   const canvasIds = self.getShareCanvasIds(recording);
   if (canvasIds.length === 0) return;
 

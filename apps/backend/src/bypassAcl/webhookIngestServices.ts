@@ -1,7 +1,7 @@
 import { asService, asSystem } from './base';
 import { externalSourceCore } from '@/integrations/core/core';
 import type { BitbucketWebhookService } from '@/services/bitbucketWebhookService';
-import type { BitbucketWebhookEnvelope } from '@/routes/webhooks';
+import type { BitbucketWebhookEnvelope } from '@/types/bitbucketWebhook';
 import type { GitHubWebhookService } from '@/services/githubWebhookService';
 
 /**

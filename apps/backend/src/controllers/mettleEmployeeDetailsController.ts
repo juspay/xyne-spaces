@@ -1,4 +1,5 @@
-import { Request, Response } from 'express';
+import { api } from '@xyne/spec';
+import { ContractError, controller } from '@/framework/api';
 import { mettleEmployeeDetailsService } from '../services/mettleEmployeeDetailsService';
 import { logger } from '../utils/logger';
 import { db } from '../database/client';
@@ -19,26 +20,24 @@ export class MettleEmployeeDetailsController {
    * Get employee details by email
    * Query params: email (required)
    */
-  getEmployeeDetails = async (req: Request, res: Response): Promise<void> => {
+  getEmployeeDetails = controller(api.mettle.employee.details, async (input) => {
     try {
-      const { email } = req.query;
+      const { email } = input.query;
 
       // Validate email query parameter
       if (!email || typeof email !== 'string' || email.trim().length === 0) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'Email query parameter is required and must be a non-empty string',
         });
-        return;
       }
 
       const trimmedEmail = email.trim();
 
       // Restrict lookups to the caller's own org: caller and queried email must resolve
       // to the same org (OrgMember is email-keyed).
-      const callerEmail = req.user?.email;
+      const callerEmail = input.user?.email;
       if (!callerEmail) {
-        res.status(403).json({ error: 'Not authorized' });
-        return;
+        throw new ContractError(403, { error: 'Not authorized' });
       }
       const [callerOrg, targetOrg] = await Promise.all([
         db.orgMember.findFirst({
@@ -54,8 +53,7 @@ export class MettleEmployeeDetailsController {
         logger.warn(
           `[Mettle] Rejected cross-org employee lookup by ${callerEmail} for ${trimmedEmail}`,
         );
-        res.status(403).json({ error: 'Not authorized to view this employee' });
-        return;
+        throw new ContractError(403, { error: 'Not authorized to view this employee' });
       }
 
       logger.info(`Fetching employee details for email: ${trimmedEmail}`);
@@ -65,11 +63,10 @@ export class MettleEmployeeDetailsController {
       );
 
       if (!employeeDetails) {
-        res.status(404).json({
+        throw new ContractError(404, {
           error: 'Employee not found in Mettle',
           email: trimmedEmail,
         });
-        return;
       }
 
       const filteredResponse = {
@@ -85,22 +82,23 @@ export class MettleEmployeeDetailsController {
         work_mode: employeeDetails.work_mode,
       };
 
-      res.status(200).json(filteredResponse);
+      return filteredResponse;
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       if (error instanceof Error) {
         logger.error(`Error in getEmployeeDetails: ${error.message}`);
-        res.status(500).json({
+        throw new ContractError(500, {
           error: 'Failed to fetch employee details',
           message: error.message,
         });
       } else {
         logger.error('Unknown error in getEmployeeDetails');
-        res.status(500).json({
+        throw new ContractError(500, {
           error: 'Failed to fetch employee details',
         });
       }
     }
-  };
+  });
 }
 
 export const mettleEmployeeDetailsController = MettleEmployeeDetailsController.getInstance();

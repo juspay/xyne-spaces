@@ -7,6 +7,8 @@ import { useAllChannels } from '../../../hooks/useChannels';
 import { isDMChannel } from '../../Chat/ChatDirectory/ChatDirectory.utils';
 import { cn } from '../../../utils/classNames';
 import { PILL_STATUS_LABEL, formatCallWindow, toPillState } from '../../../utils/scheduledCallPill';
+import { useQuery as useZeroQuery } from '../../../hooks/useQuery';
+import { queries } from '../../../zero/queries';
 import type { MessageMetadata, ScheduledCallPillSnapshot } from './MessageBubble.utils';
 import './ScheduledCallPill.css';
 
@@ -32,6 +34,10 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
 
   const metadata = message.metadata;
   const call: ScheduledCallPillSnapshot | undefined = metadata?.call;
+  // The title is sealed, so the message metadata no longer carries it: it comes from the Call row
+  // (Zero decrypts it for the client). Older pills still have it in their metadata.
+  const [callRow] = useZeroQuery(queries.callById({ callId: call?.id ?? '' }), !!call?.id);
+  const callTitle = callRow?.title ?? call?.title ?? null;
 
   // The call moved channels. This card is dead and is never updated again.
   if (metadata?.retired === true) {
@@ -53,7 +59,7 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
           </span>
           <div className='flex-1 min-w-0 flex flex-col gap-[2px]'>
             <span className='text-[13.5px] font-semibold tracking-[-0.2px] text-(--cc-t4) whitespace-nowrap overflow-hidden text-ellipsis'>
-              {metadata.movedCallTitle ?? 'Scheduled call'}
+              {callTitle ?? metadata.movedCallTitle ?? 'Scheduled call'}
             </span>
             <span className='flex gap-[5px] font-mono text-[11.5px] text-(--cc-t5) whitespace-nowrap'>
               {movedToName ? `Moved to #${movedToName}` : 'Moved to another channel'}
@@ -155,7 +161,7 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
                   : 'text-(--cc-t1)',
             )}
           >
-            {call.title ?? 'Scheduled Call'}
+            {callTitle ?? 'Scheduled Call'}
           </span>
 
           <span

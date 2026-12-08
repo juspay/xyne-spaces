@@ -1,8 +1,6 @@
 
-import { ensureFolderPathTx, createTx, editTx, moveTx } from '@/bypassAcl/transactions/SdlcWikiPageStore';
-import {  type PrismaClient } from '@prisma/client';
+import { ensureFolderPathTx, createTx, editTx, moveTx, recordVersionTx } from '@/bypassAcl/transactions/SdlcWikiPageStore';
 import {
-  
   SDLC_HUB_ITEM_FLAT_RELATION,
   SDLC_HUB_ITEM_RELATION,
   SDLC_MEMBERSHIP_RELATION,
@@ -10,17 +8,18 @@ import {
   type SdlcWikiPageAction,
   type WriteSdlcWikiPageInput,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { convertMarkdownToBlockNote } from '@/services/canvasService';
 import { logger } from '@/utils/logger';
-import { syncToYSweet } from '@/utils/ysweetUtils';
 import { fileSchema, SubApp } from '@/vespa/src/types';
-import { commitAndSyncCanvasArtifact, readCanvasMarkdown } from '../sdlcCanvasSync';
+import { commitThenWriteCanvas, readCanvasMarkdown, writeCanvasThenCommit } from '../sdlcCanvasSync';
 import { ensureHubWikiFolder, ensureRepositoryWikiFolder } from '../hubFolders';
-import { mutateMarkdownSection } from '../markdownSection';
+import { mutateMarkdownSection } from '@xyne/shared/canvas/markdownSection';
 import { isSdlcHubAdmin } from '../sdlcChannelMembership';
+import type { Db } from '@/database/db';
 
 export interface WikiScopeInput {
   workspaceId: string;
@@ -39,7 +38,8 @@ export interface WikiScope {
 
 export interface WikiPageEntry {
   canvasId: string;
-  title: string;
+  /** The canvas title, sealed. */
+  title: UnreadableString;
   folderPath: string;
   archived: boolean;
   lastCommitSha: string | null;
@@ -60,7 +60,7 @@ export function versionName(action: string, commitSha: string | undefined): stri
 }
 
 export class SdlcWikiPageStore {
-  constructor(readonly prisma: PrismaClient = DatabaseClient.getInstance()) {}
+  constructor(readonly prisma: Db = DatabaseClient.getInstance()) {}
 
   async listPages(input: WikiScopeInput & { includeArchived?: boolean }): Promise<WikiPageEntry[]> {
     return this.pagesIn(await this.scope(input, true), input.includeArchived ?? false);
@@ -87,18 +87,14 @@ export class SdlcWikiPageStore {
         updatedAt: canvas.updatedAt.toISOString(),
       }))
       .filter((page) => includeArchived || !page.archived)
+      // By folder; titles are sealed, so pages within a folder keep a stable order by id.
       .sort((left, right) =>
-        `${left.folderPath}/${left.title}`.localeCompare(`${right.folderPath}/${right.title}`)
+        left.folderPath.localeCompare(right.folderPath) || left.canvasId.localeCompare(right.canvasId)
       );
   }
 
   async write(input: WriteSdlcWikiPageInput): Promise<WikiPageEntry> {
-    if (
-      !(await this.isGenerationRun(input))
-      && !(await isSdlcHubAdmin(this.prisma, { userId: input.actorUserId }, input.channelId))
-    ) {
-      throw new AppError('Only hub admins can edit the Wiki', 403);
-    }
+    await this.requireWriter(input);
     const scope = await this.scope(input);
     const { page } = input;
     switch (page.action) {
@@ -112,6 +108,22 @@ export class SdlcWikiPageStore {
       case 'move':
         return this.move(scope, page);
     }
+  }
+
+  private async requireWriter(input: Pick<WriteSdlcWikiPageInput, 'channelId' | 'actorUserId' | 'repoId' | 'generationCommit'>): Promise<void> {
+    if (
+      !(await this.isGenerationRun(input))
+      && !(await isSdlcHubAdmin(this.prisma, { userId: input.actorUserId }, input.channelId))
+    ) {
+      throw new AppError('Only hub admins can edit the Wiki', 403);
+    }
+  }
+
+  /** `sdlc=wiki` (claw-auth section edits): the rule of `write`, then the page in that scope. */
+  async requireWritablePage(input: WikiScopeInput & { generationCommit?: string }, canvasId: string) {
+    await this.requireWriter(input);
+    const scope = await this.scope(input);
+    return { scope, page: await this.requirePage(scope, canvasId) };
   }
 
   /** Wiki generation ran as a workflow V2 run, which this build no longer has: no write is one. */
@@ -280,11 +292,11 @@ export class SdlcWikiPageStore {
     ]);
     const content = await convertMarkdownToBlockNote(page.markdown);
     const actor = { workspaceId: scope.workspaceId, userId: scope.actorUserId };
-    const canvasId = await commitAndSyncCanvasArtifact(
-      () => createTx(this, scope, page, content, typeFolderId, commitSha, actor, parentId),
-      syncToYSweet,
-      scope.actorUserId
+    const { artifact: canvasId, written } = await commitThenWriteCanvas(
+      () => createTx(this, scope, page, typeFolderId, commitSha, actor, parentId),
+      content,
     );
+    await recordVersionTx(this, scope, canvasId, page.markdown, written, commitSha);
     this.index(scope, canvasId);
     return this.entry(scope, canvasId);
   }
@@ -299,19 +311,23 @@ export class SdlcWikiPageStore {
     if (page.action === 'update') {
       markdown = page.markdown;
     } else {
-      markdown = mutateMarkdownSection({
-        markdown: await readCanvasMarkdown(existing),
-        action: page.action,
-        heading: page.heading,
-        ...(page.action === 'remove_section' ? {} : { sectionMarkdown: page.markdown }),
-      });
+      const current = await readCanvasMarkdown(existing);
+      try {
+        markdown = mutateMarkdownSection({
+          markdown: current,
+          action: page.action,
+          heading: page.heading,
+          ...(page.action === 'remove_section' ? {} : { sectionMarkdown: page.markdown }),
+        });
+      } catch (error) {
+        throw new AppError((error as Error).message, (error as { status: number }).status);
+      }
     }
     const content = await convertMarkdownToBlockNote(markdown);
-    // Wiki canvases give the hub read-only access, so sync as the creator, who can edit.
-    await commitAndSyncCanvasArtifact(
-      () => editTx(this, existing, page, content, scope, markdown, commitSha),
-      (canvasId, blocks) => syncToYSweet(canvasId, blocks, existing.createdBy),
-      existing.createdBy
+    await writeCanvasThenCommit(
+      existing.id,
+      content,
+      (written) => editTx(this, existing, page, written.content, written.baseRev, scope, markdown, commitSha),
     );
     this.index(scope, existing.id);
     return this.entry(scope, existing.id);

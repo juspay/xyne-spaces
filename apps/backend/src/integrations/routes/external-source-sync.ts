@@ -3,10 +3,11 @@
  * Public endpoints for syncing data from external sources
  */
 
-import express, { Router, Request, Response } from 'express';
+import express, { Router, Response } from 'express';
 import crypto from 'crypto';
 import type { ExternalSource } from '@prisma/client';
 import { ChannelType, DeskType, isDeskChannelType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { extractEmailAddress } from '@/utils/email';
 import { MAILBOX_SOURCE_TYPES } from '@/database/repositories/externalSourceRepository';
@@ -18,7 +19,7 @@ import { facebookPageIdsInPayload } from '../adapters/social-media/facebook/flow
 import { logger } from '../../utils/logger';
 import { RawBodyRequest } from '@/types/express';
 import { webhookLimiter } from '@/middleware/rateLimiters';
-import { authMiddleware } from '@/middleware/auth';
+import { ContractError, controller } from '@/framework/api';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { emailFetchQueue } from '@/queues/emailFetchQueue';
 import { db } from '@/database/client';
@@ -273,16 +274,13 @@ const MAX_REFETCH_RANGE_MS = 365 * 24 * 60 * 60 * 1000;
  * Sources bound to a channel, for the dashboard fetch UI.
  * GET /api/external-source-sync/:channelId/sources
  */
-router.get(
-  '/:channelId/sources',
-  authMiddleware.authenticate,
-  async (req: Request, res: Response) => {
-    const { channelId } = req.params;
+export const listChannelSources = controller(api.externalSourceSync.sources, async (input) => {
+    const { channelId } = input.params;
     try {
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const userId = input.user?.id;
+      const workspaceId = input.user?.workspaceId;
       if (!userId || !workspaceId) {
-        return res.status(401).json({ success: false, error: 'Unauthenticated' });
+        throw new ContractError(401, { success: false, error: 'Unauthenticated' });
       }
 
       const channel = await db.channel.findUnique({
@@ -290,10 +288,10 @@ router.get(
         select: { workspaceId: true, type: true },
       });
       if (!channel || channel.workspaceId !== workspaceId) {
-        return res.status(404).json({ success: false, error: 'Channel not found' });
+        throw new ContractError(404, { success: false, error: 'Channel not found' });
       }
       if (!isDeskChannelType(channel.type)) {
-        return res.status(400).json({ success: false, error: 'Channel is not a desk channel' });
+        throw new ContractError(400, { success: false, error: 'Channel is not a desk channel' });
       }
       await assertChannelParticipant(channelId, userId);
 
@@ -355,38 +353,31 @@ router.get(
         isActive: source.isActive,
       }));
 
-      return res.status(200).json({ sources: [...emailRows, ...appRows] });
+      return { sources: [...emailRows, ...appRows] };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       const status = routeStatusOf(error) ?? 500;
       const message = error instanceof Error ? error.message : String(error);
       if (status === 500) {
         logger.error('List channel sources failed', { channelId, error: message });
       }
-      return res.status(status).json({
+      throw new ContractError(status, {
         success: false,
         error: status === 500 ? 'Internal server error' : message,
       });
     }
-  },
-);
+  });
 
 /**
  * Manual refetch for the external source bound to a channel.
  * POST /api/external-source-sync/:channelId/refetch
  */
-router.post(
-  '/:channelId/refetch',
-  authMiddleware.authenticate,
-  async (req: Request, res: Response) => {
-    const { channelId } = req.params;
+export const refetchChannelSources = controller(api.externalSourceSync.refetch, async (input, reply) => {
+    const { channelId } = input.params;
     try {
-      const { startDate, endDate, sourceId: requestedSourceId } = (req.body ?? {}) as {
-        startDate?: unknown;
-        endDate?: unknown;
-        sourceId?: unknown;
-      };
+      const { startDate, endDate, sourceId: requestedSourceId } = input.body;
       if (typeof startDate !== 'string' || typeof endDate !== 'string') {
-        return res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: 'startDate and endDate are required (ISO 8601 strings)',
         });
@@ -394,21 +385,18 @@ router.post(
       const startMs = Date.parse(startDate);
       const endMs = Date.parse(endDate);
       if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
-        return res.status(400).json({ success: false, error: 'Invalid ISO 8601 date' });
+        throw new ContractError(400, { success: false, error: 'Invalid ISO 8601 date' });
       }
       if (startMs > endMs) {
-        return res.status(400).json({ success: false, error: 'startDate must be <= endDate' });
+        throw new ContractError(400, { success: false, error: 'startDate must be <= endDate' });
       }
       if (endMs - startMs > MAX_REFETCH_RANGE_MS) {
-        return res.status(400).json({ success: false, error: 'Range exceeds 365 days' });
-      }
-      if (requestedSourceId !== undefined && typeof requestedSourceId !== 'string') {
-        return res.status(400).json({ success: false, error: 'sourceId must be a string' });
+        throw new ContractError(400, { success: false, error: 'Range exceeds 365 days' });
       }
 
-      const requesterUserId = req.user?.id;
+      const requesterUserId = input.user?.id;
       if (!requesterUserId) {
-        return res.status(401).json({ success: false, error: 'Unauthenticated' });
+        throw new ContractError(401, { success: false, error: 'Unauthenticated' });
       }
       await assertChannelParticipant(channelId, requesterUserId);
 
@@ -461,7 +449,7 @@ router.post(
         } else {
           const requested = await new ExternalSourceRepository().findById(requestedSourceId);
           if (!requested || requested.channelId !== channelId || !requested.isActive) {
-            return res.status(404).json({ success: false, error: 'No active external source for this channel' });
+            throw new ContractError(404, { success: false, error: 'No active external source for this channel' });
           }
           targets.push({
             source: requested,
@@ -517,7 +505,7 @@ router.post(
       }
 
       if (targets.length === 0) {
-        return res.status(404).json({ success: false, error: 'No active external source for this channel' });
+        throw new ContractError(404, { success: false, error: 'No active external source for this channel' });
       }
 
       // One unsupported target must not abort the whole fetch: skip it and
@@ -541,7 +529,7 @@ router.post(
         return supported;
       });
       if (actionable.length === 0) {
-        return res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error:
             'No fetchable sources for this channel: ' +
@@ -562,7 +550,7 @@ router.post(
         // Ozonetel allows 2 requests a minute per account, so only one call pull may run per source.
         const callPullJobId = `ozonetel-refetch:${source.id}`;
         if (isCallPull && (await emailFetchQueue.getQueue().getJob(callPullJobId))) {
-          return res.status(409).json({ success: false, error: 'A call fetch is already running. Try again when it finishes.' });
+          throw new ContractError(409, { success: false, error: 'A call fetch is already running. Try again when it finishes.' });
         }
         const job = await emailFetchQueue.getQueue().add(
           isCallPull ? 'ozonetel-refetch' : 'refetch',
@@ -570,7 +558,7 @@ router.post(
             sourceId: source.id,
             channelId,
             requesterUserId,
-            workspaceId: req.user!.workspaceId,
+            workspaceId: input.user!.workspaceId,
             startDate,
             endDate,
             ...jobData,
@@ -584,21 +572,23 @@ router.post(
         logger.info('Fetch enqueued', { jobId: job.id, sourceId: source.id, channelId });
         jobs.push({ sourceId: source.id, installedAppId, jobId: String(job.id) });
       }
-      return res.status(202).json({
-        success: true,
-        queued: true,
+      reply.status(202);
+      return {
+        success: true as const,
+        queued: true as const,
         jobs,
         // Pre-fan-out compat: single-job responses keep the old top-level jobId.
         ...(jobs.length === 1 && { jobId: jobs[0].jobId }),
         ...(skippedUnsupported.length > 0 && { skippedUnsupported }),
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       const raw = error instanceof Error ? error.message : String(error);
       const thrownStatus = routeStatusOf(error);
       const needsReauth = /invalid_grant|unauthorized_client|invalid_token/i.test(raw);
       const status = thrownStatus ?? (needsReauth ? 403 : 500);
       logger.error('Fetch failed', { error: raw, status });
-      return res.status(status).json({
+      throw new ContractError(status, {
         success: false,
         error:
           needsReauth && !thrownStatus
@@ -607,7 +597,6 @@ router.post(
         ...(needsReauth && !thrownStatus && { needsReauth: true }),
       });
     }
-  },
-);
+  });
 
 export default router;

@@ -6,8 +6,8 @@
  */
 
 import type { z } from 'zod';
-import type { Message } from '@prisma/client';
 import type { BotEvent } from './events.js';
+import type { DbMessage } from '@/database/db';
 
 // ============================================================================
 // Bot Runtime Types
@@ -156,7 +156,7 @@ export interface BotExecutionContext {
   /** Session ID for context continuity */
   readonly sessionId?: string;
   /** Trigger message */
-  readonly triggerMessage?: Message | null;
+  readonly triggerMessage?: DbMessage | null;
   /** Abort signal for cancellation */
   readonly abortSignal?: AbortSignal;
   /** Start time */

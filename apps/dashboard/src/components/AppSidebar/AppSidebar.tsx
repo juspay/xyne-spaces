@@ -34,6 +34,7 @@ import {
 
 import Avatar from '../ui/Avatar/Avatar';
 import { Popover } from '../ui/Popover/Popover';
+import { SlashCommandArtifactBanner } from '../Chat/SlashCommandArtifactBanner';
 import SettingsContent from '../Settings/Settings';
 import ProfileModal from '../ProfileSidebar/ProfileModal';
 import Preferences, { type PreferenceSection } from '../Settings/Preferences';
@@ -849,6 +850,11 @@ const AppSidebar = (): ReactElement => {
         >
           <ZeroConnectionStatus className='mb-2' />
 
+          {/* Shares the invite button's offset so the two stay evenly spaced. */}
+          <SlashCommandArtifactBanner
+            {...(canInvitePeople && { className: 'translate-y-[10px]' })}
+          />
+
           {canInvitePeople && (
             <Tooltip content='Invite people' side='right' delayDuration={0}>
               <button
@@ -866,7 +872,7 @@ const AppSidebar = (): ReactElement => {
                     : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
                 )}
               >
-                <UserPlus size={18} variant='Solid' className='text-black' />
+                <UserPlus size={18} variant='Solid' />
               </button>
             </Tooltip>
           )}

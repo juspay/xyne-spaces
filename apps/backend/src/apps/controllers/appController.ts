@@ -5,14 +5,15 @@ import { logger } from '@/utils/logger';
 import { UserManagementService } from '@/services/userManagementService';
 
 const AppIdParamsSchema = z.object({
-  appId: z.string().min(1, 'App ID is required').trim() });
+  appId: z.string().min(1, 'App ID is required').trim(),
+});
 
 export class AppController {
 
 
   /**
    * Upload profile picture for bot user
-   * POST /api/apps/upload-picture/:appId
+   * POST /api/app-management/upload-picture/:appId
    */
   uploadBotPicture = async (req: Request, res: Response): Promise<void> => {
     try {

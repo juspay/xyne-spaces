@@ -28,7 +28,8 @@ export class UserActivityService {
       const conversationId = message?.conversationId;
       const [rd, ids] = conversationId ? await this.fetchConversationDetails(conversationId) : [{}, {}];
       relatedData = rd;
-      contextMetadata = { ...contextMetadata, conversationId: conversationId, channelId: ids?.channelId, message: message?.content, sender: user?.name, createdAt: message?.createdAt };
+      // No message text: it is sealed and this metadata goes out as plain JSON; readers use messageId.
+      contextMetadata = { ...contextMetadata, conversationId: conversationId, channelId: ids?.channelId, sender: user?.name, createdAt: message?.createdAt };
     }
 
     if (contextMetadata.canvasId && typeof contextMetadata.canvasId === 'string') {
@@ -39,7 +40,8 @@ export class UserActivityService {
       const channel = channelId ? await repositories.channels.findById(channelId) : {};
       relatedData = { channel: channel};
       const user = await repositories.users.findById(canvas?.createdBy || '');
-      contextMetadata = { ...contextMetadata, title: canvas?.title, owner: user?.name };
+      // No title: it is sealed (readers use canvasId).
+      contextMetadata = { ...contextMetadata, owner: user?.name };
     }
 
     if (contextMetadata.ticketId && typeof contextMetadata.ticketId === 'string') {
@@ -47,7 +49,8 @@ export class UserActivityService {
       const conversationId = ticket?.conversationId;
       const [rd, ids] = conversationId ? await this.fetchConversationDetails(conversationId) : [{}, {}];
       relatedData = rd;
-      contextMetadata = { ...contextMetadata, title: ticket?.title, channelId: ids.channelId, conversationId: conversationId, description: ticket?.description, status: ticket?.status, assingnedTo: ticket?.assignedTo };
+      // No description: it is sealed (readers use ticketId).
+      contextMetadata = { ...contextMetadata, title: ticket?.title, channelId: ids.channelId, conversationId: conversationId, status: ticket?.status, assingnedTo: ticket?.assignedTo };
     }
 
     return {
@@ -58,8 +61,9 @@ export class UserActivityService {
   }
 
   async fetchConversationDetails(conversationId: string): Promise<[{
-    ticket: { id: string; title: string; description: string; status: string; assignedTo: { id: string; name: string } | null } | null;
-    messages: { id: string; content: string; sender: { id: string; name: string }; createdAt: Date }[];
+    // Sealed fields (ticket description, message content) are left out: this goes out as plain JSON.
+    ticket: { id: string; title: string; status: string; assignedTo: { id: string; name: string } | null } | null;
+    messages: { id: string; sender: { id: string; name: string }; createdAt: Date }[];
     conversation: { id: string; channelId: string; createdBy: { id: string; name: string }; createdAt: Date; ticketId: string | null } | null;
   }, {conversationId: string, channelId: string}]> {
     const conversation = await repositories.conversations.findById(conversationId);
@@ -84,7 +88,6 @@ export class UserActivityService {
 
     const messagesWithSender = messages.map(m => ({
       id: m.messageId,
-      content: m.content,
       sender: {
         id: m.senderId,
         name: userMap.get(m.senderId)?.name || 'Unknown',
@@ -97,7 +100,6 @@ export class UserActivityService {
       ticketWithAssignee = {
         id: ticket.id,
         title: ticket.title,
-        description: ticket.description,
         status: ticket.statusV2,
         assignedTo: ticket.assignedTo ? {
           id: ticket.assignedTo,

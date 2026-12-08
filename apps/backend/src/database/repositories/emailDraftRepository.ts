@@ -1,6 +1,6 @@
 import { DatabaseClient } from '../client';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { EmailDraft } from '@prisma/client';
+import type { DbEmailDraft } from '@/database/db';
 
 export class EmailDraftRepository {
   private db = DatabaseClient.getInstance();
@@ -26,7 +26,7 @@ export class EmailDraftRepository {
     channelId: string;
     draftContent: string;
     userId: string;
-  }): Promise<EmailDraft> {
+  }): Promise<DbEmailDraft> {
     if (!data.conversationId) {
       throw new Error('conversationId is required');
     }
@@ -59,7 +59,7 @@ export class EmailDraftRepository {
     channelId: string;
     conversationId: string;
     draftContent: string;
-  }): Promise<EmailDraft> {
+  }): Promise<DbEmailDraft> {
     if (!data.conversationId) {
       throw new Error('conversationId is required');
     }
@@ -90,7 +90,7 @@ export class EmailDraftRepository {
     });
   }
 
-  async findByConversationId(conversationId: string): Promise<EmailDraft | null> {
+  async findByConversationId(conversationId: string): Promise<DbEmailDraft | null> {
     return await this.db.emailDraft.findFirst({
       where: {
         conversationId,

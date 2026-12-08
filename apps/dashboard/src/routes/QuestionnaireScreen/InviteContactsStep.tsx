@@ -49,7 +49,7 @@ interface PanelProps {
   workspaceId: string;
   invitedEmails: Set<string>;
   onInvited: (emails: string[]) => void;
-  onBack: () => void;
+  onBack: (() => void) | undefined;
   onNext: () => void;
 }
 
@@ -289,15 +289,17 @@ export const InviteContactsStepPanel = ({
       </div>
 
       <div className='mt-auto mb-4 md:mb-0 flex items-center gap-5 pt-[18px]'>
-        <button
-          type='button'
-          onClick={onBack}
-          className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors'
-          data-track-category='Questionnaire'
-          data-track-name='InviteContactsBack'
-        >
-          Back
-        </button>
+        {onBack && (
+          <button
+            type='button'
+            onClick={onBack}
+            className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors'
+            data-track-category='Questionnaire'
+            data-track-name='InviteContactsBack'
+          >
+            Back
+          </button>
+        )}
         <button
           type='button'
           onClick={handlePrimaryAction}

@@ -70,6 +70,8 @@ export interface SearchResultsFilters {
   /** Desk-only toggle. When on, archived tickets are included in Desk results. */
   showArchived: boolean;
   rankProfile: string;
+  /** Vector share of the hybrid score ('0'..'1'); '' => backend default. */
+  alpha: string;
 }
 
 export const DEFAULT_SEARCH_FILTERS: SearchResultsFilters = {
@@ -97,6 +99,7 @@ export const DEFAULT_SEARCH_FILTERS: SearchResultsFilters = {
   onlyMyChannels: true,
   showArchived: false,
   rankProfile: '',
+  alpha: '',
 };
 
 /**

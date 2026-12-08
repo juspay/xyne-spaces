@@ -5,7 +5,9 @@ import { repositories } from '@/database/repositories';
 import { callShareService } from '@/services/callShareService';
 import { transcriptService } from '@/services/transcriptService';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
-import { readFromYSweet } from '@/utils/ysweetUtils';
+import { readCanvasContent } from '@/utils/canvasContentWriter';
+import { canvasRefToken, newCanvasRefNonce, type CanvasRefs } from '@/utils/canvasRef';
+import { getEncryptionProvider } from '@/services/encryption';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { INITIATED_BY_INSTALLED_APP_ID_KEY } from '@/services/callSummaryAppEventService';
 import { logger } from '@/utils/logger';
@@ -37,7 +39,7 @@ export class AppCallController {
       req.body.endsAt = endsAt;
 
       // Mark the new call as app-owned so its summary is delivered back to this
-      // app's webhook when it is ready. ScheduleCallSchema drops unknown body
+      // app's webhook when it is ready. The schedule contract (api.calls.schedule.create) drops unknown body
       // fields, so the id cannot be threaded through the request — capture the
       // created call off the response instead and stamp it here.
       const installedAppId = (req as unknown as { auth?: { installedAppId?: string } }).auth
@@ -126,8 +128,13 @@ export class AppCallController {
             ? 'ready'
             : null;
 
-      const summary = canvasId ? await this.readSummaryCanvas(canvasId, call.workspaceId, req.user!.id) : null;
-      if (!summary?.trim()) {
+      const summary = canvasId ? await this.readSummaryCanvas(canvasId, call.workspaceId) : null;
+      // only the ingress proxy fills the refs in; any other caller would get a bare token.
+      if (summary?.canvasRefs && req.proxyClient?.role !== 'ingress') {
+        res.status(409).json({ success: false, error: 'This summary is encrypted; call through the Xyne Apps gateway', code: 'CANVAS_ENCRYPTED' });
+        return;
+      }
+      if (!summary?.markdown.trim()) {
         res.status(404).json({
           success: false,
           error: 'Summary not available for this call',
@@ -136,13 +143,25 @@ export class AppCallController {
         return;
       }
 
+      // The ingress proxy gets its key here, not from Enc: wrapped to its pinned key, the backend can't open it.
+      const canvasGrants = summary.canvasRefs
+        ? await Promise.all(
+            summary.canvasRefs.refs.map(async (ref) => {
+              const grant = await getEncryptionProvider().grantCanvasKeyToIngress({ workspaceId: ref.workspaceId, canvasId: ref.canvasId, version: req.proxyClient!.version });
+              if (!grant) throw new Error(`Summary canvas ${ref.canvasId} is encrypted but has no key`);
+              return grant;
+            }),
+          )
+        : undefined;
+
       res.json({
         success: true,
         callId: call.externalId,
         summaryStatus,
         summaryTemplateId: call.summaryTemplateId,
         detailedSummaryCanvasId: canvasId,
-        detailedSummary: summary,
+        detailedSummary: summary.markdown,
+        ...(summary.canvasRefs ? { canvasRefs: summary.canvasRefs.refs, canvasRefNonce: summary.canvasRefs.nonce, canvasGrants } : {}),
       });
     } catch (error) {
       logger.error(`[AppCallController] [${callId}] Failed to get summary:`, error);
@@ -233,21 +252,25 @@ export class AppCallController {
   }
 
   /**
-   * Reads a summary canvas as Markdown: live Y-Sweet content first, falling
-   * back to the persisted canvas.content snapshot when Y-Sweet has nothing.
+   * A summary canvas as Markdown, or for a keyed canvas a canvasRef token + its blob: this reply
+   * leaves through the ingress proxy, which fills the text in and strips `canvasRefs`.
    */
   private async readSummaryCanvas(
     canvasId: string,
     workspaceId: string | null,
-    userId: string,
-  ): Promise<string | null> {
+  ): Promise<{ markdown: string; canvasRefs?: CanvasRefs } | null> {
     const canvas = await repositories.calls.findSummaryCanvas(canvasId, workspaceId);
     if (!canvas) return null;
 
-    const ySweetBlocks = await readFromYSweet(canvas.id, userId);
-    const storedBlocks = Array.isArray(canvas.content) ? canvas.content : [];
-    const blocks = ySweetBlocks.length > 0 ? ySweetBlocks : storedBlocks;
-    return blocks.length > 0 ? convertBlockNoteToMarkdown(blocks) : null;
+    const content = await readCanvasContent({ ...canvas, isCollaborative: true });
+    if (content.encrypted) {
+      const nonce = newCanvasRefNonce();
+      return {
+        markdown: canvasRefToken(nonce, 0),
+        canvasRefs: { nonce, refs: [{ canvasId: canvas.id, workspaceId: canvas.workspaceId, content: content.blob }] },
+      };
+    }
+    return content.blocks.length > 0 ? { markdown: await convertBlockNoteToMarkdown(content.blocks) } : null;
   }
 
   /** Merge-writes the owning app id onto Call.metadata. */

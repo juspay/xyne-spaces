@@ -1,5 +1,6 @@
 import { appPermission, botChannel } from '@/apps/access';
-import { api, ChannelRole } from '@xyne/shared';
+import { ChannelRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { setAppChannelOnDesk } from '@/channelsDesk/admin';
 import { ChannelController } from '@/controllers/channelController';
 import { db } from '@/database/client';

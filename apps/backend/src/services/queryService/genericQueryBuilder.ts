@@ -1,4 +1,3 @@
-import { PrismaClient } from '@prisma/client';
 import {
   GenericQuery,
   Aggregation,
@@ -19,6 +18,7 @@ import {
   findFormEntityValues,
 } from '@/database/repositories/formEntityValueRepository';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import type { Db } from '@/database/db';
 
 const MAX_QUERY_LIMIT = 10000;
 
@@ -131,9 +131,9 @@ async function withTimeout<T>(
 }
 
 export class GenericQueryBuilder {
-  private prisma: PrismaClient;
+  private prisma: Db;
 
-  constructor(prisma: PrismaClient) {
+  constructor(prisma: Db) {
     this.prisma = prisma;
   }
 

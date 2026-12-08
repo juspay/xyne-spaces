@@ -9,12 +9,12 @@ import { storageService, getStorageService } from '../services/storage/index';
 import { normalizeStoragePath } from '@xyne/storage';
 import { logger } from '../utils/logger';
 import { setSafeDownloadHeaders } from '../utils/safeAttachmentDownload';
-import { getHeicRendition, HeicRenditionError, isHeicAttachment, toWebpFilename } from '../services/heicRenditionService';
+import { getHeicRendition, HeicRenditionError, isHeicAttachment } from '../services/heicRenditionService';
 import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { getVideoRendition, isVideoMimetype } from '../services/videoRenditionService';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
-import { MessageAttachment } from '@prisma/client';
-import { api, AttachmentEntityType, ChannelVisibility } from '@xyne/shared';
+import { AttachmentEntityType, ChannelVisibility } from '@xyne/shared';
+import { api, derive } from '@xyne/spec';
 import {
   isAllowedSdlcUpload,
   SDLC_TRACK_FLAT_RELATION,
@@ -36,24 +36,28 @@ import { findFormEntityValue } from '@/database/repositories/formEntityValueRepo
 import { isClientFileEncryption } from '@/middleware/clientFileEncryption';
 import { SafeStorageService, type EncryptedLayout } from '@/services/storage/safeStorageService';
 import { currentRequest } from '@/database/tenant/context';
-import { ContractError, controller, file, type FileAnswer, type Reply } from '@/framework/api';
+import { answerAsContract, ContractError, controller, file, type FileAnswer, type Reply } from '@/framework/api';
+import { uploadMultiple } from '@/middleware/upload';
+import type { AuthenticatedUser } from '@/types/express';
+import type { DbMessageAttachment } from '@/database/db';
+import { readRowFacts } from '@/database/readFacts';
 
 const db = DatabaseClient.getInstance();
 
 const TRANSCRIPTION_BUCKET_TYPES = new Set(['transcript', 'identified_transcript', 'recording']);
 const NO_CACHE_TYPES = new Set(['transcript', 'identified_transcript']);
 
-const getAttachmentType = (attachment: MessageAttachment): string =>
+const getAttachmentType = (attachment: DbMessageAttachment): string =>
   (attachment.metadata as { type?: string } | null)?.type ?? '';
 
 /** Transcripts and call recordings live in the transcription bucket. */
-const getAttachmentStorage = (attachment: MessageAttachment): typeof storageService =>
+const getAttachmentStorage = (attachment: DbMessageAttachment): typeof storageService =>
   TRANSCRIPTION_BUCKET_TYPES.has(getAttachmentType(attachment))
     ? getStorageService(config.gcs.transcriptionBucketName)
     : storageService;
 
 /** Transcripts can be rewritten, so they are never cached; other files are. */
-const setAttachmentCacheHeaders = (reply: Reply, attachment: MessageAttachment): void => {
+const setAttachmentCacheHeaders = (reply: Reply, attachment: DbMessageAttachment): void => {
   if (NO_CACHE_TYPES.has(getAttachmentType(attachment))) {
     reply.header('Cache-Control', 'no-cache, no-store, must-revalidate');
     reply.header('Pragma', 'no-cache');
@@ -61,6 +65,27 @@ const setAttachmentCacheHeaders = (reply: Reply, attachment: MessageAttachment):
   } else {
     reply.header('Cache-Control', 'private, max-age=3600');
   }
+};
+
+/**
+ * What a download needs from the sealed original filename: its extension (the header names the
+ * file `download.<ext>`, since the name itself cannot go in a header) and whether it is HEIC.
+ */
+const attachmentNameFacts = async (
+  attachment: DbMessageAttachment,
+): Promise<{ downloadName: string; isHeic: boolean }> => {
+  const facts = await readRowFacts(
+    'MessageAttachment',
+    attachment,
+    { originalFilename: { fileExtensionAsIs: derive.fileExtensionAsIs, isHeic: derive.isHeic } },
+    attachment.workspaceId,
+  );
+  const extension = facts.originalFilename?.fileExtensionAsIs ?? null;
+  return {
+    downloadName: extension ? `download.${extension}` : 'download',
+    // isHeicAttachment's rule: the MIME type, else the file name's extension (the fact).
+    isHeic: isHeicAttachment(attachment.mimetype, '') || (facts.originalFilename?.isHeic ?? false),
+  };
 };
 
 /** An error body as the access/resolve helpers give it (`{ error, code? }`), for a ContractError. */
@@ -127,7 +152,7 @@ const RANGE_CHUNK_SIZE = 16 * 1024 * 1024;
 const STREAM_TARGET_TTL_SECONDS = 30;
 
 interface ResolvedStreamTarget {
-  attachment: MessageAttachment;
+  attachment: DbMessageAttachment;
   filePath: string;
   fileSize: number;
 }
@@ -244,7 +269,7 @@ export class AttachmentController {
    * checks.
    */
   private assertAttachmentAccess(
-    attachment: MessageAttachment,
+    attachment: DbMessageAttachment,
     userId: string,
     workspaceId?: string,
   ): Promise<AttachmentAccessResult> {
@@ -283,18 +308,19 @@ export class AttachmentController {
       }
 
       const service = getAttachmentStorage(attachment);
+      const nameFacts = await attachmentNameFacts(attachment);
 
       // Opt-in browser-renderable rendition: the original HEIC stays the
       // canonical bytes; ?format=webp serves a lossy (q85) WebP derivative
       // (generated + cached on first request).
-      if (input.query.format === 'webp' && isHeicAttachment(attachment.mimetype, attachment.originalFilename)) {
+      if (input.query.format === 'webp' && nameFacts.isHeic) {
         try {
           const webpBuffer = await getHeicRendition(service, filePath, 'full');
 
           reply.header('Content-Length', String(webpBuffer.length));
           setSafeDownloadHeaders(reply, {
             mimetype: 'image/webp',
-            filename: toWebpFilename(attachment.originalFilename),
+            filename: 'download.webp',
           });
           setAttachmentCacheHeaders(reply, attachment);
 
@@ -329,7 +355,7 @@ export class AttachmentController {
       reply.header('Content-Length', String(buffer.length));
       setSafeDownloadHeaders(reply, {
         mimetype: attachment.mimetype,
-        filename: attachment.originalFilename,
+        filename: nameFacts.downloadName,
       });
 
       setAttachmentCacheHeaders(reply, attachment);
@@ -377,7 +403,7 @@ export class AttachmentController {
       if (!attachment.thumbnailUrl) {
         const filePath = normalizeStoragePath(attachment.url);
 
-        if (filePath && isHeicAttachment(attachment.mimetype, attachment.originalFilename)) {
+        if (filePath && (await attachmentNameFacts(attachment)).isHeic) {
           try {
             const service = getAttachmentStorage(attachment);
             const thumbBuffer = await getHeicRendition(service, filePath, 'thumb');
@@ -546,7 +572,7 @@ export class AttachmentController {
    * - 422 FAILED / SKIPPED — no rendition will be available; offer download.
    */
   private async resolveCompatRendition(
-    attachment: MessageAttachment,
+    attachment: DbMessageAttachment,
     originalPath: string,
   ): Promise<
     | { ok: true; file: ServedStreamFile }
@@ -574,7 +600,7 @@ export class AttachmentController {
           path: lookup.path,
           size: lookup.size,
           mimetype: 'video/mp4',
-          filename: toMp4Filename(attachment.originalFilename),
+          filename: 'download.mp4',
         };
         cacheManager.set(memoKey, file, COMPAT_RENDITION_TTL_SECONDS);
         return { ok: true, file };
@@ -713,7 +739,7 @@ export class AttachmentController {
         path: resolved.target.filePath,
         size: resolved.target.fileSize,
         mimetype: attachment.mimetype,
-        filename: attachment.originalFilename,
+        filename: (await attachmentNameFacts(attachment)).downloadName,
       };
       if (input.query.variant === 'compat') {
         const compat = await this.resolveCompatRendition(attachment, resolved.target.filePath);
@@ -798,19 +824,19 @@ export class AttachmentController {
   });
 
   /**
-   * POST /api/attachments/upload
-   * Upload multiple attachments for an entity. Allowed entityTypes are limited
-   * to surfaces that have explicitly opted in (currently IMPACT and
-   * FORM_ENTITY_VALUE for stage-form DOC fields). The response includes the
-   * created attachment IDs so callers can wire them into subsequent mutations
-   * (e.g. a DOC field's FormEntityValues.plainValue).
+   * The attachment upload: the stored `files` recorded as attachments of the entity. Shared by
+   * the typed POST /attachments/upload and the SDK's upload (Express); each refusal is a
+   * ContractError.
    */
-  uploadAttachments = async (req: Request, res: Response): Promise<void> => {
+  private uploadForEntity = async (
+    user: AuthenticatedUser | undefined,
+    body: Record<string, unknown>,
+    files: Express.Multer.File[] | undefined,
+  ): Promise<UploadedAttachments> => {
     try {
-      const userId = req.user?.id;
+      const userId = user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
 
       const {
@@ -820,10 +846,16 @@ export class AttachmentController {
         sdlcParentType,
         sdlcParentId,
         sdlcTrackId,
-      } = req.body;
+      } = body as {
+        entityId?: string;
+        entityType?: AttachmentEntityType;
+        fileMetadata?: string;
+        sdlcParentType?: string;
+        sdlcParentId?: string;
+        sdlcTrackId?: string;
+      };
       if (!entityId || !entityType) {
-        res.status(400).json({ error: 'entityId and entityType are required' });
-        return;
+        throw new ContractError(400, { error: 'entityId and entityType are required' });
       }
 
       const allowedEntityTypes: AttachmentEntityType[] = [
@@ -832,19 +864,17 @@ export class AttachmentController {
         AttachmentEntityType.SDLC_HUB,
       ];
       if (!allowedEntityTypes.includes(entityType)) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error: `entityType '${entityType}' not supported by this endpoint`,
         });
-        return;
       }
 
       // entityId is client-supplied. Confirm it references an entity in the caller's
       // workspace BEFORE writing attachments onto it and before the response returns any
       // pre-existing attachment ids/mimetypes for that entity.
-      const callerWorkspaceId = req.user?.workspaceId;
+      const callerWorkspaceId = user?.workspaceId;
       if (!callerWorkspaceId) {
-        res.status(400).json({ error: 'Missing workspaceId' });
-        return;
+        throw new ContractError(400, { error: 'Missing workspaceId' });
       }
       // An SDLC hub file is owned by the hub itself, so the entity to verify is the
       // channel — and membership of it, not just the workspace, is what earns the
@@ -855,8 +885,7 @@ export class AttachmentController {
           select: { workspaceId: true, visibility: true },
         });
         if (!channel || channel.workspaceId !== callerWorkspaceId) {
-          res.status(404).json({ error: 'Entity not found' });
-          return;
+          throw new ContractError(404, { error: 'Entity not found' });
         }
         if (channel.visibility !== ChannelVisibility.PUBLIC) {
           const isParticipant = await this.channelParticipantRepository.isParticipant(
@@ -864,8 +893,7 @@ export class AttachmentController {
             userId,
           );
           if (!isParticipant) {
-            res.status(403).json({ error: 'Forbidden', message: 'You are not a member of this hub' });
-            return;
+            throw new ContractError(403, { error: 'Forbidden', message: 'You are not a member of this hub' });
           }
         }
       }
@@ -888,8 +916,7 @@ export class AttachmentController {
           select: { id: true },
         });
         if (!trackEdge) {
-          res.status(404).json({ error: 'Track not found in this hub' });
-          return;
+          throw new ContractError(404, { error: 'Track not found in this hub' });
         }
         if (parentType === 'FOLDER') {
           const parentTrack = await db.sdlcEntityLink.findFirst({
@@ -903,12 +930,10 @@ export class AttachmentController {
             select: { sourceId: true },
           });
           if (!parentTrack || parentTrack.sourceId !== sdlcTrackId) {
-            res.status(400).json({ error: 'Parent folder belongs to another track' });
-            return;
+            throw new ContractError(400, { error: 'Parent folder belongs to another track' });
           }
         } else if (sdlcParentId !== sdlcTrackId) {
-          res.status(400).json({ error: 'A track can only file into itself' });
-          return;
+          throw new ContractError(400, { error: 'A track can only file into itself' });
         }
         placement = { parentType, parentId: sdlcParentId, trackId: sdlcTrackId };
       }
@@ -923,20 +948,15 @@ export class AttachmentController {
         // FORM_ENTITY_VALUE ids are minted client-side before the row exists; upload runs first,
         // then createV2 creates/verifies the row, so a missing row is legitimate and must not 404.
         if (entityType !== AttachmentEntityType.FORM_ENTITY_VALUE) {
-          res.status(404).json({ error: 'Entity not found' });
-          return;
+          throw new ContractError(404, { error: 'Entity not found' });
         }
       } else if (entityWorkspaceId !== callerWorkspaceId) {
         // Existing row in another workspace: block cross-tenant attachment writes/leaks.
-        res.status(404).json({ error: 'Entity not found' });
-        return;
+        throw new ContractError(404, { error: 'Entity not found' });
       }
 
-      const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] };
-      const files = reqFiles?.['files'];
       if (!files || files.length === 0) {
-        res.status(400).json({ error: 'Files are required' });
-        return;
+        throw new ContractError(400, { error: 'Files are required' });
       }
 
       // The picker's accept list is a convenience; this is the rule. A hub file
@@ -947,12 +967,11 @@ export class AttachmentController {
           .filter(file => !isAllowedSdlcUpload(file.originalname, file.mimetype))
           .map(file => file.originalname);
         if (refused.length > 0) {
-          res.status(400).json({
+          throw new ContractError(400, {
             error: 'Unsupported file type',
             message: `These files cannot be added to a hub: ${refused.join(', ')}`,
             files: refused,
           });
-          return;
         }
       }
 
@@ -975,7 +994,7 @@ export class AttachmentController {
 
       const uploadedFiles = await uploadFiles(files, undefined, fileMetadataArray);
 
-      const workspaceId = req.user?.workspaceId;
+      const workspaceId = user?.workspaceId;
       if (!workspaceId) {
         throw new Error('workspaceId required: no authenticated workspace');
       }
@@ -1033,13 +1052,13 @@ export class AttachmentController {
 
       if (responseAttachments.length > 0) {
         const attachments = responseAttachments.map(a => ({ id: a.id, mimetype: a.mimetype }));
-        this.pushVespaJobForAttachments(attachments, userId, req.user?.workspaceId).catch(error => {
+        this.pushVespaJobForAttachments(attachments, userId, user?.workspaceId).catch(error => {
           logger.error(`[AttachmentController] Error pushing Vespa job for attachments for entity ${entityId}:`, error);
         });
       }
 
-      res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         count: attachmentData.length,
         attachments: responseAttachments.map(a => ({
           id: a.id,
@@ -1049,14 +1068,45 @@ export class AttachmentController {
           url: a.url,
           thumbnailUrl: a.thumbnailUrl,
         })),
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error uploading attachments:', error);
-      res.status(500).json({ error: 'Failed to upload attachments' });
+      throw new ContractError(500, { error: 'Failed to upload attachments' });
+    }
+  };
+
+  /**
+   * POST /attachments/upload: files (multipart `files`) for an entity. Allowed entityTypes are
+   * limited to surfaces that have explicitly opted in (IMPACT, FORM_ENTITY_VALUE for stage-form
+   * DOC fields, SDLC_HUB). The answer includes the created attachment ids so callers can wire
+   * them into subsequent mutations (e.g. a DOC field's FormEntityValues.plainValue).
+   */
+  upload = controller(api.attachments.upload, { upload: uploadMultiple }, async ({ user, body, files }) =>
+    this.uploadForEntity(user, body, files?.filter(f => f.fieldname === 'files')),
+  );
+
+  /** The SDK's attachment upload (Express): the typed POST /attachments/upload's step, answered on Express. */
+  uploadAttachments = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
+      const uploaded = await this.uploadForEntity(req.user, req.body ?? {}, reqFiles?.['files']);
+      // The typed route's answer step: its contract opens the sealed file names.
+      res.status(200).json(await answerAsContract(api.attachments.upload, req, uploaded));
+    } catch (error) {
+      if (!(error instanceof ContractError)) throw error;
+      res.status(error.status).json(error.body);
     }
   };
 }
 
 
-/** The instance whose typed controllers (stream, download, thumbnail) the API routes file places. */
+/** What an attachment upload answers. */
+type UploadedAttachments = {
+  success: true;
+  count: number;
+  attachments: Array<Pick<DbMessageAttachment, 'id' | 'originalFilename' | 'mimetype' | 'size' | 'url' | 'thumbnailUrl'>>;
+};
+
+/** The instance whose typed controllers (stream, download, thumbnail, upload) the API routes file places. */
 export const attachmentController = new AttachmentController();

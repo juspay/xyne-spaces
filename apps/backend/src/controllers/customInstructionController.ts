@@ -1,17 +1,18 @@
-import { Request, Response } from 'express';
+import { api } from '@xyne/spec';
 import { db } from '../database/client';
 import { logger } from '../utils/logger';
 import { USER_PREFERENCE_NOTIFICATION_DEFAULTS } from '../constants/userPreferenceDefaults';
+import { ContractError, controller } from '@/framework/api';
 
 /**
  * Get custom instruction for the authenticated user
  */
-export async function getCustomInstruction(req: Request, res: Response) {
+export const getCustomInstruction = controller(api.customInstruction.get, async (input) => {
   try {
-    const userId = req.user?.id;
+    const userId = input.user?.id;
     
     if (!userId) {
-      return res.status(401).json({ error: 'Unauthorized' });
+      throw new ContractError(401, { error: 'Unauthorized' });
     }
 
     const userPreference = await db.userPreference.findUnique({
@@ -23,35 +24,36 @@ export async function getCustomInstruction(req: Request, res: Response) {
     });
 
     if (!userPreference) {
-      return res.json({ instruction: null });
+      return { instruction: null };
     }
 
-    return res.json({ 
+    return { 
       instruction: userPreference.askai_custom_instruction,
       updatedAt: userPreference.updatedAt 
-    });
+    };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[CustomInstruction] Error fetching custom instruction:', error);
-    return res.status(500).json({ error: 'Failed to fetch custom instruction' });
+    throw new ContractError(500, { error: 'Failed to fetch custom instruction' });
   }
-}
+});
 
 /**
  * Save or update custom instruction for the authenticated user
  */
-export async function saveCustomInstruction(req: Request, res: Response) {
+export const saveCustomInstruction = controller(api.customInstruction.save, async (input) => {
   try {
-    const userId = req.user?.id;
+    const userId = input.user?.id;
     
     if (!userId) {
-      return res.status(401).json({ error: 'Unauthorized' });
+      throw new ContractError(401, { error: 'Unauthorized' });
     }
 
-    const { instruction } = req.body;
+    const { instruction } = input.body;
 
     // Validation
     if (instruction !== null && instruction !== undefined && typeof instruction !== 'string') {
-      return res.status(400).json({ error: 'Instruction must be a string or null' });
+      throw new ContractError(400, { error: 'Instruction must be a string or null' });
     }
 
     // Upsert user preference
@@ -63,7 +65,7 @@ export async function saveCustomInstruction(req: Request, res: Response) {
       create: {
         ...USER_PREFERENCE_NOTIFICATION_DEFAULTS,
         userId,
-        workspaceId: req.user!.workspaceId!,
+        workspaceId: input.user!.workspaceId!,
         askai_custom_instruction: instruction ?? null,
       },
       select: {
@@ -73,25 +75,26 @@ export async function saveCustomInstruction(req: Request, res: Response) {
     });
 
     logger.info(`[CustomInstruction] Saved custom instruction for user ${userId}`);
-    return res.json({ 
+    return { 
       instruction: userPreference.askai_custom_instruction,
       updatedAt: userPreference.updatedAt 
-    });
+    };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[CustomInstruction] Error saving custom instruction:', error);
-    return res.status(500).json({ error: 'Failed to save custom instruction' });
+    throw new ContractError(500, { error: 'Failed to save custom instruction' });
   }
-}
+});
 
 /**
  * Delete custom instruction for the authenticated user
  */
-export async function deleteCustomInstruction(req: Request, res: Response) {
+export const deleteCustomInstruction = controller(api.customInstruction.delete, async (input) => {
   try {
-    const userId = req.user?.id;
+    const userId = input.user?.id;
     
     if (!userId) {
-      return res.status(401).json({ error: 'Unauthorized' });
+      throw new ContractError(401, { error: 'Unauthorized' });
     }
 
     // Set to null instead of deleting the record
@@ -103,14 +106,15 @@ export async function deleteCustomInstruction(req: Request, res: Response) {
     });
 
     logger.info(`[CustomInstruction] Cleared custom instruction for user ${userId}`);
-    return res.json({ success: true });
+    return { success: true };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     // If record doesn't exist, that's fine
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
-      return res.json({ success: true });
+      return { success: true };
     }
 
     logger.error('[CustomInstruction] Error clearing custom instruction:', error);
-    return res.status(500).json({ error: 'Failed to clear custom instruction' });
+    throw new ContractError(500, { error: 'Failed to clear custom instruction' });
   }
-}
+});

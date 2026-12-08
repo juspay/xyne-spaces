@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Copy, Globe, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/Button/index';
-import { ArtifactAppSettings, ReactArtifactView } from '../AIScreen/ReactArtifact';
+import { ArtifactAppSettings } from '../AIScreen/ReactArtifact/ArtifactAppSettings';
+import { ReactArtifactView } from '../AIScreen/ReactArtifact/LazyReactArtifactView';
 import type { ReactArtifactRef } from '../AIScreen/ReactArtifact';
 import { updateAppSnapshot } from '../../hooks/barItems';
 import {

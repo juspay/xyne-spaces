@@ -1,9 +1,9 @@
-import { PrismaClient } from '@prisma/client';
 import { UserStatus } from '@xyne/shared';
 import { logger } from '../utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
 import { bulkUpdateUserStatusTx } from '@/bypassAcl/transactions/userActivationService';
+import type { Db } from '@/database/db';
 
 export interface BulkStatusUpdateResult {
   successful: string[];
@@ -17,7 +17,7 @@ export interface BulkStatusUpdateResult {
  */
 export class UserActivationService {
   private static instance: UserActivationService;
-  prisma: PrismaClient;
+  prisma: Db;
 
   private constructor() {
     this.prisma = DatabaseClient.getInstance();

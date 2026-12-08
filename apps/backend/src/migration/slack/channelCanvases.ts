@@ -1,5 +1,4 @@
 import fetch from 'node-fetch';
-import { Prisma } from '@prisma/client';
 import { createId } from '@paralleldrive/cuid2';
 import { AttachmentEntityType, CanvasRole, CanvasVisibility } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -10,7 +9,8 @@ import { logger } from '@/utils/logger';
 import { uploadFiles } from '@/services/fileUploadService';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { withServerEditor } from '@/utils/serverBlockNoteEditor';
-import { initializeYSweetDoc } from '@/utils/ysweetUtils';
+import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { deleteCreatedCanvas } from '@/bypassAcl/ysweetServices';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { isCanvasFile, type SlackFile } from './channelFiles';
 import type { MigrationTarget } from './migrationTarget';
@@ -311,7 +311,7 @@ async function createCanvas(cv: ChannelCanvas, createdBy: string, target: Migrat
   const blocks = (await withServerEditor((editor) => editor.tryParseHTMLToBlocks(html))) as BlockNoteBlock[];
   await resolveMentions(blocks, target);
   // Prisma rejects `undefined` inside JSON arrays (e.g. a table's columnWidths); a round-trip normalizes them to null.
-  const content = JSON.parse(JSON.stringify(blocks)) as Prisma.InputJsonValue;
+  const content = JSON.parse(JSON.stringify(blocks)) as BlockNoteBlock[];
   // Flag if the parse dropped a lot of text (e.g. a future quip format we don't handle) — the raw HTML below is the fallback.
   const srcLen = htmlText(cv.html).length;
   const outLen = blocksText(blocks).length;
@@ -328,12 +328,17 @@ async function createCanvas(cv: ChannelCanvas, createdBy: string, target: Migrat
   await createCanvasWithConnectGroupTx(
     {
       id: canvasId, workspaceId: target.workspaceId, title: cv.title,
-      content,
+      content: [],
       channelId: target.xyneChannelId, createdBy, visibility: CanvasVisibility.PUBLIC, isCollaborative: true,
       lastEditedBy: createdBy, lastEditedAt: editedAt, createdAt, updatedAt: editedAt,
       connectId,
       // Keep the source HTML so no canvas data is ever unrecoverable, even if the parser drops something.
-      metadata: { source: 'slack_migration', slackFileId: cv.slackFileId, sourceHtml: cv.html },
+      // Not for a canvas that gets a key (new doc with encryption on): it would sit in the DB in clear.
+      metadata: {
+        source: 'slack_migration',
+        slackFileId: cv.slackFileId,
+        ...(config.ysweet.contentEncryption ? {} : { sourceHtml: cv.html }),
+      },
     },
     target.workspaceId,
     connectId,
@@ -347,6 +352,14 @@ async function createCanvas(cv: ChannelCanvas, createdBy: string, target: Migrat
     skipDuplicates: true,
   });
   // Populate the collaborative doc so the editor renders content (DB content alone isn't enough).
-  await initializeYSweetDoc(canvasId, blocks, createdBy).catch((e) => logger.warn('[ChannelCanvases] ysweet init failed', { canvasId, error: msg(e) }));
+  try {
+    await keyNewCanvas(canvasId, { workspaceId: target.workspaceId });
+    if (!(await writeCanvasContent(canvasId, content))) throw new Error('canvas content write failed');
+  } catch (error) {
+    // a re-run skips an existing row: an empty one would stay empty.
+    logger.warn('[ChannelCanvases] canvas content write failed; canvas removed for the next run', { canvasId, error });
+    await deleteCreatedCanvas(canvasId);
+    return false;
+  }
   return true;
 }

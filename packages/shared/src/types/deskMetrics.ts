@@ -1,3 +1,24 @@
+// Contract parts: @xyne/spec (contract/types). Re-exported here so existing imports keep working; the rest is client code.
+export * from '@xyne/spec/contract/types';
+import { DESK_METRIC_KEYS } from '@xyne/spec/contract/types';
+
+export const parseDeskMetricsGuestVisibility = (raw?: string | null): Record<string, boolean> => {
+  try {
+    return (JSON.parse(raw || '{}') as Record<string, boolean> | null) ?? {};
+  } catch {
+    return {};
+  }
+};
+
+const ACCESS_RANK: Record<string, number> = { READ: 1, WRITE: 2, ADMIN: 3 };
+
+/** Any SUPPORT access type at or above the desk's metricsMinAccess (null = WRITE). */
+export const meetsDeskInsightsAccess = (
+  supportAccessTypes: readonly string[],
+  metricsMinAccess?: string | null,
+): boolean =>
+  supportAccessTypes.some(type => ACCESS_RANK[type] >= ACCESS_RANK[metricsMinAccess ?? 'WRITE']);
+
 /**
  * Desk metrics dashboard payload — GET /api/channels/:channelId/metrics.
  *
@@ -15,6 +36,7 @@ export interface DeskMetricsStageMove {
   to: string;
   at: number; // epoch ms
   seconds: number | null;
+  by: string | null; // who made the change; 'Automation' when an automation did
 }
 
 /** Per-ticket drill-down row (newest cohort tickets). */
@@ -39,6 +61,8 @@ export interface DeskMetricsTicketRow {
   csatRating: string | null; // GOOD | BAD
   customFields: Record<string, string> | null; // form field name → value; only fields with non-empty values included
   tags: Array<{ tagCategory: string; tag: string }> | null; // desk-email tags from the ticket's conversation
+  /** Other tickets were merged into this one. Merged tickets are archived, so they are never rows. */
+  hasMergedTickets: boolean;
 }
 
 /** Ticket metrics use current ownership; emailReplies uses the sending actor. */
@@ -47,6 +71,8 @@ export interface DeskMetricsAgentRow {
   assigneeName: string | null;
   assigned: number;
   stageCounts: Array<{ stageName: string; count: number }>;
+  /** Assigned tickets now in a stage whose default status is not To Do or Started. */
+  disposed: number;
   responded: number;
   resolved: number;
   reopened: number;
@@ -98,23 +124,6 @@ export interface DeskMetricsResponse {
   guestVisibility?: Record<string, boolean>;
 }
 
-export const parseDeskMetricsGuestVisibility = (raw?: string | null): Record<string, boolean> => {
-  try {
-    return (JSON.parse(raw || '{}') as Record<string, boolean> | null) ?? {};
-  } catch {
-    return {};
-  }
-};
-
-const ACCESS_RANK: Record<string, number> = { READ: 1, WRITE: 2, ADMIN: 3 };
-
-/** Any SUPPORT access type at or above the desk's metricsMinAccess (null = WRITE). */
-export const meetsDeskInsightsAccess = (
-  supportAccessTypes: readonly string[],
-  metricsMinAccess?: string | null,
-): boolean =>
-  supportAccessTypes.some(type => ACCESS_RANK[type] >= ACCESS_RANK[metricsMinAccess ?? 'WRITE']);
-
 export interface DeskMetricsPerDeskRow {
   channelId: string;
   channelName: string | null;
@@ -141,23 +150,8 @@ export interface DeskMetricsAggregateResponse extends DeskMetricsResponse {
   skipped: DeskMetricsSkippedDesk[];
 }
 
-export const DESK_METRICS_MAX_AGGREGATE_DESKS = 20;
-// Agent-facing API — GET /api/desk-metrics/desks and
-// POST /api/desk-metrics/claw/query, behind the spaces-desk-metrics MCP tool.
-export const DESK_METRIC_KEYS = [
-  'frt',
-  'rt',
-  'csat',
-  'counts',
-  'priority',
-  'trend',
-  'agents',
-  'tags',
-  'aiCategories',
-  'customFields',
-  'tickets',
-] as const;
 export type DeskMetricKey = (typeof DESK_METRIC_KEYS)[number];
+
 export const DEFAULT_DESK_METRIC_KEYS: DeskMetricKey[] = ['frt', 'rt', 'csat', 'counts'];
 
 /** A metrics run with only the requested slices populated. */
@@ -179,7 +173,6 @@ export interface DeskMetricsPartial {
   tickets?: DeskMetricsTicketRow[];
   ticketsTruncated?: boolean;
 }
-
 
 export interface DeskMetricsAiCategoryCount {
   aiCategory: string;
@@ -205,7 +198,8 @@ export interface DeskMetricsCustomFieldSummary {
 export interface DeskMetricsCustomFieldBreakdown {
   field: string;
   multiValue: boolean;
-  values: Array<{ value: string; tickets: number }>;
+  /** `key` is what equal values share (the hash for text); used to merge desks, not in the response. */
+  values: Array<{ value: string; tickets: number; key?: string }>;
   truncated?: boolean;
 }
 

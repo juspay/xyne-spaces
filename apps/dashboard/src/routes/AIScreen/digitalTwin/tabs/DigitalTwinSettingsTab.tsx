@@ -1,13 +1,21 @@
 import { ReactElement, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { PencilEdit, ShieldCheck } from '@xyne/icons';
+import { DeleteDustbin02, PencilEdit, ShieldCheck, SparkleAi01 } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
 import { Switch } from '@/components/ui/Switch';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { Radio, RadioGroup } from '@/components/ui/RadioGroup';
 import { cn } from '@/utils/classNames';
 import { DetailCard } from '@/routes/AIScreen/library/shared/primitives/DetailPrimitives';
 import { SettingCardHeader } from '../components/SettingCardHeader';
-import { useClawDigitalTwinStatus, useUpdateDigitalTwinSettings } from '@/hooks/useClawDigitalTwin';
+import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
+import { useDigitalTwinRange } from '@/components/ClawAgents/digitalTwin/useDigitalTwinRange';
+import { DateRangeInputs } from '../components/DateRangeInputs';
+import {
+  useClawDigitalTwinStatus,
+  useDeleteDigitalTwinMemories,
+  useUpdateDigitalTwinSettings,
+} from '@/hooks/useClawDigitalTwin';
 
 const MAX_SUFFIX_LEN = 500;
 const MIN_SCORE = 0.7;
@@ -17,6 +25,12 @@ const SCORE_STEP = 0.05;
 const DigitalTwinSettingsTab = (): ReactElement => {
   const { data: status, isLoading } = useClawDigitalTwinStatus();
   const updateMutation = useUpdateDigitalTwinSettings();
+  const deleteMutation = useDeleteDigitalTwinMemories();
+  const delRange = useDigitalTwinRange('backfill', false);
+  const [delScope, setDelScope] = useState<'all' | 'range'>('all');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleting = deleteMutation.isPending || !!status?.memoryDeleteInProgress;
+  const rangeInvalid = delScope === 'range' && !delRange.range;
 
   const initialSuffix = status?.responseSuffix ?? '';
   const initialAuto = status?.memoryApprovalMode === 'auto';
@@ -106,6 +120,38 @@ const DigitalTwinSettingsTab = (): ReactElement => {
 
       <DetailCard>
         <SettingCardHeader
+          icon={SparkleAi01}
+          title='When to reply'
+          description='Decides which mentions your Twin answers.'
+        />
+        <div className='p-4'>
+          <RadioGroup
+            value={status?.respondPolicy ?? 'always'}
+            onChange={v => updateMutation.mutate({ respondPolicy: v as 'always' | 'learned' })}
+            disabled={updateMutation.isPending}
+          >
+            <Radio
+              value='always'
+              subtext='Replies to every mention.'
+              data-track-category='Claw Agents'
+              data-track-name='Digital Twin reply policy: always'
+            >
+              Always
+            </Radio>
+            <Radio
+              value='learned'
+              subtext='Replies only where you usually would, learned from your own behaviour.'
+              data-track-category='Claw Agents'
+              data-track-name='Digital Twin reply policy: learned'
+            >
+              Learned from my behaviour
+            </Radio>
+          </RadioGroup>
+        </div>
+      </DetailCard>
+
+      <DetailCard>
+        <SettingCardHeader
           icon={ShieldCheck}
           title='Memory approval'
           description={
@@ -151,6 +197,83 @@ const DigitalTwinSettingsTab = (): ReactElement => {
           )}
         </div>
       </DetailCard>
+
+      <DetailCard className='border-destructive/30'>
+        <SettingCardHeader
+          icon={DeleteDustbin02}
+          title='Delete memories'
+          description='Permanently removes what your Twin has learned about you. This cannot be undone.'
+        />
+        <div className='flex flex-col gap-4 p-4'>
+          <RadioGroup
+            value={delScope}
+            onChange={v => setDelScope(v as 'all' | 'range')}
+            disabled={deleting}
+          >
+            <Radio
+              value='all'
+              subtext='Every saved memory and pending suggestion.'
+              data-track-category='Claw Agents'
+              data-track-name='Digital Twin delete scope: all'
+            >
+              All memories
+            </Radio>
+            <Radio
+              value='range'
+              subtext='Only memories created between two dates.'
+              data-track-category='Claw Agents'
+              data-track-name='Digital Twin delete scope: range'
+            >
+              A date range
+            </Radio>
+          </RadioGroup>
+          {delScope === 'range' && (
+            <div className='flex flex-col gap-1.5'>
+              <DateRangeInputs range={delRange} trackName='Digital Twin delete range' />
+              {rangeInvalid && (
+                <span className='text-xs text-destructive'>
+                  Pick a start date that is on or before the end date.
+                </span>
+              )}
+            </div>
+          )}
+          <div>
+            <Button
+              variant='destructive'
+              onClick={() => setConfirmDelete(true)}
+              disabled={deleting || rangeInvalid}
+              loading={deleting}
+              data-track-category='Claw Agents'
+              data-track-name='Digital Twin delete memories'
+            >
+              {deleting ? 'Deleting…' : 'Delete memories'}
+            </Button>
+          </div>
+        </div>
+      </DetailCard>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        danger
+        title='Delete memories?'
+        description={
+          delScope === 'range' && delRange.range
+            ? `Memories created from ${delRange.range.from} to ${delRange.range.to} will be permanently deleted. This cannot be undone.`
+            : 'All of your Twin’s memories will be permanently deleted. This cannot be undone.'
+        }
+        confirmLabel='Delete'
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          const range = delRange.range;
+          deleteMutation.mutate(
+            delScope === 'range' && range
+              ? { mode: 'range', from: range.from, to: `${range.to}T23:59:59.999Z` }
+              : { mode: 'all' },
+            { onSettled: () => setConfirmDelete(false) },
+          );
+        }}
+      />
 
       <div className='flex items-center justify-end gap-3 pt-1'>
         {!dirty && <span className='text-xs text-muted-foreground'>No unsaved changes</span>}

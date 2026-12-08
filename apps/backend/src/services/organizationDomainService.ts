@@ -1,10 +1,10 @@
 import { randomUUID } from 'crypto';
-import { PrismaClient } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
 import { withWorkspaceScope } from '@/database/tenant/context';
 import { config } from '@/config/env';
 import { extractEmailDomain, isDomainAllowlisted, isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { OrganizationDomainVerificationStatus, Status, WorkspaceType } from '@xyne/shared';
+import type { Db } from '@/database/db';
 
 const MATCHABLE_DOMAIN_STATUSES = [
   OrganizationDomainVerificationStatus.PENDING,
@@ -62,18 +62,33 @@ export class EmailDomainNotAllowedError extends Error {
   }
 }
 
+export class OrganizationNameTakenError extends Error {
+  readonly code = 'ORG_NAME_TAKEN';
+  readonly statusCode = 409;
+
+  constructor(readonly orgName: string) {
+    super(`Organization with name "${orgName}" already exists. Please choose a different name.`);
+    this.name = 'OrganizationNameTakenError';
+  }
+}
+
 export function isOrganizationPolicyError(
   error: unknown,
-): error is OrganizationDomainConflictError | OrgMemberLimitError | EmailDomainNotAllowedError {
+): error is
+  | OrganizationDomainConflictError
+  | OrgMemberLimitError
+  | EmailDomainNotAllowedError
+  | OrganizationNameTakenError {
   return (
     error instanceof OrganizationDomainConflictError ||
     error instanceof OrgMemberLimitError ||
-    error instanceof EmailDomainNotAllowedError
+    error instanceof EmailDomainNotAllowedError ||
+    error instanceof OrganizationNameTakenError
   );
 }
 
 export class OrganizationDomainService {
-  private prisma: PrismaClient;
+  private prisma: Db;
   private readonly orgMemberLimit = config.orgMemberLimit;
 
   constructor() {

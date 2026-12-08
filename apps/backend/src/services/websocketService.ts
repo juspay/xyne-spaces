@@ -1,5 +1,6 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
-import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus, reveal, type UnreadableString } from '@xyne/shared';
+import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus } from '@xyne/shared';
+import { reveal, type UnreadableString } from '@xyne/spec';
 import { Server as HttpServer } from 'http';
 
 import { redisService, ChatMessage, PresenceEvent, OrgMemberEvent, TicketCountsEvent, LabelUnreadCountsEvent, SdlcResourceChangedEvent } from './redisService';

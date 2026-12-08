@@ -1,4 +1,5 @@
-import { api, NotificationType } from '@xyne/shared';
+import { NotificationType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { deviceKeyFromHeaders } from '@/services/authSessionService';
 import { notificationService } from '@/services/notificationService';
@@ -22,6 +23,24 @@ const requireUserId = (user: AuthenticatedUser | undefined): string => {
   return user.id;
 };
 const ok = { success: true as const };
+
+/** GET /notifications: the caller's notifications, a page at a time (`limit` at most 100). */
+export const listNotifications = controller(api.notifications.list, async (input) => {
+  try {
+    const userId = requireUserId(input.user);
+
+    const page = parseInt(input.query.page as string) || 1;
+    const limit = Math.min(parseInt(input.query.limit as string) || 20, 100);
+    const status = input.query.status as string;
+
+    return await notificationService.getUserNotifications(userId, {
+      page,
+      limit,
+      status });
+  } catch (error) {
+    throw internal(error, 'Failed to get notifications:');
+  }
+});
 
 /** POST /notifications/subscribe: a browser push subscription. */
 export const subscribe = controller(api.notifications.subscribe, async (input) => {

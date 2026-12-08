@@ -1,14 +1,15 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppError } from '@/middleware/errorHandler';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
+import { fieldsWithFacts, recordApiFactsDerived, recordApiFactsError } from '@/services/otel/apiMetrics';
 import { logger } from '@/utils/logger';
 import {
   derivedFactsSchema,
   derivedNames,
   makeUnreadable,
   sourceFieldNames,
-} from '@xyne/shared';
-import type { RequestContract } from '@xyne/shared';
+} from '@xyne/spec';
+import type { RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
 import {
   getEncryptionProvider,
@@ -49,8 +50,23 @@ export function encryptedRoute(contract: RequestContract, options: Omit<Encrypte
     transformRequest({ contract, ...options }),
     ...(options.afterTransform ? [options.afterTransform] : []),
     makeBodyUnreadable(contract),
-    transformResponse,
+    ...(options.transformAnswer === false ? [] : [transformResponse]),
   ];
+}
+
+/**
+ * The answer half of encryptedRoute alone, for a route with no client-encrypted request field
+ * whose answer carries stored content: the request runs with DEK passthrough (rows keep their
+ * workspace-DEK ciphertext), and the JSON answer is re-encrypted for the caller's transit key
+ * (transform-response: stored ciphertext, and plaintext fields the encryption service's config
+ * names). The caller must be one transformResponse serves (a session with a transit key, or the
+ * ingress transit proxy).
+ *
+ * `transformAnswer: false` leaves the re-encryption out (the passthrough alone): the typed
+ * framework re-encrypts every answer itself as it sends it (framework/answerEncryption.ts).
+ */
+export function encryptedAnswer(options: { transformAnswer?: boolean } = {}) {
+  return options.transformAnswer === false ? [enterDekPassthrough] : [enterDekPassthrough, transformResponse];
 }
 
 export type EncryptedRouteOptions = {
@@ -70,6 +86,16 @@ export type EncryptedRouteOptions = {
    * where the typed framework checks the fields' form and derives facts of plaintext ones.
    */
   afterTransform?: (req: Request, res: Response, next: NextFunction) => void;
+  /**
+   * Whether step 4 (transformResponse) is added. The typed framework passes false: it re-encrypts
+   * every answer itself as it sends it (framework/answerEncryption.ts), so this would do it twice.
+   */
+  transformAnswer?: boolean;
+  /**
+   * The address the encryption service's rules name this route by, when it is served at another
+   * one too (a Claw user call names its Claw app route). Default: the request's own.
+   */
+  ruleAddress?: (req: Request) => string;
 };
 
 /** Entity type of the keys the Prisma encryption extension writes rows under. */
@@ -170,7 +196,7 @@ async function transformRequestBody(
       body: req.body,
       ...caller,
       method: req.method,
-      path: req.originalUrl,
+      path: options.ruleAddress ? options.ruleAddress(req) : req.originalUrl,
       ...contract,
       entityId: await options.resolveWorkspaceId(req),
       entityType: WORKSPACE_ENTITY_TYPE,
@@ -187,6 +213,7 @@ async function transformRequestBody(
           path: sanitizeForLog(req.path),
           issues: parsedDerived.error.issues,
         });
+        recordApiFactsError({ side: 'body', source: 'enc-rust' });
         getCryptoOperations().add(1, {
           operation: 'transform_request_body',
           status: 'error',
@@ -201,6 +228,7 @@ async function transformRequestBody(
       }
       req.derived = parsedDerived.data;
     }
+    recordApiFactsDerived({ side: 'body', source: 'enc-rust', columns: fieldsWithFacts(req.derived) });
 
     logger.info('[encryptedRoute] request body transformed', {
       method: sanitizeForLog(req.method),
@@ -214,6 +242,7 @@ async function transformRequestBody(
     // contract drift): it carries a `code`, and goes to the client as the service sent it.
     const { status, body } = error as { status?: unknown; body?: unknown };
     const code = (body as { code?: unknown } | undefined)?.code;
+    recordApiFactsError({ side: 'body', source: 'enc-rust' });
     if (typeof status === 'number' && typeof code === 'string') {
       getCryptoOperations().add(1, {
         operation: 'transform_request_body',

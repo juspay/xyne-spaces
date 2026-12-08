@@ -1,4 +1,7 @@
-import { Request, Response } from 'express';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
+import { ContractError, controller } from '@/framework/api';
+import { resourceAccess } from '@/framework/dashboardAccess';
 import { db } from '@/database/client';
 import { vespaBackfillQueue } from '@/queues/vespaQueue';
 import { ticketSchema } from '@/vespa/src/types';
@@ -19,12 +22,18 @@ interface MigrationResult {
   lastNewId: string;
 }
 
+/** TICKET-MIGRATION admins only (was `authorize('TICKET-MIGRATION', AccessType.ADMIN)` on each route). */
+const ticketMigrationAdmin = { ticketMigrationAdmin: resourceAccess('TICKET-MIGRATION', AccessType.ADMIN) };
+
+type MigrationBody = { projectCodeMapping?: unknown; dryRun?: unknown };
+
 export class TicketMigrationController {
   /**
    * Migrate tickets for specific projects to their new project-scoped IDs.
    * This version EXCLUDES the actual XYNE project migration.
+   * Shared by POST / and POST /preview (which forces `dryRun: true`).
    */
-  public static async migrateTickets(req: Request, res: Response): Promise<void> {
+  private static async runMigration(body: MigrationBody) {
     const startTime = Date.now();
     const jobId = `migrate-${Date.now()}`;
 
@@ -35,11 +44,10 @@ export class TicketMigrationController {
       }: {
         projectCodeMapping: ProjectCodeMapping;
         dryRun?: boolean;
-      } = req.body;
+      } = body as { projectCodeMapping: ProjectCodeMapping; dryRun?: boolean };
 
       if (!projectCodeMapping || Object.keys(projectCodeMapping).length === 0) {
-        res.status(400).json({ success: false, error: 'projectCodeMapping is required' });
-        return;
+        throw new ContractError(400, { success: false, error: 'projectCodeMapping is required' });
       }
 
       const migrationResults: MigrationResult[] = [];
@@ -132,8 +140,8 @@ export class TicketMigrationController {
         });
       }
 
-      res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         data: {
           jobId,
           durationMs: Date.now() - startTime,
@@ -144,16 +152,24 @@ export class TicketMigrationController {
           details: migrationResults,
           warnings: warnings.length > 0 ? warnings : undefined
         }
-      });
+      };
 
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`[Migration] Job ${jobId} failed:`, error);
-      res.status(500).json({ success: false, error: 'Migration failed', jobId });
+      throw new ContractError(500, { success: false, error: 'Migration failed', jobId });
     }
   }
 
-  public static async previewMigration(req: Request, res: Response): Promise<void> {
-    req.body.dryRun = true;
-    return TicketMigrationController.migrateTickets(req, res);
-  }
+  public static migrateTickets = controller(
+    api.admin.migrateTicketsXyneid.migrate,
+    { checks: ticketMigrationAdmin, workspaceScoped: true },
+    async (input) => TicketMigrationController.runMigration(input.body),
+  );
+
+  public static previewMigration = controller(
+    api.admin.migrateTicketsXyneid.preview,
+    { checks: ticketMigrationAdmin, workspaceScoped: true },
+    async (input) => TicketMigrationController.runMigration({ ...input.body, dryRun: true }),
+  );
 }

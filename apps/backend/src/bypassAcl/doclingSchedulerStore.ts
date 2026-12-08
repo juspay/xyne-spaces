@@ -30,6 +30,7 @@ import {
 } from '@/services/ingestion/docling/types';
 import { rawQuery } from './base';
 import type { TableName } from './base';
+import type { DbTx } from '@/database/db';
 
 /** Every table the raw claim/lease/admission SQL in this file reads or writes. */
 const DOCLING_TABLES: TableName[] = ['DoclingAsyncFile', 'DoclingAsyncPart', 'CollectionItem'];
@@ -115,7 +116,7 @@ const cleanupStageAfterTerminalFailure = (fileId: string): void => {
 
 /** Mark the latest collection item for a file with an ingestion status. */
 const setCollectionItemStatus = async (
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   fileId: string,
   status: IngestionStatus,
 ): Promise<void> => {

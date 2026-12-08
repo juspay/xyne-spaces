@@ -1,9 +1,9 @@
+import type { Request, Response } from 'express';
 /**
  * Email Controller
  * Handles email reply operations
  */
 
-import { Request, Response } from 'express';
 import { EmailRepository } from '@/database/repositories/emailRepository';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
@@ -17,13 +17,8 @@ import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { Prisma } from '@prisma/client';
-import {
-  EmailType,
-  MessageDirection,
-  ExternalEntityType,
-  AttachmentEntityType,
-  ActivityType,
-} from '@xyne/shared';
+import { EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, ActivityType } from '@xyne/shared';
+import { api, type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { websocketService } from '@/services/websocketService';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
@@ -46,14 +41,15 @@ import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import { AttachmentUploadError } from '@/integrations/core/baseMailReplySender';
 import { extractEmailAddress } from '@/utils/email';
 import { emailService } from '@/services/emailService';
-// Disabled (LLM)
-// import { config as appConfig } from '@/config/env';
-// import { tagGenerationPipeline } from '@/tags/pipeline';
-// import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
+import { config as appConfig } from '@/config/env';
+import { tagGenerationPipeline } from '@/tags/pipeline';
+import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
 import { v4 as uuidv4 } from 'uuid';
 import { escapeYqlString } from '@/utils/yqlEscape';
+import { ContractError, controller } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 
 interface ReplyEmailRequest {
   body: string;
@@ -66,6 +62,12 @@ interface ReplyEmailRequest {
   subject?: string;
   draftId?: string;
   from?: string;
+}
+
+/** What a reply answers: the status and the JSON body (the success, or the refusal). */
+export interface ReplyOutcome {
+  status: number;
+  body: Record<string, unknown>;
 }
 
 export class EmailController {
@@ -86,27 +88,41 @@ export class EmailController {
    *
    * Allows attachment-only sends (empty body) when at least one
    * `attachmentIds` entry is provided.
+   *
+   * The dashboard's route is typed (api/email/email.controller.ts); this
+   * Express handler serves the Xyne Apps mount (apps/routes/email.ts). Both
+   * answer what sendReply returns.
    */
   replyToEmail = async (req: Request, res: Response) => {
+    const { status, body } = await this.sendReply(req.params.conversationId, req.body, req.user);
+    return res.status(status).json(body);
+  };
+
+  /** The reply itself: the status and JSON body to answer with. */
+  sendReply = async (
+    conversationId: string,
+    reqBody: ReplyEmailRequest,
+    user: AuthenticatedUser | undefined,
+  ): Promise<ReplyOutcome> => {
+    const out = (status: number, body: ReplyOutcome['body']): ReplyOutcome => ({ status, body });
     try {
-      const { conversationId } = req.params;
       const { body, type, to: customTo, cc: customCc, bcc: customBcc, replyToEmailId, subject: requestSubject } =
-        req.body as ReplyEmailRequest;
+        reqBody;
       const {
         draftId,
-      } = req.body as ReplyEmailRequest;
-      const attachmentIds: string[] = Array.isArray(req.body.attachmentIds) ? req.body.attachmentIds : [];
+      } = reqBody;
+      const attachmentIds: string[] = Array.isArray(reqBody.attachmentIds) ? reqBody.attachmentIds : [];
 
       // Validate input — body OR at least one attachment is required.
       if ((typeof body !== 'string' || body.trim().length === 0) && attachmentIds.length === 0) {
-        return res.status(400).json({ error: 'Body or at least one attachment is required' });
+        return out(400, { error: 'Body or at least one attachment is required' });
       }
       if (typeof body !== 'undefined' && typeof body !== 'string') {
-        return res.status(400).json({ error: 'Body must be a string' });
+        return out(400, { error: 'Body must be a string' });
       }
 
       if (!type || !['REPLY', 'REPLY_ALL'].includes(type)) {
-        return res.status(400).json({ error: 'Type must be REPLY or REPLY_ALL' });
+        return out(400, { error: 'Type must be REPLY or REPLY_ALL' });
       }
 
       const safeBody = typeof body === 'string' ? body : '';
@@ -114,15 +130,15 @@ export class EmailController {
       // 1. Fetch conversation
       const conversation = await this.conversationRepo.findById(conversationId);
       if (!conversation) {
-        return res.status(404).json({ error: 'Conversation not found' });
+        return out(404, { error: 'Conversation not found' });
       }
 
       // 1a. Channel membership gate: only participants of the conversation's
       // channel may send replies. Mirrors the Zero ACL enforcement on the read
       // side so the write path can't be used to bypass channel ACLs.
-      const userId = req.user?.id;
+      const userId = user?.id;
       if (!userId) {
-        return res.status(401).json({ error: 'Unauthenticated' });
+        return out(401, { error: 'Unauthenticated' });
       }
       const isMember = await this.channelParticipantRepo.isParticipant(
         conversation.channelId,
@@ -134,7 +150,7 @@ export class EmailController {
           channelId: conversation.channelId,
           conversationId,
         });
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        return out(403, { error: 'Not a member of this channel' });
       }
 
       // Check if email reply is disabled for this ticket (e.g., during Auto RCA generation)
@@ -149,7 +165,7 @@ export class EmailController {
             ticketId: ticket.id,
             conversationId,
           });
-          return res.status(403).json({
+          return out(403, {
             error: 'email_reply_disabled',
             message: 'Email sending is temporarily disabled for this ticket. An automated process is in progress.',
           });
@@ -179,7 +195,7 @@ export class EmailController {
       // Most recent email (first in DESC-ordered array) — used as isReplyTo for Zoho threading
       const latestEmail = emails[0];
       if (isFirstEmail && !requestSubject?.trim()) {
-        return res.status(400).json({
+        return out(400, {
           error: 'subject is required for the first email on this ticket — there is no earlier email to reply to',
         });
       }
@@ -187,12 +203,12 @@ export class EmailController {
       // 4. Get external source for credentials
       const channel = await this.channelRepo.findById(conversation.channelId);
       if (!channel) {
-        return res.status(404).json({ error: 'Channel not found' });
+        return out(404, { error: 'Channel not found' });
       }
 
       const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channel.id);
       if (!externalSource) {
-        return res.status(400).json({
+        return out(400, {
           error: 'no_mailbox',
           message: `#${channel.name} has no mailbox connected, so email cannot be sent from it. Email replies need an EMAIL desk with a connected Google, Microsoft or Zoho mailbox; this channel is ${channel.type}.`,
         });
@@ -212,13 +228,13 @@ export class EmailController {
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channel.id);
       if (!preference?.ownerUserId) {
-        return res.status(400).json({
+        return out(400, {
           error: 'Desk owner not configured for this channel. Set ownerUserId in EmailChannelPreference.',
         });
       }
       const owner = await this.userRepo.findById(preference.ownerUserId);
       if (!owner?.email) {
-        return res.status(400).json({ error: 'Desk owner user not found or has no email.' });
+        return out(400, { error: 'Desk owner user not found or has no email.' });
       }
       // Resolution priority for the From address on outbound mail:
       //   0. Caller-supplied `from` — explicit override, highest priority.
@@ -228,7 +244,7 @@ export class EmailController {
       //      cleaning legacy displayName wrappers like "Microsoft (foo@bar.com)".
       //   3. Owner's user-account email — last-resort fallback when there's no
       //      integration or the displayName doesn't contain a parseable email.
-      const { from: requestedFrom } = req.body as ReplyEmailRequest;
+      const { from: requestedFrom } = reqBody;
       const fromEmailAddress =
         requestedFrom ||
         preference.sendAsEmail ||
@@ -236,7 +252,7 @@ export class EmailController {
         owner.email;
 
       if (!customTo || customTo.length === 0) {
-        return res.status(400).json({ error: 'Recipients required' });
+        return out(400, { error: 'Recipients required' });
       }
       const toRecipients = customTo;
       const ccRecipients = customCc || [];
@@ -257,7 +273,7 @@ export class EmailController {
             conversationId,
             denied,
           });
-          return res.status(403).json({ error: 'Unauthorized attachment access' });
+          return out(403, { error: 'Unauthorized attachment access' });
         }
       }
 
@@ -321,7 +337,7 @@ export class EmailController {
         // No provider thread exists yet, so every provider takes the same
         // path: send a new mail and let its thread id become this ticket's.
         if (!adapter.sendMailNew) {
-          return res.status(400).json({
+          return out(400, {
             error: `Provider ${externalSource.sourceType} cannot start a new email thread on an existing ticket`,
           });
         }
@@ -405,7 +421,7 @@ export class EmailController {
         event: 'email_sent',
         type,
         channelName: channel.name,
-        userEmail: req.user?.email,
+        userEmail: user?.email,
       });
 
       // 6. Save reply in database
@@ -476,7 +492,7 @@ export class EmailController {
       // no new enum value / migration is needed (see also 'stageFormFile' / 'customField').
       try {
         const replyingUser = await this.userRepo.findById(userId);
-        const replierName = replyingUser?.name || req.user?.name || 'Someone';
+        const replierName = replyingUser?.name || user?.name || 'Someone';
         const verb = isFirstEmail ? 'sent an email' : 'replied to the email';
 
         const ticketForActivity = await db.ticket.findFirst({
@@ -533,19 +549,18 @@ export class EmailController {
         newEmail.createdAt,
       );
 
-      // Disabled (LLM)
-      // if (appConfig.enableTagGenerationPipeline && channel.workspaceId) {
-      //   void tagGenerationPipeline.addGenerationJob({
-      //     sourceId: newEmail.id,
-      //     sourceType: DESK_EMAIL_SOURCE_TYPE,
-      //     workspaceId: channel.workspaceId,
-      //     configKey: deskEmailConfigKey(conversation.channelId),
-      //   }, 2).then((jobId) => {
-      //     logger.info(`[TagFramework] Enqueued tag generation job ${jobId} for reply email ${newEmail.id}`);
-      //   }).catch((err: unknown) => {
-      //     logger.error(`[TagFramework] Failed to enqueue tag generation for reply email ${newEmail.id}`, err);
-      //   });
-      // }
+      if (appConfig.enableTagGenerationPipeline && channel.workspaceId) {
+        void tagGenerationPipeline.addGenerationJob({
+          sourceId: newEmail.id,
+          sourceType: DESK_EMAIL_SOURCE_TYPE,
+          workspaceId: channel.workspaceId,
+          configKey: deskEmailConfigKey(conversation.channelId),
+        }, 2).then((jobId) => {
+          logger.info(`[TagFramework] Enqueued tag generation job ${jobId} for reply email ${newEmail.id}`);
+        }).catch((err: unknown) => {
+          logger.error(`[TagFramework] Failed to enqueue tag generation for reply email ${newEmail.id}`, err);
+        });
+      }
 
       void (async (): Promise<void> => {
         try {
@@ -635,7 +650,7 @@ export class EmailController {
       let storedAttachments: Array<{
         id: string;
         url: string;
-        originalFilename: string;
+        originalFilename: UnreadableString;
         size: number;
         mimetype: string;
       }> = [];
@@ -687,7 +702,7 @@ export class EmailController {
 
       logger.info(`[EmailController] Reply sent. Email ID: ${newEmail.id}, Thread ID: ${result.threadId}`);
 
-      return res.status(200).json({
+      return out(200, {
         success: true,
         emailId: newEmail.id,
         threadId: result.threadId,
@@ -698,7 +713,7 @@ export class EmailController {
         logger.error('[EmailController] Reply aborted — attachment upload failed', {
           failed: error.failedAttachments.map(f => f.name),
         });
-        return res.status(422).json({
+        return out(422, {
           error: 'attachment_upload_failed',
           message: error.message,
           failedAttachments: error.failedAttachments,
@@ -712,28 +727,28 @@ export class EmailController {
         code: error?.code,
         status: error?.response?.status,
       });
-      return res.status(500).json({
+      return out(500, {
         error: 'Failed to send email reply',
         message: error?.message,
       });
     }
   };
 
-  listContacts = async (req: Request, res: Response) => {
+  contacts = controller(api.email.contacts, async (input, reply) => {
     try {
-      const { channelId } = req.params;
-      if (!channelId) return res.status(400).json({ error: 'channelId required' });
+      const { channelId } = input.params;
+      if (!channelId) throw new ContractError(400, { error: 'channelId required' });
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channelId);
       if (!externalSource) {
-        return res.json({ contacts: [] });
+        return { contacts: [] };
       }
 
       let contacts: Array<{ name: string | null; email: string }> = [];
@@ -745,26 +760,29 @@ export class EmailController {
           externalSource.id,
         );
       }
-      res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
-      return res.json({ contacts });
+      reply.status(200);
+      reply.header('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
+      return { contacts };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] listContacts error:', {
         message: error?.message,
         status: error?.response?.status,
       });
-      return res.status(500).json({ error: 'Failed to list desk contacts' });
+      throw new ContractError(500, { error: 'Failed to list desk contacts' });
     }
-  };
+  });
 
-  listPeople = async (req: Request, res: Response) => {
+  people = controller(api.email.people, async (input, reply) => {
     try {
-      const { channelId } = req.params;
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      // /people has no channel; /:channelId/people has one.
+      const channelId = (input.params as { channelId?: string } | undefined)?.channelId;
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       if (channelId) {
         const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
         if (!isMember) {
-          return res.status(403).json({ error: 'Not a member of this channel' });
+          throw new ContractError(403, { error: 'Not a member of this channel' });
         }
       }
 
@@ -820,33 +838,38 @@ export class EmailController {
       const senders = dedupeByEmail(byField['from'] ?? []);
       const recipients = dedupeByEmail([...(byField['to'] ?? []), ...(byField['cc'] ?? [])]);
 
-      res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
-      return res.json({ senders, recipients });
+      reply.status(200);
+      reply.header('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
+      return { senders, recipients };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] listPeople error:', {
         message: error?.message,
       });
-      return res.status(500).json({ error: 'Failed to list desk people' });
+      throw new ContractError(500, { error: 'Failed to list desk people' });
     }
-  };
+  });
 
-  listClawAgents = async (req: Request, res: Response) => {
+  /** `email.channelPeople`: the same as `people`, for one channel (`people` reads the optional `params.channelId`). */
+  channelPeople = controller(api.email.channelPeople, (input, reply) => this.people.fn(input as unknown as Parameters<typeof this.people.fn>[0], reply));
+
+  clawAgents = controller(api.email.clawAgents, async (input, reply) => {
     try {
-      const { channelId } = req.params;
-      if (!channelId) return res.status(400).json({ error: 'channelId required' });
+      const { channelId } = input.params;
+      if (!channelId) throw new ContractError(400, { error: 'channelId required' });
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const participantUserIds = new Set(
         await this.channelParticipantRepo.getBotAppParticipantUserIds(channelId),
       );
       if (participantUserIds.size === 0) {
-        return res.json({ agents: [] });
+        return { agents: [] };
       }
 
       const allAgents = await listS2SClawAgents();
@@ -854,37 +877,39 @@ export class EmailController {
         .filter(a => a.spacesAppUserId && participantUserIds.has(a.spacesAppUserId))
         .map(a => ({ slug: a.slug, name: a.name, color: a.color }));
 
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json({ agents });
+      reply.status(200);
+      reply.header('Cache-Control', 'no-store');
+      return { agents };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] listClawAgents error:', {
         message: error?.message,
         status: error?.response?.status,
       });
-      return res.status(502).json({ error: 'Failed to list channel claw agents' });
+      throw new ContractError(502, { error: 'Failed to list channel claw agents' });
     }
-  };
+  });
 
-  getAutoDraftTranscript = async (req: Request, res: Response) => {
+  autoDraftTranscript = controller(api.email.autoDraftTranscript, async (input, reply) => {
     try {
-      const { conversationId } = req.params;
-      const channelId = (req.query.channelId as string | undefined)?.trim();
+      const { conversationId } = input.params;
+      const channelId = (input.query.channelId as string | undefined)?.trim();
       if (!conversationId || !channelId) {
-        return res.status(400).json({ error: 'conversationId and channelId are required' });
+        throw new ContractError(400, { error: 'conversationId and channelId are required' });
       }
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
       const agentSlug = preference?.autoDraftAgentSlug?.trim() || 'draft-agent';
       const personaUserId = preference?.ownerUserId || null;
       if (!personaUserId) {
-        return res.json({ available: false, messages: [] });
+        return { available: false, messages: [] };
       }
 
       const transcript = await getConversationTranscript({
@@ -894,32 +919,34 @@ export class EmailController {
         // The insight is scoped to the current channel, so use the
         // authenticated viewer's verified workspace context to disambiguate
         // the persona's Spaces surface identity for the S2S Claw request.
-        spacesWorkspaceId: req.user?.workspaceId,
+        spacesWorkspaceId: input.user?.workspaceId,
       });
 
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json({ available: true, agentSlug, ...transcript });
+      reply.status(200);
+      reply.header('Cache-Control', 'no-store');
+      return { available: true, agentSlug, ...transcript };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] getAutoDraftTranscript error:', {
         message: error?.message,
       });
-      return res.status(502).json({ error: 'Failed to fetch auto-draft transcript' });
+      throw new ContractError(502, { error: 'Failed to fetch auto-draft transcript' });
     }
-  };
+  });
 
-  continueAutoDraft = async (req: Request, res: Response) => {
+  autoDraftContinue = controller(api.email.autoDraftContinue, async (input) => {
     try {
-      const { conversationId } = req.params;
-      const channelId = (req.body?.channelId as string | undefined)?.trim();
+      const { conversationId } = input.params;
+      const channelId = (input.body?.channelId as string | undefined)?.trim();
       if (!conversationId || !channelId) {
-        return res.status(400).json({ error: 'conversationId and channelId are required' });
+        throw new ContractError(400, { error: 'conversationId and channelId are required' });
       }
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
@@ -931,7 +958,7 @@ export class EmailController {
         sourceConversationId: conversationId,
         targetConversationId,
         userId,
-        spacesWorkspaceId: req.user?.workspaceId,
+        spacesWorkspaceId: input.user?.workspaceId,
       });
 
       if (!forked.success) {
@@ -940,21 +967,20 @@ export class EmailController {
           agentSlug,
           error: forked.error,
         });
-        return res
-          .status(409)
-          .json({ error: 'Auto-draft conversation is no longer available to continue' });
+        throw new ContractError(409, { error: 'Auto-draft conversation is no longer available to continue' });
       }
 
-      return res.json({ conversationId: targetConversationId, agentSlug });
+      return { conversationId: targetConversationId, agentSlug };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] continueAutoDraft error:', {
         message: error?.message,
       });
-      return res.status(502).json({ error: 'Failed to continue auto-draft' });
+      throw new ContractError(502, { error: 'Failed to continue auto-draft' });
     }
-  };
+  });
 
-  composeEmail = async (req: Request, res: Response) => {
+  composeEmail = controller(api.email.composeEmail, async (input) => {
     try {
       const {
         channelId,
@@ -963,7 +989,7 @@ export class EmailController {
         bcc = [],
         subject,
         body,
-      } = req.body as {
+      } = input.body as {
         channelId?: string;
         to?: string[];
         cc?: string[];
@@ -971,50 +997,50 @@ export class EmailController {
         subject?: string;
         body?: string;
       };
-      const attachmentIds: string[] = Array.isArray(req.body.attachmentIds)
-        ? req.body.attachmentIds
+      const attachmentIds: string[] = Array.isArray(input.body.attachmentIds)
+        ? input.body.attachmentIds
         : [];
 
       if (!channelId) {
-        return res.status(400).json({ error: 'channelId is required' });
+        throw new ContractError(400, { error: 'channelId is required' });
       }
       if (!Array.isArray(to) || to.length === 0) {
-        return res.status(400).json({ error: 'At least one recipient is required' });
+        throw new ContractError(400, { error: 'At least one recipient is required' });
       }
       if (typeof subject !== 'string' || subject.trim().length === 0) {
-        return res.status(400).json({ error: 'Subject is required' });
+        throw new ContractError(400, { error: 'Subject is required' });
       }
       const hasContent = typeof body === 'string' && body.trim().length > 0;
       if (!hasContent && attachmentIds.length === 0) {
-        return res.status(400).json({ error: 'Body or at least one attachment is required' });
+        throw new ContractError(400, { error: 'Body or at least one attachment is required' });
       }
 
-      const userId = req.user?.id;
+      const userId = input.user?.id;
       if (!userId) {
-        return res.status(401).json({ error: 'Unauthenticated' });
+        throw new ContractError(401, { error: 'Unauthenticated' });
       }
 
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const channel = await this.channelRepo.findById(channelId);
       if (!channel) {
-        return res.status(404).json({ error: 'Channel not found' });
+        throw new ContractError(404, { error: 'Channel not found' });
       }
       if (channel.type !== 'EMAIL') {
-        return res.status(400).json({ error: 'Channel must be of type EMAIL' });
+        throw new ContractError(400, { error: 'Channel must be of type EMAIL' });
       }
 
       const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channel.id);
       if (!externalSource) {
-        return res.status(404).json({ error: 'External source not found for channel' });
+        throw new ContractError(404, { error: 'External source not found for channel' });
       }
 
       const adapter = adapterRegistry.getAdapter(externalSource.name);
       if (!adapter.sendMailNew) {
-        return res.status(400).json({
+        throw new ContractError(400, {
           error: `Provider ${externalSource.sourceType} does not support new mail`,
         });
       }
@@ -1052,7 +1078,7 @@ export class EmailController {
             channelId,
             denied,
           });
-          return res.status(403).json({ error: 'Unauthorized attachment access' });
+          throw new ContractError(403, { error: 'Unauthorized attachment access' });
         }
       }
 
@@ -1105,11 +1131,11 @@ export class EmailController {
 
         if (!created || !('conversation' in created) || !('ticket' in created) || !('email' in created)) {
           logger.warn('[EmailController] composeEmail: conversation creation skipped', { created });
-          return res.status(200).json({
+          return {
             success: true,
             sent: true,
             threadId: sendResult.threadId,
-          });
+          };
         }
 
         const { conversation, ticket, email: newEmail } = created;
@@ -1129,6 +1155,7 @@ export class EmailController {
         try {
           await repositories.tickets.updateTicketAssignee(ticket.id, userId, userId);
         } catch (error) {
+          if (error instanceof ContractError) throw error;
           logger.warn('[EmailController] composeEmail: auto-assign to composer failed', {
             ticketId: ticket.id,
             userId,
@@ -1147,6 +1174,7 @@ export class EmailController {
             entityType: ExternalEntityType.EMAIL,
           });
         } catch (error) {
+          if (error instanceof ContractError) throw error;
           if (
             !(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
           ) {
@@ -1178,6 +1206,7 @@ export class EmailController {
               }),
             ]);
           } catch (error) {
+            if (error instanceof ContractError) throw error;
             logger.warn(
               `[EmailController] Failed to rebind staged attachments to email ${newEmail.id}:`,
               error,
@@ -1206,10 +1235,10 @@ export class EmailController {
           type: 'COMPOSE',
           channelName: channel.name,
           ticketId: ticket.id,
-          userEmail: req.user?.email,
+          userEmail: input.user?.email,
         });
 
-        return res.status(200).json({
+        return {
           success: true,
           sent: true,
           ticketId: ticket.id,
@@ -1218,8 +1247,9 @@ export class EmailController {
           channelId,
           emailId: newEmail.id,
           threadId: sendResult.threadId,
-        });
+        };
       } catch (postSendError: any) {
+        if (postSendError instanceof ContractError) throw postSendError;
         logger.error(
           '[EmailController] new email sent but failed to create local ticket/conversation',
           {
@@ -1236,24 +1266,26 @@ export class EmailController {
               where: { id: { in: stagedAttachmentRowIds } },
             });
           } catch (cleanupError) {
+            if (cleanupError instanceof ContractError) throw cleanupError;
             logger.warn(
               '[EmailController] Failed to clean up orphaned staged attachments',
               { stagedAttachmentRowIds, error: cleanupError },
             );
           }
         }
-        return res.status(200).json({
+        return {
           success: true,
           sent: true,
           threadId: sendResult.threadId,
           warning:
             postSendError?.message ||
             'Email sent, but xyne could not record it. It will appear when the recipient replies.',
-        });
+        };
       }
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       if (error instanceof AttachmentUploadError) {
-        return res.status(422).json({
+        throw new ContractError(422, {
           error: 'attachment_upload_failed',
           message: error.message,
           failedAttachments: error.failedAttachments,
@@ -1278,10 +1310,13 @@ export class EmailController {
         status: error?.response?.status,
         ...oauthError,
       });
-      return res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to send new email',
         message: error?.message,
       });
     }
-  };
+  });
+
+  /** The Xyne Apps mount (/api/apps/email/:conversationId/reply, untyped) answers through reply(). */
+
 }

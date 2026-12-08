@@ -1,118 +1,44 @@
-import { Request, Response } from 'express';
 import type { Prisma } from '@prisma/client';
 import type { Readable } from 'node:stream';
 import { UserManagementService } from '../services/userManagementService';
 import { getStorageService } from '../services/storage';
-import { GuestEntity, AccessType, CalendarVisibility, WorkspaceRole, OrgRole, api } from '@xyne/shared';
-import { repositories } from '@/database/repositories';
+import { api } from '@xyne/spec';
 import { logger } from '../utils/logger';
 import { setSafeInlineImageHeaders } from '../utils/safeAttachmentDownload';
 import { DatabaseClient } from '@/database/client';
 import { isClientFileEncryption } from '@/middleware/clientFileEncryption';
 import { ContractError, controller, file } from '@/framework/api';
-import { routeAcl } from '@/framework/dashboardAccess';
 import { currentRequest } from '@/database/tenant/context';
 import { uploadConfig } from '../middleware/upload';
-import type { UserWithMappings } from '../types/database';
 
 const storageService = getStorageService();
 const userManagementService = UserManagementService.getInstance();
 
-const ACCESS_RANK: Record<string, number> = {
-  [AccessType.READ]: 1,
-  [AccessType.WRITE]: 2,
-  [AccessType.ADMIN]: 3,
-};
+/** One page of the workspace directory (`limit` 1-400, default 10; `offset`, default 0). */
+async function listDirectoryPage(query: { limit?: unknown; offset?: unknown }) {
+  try {
+    const limit = query.limit ? parseInt(query.limit as string) : 10;
+    const offset = query.offset ? parseInt(query.offset as string) : 0;
 
-/**
- * Privilege-escalation guard for grant/revoke endpoints. Holding WRITE on USER-MANAGEMENT
- * lets a caller edit access, but never beyond what they hold themselves: the level required
- * on `resourceName` is the higher of the level being granted/revoked and the level the
- * target currently holds there (so a revoke can't be used to strip an ADMIN either).
- * Workspace/org owners and admins are exempt.
- */
-async function canChangeAccess(
-  req: Request,
-  resourceName: string,
-  requestedLevel: AccessType,
-  targetCurrentLevels: AccessType[],
-): Promise<boolean> {
-  const u = req.user!;
-  if (
-    u.orgRole === OrgRole.OWNER ||
-    u.orgRole === OrgRole.ADMIN ||
-    u.role === WorkspaceRole.OWNER ||
-    u.role === WorkspaceRole.ADMIN
-  ) {
-    return true;
+    // Validate pagination parameters
+    if (limit < 1 || limit > 400) {
+      throw new ContractError(400, { error: 'Limit must be between 1 and 400' });
+    }
+
+    if (offset < 0) {
+      throw new ContractError(400, { error: 'Offset must be non-negative' });
+    }
+
+    // Directory fields only (id, name, picture, status), selected in the query itself.
+    return await userManagementService.listDirectoryUsers({
+      page: Math.floor(offset / limit) + 1,
+      pageSize: limit
+    });
+  } catch (error) {
+    if (error instanceof ContractError) throw error;
+    logger.error('Error getting all users:', error);
+    throw new ContractError(500, { error: 'Internal server error' });
   }
-  const resource = await DatabaseClient.getInstance().resource.findUnique({
-    where: { name: resourceName },
-  });
-  if (!resource) return true; // the grant/revoke itself reports the unknown resource
-  const required = [requestedLevel, ...targetCurrentLevels].reduce(
-    (max, l) => (ACCESS_RANK[l] > ACCESS_RANK[max] ? l : max),
-    AccessType.READ,
-  );
-  return repositories.resourceAccess.hasAccess(u.id, resource.id, required);
-}
-
-async function currentLevels(
-  target: { userId: string } | { groupId: string },
-  resourceName: string,
-): Promise<AccessType[]> {
-  const resource = await DatabaseClient.getInstance().resource.findUnique({
-    where: { name: resourceName },
-  });
-  if (!resource) return [];
-  const rows =
-    'userId' in target
-      ? await repositories.resourceAccess.findUserResourceAccess(target.userId, resource.id)
-      : await repositories.resourceAccess.findByGroup(target.groupId);
-  return rows.filter((r) => r.resourceId === resource.id).map((r) => r.accessType as AccessType);
-}
-
-/**
- * The row fields a user-search caller receives. Kept broad so existing consumers keep
- * working; `providerUserId` and `metadata` are held back — the first is the external
- * identity-provider subject, the second is free-form and not part of any caller's contract.
- */
-function toUserSearchResult(user: UserWithMappings) {
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    picture: user.picture,
-    displayName: user.displayName,
-    status: user.status,
-    userType: user.userType,
-    authProvider: user.authProvider,
-    workspaceId: user.workspaceId,
-    role: user.role,
-    orgMemberId: user.orgMemberId,
-    leftAt: user.leftAt,
-    statusEmoji: user.statusEmoji,
-    statusContent: user.statusContent,
-    statusExpiryAt: user.statusExpiryAt,
-    lastActiveAt: user.lastActiveAt,
-    notificationsPausedUntil: user.notificationsPausedUntil,
-    assignmentUnavailableUntil: user.assignmentUnavailableUntil,
-    calendarVisibility: user.calendarVisibility,
-    activityStatus: user.activityStatus,
-    userGroups: user.userGroupMappings.reduce((acc, mapping) => {
-      if (mapping.userGroup) {
-        acc.push({
-          id: mapping.userGroup.id,
-          name: mapping.userGroup.name,
-          alias: mapping.userGroup.alias,
-          description: mapping.userGroup.description,
-        });
-      }
-      return acc;
-    }, [] as Array<{ id: string; name: string; alias: string | null; description: string | null }>),
-    createdAt: user.createdAt,
-    updatedAt: user.updatedAt,
-  };
 }
 
 export class UserManagementController {
@@ -128,304 +54,20 @@ export class UserManagementController {
   }
 
   /**
-   * Get all users with pagination
+   * Get all users with pagination (GET /api/users)
    */
-  getAllUsers = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const limit = req.query.limit ? parseInt(req.query.limit as string) : 10;
-      const offset = req.query.offset ? parseInt(req.query.offset as string) : 0;
-
-      // Validate pagination parameters
-      if (limit < 1 || limit > 400) {
-        res.status(400).json({ error: 'Limit must be between 1 and 400' });
-        return;
-      }
-
-      if (offset < 0) {
-        res.status(400).json({ error: 'Offset must be non-negative' });
-        return;
-      }
-
-      // Directory fields only (id, name, picture, status), selected in the query itself.
-      const result = await userManagementService.listDirectoryUsers({
-        page: Math.floor(offset / limit) + 1,
-        pageSize: limit
-      });
-      res.status(200).json(result);
-    } catch (error) {
-      logger.error('Error getting all users:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
+  listUsers = controller(api.users.list, async (input) => listDirectoryPage(input.query));
 
   /**
-   * Get user details by ID
+   * The same list for GET /api/user-management/users, behind the URL ACL as that path always was
+   * (app.ts's /api/user-management mount ran it first).
    */
-  getUserById = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { id } = req.params;
-
-      const user = await userManagementService.getUserWithMappings(id);
-
-      if (!user) {
-        res.status(404).json({ error: 'User not found' });
-        return;
-      }
-
-      const response = {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        picture: user.picture,
-        status: user.status,
-        userGroups: user.userGroupMappings.reduce((acc, mapping) => {
-          if (mapping.userGroup) {
-            acc.push({
-              id: mapping.userGroup.id,
-              name: mapping.userGroup.name,
-              alias: mapping.userGroup.alias,
-              description: mapping.userGroup.description
-            });
-          }
-          return acc;
-        }, [] as Array<{ id: string; name: string; alias: string | null; description: string | null }>),
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt
-      };
-
-      res.status(200).json(response);
-    } catch (error) {
-      logger.error('Error getting user by ID:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  getGuestUsers = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const user = req.user;
-      if (!user) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
-      }
-
-      if (user.role !== WorkspaceRole.ADMIN && user.role !== WorkspaceRole.OWNER) {
-        res.status(403).json({ error: 'Only workspace admins can manage guest users' });
-        return;
-      }
-
-      const guests = await userManagementService.getWorkspaceGuestsWithAccess(user.workspaceId);
-      res.status(200).json({ data: guests });
-    } catch (error) {
-      logger.error('Error getting guest users:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  revokeGuestAccess = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const user = req.user;
-      if (!user) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
-      }
-
-      if (user.role !== WorkspaceRole.ADMIN && user.role !== WorkspaceRole.OWNER) {
-        res.status(403).json({ error: 'Only workspace admins can manage guest users' });
-        return;
-      }
-
-      const { userId, entityType, entityId } = req.params;
-      if (!userId || !entityType || !entityId) {
-        res.status(400).json({ error: 'Missing guest access target' });
-        return;
-      }
-
-      if (!Object.values(GuestEntity).includes(entityType as GuestEntity)) {
-        res.status(400).json({ error: 'Invalid guest entity type' });
-        return;
-      }
-
-      const result = await userManagementService.revokeGuestEntityAccess({
-        workspaceId: user.workspaceId,
-        userId,
-        accessibleEntityType: entityType as GuestEntity,
-        accessibleEntityId: entityId,
-      });
-
-      if (!result.revoked) {
-        res.status(404).json({ error: 'Guest access mapping not found' });
-        return;
-      }
-
-      res.status(200).json({ success: true });
-    } catch (error) {
-      logger.error('Error revoking guest access:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  /**
-   * Get user access permissions
-   */
-  getUserAccess = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { id } = req.params;
-
-      // Check if user exists
-      const user = await userManagementService.getUser(id);
-      if (!user) {
-        res.status(404).json({ error: 'User not found' });
-        return;
-      }
-
-      const accessReport = await userManagementService.getUserAccessReport(id);
-
-      res.status(200).json(accessReport);
-    } catch (error) {
-      logger.error('Error getting user access:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  /**
-   * Update user access permissions
-   */
-  updateUserAccess = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { id } = req.params;
-      const { resourceAccess } = req.body;
-
-      // Validate request body
-      if (!Array.isArray(resourceAccess)) {
-        res.status(400).json({ error: 'resourceAccess must be an array' });
-        return;
-      }
-
-      // Check if user exists and belongs to the caller's workspace
-      const user = await userManagementService.getUser(id);
-      if (!user || user.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'User not found' });
-        return;
-      }
-
-      const results = {
-        successful: [] as string[],
-        failed: [] as { resourceName: string; error: string }[]
-      };
-
-      // Process each resource access update
-      for (const access of resourceAccess) {
-        const { resourceName, accessType, action } = access;
-
-        if (!resourceName || !accessType || !action) {
-          results.failed.push({
-            resourceName: resourceName || 'unknown',
-            error: 'Missing required fields: resourceName, accessType, action'
-          });
-          continue;
-        }
-
-        if (!Object.values(AccessType).includes(accessType)) {
-          results.failed.push({
-            resourceName,
-            error: `Invalid access type: ${accessType}`
-          });
-          continue;
-        }
-
-        if (!['grant', 'revoke'].includes(action)) {
-          results.failed.push({
-            resourceName,
-            error: `Invalid action: ${action}. Must be 'grant' or 'revoke'`
-          });
-          continue;
-        }
-
-        if (
-          !(await canChangeAccess(
-            req,
-            resourceName,
-            accessType,
-            await currentLevels({ userId: id }, resourceName),
-          ))
-        ) {
-          results.failed.push({
-            resourceName,
-            error: `Forbidden: you need at least ${accessType} access on ${resourceName} to change it`,
-          });
-          continue;
-        }
-
-        try {
-          if (action === 'grant') {
-            const result = await userManagementService.grantUserResourceAccess(
-                id,
-                resourceName,
-                accessType,
-                req.user!.workspaceId!
-              );
-            if (result.success) {
-              results.successful.push(resourceName);
-            } else {
-              results.failed.push({ resourceName, error: result.message });
-            }
-          } else {
-            const result = await userManagementService.revokeUserResourceAccess(
-                id,
-                resourceName
-              );
-            if (result.success) {
-              results.successful.push(resourceName);
-            } else {
-              results.failed.push({ resourceName, error: result.message });
-            }
-          }
-        } catch (error) {
-          results.failed.push({
-            resourceName,
-            error: error instanceof Error ? error.message : 'Unknown error'
-          });
-        }
-      }
-
-      res.status(200).json({
-        message: 'User access update completed',
-        results
-      });
-    } catch (error) {
-      logger.error('Error updating user access:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  /**
-   * Get all resources
-   */
-  getAllResources = async (_req: Request, res: Response): Promise<void> => {
-    try {
-      const resources = await userManagementService.getAllResources();
-
-      const response = Array.isArray(resources) ? resources : resources.data;
-
-      res.status(200).json({
-        data: response.map(resource => ({
-          id: resource.id,
-          name: resource.name,
-          description: resource.description,
-          createdAt: resource.createdAt,
-          updatedAt: resource.updatedAt
-        }))
-      });
-    } catch (error) {
-      logger.error('Error getting all resources:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
+  getAllUsers = controller(api.userManagement.users, async (input) => listDirectoryPage(input.query));
 
   /**
    * Update user status (activate/deactivate)
    */
-  updateUserStatus = controller(api.userManagement.updateUserStatus, { checks: { acl: routeAcl() } }, async (input) => {
+  updateUserStatus = controller(api.userManagement.updateUserStatus, { workspaceScoped: true }, async (input) => {
     try {
       const { id } = input.params;
       const status = input.body.status as string | undefined;
@@ -461,223 +103,31 @@ export class UserManagementController {
     }
   });
 
-  /**
-   * Get current user's permissions
-   */
-  getCurrentUserPermissions = async (req: Request, res: Response): Promise<void> => {
+  /** GET /api/auth/permissions (untyped): the typed /user-management/permissions answer. */
+
+  getCurrentUserRoles = controller(api.auth.roles, async (input) => {
     try {
-      // Get the current user from the request (set by auth middleware)
-      if (!req.user) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      const userId = req.user.id;
-
-      // Get user's resource access permissions
-      const accessReport = await userManagementService.getUserAccessReport(userId);
-
-      // Transform the combined permissions (both direct and group-inherited) for frontend consumption
-      const permissions = accessReport.combinedResources.map(resource => ({
-        resourceName: resource.resourceName,
-        accessType: resource.accessType
-      }));
-
-      res.status(200).json({
-        success: true,
-        permissions
-      });
-    } catch (error) {
-      logger.error('Error getting current user permissions:', error);
-      res.status(500).json({ 
-        success: false,
-        error: 'Internal server error' 
-      });
-    }
-  };
-
-  getCurrentUserRoles = async (req: Request, res: Response): Promise<void> => {
-    try {
-      if (!req.user) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
+      if (!input.user) {
+        throw new ContractError(401, { error: 'User not authenticated' });
       }
       const roleIds = await userManagementService.getCurrentUserRoleIds(
-        req.user.id,
-        req.user.workspaceId,
+        input.user.id,
+        input.user.workspaceId,
       );
-      res.status(200).json({ success: true, roleIds });
+      return { success: true, roleIds };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error getting current user roles:', error);
-      res.status(500).json({ success: false, error: 'Internal server error' });
+      throw new ContractError(500, { success: false, error: 'Internal server error' });
     }
-  };
-
-  /**
-   * Search users
-   */
-  searchUsers = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { q } = req.query;
-      const limit = req.query.limit ? parseInt(req.query.limit as string) : 10;
-      const offset = req.query.offset ? parseInt(req.query.offset as string) : 0;
-
-      if (!q || typeof q !== 'string') {
-        res.status(400).json({ error: 'Search query (q) is required' });
-        return;
-      }
-
-      const result = await userManagementService.searchUsers(q, {
-        page: Math.floor(offset / limit) + 1,
-        pageSize: limit
-      });
-
-      if ('data' in result) {
-        // Paginated result
-        const response = {
-          data: result.data.map(toUserSearchResult),
-          pagination: {
-            page: result.pagination.page,
-            pageSize: result.pagination.pageSize,
-            total: result.pagination.total,
-            totalPages: result.pagination.totalPages,
-          }
-        };
-        res.status(200).json(response);
-      } else {
-        // Non-paginated result
-        const response = {
-          data: result.map(toUserSearchResult),
-          pagination: {
-            page: 1,
-            pageSize: result.length,
-            total: result.length,
-            totalPages: 1,
-          }
-        };
-        res.status(200).json(response);
-      }
-    } catch (error) {
-      logger.error('Error searching users:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
+  });
 
   // ==================== GROUP MANAGEMENT METHODS ====================
 
   /**
-   * Get all user groups
-   */
-  getAllGroups = async (_req: Request, res: Response): Promise<void> => {
-    try {
-      const groups = await userManagementService.getAllUserGroupsWithCounts();
-
-      const groupsArray = Array.isArray(groups) ? groups : groups.data;
-
-      res.status(200).json({
-        data: groupsArray.map((group: any) => ({
-          id: group.id,
-          name: group.name,
-          alias: group.alias,
-          description: group.description,
-          userCount: group._count?.userGroupMappings || 0,
-          createdAt: group.createdAt,
-          updatedAt: group.updatedAt
-        }))
-      });
-    } catch (error) {
-      logger.error('Error getting all groups:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  /**
-   * Get group details by ID
-   */
-  getGroupById = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { id } = req.params;
-
-      const group = await userManagementService.getUserGroupWithMappings(id);
-
-      if (!group) {
-        res.status(404).json({ error: 'Group not found' });
-        return;
-      }
-
-      res.status(200).json({
-        id: group.id,
-        name: group.name,
-        alias: group.alias,
-        description: group.description,
-        userCount: group.userGroupMappings?.length || 0,
-        users: group.userGroupMappings?.map((mapping: any) => ({
-          id: mapping.user.id,
-          name: mapping.user.name,
-          email: mapping.user.email,
-          status: mapping.user.status
-        })) || [],
-        createdAt: group.createdAt,
-        updatedAt: group.updatedAt
-      });
-    } catch (error) {
-      logger.error('Error getting group by ID:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  /**
-   * Create a new user group
-   */
-  createGroup = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { name, alias, description } = req.body;
-
-      if (!name || typeof name !== 'string' || name.trim().length === 0) {
-        res.status(400).json({ error: 'Group name is required and must be a non-empty string' });
-        return;
-      }
-
-      if (alias && typeof alias !== 'string') {
-        res.status(400).json({ error: 'Alias must be a string' });
-        return;
-      }
-
-      if (description && typeof description !== 'string') {
-        res.status(400).json({ error: 'Description must be a string' });
-        return;
-      }
-
-      const group = await userManagementService.createUserGroup({
-        name: name.trim(),
-        alias: alias?.trim() || null,
-        description: description?.trim() || null,
-        workspace: { connect: { id: req.user!.workspaceId! } }
-      });
-
-      res.status(201).json({
-        id: group.id,
-        name: group.name,
-        alias: group.alias,
-        description: group.description,
-        userCount: 0,
-        createdAt: group.createdAt,
-        updatedAt: group.updatedAt
-      });
-    } catch (error) {
-      logger.error('Error creating group:', error);
-      if (error instanceof Error && error.message.includes('unique')) {
-        res.status(400).json({ error: 'Group name already exists' });
-      } else {
-        res.status(500).json({ error: 'Internal server error' });
-      }
-    }
-  };
-
-  /**
    * Update a user group
    */
-  updateGroup = controller(api.userManagement.updateGroup, { checks: { acl: routeAcl() } }, async (input) => {
+  updateGroup = controller(api.userManagement.updateGroup, { workspaceScoped: true }, async (input) => {
     try {
       const { id } = input.params;
       const { name, alias, description } = input.body;
@@ -735,7 +185,7 @@ export class UserManagementController {
   /**
    * Delete a user group
    */
-  deleteGroup = controller(api.userManagement.deleteGroup, { checks: { acl: routeAcl() } }, async (input) => {
+  deleteGroup = controller(api.userManagement.deleteGroup, { workspaceScoped: true }, async (input) => {
     try {
       const { id } = input.params;
 
@@ -768,7 +218,7 @@ export class UserManagementController {
   /**
    * Deactivate a user group (soft delete)
    */
-  deactivateGroup = controller(api.userManagement.deactivateGroup, { checks: { acl: routeAcl() } }, async (input) => {
+  deactivateGroup = controller(api.userManagement.deactivateGroup, { workspaceScoped: true }, async (input) => {
     try {
       const { id } = input.params;
 
@@ -792,7 +242,7 @@ export class UserManagementController {
   /**
    * Reactivate a user group
    */
-  reactivateGroup = controller(api.userManagement.reactivateGroup, { checks: { acl: routeAcl() } }, async (input) => {
+  reactivateGroup = controller(api.userManagement.reactivateGroup, { workspaceScoped: true }, async (input) => {
     try {
       const { id } = input.params;
 
@@ -816,7 +266,7 @@ export class UserManagementController {
   /**
    * Assign user to group
    */
-  assignUserToGroup = controller(api.userManagement.assignUserToGroup, { checks: { acl: routeAcl() } }, async (input) => {
+  assignUserToGroup = controller(api.userManagement.assignUserToGroup, { workspaceScoped: true }, async (input) => {
     try {
       const { groupId, userId } = input.params;
 
@@ -853,7 +303,7 @@ export class UserManagementController {
   /**
    * Remove user from group (assign to default group)
    */
-  removeUserFromGroup = controller(api.userManagement.removeUserFromGroup, { checks: { acl: routeAcl() } }, async (input) => {
+  removeUserFromGroup = controller(api.userManagement.removeUserFromGroup, { workspaceScoped: true }, async (input) => {
     try {
       const { groupId, userId } = input.params;
 
@@ -888,154 +338,6 @@ export class UserManagementController {
   });
 
   // ==================== GROUP PERMISSION MANAGEMENT METHODS ====================
-
-  /**
-   * Get group permissions
-   */
-  getGroupPermissions = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { id } = req.params;
-
-      // Check if group exists
-      const group = await userManagementService.getUserGroup(id);
-      if (!group) {
-        res.status(404).json({ error: 'Group not found' });
-        return;
-      }
-
-      const groupAccess = await userManagementService.getGroupAccess(id);
-
-      res.status(200).json({
-        group: {
-          id: group.id,
-          name: group.name,
-          description: group.description
-        },
-        permissions: groupAccess.map(access => ({
-          id: access.id,
-          resourceName: access.resource.name,
-          resourceDescription: access.resource.description,
-          accessType: access.accessType,
-          createdAt: access.createdAt,
-          updatedAt: access.updatedAt
-        }))
-      });
-    } catch (error) {
-      logger.error('Error getting group permissions:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  /**
-   * Update group permissions
-   */
-  updateGroupPermissions = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { id } = req.params;
-      const { permissions } = req.body;
-
-      // Validate request body
-      if (!Array.isArray(permissions)) {
-        res.status(400).json({ error: 'permissions must be an array' });
-        return;
-      }
-
-      // Check if group exists and belongs to the caller's workspace
-      const group = await userManagementService.getUserGroup(id);
-      if (!group || group.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'Group not found' });
-        return;
-      }
-
-      const results = {
-        successful: [] as string[],
-        failed: [] as { resourceName: string; error: string }[]
-      };
-
-      // Process each permission update
-      for (const permission of permissions) {
-        const { resourceName, accessType, action } = permission;
-
-        if (!resourceName || !accessType || !action) {
-          results.failed.push({
-            resourceName: resourceName || 'unknown',
-            error: 'Missing required fields: resourceName, accessType, action'
-          });
-          continue;
-        }
-
-        if (!Object.values(AccessType).includes(accessType)) {
-          results.failed.push({
-            resourceName,
-            error: `Invalid access type: ${accessType}`
-          });
-          continue;
-        }
-
-        if (!['grant', 'revoke'].includes(action)) {
-          results.failed.push({
-            resourceName,
-            error: `Invalid action: ${action}. Must be 'grant' or 'revoke'`
-          });
-          continue;
-        }
-
-        if (
-          !(await canChangeAccess(
-            req,
-            resourceName,
-            accessType,
-            await currentLevels({ groupId: id }, resourceName),
-          ))
-        ) {
-          results.failed.push({
-            resourceName,
-            error: `Forbidden: you need at least ${accessType} access on ${resourceName} to change it`,
-          });
-          continue;
-        }
-
-        try {
-          if (action === 'grant') {
-            const result = await userManagementService.grantGroupResourceAccess(
-                id,
-                resourceName,
-                accessType,
-                req.user!.workspaceId!
-              );
-            if (result.success) {
-              results.successful.push(resourceName);
-            } else {
-              results.failed.push({ resourceName, error: result.message });
-            }
-          } else {
-            const result = await userManagementService.revokeGroupResourceAccess(
-                id,
-                resourceName
-              );
-            if (result.success) {
-              results.successful.push(resourceName);
-            } else {
-              results.failed.push({ resourceName, error: result.message });
-            }
-          }
-        } catch (error) {
-          results.failed.push({
-            resourceName,
-            error: error instanceof Error ? error.message : 'Unknown error'
-          });
-        }
-      }
-
-      res.status(200).json({
-        message: 'Group permissions update completed',
-        results
-      });
-    } catch (error) {
-      logger.error('Error updating group permissions:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
 
   /**
    * Save the current user's questionnaire response.
@@ -1303,26 +605,6 @@ export class UserManagementController {
       throw new ContractError(500, { error: 'Failed to delete voice signature' });
     }
   });
-
-  updateCalendarVisibility = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
-      }
-      const { visibility } = req.body;
-      if (visibility !== CalendarVisibility.PUBLIC && visibility !== CalendarVisibility.PRIVATE) {
-        res.status(400).json({ error: 'visibility must be PUBLIC or PRIVATE' });
-        return;
-      }
-      await userManagementService.updateUser(userId, { calendarVisibility: visibility });
-      res.json({ success: true, calendarVisibility: visibility });
-    } catch (error) {
-      logger.error('Error updating calendar visibility:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
 
 }
 

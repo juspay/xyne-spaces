@@ -1,9 +1,9 @@
 import crypto from 'crypto';
 import { AuthProvider } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { signPendingAuthToken } from '@/utils/pendingAuthToken';
-import { Request, Response } from 'express';
 import { authSessionService, AuthSessionRevokeReason } from '../services/authSessionService';
-import { completeLogin, respondDeviceKeyRequired } from '../services/loginCompletionService';
+import { completeLogin, deviceKeyRequiredAnswer } from '../services/loginCompletionService';
 import { UserService } from '../services/userService';
 import {
   hashPassword,
@@ -26,6 +26,7 @@ import '../types/express';
 import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
 import { logger } from '@/utils/logger';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
+import { ContractError, controller } from '@/framework/api';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 const workspaceOutcome = (count: number): string =>
@@ -89,62 +90,57 @@ export class EmailAuthController {
    * Verifies against the member's stored password hash. On success creates a session,
    * issues JWT + cookies, and returns workspace info identical to OAuth flow.
    */
-  login = async (req: Request, res: Response): Promise<void> => {
+  login = controller(api.authV2.emailLogin, async (input, reply) => {
     const flowId = crypto.randomUUID();
     const tag = (): string => authTag(flowId);
 
     try {
       logger.info(`${tag()} Email login received`);
 
-      const { email, password, invitationId } = req.body;
+      const { email, password, invitationId } = input.body;
 
       if (!email || !password) {
         logger.warn(`${tag()} Email login rejected (reason=missing_credentials)`);
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'Missing credentials',
           message: 'email and password are required',
         });
-        return;
       }
 
       if (password.length > 128) {
         logger.warn(`${tag()} Email login rejected (reason=password_too_long)`);
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'Invalid credentials',
           message: 'Password must be 128 characters or fewer',
         });
-        return;
       }
 
       const normalizedEmail = email.toLowerCase().trim();
       if (!isEmailDomainAllowed(normalizedEmail)) {
         logger.warn(`${tag()} Email login rejected (reason=email_domain_not_allowed)`);
-        res.status(403).json({
+        throw new ContractError(403, {
           error: EMAIL_DOMAIN_NOT_ALLOWED_ERROR,
           message: EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE,
         });
-        return;
       }
 
       const redis = redisService.getClient();
       const limits = loginLimits(normalizedEmail);
       const [emailLimit, globalLimit] = limits;
 
-      const rateLimited = (scope: LoginLimit['scope'], retryAfterSeconds: number): void => {
-        if (retryAfterSeconds > 0) {
-          res.setHeader('Retry-After', retryAfterSeconds.toString());
-        }
+      const rateLimited = (scope: LoginLimit['scope'], retryAfterSeconds: number): never => {
         logger.warn(`${tag()} Email login rejected (reason=rate_limited, scope=${scope})`);
-        res.status(429).json({
-          error: 'Rate limited',
-          message: 'Too many failed login attempts. Please try again later.',
-        });
+        throw new ContractError(
+          429,
+          { error: 'Rate limited', message: 'Too many failed login attempts. Please try again later.' },
+          undefined,
+          retryAfterSeconds > 0 ? { 'Retry-After': retryAfterSeconds.toString() } : undefined,
+        );
       };
 
       for (const limit of limits) {
         if (await redisService.get(limit.lockKey)) {
-          rateLimited(limit.scope, Math.max(await redis.ttl(limit.lockKey), 0));
-          return;
+          return rateLimited(limit.scope, Math.max(await redis.ttl(limit.lockKey), 0));
         }
       }
 
@@ -169,20 +165,18 @@ export class EmailAuthController {
           return count;
         }),
       );
-      if (await lockOutReached((count, max) => count > max)) {
-        return;
-      }
+      // Throws the 429 when this attempt is past the lock-out.
+      await lockOutReached((count, max) => count > max);
 
       // Every failed attempt — unknown email, no password set, or wrong password —
       // ends here, so the attempt counter, the lockout and the response are identical
       // whichever it was, keeping registered and unregistered emails indistinguishable.
-      const rejectLogin = async (): Promise<void> => {
-        if (await lockOutReached((count, max) => count >= max)) {
-          return;
-        }
+      const rejectLogin = async (): Promise<never> => {
+        // Throws the 429 when this attempt reaches the lock-out; otherwise the 401 below.
+        await lockOutReached((count, max) => count >= max);
 
         logger.warn(`${tag()} Email login rejected (reason=invalid_credentials)`);
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Invalid credentials',
           message: 'Email or password is incorrect',
         });
@@ -206,8 +200,7 @@ export class EmailAuthController {
       }
 
       if (!isValid || !orgMember) {
-        await rejectLogin();
-        return;
+        return rejectLogin();
       }
 
       await migrateLegacyIdentity({
@@ -224,12 +217,11 @@ export class EmailAuthController {
       const existingIdentity = await this.userService.findAuthIdentityByEmail(normalizedEmail);
       if (existingIdentity && existingIdentity.authProvider !== AuthProvider.EMAIL) {
         logger.warn(`${tag()} Email login rejected (reason=provider_mismatch, existingProvider=${existingIdentity.authProvider})`);
-        res.status(403).json({
+        throw new ContractError(403, {
           error: 'provider_mismatch',
           message: 'This account uses a different login method. Please continue with your original sign-in method.',
           existingProvider: existingIdentity.authProvider,
         });
-        return;
       }
 
       logger.info(`${tag()} Email auth success for: ${normalizedEmail}`);
@@ -270,11 +262,10 @@ export class EmailAuthController {
 
       if (workspaceUsers.length === 0 && !pendingInvitation) {
         logger.warn(`${tag()} Email login rejected (reason=no_workspace_access)`);
-        res.status(403).json({
+        throw new ContractError(403, {
           error: 'No workspace access',
           message: 'You do not have access to any workspace. Please contact your administrator.',
         });
-        return;
       }
 
       // Cookie base (used below for both invitation-pending and normal flows)
@@ -291,7 +282,7 @@ export class EmailAuthController {
         // and return a signal so the frontend redirects to the invite page.
         const userName = normalizedEmail.split('@')[0];
 
-        res.cookie(
+        reply.cookie(
           PENDING_AUTH_COOKIE,
           signPendingAuthToken({
             email: normalizedEmail,
@@ -308,21 +299,21 @@ export class EmailAuthController {
         );
 
         logger.info(`${tag()} Email login succeeded (outcome=pending_invitation, invitationId=${pendingInvitation.invitationId})`);
-        res.status(200).json({
+        reply.status(200);
+        return {
           success: true,
           invitationPending: true,
           invitationId: pendingInvitation.invitationId,
           pendingUserData: { email: normalizedEmail, name: userName },
           workspaces: [],
           userExistsButRemoved: false,
-        });
-        return;
+        };
       }
 
       const workspaceUser = workspaceUsers[0];
       const userName = workspaceUser.name || normalizedEmail.split('@')[0];
 
-      res.cookie(
+      reply.cookie(
         PENDING_AUTH_COOKIE,
         signPendingAuthToken({
           email: normalizedEmail,
@@ -348,64 +339,62 @@ export class EmailAuthController {
       if (workspaceUsers.length === 1) {
         // Auth session (xs) + JWT cookies. The user row may still say GOOGLE/MICROSOFT for an
         // SSO account that set a password, so the method is pinned to EMAIL.
-        await completeLogin(req, res, {
+        await completeLogin(input, reply, {
           user: workspaceUser,
           loginMethod: AuthProvider.EMAIL,
           cookieOptions: { sameSite: cookieBase.sameSite, secure: cookieBase.secure },
         });
 
         logger.info(`${tag()} Email login succeeded (outcome=single_workspace, count=1)`);
-        res.status(200).json({
+        return {
           success: true,
           workspaces,
           pendingUserData: { email: normalizedEmail, name: userName },
           userExistsButRemoved: false,
           autoLoginWorkspace: workspaceUser.workspaceId,
-        });
-        return;
+        };
       }
 
       logger.info(`${tag()} Email login succeeded (outcome=${workspaceOutcome(workspaceUsers.length)}, count=${workspaceUsers.length})`);
-      res.status(200).json({
+      return {
         success: true,
         workspaces,
         pendingUserData: { email: normalizedEmail, name: userName },
         userExistsButRemoved: false,
-      });
+      };
     } catch (error) {
-      if (respondDeviceKeyRequired(res, error)) return;
+      if (error instanceof ContractError) throw error;
+      const deviceKeyRefusal = deviceKeyRequiredAnswer(error);
+      if (deviceKeyRefusal) throw new ContractError(deviceKeyRefusal.status, deviceKeyRefusal.body);
       logger.error(`${tag()} Email login failed:`, error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Login failed',
-        message: `An unexpected error occurred during login. Error: ${error instanceof Error ? error.message : String(error)}`,
+        message: `An unexpected error occurred during login. Error: ${'Internal server error'}`,
       });
     }
-  };
+  });
 
   /**
    * Change password
    * POST /v2/auth/email/change-password
    * Requires authentication (req.user must be set)
    */
-  changePassword = async (req: Request, res: Response): Promise<void> => {
+  changePassword = controller(api.authV2.emailChangePassword, async (input) => {
     try {
-      const userId = req.user?.id;
+      const userId = input.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'Authentication required' });
-        return;
+        throw new ContractError(401, { error: 'Authentication required' });
       }
 
-      const { currentPassword, newPassword } = req.body;
+      const { currentPassword, newPassword } = input.body;
 
       if (!currentPassword || !newPassword) {
-        res.status(400).json({ error: 'Current password and new password are required' });
-        return;
+        throw new ContractError(400, { error: 'Current password and new password are required' });
       }
 
       const passwordValidationError = validatePasswordComplexity(newPassword);
       if (passwordValidationError) {
-        res.status(400).json({ error: passwordValidationError });
-        return;
+        throw new ContractError(400, { error: passwordValidationError });
       }
 
       // Get user's orgMember
@@ -415,8 +404,7 @@ export class EmailAuthController {
       });
 
       if (!user?.orgMemberId) {
-        res.status(404).json({ error: 'User not found' });
-        return;
+        throw new ContractError(404, { error: 'User not found' });
       }
 
       const orgMember = await this.prisma.orgMember.findUnique({
@@ -425,25 +413,22 @@ export class EmailAuthController {
 
       const currentHash = orgMember ? await getPasswordHash(orgMember.memberId) : null;
       if (!orgMember || !currentHash) {
-        res.status(400).json({ error: 'Password not set. Please use forgot password to set password.' });
-        return;
+        throw new ContractError(400, { error: 'Password not set. Please use forgot password to set password.' });
       }
 
       // Verify current password
       const isValid = await verifyEmailPassword(currentPassword, currentHash);
       if (!isValid) {
-        res.status(401).json({ error: 'Current password is incorrect' });
-        return;
+        throw new ContractError(401, { error: 'Current password is incorrect' });
       }
 
       // Ensure new password is not the same as old
       const isSameAsOld = await verifyEmailPassword(newPassword, currentHash);
       if (isSameAsOld) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'New password must be different from your current password',
           message: 'New password must be different from your current password',
         });
-        return;
       }
 
       // Hash and store new password
@@ -453,38 +438,36 @@ export class EmailAuthController {
       // Revoke every device's auth session for this org member — forces re-auth everywhere
       await authSessionService.revokeAllForOrgMember(orgMember.memberId, AuthSessionRevokeReason.PASSWORD_CHANGED);
 
-      res.status(200).json({ success: true, message: 'Password changed successfully. Please log in again.' });
+      return { success: true, message: 'Password changed successfully. Please log in again.' };
     } catch (error) {
-      res.status(500).json({ error: 'Failed to change password' });
+      if (error instanceof ContractError) throw error;
+      throw new ContractError(500, { error: 'Failed to change password' });
     }
-  };
+  });
 
   /**
    * Request a password reset code
    * POST /v2/auth/email/forgot-password
    * Public endpoint — sends 6-digit code to email
    */
-  requestResetCode = async (req: Request, res: Response): Promise<void> => {
+  requestResetCode = controller(api.authV2.emailForgotPassword, async (input) => {
     try {
-      const { email } = req.body;
+      const { email } = input.body;
       if (!email || typeof email !== 'string') {
-        res.status(400).json({ error: 'Email is required' });
-        return;
+        throw new ContractError(400, { error: 'Email is required' });
       }
 
       const normalizedEmail = email.toLowerCase().trim();
 
       if (!isEmailDomainAllowed(normalizedEmail)) {
-        res.status(200).json({ success: true, message: PASSWORD_RESET_REQUEST_MESSAGE });
-        return;
+        return { success: true, message: PASSWORD_RESET_REQUEST_MESSAGE };
       }
 
       // Rate-limit before account lookup so the public response stays uniform.
       const rateLimitKey = `pwdreset:ratelimit:${normalizedEmail}`;
       const rateLimited = await redisService.get(rateLimitKey);
       if (rateLimited) {
-        res.status(200).json({ success: true, message: PASSWORD_RESET_REQUEST_MESSAGE });
-        return;
+        return { success: true, message: PASSWORD_RESET_REQUEST_MESSAGE };
       }
 
       // Find orgMember
@@ -493,8 +476,7 @@ export class EmailAuthController {
       });
 
       if (!orgMember || orgMember.leftAt) {
-        res.status(200).json({ success: true, message: PASSWORD_RESET_REQUEST_MESSAGE });
-        return;
+        return { success: true, message: PASSWORD_RESET_REQUEST_MESSAGE };
       }
 
       // Each new code resets the attempt counter, so cap how many codes an account gets per day.
@@ -506,8 +488,7 @@ export class EmailAuthController {
       }
       if (codesToday > MAX_RESET_CODES_PER_DAY) {
         logger.warn('[AUTH] Password reset code request rejected (reason=daily_cap)');
-        res.status(200).json({ success: true, message: PASSWORD_RESET_REQUEST_MESSAGE });
-        return;
+        return { success: true, message: PASSWORD_RESET_REQUEST_MESSAGE };
       }
 
       // Generate 6-digit code
@@ -548,40 +529,37 @@ export class EmailAuthController {
           redisService.del(attemptsKey),
           redisService.del(rateLimitKey),
         ]);
-        res.status(500).json({ error: 'Failed to send reset email. Please try again.' });
-        return;
+        throw new ContractError(500, { error: 'Failed to send reset email. Please try again.' });
       }
 
-      res.status(200).json({ success: true, message: PASSWORD_RESET_REQUEST_MESSAGE });
+      return { success: true, message: PASSWORD_RESET_REQUEST_MESSAGE };
     } catch (error) {
-      res.status(500).json({ error: 'An unexpected error occurred' });
+      if (error instanceof ContractError) throw error;
+      throw new ContractError(500, { error: 'An unexpected error occurred' });
     }
-  };
+  });
 
   /**
    * Reset password with code
    * POST /v2/auth/email/reset-password
    * Public endpoint — verifies code and updates password
    */
-  resetPassword = async (req: Request, res: Response): Promise<void> => {
+  resetPassword = controller(api.authV2.emailResetPassword, async (input) => {
     try {
-      const { email, code, newPassword } = req.body;
+      const { email, code, newPassword } = input.body;
 
       if (!email || !code || !newPassword) {
-        res.status(400).json({ error: 'Email, code, and new password are required' });
-        return;
+        throw new ContractError(400, { error: 'Email, code, and new password are required' });
       }
 
       const passwordValidationError = validatePasswordComplexity(newPassword);
       if (passwordValidationError) {
-        res.status(400).json({ error: passwordValidationError });
-        return;
+        throw new ContractError(400, { error: passwordValidationError });
       }
 
       const normalizedEmail = email.toLowerCase().trim();
       if (!isEmailDomainAllowed(normalizedEmail)) {
-        res.status(400).json({ error: 'Invalid or expired code' });
-        return;
+        throw new ContractError(400, { error: 'Invalid or expired code' });
       }
 
       const redisKey = `pwdreset:code:${normalizedEmail}`;
@@ -597,33 +575,28 @@ export class EmailAuthController {
       }
       if (attempts > MAX_RESET_CODE_ATTEMPTS) {
         await redisService.del(redisKey);
-        res.status(400).json({ error: 'Too many failed attempts. Please request a new code.' });
-        return;
+        throw new ContractError(400, { error: 'Too many failed attempts. Please request a new code.' });
       }
 
       const raw = await redisService.get(redisKey);
       if (!raw) {
-        res.status(400).json({ error: 'Invalid or expired code' });
-        return;
+        throw new ContractError(400, { error: 'Invalid or expired code' });
       }
 
       let payload: ResetCodePayload;
       try {
         payload = JSON.parse(raw) as ResetCodePayload;
       } catch {
-        res.status(400).json({ error: 'Invalid or expired code' });
-        return;
+        throw new ContractError(400, { error: 'Invalid or expired code' });
       }
 
       if (!resetCodeMatches(payload.code, code)) {
         if (attempts >= MAX_RESET_CODE_ATTEMPTS) {
           await redisService.del(redisKey);
-          res.status(400).json({ error: 'Too many failed attempts. Please request a new code.' });
-          return;
+          throw new ContractError(400, { error: 'Too many failed attempts. Please request a new code.' });
         }
 
-        res.status(400).json({ error: 'Invalid code' });
-        return;
+        throw new ContractError(400, { error: 'Invalid code' });
       }
 
       // Get orgMember
@@ -632,8 +605,7 @@ export class EmailAuthController {
       });
 
       if (!orgMember || orgMember.leftAt) {
-        res.status(400).json({ error: 'Account not found' });
-        return;
+        throw new ContractError(400, { error: 'Account not found' });
       }
 
       const existingHash = await getPasswordHash(orgMember.memberId);
@@ -641,11 +613,10 @@ export class EmailAuthController {
         // Ensure new password is not the same as old when a password already exists.
         const isSameAsOld = await verifyEmailPassword(newPassword, existingHash);
         if (isSameAsOld) {
-          res.status(400).json({
+          throw new ContractError(400, {
             error: 'New password must be different from your current password',
             message: 'New password must be different from your current password',
           });
-          return;
         }
       }
 
@@ -662,11 +633,12 @@ export class EmailAuthController {
         redisService.del(attemptsKey),
       ]);
 
-      res.status(200).json({ success: true, message: 'Password reset successful. You can now log in.' });
+      return { success: true, message: 'Password reset successful. You can now log in.' };
     } catch (error) {
-      res.status(500).json({ error: 'An unexpected error occurred' });
+      if (error instanceof ContractError) throw error;
+      throw new ContractError(500, { error: 'An unexpected error occurred' });
     }
-  };
+  });
 }
 
 export const emailAuthController = new EmailAuthController();

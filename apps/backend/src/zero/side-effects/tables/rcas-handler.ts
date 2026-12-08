@@ -1,5 +1,8 @@
 import { BaseSideEffectHandler } from '../base-handler';
 import { ActivityClassification, ActivityType } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import type { SideEffectJobConfig } from '../types';
 import { db } from '@/database/client';
 import { activityService } from '@/services/activity/activityService';
@@ -20,8 +23,15 @@ async function fetchTicketActors(ticketId: string): Promise<string[]> {
   return roleAssignments.map(a => a.userId).filter((id): id is string => Boolean(id)).concat(formFieldUserActors);
 }
 
+/** A timeline line naming the RCA: its title is sealed, so the line is composed. */
+async function rcaLine(prefix: string, title: UnreadableString, workspaceId: string): Promise<UnreadableString> {
+  const result = await composeSafe({ template: joinTextTemplate, inputs: { parts: [prefix, { sealed: title }] } }, { workspaceId });
+  if (result.unchanged) throw new Error('RCA line: compose returned unchanged without a current value');
+  return result.value;
+}
+
 interface RcaContext {
-  rca: { ticketId: string; ownerId: string | null; title: string };
+  rca: { ticketId: string; ownerId: string | null; title: UnreadableString };
   ticket: { id: string; createdBy: string | null; assignedTo: string | null; conversationId: string | null; channelId: string | null; workspaceId: string; xyneId: string | null };
   actorId: string;
   activityRecipients: string[];
@@ -85,7 +95,8 @@ export class RcasSideEffectHandler extends BaseSideEffectHandler {
           workspaceId: ticket.workspaceId,
           updatedBy: actorId,
           activityType: ActivityType.RCA_CREATED,
-          value: { rcaId, rcaTitle: rca.title },
+          // The title is sealed: the activity keeps the id only.
+          value: { rcaId },
         },
       });
     } catch (error) {
@@ -100,7 +111,7 @@ export class RcasSideEffectHandler extends BaseSideEffectHandler {
             conversationId: ticket.conversationId,
             workspaceId: ticket.workspaceId,
             senderId: actorId,
-            content: `RCA created: ${rca.title}`,
+            content: await rcaLine('RCA created: ', rca.title, ticket.workspaceId),
             activityType: ActivityType.RCA_CREATED,
           },
         });
@@ -163,7 +174,8 @@ export class RcasSideEffectHandler extends BaseSideEffectHandler {
           workspaceId: ticket.workspaceId,
           updatedBy: actorId,
           activityType: ActivityType.RCA_UPDATED,
-          value: { rcaId, rcaTitle: rca.title },
+          // The title is sealed: the activity keeps the id only.
+          value: { rcaId },
         },
       });
     } catch (error) {
@@ -178,7 +190,7 @@ export class RcasSideEffectHandler extends BaseSideEffectHandler {
             conversationId: ticket.conversationId,
             workspaceId: ticket.workspaceId,
             senderId: actorId,
-            content: `RCA updated: ${rca.title}`,
+            content: await rcaLine('RCA updated: ', rca.title, ticket.workspaceId),
             activityType: ActivityType.RCA_UPDATED,
           },
         });

@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ConversationLabelLifecycleError, conversationLabelLifecycleService } from '@/automations/services/conversation-label-lifecycle.service';
 import { ContractError, controller } from '@/framework/api';
 import { getLabelUnreadCount, getLabelUnreadCounts } from '@/services/conversationLabelUnreadService';

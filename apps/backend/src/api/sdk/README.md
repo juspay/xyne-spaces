@@ -1,8 +1,8 @@
 # `/api/sdk` — the Xyne Spaces public API
 
 The HTTP surface behind [`@xyne/spaces-sdk`](https://www.npmjs.com/package/@xyne/spaces-sdk).
-It authenticates via session cookies (same as the dashboard), then hands the work
-to code the product itself already runs.
+It authenticates the caller's Spaces session (the dashboard's cookie, or the same JWT as a
+Bearer header), then hands the work to code the product itself already runs.
 
 That last point is the design. This directory contains **no business logic** — no
 ACL, no search ranking, no sequence allocation, no indexing. Those live in the
@@ -43,8 +43,28 @@ product.
 
 ## Authentication
 
-The SDK uses cookie-based authentication, reusing the existing Spaces session
-(same as the dashboard). This is handled by `authMiddleware.authenticate`.
+The SDK acts with the user's own Spaces session from Xyne SSO; there is no
+SDK-specific token. `authenticateSdk` (`middleware/sdkAuth.ts`) takes it two ways:
+
+- **`Authorization: Bearer <session JWT>`**, which only `/api/sdk` accepts
+  (`authMiddleware.authenticateWithBearer`). A browser cannot send a `Cookie`
+  header, so this is how a browser client authenticates. The workspace is the
+  token's own; an `x-workspace-id` naming another is refused.
+- **The session cookie** (`xyne_ws_<ws>_token`, workspace from `x-workspace-id`,
+  else `xyne_last_workspace`), as the dashboard sends it. A Bearer that is a
+  session JWT is used instead; any other Bearer (an app's bot token, a gateway's
+  own) is ignored and the cookie answers. A session JWT that fails is refused
+  as itself (`TOKEN_EXPIRED` can be refreshed), never swapped for the cookie.
+
+Whatever authenticated the call is the one session it acts as: the cookie sent
+on to claw-auth is rebuilt from that token (`claw/session.ts`), never copied
+from the request.
+
+Either way every check of `authMiddleware.authenticate` runs: the JWT, a revoked
+session, a user removed from the workspace or org, the email-domain policy. An
+app guest token (aud `xyne-spaces-token`) as Bearer is resolved separately, as
+before. Cross-origin browsers are served only from the CORS allow-list
+(`CORS_ORIGIN`, plus `FRONTEND_URL`).
 
 ### Authorization
 
@@ -61,17 +81,26 @@ second thing to keep correct.
 v3 runs behind the backend's transit encryption (XYNE-67075), the same as the
 dashboard. The SDK (0.3.0 and later) does its half:
 
-- **Key.** It generates a P-256 key pair in memory, registers the public key
-  with `POST /api/transit/register` (stored against the auth session's `sid`)
+- **Key.** It generates a P-256 key pair, registers the public key with
+  `POST /api/sdk/v3/transit/register` (stored against the auth session's `sid`)
   and derives its AES-256-GCM keys from the server keys that call returns.
+  The dashboard's transit routes are served under v3 as typed direct routes
+  (`direct.ts`), behind the SDK's login and run through their own controllers:
+  `GET /transit/config`, `GET /transit/server-keys`, `POST /transit/register`
+  (the route's own per-session rate limit, refused as `rate_limited`) and
+  `GET /encryption-manifest`. Session callers only: an app guest token gets
+  `forbidden`. The artifact bridge never forwards these four, since an app's
+  request runs as the viewer's dashboard session, whose key `register` would
+  replace. SDK 0.3.0–0.3.3 call the dashboard's `/api/transit/*` and
+  `/api/encryption-manifest` with the cookie, which still works.
 - **Responses.** `encryptResponseBodyMiddleware` encrypts every JSON response
   for the session's registered key (`ENC:v1|tk-<version>|…`); the SDK decrypts.
   Event streams are not encrypted. A session with no registered key gets
   `400 TRANSIT_KEY_REQUIRED` for any body that needs encrypting.
 - **Client-encrypted writes.** A Zero mutator with a manifest `MUTATOR` rule must
   arrive with the rule's `client: true` fields encrypted. The SDK reads the rules
-  from the client manifest (`GET /api/encryption-manifest`, encrypted for its
-  key) and learns which operation runs which ruled mutator from
+  from the client manifest (`GET /api/sdk/v3/encryption-manifest`, encrypted for
+  its key) and learns which operation runs which ruled mutator from
   `GET /api/sdk/v3/encryption-rules`
   (`{ ops: { [opId]: { mutator, mentionFields } } }`). It expands mention
   shorthand in a `mentionFields` field before encrypting it, since the server
@@ -245,9 +274,9 @@ scope apply as they do for the dashboard.
 | `GET /api/sdk/v3/emojis/:emojiId` | → one emoji |
 | `POST /api/sdk/v3/emojis` | Multipart `file` (≤ 256 KB) + `name` → the emoji |
 | `DELETE /api/sdk/v3/emojis/:emojiId` | → `{}`; creator only |
-| `POST /api/sdk/v3/canvases/create` | `{ title, markdown, visibility?, channelId? }` → `{ id, title, url, visibility, channelId }`; a `channelId` must be one the caller belongs to |
-| `GET /api/sdk/v3/canvases/:canvasId/markdown` | → `{ id, title, markdown, url }`; the content of the live document, converted to Markdown; view access required |
-| `PATCH /api/sdk/v3/canvases/:canvasId/markdown` | `{ markdown }` → `{ id, title, url }`; replaces the content (whiteboards in it are kept); edit access required |
+| `POST /api/sdk/v3/canvases/create` | `{ title, markdown?, visibility?, channelId? }` → `{ id, title, url, visibility, channelId }`; a `channelId` must be one the caller belongs to. A transit client sends no `markdown` and writes it with the PATCH |
+| `GET /api/sdk/v3/canvases/:canvasId/markdown` | → `{ id, title, markdown, url }`; the content of the live document, converted to Markdown; view access required. A canvas with a content key answers a transit session `{ id, title, url, content, canvasContentKey }` (the blob and its key sealed for that session; the backend never decrypts) and anyone else 409 `CANVAS_ENCRYPTED` |
+| `PATCH /api/sdk/v3/canvases/:canvasId/markdown` | `{ markdown }` → `{ id, title, url }`; replaces the content (whiteboards in it are kept); edit access required. A canvas with a content key takes `{ content, baseRev }` instead: `{ v: 1, blocks: null, markdown }` sealed under its key; the backend applies it to the live document (if that fails, it stays a markdown reply that the next editor applies); 409 `CANVAS_REV_CONFLICT` when `baseRev` is not the stored `rev` |
 | `POST /api/sdk/v3/canvases/upload` | Multipart `file` + `canvasId`, `width?`, `height?` → `{ attachmentId, fileName, fileSize, mimeType, thumbnailUrl }`; edit access required |
 | `GET /api/sdk/v3/canvases/labels` | `?canvasIds` (comma-separated, ≤ 200) → `{ labels: { [canvasId]: Label[] } }` |
 | `GET /api/sdk/v3/canvases/labels/suggestions` | `?query&offset&limit` → `{ labels, offset, limit }` |

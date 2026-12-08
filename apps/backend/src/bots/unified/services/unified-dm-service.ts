@@ -1,11 +1,3 @@
-/**
- * Unified Bot Framework - DM Service
- *
- * Manages DM (Direct Message) channels between users and bots.
- * Works with any bot from the unified catalog.
- */
-
-import { Channel } from '@prisma/client';
 import { ChannelScopeType, ChannelVisibility, ChannelRole } from '@xyne/shared';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
@@ -14,6 +6,7 @@ import { ProjectRepository } from '@/database/repositories/projectRepository';
 import { botCatalog } from '../index.js';
 import { unifiedBotUserService } from './unified-bot-user-service.js';
 import {logger} from '@/utils/logger';
+import type { DbChannel } from '@/database/db';
 
 const channelRepository = new ChannelRepository();
 const channelParticipantRepository = new ChannelParticipantRepository();
@@ -33,7 +26,7 @@ class UnifiedDMService {
    * @param userId - The human user's ID
    * @param botUserId - The bot user's database ID
    */
-  async getOrCreateBotDM(userId: string, botUserId: string, workspaceId: string): Promise<Channel> {
+  async getOrCreateBotDM(userId: string, botUserId: string, workspaceId: string): Promise<DbChannel> {
     // Check for existing DM
     const existingDM = await channelRepository.getDMChannel(userId, botUserId);
     if (existingDM) {
@@ -83,7 +76,7 @@ class UnifiedDMService {
    * @param userId - The human user's ID
    * @param botId - The bot ID from the catalog
    */
-  async getOrCreateBotDMByBotId(userId: string, botId: string, workspaceId: string): Promise<Channel | null> {
+  async getOrCreateBotDMByBotId(userId: string, botId: string, workspaceId: string): Promise<DbChannel | null> {
     // Get bot user from catalog
     const entry = botCatalog.getById(botId);
     if (!entry) {

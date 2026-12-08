@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { appPermission } from '@/apps/access';
 import { controller } from '@/framework/api';
 import { getUserData } from '../../../apps/core/userUtils';

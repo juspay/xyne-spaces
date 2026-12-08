@@ -1,0 +1,38 @@
+{
+  "name": "@xyne/spec",
+  "license": "Apache-2.0",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Zero mutator and API route definitions, the unreadable column maps, and the enums/schemas they are built from. Imports nothing from the workspace.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js",
+      "default": "./dist/*.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node scripts/check-boundaries.mjs && tsc",
+    "watch": "tsc --watch",
+    "typecheck": "tsc --noEmit",
+    "prepare": "pnpm run build",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "test": "pnpm run build && node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  }
+}

@@ -1,4 +1,5 @@
-import { Request, Response } from 'express';
+import { api } from '@xyne/spec';
+import { ContractError, controller } from '@/framework/api';
 import { sudoQueryService, EventProperties } from '@/services/hyperAnalytics/sudoQueryService';
 import { logger } from '@/utils/logger';
 
@@ -22,25 +23,25 @@ export class SearchMetricsController {
    * POST /api/search-metrics/metrics
    * Receive batched search metrics events from frontend and forward to sudo-query
    */
-  recordMetrics = async (req: Request, res: Response): Promise<void> => {
+  recordMetrics = controller(api.searchMetrics.record, async (input) => {
     try {
-      const userId = req.user?.id;
-      const { events } = req.body as BatchMetricsRequest;
+      const user = input.user;
+      const userId = user?.id;
+      const { events } = input.body as BatchMetricsRequest;
 
       if (!Array.isArray(events) || events.length === 0) {
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: 'Invalid request: events array is required',
         });
-        return;
       }
 
       // Auto-identify user from auth token if available
-      if (userId && req.user) {
+      if (userId && user) {
         sudoQueryService.identify({
           id: userId,
-          name: req.user.name,
-          email: req.user.email,
+          name: user.name,
+          email: user.email,
         });
       }
 
@@ -99,29 +100,30 @@ export class SearchMetricsController {
         logger.error('[SearchMetrics] Flush failed:', flushError);
       }
 
-      res.status(200).json({
-        success: true,
-        data: {
-          processed: results.processed,
-          failed: results.failed,
-          total: events.length,
-        },
-      });
-
       logger.info('[SearchMetrics] Batch processed:', {
         processed: results.processed,
         failed: results.failed,
         total: events.length,
         userId,
       });
+
+      return {
+        success: true as const,
+        data: {
+          processed: results.processed,
+          failed: results.failed,
+          total: events.length,
+        },
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[SearchMetrics] Unexpected error:', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         success: false,
         error: 'Internal server error',
       });
     }
-  };
+  });
 }
 
 export const searchMetricsController = new SearchMetricsController();

@@ -1,25 +1,11 @@
 import type { Request, Response } from 'express';
+import { api } from '@xyne/spec';
 import PDFDocument from 'pdfkit';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { logger } from '@/utils/logger';
 
-const FlowRunExportRowSchema = z.object({
-  sequence: z.number().int().positive(),
-  mainTicketId: z.string().max(100),
-  mainTicketTitle: z.string().max(500),
-  mainTicketStatus: z.string().max(100),
-  subTicketId: z.string().max(100),
-  subTicketTitle: z.string().max(500),
-  subTicketGroup: z.string().max(200),
-  subTicketStatus: z.string().max(100),
-  lastUpdatedBy: z.string().max(200),
-  lastUpdated: z.string().max(100),
-});
-
-const FlowRunExportSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  rows: z.array(FlowRunExportRowSchema).min(1).max(10_000),
-});
+// The body is the Claw route's contract (POST /tickets/claw/flow-run-export/pdf), which takes the same rows.
+const FlowRunExportSchema = api.tickets.claw.flowRunExportPdf.body;
 
 const columns = [
   { key: 'sequence', label: '#', width: 28 },
@@ -34,9 +20,10 @@ const columns = [
   { key: 'lastUpdated', label: 'Last Updated', width: 120 },
 ] as const;
 
-type FlowRunExportRow = z.infer<typeof FlowRunExportRowSchema>;
+type FlowRunExportRow = z.infer<typeof FlowRunExportSchema>['rows'][number];
 
-function createPdf(title: string, rows: FlowRunExportRow[]): Promise<Buffer> {
+/** The Flow Run report PDF (exportPdf, and the typed POST /tickets/claw/flow-run-export/pdf). */
+export function createFlowRunPdf(title: string, rows: FlowRunExportRow[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
@@ -222,7 +209,7 @@ export class FlowRunExportController {
     }
 
     try {
-      const pdf = await createPdf(parsed.data.title, parsed.data.rows);
+      const pdf = await createFlowRunPdf(parsed.data.title, parsed.data.rows);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'attachment; filename="flow-runs.pdf"');
       res.send(pdf);

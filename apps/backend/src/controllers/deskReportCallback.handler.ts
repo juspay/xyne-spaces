@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express';
+import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import {
@@ -70,12 +70,16 @@ function extractHtmlAttachment(
   return null;
 }
 
+/**
+ * Claw's result for a desk report run (POST /api/internal/desk-report/callback/:channelId/:attachmentId,
+ * api/internal/s2s.controller.ts). Throws ContractError for the 500.
+ */
 export async function handleDeskReportCallback(
-  req: Request<{ channelId: string; attachmentId: string }>,
-  res: Response,
-): Promise<void> {
-  const { channelId, attachmentId } = req.params;
-  const payload = (req.body ?? {}) as Record<string, unknown>;
+  params: { channelId: string; attachmentId: string },
+  body: unknown,
+): Promise<{ success: true; persisted: boolean }> {
+  const { channelId, attachmentId } = params;
+  const payload = (body ?? {}) as Record<string, unknown>;
   const sessionId = typeof payload['sessionId'] === 'string' ? payload['sessionId'] : undefined;
   const status = typeof payload['status'] === 'string' ? payload['status'] : undefined;
 
@@ -92,8 +96,7 @@ export async function handleDeskReportCallback(
     const pending = await findPendingDeskReportAttachment(workspaceId, channelId, attachmentId);
     if (!pending) {
       logger.warn('[DeskReport] callback: no matching pending row — dropping', { channelId, attachmentId, sessionId });
-      res.json({ success: true, persisted: false });
-      return;
+      return { success: true, persisted: false };
     }
     const metadata = (pending.metadata as Record<string, unknown> | null) ?? {};
 
@@ -108,8 +111,7 @@ export async function handleDeskReportCallback(
         error: errorMessage,
       });
       await markDeskReportAttachmentFailed(workspaceId, pending.id, metadata, errorMessage);
-      res.json({ success: true, persisted: false });
-      return;
+      return { success: true, persisted: false };
     }
 
     const buffer = Buffer.from(attachment.data, 'base64');
@@ -126,9 +128,9 @@ export async function handleDeskReportCallback(
     await completeDeskReportAttachment(workspaceId, pending.id, uploaded, metadata);
 
     logger.info('[DeskReport] callback: report persisted', { channelId, sessionId, url: uploaded.fileUrl });
-    res.json({ success: true, persisted: true });
+    return { success: true, persisted: true };
   } catch (err) {
     logger.error('[DeskReport] callback failed', { channelId, sessionId, error: err });
-    res.status(500).json({ success: false, error: 'failed to persist desk report' });
+    throw new ContractError(500, { success: false, error: 'failed to persist desk report' });
   }
 }

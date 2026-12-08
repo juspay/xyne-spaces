@@ -1,6 +1,5 @@
 import {
   Prisma,
-  PrismaClient,
   TeamIntelligenceIngestionBatchV2,
   TeamIntelligenceOrgSummaryV2,
   TeamIntelligenceTeamSummaryV2,
@@ -9,6 +8,7 @@ import {
 import { db } from '@/database/client';
 import { TeamIntelligenceBatchStatus, TeamIntelligenceUserIngestionStatus } from '@xyne/shared';
 import { createBatchWithUsersTx } from '@/bypassAcl/transactions/teamIntelligenceRepository';
+import type { Db } from '@/database/db';
 
 export interface CreateTeamIntelligenceBatchData {
   orgId?: string | null;
@@ -98,7 +98,7 @@ export interface TeamIntelligenceOrgProgress {
 }
 
 export class TeamIntelligenceRepository {
-  prisma: PrismaClient;
+  prisma: Db;
 
   constructor() {
     this.prisma = db;

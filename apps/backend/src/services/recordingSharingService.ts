@@ -2,18 +2,12 @@
 import { setVisibilityTx, validateGrantTargetsTx, grantTx2, revokeTx, linkTicketTx, unlinkTicketTx } from '@/bypassAcl/transactions/recordingSharingService';
 import { Prisma, type EntityAccess } from '@prisma/client';
 import {
-  
   EntityUserAccess,
-  
-  
-  
   type GrantableEntityUserAccess,
   CallVisibility,
   CanvasRole,
-  
-  
-  
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { isRecording, shareEntityTypeFor } from '@/utils/callTypeUtils';
 import { logger } from '@/utils/logger';
 import { queueRecordingTranscriptRefresh } from '@/services/callVespaQueue';
@@ -21,6 +15,7 @@ import {
   recordingSharingNotificationService,
   
 } from '@/services/recordingSharingNotificationService';
+import type { DbTx } from '@/database/db';
 
 export type RecordingShareTarget =
   | { type: 'user'; id: string }
@@ -61,7 +56,8 @@ export interface RecordingSharingResult {
 export interface LoadedRecording {
   id: string;
   externalId: string;
-  title: string | null;
+  /** Sealed (Call.title). */
+  title: UnreadableString | null;
   metadata: Prisma.JsonValue;
   callType: string;
   channelId: string | null;
@@ -287,7 +283,7 @@ export class RecordingSharingService {
   }
 
   async validateTargets(
-    tx: Prisma.TransactionClient,
+    tx: DbTx,
     recording: LoadedRecording,
     workspaceId: string,
     targets: RecordingShareTarget[],
@@ -322,7 +318,7 @@ export class RecordingSharingService {
   }
 
   async findShare(
-    tx: Prisma.TransactionClient,
+    tx: DbTx,
     call: Pick<LoadedRecording, 'id' | 'callType'>,
     workspaceId: string,
     target: RecordingShareTarget,

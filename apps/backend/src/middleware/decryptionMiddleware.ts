@@ -32,6 +32,14 @@ function hasEncryptedFields(obj: unknown): boolean {
   return false;
 }
 
+/** Requests whose transit fields the route's encryption step transforms itself (encryptedRoute). */
+const transformedByRoute = new WeakSet<Request>();
+
+/** The login step leaves this request's transit fields for the route's own transform-request. */
+export function leaveBodyForRoute(req: Request): void {
+  transformedByRoute.add(req);
+}
+
 /**
  * Decrypt `ENC:v1|tk-<version>|…` fields with the keys derived for the transit public key
  * the caller's session registered. Runs after authentication: the auth middlewares call
@@ -42,6 +50,7 @@ export async function decryptRequestBodyMiddleware(
   _res: Response,
   next: NextFunction,
 ): Promise<void> {
+  if (transformedByRoute.has(req)) return next();
   await decryptRequestBody(req, next);
 }
 
@@ -144,6 +153,14 @@ export function hasTransitCaller(caller: TransitCaller): boolean {
   return Boolean(caller.proxyClient || caller.authToken);
 }
 
+/** Requests whose answer the typed framework already re-encrypted for the caller (framework/answerEncryption.ts). */
+const transformedAnswers = new WeakSet<Request>();
+
+/** The answer to `req` is already encrypted for its caller: encryptResponseBodyMiddleware sends it as it is. */
+export function markAnswerTransformed(req: Request): void {
+  transformedAnswers.add(req);
+}
+
 /**
  * Encrypt JSON responses for the caller's transit public key. Mounted globally: `res.json`
  * runs after the route's auth middleware, so `req.user` is already resolved. The encryption
@@ -160,7 +177,7 @@ export function encryptResponseBodyMiddleware(
   const originalJson = res.json.bind(res);
 
   res.json = ((body?: unknown): Response => {
-    if (!req.user?.sid || !body || typeof body !== 'object' || isDekPassthrough()) {
+    if (!req.user?.sid || !body || typeof body !== 'object' || isDekPassthrough() || transformedAnswers.has(req)) {
       return originalJson(body);
     }
 

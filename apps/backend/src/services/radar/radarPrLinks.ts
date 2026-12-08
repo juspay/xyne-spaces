@@ -91,9 +91,15 @@ export function namesAnotherPr(
 interface WindowMessage {
   messageId: string;
   conversationId: string;
-  content: string;
+  /** The message's links (the allUrls fact: its content is sealed). */
+  urls: readonly string[];
   createdAt: Date;
   workspaceId: string;
+}
+
+/** The distinct PRs among a message's links, canonicalised. */
+function prUrlsOf(urls: readonly string[]): string[] {
+  return [...new Set(urls.map(normalisePrUrl).filter((url): url is string => url !== null))];
 }
 
 /**
@@ -107,7 +113,7 @@ interface WindowMessage {
 export async function recordPrLinks(scope: RadarScope, window: WindowMessage[]): Promise<void> {
   try {
     const rows = window.flatMap(m =>
-      extractPrUrls(m.content).map(prUrl => ({
+      prUrlsOf(m.urls).map(prUrl => ({
         workspaceId: m.workspaceId,
         prUrl,
         scopeKey: scope.key,

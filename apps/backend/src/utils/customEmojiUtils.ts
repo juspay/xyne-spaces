@@ -1,4 +1,4 @@
-import { applyCustomEmojis, collectShortcodeNames } from '@xyne/shared';
+import { applyCustomEmojis, collectShortcodeNames } from '@xyne/transform';
 import { CustomEmojiRepository } from '@/database/repositories/customEmojiRepository';
 
 /**

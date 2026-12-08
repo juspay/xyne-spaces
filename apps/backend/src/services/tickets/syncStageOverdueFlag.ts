@@ -1,7 +1,7 @@
-import { Prisma, PrismaClient } from '@prisma/client';
 import { OPEN_STATUSES } from '@/utils/etaNotificationUtils';
+import type { Db, DbTx } from '@/database/db';
 
-type StageOverdueDbClient = PrismaClient | Prisma.TransactionClient;
+type StageOverdueDbClient = Db | DbTx;
 const OPEN_STATUS_SET = new Set<string>(OPEN_STATUSES);
 
 export async function syncStageOverdueFlag(

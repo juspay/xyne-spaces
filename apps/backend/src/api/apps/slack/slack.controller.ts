@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { appPermission, encryptUnderBotWorkspace } from '@/apps/access';
 import { checkBotMessageDelete } from '@/apps/core/botMessageDelete';
 import { deleteConversationMessage } from '@/apps/core/conversationUtils';
@@ -9,8 +9,10 @@ import { postSlackEphemeral, postSlackMessage, updateSlackMessage } from './chat
 import {
   openSlackConversation,
   slackAuthTest,
+  slackConversationsHistory,
   slackConversationsInfo,
   slackConversationsList,
+  slackConversationsReplies,
   slackUsergroupsList,
   slackUsersConversations,
   slackUsersInfo,
@@ -73,6 +75,28 @@ export const slackChatUpdate = controller(
 
 export const slackAuthTestGet = controller(api.apps.slack.authTestGet, ({ user, app }) => slackHandle(() => slackAuthTest({ user, app })));
 export const slackAuthTestPost = controller(api.apps.slack.authTestPost, ({ user, app }) => slackHandle(() => slackAuthTest({ user, app })));
+
+// conversations.history / .replies answer stored messages: their contract opens the sealed text.
+export const slackConversationsHistoryGet = controller(
+  api.apps.slack.conversationsHistoryGet,
+  { checks: { permission: appPermission('channels:read'), channel: slackChannel('query') } },
+  ({ query, access }) => slackHandle(() => slackConversationsHistory({ channel: access.channel, args: query })),
+);
+export const slackConversationsHistoryPost = controller(
+  api.apps.slack.conversationsHistoryPost,
+  { checks: { permission: appPermission('channels:read'), channel: slackChannel('body') } },
+  ({ body, access }) => slackHandle(() => slackConversationsHistory({ channel: access.channel, args: body })),
+);
+export const slackConversationsRepliesGet = controller(
+  api.apps.slack.conversationsRepliesGet,
+  { checks: { permission: appPermission('channels:read'), channel: slackChannel('query') } },
+  ({ query, access }) => slackHandle(() => slackConversationsReplies({ channel: access.channel, args: query })),
+);
+export const slackConversationsRepliesPost = controller(
+  api.apps.slack.conversationsRepliesPost,
+  { checks: { permission: appPermission('channels:read'), channel: slackChannel('body') } },
+  ({ body, access }) => slackHandle(() => slackConversationsReplies({ channel: access.channel, args: body })),
+);
 
 export const slackConversationsInfoGet = controller(
   api.apps.slack.conversationsInfoGet,

@@ -3035,6 +3035,8 @@ export function AskAIDebugPanel({
   // no modal-overlay caller, so we render the inline container unconditionally.
   return (
     <div
+      // AIShell moves its Workspace button aside while this column is on screen.
+      data-ai-debugger=''
       className={`${isDark ? 'dark ' : ''}flex h-full min-h-0 shrink-0 flex-col border-l border-xyne-border-subtle bg-xyne-surface shadow-2xl`}
       style={{ width: fill ? '100%' : width, minWidth: fill ? 0 : (minWidth ?? width) }}
     >

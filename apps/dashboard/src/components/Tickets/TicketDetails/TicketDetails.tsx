@@ -16,7 +16,6 @@ import {
   ChevronRight,
   LinkChainHorizontal as LinkIcon,
   MinimizeTwoArrow as Minimize2,
-  // Disabled (LLM)
   // SparkleAi02 as Sparkles,
   CalendarDefault as Calendar,
   ClockDefault as Clock,
@@ -69,6 +68,7 @@ import {
   parseBoardEtaManagement,
   resolveTicketDescription,
   readFormEntityValue,
+  toFormEntityValueArgs,
 } from '@xyne/shared';
 import { useNavigate, Link, useLocation, useNavigationType } from 'react-router-dom';
 import { usePlatform } from '../../../hooks/usePlatform';
@@ -160,10 +160,8 @@ import { isReleaseTicket, isDeskChannelType } from '@xyne/shared';
 // Disabled (LLM)
 // import { generateReleaseNotes } from '../../../services/ticketBoardService';
 import { searchService } from '../../../services/searchService';
-// Disabled (LLM)
-// import { AIClassificationPanel } from './AIClassificationPanel';
-// Disabled (LLM)
-// import type { TicketClassificationData } from '../../../types/classification';
+import { AIClassificationPanel } from './AIClassificationPanel';
+import type { TicketClassificationData } from '../../../types/classification';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import {
   resolveBoardAdditionalFields,
@@ -3304,8 +3302,10 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     formEntityValueId: string,
     newValue: string[],
     isPlaceholder: boolean,
+    fieldType: FormFieldType,
     formId?: string,
   ): void => {
+    const valueArgs = toFormEntityValueArgs(fieldType, newValue);
     // Check if this is a placeholder field (no existing record)
     const formFieldId = isPlaceholder
       ? formEntityValueId.replace(/^(placeholder|prefill)-/, '')
@@ -3323,13 +3323,13 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
 
       // Create a new form entity value record
       fieldMutation = zero.mutate(
-        mutators.formEntityValue.createV2({
+        mutators.formEntityValue.createV3({
           id: uuidv4(),
           entityId: ticketId,
           entityType: FormEntityType.TICKET,
           fieldId: formFieldId,
           formId: resolvedFormId,
-          newValue,
+          ...valueArgs,
           timestamp: Date.now(),
           contextId: ticket.boardId,
         }),
@@ -3337,9 +3337,9 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     } else {
       // Update existing record
       fieldMutation = zero.mutate(
-        mutators.formEntityValue.update({
+        mutators.formEntityValue.updateV2({
           formEntityValueId,
-          newValue,
+          ...valueArgs,
           updatedAt: Date.now(),
         }),
       );
@@ -4972,6 +4972,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                     fieldValue.id,
                     newValue,
                     fieldValue.isPlaceholder,
+                    getFormEntityFieldType(fieldValue),
                     fieldValue.formId,
                   )
                 }
@@ -5030,8 +5031,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
           </div>
         </DetailSection>
 
-        {/* Disabled (LLM) */}
-        {/*
         {ticket?.classificationData && channelId && (
           <DetailSection title='AI Classification' defaultOpen={false}>
             <div className='pt-2 pl-[21px]'>
@@ -5047,7 +5046,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
             </div>
           </DetailSection>
         )}
-        */}
 
         <DetailSection
           title='Workflow'

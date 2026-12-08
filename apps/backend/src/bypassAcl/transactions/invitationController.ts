@@ -1,12 +1,10 @@
 import { transaction } from '../base';
-import type { Request } from 'express';
 import { getEncryptionProvider } from '@/services/encryption';
 import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
 import { Status, WorkspaceType, ProjectType, WorkspaceRole, OrgRole } from '@xyne/shared';
-import { PrismaClient } from '@prisma/client';
+import type { Db } from '@/database/db';
 
-
-export function provisionOrgTx(prisma: PrismaClient, orgId: string, orgName: string, invitedBy: string, workspaceName: string, normalizedOwnerEmail: string, req: Request) {
+export function provisionOrgTx(prisma: Db, orgId: string, orgName: string, invitedBy: string, workspaceName: string, normalizedOwnerEmail: string, inviterEmail: string | undefined) {
   return transaction(['Board', 'Channel', 'ChannelBoardMapping', 'OrgMember', 'Organization', 'Project', 'Stage', 'Workspace', 'WorkspaceOrganization'], 'provisionOrg: org, workspace, project, defaults and owner-member rows must commit atomically; tx is not ACL-wrapped', prisma, async tx => {
     const org = await tx.organization.create({
       data: {
@@ -41,6 +39,11 @@ export function provisionOrgTx(prisma: PrismaClient, orgId: string, orgName: str
       entityId: workspace.id,
       orgId: workspace.orgId,
       entityType: 'WORKSPACE_CALLS',
+    });
+    await getEncryptionProvider().provisionEntity({
+      entityId: workspace.id,
+      orgId: workspace.orgId,
+      entityType: 'WORKSPACE_CANVAS',
     });
 
     // DM project required for every workspace
@@ -78,7 +81,7 @@ export function provisionOrgTx(prisma: PrismaClient, orgId: string, orgName: str
         orgId: org.orgId,
         email: normalizedOwnerEmail,
         role: OrgRole.OWNER,
-        invitedBy: req.user?.email ?? undefined,
+        invitedBy: inviterEmail ?? undefined,
       },
     });
 

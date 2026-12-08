@@ -3,7 +3,7 @@
  * the encryption extractor can run the same conversion on decrypted content; this is that parser,
  * reporting to the backend logger.
  */
-import { SlackBlockKitParser as SharedSlackBlockKitParser } from '@xyne/shared';
+import { SlackBlockKitParser as SharedSlackBlockKitParser } from '@xyne/transform';
 import { logger } from '../../../../utils/logger';
 
 export class SlackBlockKitParser extends SharedSlackBlockKitParser {

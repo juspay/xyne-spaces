@@ -19,18 +19,22 @@
  * - POST /api/sdk/auth/sso/approve  - Approve/deny authorization (session auth)
  * - POST /api/sdk/auth/sso/refresh  - Trade a refresh token for a new session (no auth required)
  * - POST /api/sdk/auth/sso/logout   - End the session a refresh token renews (no auth required)
+ *
+ * consent, status and approve are typed routes (api/sdk/sdk.router.ts) and are exported from here;
+ * the rate-limited init, poll, refresh and logout stay on this router.
  */
 
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { UserStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { sdkSsoService } from '@/services/sdkSsoService';
 import { jwtService } from '@/services/jwtService';
-import { authMiddleware } from '@/middleware/auth';
 import { sdkSsoInitLimiter, sdkSsoPollLimiter, sdkSsoRefreshLimiter } from '@/middleware/rateLimiters';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
+import { ContractError, controller, redirect } from '@/framework/api';
 
 const router = Router();
 
@@ -58,19 +62,17 @@ const sessionCookieName = (workspaceId: string): string => `xyne_ws_${workspaceI
  * GET /api/sdk/auth/sso/consent
  * Redirects to the dashboard consent page, which handles login and consent.
  */
-router.get('/consent', (req: Request, res: Response) => {
-  const userCode = req.query.user_code;
+export const consent = controller(api.sdk.authSso.consent, async (input) => {
+  const userCode = input.query.user_code;
 
   if (typeof userCode !== 'string' || !userCode) {
-    return res.status(400).json({
+    throw new ContractError(400, {
       error: 'invalid_request',
       message: 'user_code is required',
     });
   }
 
-  return res.redirect(
-    `${config.frontendUrl}/sdk-sso/authorize?user_code=${encodeURIComponent(userCode)}`
-  );
+  return redirect(`${config.frontendUrl}/sdk-sso/authorize?user_code=${encodeURIComponent(userCode)}`);
 });
 
 /**
@@ -275,20 +277,20 @@ router.post('/logout', sdkSsoRefreshLimiter, async (req: Request, res: Response)
  * Get the status of a device authorization request.
  * Requires user session - used by the consent page to display request info.
  */
-router.get('/status', authMiddleware.authenticate, async (req: Request, res: Response) => {
+export const status = controller(api.sdk.authSso.status, async (input) => {
   try {
-    const { userCode } = statusRequestSchema.parse(req.query);
+    const { userCode } = statusRequestSchema.parse(input.query);
 
     const authRequest = await sdkSsoService.getDeviceAuthByUserCode(userCode);
 
     if (!authRequest) {
-      return res.status(404).json({
+      throw new ContractError(404, {
         error: 'not_found',
         message: 'Authorization request not found or expired.',
       });
     }
 
-    return res.status(200).json({
+    return {
       status: authRequest.status,
       user_code: authRequest.userCode,
       created_at: authRequest.createdAt,
@@ -302,16 +304,17 @@ router.get('/status', authMiddleware.authenticate, async (req: Request, res: Res
       session_expires_in: authRequest.refresh
         ? config.session.expiryDays * 24 * 60 * 60
         : config.jwt.expirationSeconds,
-    });
+    };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     if (error instanceof z.ZodError) {
-      return res.status(400).json({
+      throw new ContractError(400, {
         error: 'invalid_request',
         message: error.issues[0].message,
       });
     }
     logger.error('[SDK-SSO] Error getting authorization status:', error);
-    return res.status(500).json({
+    throw new ContractError(500, {
       error: 'server_error',
       message: 'Failed to get authorization status',
     });
@@ -323,21 +326,21 @@ router.get('/status', authMiddleware.authenticate, async (req: Request, res: Res
  * Approve or deny the authorization request.
  * Requires user session - called by the consent page after user decision.
  */
-router.post('/approve', authMiddleware.authenticate, async (req: Request, res: Response) => {
+export const approve = controller(api.sdk.authSso.approve, async (input) => {
   try {
-    const { userCode, approved } = approveRequestSchema.parse(req.body);
-    const user = req.user!;
+    const { userCode, approved } = approveRequestSchema.parse(input.body);
+    const user = input.user!;
 
     const authRequest = await sdkSsoService.getDeviceAuthByUserCode(userCode);
     if (!authRequest) {
-      return res.status(404).json({
+      throw new ContractError(404, {
         error: 'not_found',
         message: 'Authorization request not found or expired.',
       });
     }
 
     if (authRequest.status !== 'pending') {
-      return res.status(400).json({
+      throw new ContractError(400, {
         error: 'invalid_request',
         message: 'Authorization request has already been processed.',
       });
@@ -362,7 +365,7 @@ router.post('/approve', authMiddleware.authenticate, async (req: Request, res: R
       });
 
       if (!targetUser?.workspaceId) {
-        return res.status(403).json({
+        throw new ContractError(403, {
           error: 'access_denied',
           message: 'Your account is not active in this workspace.',
         });
@@ -390,25 +393,26 @@ router.post('/approve', authMiddleware.authenticate, async (req: Request, res: R
     const success = await sdkSsoService.approveOrDeny(userCode, session);
 
     if (!success) {
-      return res.status(400).json({
+      throw new ContractError(400, {
         error: 'invalid_request',
         message: 'Failed to process authorization request.',
       });
     }
 
-    return res.status(200).json({
-      success: true,
-      status: approved ? 'approved' : 'denied',
-    });
+    return {
+      success: true as const,
+      status: approved ? ('approved' as const) : ('denied' as const),
+    };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     if (error instanceof z.ZodError) {
-      return res.status(400).json({
+      throw new ContractError(400, {
         error: 'invalid_request',
         message: error.issues[0].message,
       });
     }
     logger.error('[SDK-SSO] Error processing authorization:', error);
-    return res.status(500).json({
+    throw new ContractError(500, {
       error: 'server_error',
       message: 'Failed to process authorization',
     });

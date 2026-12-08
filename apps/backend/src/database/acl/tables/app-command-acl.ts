@@ -1,6 +1,7 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { appVisibilityWhere } from './app-scope-helper'
+import type { Db } from '@/database/db';
 
 /**
  * Commands belong to an app template, so they inherit the app's org-level visibility rather than
@@ -11,7 +12,7 @@ export class AppCommandACL extends BaseQueryACL<
   Prisma.AppCommandWhereInput,
   Prisma.AppCommandUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

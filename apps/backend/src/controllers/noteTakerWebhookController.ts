@@ -12,7 +12,7 @@ import { queueRecordingTranscriptFeed } from '@/services/callVespaQueue';
 import { livekitService } from '@/services/liveKitService';
 import { emitCallStarted, emitCallEnded } from '@/automations/triggers/call.trigger';
 import { isRecordingType } from '@/utils/callTypeUtils';
-import type { Call } from '@prisma/client';
+import type { DbCall } from '@/database/db';
 
 // Deferred the same way as the conversation-based flow's fallback reconcile —
 // see livekitWebhookController's former room_finished comment for the full
@@ -225,7 +225,6 @@ class NoteTakerWebhookController {
       id: call.id,
       externalId: call.externalId,
       channelId: null,
-      title: call.title,
       callType: call.callType as CallType,
       startedAt: call.startedAt,
     }).catch((autoError) => {
@@ -331,7 +330,7 @@ class NoteTakerWebhookController {
    * Make the recording searchable now that it has ended — its transcript may be minutes
    * away or never arrive. Both end paths call this; the feed is idempotent.
    */
-  private indexEndedRecording(call: Pick<Call, 'id' | 'callType' | 'createdByUserId' | 'workspaceId'>): void {
+  private indexEndedRecording(call: Pick<DbCall, 'id' | 'callType' | 'createdByUserId' | 'workspaceId'>): void {
     if (call.callType !== CallType.HEADLESS) return;
     void queueRecordingTranscriptFeed(call);
   }
@@ -346,11 +345,9 @@ class NoteTakerWebhookController {
         id: call.id,
         externalId: call.externalId,
         channelId: null,
-        title: call.title,
         callType: call.callType as CallType,
         startedAt: call.startedAt,
         endedAt,
-        aiSummary: call.aiSummary,
         transcript: call.transcript,
         conversationId: null,
       });

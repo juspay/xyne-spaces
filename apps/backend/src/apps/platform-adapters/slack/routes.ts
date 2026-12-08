@@ -1,10 +1,7 @@
 import express, { Router } from "express";
 import { uploadConfig } from "@/middleware/upload";
 import { SlackController } from "./controller";
-import {
-	slackAuthenticateApp,
-	slackChannelValidation,
-	slackRawBodyAuthenticateApp } from "./middleware";
+import { slackAuthenticateApp, slackRawBodyAuthenticateApp } from "./middleware";
 import { requirePermission } from "@/middleware/requirePermission";
 
 
@@ -23,31 +20,8 @@ router.use(slackAuthenticateApp);
 // Typed routes: src/api (the router tree), contracts in @xyne/shared (packages/shared/src/api).
 
 
-router.get(
-	"/conversations.history",
-	requirePermission("channels:read"),
-	slackChannelValidation("query"),
-	controller.conversationsHistory,
-);
-router.post(
-	"/conversations.history",
-	requirePermission("channels:read"),
-	slackChannelValidation("body"),
-	controller.conversationsHistory,
-);
-
-router.get(
-	"/conversations.replies",
-	requirePermission("channels:read"),
-	slackChannelValidation("query"),
-	controller.conversationsReplies,
-);
-router.post(
-	"/conversations.replies",
-	requirePermission("channels:read"),
-	slackChannelValidation("body"),
-	controller.conversationsReplies,
-);
+// conversations.history / conversations.replies are typed routes (api.apps.slack): their
+// contract opens the stored messages' sealed text.
 
 router.post(
 	"/files.upload",

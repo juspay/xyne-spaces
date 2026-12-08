@@ -1,25 +1,25 @@
-import { Request, Response } from 'express';
+import { api } from '@xyne/spec';
 import { createQueryService } from '@/services/queryService/queryService';
 import { DatabaseClient } from '@/database/client';
+import { ContractError, controller } from '@/framework/api';
 
 export class QueryController {
   /**
    * GET /api/analytics-query/fields
    * Get available fields for an entity type
    */
-  public static async getFields(req: Request, res: Response): Promise<void> {
+  static getFields = controller(api.analyticsQuery.fields, async (input) => {
     try {
-      const entityType = req.query.entityType as string;
+      const entityType = input.query.entityType as string;
 
       if (!entityType) {
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: {
             code: 'MISSING_ENTITY_TYPE',
             message: 'entityType query parameter is required',
           },
         });
-        return;
       }
 
       const prisma = DatabaseClient.getInstance();
@@ -27,118 +27,117 @@ export class QueryController {
 
       const availableFields = await queryService.getAvailableFields(entityType);
 
-      res.json({
+      return {
         success: true,
         data: availableFields,
-      });
+      };
     } catch (error) {
-      res.status(500).json({
+      if (error instanceof ContractError) throw error;
+      throw new ContractError(500, {
         success: false,
         error: {
           code: 'INTERNAL_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
+          message: 'Internal server error',
         },
       });
     }
-  }
+  });
 
   /**
    * POST /api/analytics-query
    * Execute an analytics query
    */
-  public static async executeQuery(req: Request, res: Response): Promise<void> {
+  static executeQuery = controller(api.analyticsQuery.execute, async (input) => {
     try {
       const prisma = DatabaseClient.getInstance();
       const queryService = createQueryService(prisma);
 
-      const parseResult = queryService.parseQuery(req.body);
+      const parseResult = queryService.parseQuery(input.body);
       if (!parseResult.success) {
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: {
             code: 'PARSE_ERROR',
             message: parseResult.error || 'Invalid query format',
           },
         });
-        return;
       }
 
       const validationResult = await queryService.validateQuery(parseResult.query!);
       if (!validationResult.valid) {
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: {
             code: 'VALIDATION_ERROR',
             message: validationResult.errors.join('; '),
           },
         });
-        return;
       }
 
       const result = await queryService.execute(parseResult.query!);
 
       if (!result.success) {
-        res.status(400).json(result);
-        return;
+        // A failed query always carries its error; the refusal answers the result as it is.
+        throw new ContractError(400, { ...result, error: result.error! });
       }
 
-      res.json(result);
+      return result;
     } catch (error) {
-      res.status(500).json({
+      if (error instanceof ContractError) throw error;
+      throw new ContractError(500, {
         success: false,
         error: {
           code: 'INTERNAL_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
+          message: 'Internal server error',
         },
       });
     }
-  }
+  });
 
   /**
    * POST /api/analytics-query/validate
    * Validate a query without executing it
    */
-  public static async validateQuery(req: Request, res: Response): Promise<void> {
+  static validateQuery = controller(api.analyticsQuery.validate, async (input) => {
     try {
       const prisma = DatabaseClient.getInstance();
       const queryService = createQueryService(prisma);
 
-      const parseResult = queryService.parseQuery(req.body);
+      const parseResult = queryService.parseQuery(input.body);
       if (!parseResult.success) {
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: {
             code: 'PARSE_ERROR',
             message: parseResult.error || 'Invalid query format',
           },
         });
-        return;
       }
 
       const validationResult = await queryService.validateQuery(parseResult.query!);
       if (!validationResult.valid) {
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: {
             code: 'VALIDATION_ERROR',
             message: validationResult.errors.join('; '),
           },
         });
-        return;
       }
 
-      res.json({
+      return {
         success: true,
         valid: true,
-      });
+      };
     } catch (error) {
-      res.status(500).json({
+      if (error instanceof ContractError) throw error;
+      throw new ContractError(500, {
         success: false,
         error: {
           code: 'INTERNAL_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
+          message: 'Internal server error',
         },
       });
     }
-  }
+  });
 }

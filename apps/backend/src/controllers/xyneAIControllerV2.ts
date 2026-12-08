@@ -1,8 +1,10 @@
-import { Request, Response } from 'express';
+import type { Response } from 'express';
 import { z } from 'zod';
-import { api, SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
-import { ContractError, controller, file } from '@/framework/api';
+import { SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { api } from '@xyne/spec';
+import { ContractError, controller, file, stream } from '@/framework/api';
 import { config } from '@/config/env';
+import { chatProjectsLimiter, designSharesLimiter } from '@/middleware/rateLimiters';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { getOtelTraceId } from '@/agents/llmClient';
@@ -52,6 +54,7 @@ import {
 import { buildCmdkAnswerContext } from '@/services/cmdkAnswer/context';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { resolveAuthorizedSdlcLinkedContext } from '@/sdlc/SdlcLinkedContextResolver';
+import type { SealedText } from '@/services/encryption/egress';
 import {
   buildSdlcAskAiContext,
   resolveSdlcAskAiSelectedArtifact,
@@ -313,17 +316,16 @@ export class XyneAIControllerV2 {
    * POST /api/xyne-ai
    * Main query endpoint - proxies to xyne-claw via clawAgentService.
    */
-  query = async (req: Request, res: Response): Promise<void> => {
-    const parseResult = XyneAIRequestSchemaV2.safeParse(req.body);
+  query = controller(api.xyneAi.query, async (input) => {
+    const parseResult = XyneAIRequestSchemaV2.safeParse(input.body);
     if (!parseResult.success) {
-      res.status(400).json({
+      throw new ContractError(400, {
         error: 'Invalid input',
         details: parseResult.error.issues.map((e) => ({
           field: e.path.join('.'),
           message: e.message,
         })),
       });
-      return;
     }
 
     const {
@@ -413,17 +415,18 @@ export class XyneAIControllerV2 {
       `[XyneAIv2] Request context: ticketIds=${JSON.stringify(effectiveTicketIds)}, canvasIds=${JSON.stringify(effectiveCanvasIds)}, callIds=${JSON.stringify(effectiveCallIds)}, attachedContextCount=${effectiveAttachedContext?.length ?? 0}`
     );
 
-    const userId = (req as any).user?.id;
+    const reqUser = input.user;
+    const userId = reqUser?.id;
     if (!userId) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { error: 'Authentication required' });
     }
 
     const mode = draftMode ? 'draft' : 'ask';
 
-    try {
-      // Authorization check - verify user has access to ALL specified channels
-      if (effectiveChannelIds.length > 0) {
+    // Authorization check - verify user has access to ALL specified channels
+    if (effectiveChannelIds.length > 0) {
+      let accessibleChannelIds: string[];
+      try {
         const userChannelAccess = await db.channelParticipant.findMany({
           where: {
             userId,
@@ -431,320 +434,335 @@ export class XyneAIControllerV2 {
           },
           select: { channelId: true },
         });
-
-        const accessibleChannelIds = userChannelAccess.map((c) => c.channelId);
-        const inaccessibleChannels = effectiveChannelIds.filter(
-          (id: string) => !accessibleChannelIds.includes(id)
-        );
-
-        if (inaccessibleChannels.length > 0) {
-          logger.warn('[XyneAIv2] auth: forbidden channels', {
-            flow: 'xyne-ai-v2',
-            mode,
-            userId,
-            inaccessibleChannels,
-          });
-          res.status(403).json({
-            error: 'Forbidden: You do not have access to some channels',
-            inaccessibleChannels,
-          });
-          return;
-        }
+        accessibleChannelIds = userChannelAccess.map((c) => c.channelId);
+      } catch (error) {
+        throw this.queryFailure(error);
       }
 
-      let sdlcDashboardContext: string | undefined;
-      // Honour the caller's pinned repository; otherwise the hub's oldest membership,
-      // which is exact whenever the hub covers one.
-      const sdlcChannelId = effectiveChannelIds[0];
-      const pinnedRepoId =
-        effectiveResearchContext?.type === 'repository' ? effectiveResearchContext.id : null;
-      const sdlcRepoId = sdlcChannelId
-        ? ((
-            await db.sdlcEntityLink.findFirst({
-              where: {
-                channelId: sdlcChannelId,
-                targetType: 'REPOSITORY',
-                relationType: SDLC_MEMBERSHIP_RELATION,
-                ...(pinnedRepoId ? { targetId: pinnedRepoId } : {}),
-              },
-              orderBy: { createdAt: 'asc' },
-              select: { targetId: true },
-            })
-          )?.targetId ?? null)
-        : null;
-      const sdlcRepo = sdlcRepoId
-        ? await db.repo.findFirst({
-            where: { id: sdlcRepoId },
-            select: {
-              id: true,
-              name: true,
-              canonicalUrl: true,
-              url: true,
-              projectId: true,
-              workspaceId: true,
-            },
-          })
-        : null;
-      if (sdlcRepo) {
-        if (!effectiveResearchContext) {
-          effectiveResearchContext = {
-            type: 'repository',
-            id: sdlcRepo.id,
-            name: sdlcRepo.name,
-          };
-        }
-        const contextLinks = await db.sdlcEntityLink.findMany({
-          where: { channelId: sdlcChannelId, relationType: 'CONTEXT' },
-          orderBy: { createdAt: 'desc' },
-          take: 50,
-          select: { targetType: true, targetId: true },
+      const inaccessibleChannels = effectiveChannelIds.filter(
+        (id: string) => !accessibleChannelIds.includes(id)
+      );
+
+      if (inaccessibleChannels.length > 0) {
+        logger.warn('[XyneAIv2] auth: forbidden channels', {
+          flow: 'xyne-ai-v2',
+          mode,
+          userId,
+          inaccessibleChannels,
         });
-        const selectedCanvas = effectiveCanvasId
-          ? await db.canvas.findFirst({
-              where: { id: effectiveCanvasId, channelId: effectiveChannelIds[0] },
+        throw new ContractError(403, {
+          error: 'Forbidden: You do not have access to some channels',
+          inaccessibleChannels,
+        });
+      }
+    }
+
+    // The client's cookie is forwarded to claw-auth with the run.
+    const clientHeaders = { cookie: input.headers.cookie };
+
+    return stream(async (res) => {
+      try {
+        let sdlcDashboardContext: SealedText | undefined;
+        // Honour the caller's pinned repository; otherwise the hub's oldest membership,
+        // which is exact whenever the hub covers one.
+        const sdlcChannelId = effectiveChannelIds[0];
+        const pinnedRepoId =
+          effectiveResearchContext?.type === 'repository' ? effectiveResearchContext.id : null;
+        const sdlcRepoId = sdlcChannelId
+          ? ((
+              await db.sdlcEntityLink.findFirst({
+                where: {
+                  channelId: sdlcChannelId,
+                  targetType: 'REPOSITORY',
+                  relationType: SDLC_MEMBERSHIP_RELATION,
+                  ...(pinnedRepoId ? { targetId: pinnedRepoId } : {}),
+                },
+                orderBy: { createdAt: 'asc' },
+                select: { targetId: true },
+              })
+            )?.targetId ?? null)
+          : null;
+        const sdlcRepo = sdlcRepoId
+          ? await db.repo.findFirst({
+              where: { id: sdlcRepoId },
               select: {
                 id: true,
-                title: true,
-                sdlcArtifact: { select: { artifactType: true } },
+                name: true,
+                canonicalUrl: true,
+                url: true,
+                projectId: true,
+                workspaceId: true,
               },
             })
-          : undefined;
-        const selectedArtifact = resolveSdlcAskAiSelectedArtifact(
-          selectedCanvas
-            ? {
-                id: selectedCanvas.id,
-                title: selectedCanvas.title,
-                artifactType: selectedCanvas.sdlcArtifact?.artifactType,
-              }
-            : selectedCanvas,
-        );
-        const linkedContext = sdlcRepo.workspaceId
-          ? await resolveAuthorizedSdlcLinkedContext(db, contextLinks, userId, sdlcRepo.workspaceId)
-          : [];
-        // Membership points at the repository through the polymorphic targetId, so
-        // no relation covers it: read the edges, then the repositories they name.
-        const siblingLinks = await db.sdlcEntityLink.findMany({
-          where: {
-            channelId: sdlcChannelId,
-            targetType: 'REPOSITORY',
-            relationType: SDLC_MEMBERSHIP_RELATION,
-            targetId: { not: sdlcRepo.id },
-          },
-          orderBy: { createdAt: 'asc' },
-          select: { targetId: true },
-        });
-        const siblingRepos = siblingLinks.length
-          ? await db.repo.findMany({
-              where: { id: { in: siblingLinks.map((link) => link.targetId) } },
-              select: { id: true, name: true, url: true, canonicalUrl: true },
-            })
-          : [];
-        sdlcDashboardContext = buildSdlcAskAiContext({
-          repo: {
-            id: sdlcRepo.id,
-            name: sdlcRepo.name,
-            url: sdlcRepo.canonicalUrl || sdlcRepo.url,
-          },
-          otherRepos: siblingRepos.map((sibling) => ({
-            id: sibling.id,
-            name: sibling.name,
-            url: sibling.canonicalUrl || sibling.url,
-          })),
-          channelId: effectiveChannelIds[0],
-          linkedContext,
-          ...(selectedArtifact ? { selectedArtifact } : {}),
-        });
-      }
-
-      // Fetch user information for agent context
-      const user = await db.user.findUnique({
-        where: { id: userId },
-        select: { id: true, name: true, email: true },
-      });
-
-      // Track metrics: context channels count
-      getAskAIContextChannels().record(effectiveChannelIds.length);
-
-      const startTime = Date.now();
-      let status = 'success';
-
-      logger.info('[XyneAIv2] stream invoke', {
-        flow: 'xyne-ai-v2',
-        mode,
-        userId,
-        sessionId: effectiveSessionId,
-        conversationId: effectiveConversationId,
-        channelCount: effectiveChannelIds.length,
-        provider,
-        agentSlug,
-      });
-
-      try {
-        const cmdkAnswerContext =
-          agentSlug === CMDK_ANSWER_AGENT_SLUG && req.user?.workspaceId
-            ? await buildCmdkAnswerContext(query, tab ?? 'all', {
-                userId,
-                workspaceId: req.user.workspaceId,
-                ...(req.user.role && { role: req.user.role }),
-                ...(req.user.orgRole && { orgRole: req.user.orgRole }),
-                ...(req.user.memberId && { memberId: req.user.memberId }),
+          : null;
+        if (sdlcRepo) {
+          if (!effectiveResearchContext) {
+            effectiveResearchContext = {
+              type: 'repository',
+              id: sdlcRepo.id,
+              name: sdlcRepo.name,
+            };
+          }
+          const contextLinks = await db.sdlcEntityLink.findMany({
+            where: { channelId: sdlcChannelId, relationType: 'CONTEXT' },
+            orderBy: { createdAt: 'desc' },
+            take: 50,
+            select: { targetType: true, targetId: true },
+          });
+          const selectedCanvas = effectiveCanvasId
+            ? await db.canvas.findFirst({
+                where: { id: effectiveCanvasId, channelId: effectiveChannelIds[0] },
+                select: {
+                  id: true,
+                  title: true,
+                  sdlcArtifact: { select: { artifactType: true } },
+                },
               })
-            : null;
+            : undefined;
+          const selectedArtifact = resolveSdlcAskAiSelectedArtifact(
+            selectedCanvas
+              ? {
+                  id: selectedCanvas.id,
+                  title: selectedCanvas.title,
+                  artifactType: selectedCanvas.sdlcArtifact?.artifactType,
+                }
+              : selectedCanvas,
+          );
+          const linkedContext = sdlcRepo.workspaceId
+            ? await resolveAuthorizedSdlcLinkedContext(db, contextLinks, userId, sdlcRepo.workspaceId)
+            : [];
+          // Membership points at the repository through the polymorphic targetId, so
+          // no relation covers it: read the edges, then the repositories they name.
+          const siblingLinks = await db.sdlcEntityLink.findMany({
+            where: {
+              channelId: sdlcChannelId,
+              targetType: 'REPOSITORY',
+              relationType: SDLC_MEMBERSHIP_RELATION,
+              targetId: { not: sdlcRepo.id },
+            },
+            orderBy: { createdAt: 'asc' },
+            select: { targetId: true },
+          });
+          const siblingRepos = siblingLinks.length
+            ? await db.repo.findMany({
+                where: { id: { in: siblingLinks.map((link) => link.targetId) } },
+                select: { id: true, name: true, url: true, canonicalUrl: true },
+              })
+            : [];
+          sdlcDashboardContext = buildSdlcAskAiContext({
+            repo: {
+              id: sdlcRepo.id,
+              name: sdlcRepo.name,
+              url: sdlcRepo.canonicalUrl || sdlcRepo.url,
+            },
+            otherRepos: siblingRepos.map((sibling) => ({
+              id: sibling.id,
+              name: sibling.name,
+              url: sibling.canonicalUrl || sibling.url,
+            })),
+            channelId: effectiveChannelIds[0],
+            linkedContext,
+            ...(selectedArtifact ? { selectedArtifact } : {}),
+          });
+        }
 
-        // Build the ClawRunRequest
-        const runReq: ClawRunRequest = {
+        // Fetch user information for agent context
+        const user = await db.user.findUnique({
+          where: { id: userId },
+          select: { id: true, name: true, email: true },
+        });
+
+        // Track metrics: context channels count
+        getAskAIContextChannels().record(effectiveChannelIds.length);
+
+        const startTime = Date.now();
+        let status = 'success';
+
+        logger.info('[XyneAIv2] stream invoke', {
+          flow: 'xyne-ai-v2',
+          mode,
           userId,
-          spacesWorkspaceId: req.user?.workspaceId,
-          userName: user?.name || 'Unknown',
-          userEmail: user?.email || '',
-          query,
-          agentSlug,
-          provider,
-          // Build the pin here rather than forwarding a caller-supplied
-          // agentConfig: claw-auth merges that over the agent's stored config,
-          // and its platform-key strip covers secrets but NOT `tools` /
-          // `subagents` / `outputFormat`. A bare model id can't reach those.
-          ...(model && { providerOverride: { provider: modelProvider ?? 'litellm', model } }),
-          conversationId: effectiveConversationId || '',
-          channelId: effectiveChannelIds[0] || '',
-          canvasIds: effectiveCanvasIds,
-          ticketIds: effectiveTicketIds,
-          callIds: effectiveCallIds,
-          ...(effectiveCanvasId && { canvasId: effectiveCanvasId }),
-          attachedContext: effectiveAttachedContext ?? [],
-          attachments,
-          messageAttachmentIds,
-          webSearchEnabled,
-          deepResearchEnabled,
-          instant,
-          // cmd+K: claw's answer-context searches for the tab the answer is shown on, run here as the user.
-          ...(cmdkAnswerContext && { answerScope: cmdkAnswerContext.scope, answerContext: cmdkAnswerContext }),
-          ...(thinkingLevel ? { thinkingLevel } : {}),
-          ...(speed ? { speed } : {}),
-          ...(approvedAction ? { approvedAction } : {}),
-          ...(studioMode ? { studioMode } : {}),
-          ...(sandboxMode ? { sandboxMode } : {}),
-          ...(designArtifactAttachmentId ? { designArtifactAttachmentId } : {}),
-          ...(designSelection !== undefined ? { designSelection } : {}),
-          ...(pageSelection !== undefined ? { pageSelection } : {}),
-          ...(openItems !== undefined ? { openItems } : {}),
-          researchContext: effectiveResearchContext,
-          ...(sdlcDashboardContext && { dashboardContext: sdlcDashboardContext }),
-          createCanvasEnabled,
-          // cmd+K shows one answer and takes no reply, so follow-up chips are never drawn.
-          generateFollowUpSuggestions: agentSlug !== CMDK_ANSWER_AGENT_SLUG,
-          // Neither cmd+K nor the compose subject helper puts its thread in the
-          // chat list, so a generated name is a completion nobody can ever see.
-          generateTitle: agentSlug !== CMDK_ANSWER_AGENT_SLUG && !draftMode,
           sessionId: effectiveSessionId,
-          // Branching: forward intent + tree position to claw-auth. The
-          // `parentMessageId` is the JAF/v1-shared name; here it doubles as
-          // `parentUserMessageId` for regenerate (the user msg being
-          // replayed) and as `parentAssistantMessageId` for normal sends
-          // (the tree parent the new user attaches under). Edit-user uses
-          // `editedUserMessageId` separately.
-          isRegenerate: effectiveIsRegenerate,
-          isEditUserMessage: effectiveIsEditUserMessage,
-          ...(effectiveParentMessageId ? { parentMessageId: effectiveParentMessageId } : {}),
-          ...(effectiveParentAssistantMessageId
-            ? { parentAssistantMessageId: effectiveParentAssistantMessageId }
-            : {}),
-          ...(effectiveEditedUserMessageId
-            ? { editedUserMessageId: effectiveEditedUserMessageId }
-            : {}),
-        };
-
-        // Set SSE headers
-        res.setHeader('Content-Type', 'text/event-stream');
-        res.setHeader('Cache-Control', 'no-cache, no-transform');
-        res.setHeader('Connection', 'keep-alive');
-        res.setHeader('X-Accel-Buffering', 'no');
-        res.setHeader('Content-Encoding', 'none');
-        if (res.socket) res.socket.setNoDelay(true);
-        res.flushHeaders();
-
-        // Ping every 20s to prevent idle timeout
-        const pingInterval = setInterval(() => {
-          if (!res.writableEnded) {
-            res.write(`data: ${JSON.stringify({ type: 'ping' })}\n\n`);
-            if (typeof (res as any).flush === 'function') (res as any).flush();
-          }
-        }, 20_000);
-
-        // Tear down the upstream claw-auth fetch the moment the dashboard's
-        // SSE connection drops (e.g. tab closed). Without this, claw-auth →
-        // claw keep running, the `done` callback can race past us, and partial
-        // state never reaches the message store. The explicit /cancel endpoint
-        // is the well-behaved path; this is the safety net for raw disconnects.
-        const upstreamAbort = new AbortController();
-        const onClientClose = () => {
-          if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
-        };
-        res.on('close', onClientClose);
+          conversationId: effectiveConversationId,
+          channelCount: effectiveChannelIds.length,
+          provider,
+          agentSlug,
+        });
 
         try {
-          const result = await runClawAgentStream(req, res, runReq, {
-            signal: upstreamAbort.signal,
-          });
-          if (result.error) {
+          const cmdkAnswerContext =
+            agentSlug === CMDK_ANSWER_AGENT_SLUG && reqUser?.workspaceId
+              ? await buildCmdkAnswerContext(query, tab ?? 'all', {
+                  userId,
+                  workspaceId: reqUser.workspaceId,
+                  ...(reqUser.role && { role: reqUser.role }),
+                  ...(reqUser.orgRole && { orgRole: reqUser.orgRole }),
+                  ...(reqUser.memberId && { memberId: reqUser.memberId }),
+                })
+              : null;
+
+          // Build the ClawRunRequest
+          const runReq: ClawRunRequest = {
+            userId,
+            spacesWorkspaceId: reqUser?.workspaceId,
+            userName: user?.name || 'Unknown',
+            userEmail: user?.email || '',
+            query,
+            agentSlug,
+            provider,
+            // Build the pin here rather than forwarding a caller-supplied
+            // agentConfig: claw-auth merges that over the agent's stored config,
+            // and its platform-key strip covers secrets but NOT `tools` /
+            // `subagents` / `outputFormat`. A bare model id can't reach those.
+            ...(model && { providerOverride: { provider: modelProvider ?? 'litellm', model } }),
+            conversationId: effectiveConversationId || '',
+            channelId: effectiveChannelIds[0] || '',
+            canvasIds: effectiveCanvasIds,
+            ticketIds: effectiveTicketIds,
+            callIds: effectiveCallIds,
+            ...(effectiveCanvasId && { canvasId: effectiveCanvasId }),
+            attachedContext: effectiveAttachedContext ?? [],
+            attachments,
+            messageAttachmentIds,
+            webSearchEnabled,
+            deepResearchEnabled,
+            instant,
+            // cmd+K: claw's answer-context searches for the tab the answer is shown on, run here as the user.
+            ...(cmdkAnswerContext && { answerScope: cmdkAnswerContext.scope, answerContext: cmdkAnswerContext }),
+            ...(thinkingLevel ? { thinkingLevel } : {}),
+            ...(speed ? { speed } : {}),
+            ...(approvedAction ? { approvedAction } : {}),
+            ...(studioMode ? { studioMode } : {}),
+            ...(sandboxMode ? { sandboxMode } : {}),
+            ...(designArtifactAttachmentId ? { designArtifactAttachmentId } : {}),
+            ...(designSelection !== undefined ? { designSelection } : {}),
+            ...(pageSelection !== undefined ? { pageSelection } : {}),
+            ...(openItems !== undefined ? { openItems } : {}),
+            researchContext: effectiveResearchContext,
+            ...(sdlcDashboardContext && { dashboardContext: sdlcDashboardContext }),
+            createCanvasEnabled,
+            // cmd+K shows one answer and takes no reply, so follow-up chips are never drawn.
+            generateFollowUpSuggestions: agentSlug !== CMDK_ANSWER_AGENT_SLUG,
+            // Neither cmd+K nor the compose subject helper puts its thread in the
+            // chat list, so a generated name is a completion nobody can ever see.
+            generateTitle: agentSlug !== CMDK_ANSWER_AGENT_SLUG && !draftMode,
+            sessionId: effectiveSessionId,
+            // Branching: forward intent + tree position to claw-auth. The
+            // `parentMessageId` is the JAF/v1-shared name; here it doubles as
+            // `parentUserMessageId` for regenerate (the user msg being
+            // replayed) and as `parentAssistantMessageId` for normal sends
+            // (the tree parent the new user attaches under). Edit-user uses
+            // `editedUserMessageId` separately.
+            isRegenerate: effectiveIsRegenerate,
+            isEditUserMessage: effectiveIsEditUserMessage,
+            ...(effectiveParentMessageId ? { parentMessageId: effectiveParentMessageId } : {}),
+            ...(effectiveParentAssistantMessageId
+              ? { parentAssistantMessageId: effectiveParentAssistantMessageId }
+              : {}),
+            ...(effectiveEditedUserMessageId
+              ? { editedUserMessageId: effectiveEditedUserMessageId }
+              : {}),
+          };
+
+          // Set SSE headers
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('Connection', 'keep-alive');
+          res.setHeader('X-Accel-Buffering', 'no');
+          res.setHeader('Content-Encoding', 'none');
+          if (res.socket) res.socket.setNoDelay(true);
+          res.flushHeaders();
+
+          // Ping every 20s to prevent idle timeout
+          const pingInterval = setInterval(() => {
+            if (!res.writableEnded) {
+              res.write(`data: ${JSON.stringify({ type: 'ping' })}\n\n`);
+              if (typeof (res as any).flush === 'function') (res as any).flush();
+            }
+          }, 20_000);
+
+          // Tear down the upstream claw-auth fetch the moment the dashboard's
+          // SSE connection drops (e.g. tab closed). Without this, claw-auth →
+          // claw keep running, the `done` callback can race past us, and partial
+          // state never reaches the message store. The explicit /cancel endpoint
+          // is the well-behaved path; this is the safety net for raw disconnects.
+          const upstreamAbort = new AbortController();
+          const onClientClose = () => {
+            if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
+          };
+          res.on('close', onClientClose);
+
+          try {
+            const result = await runClawAgentStream({ headers: clientHeaders }, res, runReq, {
+              signal: upstreamAbort.signal,
+            });
+            if (result.error) {
+              status = 'error';
+              res.write(`data: ${JSON.stringify({ type: 'error', error: result.error })}\n\n`);
+            }
+          } catch (streamError) {
             status = 'error';
-            res.write(`data: ${JSON.stringify({ type: 'error', error: result.error })}\n\n`);
+            logger.error('[XyneAIv2] stream failed', {
+              flow: 'xyne-ai-v2',
+              mode,
+              userId,
+              sessionId: effectiveSessionId,
+              conversationId: effectiveConversationId,
+              durationMs: Date.now() - startTime,
+              error: streamError,
+            });
+            const errorMessage =
+              streamError instanceof Error ? streamError.message : String(streamError);
+            res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
+          } finally {
+            res.off('close', onClientClose);
+            clearInterval(pingInterval);
           }
-        } catch (streamError) {
-          status = 'error';
-          logger.error('[XyneAIv2] stream failed', {
-            flow: 'xyne-ai-v2',
-            mode,
-            userId,
-            sessionId: effectiveSessionId,
-            conversationId: effectiveConversationId,
-            durationMs: Date.now() - startTime,
-            error: streamError,
-          });
-          const errorMessage =
-            streamError instanceof Error ? streamError.message : String(streamError);
-          res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
-        } finally {
-          res.off('close', onClientClose);
-          clearInterval(pingInterval);
-        }
 
-        // Always send the end event after all processing (success or handled error)
-        if (!res.writableEnded) {
-          res.write(`data: ${JSON.stringify({ type: 'end' })}\n\n`);
-          if (!res.writableEnded) res.end();
+          // Always send the end event after all processing (success or handled error)
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ type: 'end' })}\n\n`);
+            if (!res.writableEnded) res.end();
+          }
+        } catch (unexpectedError) {
+          status = 'error';
+          logger.error('[XyneAIv2] unexpected error', unexpectedError);
+          if (!res.writableEnded) {
+            const errorMessage =
+              unexpectedError instanceof Error ? unexpectedError.message : 'Unexpected error';
+            res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
+            res.end();
+          }
+        } finally {
+          try {
+            const duration = Date.now() - startTime;
+            getAskAIQueryDuration().record(duration, { status });
+            getAskAIQueriesTotal().add(1, { status });
+            logger.info('[XyneAIv2] query done', {
+              flow: 'xyne-ai-v2',
+              mode,
+              userId,
+              sessionId: effectiveSessionId,
+              conversationId: effectiveConversationId,
+              status,
+              durationMs: duration,
+            });
+          } catch (metricsError) {
+            logger.error('[XyneAIv2] Error recording metrics:', metricsError);
+          }
         }
-      } catch (unexpectedError) {
-        status = 'error';
-        logger.error('[XyneAIv2] unexpected error', unexpectedError);
-        if (!res.writableEnded) {
-          const errorMessage =
-            unexpectedError instanceof Error ? unexpectedError.message : 'Unexpected error';
-          res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
-          res.end();
-        }
-      } finally {
-        try {
-          const duration = Date.now() - startTime;
-          getAskAIQueryDuration().record(duration, { status });
-          getAskAIQueriesTotal().add(1, { status });
-          logger.info('[XyneAIv2] query done', {
-            flow: 'xyne-ai-v2',
-            mode,
-            userId,
-            sessionId: effectiveSessionId,
-            conversationId: effectiveConversationId,
-            status,
-            durationMs: duration,
-          });
-        } catch (metricsError) {
-          logger.error('[XyneAIv2] Error recording metrics:', metricsError);
-        }
+      } catch (error) {
+        this.handleError(res, error, 'xyne-ai v2 query');
       }
-    } catch (error) {
-      this.handleError(res, error, 'xyne-ai v2 query');
-    }
-  };
+    });
+  });
+
+  /** A failure before the stream starts: logged as handleError does, answered 500. */
+  private queryFailure(error: unknown): ContractError {
+    logger.error('Error in xyne-ai v2 query:', error);
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+    return new ContractError(500, { success: false, error: errorMessage });
+  }
 
   /**
    * POST /api/xyne-ai/v2/cancel/:sessionId
@@ -1173,52 +1191,54 @@ export class XyneAIControllerV2 {
    * mid-run can re-attach and stream the in-flight answer (snapshot + deltas)
    * instead of waiting for the run to finish. Verbatim frame passthrough.
    */
-  streamConversationLive = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  streamConversationLive = controller(api.xyneAi.conversationLive, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId) {
-      res.status(400).json({ success: false, error: 'convId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId is required' });
     }
-    const agentSlug = (req.query.agentSlug as string) || 'ask-ai';
+    const agentSlug = (input.query.agentSlug as string) || 'ask-ai';
+    const scope = input.query.scope;
+    const clientHeaders = { cookie: input.headers.cookie };
 
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.setHeader('Content-Encoding', 'none');
-    if (res.socket) res.socket.setNoDelay(true);
-    res.flushHeaders();
+    return stream(async (res) => {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('Content-Encoding', 'none');
+      if (res.socket) res.socket.setNoDelay(true);
+      res.flushHeaders();
 
-    const pingInterval = setInterval(() => {
-      if (!res.writableEnded) {
-        res.write(`: ping\n\n`);
-        if (typeof (res as any).flush === 'function') (res as any).flush();
-      }
-    }, 20_000);
+      const pingInterval = setInterval(() => {
+        if (!res.writableEnded) {
+          res.write(`: ping\n\n`);
+          if (typeof (res as any).flush === 'function') (res as any).flush();
+        }
+      }, 20_000);
 
-    const upstreamAbort = new AbortController();
-    res.on('close', () => {
-      clearInterval(pingInterval);
-      if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
-    });
-
-    try {
-      await streamClawConversationLive({ headers: req.headers, userId }, res, convId, agentSlug, {
-        signal: upstreamAbort.signal,
-        ...(req.query.scope === 'conversation' ? { scope: 'conversation' as const } : {}),
+      const upstreamAbort = new AbortController();
+      res.on('close', () => {
+        clearInterval(pingInterval);
+        if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
       });
-    } catch (error) {
-      logger.error('[XyneAIv2] live proxy error:', error);
-    } finally {
-      clearInterval(pingInterval);
-      if (!res.writableEnded) res.end();
-    }
-  };
+
+      try {
+        await streamClawConversationLive({ headers: clientHeaders, userId }, res, convId, agentSlug, {
+          signal: upstreamAbort.signal,
+          ...(scope === 'conversation' ? { scope: 'conversation' as const } : {}),
+        });
+      } catch (error) {
+        logger.error('[XyneAIv2] live proxy error:', error);
+      } finally {
+        clearInterval(pingInterval);
+        if (!res.writableEnded) res.end();
+      }
+    });
+  });
 
   /**
    * POST /api/xyne-ai/v2/conversations/:convId/notes
@@ -1352,182 +1372,164 @@ export class XyneAIControllerV2 {
     }
   });
 
-  publishDesignShare = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  publishDesignShare = controller(api.xyneAi.designSharePublish, { rateLimit: designSharesLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const parsed = designShareBodySchema.safeParse(req.body ?? {});
+    const parsed = designShareBodySchema.safeParse(input.body ?? {});
     if (!parsed.success) {
-      res.status(400).json({ success: false, error: 'attachmentId and conversationId are required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'attachmentId and conversationId are required' });
     }
     try {
-      res.json(await publishClawDesignShare({ headers: req.headers, userId }, parsed.data));
+      return await publishClawDesignShare({ headers: input.headers, userId }, parsed.data);
     } catch (error) {
-      this.projectFailure(res, 'publishDesignShare', error);
+      throw this.projectFailure('publishDesignShare', error);
     }
-  };
+  });
 
-  getDesignShare = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  getDesignShare = controller(api.xyneAi.designShare, { rateLimit: designSharesLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId) {
-      res.status(400).json({ success: false, error: 'convId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId is required' });
     }
     try {
-      res.json(await getClawDesignShare({ headers: req.headers, userId }, convId));
+      return await getClawDesignShare({ headers: input.headers, userId }, convId);
     } catch (error) {
-      this.projectFailure(res, 'getDesignShare', error);
+      throw this.projectFailure('getDesignShare', error);
     }
-  };
+  });
 
-  revokeDesignShare = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  revokeDesignShare = controller(api.xyneAi.designShareRevoke, { rateLimit: designSharesLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { shareId } = req.params;
+    const { shareId } = input.params;
     if (!shareId) {
-      res.status(400).json({ success: false, error: 'shareId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'shareId is required' });
     }
     try {
-      res.json(await revokeClawDesignShare({ headers: req.headers, userId }, shareId));
+      return await revokeClawDesignShare({ headers: input.headers, userId }, shareId);
     } catch (error) {
-      this.projectFailure(res, 'revokeDesignShare', error);
+      throw this.projectFailure('revokeDesignShare', error);
     }
-  };
+  });
 
   // --- Chat projects ------------------------------------------------------
   // Thin pass-through to claw-auth. Validation of names, lengths and sources
   // lives there (routes/chat-projects.ts); duplicating it here would only let
   // the two drift. What this layer owns is auth and status mapping.
 
-  private projectFailure(res: Response, label: string, error: unknown): void {
+  private projectFailure(label: string, error: unknown): ContractError {
     const message = error instanceof Error ? error.message : 'Internal server error';
     logger.error(`[XyneAIv2] ${label} error:`, error);
-    res.status(clawStatusFor(error)).json({ success: false, error: message });
+    return new ContractError(clawStatusFor(error), { success: false, error: message });
   }
 
-  listChatProjects = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  listChatProjects = controller(api.xyneAi.chatProjects, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
     try {
-      res.json(await listClawChatProjects({ headers: req.headers, userId }));
+      return await listClawChatProjects({ headers: input.headers, userId });
     } catch (error) {
-      this.projectFailure(res, 'listChatProjects', error);
+      throw this.projectFailure('listChatProjects', error);
     }
-  };
+  });
 
-  createChatProject = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  createChatProject = controller(api.xyneAi.chatProjectCreate, { rateLimit: chatProjectsLimiter }, async (input, reply) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
     try {
       const created = await createClawChatProject(
-        { headers: req.headers, userId },
-        (req.body ?? {}) as ClawChatProjectInput
+        { headers: input.headers, userId },
+        (input.body ?? {}) as ClawChatProjectInput
       );
-      res.status(201).json(created);
+      reply.status(201);
+      return created;
     } catch (error) {
-      this.projectFailure(res, 'createChatProject', error);
+      throw this.projectFailure('createChatProject', error);
     }
-  };
+  });
 
-  getChatProject = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  getChatProject = controller(api.xyneAi.chatProject, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { projectId } = req.params;
+    const { projectId } = input.params;
     if (!projectId) {
-      res.status(400).json({ success: false, error: 'projectId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'projectId is required' });
     }
     try {
-      res.json(await getClawChatProject({ headers: req.headers, userId }, projectId));
+      return await getClawChatProject({ headers: input.headers, userId }, projectId);
     } catch (error) {
-      this.projectFailure(res, 'getChatProject', error);
+      throw this.projectFailure('getChatProject', error);
     }
-  };
+  });
 
-  updateChatProject = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  updateChatProject = controller(api.xyneAi.chatProjectUpdate, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { projectId } = req.params;
+    const { projectId } = input.params;
     if (!projectId) {
-      res.status(400).json({ success: false, error: 'projectId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'projectId is required' });
     }
     try {
-      res.json(
-        await updateClawChatProject(
-          { headers: req.headers, userId },
-          projectId,
-          (req.body ?? {}) as ClawChatProjectInput
-        )
+      return await updateClawChatProject(
+        { headers: input.headers, userId },
+        projectId,
+        (input.body ?? {}) as ClawChatProjectInput
       );
     } catch (error) {
-      this.projectFailure(res, 'updateChatProject', error);
+      throw this.projectFailure('updateChatProject', error);
     }
-  };
+  });
 
-  deleteChatProject = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  deleteChatProject = controller(api.xyneAi.chatProjectDelete, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { projectId } = req.params;
+    const { projectId } = input.params;
     if (!projectId) {
-      res.status(400).json({ success: false, error: 'projectId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'projectId is required' });
     }
     try {
-      res.json(await deleteClawChatProject({ headers: req.headers, userId }, projectId));
+      return await deleteClawChatProject({ headers: input.headers, userId }, projectId);
     } catch (error) {
-      this.projectFailure(res, 'deleteChatProject', error);
+      throw this.projectFailure('deleteChatProject', error);
     }
-  };
+  });
 
-  reorderChatProjects = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  reorderChatProjects = controller(api.xyneAi.chatProjectsReorder, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { projectIds } = (req.body ?? {}) as { projectIds?: unknown };
+    const { projectIds } = (input.body ?? {}) as { projectIds?: unknown };
     if (!Array.isArray(projectIds) || projectIds.some(id => typeof id !== 'string' || !id.trim())) {
-      res
-        .status(400)
-        .json({ success: false, error: 'projectIds must be an array of non-empty strings' });
-      return;
+      throw new ContractError(400, {
+        success: false,
+        error: 'projectIds must be an array of non-empty strings',
+      });
     }
     try {
-      res.json(
-        await reorderClawChatProjects({ headers: req.headers, userId }, projectIds as string[])
-      );
+      return await reorderClawChatProjects({ headers: input.headers, userId }, projectIds as string[]);
     } catch (error) {
-      this.projectFailure(res, 'reorderChatProjects', error);
+      throw this.projectFailure('reorderChatProjects', error);
     }
-  };
+  });
 
   getConversationDebug = controller(api.xyneAi.conversationDebug, async (input) => {
     const userId = input.user?.id;

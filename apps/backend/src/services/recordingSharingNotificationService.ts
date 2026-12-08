@@ -59,7 +59,7 @@ export class RecordingSharingNotificationService {
 
     const call = await db.call.findUnique({
       where: { id: share.entityId },
-      select: { id: true, title: true, createdByUserId: true },
+      select: { id: true, createdByUserId: true },
     });
     if (!call) return;
 
@@ -79,7 +79,8 @@ export class RecordingSharingNotificationService {
     const actor = await repositories.users.findById(actorId);
     const actorName = actor?.name || 'Someone';
     const subject = isRecordingShare ? 'recording' : 'call';
-    const recordingTitle = call.title || `a ${subject}`;
+    // The call title is sealed: notifications name the kind, not the title.
+    const recordingTitle = `a ${subject}`;
     // The level the recipient ends up with, for the "as an editor/viewer" copy.
     const accessLabel = isRecordingShare
       ? share.entityUserAccess === EntityUserAccess.EDIT

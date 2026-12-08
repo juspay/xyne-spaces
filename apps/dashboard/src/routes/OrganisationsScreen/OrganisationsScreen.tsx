@@ -1,4 +1,3 @@
-import { logger, Event as LogEvent } from '../../utils/logger';
 import { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
@@ -7,9 +6,10 @@ import {
   Loader2,
   KeyRound,
   Users,
-  ChevronDown,
   ChevronRight,
   UserPlus,
+  UserMinus,
+  MoreHorizontal,
   CheckCircle,
   AlertTriangle,
   Shield,
@@ -30,8 +30,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
+import { SegmentedToggle } from '../../components/ui/SegmentedToggle/SegmentedToggle';
 import { toast } from 'sonner';
 import { cn } from '../../utils/classNames';
 import { getApiErrorMessage } from '../../utils/apiError';
@@ -85,22 +87,20 @@ const Card = ({
 // ─── Role badge ───────────────────────────────────────────────────────────────
 
 const RoleBadge = ({ role }: { role: OrgRole }): ReactElement => {
-  const styles: Record<OrgRole, string> = {
-    [OrgRole.OWNER]: 'bg-amber-500/10 text-amber-600',
-    [OrgRole.ADMIN]: 'bg-blue-500/10 text-blue-600',
-    [OrgRole.MEMBER]: 'bg-muted text-muted-foreground',
-    [OrgRole.VIEWER]: 'bg-muted text-muted-foreground',
-    [OrgRole.COMMUNITY_MEMBER]: 'bg-muted text-muted-foreground',
-    [OrgRole.GUEST]: 'bg-purple-500/10 text-purple-600',
-  };
+  const isAdmin = role === OrgRole.OWNER || role === OrgRole.ADMIN;
   return (
     <span
       className={cn(
-        'text-xs px-2 py-0.5 rounded-full font-medium capitalize',
-        styles[role] ?? styles['MEMBER'],
+        'inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium capitalize',
+        isAdmin
+          ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
+          : role === OrgRole.GUEST
+            ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400'
+            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400',
       )}
     >
-      {role.toLowerCase()}
+      {isAdmin ? <Shield className='w-3 h-3' /> : <User className='w-3 h-3' />}
+      {role.toLowerCase().replace('_', ' ')}
     </span>
   );
 };
@@ -127,22 +127,14 @@ const OrgMembersSection = ({
   z,
 }: OrgMembersSectionProps): ReactElement => {
   const [members] = useCachedQuery(queries.getOrgMembers({ orgId }), { enabled: true });
-  logger.info(LogEvent.INFO, {
-    type: 'migrated_console_log',
-    message: String('[DEBUG] OrgMembersSection query'),
-    context: [{ orgId }],
-  });
-  logger.info(LogEvent.INFO, {
-    type: 'migrated_console_log',
-    message: String('[DEBUG] OrgMembersSection render'),
-    context: [{ orgId, members }],
-  }); // Debug log to trace renders and data
 
   const [emailInput, setEmailInput] = useState('');
   const [selectedRole, setSelectedRole] = useState<OrgRole>(OrgRole.MEMBER);
   const [isAdding, setIsAdding] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
+  const [showAddDialog, setShowAddDialog] = useState(false);
+  const [memberToRemove, setMemberToRemove] = useState<OrgMemberRow | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const { isMobile } = usePlatform();
 
@@ -198,18 +190,14 @@ const OrgMembersSection = ({
     return adminCount > 1;
   };
 
-  useEffect(() => {
-    if (!canManage || isMobile) return;
-    const rafId = requestAnimationFrame(() => {
-      emailInputRef.current?.focus();
-    });
-    return () => cancelAnimationFrame(rafId);
-  }, [canManage, isMobile]);
-
   const handleAdd = async (): Promise<void> => {
     const email = emailInput.trim().toLowerCase();
     if (!email) {
       toast.error('Please enter an email address');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error(`${email} is not a valid email address`);
       return;
     }
 
@@ -244,6 +232,7 @@ const OrgMembersSection = ({
         return;
       }
       setEmailInput('');
+      emailInputRef.current?.focus();
       toast.success(`${email} added to organisation`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : `Failed to add ${email}`);
@@ -301,69 +290,111 @@ const OrgMembersSection = ({
 
   return (
     <div className='border-t border-border'>
-      {/* Add member row — only visible to admins/owners */}
-      {canManage && (
-        <div className='p-4 bg-muted/30 border-b border-border'>
-          <p className='text-sm font-medium text-foreground mb-3 flex items-center gap-2'>
-            <UserPlus className='w-4 h-4 text-primary' />
-            Add Member by Email
-          </p>
-          <div className='flex gap-2 flex-wrap'>
-            <Input
-              ref={emailInputRef}
-              type='email'
-              placeholder='Enter email address...'
-              value={emailInput}
-              onChange={e => setEmailInput(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !isAdding) {
-                  void handleAdd();
-                }
-              }}
-              className='flex-1 min-w-[200px]'
-            />
-            <select
-              value={selectedRole}
-              onChange={e => setSelectedRole(e.target.value as OrgRole)}
-              className='px-3 py-2 border border-border rounded-lg bg-background text-foreground text-sm focus:outline-hidden focus:ring-2 focus:ring-primary min-w-[120px]'
-              data-track-category='Organisations'
-              data-track-name='SelectOrgMemberRole'
-            >
-              <option value={OrgRole.MEMBER}>Member</option>
-              <option value={OrgRole.GUEST}>Guest</option>
-            </select>
+      {(canManage || allMembers.length > 0) && (
+        <div className='flex items-center gap-3 px-4 py-3 border-b border-border'>
+          {allMembers.length > 0 && (
+            <div className='relative flex-1 max-w-md'>
+              <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none' />
+              <Input
+                type='text'
+                aria-label='Search members'
+                placeholder='Search members by name or email...'
+                value={memberSearch}
+                onChange={e => setMemberSearch(e.target.value)}
+                className='pl-10 w-full'
+              />
+            </div>
+          )}
+          {canManage && (
             <Button
-              onClick={() => void handleAdd()}
-              disabled={isAdding || !emailInput.trim()}
-              className='gap-2 bg-foreground text-background hover:bg-foreground/90'
+              variant='outline'
+              className='ml-auto gap-2 shrink-0'
+              onClick={() => setShowAddDialog(true)}
               data-track-category='Organisations'
-              data-track-name='AddOrgMember'
+              data-track-name='OpenAddOrgMemberDialog'
             >
-              {isAdding ? (
-                <Loader2 className='w-4 h-4 animate-spin' />
-              ) : (
-                <Plus className='w-4 h-4' />
-              )}
-              Add
+              <UserPlus className='w-4 h-4' />
+              Add member
             </Button>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Members search */}
-      {allMembers.length > 0 && (
-        <div className='px-4 py-3 border-b border-border'>
-          <div className='relative max-w-md'>
-            <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none' />
-            <Input
-              type='text'
-              placeholder='Search members by name or email...'
-              value={memberSearch}
-              onChange={e => setMemberSearch(e.target.value)}
-              className='pl-10 w-full'
-            />
+      {canManage && (
+        <Dialog
+          open={showAddDialog}
+          onOpenChange={setShowAddDialog}
+          className='max-w-md rounded-xl'
+          {...(!isMobile ? { focusRef: emailInputRef } : {})}
+        >
+          <div className='p-6 space-y-4'>
+            <div>
+              <h2 className='text-lg font-semibold text-foreground'>Add member</h2>
+              <p className='text-sm text-muted-foreground mt-1'>
+                They join this organisation right away. No email is sent.
+              </p>
+            </div>
+            <div className='space-y-2'>
+              <label
+                htmlFor={`org-add-email-${orgId}`}
+                className='block text-sm font-medium text-foreground'
+              >
+                Email
+              </label>
+              <Input
+                ref={emailInputRef}
+                id={`org-add-email-${orgId}`}
+                type='email'
+                placeholder='name@company.com'
+                value={emailInput}
+                onChange={e => setEmailInput(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !isAdding) {
+                    void handleAdd();
+                  }
+                }}
+              />
+            </div>
+            <div className='flex items-center gap-2 text-sm font-medium text-muted-foreground'>
+              <span>Add as</span>
+              <SegmentedToggle
+                options={[
+                  { value: OrgRole.MEMBER, label: 'Member' },
+                  { value: OrgRole.GUEST, label: 'Guest' },
+                ]}
+                value={selectedRole}
+                onChange={setSelectedRole}
+                tone='primary'
+                trackCategory='Organisations'
+                trackPrefix='SelectOrgMemberRole'
+              />
+            </div>
+            <div className='flex gap-3 justify-end pt-2'>
+              <Button
+                variant='outline'
+                onClick={() => setShowAddDialog(false)}
+                data-track-category='Organisations'
+                data-track-name='CloseAddOrgMemberDialog'
+              >
+                Done
+              </Button>
+              <Button
+                onClick={() => void handleAdd()}
+                disabled={isAdding || !emailInput.trim()}
+                className='gap-2'
+                data-track-category='Organisations'
+                data-track-name='AddOrgMember'
+              >
+                {isAdding ? (
+                  <Loader2 className='w-4 h-4 animate-spin' />
+                ) : (
+                  <Plus className='w-4 h-4' />
+                )}
+                Add
+              </Button>
+            </div>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {/* Members list */}
@@ -404,28 +435,30 @@ const OrgMembersSection = ({
                   )}
                 </div>
                 <RoleBadge role={member.role} />
+                {member.email.toLowerCase() === (selfEmail ?? '').toLowerCase() && (
+                  <span className='text-xs text-muted-foreground'>(You)</span>
+                )}
               </div>
 
-              {/* Actions — admins/owners can change roles / remove anyone except themselves */}
-              {canManage && member.email.toLowerCase() !== (selfEmail ?? '').toLowerCase() && (
-                <div className='flex items-center gap-2'>
+              {canManage &&
+                (member.email.toLowerCase() !== (selfEmail ?? '').toLowerCase() ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
-                        variant='outline'
+                        variant='ghost'
                         size='sm'
-                        disabled={updatingRoleId === member.memberId}
-                        className='gap-1'
+                        aria-label={`More actions for ${member.email}`}
+                        disabled={
+                          updatingRoleId === member.memberId || removingId === member.memberId
+                        }
+                        className='h-8 w-8 p-0 shrink-0'
                         data-track-category='Organisations'
                         data-track-name='OpenOrgMemberRoleMenu'
                       >
-                        {updatingRoleId === member.memberId ? (
-                          <Loader2 className='w-3 h-3 animate-spin' />
+                        {updatingRoleId === member.memberId || removingId === member.memberId ? (
+                          <Loader2 className='w-4 h-4 animate-spin' />
                         ) : (
-                          <>
-                            Change Role
-                            <Shield className='w-3 h-3 ml-1' />
-                          </>
+                          <MoreHorizontal className='w-4 h-4' />
                         )}
                       </Button>
                     </DropdownMenuTrigger>
@@ -437,7 +470,7 @@ const OrgMembersSection = ({
                           data-track-name='SetOrgMemberAdmin'
                         >
                           <Shield className='w-4 h-4 mr-2' />
-                          Admin
+                          Make admin
                         </DropdownMenuItem>
                       )}
                       {member.role !== OrgRole.MEMBER && (
@@ -448,33 +481,28 @@ const OrgMembersSection = ({
                           data-track-name='SetOrgMemberMember'
                         >
                           <User className='w-4 h-4 mr-2' />
-                          Member
+                          Make member
                           {!canDemote(member) && (
                             <span className='ml-2 text-xs text-muted-foreground'>(Last admin)</span>
                           )}
                         </DropdownMenuItem>
                       )}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => setMemberToRemove(member)}
+                        disabled={!canDemote(member)}
+                        className='text-destructive focus:text-destructive'
+                        data-track-category='Organisations'
+                        data-track-name='RemoveOrgMember'
+                      >
+                        <UserMinus className='w-4 h-4 mr-2' />
+                        Remove from organisation
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-
-                  <Button
-                    aria-label={`Remove ${member.email}`}
-                    variant='ghost'
-                    size='sm'
-                    onClick={() => void handleRemove(member.memberId, member.email)}
-                    disabled={removingId === member.memberId || !canDemote(member)}
-                    className='text-destructive hover:text-destructive hover:bg-destructive/10'
-                    data-track-category='Organisations'
-                    data-track-name='RemoveOrgMember'
-                  >
-                    {removingId === member.memberId ? (
-                      <Loader2 className='w-4 h-4 animate-spin' />
-                    ) : (
-                      <X className='w-4 h-4' />
-                    )}
-                  </Button>
-                </div>
-              )}
+                ) : (
+                  <span aria-hidden='true' className='h-8 w-8 shrink-0' />
+                ))}
             </div>
           ))}
         </div>
@@ -482,7 +510,7 @@ const OrgMembersSection = ({
 
       {filteredMembers.length > ORG_MEMBERS_PAGE_SIZE && (
         <div className='flex items-center justify-between px-4 py-3 bg-muted border-t border-border'>
-          <span className='text-sm text-muted-foreground'>
+          <span className='text-sm text-muted-foreground tabular-nums'>
             Showing {(safeMemberPage - 1) * ORG_MEMBERS_PAGE_SIZE + 1} -{' '}
             {Math.min(safeMemberPage * ORG_MEMBERS_PAGE_SIZE, filteredMembers.length)} of{' '}
             {filteredMembers.length} members
@@ -500,7 +528,7 @@ const OrgMembersSection = ({
             >
               <ChevronLeft className='w-4 h-4' />
             </Button>
-            <span className='text-sm text-foreground'>
+            <span className='text-sm text-foreground tabular-nums'>
               Page {safeMemberPage} of {memberPageCount}
             </span>
             <Button
@@ -518,6 +546,47 @@ const OrgMembersSection = ({
           </div>
         </div>
       )}
+
+      <Dialog
+        open={memberToRemove !== null}
+        onOpenChange={open => !open && setMemberToRemove(null)}
+        className='max-w-md rounded-xl'
+      >
+        <div className='p-6 space-y-4'>
+          <div className='flex items-center gap-3'>
+            <div className='w-10 h-10 rounded-full bg-destructive/10 flex items-center justify-center'>
+              <AlertTriangle className='w-5 h-5 text-destructive' />
+            </div>
+            <h2 className='text-lg font-semibold text-foreground'>Remove member</h2>
+          </div>
+          <p className='text-sm text-muted-foreground'>
+            Remove <span className='font-medium text-foreground'>{memberToRemove?.email}</span> from
+            this organisation? They stay in this workspace.
+          </p>
+          <div className='flex gap-3 justify-end pt-2'>
+            <Button
+              variant='outline'
+              onClick={() => setMemberToRemove(null)}
+              data-track-category='Organisations'
+              data-track-name='CancelRemoveOrgMember'
+            >
+              Cancel
+            </Button>
+            <Button
+              variant='destructive'
+              onClick={() => {
+                if (memberToRemove)
+                  void handleRemove(memberToRemove.memberId, memberToRemove.email);
+                setMemberToRemove(null);
+              }}
+              data-track-category='Organisations'
+              data-track-name='ConfirmRemoveOrgMember'
+            >
+              Remove
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 };
@@ -701,7 +770,7 @@ export const OrganisationsScreen = (): ReactElement => {
               {isOrgAdmin ? <PendingInvitationsSection orgId={workspaceOrgId} /> : null}
 
               {/* ── Linked orgs accordion list ── */}
-              <Card>
+              <Card className='overflow-hidden'>
                 {!linkedOrgs || linkedOrgs.length === 0 ? (
                   <div className='p-8 text-center text-muted-foreground'>
                     <Building2 className='w-12 h-12 mx-auto mb-3 opacity-50' />
@@ -721,6 +790,7 @@ export const OrganisationsScreen = (): ReactElement => {
                           <button
                             type='button'
                             className='w-full flex items-center justify-between p-4 hover:bg-muted/50 transition-colors text-left'
+                            aria-expanded={isExpanded}
                             onClick={() => handleToggleExpand(org.orgId)}
                             data-track-category='Organisations'
                             data-track-name='ToggleOrgExpand'
@@ -735,16 +805,17 @@ export const OrganisationsScreen = (): ReactElement => {
                                 {org.description && (
                                   <p className='text-sm text-muted-foreground'>{org.description}</p>
                                 )}
-                                <p className='text-xs text-muted-foreground mt-0.5'>
+                                <p className='text-xs text-muted-foreground mt-0.5 tabular-nums'>
                                   Linked {new Date(linkedOrg.createdAt).toLocaleDateString()}
                                 </p>
                               </div>
                             </div>
-                            {isExpanded ? (
-                              <ChevronDown className='w-4 h-4 text-muted-foreground shrink-0' />
-                            ) : (
-                              <ChevronRight className='w-4 h-4 text-muted-foreground shrink-0' />
-                            )}
+                            <ChevronRight
+                              className={cn(
+                                'w-4 h-4 text-muted-foreground shrink-0 transition-transform duration-150',
+                                isExpanded && 'rotate-90',
+                              )}
+                            />
                           </button>
 
                           {/* Expanded members section */}

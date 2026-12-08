@@ -114,6 +114,7 @@ const mergeAgents = (contributions: DeskMetricsContribution[]): DeskMetricsAgent
             assigneeName: agent.assigneeName,
             assigned: agent.assigned,
             stageCounts: mergeAgentStageCounts([], agent.stageCounts),
+            disposed: agent.disposed,
             responded: agent.responded,
             resolved: agent.resolved,
             reopened: agent.reopened,
@@ -133,6 +134,7 @@ const mergeAgents = (contributions: DeskMetricsContribution[]): DeskMetricsAgent
       }
       existing.row.assigned += agent.assigned;
       existing.row.stageCounts = mergeAgentStageCounts(existing.row.stageCounts, agent.stageCounts);
+      existing.row.disposed += agent.disposed;
       existing.row.responded += agent.responded;
       existing.row.resolved += agent.resolved;
       existing.row.reopened += agent.reopened;
@@ -222,7 +224,10 @@ export const mergeCustomFieldSlices = (
     }
   }
 
-  const breakdowns = new Map<string, { multiValue: boolean; values: Map<string, number> }>();
+  const breakdowns = new Map<
+    string,
+    { multiValue: boolean; values: Map<string, { value: string; tickets: number }> }
+  >();
   let sawBreakdown = false;
   for (const p of partials) {
     if (!p.customFieldBreakdown) continue;
@@ -231,7 +236,13 @@ export const mergeCustomFieldSlices = (
       const entry = breakdowns.get(b.field) ?? { multiValue: false, values: new Map() };
       entry.multiValue = entry.multiValue || b.multiValue;
       for (const v of b.values) {
-        entry.values.set(v.value, (entry.values.get(v.value) ?? 0) + v.tickets);
+        // Text may be ciphertext, which differs per row, so equal values are matched by key.
+        const key = v.key ?? v.value;
+        const merged = entry.values.get(key);
+        entry.values.set(key, {
+          value: merged?.value ?? v.value,
+          tickets: (merged?.tickets ?? 0) + v.tickets,
+        });
       }
       breakdowns.set(b.field, entry);
     }
@@ -251,9 +262,7 @@ export const mergeCustomFieldSlices = (
             .map(([field, e]) => ({
               field,
               multiValue: e.multiValue,
-              values: [...e.values.entries()]
-                .map(([value, tickets]) => ({ value, tickets }))
-                .sort((a, b) => b.tickets - a.tickets || a.value.localeCompare(b.value)),
+              values: [...e.values.values()].sort((a, b) => b.tickets - a.tickets),
             }))
             .sort((a, b) => a.field.localeCompare(b.field)),
         }

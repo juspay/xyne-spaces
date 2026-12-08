@@ -2,10 +2,12 @@ import express, { type Application, type CookieOptions, type NextFunction, type 
 import type { IncomingHttpHeaders } from 'node:http';
 import { Readable, pipeline } from 'node:stream';
 import type { z } from 'zod';
+import { isCiphertextValue } from '@xyne/shared';
+import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
+import { fieldsWithFacts, recordApiBodyForm, recordApiBodyWrapped, recordApiContractApplied, recordApiFactsDerived, recordApiFactsError, runWithRoute } from '@/services/otel/apiMetrics';
 import {
-  deriveFactsFromPlaintext,
+  UnreadableString,
   derivedNames,
-  isCiphertextValue,
   makeUnreadable,
   requestContractOf,
   routeAllowsCookie,
@@ -20,21 +22,34 @@ import {
   type RouteQuery,
   type RouteResponse,
   type RouteAuth as SharedRouteAuth,
-  auth as apiAuth } from '@xyne/shared';
+  type RouteAuths,
+  internalAuth,
+  auth as apiAuth,
+} from '@xyne/spec';
+import { config } from '@/config/env';
 import { authMiddleware } from '@/middleware/auth';
+import { internalServiceAuth } from '@/middleware/internalServiceAuth';
+import { verifySamCallback } from '@/middleware/samCallbackAuth';
+import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
+import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
+import { validateS2SKey } from '@/middleware/validateS2SKey';
 import { workspaceScopedRoute } from '@/database/tenant/context';
-import { encryptedRoute } from '@/middleware/encryptedRoute';
+import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
-import { encryptResponseBodyMiddleware } from '@/middleware/decryptionMiddleware';
+import { getEncryptionProvider } from '@/services/encryption';
+import { encryptResponseBodyMiddleware, leaveBodyForRoute, transitCaller } from '@/middleware/decryptionMiddleware';
+import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
-import { ROUTER_OPTIONS, registerContract } from './contractGate';
+import { clawAppAddress, clawUserLogin, clawUserPath } from './clawUser';
+import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, registerContract } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
+import { answerForCaller } from './answerEncryption';
 
 /**
  * A cookie an answer sets or clears, with Express's cookie options. Only the cookies the route's
@@ -65,6 +80,25 @@ export class ContractError extends Error {
     super(typeof body.error === 'string' ? body.error : body.error !== undefined ? JSON.stringify(body.error) : String(body.message));
     this.name = 'ContractError';
   }
+}
+
+/**
+ * An Express route's answer from a core it shares with a typed route: what `run` returns, as JSON
+ * with `status` (nothing, `undefined`: 204), or the ContractError it throws (its status, body and
+ * headers). Anything else goes on to the app's error handler.
+ */
+export async function sendCoreAnswer(res: Response, run: () => Promise<unknown>, status = 200): Promise<void> {
+  let body: unknown;
+  try {
+    body = await run();
+  } catch (error) {
+    if (!(error instanceof ContractError)) throw error;
+    if (error.headers) res.set(error.headers);
+    res.status(error.status).json(error.body);
+    return;
+  }
+  if (body === undefined) res.status(204).end();
+  else res.status(status).json(body);
 }
 
 /**
@@ -101,6 +135,18 @@ export class FileAnswer {
 }
 export const file = (body: Buffer | Readable): FileAnswer => new FileAnswer(body);
 
+/**
+ * An answer the controller writes itself, as it goes: server-sent events, or a long-running
+ * answer. `return stream(async (res) => { … })`. Only for a contract with `stream: true`. The
+ * reply's status, headers and cookies are set first; `write` then owns the response (its
+ * headers, every write, and `res.end()`). A throw before anything is sent answers 500; after,
+ * the response is ended.
+ */
+export class StreamAnswer {
+  constructor(readonly write: (res: Response) => Promise<void>) {}
+}
+export const stream = (write: (res: Response) => Promise<void>): StreamAnswer => new StreamAnswer(write);
+
 /** Sets and clears the answer's cookies; refuses (throws) a cookie the contract does not list. */
 function applyCookies(res: Response, contract: AnyRouteContract, cookies: readonly CookieOp[]): void {
   for (const op of cookies) {
@@ -123,16 +169,40 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  * - `slack-app`: the same bot token, for the Slack-compatible API (/apps/slack/...):
  *   slackAuthenticateApp, which also answers every error the Slack way (HTTP 200,
  *   `{ ok: false, error }`), as Slack SDKs expect.
+ * - `s2s`: another Xyne service, `x-s2s-key` against INTERNAL_S2S_KEY (validateS2SKey: the
+ *   key the Claw callbacks use). Sets no user; a route that acts as one resolves it itself.
+ * - `transcription-agent`: the Python transcription agent, `x-api-key` against
+ *   TRANSCRIPTION_AGENT_API_KEY (verifyTranscriptionAgent).
+ * - `internal-service`: `x-internal-service-secret` against INTERNAL_SERVICE_SECRET
+ *   (internalServiceAuth).
+ * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
+ *   (verifySamCallback).
+ * - `ysweet-token`: the y-sweet server, `Authorization: Bearer <Y_SWEET_SERVER_TOKEN>`
+ *   (requireYSweetServerToken; 401 `{ error: 'Unauthorized' }` without it).
  * - `public`: nobody; the route checks the caller itself (webhook secret, signed state...).
  */
 /** The login a route needs (the API's auth map gives each route its own). */
 export type RouteAuth = SharedRouteAuth;
 
+/**
+ * The login a mounted route runs: its own, or `claw-user` for a Claw route's copy at
+ * /internal/claw/user/... (framework/clawUser.ts), which the auth map never names.
+ */
+type MountAuth = RouteAuth | 'claw-user';
+
 const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   session: [authMiddleware.authenticate as RequestHandler],
   app: [authenticateApp as RequestHandler],
   'slack-app': [slackAuthenticateApp as RequestHandler],
+  's2s': [validateS2SKey as RequestHandler],
+  'transcription-agent': [verifyTranscriptionAgent as RequestHandler],
+  'internal-service': [internalServiceAuth as RequestHandler],
+  'sam-service': [verifySamCallback as RequestHandler],
+  'ysweet-token': [requireYSweetServerToken as RequestHandler],
   public: [] };
+
+/** A route's own answer to a request that breaks its contract, given the contract's issues. */
+export type InvalidRequest = (issues: z.core.$ZodIssue[]) => ContractError;
 
 /** The Xyne App behind an `app` route's bot token (authenticateApp). */
 export type AppCaller = {
@@ -159,6 +229,11 @@ export type CheckInput<C> = {
   cookies: Readonly<Record<string, string | undefined>>;
   /** The request's protocol (`http` / `https`, Express's req.protocol): the URL helpers' fallback behind the forwarded one. */
   protocol: string;
+  /**
+   * Whom the request's transit operations are for (transitCaller): the access token the login
+   * verified, from the cookie or, on the SDK API, a Bearer header; or the transit proxy.
+   */
+  transitCaller: TransitCaller;
 };
 
 /**
@@ -179,6 +254,8 @@ export type HandlerInput<C, A extends AccessChecks> = CheckInput<C> & {
   access: AccessResults<A>;
   /** Uploaded files (the route's `upload` step), else undefined. */
   files: Express.Multer.File[] | undefined;
+  /** The request body exactly as sent (the `rawBody` option), for signature checks; else undefined. */
+  rawBody: Buffer | undefined;
   ip: string | undefined;
   userAgent: string | undefined;
 };
@@ -257,7 +334,8 @@ export type RouteAnswer<C> =
   | RouteResponse<C>
   | (C extends { readonly redirect: true } ? Redirect : never)
   | (C extends { readonly html: true } ? Html : never)
-  | (C extends { readonly file: true } ? FileAnswer : never);
+  | (C extends { readonly file: true } ? FileAnswer : never)
+  | (C extends { readonly stream: true } ? StreamAnswer : never);
 
 /** A route's controller: the checked input and the reply in, the answer out (or a thrown ContractError). */
 export type ControllerFn<C, A extends AccessChecks> = (input: HandlerInput<C, A>, reply: Reply) => Promise<RouteAnswer<C>>;
@@ -281,22 +359,50 @@ export type ControllerOptions<C, A extends AccessChecks> = {
   /** Upload parsing (multer): the only step allowed to fill the body before it is checked. */
   upload?: RequestHandler;
   /**
+   * Rate limiting (an express-rate-limit limiter, as the Express route had): it runs right after
+   * the login, so a limiter keyed by user sees the user.
+   */
+  rateLimit?: RequestHandler;
+  /**
+   * The body is kept as the exact bytes sent (a Buffer in the input's `rawBody`) instead of being
+   * parsed: for webhooks that check a signature over the body. Such a contract has no `body`.
+   */
+  rawBody?: { limit?: string };
+  /**
+   * The JSON / urlencoded body size limit, when the route had a smaller one than the default 10mb
+   * (a public webhook's `express.json({ limit: '16kb' })`). A larger body answers 413 as before.
+   */
+  bodyLimit?: string;
+  /**
    * The route acts FOR the workspace (admin sweeps, group and call administration): after login,
    * database access is scoped to the workspace instead of the caller's own rows, while the caller
    * stays the actor (database/tenant/context.ts workspaceScopedRoute).
    */
   workspaceScoped?: boolean;
-  invalidRequest?: () => ContractError;
+  invalidRequest?: InvalidRequest;
+  /**
+   * The answer carries stored content (rows, search hits) but the request has no encrypted field:
+   * a call through the ingress transit proxy runs with DEK passthrough and gets its answer
+   * re-encrypted for the proxy (encryptedAnswer). Other calls are answered as before.
+   * `seal` lists answer fields that hold stored-encrypted content as plaintext under a name the
+   * encryption service does not know (search hits' `context`, a transcript): for those calls they
+   * are encrypted under the workspace DEK first, so the re-encryption covers them too.
+   */
+  encryptAnswer?: boolean | { seal: readonly SealPath[] };
 } & (HasEncryptedFields<C> extends true ? { encryption: EncryptionImpl } : { encryption?: never });
 
 /** Everything one mounted route runs: its login (from the auth map), its steps, its controller. */
 type RouteImpl = {
-  auth: RouteAuth;
+  auth: MountAuth;
   workspaceScoped?: boolean;
   upload?: RequestHandler;
+  rateLimit?: RequestHandler;
+  rawBody?: { limit?: string };
+  bodyLimit?: string;
   checks?: AccessChecks;
-  invalidRequest?: () => ContractError;
+  invalidRequest?: InvalidRequest;
   encryption?: EncryptionImpl;
+  encryptAnswer?: boolean | { seal: readonly SealPath[] };
   run: ControllerFn<AnyRouteContract, AccessChecks>;
 };
 
@@ -314,6 +420,14 @@ export type MountedRoute<C extends AnyRouteContract> = {
  * every request gets, before any route app.ts adds.
  */
 const typedRouter = express.Router(ROUTER_OPTIONS);
+/** The Claw user routes (/internal/claw/user/...): mounted at the app's root, not under /api. */
+const clawUserRouter = express.Router(ROUTER_OPTIONS);
+
+/** The internal API's typed router (`/internal/...` addresses), mounted at the app's root. */
+const internalTypedRouter = express.Router(ROUTER_OPTIONS);
+
+/** Where a tree of routes is mounted: its router, the prefix the gate matches it with, and its auth map. */
+type Mounting = { router: express.Router; prefix: string; auth: RouteAuths };
 
 /** Body parsing as app.ts does it for its routes (same limits), on typed routes only. */
 const parseBody: RequestHandler[] = [express.json({ limit: '10mb' }), express.urlencoded({ extended: true, limit: '10mb' })];
@@ -336,8 +450,8 @@ function appCaller(req: Request): AppCaller | undefined {
 }
 
 /** The refusal of a request that breaks its contract: the route's own wire format, else the default. */
-function refusal(issues: z.core.$ZodIssue[], invalidRequest?: () => ContractError): ContractError {
-  if (invalidRequest) return invalidRequest();
+function refusal(issues: z.core.$ZodIssue[], invalidRequest?: InvalidRequest): ContractError {
+  if (invalidRequest) return invalidRequest(issues);
   // The shape the Xyne Apps controllers have always answered with.
   return new ContractError(400, { error: 'Validation error', code: 'VALIDATION_ERROR', details: issues });
 }
@@ -348,7 +462,7 @@ type RequestParts = { params: unknown; query: unknown; body: unknown };
  * Params, query and body checked against the contract (the checked copies), or the refusal as a
  * ContractError. The one request check: the typed route's `validate` step and `callTyped` use it.
  */
-function checkRequest(contract: AnyRouteContract, raw: RequestParts, invalidRequest?: () => ContractError): RequestParts {
+function checkRequest(contract: AnyRouteContract, raw: RequestParts, invalidRequest?: InvalidRequest): RequestParts {
   const params = contract.params ? (contract.params as z.ZodType).safeParse(raw.params) : undefined;
   if (params && !params.success) throw refusal(params.error.issues, invalidRequest);
   const query = contract.query ? (contract.query as z.ZodType).safeParse(raw.query) : undefined;
@@ -405,7 +519,7 @@ function throughGate(contract: AnyRouteContract): RequestHandler {
 }
 
 /** Checks params, query and body against the contract; everything after gets the checked copies. */
-function validate(contract: AnyRouteContract, invalidRequest?: () => ContractError): RequestHandler {
+function validate(contract: AnyRouteContract, invalidRequest?: InvalidRequest): RequestHandler {
   return function validateMiddleware(req, res, next) {
     let parts: RequestParts;
     try {
@@ -435,10 +549,11 @@ function checkInput(req: Request): CheckInput<AnyRouteContract> {
     route: { method: req.method, path: req.originalUrl.split('?')[0] },
     headers: req.headers,
     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
-    protocol: req.protocol };
+    protocol: req.protocol,
+    transitCaller: transitCaller(req) };
 }
 
-function runAccess(checks: AccessChecks): RequestHandler {
+function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHandler {
   return async function accessMiddleware(req, res, next) {
     const state = checked.get(req);
     try {
@@ -446,7 +561,19 @@ function runAccess(checks: AccessChecks): RequestHandler {
       if (state) state.access = results;
     } catch (error) {
       if (error instanceof ContractError) {
-        res.status(error.status).json(error.body);
+        // A refusal's own cookies and headers go with it, as a controller's do (respond).
+        try {
+          applyCookies(res, contract, error.cookies ?? []);
+        } catch (cookieError) {
+          next(cookieError);
+          return;
+        }
+        if (error.headers) res.set(error.headers);
+        try {
+          await sendJson(req, res, error.status, error.body);
+        } catch (sendError) {
+          next(sendError);
+        }
         return;
       }
       next(error);
@@ -454,6 +581,31 @@ function runAccess(checks: AccessChecks): RequestHandler {
     }
     next();
   };
+}
+
+/** The refusal of an answer that must be encrypted for its caller when the request names no key to encrypt it to. */
+const TRANSIT_KEY_REQUIRED = {
+  error: 'This answer is encrypted for its caller, and the request names no transit key',
+  code: 'TRANSIT_KEY_REQUIRED',
+};
+
+/**
+ * Sends a JSON body through the answer step (answerEncryption.ts): storage (DEK) ciphertext in
+ * it is re-encrypted to the caller's key first, or the request is refused when it names no key.
+ * Every JSON body a typed route sends goes through here: answers and refusals alike. Throws when
+ * the encryption service fails; nothing is sent then.
+ */
+async function sendJson(req: Request, res: Response, status: number, body: unknown): Promise<void> {
+  const answer = await answerForCaller(req, body);
+  // Always JSON: a reply header a controller set for a file answer (an upload's own MIME type,
+  // e.g. text/html) must never become the type of a JSON answer or refusal that echoes input.
+  res.set('Content-Type', 'application/json; charset=utf-8');
+  if (answer.kind === 'no-key') {
+    logger.warn('[api] answer holds stored ciphertext but the request names no transit key; refused', { route: req.apiContract?.key });
+    res.status(400).json(TRANSIT_KEY_REQUIRED);
+    return;
+  }
+  res.status(status).json(answer.body);
 }
 
 /**
@@ -522,13 +674,21 @@ function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestC
             ? 'is encrypted in the contract but arrived as plaintext'
             : undefined;
       if (problem) {
+        recordApiBodyForm(field, unreadable ? 'plaintext_in_encrypted' : 'ciphertext_in_plain');
         logger.error('[api] request field does not match its type in the contract', { field, problem, path: req.path });
         res.status(400).json({ error: 'Request body does not match its contract', code: 'ENC_CONTRACT_VIOLATION', field, message: problem });
         return;
       }
     }
     if (!req.derived) {
-      const derived = deriveFactsFromPlaintext(body, factNames);
+      let derived;
+      try {
+        derived = deriveFactsFromPlaintext(body, factNames);
+      } catch (error) {
+        recordApiFactsError({ side: 'body', source: 'local' });
+        throw error;
+      }
+      recordApiFactsDerived({ side: 'body', source: 'local', columns: fieldsWithFacts(derived) });
       if (derived) req.derived = derived;
     }
     next();
@@ -551,7 +711,7 @@ function containsCiphertext(value: unknown): boolean {
 function encryptionSteps(
   contract: AnyRouteContract,
   encryption: { resolveWorkspaceId: (req: Request) => Promise<string> } | undefined,
-  auth: RouteAuth,
+  auth: MountAuth,
 ): RequestHandler[] {
   const requestContract = requestContractOf(contract);
   if (!requestContract || !encryption) return [];
@@ -559,8 +719,99 @@ function encryptionSteps(
   const steps = encryptedRoute(requestContract, {
     resolveWorkspaceId: encryption.resolveWorkspaceId,
     transitProxyIngress: auth === 'app' || auth === 'slack-app',
-    afterTransform: fieldsAndFacts });
+    afterTransform: fieldsAndFacts,
+    // The answer step (sendJson) re-encrypts the answer as it is sent.
+    transformAnswer: false,
+    // A Claw user call is encrypted like the proxy's calls to the Claw app route; the rules name that route.
+    ...(auth === 'claw-user' ? { ruleAddress: (req: Request) => clawAppAddress(req.originalUrl) } : {}) });
   return steps.length > 0 ? steps : [fieldsAndFacts];
+}
+
+/**
+ * encryptAnswer: the call runs with DEK passthrough and its answer is re-encrypted for its
+ * caller's pinned key. On an `app` route that is the ingress transit proxy: where the proxy is not
+ * deployed (TRANSIT_PROXY_ENABLED off) bots call directly and the answer is sent as before, as
+ * encryptedRoute does for requests; with it on, the proxy check refuses any call that skipped it.
+ * On a Claw user route (`claw-user`) it is Claw's own key, always.
+ */
+function answerSteps(contract: AnyRouteContract, auth: MountAuth, seal: readonly SealPath[]): RequestHandler[] {
+  if (requestContractOf(contract)) {
+    throw new Error(`[api] ${contract.key}: encryptAnswer is for routes without encrypted request fields (their encryption already covers the answer)`);
+  }
+  if (auth !== 'app' && auth !== 'claw-user') {
+    throw new Error(`[api] ${contract.key}: encryptAnswer is for \`app\` routes (their callers come through the ingress transit proxy)`);
+  }
+  if (auth === 'app' && !config.internal.transitProxyEnabled) return [];
+  // Without `seal`: DEK passthrough, then re-encryption (rows keep their stored ciphertext). With
+  // it: no passthrough (the handler may need plaintext, e.g. search highlighting refilled hits),
+  // the listed fields sealed and the whole answer re-encrypted for the proxy.
+  // Without `seal`, only the passthrough here: the answer step (sendJson) re-encrypts the answer as
+  // it is sent, as it does for every answer under passthrough.
+  return seal.length > 0 ? [sealAnswerFields(seal)] : encryptedAnswer({ transformAnswer: false });
+}
+
+/**
+ * A field of an answer: its keys from the top, `[]` for every element of an array
+ * (`['data', 'results', '[]', 'context']`). A path that is absent in an answer is skipped.
+ */
+export type SealPath = readonly string[];
+
+/** The non-empty plaintext strings at `path` in `value`, as slots to write the sealed value back to. */
+function sealSlots(value: unknown, path: SealPath, at: number, out: { holder: Record<string, unknown>; key: string; value: string }[]): void {
+  if (!value || typeof value !== 'object') return;
+  const segment = path[at];
+  if (segment === '[]') {
+    if (Array.isArray(value)) for (const item of value) sealSlots(item, path, at + 1, out);
+    return;
+  }
+  const holder = value as Record<string, unknown>;
+  if (at === path.length - 1) {
+    const field = holder[segment];
+    if (typeof field === 'string' && field.length > 0 && !isCiphertextValue(field)) out.push({ holder, key: segment, value: field });
+    return;
+  }
+  sealSlots(holder[segment], path, at + 1, out);
+}
+
+/**
+ * For a call the ingress proxy relayed: encrypts the answer's `paths` under the caller's workspace
+ * DEK, then has the encryption service re-encrypt the whole answer for the proxy (transform-response:
+ * those values, and plaintext fields its config names). Refusals (4xx/5xx) are sent as they are.
+ */
+function sealAnswerFields(paths: readonly SealPath[]): RequestHandler {
+  return function sealAnswerFieldsMiddleware(req, res, next) {
+    const workspaceId = req.user?.workspaceId;
+    if (!workspaceId) {
+      next();
+      return;
+    }
+    const originalJson = res.json.bind(res);
+    res.json = ((body?: unknown): Response => {
+      if (res.statusCode >= 400 || !body || typeof body !== 'object') return originalJson(body);
+      const slots: { holder: Record<string, unknown>; key: string; value: string }[] = [];
+      for (const path of paths) sealSlots(body, path, 0, slots);
+      const provider = getEncryptionProvider();
+      void (slots.length > 0
+        ? provider.encryptBatch(slots.map((slot) => ({ value: slot.value, entityId: workspaceId, entityType: 'WORKSPACE' })))
+        : Promise.resolve([] as string[]))
+        .then((sealed) => {
+          sealed.forEach((ciphertext, i) => {
+            slots[i].holder[slots[i].key] = ciphertext;
+          });
+          return provider.transformResponse(body, transitCaller(req));
+        })
+        .then((result) => originalJson(result.body))
+        .catch((error: unknown) => {
+          logger.error('[api] failed to seal answer fields', { route: req.apiContract?.key, error: error instanceof Error ? error.message : String(error) });
+          if (!res.headersSent) {
+            res.status(502);
+            originalJson({ error: 'Failed to encrypt response body' });
+          }
+        });
+      return res;
+    }) as Response['json'];
+    next();
+  };
 }
 
 function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
@@ -571,6 +822,10 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
       // fields whether or not the encryption pipeline ran.
       const requestContract = requestContractOf(contract);
       const body = requestContract ? makeUnreadable(requestContract, req.body ?? {}) : req.body;
+      if (requestContract) {
+        recordApiContractApplied();
+        recordApiBodyWrapped(requestContract.unreadableFields.filter((field) => (body as Record<string, unknown>)[field] instanceof UnreadableString));
+      }
       // multer: `.array()` / `.fields()` fill req.files, `.single()` fills req.file.
       const files = req.files ?? (req.file ? [req.file] : undefined);
       const result = await impl.run(
@@ -580,22 +835,22 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
           derived: req.derived as never,
           access: checked.get(req)?.access ?? {},
           files: Array.isArray(files) ? files : files ? Object.values(files).flat() : undefined,
+          rawBody: impl.rawBody && Buffer.isBuffer(req.body) ? req.body : undefined,
           ip: req.ip,
           userAgent: req.get('user-agent') },
         reply,
       );
-      sendAnswer(req, res, contract, result, state);
+      await sendAnswer(req, res, contract, result, state);
     } catch (error) {
       if (error instanceof ContractError) {
         try {
           // What the controller set before refusing (a failed refresh clears the login cookies).
           applyCookies(res, contract, [...state.cookies, ...(error.cookies ?? [])]);
-        } catch (cookieError) {
-          next(cookieError);
-          return;
+          res.set({ ...state.headers, ...(error.headers ?? {}) });
+          await sendJson(req, res, error.status, error.body);
+        } catch (sendError) {
+          next(sendError);
         }
-        res.set({ ...state.headers, ...(error.headers ?? {}) });
-        res.status(error.status).json(error.body);
         return;
       }
       next(error);
@@ -607,8 +862,9 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
  * Sends a controller's answer: a redirect (to an allowed target), an HTML page, or the JSON shaped
  * by its contract, each with the reply's headers and cookies. A redirect or a page the contract
  * does not allow, an unlisted cookie or a disallowed target is a server error (thrown), never sent.
+ * The JSON goes out through the answer step (sendJson): its stored ciphertext encrypted for the caller.
  */
-function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, result: unknown, state: ReplyState): void {
+async function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, result: unknown, state: ReplyState): Promise<void> {
   if (result instanceof Redirect) {
     if (!contract.redirect) throw new Error(`[api] ${contract.key} answered a redirect, but its contract does not allow redirects`);
     if (!isAllowedRedirect(result.url, req)) {
@@ -642,10 +898,25 @@ function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, res
     });
     return;
   }
+  if (result instanceof StreamAnswer) {
+    if (!contract.stream) throw new Error(`[api] ${contract.key} answered a stream, but its contract does not allow streams`);
+    applyCookies(res, contract, state.cookies);
+    res.set(state.headers);
+    res.status(state.status);
+    void result.write(res).catch((error: unknown) => {
+      logger.error('[api] stream answer failed', { route: contract.key, error: error instanceof Error ? error.message : String(error) });
+      if (!res.headersSent) {
+        res.status(500).json({ success: false, error: 'Internal server error', timestamp: new Date().toISOString() });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    return;
+  }
   const shaped = shapeAnswer(contract, result);
   applyCookies(res, contract, state.cookies);
   res.set(state.headers);
-  res.status(state.status).json(shaped);
+  await sendJson(req, res, state.status, shaped);
 }
 
 /**
@@ -657,21 +928,30 @@ function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, res
  */
 
 /**
- * Xyne Apps addresses (`/apps/...`): with the ingress transit proxy deployed every call must
- * come through it (requireTransitProxyIngress). Decided by the address, as infra routes all of
- * /api/apps to the proxy, so no /apps route can leave it out.
+ * Routes behind the ingress transit proxy: every Xyne Apps address (`/apps/...`), and the Claw
+ * app routes (an `app` route under `/<area>/claw`; a session route there, such as the
+ * dashboard's /automations/claw/agents, is not one). With the proxy deployed every call must
+ * come through it (requireTransitProxyIngress), as infra routes these addresses to the proxy.
  */
-function isAppsAddress(path: string): boolean {
-  return path === '/apps' || path.startsWith('/apps/');
+function behindTransitProxy(path: string, auth: MountAuth): boolean {
+  return path === '/apps' || path.startsWith('/apps/') || (auth === 'app' && /^\/[^/]+\/claw(\/|$)/.test(path));
 }
 
 /**
  * The handlers of one typed route, in this order and no other:
- * gate check → Xyne Apps proxy check (/apps addresses) → body parsing → response encryption
- * (encryptResponseBodyMiddleware) → login → upload parsing → validation → access checks →
- * encryption pipeline (when the contract has encrypted fields) → handler → response,
+ * gate check → transit proxy check (/apps and the Claw app routes) → body parsing (or the raw
+ * body) → response encryption (encryptResponseBodyMiddleware) → login (the Claw user login for a
+ * Claw route's /internal/claw/user copy) → rate limit → workspace scope → upload parsing →
+ * validation → access checks →
+ * encryption pipeline (when the contract has encrypted fields) → handler → response (its stored
+ * ciphertext re-encrypted for the caller: answerEncryption.ts),
  * and the error answer for anything a step passes on.
  */
+const deferBodyDecrypt: RequestHandler = (req, _res, next) => {
+  leaveBodyForRoute(req);
+  next();
+};
+
 function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): MountedRoute<C> {
   const auth = impl.auth;
   const encryption = impl.encryption;
@@ -679,17 +959,27 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     throw new Error(`[api] ${contract.key} has encrypted fields but its controller sets no \`encryption\``);
   }
   const handlers: RequestHandler[] = [
+    // Every step after this one (and what it calls) counts its metrics under this route.
+    (_req, _res, next) => runWithRoute(contract.key, () => next()),
     throughGate(contract),
-    ...(isAppsAddress(contract.path) ? [requireTransitProxyIngress] : []),
-    ...parseBody,
+    ...(behindTransitProxy(contract.path, auth) ? [requireTransitProxyIngress] : []),
+    ...(impl.rawBody
+      ? [express.raw({ type: () => true, limit: impl.rawBody.limit ?? '10mb' })]
+      : impl.bodyLimit
+        ? [express.json({ limit: impl.bodyLimit }), express.urlencoded({ extended: true, limit: impl.bodyLimit })]
+        : parseBody),
     // Before encryptedRoute's transformResponse, as it was before every route in app.ts.
     encryptResponseBodyMiddleware as RequestHandler,
-    ...AUTH_STEPS[auth],
+    // a browser route with encrypted fields: transform-request (not the login step) takes them.
+    ...(auth === 'session' && requestContractOf(contract) ? [deferBodyDecrypt] : []),
+    ...(auth === 'claw-user' ? [clawUserLogin(requestContractOf(contract)?.unreadableFields ?? [])] : AUTH_STEPS[auth]),
+    ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [workspaceScopedRoute] : []),
     ...(impl.upload ? [impl.upload] : []),
     validate(contract, impl.invalidRequest),
-    ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks)] : []),
+    ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
     ...encryptionSteps(contract, encryption, auth),
+    ...(impl.encryptAnswer ? answerSteps(contract, auth, impl.encryptAnswer === true ? [] : impl.encryptAnswer.seal) : []),
     respond(contract, impl),
     // Last: an error any step passes on (anything not a ContractError) is answered here, in the
     // route itself, so a typed request never reaches anything app.ts adds.
@@ -725,31 +1015,90 @@ function typedRouteErrors(err: unknown, req: Request, res: Response, next: NextF
 /** Every mounted route's setup, with its routers' defaults merged in (access checks included), for callTyped. */
 const mountedImpls = new Map<AnyRouteContract, RouteImpl>();
 
-function mount(route: MountedRoute<AnyRouteContract>): void {
-  if (!registerContract(route.contract)) return;
+function mount(route: MountedRoute<AnyRouteContract>, at: Pick<Mounting, 'router' | 'prefix'> = { router: typedRouter, prefix: API_PREFIX }): void {
+  if (!registerContract(route.contract, at.prefix)) return;
   const method = route.contract.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
-  typedRouter[method](route.contract.path, ...route.handlers);
+  at.router[method](route.contract.path, ...route.handlers);
   mountedImpls.set(route.contract, (route as unknown as { impl: RouteImpl }).impl);
+}
+
+/**
+ * A Claw route's copy for Claw calling as a user: the same contract and controller at
+ * /internal/claw/user/<area>/..., with the Claw user login instead of the route's own.
+ */
+function mountClawUser(contract: AnyRouteContract, impl: RouteImpl): void {
+  const path = clawUserPath(contract.path);
+  if (!path) return;
+  const copy = { ...contract, path, key: `${contract.method} ${path}` } as AnyRouteContract;
+  if (!registerContract(copy, '')) return;
+  const method = copy.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
+  clawUserRouter[method](path, ...build(copy, { ...impl, auth: 'claw-user' }).handlers);
 }
 
 /** A typed route's answer for another caller of the same API: status, the shaped body, headers. */
 export type TypedAnswer = { status: number; body: unknown; headers?: Record<string, string> };
 
 /**
+ * A mounted typed route's rate limit, for another caller of the same route (the SDK dispatcher),
+ * which runs it as Express middleware before `callTyped`. Undefined when the route has none.
+ */
+export function typedRateLimit(contract: AnyRouteContract): RequestHandler | undefined {
+  return mountedImpls.get(contract)?.rateLimit;
+}
+
+/**
+ * express-rate-limit's `handler` for a typed route's limiter: the limiter's own 429 answer, unless
+ * the request's other caller set `res.locals.onRateLimited` (the SDK API, which answers in its
+ * own error envelope).
+ */
+export const rateLimitRefusal = (_req: Request, res: Response, next: NextFunction, options: { statusCode: number; message: unknown }): void => {
+  const onRateLimited = (res.locals as { onRateLimited?: (next: NextFunction) => void }).onRateLimited;
+  if (onRateLimited) {
+    onRateLimited(next);
+    return;
+  }
+  res.status(options.statusCode).send(options.message);
+};
+
+/**
  * Runs a mounted typed route's own steps for another caller of the same API (the SDK
  * dispatcher), so the two cannot drift: the request check, the route's access checks (its
  * routers' included), its controller, and the answer check. The caller has already logged the
  * user in and passes the raw params, query and body. A ContractError is the route's refusal.
+ * A workspace-scoped route is scoped here as it is when mounted.
  *
- * Not for routes with encrypted fields (their encryption pipeline is Express middleware) or for
- * app-token routes (`app`, `slack-app`): those throw, so they fail loudly instead of running
- * without their steps.
+ * Not for routes with encrypted fields (their encryption pipeline is Express middleware), for
+ * app-token routes (`app`, `slack-app`), or for the SAM login: those throw, so
+ * they fail loudly instead of running without their steps. Nor for a route with a rate limit
+ * unless the caller ran it first (`typedRateLimit`) and says so with `rateLimited`.
  */
-export async function callTyped(contract: AnyRouteContract, req: Request, raw: RequestParts): Promise<TypedAnswer> {
+export function callTyped(
+  contract: AnyRouteContract,
+  req: Request,
+  raw: RequestParts,
+  options: { rateLimited?: boolean } = {},
+): Promise<TypedAnswer> {
+  return runWithRoute(contract.key, () => callTypedRoute(contract, req, raw, options));
+}
+
+async function callTypedRoute(
+  contract: AnyRouteContract,
+  req: Request,
+  raw: RequestParts,
+  options: { rateLimited?: boolean },
+): Promise<TypedAnswer> {
   const impl = mountedImpls.get(contract);
   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
+  if (impl.rateLimit && !options.rateLimited) {
+    throw new Error(`[api] ${contract.key} has a rate limit; run typedRateLimit(contract) before callTyped and pass rateLimited`);
+  }
   if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
   if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
+  if (impl.auth !== 'session' && impl.auth !== 'public') {
+    throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
+  }
+  if (impl.rawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
+  if (impl.workspaceScoped) workspaceScopedRoute(req, undefined as never, () => undefined);
 
   const parts = checkRequest(contract, raw, impl.invalidRequest);
   const input: CheckInput<AnyRouteContract> = {
@@ -762,19 +1111,34 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
     headers: req.headers,
     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
     protocol: req.protocol,
+    transitCaller: transitCaller(req),
   };
   const access = impl.checks ? await runChecks(impl.checks, input) : {};
   const { reply, state } = newReply(contract);
-  const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
+  const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, rawBody: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
   // The SDK answers JSON only: a redirect, a page or a cookie would be lost, so it fails loudly.
-  if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || state.cookies.length > 0) {
-    throw new Error(`[api] ${contract.key} answered a redirect, a page, a file or cookies; callTyped serves JSON answers only`);
+  if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || result instanceof StreamAnswer || state.cookies.length > 0) {
+    throw new Error(`[api] ${contract.key} answered a redirect, a page, a file, a stream or cookies; callTyped serves JSON answers only`);
   }
+  // The answer step, as sendJson: the caller sends this body as it is.
+  const answer = await answerForCaller(req, shapeAnswer(contract, result));
+  if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
   return {
     status: state.status,
-    body: shapeAnswer(contract, result),
+    body: answer.body,
     ...(Object.keys(state.headers).length > 0 ? { headers: state.headers } : {}),
   };
+}
+
+/**
+ * A typed route's answer step alone (its contract's sealed fields opened, the answer checked,
+ * then re-encrypted for the caller), for an Express handler that answers with the same contract
+ * where callTyped cannot run the route (the SDK's multipart upload: callTyped has no files).
+ */
+export async function answerAsContract(contract: AnyRouteContract, req: Request, result: unknown): Promise<unknown> {
+  const answer = await runWithRoute(contract.key, () => answerForCaller(req, shapeAnswer(contract, result)));
+  if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
+  return answer.body;
 }
 
 // ─── Controllers and the routes file ────────────────────────────────────────────
@@ -822,7 +1186,7 @@ export function controller(contract: AnyRouteContract, optionsOrFn: unknown, may
  */
 export type GroupDefaults = {
   checks?: AccessChecks;
-  invalidRequest?: () => ContractError;
+  invalidRequest?: InvalidRequest;
   /** Whether the group's routes are mounted at all, decided once at startup (see ControllerOptions.enabled). */
   enabled?: () => boolean;
   /** Every route in the group acts for the workspace (see ControllerOptions.workspaceScoped). */
@@ -893,14 +1257,18 @@ function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: G
     auth,
     workspaceScoped: merged.workspaceScoped,
     upload: options.upload,
+    rateLimit: options.rateLimit,
+    rawBody: options.rawBody,
+    bodyLimit: options.bodyLimit,
     encryption: options.encryption,
+    encryptAnswer: options.encryptAnswer,
     checks: merged.checks,
     invalidRequest: merged.invalidRequest,
     run: ctrl.fn as RouteImpl['run'] };
 }
 
 /** Builds and mounts every route of `table`, in table order, with its groups' settings and its login from the auth map. */
-function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, where: string): void {
+function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, where: string, at: Mounting): void {
   let entries = node as Record<string, unknown>;
   let defaults = inherited;
   while (isGroupNode(entries)) {
@@ -914,24 +1282,32 @@ function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, w
     const entry = entries?.[name];
     if (!entry) throw new Error(`[api] the routes file has no entry for ${where}.${name}`);
     if ((contractOrTable as { kind?: unknown }).kind !== 'ROUTE') {
-      mountTree(contractOrTable as RouteTable, entry, defaults, `${where}.${name}`);
+      mountTree(contractOrTable as RouteTable, entry, defaults, `${where}.${name}`, at);
       continue;
     }
     const contract = contractOrTable as AnyRouteContract;
     if (!isController(entry) || entry.contract !== contract) {
       throw new Error(`[api] ${where}.${name}: the routes file must place the controller made for this route, controller(${where}.${name}, …)`);
     }
-    const routeAuth = apiAuth.of(contract);
-    if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in the API's auth map (packages/shared/src/api/index.ts)`);
+    const routeAuth = at.auth.of(contract);
+    if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in its auth map (packages/spec/src/contract/api/index.ts, packages/spec/src/contract/internal-api/index.ts)`);
     const enabled = (entry.options as { enabled?: () => boolean }).enabled;
     if (enabled && !enabled()) continue;
-    mount(build(contract, implOf(entry, routeAuth, defaults)));
+    const impl = implOf(entry, routeAuth, defaults);
+    mount(build(contract, impl), at);
+    // The API's Claw routes only: the internal API has no Claw user copies.
+    if (at.router === typedRouter) mountClawUser(contract, impl);
   }
 }
 
 /** Mounts the whole routes file. Called once, at startup. */
 export function mountApi(implemented: ImplementedApi): void {
-  mountTree(implemented.api, implemented.tree, {}, 'api');
+  mountTree(implemented.api, implemented.tree, {}, 'api', { router: typedRouter, prefix: API_PREFIX, auth: apiAuth });
+}
+
+/** Mounts the internal API's routes file (`/internal/...`, the app's root). Called once, at startup. */
+export function mountInternalApi(implemented: ImplementedApi): void {
+  mountTree(implemented.api, implemented.tree, {}, 'internalApi', { router: internalTypedRouter, prefix: INTERNAL_API_PREFIX, auth: internalAuth });
 }
 
 /** Mount one controller outside the routes file (tests), with its login given here. */
@@ -939,8 +1315,13 @@ export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth
   mount(build(ctrl.contract, implOf(ctrl as unknown as Controller<AnyRouteContract>, auth, {})));
 }
 
-/** createApp only: mounts the typed router at /api. */
+/**
+ * createApp only: mounts the typed routers, the API's at /api, and the internal API's and the
+ * Claw user routes (/internal/claw/user/...) at the root.
+ */
 export function mountTypedRoutes(app: Application): void {
   app.use('/api', typedRouter);
+  app.use(internalTypedRouter);
+  app.use(clawUserRouter);
 }
 

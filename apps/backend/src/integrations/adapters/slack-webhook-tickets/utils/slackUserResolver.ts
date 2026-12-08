@@ -1,7 +1,6 @@
 import { UserRepository } from '../../../../database/repositories/users';
+import { AuthProvider, ChannelScopeType } from '@xyne/shared';
 import {
-  AuthProvider,
-  ChannelScopeType,
   NO_SLACK_MENTION_TARGETS,
   applySlackMentions,
   findSlackMentionIds,
@@ -10,7 +9,7 @@ import {
   type SlackMentionIds,
   type SlackMentionTargets,
   type SlackUserTarget,
-} from '@xyne/shared';
+} from '@xyne/transform';
 import { UserGroupRepository } from '../../../../database/repositories/userGroups';
 import { ChannelRepository } from '../../../../database/repositories/channelRepository';
 import { DatabaseClient } from '../../../../database/client';
@@ -44,7 +43,7 @@ function buildTokenFallbackList(primaryToken: string): string[] {
 }
 
 // Moved to @xyne/shared (src/slack/mentions.ts); re-exported for existing importers.
-export { extractAllSlackIds, extractAllSlackChannelIds } from '@xyne/shared';
+export { extractAllSlackIds, extractAllSlackChannelIds } from '@xyne/transform';
 
 export interface SlackUserInfo {
   id: string;

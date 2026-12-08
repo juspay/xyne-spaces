@@ -3,7 +3,7 @@
  * Hardcoded per-desk-channel metrics (FRT, RT, CSAT, counts, priority,
  * activity), computed from ticket_activities. The dashboard endpoints are
  * gated on the per-desk metricsEnabled preference so desks that never opted in
- * cost nothing; the agent-facing query endpoint is not (see queryMetrics).
+ * cost nothing; the agent-facing query endpoint is not (see query).
  *
  * Access rule: no exemptions — every caller, agent or human, must be the
  * desk owner, a channel admin, or meet the desk's metricsMinAccess SUPPORT
@@ -13,16 +13,17 @@
  */
 
 import { Request, Response } from 'express';
-import { z } from 'zod';
 import { deskMetricsRepository } from '../database/repositories/deskMetricsRepository.js';
 import { EmailChannelPreferenceRepository } from '../database/repositories/emailChannelPreferenceRepository.js';
 import { ChannelRepository } from '../database/repositories/channelRepository.js';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository.js';
 import {
-  assertChannelMembership,
+  assertChannelMembershipOf,
   canViewDeskInsights,
   getSupportAccessTypes,
 } from '@/utils/channelMembership';
+import { ContractError } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 import {
   aggregateDeskMetrics,
   fillDeskMetrics,
@@ -41,6 +42,7 @@ import {
   TicketPriority,
   WorkspaceRole,
 } from '@xyne/shared';
+import { type api, type RouteBody } from '@xyne/spec';
 import type {
   DeskMetricKey,
   DeskMetricsAggregateResponse,
@@ -61,50 +63,20 @@ const MAX_CUSTOM_RANGE_DAYS = 90;
 // 90-day selection spans a hair under 90 * DAY_MS + the trailing day.
 const MAX_CUSTOM_RANGE_MS = (MAX_CUSTOM_RANGE_DAYS + 1) * DAY_MS;
 
-/** Cap on cohort rows the agent surface will return in one call. */
-const MAX_TICKET_ROWS = 50;
-
-/** Each requested field is a GROUP BY over the cohort's form values. */
-const MAX_BREAKDOWN_FIELDS = 5;
-
-const queryBodySchema = z
-  .object({
-    channelIds: z.array(z.string().min(1)).min(1).max(DESK_METRICS_MAX_AGGREGATE_DESKS),
-    timeRange: z.string().min(1).optional(),
-    lastDays: z.number().int().positive().max(MAX_CUSTOM_RANGE_DAYS).optional(),
-    metrics: z.array(z.enum(DESK_METRIC_KEYS)).min(1).optional(),
-    includeTickets: z.number().int().nonnegative().max(MAX_TICKET_ROWS).optional(),
-    customFieldBreakdown: z.array(z.string().min(1)).max(MAX_BREAKDOWN_FIELDS).optional(),
-    assigneeIds: z.array(z.string().min(1)).optional(),
-    stageNames: z.array(z.string().min(1)).optional(),
-    priorities: z.array(z.nativeEnum(TicketPriority)).optional(),
-    userGroupIds: z.array(z.string().min(1)).optional(),
-    tagValues: z.array(z.string().min(1)).optional(),
-    aiCategories: z.array(z.string().min(1)).optional(),
-    aiSubCategories: z.array(z.string().min(1)).optional(),
-    customFieldFilter: z
-      .object({
-        keys: z.array(z.string().min(1)).min(1),
-        perKeyFilters: z
-          .record(z.string(), 
-            z.object({
-              values: z.array(z.string()).optional(),
-              textTerms: z.array(z.string().min(1)).optional(),
-            }),
-          )
-          .optional(),
-      })
-      .optional(),
-  })
-  .strict();
+/** The agent-facing query's checked body (its contract: api.deskMetrics.claw.query). */
+type DeskMetricsQueryBody = RouteBody<typeof api.deskMetrics.claw.query>;
 
 type CustomFieldFilterArg = {
   keys: string[];
   perKeyFilters?: Record<string, { values?: string[]; textTerms?: string[] }>;
 };
 
-const getStringQueryParam = (req: Request, name: string): string | undefined => {
-  const value = req.query[name];
+type MetricsQuery = Record<string, unknown>;
+/** The caller as the metrics handlers need it (the typed route's user, or req.user). */
+type MetricsCaller = { id?: string; workspaceId?: string; role?: string } | undefined;
+
+const getStringQueryParam = (query: MetricsQuery, name: string): string | undefined => {
+  const value = query[name];
   return typeof value === 'string' ? value : undefined;
 };
 
@@ -114,7 +86,7 @@ export class DeskMetricsController {
   private channelParticipantRepo = new ChannelParticipantRepository();
 
   private parseMetricsQuery(
-    req: Request,
+    req: MetricsQuery,
   ):
     | {
         ok: true;
@@ -265,74 +237,80 @@ export class DeskMetricsController {
     });
   }
 
-  private guestVisibilityFor(req: Request, preference: { metricsGuestVisibility?: string | null }) {
-    return req.user?.role === WorkspaceRole.GUEST
+  private guestVisibilityFor(user: MetricsCaller, preference: { metricsGuestVisibility?: string | null }) {
+    return user?.role === WorkspaceRole.GUEST
       ? parseDeskMetricsGuestVisibility(preference.metricsGuestVisibility)
       : undefined;
   }
 
-  getMetrics = async (req: Request, res: Response): Promise<void> => {
-    const { channelId } = req.params;
-
+  /** GET /channels/:channelId/metrics (typed route; the SDK dispatcher calls it too). */
+  async metrics(input: { params: { channelId: string }; query: MetricsQuery; user: MetricsCaller }): Promise<DeskMetricsResponse> {
+    const { channelId } = input.params;
     try {
-      const access = await assertChannelMembership(req, channelId);
-      if (!access.ok) {
-        res.status(access.status).json({ error: access.error });
-        return;
-      }
+      const access = await assertChannelMembershipOf(input.user, channelId);
+      if (!access.ok) throw new ContractError(access.status, { error: access.error });
 
       const preference = await this.preferenceRepo.findByChannelId(channelId);
-      if (!preference?.metricsEnabled) {
-        res.status(403).json({ error: 'Metrics are not enabled for this desk' });
-        return;
-      }
+      if (!preference?.metricsEnabled) throw new ContractError(403, { error: 'Metrics are not enabled for this desk' });
 
       // Guests keep trend-only metrics (XYNE-63224); everyone else manages the desk.
-      const isGuestUser = req.user?.role === WorkspaceRole.GUEST;
-      if (
-        !isGuestUser &&
-        !(await canViewDeskInsights(channelId, access.userId, preference.ownerUserId))
-      ) {
-        res.status(403).json({ error: 'Only the desk owner or a channel admin can view metrics for this desk' });
-        return;
+      const isGuestUser = input.user?.role === WorkspaceRole.GUEST;
+      if (!isGuestUser && !(await canViewDeskInsights(channelId, access.userId, preference.ownerUserId))) {
+        throw new ContractError(403, { error: 'Only the desk owner or a channel admin can view metrics for this desk' });
       }
 
-      const query = this.parseMetricsQuery(req);
-      if (!query.ok) {
-        res.status(400).json({ error: query.error });
-        return;
-      }
+      const query = this.parseMetricsQuery(input.query);
+      if (!query.ok) throw new ContractError(400, { error: query.error });
 
       const metrics = await this.metricsForChannel(channelId, preference, query);
-      res.json({ ...metrics, guestVisibility: this.guestVisibilityFor(req, preference) });
+      return { ...metrics, guestVisibility: this.guestVisibilityFor(input.user, preference) };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[DeskMetrics] Failed to compute metrics', { channelId, error });
-      res.status(500).json({ error: 'Failed to compute desk metrics' });
+      throw new ContractError(500, { error: 'Failed to compute desk metrics' });
     }
-  };
+  }
 
   /**
-   * GET /desk-metrics/desks
+   * GET /desk-metrics/claw/desks (the dashboard's GET /desk-metrics/desks is
+   * typed: api/desk-metrics/desk-metrics.controller.ts, on managedDesks).
    * No exemptions: every caller (agent or human, on either mount) is trimmed
    * to the desks they manage.
    */
+  async desks(input: { user: MetricsCaller }): Promise<DeskMetricsDeskListResponse> {
+    const userId = input.user?.id;
+    const workspaceId = input.user?.workspaceId;
+    if (!userId || !workspaceId) throw new ContractError(401, { error: 'Authentication required' });
+    try {
+      const desks = await deskMetricsRepository.listAccessibleDesks(workspaceId, userId);
+      return { desks: await this.filterToManagedDesks(desks, userId) };
+    } catch (error) {
+      logger.error('[DeskMetrics] Failed to list desks', { error });
+      throw new ContractError(500, { error: 'Failed to list desks' });
+    }
+  }
+
   listDesks = async (req: Request, res: Response): Promise<void> => {
     try {
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
-      if (!userId || !workspaceId) {
-        res.status(401).json({ error: 'Authentication required' });
+      res.json(await this.desksFor(req.user));
+    } catch (error) {
+      if (error instanceof ContractError) {
+        res.status(error.status).json(error.body);
         return;
       }
-
-      let desks = await deskMetricsRepository.listAccessibleDesks(workspaceId, userId);
-      desks = await this.filterToManagedDesks(desks, userId);
-      res.json({ desks } satisfies DeskMetricsDeskListResponse);
-    } catch (error) {
       logger.error('[DeskMetrics] Failed to list desks', { error });
       res.status(500).json({ error: 'Failed to list desks' });
     }
   };
+
+  /** The desks the user manages (listDesks, and the agent-facing GET /desk-metrics/claw/desks). */
+  async desksFor(user: AuthenticatedUser | undefined): Promise<DeskMetricsDeskListResponse> {
+    const userId = user?.id;
+    const workspaceId = user?.workspaceId;
+    if (!userId || !workspaceId) throw new ContractError(401, { error: 'Authentication required' });
+    const desks = await deskMetricsRepository.listAccessibleDesks(workspaceId, userId);
+    return { desks: await this.filterToManagedDesks(desks, userId) };
+  }
 
   /** Keep only desks the user can view insights for. */
   private async filterToManagedDesks(
@@ -355,25 +333,13 @@ export class DeskMetricsController {
   }
 
   /**
-   * POST /desk-metrics/claw/query
+   * POST /desk-metrics/claw/query (typed: api/desk-metrics/claw), with the checked body.
+   * Refusals are thrown ContractErrors.
    */
-  queryMetrics = async (req: Request, res: Response): Promise<void> => {
+  async query(user: AuthenticatedUser | undefined, body: DeskMetricsQueryBody): Promise<DeskMetricsQueryResponse> {
     try {
-      const parsed = queryBodySchema.safeParse(req.body ?? {});
-      if (!parsed.success) {
-        res.status(400).json({
-          error: `Invalid request: ${parsed.error.issues
-            .map(i => `${i.path.join('.') || 'body'}: ${i.message}`)
-            .slice(0, 3)
-            .join('; ')}`,
-        });
-        return;
-      }
-      const body = parsed.data;
-
       if (body.timeRange && body.lastDays !== undefined) {
-        res.status(400).json({ error: 'Provide either timeRange or lastDays, not both.' });
-        return;
+        throw new ContractError(400, { error: 'Provide either timeRange or lastDays, not both.' });
       }
 
       const channelIds = [...new Set(body.channelIds)];
@@ -389,12 +355,10 @@ export class DeskMetricsController {
         !Number.isFinite(toMs) ||
         fromMs > toMs
       ) {
-        res.status(400).json({ error: 'Invalid timeRange. Use startMs_endMs' });
-        return;
+        throw new ContractError(400, { error: 'Invalid timeRange. Use startMs_endMs' });
       }
       if (toMs - fromMs > MAX_CUSTOM_RANGE_MS) {
-        res.status(400).json({ error: `Time range cannot exceed ${MAX_CUSTOM_RANGE_DAYS} days` });
-        return;
+        throw new ContractError(400, { error: `Time range cannot exceed ${MAX_CUSTOM_RANGE_DAYS} days` });
       }
 
       const includeTickets = body.includeTickets ?? 0;
@@ -415,7 +379,7 @@ export class DeskMetricsController {
 
       // No exemptions: every caller — agent or human, whatever token it
       // carries — must manage each requested desk (owner or channel admin).
-      const userId = req.user?.id;
+      const userId = user?.id;
       let adminChannelIds = new Set<string>();
       let ownedChannelIds = new Set<string>();
       let minAccessByChannel = new Map<string, string | null>();
@@ -443,7 +407,7 @@ export class DeskMetricsController {
       // Sequential, matching getAggregateMetrics — bounds peak DB connections.
       for (const channelId of channelIds) {
         try {
-          const access = await assertChannelMembership(req, channelId);
+          const access = await assertChannelMembershipOf(user, channelId);
           if (!access.ok) {
             skipped.push({ channelId, reason: access.status === 404 ? 'not_found' : 'forbidden' });
             continue;
@@ -503,7 +467,7 @@ export class DeskMetricsController {
         const hasError = skipped.some(desk => desk.reason === 'error');
         const hasForbidden = skipped.some(desk => desk.reason === 'forbidden');
         const status = hasError ? 500 : hasForbidden ? 403 : 404;
-        res.status(status).json({
+        throw new ContractError(status, {
           error: hasError
             ? 'Failed to compute desk metrics'
             : hasForbidden
@@ -511,7 +475,6 @@ export class DeskMetricsController {
               : 'No such desk. Check the channelId, or list the available desks first.',
           skipped,
         });
-        return;
       }
 
       // Aggregate even for a single desk so the merge path is exercised
@@ -552,12 +515,13 @@ export class DeskMetricsController {
         ),
       };
 
-      res.json(response);
+      return response;
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[DeskMetrics] Failed to run metrics query', { error });
-      res.status(500).json({ error: 'Failed to compute desk metrics' });
+      throw new ContractError(500, { error: 'Failed to compute desk metrics' });
     }
-  };
+  }
 
   private parseFrtStageNames(preference: { frtStageNames?: string | null }): string[] {
     try {
@@ -686,8 +650,9 @@ export class DeskMetricsController {
     return notes;
   }
 
-  getAggregateMetrics = async (req: Request, res: Response): Promise<void> => {
-    const rawIds = getStringQueryParam(req, 'channelIds') ?? '';
+  /** GET /desk-metrics/aggregate?channelIds=a,b (typed route; the SDK dispatcher calls it too). */
+  async aggregate(input: { query: MetricsQuery; user: MetricsCaller }): Promise<DeskMetricsAggregateResponse> {
+    const rawIds = getStringQueryParam(input.query, 'channelIds') ?? '';
     const channelIds = [
       ...new Set(
         rawIds
@@ -697,25 +662,14 @@ export class DeskMetricsController {
       ),
     ];
 
-    if (channelIds.length === 0) {
-      res.status(400).json({ error: 'channelIds is required (comma-separated)' });
-      return;
-    }
+    if (channelIds.length === 0) throw new ContractError(400, { error: 'channelIds is required (comma-separated)' });
     if (channelIds.length > DESK_METRICS_MAX_AGGREGATE_DESKS) {
-      res
-        .status(400)
-        .json({
-          error: `Cannot aggregate more than ${DESK_METRICS_MAX_AGGREGATE_DESKS} desks at once`,
-        });
-      return;
+      throw new ContractError(400, { error: `Cannot aggregate more than ${DESK_METRICS_MAX_AGGREGATE_DESKS} desks at once` });
     }
 
     try {
-      const query = this.parseMetricsQuery(req);
-      if (!query.ok) {
-        res.status(400).json({ error: query.error });
-        return;
-      }
+      const query = this.parseMetricsQuery(input.query);
+      if (!query.ok) throw new ContractError(400, { error: query.error });
 
       const contributions: DeskMetricsContribution[] = [];
       const skipped: DeskMetricsSkippedDesk[] = [];
@@ -724,8 +678,8 @@ export class DeskMetricsController {
       // Guests skip role checks. Other callers get ONE batched
       // lookup for admin + owned desks rather than a per-desk findParticipant
       // round-trip in the loop below.
-      const isGuestUser = req.user?.role === WorkspaceRole.GUEST;
-      const userId = req.user?.id;
+      const isGuestUser = input.user?.role === WorkspaceRole.GUEST;
+      const userId = input.user?.id;
       let adminChannelIds = new Set<string>();
       let ownedChannelIds = new Set<string>();
       let supportAccessTypes: string[] = [];
@@ -740,7 +694,7 @@ export class DeskMetricsController {
       // Keep per-desk fan-out sequential to bound peak DB connections.
       for (const channelId of channelIds) {
         try {
-          const access = await assertChannelMembership(req, channelId);
+          const access = await assertChannelMembershipOf(input.user, channelId);
           if (!access.ok) {
             skipped.push({
               channelId,
@@ -767,7 +721,7 @@ export class DeskMetricsController {
 
           const channel = await this.channelRepo.findById(channelId);
           const metrics = await this.metricsForChannel(channelId, preference, query);
-          guestVisibility ??= this.guestVisibilityFor(req, preference);
+          guestVisibility ??= this.guestVisibilityFor(input.user, preference);
           contributions.push({ channelId, channelName: channel?.name ?? null, metrics });
         } catch (error) {
           logger.error('[DeskMetrics] Aggregate: desk failed, skipping', { channelId, error });
@@ -777,27 +731,19 @@ export class DeskMetricsController {
 
       if (contributions.length === 0) {
         if (skipped.some(desk => desk.reason === 'error')) {
-          res.status(500).json({
-            error: 'Failed to compute desk metrics',
-            skipped,
-          });
-          return;
+          throw new ContractError(500, { error: 'Failed to compute desk metrics', skipped });
         }
-
-        res.status(403).json({
-          error: 'None of the selected desks have metrics available',
-          skipped,
-        });
-        return;
+        throw new ContractError(403, { error: 'None of the selected desks have metrics available', skipped });
       }
 
       const aggregate = aggregateDeskMetrics(contributions);
-      res.json({ ...aggregate, skipped, guestVisibility } satisfies DeskMetricsAggregateResponse);
+      return { ...aggregate, skipped, guestVisibility } satisfies DeskMetricsAggregateResponse;
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[DeskMetrics] Failed to compute aggregate metrics', { channelIds, error });
-      res.status(500).json({ error: 'Failed to compute desk metrics' });
+      throw new ContractError(500, { error: 'Failed to compute desk metrics' });
     }
-  };
+  }
 }
 
 export const deskMetricsController = new DeskMetricsController();

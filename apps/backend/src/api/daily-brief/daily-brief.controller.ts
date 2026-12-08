@@ -1,6 +1,17 @@
-import { api } from '@xyne/shared';
-import { ContractError, controller } from '@/framework/api';
-import { getDailyBriefConfig, getDailyBriefSettings, saveDailyBriefConfig, saveDailyBriefSettings } from '@/services/clawAgentService';
+import { api } from '@xyne/spec';
+import { ContractError, controller, stream } from '@/framework/api';
+import {
+  getDailyBriefByDate,
+  getDailyBriefConfig,
+  getDailyBriefDates,
+  getDailyBriefHistory,
+  getDailyBriefSettings,
+  getLatestDailyBrief,
+  postDailyBriefSwitched,
+  regenerateDailyBriefStream,
+  saveDailyBriefConfig,
+  saveDailyBriefSettings,
+} from '@/services/clawAgentService';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 
@@ -65,4 +76,88 @@ export const saveSettings = controller(api.dailyBrief.settingsSet, async (input)
   } catch (error) {
     throw failure(error, '[DailyBrief] Error saving settings:', 'Failed to save daily brief settings');
   }
+});
+
+/** A `?limit=` the brief lists accept: a finite number, else none. */
+function limitOf(raw: string | undefined): number | undefined {
+  const limit = Number(raw);
+  return Number.isFinite(limit) ? limit : undefined;
+}
+
+/** GET /daily-brief/latest: today's stored brief (or the most recent one). */
+export const latest = controller(api.dailyBrief.latest, async (input) => {
+  const userId = userIdOf(input.user);
+  try {
+    return unwrap(await getLatestDailyBrief(input, userId));
+  } catch (error) {
+    throw failure(error, '[DailyBrief] Error fetching latest brief:', 'Failed to load daily brief');
+  }
+});
+
+/** GET /daily-brief/history?limit= : the user's recent briefs, newest first. */
+export const history = controller(api.dailyBrief.history, async (input) => {
+  const userId = userIdOf(input.user);
+  try {
+    return unwrap(await getDailyBriefHistory(input, userId, limitOf(input.query.limit)));
+  } catch (error) {
+    throw failure(error, '[DailyBrief] Error fetching history:', 'Failed to load daily brief history');
+  }
+});
+
+/** GET /daily-brief/dates?limit= : the days the user has briefs for (date and status only). */
+export const dates = controller(api.dailyBrief.dates, async (input) => {
+  const userId = userIdOf(input.user);
+  try {
+    return unwrap(await getDailyBriefDates(input, userId, limitOf(input.query.limit)));
+  } catch (error) {
+    throw failure(error, '[DailyBrief] Error fetching dates:', 'Failed to load daily brief dates');
+  }
+});
+
+/** GET /daily-brief/by-date/:date : the stored brief for one YYYY-MM-DD day. claw-auth's status is passed through. */
+export const byDate = controller(api.dailyBrief.byDate, async (input, reply) => {
+  const userId = userIdOf(input.user);
+  try {
+    const { status, json } = await getDailyBriefByDate(input, userId, input.params.date);
+    const payload = unwrap(json);
+    if (status >= 400) throw new ContractError(status, payload as { error: string });
+    reply.status(status);
+    return payload;
+  } catch (error) {
+    throw failure(error, '[DailyBrief] Error fetching brief by date:', 'Failed to load daily brief');
+  }
+});
+
+/** POST /daily-brief/switched: beacon, the user switched to another brief. 204, no body. */
+export const switched = controller(api.dailyBrief.switched, async (input, reply) => {
+  const userId = userIdOf(input.user);
+  try {
+    const source = typeof input.body.source === 'string' ? input.body.source : 'history_menu';
+    const status = await postDailyBriefSwitched(input, userId, source);
+    if (status !== 204) throw new ContractError(500, { error: 'Failed to record brief switch' });
+    reply.status(204);
+    return null;
+  } catch (error) {
+    throw failure(error, '[DailyBrief] Error recording brief switch:', 'Failed to record brief switch');
+  }
+});
+
+/** POST /daily-brief/regenerate: SSE, re-run + overwrite today's brief. */
+export const regenerate = controller(api.dailyBrief.regenerate, async (input) => {
+  const userId = userIdOf(input.user);
+  return stream(async (res) => {
+    const abort = new AbortController();
+    res.req.on('close', () => abort.abort());
+    try {
+      await regenerateDailyBriefStream(input, res, userId, { signal: abort.signal });
+    } catch (error) {
+      logger.error('[DailyBrief] Error regenerating brief:', error);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to regenerate daily brief' });
+      } else if (!res.writableEnded) {
+        res.write(`event: error\ndata: ${JSON.stringify({ message: 'Failed to regenerate daily brief' })}\n\n`);
+        res.end();
+      }
+    }
+  });
 });

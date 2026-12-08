@@ -1,7 +1,20 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { Ai01, PlusDefault } from '@xyne/icons';
+import { Ai01, PluginAddonDefault } from '@xyne/icons';
 import { Tooltip } from '@/components/ui/Tooltip/Tooltip';
-import { disableEntry, enableEntry, isEntryEnabled, type McpSelection } from './mcpCatalog';
+import {
+  CapabilitySection,
+  SuggestedRow,
+  toolCountMeta,
+  type CapabilityItem,
+} from '../CapabilitySection';
+import {
+  disableEntry,
+  enableEntry,
+  humanizeToolName,
+  isEntryEnabled,
+  selectedTools,
+  type McpSelection,
+} from './mcpCatalog';
 import { BrowseMcpsDialog } from './BrowseMcpsDialog';
 import { DotGridLoader } from './DotGridLoader';
 import { McpChip } from './McpChip';
@@ -13,6 +26,8 @@ interface McpCapabilityRowProps {
   onSelectionChange: (next: McpSelection) => void;
   suggestContext: { systemPrompt: string; description: string };
   showSuggestions?: boolean;
+  shown?: boolean;
+  openSignal?: number;
 }
 
 export function McpCapabilityRow({
@@ -20,6 +35,8 @@ export function McpCapabilityRow({
   onSelectionChange,
   suggestContext,
   showSuggestions = true,
+  shown,
+  openSignal,
 }: McpCapabilityRowProps): ReactElement {
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseSlug, setBrowseSlug] = useState<string | null>(null);
@@ -90,66 +107,69 @@ export function McpCapabilityRow({
     );
   };
 
+  const openBrowse = (slug: string | null): void => {
+    setBrowseSlug(slug);
+    setBrowseOpen(true);
+  };
+
+  // Each app says which of its tools are on, so picking three of forty never reads as all forty.
+  const items = selectedEntries.map((entry): CapabilityItem => {
+    const picked = selectedTools(selection, entry);
+    return {
+      key: entry.slug,
+      iconType: entry.iconType,
+      name: entry.label,
+      meta: toolCountMeta(picked.length, entry.tools.length),
+      tools: picked.map(tool => ({
+        key: tool.slug,
+        name: humanizeToolName(tool.name),
+        description: tool.description,
+      })),
+      edit: { label: 'Change tools', onClick: () => openBrowse(entry.slug) },
+    };
+  });
+
+  // Suggestions sit under the chips; "none matched" only shows after a run.
+  const suggestionNote =
+    suggestedChips.length > 0 ? (
+      <SuggestedRow>
+        {suggestedChips.map(match => (
+          <McpChip
+            key={`suggested-${match.entry.slug}`}
+            label={match.entry.label}
+            iconType={match.entry.iconType}
+            selected={false}
+            onToggle={() =>
+              onSelectionChange(enableEntry(entries, selection, match.entry, match.tools))
+            }
+          />
+        ))}
+      </SuggestedRow>
+    ) : suggestions.status === 'ready' && suggestions.suggested.length === 0 ? (
+      <p className='text-xs text-muted-foreground'>
+        No app matched this agent — add one yourself from the full list.
+      </p>
+    ) : null;
+
   return (
-    <div className='flex w-full flex-col gap-1.5'>
-      <div className='flex w-full items-center justify-between gap-4'>
-        <div className='flex min-w-0 items-center gap-4'>
-          <div className='flex shrink-0 items-center gap-2'>
-            <span className='text-sm leading-[1.2] tracking-[-0.1px] text-foreground'>MCP</span>
-          </div>
-          {showSuggestions && renderSuggestAction()}
-        </div>
-
-        <button
-          type='button'
-          onClick={() => {
-            setBrowseSlug(null);
-            setBrowseOpen(true);
-          }}
-          aria-label='Browse MCPs'
-          data-track-category='Claw Agents'
-          data-track-name='Create agent v2: browse MCPs'
-          className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-        >
-          <PlusDefault className='size-4' aria-hidden />
-        </button>
-      </div>
-
-      {(selectedEntries.length > 0 || suggestedChips.length > 0) && (
-        <div className='flex flex-wrap items-start gap-2 pt-1'>
-          {selectedEntries.map(entry => (
-            <McpChip
-              key={`selected-${entry.slug}`}
-              label={entry.label}
-              iconType={entry.iconType}
-              selected
-              onOpen={() => {
-                setBrowseSlug(entry.slug);
-                setBrowseOpen(true);
-              }}
-              onToggle={() => onSelectionChange(disableEntry(entries, selection, entry))}
-            />
-          ))}
-          {suggestedChips.map(match => (
-            <McpChip
-              key={`suggested-${match.entry.slug}`}
-              label={match.entry.label}
-              iconType={match.entry.iconType}
-              selected={false}
-              onToggle={() =>
-                onSelectionChange(enableEntry(entries, selection, match.entry, match.tools))
-              }
-            />
-          ))}
-        </div>
-      )}
-
-      {suggestions.status === 'ready' && suggestions.suggested.length === 0 && (
-        <p className='text-xs text-muted-foreground'>
-          No MCP matched this agent — browse the full list to pick one yourself.
-        </p>
-      )}
-
+    <CapabilitySection
+      icon={<PluginAddonDefault className='size-4' />}
+      title='MCP'
+      hint='MCP connectors, like GitHub, Jira or Google, that it can read from or act in.'
+      addLabel='Add MCP connector'
+      onAdd={() => openBrowse(null)}
+      trackName='Create agent v2: browse MCPs'
+      emptyLabel='Choose connectors, like GitHub or Jira'
+      items={items}
+      onRemove={item => {
+        const entry = entries.find(candidate => candidate.slug === item.key);
+        if (entry) onSelectionChange(disableEntry(entries, selection, entry));
+      }}
+      shown={shown}
+      openSignal={openSignal}
+      {...(showSuggestions ? { headerAction: renderSuggestAction() } : {})}
+      below={suggestionNote}
+    >
       <BrowseMcpsDialog
         open={browseOpen}
         onOpenChange={next => {
@@ -167,6 +187,6 @@ export function McpCapabilityRow({
         onSelectionChange={onSelectionChange}
         suggested={suggestions.suggested}
       />
-    </div>
+    </CapabilitySection>
   );
 }

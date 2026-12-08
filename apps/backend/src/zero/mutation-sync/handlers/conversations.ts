@@ -2,7 +2,7 @@ import type { Transaction } from '@rocicorp/zero';
 import { Schema } from '@xyne/shared';
 import { zql } from '../../queries';
 import { BaseMutationSyncHandler } from '../base-handler';
-import { composeInitialMessageMd, composeParentMessageMd } from '../composeMd';
+import { composeInitialMessageMd, composeParentMessageMd } from '../conversationMd';
 
 export class ConversationsMutationSyncHandler extends BaseMutationSyncHandler {
   async onInsert(args: unknown, tx: Transaction<Schema>): Promise<void> {

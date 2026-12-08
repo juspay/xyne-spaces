@@ -4,7 +4,7 @@
  *
  * Whether and when an agent answers is decided by the Spaces backend's proactivity
  * policy, which reads this through the agent list. Any agent whose bot is in a channel
- * that turned it on can answer there; the channel's mode is the only switch.
+ * that turned it on can answer there, unless its owner set `proactivity.enabled` to false.
  *
  * Named agent-proactivity rather than proactive/: that folder is the Gmail open-loops
  * nudge pipeline, a different thing.
@@ -42,10 +42,16 @@ export function readGeneratedCard(agentConfig: unknown): GeneratedCard | null {
   };
 }
 
-/** Empty until the card is written: routing skips an agent with nothing to match on. */
+/** Absent means on, so agents saved before the switch existed are unchanged. */
+export function isProactivityEnabled(agentConfig: unknown): boolean {
+  const raw = isPlainObject(agentConfig) ? agentConfig["proactivity"] : undefined;
+  return !(isPlainObject(raw) && raw["enabled"] === false);
+}
+
+/** Empty until the card is written, or when switched off: routing skips an agent with nothing to match on. */
 export function resolveProactivityConfig(agentConfig: unknown): ProactivityConfig {
   const raw = isPlainObject(agentConfig) ? agentConfig["proactivity"] : undefined;
-  if (!isPlainObject(raw)) return { description: "" };
+  if (!isPlainObject(raw) || !isProactivityEnabled(agentConfig)) return { description: "" };
   return { description: trimmed(raw["description"]) || readGeneratedCard(agentConfig)?.text || "" };
 }
 
@@ -56,6 +62,9 @@ export function validateProactivityConfig(
   const raw = config?.["proactivity"];
   if (raw === undefined || raw === null) return { ok: true };
   if (!isPlainObject(raw)) return { ok: false, error: "proactivity must be an object" };
+  if (raw["enabled"] !== undefined && typeof raw["enabled"] !== "boolean") {
+    return { ok: false, error: "proactivity.enabled must be a boolean" };
+  }
   if (raw["description"] !== undefined && typeof raw["description"] !== "string") {
     return { ok: false, error: "proactivity.description must be a string" };
   }

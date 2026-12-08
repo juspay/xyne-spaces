@@ -7,6 +7,8 @@
 
 import { type GCalEvent, type GCalListResponse } from '@/services/googleCalendarCallStore';
 import { logger } from '@/utils/logger';
+import { sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 
 const TAG = '[CALENDAR_SYNC][GOOGLE][API]';
 
@@ -143,6 +145,46 @@ export async function insertGoogleEvent(
   }
 
   return (await res.json()) as GCalEvent;
+}
+
+/**
+ * Insert (no `eventId`) or patch an event whose body may hold sealed values (a call's title as
+ * `summary`, a whole JSON value): it leaves through the egress gateway (`google-calendar`) when
+ * that is on, direct otherwise. The answer comes back unencrypted, so only `id` and `htmlLink`
+ * are asked for.
+ */
+export async function writeGoogleEventSealed(params: {
+  accessToken: string;
+  body: Record<string, unknown>;
+  eventId?: string;
+  sendUpdates?: GoogleSendUpdates;
+  workspaceId: string;
+}): Promise<Pick<GCalEvent, 'id' | 'htmlLink'>> {
+  const query = new URLSearchParams({ sendUpdates: params.sendUpdates ?? 'none', fields: 'id,htmlLink' });
+  const path = `/calendar/v3/calendars/primary/events${params.eventId ? `/${encodeURIComponent(params.eventId)}` : ''}?${query.toString()}`;
+  const method = params.eventId ? 'PATCH' : 'POST';
+  const authorization = `Bearer ${params.accessToken}`;
+  const res = await sendExternal({
+    direct: { url: `https://www.googleapis.com${path}`, method, headers: { Authorization: authorization } },
+    body: params.body,
+    workspaceId: params.workspaceId,
+    timeoutMs: 30_000,
+    // The answer comes back encrypted for this lane: only its id and link are read, as facts.
+    operation: params.eventId ? 'google-calendar.events.patch' : 'google-calendar.events.insert',
+  });
+  if (params.eventId && (res.status === 404 || res.status === 410)) {
+    throw new GoogleCalendarEventGoneError(params.eventId);
+  }
+  if (res.status < 200 || res.status >= 300) {
+    // The status only: the answer can echo the sealed event.
+    throw new Error(`Google Calendar API ${res.status}`);
+  }
+  const facts = await gatewayAnswerFacts('googleCalendarEvent', res, params.workspaceId);
+  const event: Pick<GCalEvent, 'id' | 'htmlLink'> = {
+    id: facts.id?.externalId ?? undefined,
+    htmlLink: facts.htmlLink?.httpsUrl ?? undefined,
+  };
+  return event;
 }
 
 /**

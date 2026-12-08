@@ -28,11 +28,13 @@
 
 import type { UserMemoryRecord } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
+import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/shared/crypto/canvasBlob";
+import { decryptCanvasBlob } from "./canvasContent.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import {
   interact,
   search,
-  spacesFetchText,
+  spacesFetch,
   type SpacesAuthContext,
 } from "../mcp/servers/xyne-spaces-client.js";
 import { loadEffectiveCredentials } from "../lib/credentials-loader.js";
@@ -288,7 +290,8 @@ interface SpacesCanvasRow {
   title?: string;
   createdBy: string;
   channelId?: string | null;
-  content?: unknown;  // BlockNote JSON
+  content?: CanvasStoredContent | null;
+  workspaceId?: string;
   visibility?: string;
   updatedAt: string;
   /** `{ source, callId, … }` on machine-authored canvases, absent on human ones.
@@ -375,7 +378,14 @@ async function queryUserCanvases(
 
 /** Walk BlockNote JSON content and collect text-node values. Falls back to
  *  a stringified slice if the structure doesn't match BlockNote. */
-function extractCanvasText(content: unknown): string {
+// TODO(claw-enc): move to the claw encryption service
+async function extractCanvasText(row: SpacesCanvasRow, workspaceId: string): Promise<string> {
+  let content: CanvasStoredContent | string | null | undefined = row.content;
+  if (isEncryptedBlob(content)) {
+    content = (await decryptCanvasBlob(row.workspaceId ?? workspaceId, row.id, content)).markdown;
+  } else if (content && typeof content === "object" && "_migrating" in content) {
+    content = content.legacy;
+  }
   if (typeof content === "string") return content;
   if (!content || typeof content !== "object") return "";
   const out: string[] = [];
@@ -423,11 +433,13 @@ async function fetchTranscriptText(
   userId: string,
 ): Promise<string> {
   try {
-    const text = await spacesFetchText(
+    // JSON `{ transcript }`, which the transit proxy can open (see xyne-spaces-tools.ts).
+    const { transcript } = (await spacesFetch(
       `/api/calls/claw/${encodeURIComponent(externalId)}/download-transcript`,
+      undefined,
       auth,
-    );
-    return text.trim();
+    )) as { transcript: string };
+    return transcript.trim();
   } catch (err) {
     const msg = errMsg(err);
     // 403/404 are ordinary — not shared with this user, or not transcribed yet.
@@ -560,18 +572,25 @@ export async function fetchUserCanvases(
     });
   }
 
-  return rows
-    .filter((cv) => !isGeneratedCanvas(cv))
-    .filter((cv) => cv.createdBy === spacesUserId || cv.content)  // safety
-    .map((cv): UserMemoryRecord => ({
-      id: cv.id,
-      type: "canvas",
-      ts: cv.updatedAt,
-      ...(cv.channelId ? { channelId: cv.channelId } : {}),
-      ...(cv.title ? { title: cv.title } : {}),
-      text: extractCanvasText(cv.content).slice(0, MAX_TEXT_CHARS),
-    }))
-    .filter((r) => r.text.trim().length > 0);
+  const records = await Promise.all(
+    rows
+      .filter((cv) => !isGeneratedCanvas(cv))
+      .filter((cv) => cv.createdBy === spacesUserId || cv.content)  // safety
+      .map(async (cv): Promise<UserMemoryRecord> => ({
+        id: cv.id,
+        type: "canvas",
+        ts: cv.updatedAt,
+        ...(cv.channelId ? { channelId: cv.channelId } : {}),
+        ...(cv.title ? { title: cv.title } : {}),
+        text: (
+          await extractCanvasText(cv, auth.workspaceId ?? "").catch((err) => {
+            logger.warn("[user-memory-fetcher] canvas decrypt failed", { canvasId: cv.id, err: errMsg(err) });
+            return "";
+          })
+        ).slice(0, MAX_TEXT_CHARS),
+      })),
+  );
+  return records.filter((r) => r.text.trim().length > 0);
 }
 
 // ─── Estimate (counts only) ─────────────────────────────────────────────

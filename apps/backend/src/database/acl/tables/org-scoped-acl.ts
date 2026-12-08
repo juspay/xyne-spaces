@@ -1,5 +1,6 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
+import type { Db } from '@/database/db';
 
 /**
  * Base for tables keyed by `orgId` rather than `workspaceId`. They carry no `workspaceId`
@@ -15,7 +16,7 @@ abstract class OrgScopedACL<
 > extends BaseQueryACL<TWhereInput, TData> {
   private cached?: string[]
 
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

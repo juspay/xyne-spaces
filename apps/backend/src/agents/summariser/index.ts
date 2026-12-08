@@ -1,26 +1,17 @@
 /**
- * Thread Summarizer Agent using JAF (Juspay Agent Framework)
- * 
- * This agent summarizes thread messages in Xyne Spaces conversations.
- * Supports both regular and streaming execution modes.
+ * Thread Summarizer: summarizes thread / channel / email messages in Xyne Spaces.
+ *
+ * Message bodies are sealed: the user message is built by the summaryPrompt compose
+ * template (HTML stripped next to the plaintext) and goes out as one sealed part through
+ * chatCompletion. A user's custom focus (a sealed recap prompt) is a SealedText part of the system
+ * prompt. chatCompletion does not stream: the stream yields the whole answer once.
  */
 
 import { z } from 'zod';
 
-// Import JAF modules
-import {
-  makeLiteLLMProvider,
-  generateRunId,
-  generateTraceId,
-  run,
-  runStream,
-  type Agent,
-  type RunState,
-  type RunConfig,
-  type Message,
-  type TraceEvent,
-  type Attachment,
-} from '@/agents/llmClient';
+import type { Attachment, Message, TraceEvent } from '@/agents/llmClient';
+import { summaryOutputTemplate, summaryPromptTemplate } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 
 // Import langfuse for prompt management
 import { getPromptFromLangfuse, PROMPT_NAMES } from '../xyne-ai/langfuse/index.js';
@@ -28,6 +19,9 @@ import { getPromptFromLangfuse, PROMPT_NAMES } from '../xyne-ai/langfuse/index.j
 import { logger } from '../../utils/logger.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { sealedText, type SealedText } from '@/services/encryption/egress';
+import { chatCompletionSealed, type ChatCompletionRequest } from '@/services/llm/llmTransport';
 
 // Import and re-export shared types from helpers
 import type { EnhancedEntityMetadata } from '../xyne-ai/tools/helpers.js';
@@ -43,7 +37,10 @@ export interface SummarizerContext {
   readonly summarizationType?: 'thread' | 'channel' | 'searchMessage' | 'recap' | 'emailThread';
   readonly searchQuery?: string; // Added for search message context
   readonly modelName?: string; // CAC-resolved model override
-  readonly customPrompt?: string; // Optional user-defined focus area appended to the base prompt
+  /** Optional user-defined focus area appended to the base prompt (a sealed recap prompt). */
+  readonly customPrompt?: string | UnreadableString;
+  /** The workspace the sealed message bodies belong to (their keys). */
+  readonly workspaceId: string;
 }
 
 /**
@@ -55,7 +52,11 @@ export interface ThreadSummaryInput {
   readonly messageIdMapping?: Map<number, string>;  // 1-based index to messageId mapping for citations (legacy)
   readonly conversationIdMapping?: Map<number, string>;  // 1-based index to conversationId mapping (for channel summary, legacy)
   readonly entityMapping?: Map<number, EnhancedEntityMetadata>;  // NEW: Enhanced entity mapping for multi-entity support
-  readonly jafAttachments?: readonly Attachment[];  // File attachments sent directly to the LLM (same approach as Ask AI)
+  /**
+   * File attachments for the LLM (same approach as Ask AI). Not sent for now: chatCompletion
+   * carries text parts only.
+   */
+  readonly jafAttachments?: readonly Attachment[];
 }
 
 /**
@@ -63,7 +64,8 @@ export interface ThreadSummaryInput {
  */
 export interface ThreadMessage {
   readonly id: string;
-  readonly content: string;
+  /** A message's sealed content, or plain text (an email built from unsealed fields). */
+  readonly content: string | UnreadableString;
   readonly authorName: string;
   readonly createdAt: Date;
   readonly hasAttachment?: boolean;
@@ -124,7 +126,8 @@ export interface SummaryOutput {
 export interface StreamChunk {
   type: 'delta' | 'complete' | 'error' | 'tool_start' | 'tool_end';
   content?: string;
-  output?: SummaryOutput;
+  /** The summary's JSON (SummaryOutput), sealed: built by the summaryOutput compose, never opened here. */
+  output?: UnreadableString;
   error?: string;
   toolName?: string;
   toolResult?: string;
@@ -170,8 +173,8 @@ const SUMMARIZATION_TYPE_TO_PROMPT: Record<string, string> = {
  */
 async function resolveSummarizerPrompt(
   summarizationType: SummarizerContext['summarizationType'],
-  customPrompt?: string
-): Promise<string> {
+  customPrompt?: string | UnreadableString
+): Promise<SealedText> {
   const promptName = summarizationType && SUMMARIZATION_TYPE_TO_PROMPT[summarizationType]
     ? SUMMARIZATION_TYPE_TO_PROMPT[summarizationType]
     : PROMPT_NAMES.FETCH_THREAD_MESSAGES;
@@ -184,128 +187,26 @@ async function resolveSummarizerPrompt(
     throw new Error(`Failed to get prompt from Langfuse: ${promptName}`);
   }
 
+  // A sealed custom prompt is a part of its own (its callers only pass one that is set).
+  if (customPrompt instanceof UnreadableString) {
+    return sealedText`${prompt}\n\nAdditional focus area requested by the user: ${customPrompt}`;
+  }
   if (customPrompt && customPrompt.trim()) {
-    return `${prompt}\n\nAdditional focus area requested by the user: ${customPrompt.trim()}`;
+    return [`${prompt}\n\nAdditional focus area requested by the user: ${customPrompt.trim()}`];
   }
 
-  return prompt;
+  return [prompt];
 }
 
-/**
- * Create a summarizer agent with the given instructions
- */
-function createSummarizerAgent(instructions: string): Agent<SummarizerContext, AgentRawOutput> {
-  return {
-    name: 'Summarizer',
-    instructions: () => instructions,
-    modelConfig: {
-      temperature: 0.3,
-    },
-  };
-}
-
-/**
- * Parse simplified agent output (summary, keypoints, citations)
- * Converts to structured format with deterministic counts
- */
-function parseAgentOutput(
-  content: string,
-  messageIdMapping?: Map<number, string>,
-  messageCount: number = 0,
-  participantCount: number = 0,
-  entityMapping?: Map<number, EnhancedEntityMetadata>  // NEW: Enhanced entity mapping
-): SummaryOutput {
-  // Remove <think>...</think> blocks (used by some reasoning models)
-  let jsonContent = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  
-  // Try to find JSON object in the content
-  const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
-  if (jsonMatch) {
-    jsonContent = jsonMatch[0];
-  }
-  
-  try {
-    const parsed = JSON.parse(jsonContent) as AgentRawOutput;
-
-    let keyPoints: KeyPointWithCitation[] = [];
-
-    // Support both formats:
-    //  - "points": [...] array  (recap prompt format)
-    //  - "keypoints": "..."     newline-separated string (legacy format)
-    const rawPointsArray: string[] = (() => {
-      const anyParsed = parsed as any;
-      if (Array.isArray(anyParsed.points) && anyParsed.points.length > 0) {
-        return anyParsed.points as string[];
-      }
-      if (anyParsed.keypoints && typeof anyParsed.keypoints === 'string') {
-        return anyParsed.keypoints
-          .split('\n')
-          .map((p: string) => p.trim())
-          .filter((p: string) => p.length > 0);
-      }
-      return [];
-    })();
-
-    if (rawPointsArray.length > 0) {
-      const citations = (parsed as any).citations || {};
-
-      keyPoints = rawPointsArray.map((rawPoint: string, index: number) => {
-        // Strip leading bullet characters (•, -, *)
-        const point = rawPoint.replace(/^[•\-*]\s*/, '').trim();
-
-        const pointNum = index + 1;
-        const rawCitation = citations[pointNum] ?? citations[String(pointNum)];
-        const citationMsgIndex = typeof rawCitation === 'number' ? rawCitation : (typeof rawCitation === 'string' ? parseInt(rawCitation, 10) : 1);
-
-        if (entityMapping && entityMapping.has(citationMsgIndex)) {
-          const entity = entityMapping.get(citationMsgIndex)!;
-          return {
-            point,
-            citation: {
-              messageIndex: citationMsgIndex,
-              messageId: entity.messageId || '',
-              conversationId: entity.conversationId,
-              channelId: entity.channelId,
-              entityType: entity.entityType,
-              entityId: entity.entityId,
-              canvasId: entity.canvasId,
-              callId: entity.callId,
-              ticketId: entity.ticketId,
-              isTicket: entity.entityType === 'ticket',
-            },
-          };
-        }
-
-        return {
-          point,
-          citation: {
-            messageIndex: citationMsgIndex,
-            messageId: messageIdMapping?.get(citationMsgIndex) || '',
-          },
-        };
-      });
-    }
-
-    return {
-      summary: parsed.summary || '',
-      keyPoints,
-      participantCount,
-      messageCount,
-    };
-  } catch (error) {
-    throw new Error(`Failed to parse agent output: ${error instanceof Error ? error.message : 'Unknown error'}`);
-  }
-}
+/** The summarizer's sampling temperature, as the agent had it. */
+const SUMMARIZER_TEMPERATURE = 0.3;
 
 // ============================================================================
-// Model Provider
+// Model call
 // ============================================================================
 
-/**
- * Create the model provider instance
- * Uses LiteLLM for model access
- */
-export async function createModelProvider(context: SummarizerContext) {
+/** The org's LiteLLM credential for the user (DEFAULT service account). */
+async function resolveCredential(context: SummarizerContext): Promise<{ baseUrl: string; apiKey: string }> {
   const credential = await orgLLMCredentialService.getCredentialByUserId(
     context.userId,
     OrgLLMServiceAccountPurpose.DEFAULT,
@@ -315,18 +216,117 @@ export async function createModelProvider(context: SummarizerContext) {
     throw new Error(`No active DEFAULT LiteLLM service account credential for user ${context.userId}`);
   }
 
-  return makeLiteLLMProvider(credential.baseUrl, credential.apiKey);
+  return { baseUrl: credential.baseUrl, apiKey: credential.apiKey };
 }
 
-// ============================================================================
-// Agent Registry
-// ============================================================================
+/**
+ * The user message: the formatted messages, built next to the plaintext by the
+ * summaryPrompt template, as one sealed value.
+ */
+async function buildUserMessage(
+  messages: readonly ThreadMessage[],
+  context: SummarizerContext,
+  summarizationType: NonNullable<SummarizerContext['summarizationType']>,
+  searchQuery?: string,
+): Promise<UnreadableString> {
+  const result = await composeSafe(
+    {
+      template: summaryPromptTemplate,
+      inputs: {
+        summarizationType,
+        ...(searchQuery !== undefined ? { searchQuery } : {}),
+        messages: messages.map((msg) => ({
+          authorName: msg.authorName,
+          createdAtMs: msg.createdAt.getTime(),
+          ...(msg.hasAttachment !== undefined ? { hasAttachment: msg.hasAttachment } : {}),
+          ...(msg.content instanceof UnreadableString ? { content: msg.content } : { plainContent: msg.content }),
+        })),
+      },
+    },
+    { workspaceId: context.workspaceId },
+  );
+  if (result.unchanged) throw new Error('Summary prompt compose returned unchanged');
+  return result.value;
+}
+
+/** One chat completion with the summarizer's prompt; the model's raw answer. */
+/** The summariser's chat request (prompts built next to the plaintext, as sealed values). */
+async function summarizerRequest(
+  input: ThreadSummaryInput,
+  context: SummarizerContext,
+  summarizationType: NonNullable<SummarizerContext['summarizationType']>,
+  searchQuery?: string,
+): Promise<ChatCompletionRequest> {
+  const credential = await resolveCredential(context);
+  logger.info(`[Summariser] Calling "${context.modelName}" with "ORG_LITELLM_SERVICE_ACCOUNT"`);
+  if (input.jafAttachments?.length) {
+    logger.warn('[Summariser] Attachments are not sent: the LLM transport carries text only', {
+      attachments: input.jafAttachments.length,
+    });
+  }
+  const [systemPrompt, userMessage] = await Promise.all([
+    resolveSummarizerPrompt(context.summarizationType, context.customPrompt),
+    buildUserMessage(input.messages, context, summarizationType, searchQuery),
+  ]);
+  return {
+    credential,
+    model: context.modelName ?? '',
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userMessage },
+    ],
+    ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
+    options: { temperature: SUMMARIZER_TEMPERATURE },
+    operation: 'summariser',
+  };
+}
 
 /**
- * Create agent registry with the given agent
+ * A thread's summary to store (a recap): the model's reply as the workspace stores it, never
+ * opened here, with what the recap's JSON is built from (recapSummary compose): the message
+ * count and where each cited message number points.
  */
-function createAgentRegistry(agent: Agent<SummarizerContext, AgentRawOutput>): Map<string, Agent<SummarizerContext, any>> {
-  return new Map([['Summarizer', agent]]);
+export async function summarizeThreadSealed(
+  input: ThreadSummaryInput,
+  context: SummarizerContext,
+): Promise<{ reply: UnreadableString; messageCount: number; targets: Record<string, CitationTarget> }> {
+  const { messageCount } = calculateCounts(input.messages);
+  const { reply } = await chatCompletionSealed(await summarizerRequest(input, context, 'thread'), 'summary');
+  logger.info('[Summariser] Success (sealed reply)');
+  return { reply, messageCount, targets: citationTargets(input.messageIdMapping, input.entityMapping) };
+}
+
+/** Where a cited message number points, as the parse resolved it: the entity's ids, else the message id. */
+export type CitationTarget = {
+  messageId?: string;
+  conversationId?: string;
+  channelId?: string;
+  entityType?: string;
+  entityId?: string;
+  canvasId?: string;
+  callId?: string;
+  ticketId?: string;
+};
+
+function citationTargets(
+  messageIdMapping?: Map<number, string>,
+  entityMapping?: Map<number, EnhancedEntityMetadata>,
+): Record<string, CitationTarget> {
+  const targets: Record<string, CitationTarget> = {};
+  for (const [index, messageId] of messageIdMapping ?? []) targets[String(index)] = { messageId };
+  for (const [index, entity] of entityMapping ?? []) {
+    targets[String(index)] = {
+      ...(entity.messageId ? { messageId: entity.messageId } : {}),
+      ...(entity.conversationId ? { conversationId: entity.conversationId } : {}),
+      ...(entity.channelId ? { channelId: entity.channelId } : {}),
+      ...(entity.entityType ? { entityType: entity.entityType } : {}),
+      ...(entity.entityId ? { entityId: entity.entityId } : {}),
+      ...(entity.canvasId ? { canvasId: entity.canvasId } : {}),
+      ...(entity.callId ? { callId: entity.callId } : {}),
+      ...(entity.ticketId ? { ticketId: entity.ticketId } : {}),
+    };
+  }
+  return targets;
 }
 
 /**
@@ -341,436 +341,57 @@ function calculateCounts(messages: readonly ThreadMessage[]): { messageCount: nu
 }
 
 // ============================================================================
-// Unified Streaming Execution Function
+// Streaming Execution Function
 // ============================================================================
 
 /**
- * Unified summarize stream - yields events as they happen
- * Works for both thread and channel summarization
- * 
+ * Unified summarize stream for thread and channel summarization. The model's reply stays sealed
+ * (the gateway's answer, turned to workspace-key ciphertext): one `complete` chunk with the
+ * summary's JSON built from it by compose (summaryOutput), no delta (the reply is never opened
+ * here). The controller re-encrypts it for the caller.
+ *
  * @param input - The messages and options
  * @param context - The execution context (must include summarizationType)
- * @yields StreamChunk - Streaming chunks for real-time updates
+ * @param fallbackCounts - Counts used when the messages give none (the controller's metadata)
+ * @yields StreamChunk - The sealed output (or an error)
  */
 export async function* summarizeStream(
   input: ThreadSummaryInput,
-  context: SummarizerContext
+  context: SummarizerContext,
+  fallbackCounts: { messageCount?: number; participantCount?: number } = {},
 ): AsyncGenerator<StreamChunk, void, unknown> {
-  const modelProvider = await createModelProvider(context);
-  logger.info(`[Summariser] Calling "${context.modelName}" with "ORG_LITELLM_SERVICE_ACCOUNT"`);
-
   const isSearchMessage = context.summarizationType === 'searchMessage';
-  const idMapping = isSearchMessage ? undefined : input.messageIdMapping;
-  const entityMapping = isSearchMessage ? undefined : input.entityMapping;
-
-  // Calculate deterministic counts from input messages
-  const { messageCount, participantCount } = calculateCounts(input.messages);
-
-  // Fetch prompt from langfuse and create agent
-  const systemPrompt = await resolveSummarizerPrompt(context.summarizationType, context.customPrompt);
-  const agent = createSummarizerAgent(systemPrompt);
-  const agentRegistry = createAgentRegistry(agent);
-
-  // Format messages for the agent
-  const formattedMessages = formatMessagesForAgent(
-    input.messages, 
-    context.summarizationType || 'thread',
-    context.searchQuery
-  );
-
-  // Create the run configuration
-  const config: RunConfig<SummarizerContext> = {
-    agentRegistry,
-    modelProvider: modelProvider as RunConfig<SummarizerContext>['modelProvider'],
-    maxTurns: 3,
-    modelOverride: context.modelName,
-  };
-
-  // Create initial state - uses unified Summarizer agent
-  const userMessage: Message = {
-    role: 'user',
-    content: formattedMessages,
-    ...(input.jafAttachments && input.jafAttachments.length > 0 && { attachments: input.jafAttachments }),
-  };
-
-  const initialState: RunState<SummarizerContext> = {
-    runId: generateRunId(),
-    traceId: generateTraceId(),
-    messages: [userMessage],
-    currentAgentName: 'Summarizer',
-    context,
-    turnCount: 0,
-  };
-
-  // Accumulate content for final parsing
-  let accumulatedContent = '';
+  const counts = calculateCounts(input.messages);
 
   try {
-    // Use runStream for streaming execution
-    for await (const event of runStream(initialState, config)) {
-      // Handle different event types
-      switch (event.type) {
-        case 'llm_call_start': {
-          const callModel = (event.data as { model?: string }).model ?? context.modelName;
-          logger.info(`[Summariser] Calling "${callModel}" with "ORG_LITELLM_SERVICE_ACCOUNT"`);
-          break;
-        }
-
-        case 'llm_call_end':
-          // LLM has completed - extract content
-          if (event.data.choice?.message?.content) {
-            const content = event.data.choice.message.content;
-            const truncated = content.length > 1000 ? `${content.slice(0, 1000)}… [truncated]` : content;
-            logger.info(`[Summariser] Success: ${truncated}`);
-            // Only send delta if we haven't already streamed this content
-            if (!accumulatedContent) {
-              accumulatedContent = content;
-              yield {
-                type: 'delta',
-                content: content,
-              };
-            }
-            // Parse the accumulated content and yield complete event
-            try {
-              const parsedOutput = parseAgentOutput(accumulatedContent || content, idMapping, messageCount, participantCount, entityMapping);
-              yield {
-                type: 'complete',
-                output: parsedOutput,
-              };
-            } catch {
-              // If parsing fails, the complete event will come from run_end
-            }
-          }
-          break;
-
-        case 'assistant_message':
-          // Extract content from event.data.message.content
-          if (event.data.message?.content) {
-            const fullContent = typeof event.data.message.content === 'string' 
-              ? event.data.message.content 
-              : JSON.stringify(event.data.message.content);
-            
-            // Only send the NEW part (delta) that wasn't already accumulated
-            if (fullContent.length > accumulatedContent.length && fullContent.startsWith(accumulatedContent)) {
-              const newContent = fullContent.slice(accumulatedContent.length);
-              accumulatedContent = fullContent;
-              yield {
-                type: 'delta',
-                content: newContent,
-              };
-            } else if (fullContent !== accumulatedContent && !accumulatedContent.startsWith(fullContent)) {
-              accumulatedContent = fullContent;
-              yield {
-                type: 'delta',
-                content: fullContent,
-              };
-            }
-          }
-          break;
-
-        case 'tool_call_start':
-          yield {
-            type: 'tool_start',
-            toolName: event.data.toolName,
-          };
-          break;
-
-        case 'tool_call_end':
-          yield {
-            type: 'tool_end',
-            toolName: event.data.toolName,
-            toolResult: event.data.result,
-          };
-          break;
-
-        case 'final_output':
-          yield {
-            type: 'complete',
-            output: event.data.output as SummaryOutput,
-          };
-          break;
-
-        case 'run_end':
-          // Run has ended - check outcome
-          if (event.data.outcome.status === 'completed') {
-            const rawOutput = event.data.outcome.output;
-            const rawStr = typeof rawOutput === 'string' ? rawOutput : JSON.stringify(rawOutput);
-            const truncated = rawStr.length > 1000 ? `${rawStr.slice(0, 1000)}… [truncated]` : rawStr;
-            logger.info(`[Summariser] Success: ${truncated}`);
-            let finalOutput: SummaryOutput;
-            if (typeof rawOutput === 'string') {
-              if (!accumulatedContent && rawOutput) {
-                yield {
-                  type: 'delta',
-                  content: rawOutput,
-                };
-              }
-              finalOutput = parseAgentOutput(rawOutput, idMapping, messageCount, participantCount, entityMapping);
-            } else {
-              const structuredOutput = rawOutput as SummaryOutput;
-              if (!accumulatedContent && structuredOutput.summary) {
-                yield {
-                  type: 'delta',
-                  content: structuredOutput.summary,
-                };
-              }
-              finalOutput = {
-                ...structuredOutput,
-                messageCount,
-                participantCount,
-              };
-            }
-            yield {
-              type: 'complete',
-              output: finalOutput,
-            };
-          } else if (event.data.outcome.status === 'error') {
-            const err = event.data.outcome.error as Record<string, unknown>;
-            const errTag = String(err._tag ?? 'UnknownError');
-            const errCode = err.statusCode ?? err.status ?? err.code ?? '';
-            const errDetail = err.message ?? err.detail ?? '';
-            const errParts = [errCode ? String(errCode) : null, errTag, errDetail ? String(errDetail) : null]
-              .filter(Boolean)
-              .join(': ');
-            logger.error(`[Summariser] Error: ${errParts}`);
-            yield {
-              type: 'error',
-              error: event.data.outcome.error._tag,
-            };
-          }
-          break;
-
-        default:
-          break;
-      }
-    }
+    const request = await summarizerRequest(input, context, context.summarizationType || 'thread', context.searchQuery);
+    const { reply } = await chatCompletionSealed(request, 'summary');
+    logger.info('[Summariser] Success (sealed reply)');
+    const targets = isSearchMessage ? {} : citationTargets(undefined, input.entityMapping);
+    const messageIds = isSearchMessage ? {} : Object.fromEntries([...(input.messageIdMapping ?? [])].map(([n, id]) => [String(n), id]));
+    const { workspaceId } = context;
+    const built = await composeSafe(
+      {
+        template: summaryOutputTemplate,
+        inputs: {
+          reply,
+          messageIds,
+          entities: targets,
+          messageCount: counts.messageCount || fallbackCounts.messageCount || 0,
+          participantCount: counts.participantCount || fallbackCounts.participantCount || 0,
+        },
+      },
+      { workspaceId },
+    );
+    if (built.unchanged) throw new Error('summaryOutput compose returned unchanged');
+    yield { type: 'complete', output: built.value };
   } catch (error) {
+    logger.error(`[Summariser] Error: ${error instanceof Error ? error.message : 'Unknown error'}`);
     yield {
       type: 'error',
       error: error instanceof Error ? error.message : 'Unknown error occurred',
     };
   }
-}
-
-// ============================================================================
-// Non-Streaming Execution Function
-// ============================================================================
-
-/**
- * Summarize a thread of messages (non-streaming)
- * 
- * @param input - The thread messages and options
- * @param context - The execution context
- * @param onEvent - Optional event handler for tracing
- * @returns The thread summary
- */
-export async function summarizeThread(
-  input: ThreadSummaryInput,
-  context: SummarizerContext,
-  onEvent?: (event: TraceEvent) => void
-): Promise<SummaryOutput> {
-  const modelProvider = await createModelProvider(context);
-  logger.info(`[Summariser] Calling "${context.modelName}" with "ORG_LITELLM_SERVICE_ACCOUNT"`);
-
-  const idMapping = input.messageIdMapping;
-  const entityMapping = input.entityMapping;  // NEW: Extract entity mapping
-
-  // Calculate deterministic counts
-  const { messageCount, participantCount } = calculateCounts(input.messages);
-
-  // Fetch prompt from langfuse and create agent
-  const systemPrompt = await resolveSummarizerPrompt(context.summarizationType, context.customPrompt);
-  const agent = createSummarizerAgent(systemPrompt);
-  const agentRegistry = createAgentRegistry(agent);
-
-  // Format messages for the agent
-  const formattedMessages = formatMessagesForAgent(input.messages);
-
-  // Create the run configuration
-  const config: RunConfig<SummarizerContext> = {
-    agentRegistry,
-    modelProvider: modelProvider as RunConfig<SummarizerContext>['modelProvider'],
-    maxTurns: 3,
-    modelOverride: context.modelName,
-    onEvent,
-  };
-
-  // Create initial state - uses unified Summarizer agent
-  const initialState: RunState<SummarizerContext> = {
-    runId: generateRunId(),
-    traceId: generateTraceId(),
-    messages: [
-      {
-        role: 'user',
-        content: formattedMessages,
-      },
-    ],
-    currentAgentName: 'Summarizer',
-    context: { ...context, summarizationType: 'thread' },
-    turnCount: 0,
-  };
-
-  // Execute the agent
-  const result = await run(initialState, config);
-
-  // Handle the result
-  if (result.outcome.status === 'completed') {
-    // Parse the output to strip <think> tags and extract JSON
-    const rawOutput = result.outcome.output;
-    const rawStr = typeof rawOutput === 'string' ? rawOutput : JSON.stringify(rawOutput);
-    const truncated = rawStr.length > 1000 ? `${rawStr.slice(0, 1000)}… [truncated]` : rawStr;
-    logger.info(`[Summariser] Success: ${truncated}`);
-    if (typeof rawOutput === 'string') {
-      return parseAgentOutput(rawOutput, idMapping, messageCount, participantCount, entityMapping);
-    }
-    return rawOutput as SummaryOutput;
-  } else if (result.outcome.status === 'error') {
-    const err = result.outcome.error as Record<string, unknown>;
-    const errTag = String(err._tag ?? 'UnknownError');
-    const errCode = err.statusCode ?? err.status ?? err.code ?? '';
-    const errDetail = err.message ?? err.detail ?? '';
-    const errParts = [errCode ? String(errCode) : null, errTag, errDetail ? String(errDetail) : null]
-      .filter(Boolean)
-      .join(': ');
-    logger.error(`[Summariser] Error: ${errParts}`);
-    throw new Error(`Thread summarization failed: ${result.outcome.error._tag}`);
-  } else {
-    throw new Error('Thread summarization was interrupted');
-  }
-}
-
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-/**
- * Convert UTC timestamp to IST (India Standard Time, UTC+5:30)
- */
-function toIST(date: Date): string {
-  // Add 5 hours 30 minutes to UTC
-  const istOffset = 5.5 * 60 * 60 * 1000; // 5.5 hours in milliseconds
-  const istDate = new Date(date.getTime() + istOffset);
-  return istDate.toISOString().replace('Z', '+05:30');
-}
-
-/**
- * Strip HTML tags from content and clean up whitespace
- */
-function stripHtml(content: string): string {
-  // Remove HTML tags
-  let cleaned = content.replace(/<[^>]*>/g, '');
-  // Decode common HTML entities
-  cleaned = cleaned
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-  // Normalize whitespace
-  cleaned = cleaned.replace(/\s+/g, ' ').trim();
-  return cleaned;
-}
-
-/**
- * Format messages for the agent to process
- * Works for both thread and channel summarization
- */
-function formatMessagesForAgent(
-  messages: readonly ThreadMessage[],
-  summarizationType: 'thread' | 'channel' | 'searchMessage' | 'recap' | 'emailThread' = 'thread',
-  searchQuery?: string
-): string {
-  const formattedMessages = messages.map((msg, index) => {
-    const timestamp = toIST(msg.createdAt);
-    const cleanContent = stripHtml(msg.content);
-    const attachmentNote = msg.hasAttachment ? ' [has attachment]' : '';
-    
-    // Skip empty messages (attachment-only messages with no text)
-    if (!cleanContent && msg.hasAttachment) {
-      return `[${index + 1}] ${msg.authorName} (${timestamp})${attachmentNote}`;
-    }
-    
-    return `[${index + 1}] ${msg.authorName} (${timestamp})${attachmentNote}:\n${cleanContent}`;
-  }).join('\n\n');
-
-  let contextLabel: string;
-  let endLabel: string;
-  let introText: string;
-  
-  if (summarizationType === 'searchMessage') {
-    contextLabel = 'SEARCH RESULTS';
-    endLabel = 'END OF SEARCH RESULTS';
-    introText = `Please summarize the following search results for the query: "${searchQuery}"
-
-Focus on information that is relevant to what the user was searching for.
-Provide a detailed summary including context and nuances.`;
-  } else if (summarizationType === 'channel' || summarizationType === 'recap') {
-    contextLabel = 'CHANNEL MESSAGES';
-    endLabel = 'END OF CHANNEL MESSAGES';
-    introText = `Please summarize the following channel conversation:
-
-Provide a detailed summary including context and nuances.`;
-  } else if (summarizationType === 'emailThread') {
-    contextLabel = 'EMAIL THREAD';
-    endLabel = 'END OF EMAIL THREAD';
-    introText = `Please summarize the following email thread. Focus on:
-- Actions taken and decisions made
-- Current status of the issue or request
-- Any pending items or next steps
-- Who is responsible for what
-- Key findings or data from any attached files (PDF reports, diagnostic documents, screenshots)
-
-IMPORTANT: If documents or images are attached after the email thread, read them carefully and include relevant details from those files in your summary. Do not ignore attachments.
-Ignore email signatures, disclaimers, and quoted reply chains.`;
-  } else {
-    contextLabel = 'THREAD MESSAGES';
-    endLabel = 'END OF THREAD';
-    introText = `Please summarize the following thread conversation:
-
-Provide a detailed summary including context and nuances.`;
-  }
-
-  return `
-${introText}
-
----
-${contextLabel} (${messages.length} total):
----
-
-${formattedMessages}
-
----
-${endLabel}
----
-
-Provide a structured summary as specified.
-`;
-}
-
-/**
- * Convert database messages to ThreadMessage format
- * Use this helper when integrating with the database layer
- */
-export function convertToThreadMessages(
-  dbMessages: Array<{
-    messageId: string;
-    content: string;
-    createdAt: number;
-    hasAttachment: boolean;
-    sender?: {
-      name?: string | null;
-      email?: string | null;
-    } | null;
-  }>
-): ThreadMessage[] {
-  return dbMessages.map((msg) => ({
-    id: msg.messageId,
-    content: msg.content,
-    authorName: msg.sender?.name || msg.sender?.email || 'Unknown User',
-    createdAt: new Date(msg.createdAt),
-    hasAttachment: msg.hasAttachment,
-  }));
 }
 
 // ============================================================================

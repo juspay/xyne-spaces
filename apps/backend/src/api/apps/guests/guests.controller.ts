@@ -1,6 +1,6 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { appPermission } from '@/apps/access';
-import { ContractError, controller, type AppCaller } from '@/framework/api';
+import { type AppCaller, ContractError, controller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { GuestError, createGuest, issueGuestToken, listGuests, updateGuest, type GuestApp } from '../../../apps/core/guestUtils';

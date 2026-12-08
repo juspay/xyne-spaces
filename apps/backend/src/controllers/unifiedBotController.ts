@@ -6,11 +6,11 @@
  */
 
 import { Request, Response } from 'express';
-import { api, MessageType } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import {
   executionOrchestrator,
-  botCatalog,
   unifiedDMService,
   type BotEvent,
 } from '@/bots/unified/index.js';
@@ -22,88 +22,7 @@ import { messageMetadataService } from '@/services/messageMetadataService';
 const conversationRepository = new ConversationRepository();
 const messageRepository = new MessageRepository();
 
-/**
- * List all available bots
- */
-export async function listBots(req: Request, res: Response): Promise<void> {
-  try {
-    const { scope, q } = req.query;
-
-    let bots;
-
-    if (q && typeof q === 'string') {
-      bots = botCatalog.search(q);
-    } else if (scope && typeof scope === 'string') {
-      bots = botCatalog.getByScope(scope as 'conversation' | 'thread' | 'dm' | 'all');
-    } else {
-      bots = botCatalog.getAll();
-    }
-
-    const botInfos = bots.map((entry) => ({
-      id: entry.definition.id,
-      name: entry.definition.name,
-      email: entry.definition.email,
-      picture: entry.definition.picture,
-      description: entry.definition.description,
-      scope: entry.definition.scope,
-      runtimeType: entry.definition.runtimeType,
-      interactionMode: entry.definition.interactionMode ?? 'execute',
-      dbUserId: entry.dbUserId,
-    }));
-
-    res.json({
-      success: true,
-      data: {
-        bots: botInfos,
-        totalCount: botInfos.length,
-      },
-    });
-  } catch (error) {
-    logger.error('[UnifiedBotController] Error listing bots:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to list bots',
-    });
-  }
-}
-
-/**
- * Get a bot by ID
- */
-export async function getBot(req: Request, res: Response): Promise<void> {
-  try {
-    const { botId } = req.params;
-    const entry = botCatalog.getById(botId);
-
-    if (!entry) {
-      res.status(404).json({
-        success: false,
-        error: `Bot not found: ${botId}`,
-      });
-      return;
-    }
-
-    res.json({
-      success: true,
-      data: {
-        id: entry.definition.id,
-        name: entry.definition.name,
-        email: entry.definition.email,
-        picture: entry.definition.picture,
-        description: entry.definition.description,
-        scope: entry.definition.scope,
-        runtimeType: entry.definition.runtimeType,
-        dbUserId: entry.dbUserId,
-      },
-    });
-  } catch (error) {
-    logger.error('[UnifiedBotController] Error getting bot:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to get bot',
-    });
-  }
-}
+// listBots and getBot are typed routes now (src/api/bots).
 
 /**
  * Chat with a bot (streaming SSE response)
@@ -320,6 +239,10 @@ function formatEventForSSE(event: BotEvent): Record<string, unknown> {
         toolName: event.toolName,
         messageId: event.messageId,
       };
+
+    case 'sealed_content':
+      // The reply is stored sealed; the client gets the message through Zero, never its text here.
+      return { type: 'sealed_content', messageId: event.messageId };
 
     case 'message_created':
       return {

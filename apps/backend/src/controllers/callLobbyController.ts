@@ -1,6 +1,7 @@
-import { Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { InvitationResponse } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import {
   livekitService,
@@ -16,11 +17,13 @@ import {
   externalCallTokenService,
   extCallCookieName,
   extCallCookieOptions,
+  clearExtCallCookie,
 } from '@/services/externalCallTokenService';
-import type { CallLobbyRequest } from '@/types/express';
 import type { CallParticipantMetadata } from '@xyne/shared';
 import { callInviteRoutingService } from '@/services/callInviteRoutingService';
 import { config } from '@/config/env';
+import { ContractError, controller, type CookieWriter } from '@/framework/api';
+import { callParticipant, callSession } from '@/api/call-lobby/callLobby.access';
 
 const isProduction = config.env === 'production';
 
@@ -46,7 +49,7 @@ function wasAdmitted(response: string | null): boolean {
 
 /** Helper — set the HTTP-only session cookie for an external participant. */
 function setSessionCookie(
-  res: Response,
+  res: CookieWriter,
   participantId: string,
   callId: string,
   externalId: string
@@ -55,6 +58,18 @@ function setSessionCookie(
   res.cookie(extCallCookieName(externalId), token, extCallCookieOptions(isProduction));
 }
 
+/** A handler's own refusals pass through; anything else is the lobby's 500. */
+function internalError(err: unknown, logMessage: string): ContractError {
+  if (err instanceof ContractError) return err;
+  logger.error(`${logMessage} | error=${err}`);
+  return new ContractError(500, { error: 'Internal server error' });
+}
+
+/**
+ * The public call lobby on the typed framework (api.callLobby). Every `/:externalId` route except
+ * resolve-internal runs the call-session check (api/call-lobby/callLobby.access.ts), which was
+ * the router's resolveCallSession / requireCallParticipant middleware.
+ */
 export const callLobbyController = {
   /**
    * POST /api/call-lobby/:externalId/resolve-internal
@@ -62,26 +77,28 @@ export const callLobbyController = {
    * Opaque public routing probe. It only returns workspaceId after validating
    * the exact workspace-scoped auth cookie for the call's workspace.
    */
-  resolveInternal: async (req: Request, res: Response): Promise<void> => {
-    res.setHeader('Cache-Control', 'no-store');
+  resolveInternal: controller(api.callLobby.resolveInternal, async (input, reply) => {
+    reply.header('Cache-Control', 'no-store');
     try {
-      const result = await callInviteRoutingService.resolve(req, res, req.params.externalId);
-      res.json(result);
+      // The routing service reads only the request's headers and cookies (readWorkspaceJwt),
+      // and writes only a cookie (xyne_last_workspace, listed in the contract) on the reply.
+      const req = { headers: input.headers, cookies: input.cookies } as unknown as Request;
+      return await callInviteRoutingService.resolve(req, reply as unknown as Response, input.params.externalId);
     } catch (err) {
       logger.error(`[call-lobby] resolveInternal failed | error=${err}`);
-      res.status(500).json({ result: 'external' });
+      throw new ContractError(500, { result: 'external' } as unknown as ContractError['body']);
     }
-  },
+  }),
 
   /**
    * GET /api/call-lobby/:externalId
    * Returns safe call metadata for the pre-join page.
    * If a valid session cookie exists, includes hasSession so frontend can skip the name form.
    */
-  getCallInfo: async (req: Request, res: Response): Promise<void> => {
+  getCallInfo: controller(api.callLobby.info, { checks: { lobby: callSession } }, async (input, reply) => {
+    const { call, callSession, clearCookie } = input.access.lobby;
+    if (clearCookie) clearExtCallCookie(reply, input.params.externalId);
     try {
-      const { call, callSession } = req as CallLobbyRequest;
-
       const [participantCount, sessionParticipant] = await Promise.all([
         repositories.calls.countInCallParticipants(call.callId),
         callSession
@@ -100,16 +117,14 @@ export const callLobbyController = {
       };
 
       if (callSession) {
-        res.json({ ...base, hasSession: true, displayName: sessionParticipant?.displayName ?? null });
-        return;
+        return { ...base, hasSession: true as const, displayName: sessionParticipant?.displayName ?? null };
       }
 
-      res.json(base);
+      return base;
     } catch (err) {
-      logger.error(`[call-lobby] getCallInfo failed | error=${err}`);
-      res.status(500).json({ error: 'Internal server error' });
+      throw internalError(err, '[call-lobby] getCallInfo failed');
     }
-  },
+  }),
 
   /**
    * POST /api/call-lobby/:externalId/request
@@ -118,11 +133,12 @@ export const callLobbyController = {
    * Cookie exists → restore ACCEPTED, optionally update displayName, return skipApproval.
    * No cookie   → validate displayName, create participant with REQUESTED, SET COOKIE.
    */
-  requestToJoin: async (req: Request, res: Response): Promise<void> => {
+  requestToJoin: controller(api.callLobby.request, { checks: { lobby: callSession } }, async (input, reply) => {
+    const { externalId } = input.params;
+    const { call, callSession, clearCookie } = input.access.lobby;
+    if (clearCookie) clearExtCallCookie(reply, externalId);
     try {
-      const { externalId } = req.params;
-      const { call, callSession } = req as CallLobbyRequest;
-      const { displayName } = req.body as { displayName?: string };
+      const { displayName } = input.body as { displayName?: string };
 
       // Session exists — only restore an already-approved participant.
       if (callSession) {
@@ -132,8 +148,7 @@ export const callLobbyController = {
           callId: call.callId,
         });
         if (!existing) {
-          res.status(403).json({ error: 'Not authenticated for this call' });
-          return;
+          throw new ContractError(403, { error: 'Not authenticated for this call' });
         }
 
         if (hasRemovedByHost(existing.metadata)) {
@@ -146,13 +161,11 @@ export const callLobbyController = {
           logger.info(
             `[call-lobby] requestToJoin: removed participant re-requested approval | participantId=${callSession.participantId}`,
           );
-          res.status(200).json({ skipApproval: false, participantId: callSession.participantId });
-          return;
+          return { skipApproval: false, participantId: callSession.participantId };
         }
 
         if (!wasAdmitted(existing.response)) {
-          res.status(200).json({ skipApproval: false, participantId: callSession.participantId });
-          return;
+          return { skipApproval: false, participantId: callSession.participantId };
         }
 
         await repositories.calls.acceptExternalParticipantSession({
@@ -163,18 +176,15 @@ export const callLobbyController = {
         logger.info(
           `[call-lobby] requestToJoin: session valid, skipping approval | participantId=${callSession.participantId}`
         );
-        res.status(200).json({ skipApproval: true });
-        return;
+        return { skipApproval: true };
       }
 
       // No session — displayName is required
       if (!displayName || typeof displayName !== 'string' || displayName.trim().length === 0) {
-        res.status(400).json({ error: 'displayName is required' });
-        return;
+        throw new ContractError(400, { error: 'displayName is required' });
       }
       if (displayName.trim().length > 100) {
-        res.status(400).json({ error: 'displayName must be 100 characters or fewer' });
-        return;
+        throw new ContractError(400, { error: 'displayName must be 100 characters or fewer' });
       }
 
       const participant = await repositories.calls.createLobbyRequest({
@@ -183,27 +193,26 @@ export const callLobbyController = {
       });
 
       // Set cookie at creation time — all subsequent requests are cookie-authenticated
-      setSessionCookie(res, participant.id, call.callId, externalId);
+      setSessionCookie(reply, participant.id, call.callId, externalId);
 
-      res.status(201).json({ participantId: participant.id });
+      reply.status(201);
+      return { participantId: participant.id };
     } catch (err) {
-      logger.error(`[call-lobby] requestToJoin failed | error=${err}`);
-      res.status(500).json({ error: 'Internal server error' });
+      throw internalError(err, '[call-lobby] requestToJoin failed');
     }
-  },
+  }),
 
   /**
    * GET /api/call-lobby/:externalId/status
    * Polls the current admission status for an external participant.
    * Participant identity comes from the session cookie.
    */
-  getLobbyStatus: async (req: Request, res: Response): Promise<void> => {
+  getLobbyStatus: controller(api.callLobby.status, { checks: { lobby: callSession } }, async (input, reply) => {
+    const { call, callSession, clearCookie } = input.access.lobby;
+    if (clearCookie) clearExtCallCookie(reply, input.params.externalId);
     try {
-      const { call, callSession } = req as CallLobbyRequest;
-
       if (!callSession) {
-        res.status(403).json({ error: 'Not authenticated for this call' });
-        return;
+        throw new ContractError(403, { error: 'Not authenticated for this call' });
       }
 
       const row = await repositories.calls.getLobbyStatus({
@@ -212,29 +221,26 @@ export const callLobbyController = {
       });
 
       if (!row) {
-        res.status(404).json({ error: 'Participant not found' });
-        return;
+        throw new ContractError(404, { error: 'Participant not found' });
       }
 
-      res.json({ response: row.response });
+      return { response: row.response };
     } catch (err) {
-      logger.error(`[call-lobby] getLobbyStatus failed | error=${err}`);
-      res.status(500).json({ error: 'Internal server error' });
+      throw internalError(err, '[call-lobby] getLobbyStatus failed');
     }
-  },
+  }),
 
   /**
    * POST /api/call-lobby/:externalId/join
    * Joins an admitted external participant — returns a LiveKit token.
-   * All identity comes from the session cookie + middleware-resolved call.
+   * All identity comes from the session cookie + check-resolved call.
    */
-  externalJoin: async (req: Request, res: Response): Promise<void> => {
+  externalJoin: controller(api.callLobby.join, { checks: { lobby: callSession } }, async (input, reply) => {
+    const { call, callSession, clearCookie } = input.access.lobby;
+    if (clearCookie) clearExtCallCookie(reply, input.params.externalId);
     try {
-      const { call, callSession } = req as CallLobbyRequest;
-
       if (!callSession) {
-        res.status(403).json({ error: 'Not authenticated for this call' });
-        return;
+        throw new ContractError(403, { error: 'Not authenticated for this call' });
       }
 
       const participant = await repositories.calls.externalJoin({
@@ -243,8 +249,7 @@ export const callLobbyController = {
       });
 
       if (!participant) {
-        res.status(403).json({ error: 'Not admitted or already joined' });
-        return;
+        throw new ContractError(403, { error: 'Not admitted or already joined' });
       }
 
       if (hasRemovedByHost(participant.metadata)) {
@@ -279,39 +284,37 @@ export const callLobbyController = {
       });
 
       // Refresh cookie on join
-      setSessionCookie(res, participant.id, call.callId, call.roomName);
+      setSessionCookie(reply, participant.id, call.callId, call.roomName);
 
       // An admitted guest is a participant like any other and needs the media key.
       const encryption = callRecord
         ? await callEncryptionService.credentialsForJoin(callRecord, pinCallEncryptionKeyVersion)
         : undefined;
-      if (encryption) res.set('Cache-Control', 'no-store');
-      res.json({
+      if (encryption) reply.header('Cache-Control', 'no-store');
+      return {
         token,
         serverUrl: livekitService.getServerUrl(),
         externalId: call.roomName,
         callType: call.callType,
         participantId: participant.id,
         ...(encryption && { encryption }),
-      });
+      };
     } catch (err) {
-      logger.error(`[call-lobby] externalJoin failed | error=${err}`);
-      res.status(500).json({ error: 'Internal server error' });
+      throw internalError(err, '[call-lobby] externalJoin failed');
     }
-  },
+  }),
 
   /**
    * POST /api/call-lobby/:externalId/rejoin
    * Rejoins after disconnect. Cookie exists → restore ACCEPTED + skipApproval.
    * No cookie → 403.
    */
-  rejoinLobby: async (req: Request, res: Response): Promise<void> => {
+  rejoinLobby: controller(api.callLobby.rejoin, { checks: { lobby: callSession } }, async (input, reply) => {
+    const { call, callSession, clearCookie } = input.access.lobby;
+    if (clearCookie) clearExtCallCookie(reply, input.params.externalId);
     try {
-      const { call, callSession } = req as CallLobbyRequest;
-
       if (!callSession) {
-        res.status(403).json({ error: 'Not authenticated for this call' });
-        return;
+        throw new ContractError(403, { error: 'Not authenticated for this call' });
       }
 
       const existing = await repositories.calls.findExternalParticipantById({
@@ -319,8 +322,7 @@ export const callLobbyController = {
         callId: call.callId,
       });
       if (!existing) {
-        res.status(403).json({ error: 'Not authenticated for this call' });
-        return;
+        throw new ContractError(403, { error: 'Not authenticated for this call' });
       }
 
       if (hasRemovedByHost(existing.metadata)) {
@@ -332,13 +334,11 @@ export const callLobbyController = {
         logger.info(
           `[call-lobby] rejoinLobby: removed participant re-requested approval | participantId=${callSession.participantId}`,
         );
-        res.json({ skipApproval: false, participantId: callSession.participantId });
-        return;
+        return { skipApproval: false, participantId: callSession.participantId };
       }
 
       if (!wasAdmitted(existing.response)) {
-        res.status(200).json({ skipApproval: false, participantId: callSession.participantId });
-        return;
+        return { skipApproval: false, participantId: callSession.participantId };
       }
 
       await repositories.calls.acceptExternalParticipantSession({
@@ -348,29 +348,26 @@ export const callLobbyController = {
       logger.info(
         `[call-lobby] rejoinLobby: session valid, skipping approval | participantId=${callSession.participantId}`
       );
-      res.json({ skipApproval: true });
+      return { skipApproval: true };
     } catch (err) {
-      logger.error(`[call-lobby] rejoinLobby failed | error=${err}`);
-      res.status(500).json({ error: 'Internal server error' });
+      throw internalError(err, '[call-lobby] rejoinLobby failed');
     }
-  },
+  }),
 
-  sendMessage: async (req: Request, res: Response): Promise<void> => {
+  /** POST /api/call-lobby/:externalId/messages */
+  sendMessage: controller(api.callLobby.sendMessage, { checks: { lobby: callParticipant } }, async (input, reply) => {
     try {
-      const { call, callParticipantId: participantId } = req as CallLobbyRequest;
-      const { message } = req.body as { message?: string };
+      const { call, callParticipantId: participantId } = input.access.lobby;
+      const { message } = input.body as { message?: string };
 
       if (!participantId) {
-        res.status(403).json({ error: 'Not authenticated' });
-        return;
+        throw new ContractError(403, { error: 'Not authenticated' });
       }
       if (!message || typeof message !== 'string' || message.trim().length === 0) {
-        res.status(400).json({ error: 'message is required' });
-        return;
+        throw new ContractError(400, { error: 'message is required' });
       }
       if (message.length > 4000) {
-        res.status(400).json({ error: 'message must be 4000 characters or fewer' });
-        return;
+        throw new ContractError(400, { error: 'message must be 4000 characters or fewer' });
       }
 
       const participant = await db.callParticipant.findFirst({
@@ -396,65 +393,60 @@ export const callLobbyController = {
         message: message.trim(),
       });
 
-      res
-        .status(201)
-        .json({ ...created, displayName, isExternal: participant?.isExternal ?? false });
+      reply.status(201);
+      return { ...created, displayName, isExternal: participant?.isExternal ?? false };
     } catch (err) {
-      logger.error(`[call-lobby] sendMessage failed | error=${err}`);
-      res.status(500).json({ error: 'Internal server error' });
+      throw internalError(err, '[call-lobby] sendMessage failed');
     }
-  },
+  }),
 
-  getMessages: async (req: Request, res: Response): Promise<void> => {
+  /** GET /api/call-lobby/:externalId/messages */
+  getMessages: controller(api.callLobby.messages, { checks: { lobby: callParticipant } }, async (input) => {
     try {
-      const { call } = req as CallLobbyRequest;
-      const { limit, before } = req.query as { limit?: string; before?: string };
+      const { call } = input.access.lobby;
+      const { limit, before } = input.query;
 
       const messages = await repositories.callMessages.getByCallId(call.callId, {
         limit: limit ? Math.min(parseInt(limit, 10), 200) : 100,
         before: before || undefined,
       });
 
-      res.json({ messages });
+      return { messages };
     } catch (err) {
-      logger.error(`[call-lobby] getMessages failed | error=${err}`);
-      res.status(500).json({ error: 'Internal server error' });
+      throw internalError(err, '[call-lobby] getMessages failed');
     }
-  },
+  }),
 
   /**
    * GET /api/call-lobby/:externalId/participants
    */
-  getParticipants: async (req: Request, res: Response): Promise<void> => {
+  getParticipants: controller(api.callLobby.participants, { checks: { lobby: callParticipant } }, async (input) => {
     try {
-      const { call } = req as CallLobbyRequest;
+      const { call } = input.access.lobby;
 
       const participants = await repositories.calls.getCallParticipantsPublic(call.callId);
-      res.json({ participants });
+      return { participants };
     } catch (err) {
-      logger.error(`[call-lobby] getParticipants failed | error=${err}`);
-      res.status(500).json({ error: 'Internal server error' });
+      throw internalError(err, '[call-lobby] getParticipants failed');
     }
-  },
+  }),
 
   /**
    * GET /api/call-lobby/:externalId/recording-state
    * Returns the active in-call recording state for an authenticated external participant.
    */
-  getRecordingState: async (req: Request, res: Response): Promise<void> => {
+  getRecordingState: controller(api.callLobby.recordingState, { checks: { lobby: callParticipant } }, async (input) => {
     try {
-      const { call, callSession } = req as CallLobbyRequest;
+      const { call, callSession } = input.access.lobby;
 
       if (callSession?.response !== InvitationResponse.ACCEPTED) {
-        res.status(403).json({ error: 'Not admitted for this call' });
-        return;
+        throw new ContractError(403, { error: 'Not admitted for this call' });
       }
 
       const recording = await repositories.callRecordings.findActiveByCallId(call.callId);
 
       if (!recording) {
-        res.json({ activeRecording: null });
-        return;
+        return { activeRecording: null };
       }
 
       const starter = await db.user.findUnique({
@@ -462,7 +454,7 @@ export const callLobbyController = {
         select: { displayName: true, name: true },
       });
 
-      res.json({
+      return {
         activeRecording: {
           recordingId: recording.id,
           startedBy: recording.startedBy,
@@ -470,10 +462,9 @@ export const callLobbyController = {
           startedAt: recording.startedAt.getTime(),
           recordingType: recording.recordingType,
         },
-      });
+      };
     } catch (err) {
-      logger.error(`[call-lobby] getRecordingState failed | error=${err}`);
-      res.status(500).json({ error: 'Internal server error' });
+      throw internalError(err, '[call-lobby] getRecordingState failed');
     }
-  },
+  }),
 };

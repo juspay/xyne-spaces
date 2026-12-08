@@ -29,6 +29,8 @@
  */
 
 import { AuthProvider, CallOrigin, CallStatus } from '@xyne/shared';
+import { derive } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
 import { repositories } from '@/database/repositories';
 import type {
   CallMetadata,
@@ -37,8 +39,7 @@ import type {
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
 import {
   deleteGoogleEvent,
-  insertGoogleEvent,
-  patchGoogleEvent,
+  writeGoogleEventSealed,
   GoogleCalendarEventGoneError,
 } from '@/services/googleCalendarApi';
 import { buildGoogleEventBody, hashEventBody } from '@/services/calendarEventPayload';
@@ -220,7 +221,11 @@ export async function pushCallToCalendar(call: NonNullable<Awaited<ReturnType<ty
     callExternalId: call.externalId,
   });
 
-  const contentHash = hashEventBody(body);
+  // The title is sealed: the hash takes its digest in its place.
+  const titleDigest = call.title
+    ? (await readRowFacts('Call', call, { title: { textDigest: derive.textDigest } }, call.workspaceId)).title?.textDigest
+    : undefined;
+  const contentHash = hashEventBody(body, titleDigest);
 
   // Nothing about the event changed since the last push. Reconciles run for
   // reasons that have nothing to do with the calendar (a series cascade, a
@@ -237,12 +242,18 @@ export async function pushCallToCalendar(call: NonNullable<Awaited<ReturnType<ty
   // sendUpdates:'none' on every write. The event (and the Xyne join link)
   // still lands on each invitee's calendar; Google just does not send the
   // invitation/update emails — Xyne owns participant notification.
+  const write = (eventId?: string) =>
+    writeGoogleEventSealed({
+      accessToken: resolved.credentials.accessToken,
+      body,
+      sendUpdates: 'none',
+      workspaceId: call.workspaceId,
+      ...(eventId && { eventId }),
+    });
   let event;
   if (currentPush?.eventId) {
     try {
-      event = await patchGoogleEvent(resolved.credentials.accessToken, currentPush.eventId, body, {
-        sendUpdates: 'none',
-      });
+      event = await write(currentPush.eventId);
     } catch (err) {
       if (!(err instanceof GoogleCalendarEventGoneError)) throw err;
       // Someone deleted the event straight from Google. Re-create it rather
@@ -251,14 +262,10 @@ export async function pushCallToCalendar(call: NonNullable<Awaited<ReturnType<ty
         callId: call.externalId,
         eventId: currentPush.eventId,
       });
-      event = await insertGoogleEvent(resolved.credentials.accessToken, body, {
-        sendUpdates: 'none',
-      });
+      event = await write();
     }
   } else {
-    event = await insertGoogleEvent(resolved.credentials.accessToken, body, {
-      sendUpdates: 'none',
-    });
+    event = await write();
   }
 
   if (!event.id) {

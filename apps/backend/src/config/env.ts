@@ -56,14 +56,12 @@ const envSchema = Joi.object({
   DIGITAL_TWIN_APP_EMAIL: Joi.string().allow('').default(''),
   GOOGLE_CLIENT_ID: Joi.string().allow('').default(''),
   GOOGLE_CLIENT_SECRET: Joi.string().allow('').default(''),
-  // Email sender configuration (Google OAuth2 via nodemailer)
+  // System email sender (Gmail API). Refresh token needs only the gmail.send scope.
   GOOGLE_REFRESH_TOKEN: Joi.string().allow('').default(''),
   GOOGLE_REFRESH_TOKEN_NEW: Joi.string().allow('').default(''),
   EMAIL_FROM: Joi.string().allow('').default(''),
   EMAIL_FROM_NAME: Joi.string().allow('').default('Xyne Spaces'),
-  // Optional HTTP CONNECT proxy for the SMTP connection (e.g. http://proxy.internal:3128).
-  // nodemailer opens raw sockets and ignores HTTPS_PROXY, so it needs this set explicitly.
-  // Empty = connect to smtp.gmail.com directly (default).
+  // Optional HTTP proxy for system email (e.g. http://proxy.internal:3128). Empty = direct.
   EMAIL_PROXY_URL: Joi.string().uri({ scheme: ['http'] }).allow('').default(''),
   JWT_SECRET: Joi.string().allow('').default(''),
   JWT_EXPIRATION_SECONDS: Joi.number().default(900), // 15 minutes; clients renew via /auth/refresh-session
@@ -112,6 +110,8 @@ const envSchema = Joi.object({
   // Gmail Pub/Sub streaming-pull subscriber. Runs only when this is set AND
   // GOOGLE_PUBSUB_DELIVERY_MODE=pull; set it on one worker role.
   ENABLE_GMAIL_PULL_WORKER: Joi.boolean().default(false),
+  // Gmail poller. Runs only when this is set AND GOOGLE_PUBSUB_DELIVERY_MODE=poll.
+  ENABLE_GMAIL_POLL_WORKER: Joi.boolean().default(false),
   ENABLE_CALENDAR_SYNC_WORKER: Joi.boolean().default(false),
   ENABLE_SOCIAL_MEDIA_SYNC_WORKER: Joi.boolean().default(false),
   // X activity streams (one per tenant X app, Redis-leased). Set on the worker role.
@@ -308,6 +308,19 @@ const envSchema = Joi.object({
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
+  // Canvas content encryption: new canvases get a key in the encryption service, and Y-Sweet
+  // holds their letters and values encrypted. Needs transit encryption.
+  // all or nothing: a canvas key needs the transit lane, the workspace canvas DEK and its provisioning.
+  CANVAS_CONTENT_ENCRYPTION_ENABLED: Joi.boolean()
+    .default(false)
+    .when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ZERO_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
+    .when('ENC_WORKSPACE_PROVISION', { is: false, then: Joi.valid(false) })
+    .messages({
+      'any.only':
+        'CANVAS_CONTENT_ENCRYPTION_ENABLED needs API_CLIENT_ENCRYPTION_ENABLED, ZERO_CLIENT_ENCRYPTION_ENABLED, ENABLE_DB_ENCRYPTION and ENC_WORKSPACE_PROVISION all true',
+    }),
   // LiteLLM Configuration for AI Agents
   LITELLM_BASE_URL: Joi.string().default(''),
   LITELLM_API_KEY: Joi.string().allow('').default(''),
@@ -638,6 +651,18 @@ const envSchema = Joi.object({
   // The egress proxy's key version as pinned in the encryption service (PROXY_EGRESS_CLIENT_KEYS).
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
+  // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
+  // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
+  DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
+  // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
+  // mints for an agent run (empty: none is minted); the encryption service verifies it with the same
+  // secret when it opens a call's envelope. It is valid for CLAW_USER_JWT_TTL_SECONDS (15 minutes
+  // by default), without refresh. Each call's envelope (encrypted to Claw's latest pinned key in the
+  // encryption service's PROXY_CLAW_CLIENT_KEYS) carries when it was made, and is refused once older
+  // than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.
+  CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
+  CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(900),
+  CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
@@ -658,7 +683,7 @@ const envSchema = Joi.object({
   ENABLE_PROVIDER_REVOCATION_CHECK: Joi.boolean().default(true),
   // Email fetch
   EMAIL_FETCH_BATCH_SIZE: Joi.number().integer().default(10),
-  EMAIL_FETCH_BATCH_DELAY_MS: Joi.number().integer().default(5000),
+  EMAIL_FETCH_BATCH_DELAY_MS: Joi.number().integer().default(2000),
   GMAIL_WEBHOOK_MAX_BATCH: Joi.number().integer().min(1).default(50),
   EMAIL_MERGE_MODE_DEFAULT: Joi.string().valid('DISABLED', 'ENABLED').default('ENABLED'),
   // Docling Configuration
@@ -798,7 +823,11 @@ const envSchema = Joi.object({
   GOOGLE_PUBSUB_PUSH_SUBSCRIPTION: Joi.string().allow('').default(''),
   // push: Pub/Sub POSTs to the public webhook. pull: a worker reads the subscription
   // over an outbound StreamingPull connection (no public endpoint needed).
-  GOOGLE_PUBSUB_DELIVERY_MODE: Joi.string().valid('push', 'pull').default('push'),
+  // poll: a worker reads each mailbox's history on an interval; no Pub/Sub at all.
+  GOOGLE_PUBSUB_DELIVERY_MODE: Joi.string().empty('').valid('push', 'pull', 'poll').default('push'),
+  GMAIL_POLL_INTERVAL_SECONDS: Joi.number().integer().empty('').min(10).max(3600).default(30),
+  // Mailboxes one poll worker syncs at a time.
+  GMAIL_POLL_CONCURRENCY: Joi.number().integer().empty('').min(1).max(50).default(5),
   // Pull subscription name; empty means gmail-google-shared-<env>-pull.
   GOOGLE_PUBSUB_PULL_SUBSCRIPTION: Joi.string().allow('').default(''),
   // Optional dead-letter topic for the pull subscription (short name or full path).
@@ -1070,6 +1099,7 @@ export const config = {
   enableDelayedMessageWorker: envVars.ENABLE_DELAYED_MESSAGE_WORKER,
   enableEmailFetchWorker: envVars.ENABLE_EMAIL_FETCH_WORKER,
   enableGmailPullWorker: envVars.ENABLE_GMAIL_PULL_WORKER as boolean,
+  enableGmailPollWorker: envVars.ENABLE_GMAIL_POLL_WORKER as boolean,
   enableCalendarSyncWorker: envVars.ENABLE_CALENDAR_SYNC_WORKER,
   enableSocialMediaSyncWorker: envVars.ENABLE_SOCIAL_MEDIA_SYNC_WORKER,
   enableXStreamWorker: envVars.ENABLE_X_STREAM_WORKER as boolean,
@@ -1249,6 +1279,7 @@ export const config = {
     url: envVars.Y_SWEET_URL,
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
+    contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },
   entityExtraction: {
     enabled: envVars.ENABLE_ENTITY_EXTRACTION,
@@ -1583,7 +1614,13 @@ export const config = {
     transitProxyEgressUrl: (envVars.TRANSIT_PROXY_EGRESS_URL as string).trim().replace(/\/+$/, ''),
     transitProxyEgressKeyVersion: envVars.TRANSIT_PROXY_EGRESS_KEY_VERSION as number,
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
+    deskGatewayEnabled: envVars.DESK_GATEWAY_ENABLED as boolean,
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
+  },
+  clawUser: {
+    jwtSecret: envVars.CLAW_USER_JWT_SECRET as string,
+    jwtTtlSeconds: envVars.CLAW_USER_JWT_TTL_SECONDS as number,
+    requestMaxAgeSeconds: envVars.CLAW_USER_REQUEST_MAX_AGE_SECONDS as number,
   },
   emailFetch: {
     batchSize: envVars.EMAIL_FETCH_BATCH_SIZE as number,
@@ -1710,7 +1747,9 @@ export const config = {
     pubsubServiceAccountBase64: envVars.GOOGLE_PUBSUB_SERVICE_ACCOUNT_BASE64 as string,
     pubsubPushServiceAccountEmail: envVars.GOOGLE_PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL as string,
     pubsubPushSubscription: envVars.GOOGLE_PUBSUB_PUSH_SUBSCRIPTION as string,
-    pubsubDeliveryMode: envVars.GOOGLE_PUBSUB_DELIVERY_MODE as 'push' | 'pull',
+    pubsubDeliveryMode: envVars.GOOGLE_PUBSUB_DELIVERY_MODE as 'push' | 'pull' | 'poll',
+    pollIntervalMs: (envVars.GMAIL_POLL_INTERVAL_SECONDS as number) * 1000,
+    pollConcurrency: envVars.GMAIL_POLL_CONCURRENCY as number,
     pubsubPullSubscription: envVars.GOOGLE_PUBSUB_PULL_SUBSCRIPTION as string,
     pubsubDeadLetterTopic: envVars.GOOGLE_PUBSUB_DEAD_LETTER_TOPIC as string,
     pubsubMaxDeliveryAttempts: envVars.GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS as number,

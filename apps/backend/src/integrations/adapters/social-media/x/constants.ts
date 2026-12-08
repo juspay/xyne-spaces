@@ -27,6 +27,22 @@ export const X_MAX_DM_LENGTH = 10_000;
 
 export const X_AUTHOR_ID_FIELD = 'X Author ID';
 export const X_POST_LINK_FIELD = 'X Post Link';
+/** The connected account the ticket came in on (a desk can have several). */
+export const X_ACCOUNT_FIELD = 'X Account';
+/** One of X_MESSAGE_TYPES. */
+export const X_TYPE_FIELD = 'X Type';
+export const X_HANDLE_FIELD = 'X Handle';
+export const X_CUSTOMER_NAME_FIELD = 'X Customer Name';
+export const X_PROFILE_LINK_FIELD = 'X Profile Link';
+
+export const X_MESSAGE_TYPES = {
+  MENTION: 'Mention',
+  REPLY: 'Reply',
+  REPOST: 'Repost',
+  DM: 'DM',
+  XCHAT: 'XChat',
+} as const;
+export type XMessageType = (typeof X_MESSAGE_TYPES)[keyof typeof X_MESSAGE_TYPES];
 
 /** Thread-id prefixes. The reply sender branches on these. */
 export const X_POST_THREAD_PREFIX = 'post:';

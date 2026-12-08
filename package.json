@@ -7,7 +7,7 @@
     "prepare": "husky",
     "setup": "pnpm install && pnpm run build:shared",
     "install:all": "pnpm install",
-    "build:shared": "pnpm --filter @xyne/shared --filter @xyne/storage --filter @xyne/icons --filter @xyne/litellm-client --filter @xyne/cache --filter @xyne/secrets-vault run build",
+    "build:shared": "pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/storage --filter @xyne/icons --filter @xyne/litellm-client --filter @xyne/cache --filter @xyne/secrets-vault run build",
     "doctor": "node scripts/xyne-doctor.mjs",
     "doctor:demo": "node scripts/xyne-doctor.mjs --demo",
     "doctor:test": "node --test scripts/xyne-doctor.test.mjs",
@@ -226,6 +226,8 @@
     "overrides": {
       "@fastify/busboy": "3.2.1",
       "compression": "1.8.2",
+      "cross-spawn@7": "7.1.2",
+      "websocket-driver": "0.8.0",
       "prosemirror-view": "1.42.3",
       "source-map-js": "1.2.2",
       "@excalidraw/excalidraw": "0.18.1",
@@ -352,6 +354,9 @@
       "@opentelemetry/instrumentation-cassandra-driver": "0.66.0",
       "fast-copy@3": "3.1.0",
       "music-metadata@11": "11.16.1"
+    },
+    "patchedDependencies": {
+      "@y-sweet/client@0.9.1": "patches/@y-sweet__client@0.9.1.patch"
     }
   }
 }

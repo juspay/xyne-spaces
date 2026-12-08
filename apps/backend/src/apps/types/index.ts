@@ -1,4 +1,5 @@
 import type { TicketCustomFormData } from '@/database/repositories/formsRepository';
+import type { UnreadableString } from '@xyne/spec';
 
 /**
  * Enum for chat event types
@@ -45,11 +46,17 @@ export enum ContentFormat {
  */
 export interface AppEventAttachment {
     attachmentId: string;
-    fileName: string;
+    /** Sealed when read from MessageAttachment.originalFilename. */
+    fileName: string | UnreadableString;
+    /** The file name's lowercase extension (a fact of the sealed name); null when it has none. */
+    fileExtension?: string | null;
     fileSize: number;
     mimeType: string;
     fileUrl: string;
 }
+
+/** An attachment read from the database: its name is the sealed column's value. */
+export type StoredAppEventAttachment = AppEventAttachment & { fileName: UnreadableString };
 
 /**
  * Payload type for APP_MENTION events
@@ -61,7 +68,8 @@ export interface AppMentionEventPayload {
     orgMemberId?: string;
     conversationId: string;
     messageId: string;
-    content: string;
+    /** Sealed when read from Message.content: it leaves only through the app-webhook egress. */
+    content: string | UnreadableString;
     cleanContent: string;
     createdAt: Date | number;
     userId: string;
@@ -70,6 +78,11 @@ export interface AppMentionEventPayload {
     channelName?: string;
     attachments?: AppEventAttachment[];
     metadata?: Record<string, unknown>;
+    /**
+     * Only to a Claw agent (a recipient whose user is an AGENT): the token it calls
+     * /internal/claw/user/... with, as the user who mentioned it (services/clawUserToken.ts).
+     */
+    clawUserToken?: string;
 }
 
 /**
@@ -81,7 +94,8 @@ export interface DMEventPayload {
     orgMemberId?: string;
     conversationId: string;
     messageId: string;
-    content: string;
+    /** Sealed when read from Message.content: it leaves only through the app-webhook egress. */
+    content: string | UnreadableString;
     cleanContent: string;
     createdAt: Date | number;
     userId: string;
@@ -102,7 +116,8 @@ export interface UserMentionedEventPayload {
     orgMemberId?: string;
     conversationId: string;
     messageId: string;
-    content: string;
+    /** Sealed when read from Message.content: it leaves only through the app-webhook egress. */
+    content: string | UnreadableString;
     cleanContent: string;
     createdAt: Date | number;
     userId: string;
@@ -196,7 +211,8 @@ export interface CallSummaryReadyEventPayload {
     installedAppId: string;
     userId: string; // the user the app is installed for (the call's creator)
     workspaceId: string | null;
-    title: string | null;
+    /** Call.title is sealed. */
+    title: UnreadableString | null;
     startedAt: string | null;
     endedAt: string | null;
     durationSeconds: number | null;
@@ -273,12 +289,13 @@ export interface PaginationRequest {
 export interface ChannelHistoryItem {
     initialMessageId: string;
     conversationId: string;
-    content: string;
-    cleanContent: string;
+    content: UnreadableString;
+    /** The content, or "Sent an attachment" when it is blank: sealed either way (Slack's `text`). */
+    cleanContent: UnreadableString;
     userId: string;
     createdAt: Date;
     ticketId?: string;
-    attachments?: AppEventAttachment[];
+    attachments?: StoredAppEventAttachment[];
 }
 
 /**
@@ -310,12 +327,13 @@ export interface ConversationRepliesItem {
     messageId: string;
     conversationId: string;
     parentMessageId: string;
-    content: string;
-    cleanContent: string;
+    content: UnreadableString;
+    /** The content, or "Sent an attachment" when it is blank: sealed either way (Slack's `text`). */
+    cleanContent: UnreadableString;
     userId: string;
     createdAt: Date;
     ticketId?: string;
-    attachments?: AppEventAttachment[];
+    attachments?: StoredAppEventAttachment[];
 }
 
 /**
@@ -463,7 +481,7 @@ export interface UserResponse {
     status: string;
     joined: Date;
     statusEmoji: string | null;
-    statusContent: string | null;
+    statusContent: UnreadableString | null;
     statusExpiryAt: Date | null;
     activityStatus: string | null;
 }

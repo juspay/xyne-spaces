@@ -3,13 +3,12 @@ import { db } from '@/database/client';
 import { CreateSubTicketInput, FLOW_MAPPING_NAMESPACE } from '@/services/subTicketService';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
 import { syncConversationSubTicketsMd, linkSubTicketConversationToParent } from '@/utils/ticketMd';
-import { Prisma } from '@prisma/client';
 import { ActivityType, MessageType } from '@xyne/shared';
 import { v5 as uuidv5 } from 'uuid';
-
+import type { DbTx } from '@/database/db';
 
 export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInput, parent: any, now: Date, mappingId: string) {
-  return transaction(['SubTicket', 'TicketSubTicketMapping'], 'createSubTicket: the sub-ticket row and its parent mapping must commit together; tx is not ACL-wrapped', db, async (tx: Prisma.TransactionClient) => {
+  return transaction(['SubTicket', 'TicketSubTicketMapping'], 'createSubTicket: the sub-ticket row and its parent mapping must commit together; tx is not ACL-wrapped', db, async (tx: DbTx) => {
     await tx.subTicket.create({
       data: {
         id: subTicketId,

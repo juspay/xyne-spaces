@@ -257,10 +257,22 @@ async function writeTransitChunks(
 }
 
 /** A stored container (`source`) re-encrypted chunk by chunk for the caller's transit key. */
-export function openFileForTransit(source: Source, options: OpenOptions): Readable {
+export function reencryptFileForClient(source: Source, options: OpenOptions): Readable {
   return produce(async (write) => {
     const container = await readContainer(source);
     await writeTransitChunks(write, container.header, container.chunks, options);
+  }, (err) => destroySource(source, err));
+}
+
+/** A stored container (`source`) as its plaintext, for a reader while API client encryption is off. */
+export function decryptFile(source: Source, options: { workspaceId: string }): Readable {
+  return produce(async (write) => {
+    const container = await readContainer(source);
+    const header = Buffer.from(container.header.bytes).toString('base64');
+    for await (const batch of batches(container.chunks)) {
+      const opened = await getEncryptionProvider().decryptFileChunks({ workspaceId: options.workspaceId, header, chunks: batch });
+      for (const chunk of opened.chunks) await write(chunk);
+    }
   }, (err) => destroySource(source, err));
 }
 
@@ -278,7 +290,7 @@ export type OpenRangeOptions = OpenOptions & {
  * range read of the object returns them) re-encrypted for the caller's transit key: a transit
  * container header followed by those chunks, under their own indexes.
  */
-export function openFileRangeForTransit(source: Source, options: OpenRangeOptions): Readable {
+export function reencryptFileRangeForClient(source: Source, options: OpenRangeOptions): Readable {
   return produce(async (write) => {
     const record = options.header.chunkSize + FILE_CHUNK_OVERHEAD;
     const chunks = records(new ByteQueue(), source[Symbol.asyncIterator](), record, () => {

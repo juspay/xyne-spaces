@@ -1,8 +1,10 @@
 import type { Request, Response } from 'express';
-import { BaseTicketType, isReleaseTicket } from '@xyne/shared';
+import { BaseTicketType, isReleaseTicket, type PublishReleaseReportResponse } from '@xyne/shared';
 import { db } from '@/database/client';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
+import { ContractError, sendCoreAnswer } from '@/framework/api';
 import { ReleaseReportService } from '@/services/releaseReports/releaseReportService';
+import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 
 export class ReleaseReportController {
@@ -10,13 +12,19 @@ export class ReleaseReportController {
   private readonly channelParticipantRepository = new ChannelParticipantRepository();
 
   publish = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    const { ticketId } = req.params;
+    await sendCoreAnswer(res, () => this.publishFor(req.user, req.params.ticketId));
+  };
+
+  /**
+   * Publishes the ticket's release report (POST /tickets/:ticketId/release-report/publish, and the
+   * typed POST /tickets/claw/:ticketId/release-report/publish). Refusals are thrown ContractErrors.
+   */
+  async publishFor(user: AuthenticatedUser | undefined, ticketId: string): Promise<PublishReleaseReportResponse> {
+    const userId = user?.id;
+    const workspaceId = user?.workspaceId;
 
     if (!userId || !workspaceId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
     try {
@@ -31,26 +39,22 @@ export class ReleaseReportController {
       ]);
 
       if (!ticket) {
-        res.status(404).json({ success: false, error: 'Release ticket not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Release ticket not found' });
       }
       if (!publisher || ticket.workspaceId !== workspaceId) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Access denied' });
       }
       if (!isReleaseTicket(ticket.ticketType as BaseTicketType)) {
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: 'Only Release and Hotfix tickets can publish release reports',
         });
-        return;
       }
       if (!ticket.conversationId || !ticket.channelId) {
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: 'The release ticket does not have an existing conversation',
         });
-        return;
       }
       if (ticket.channel?.visibility === 'PRIVATE') {
         const isParticipant = await this.channelParticipantRepository.isParticipant(
@@ -58,26 +62,25 @@ export class ReleaseReportController {
           userId
         );
         if (!isParticipant) {
-          res.status(403).json({
+          throw new ContractError(403, {
             success: false,
             error: 'You do not have access to the release ticket conversation',
           });
-          return;
         }
       }
 
-      const result = await this.releaseReportService.publish({
+      return await this.releaseReportService.publish({
         ticketId,
         publisher,
       });
-      res.status(200).json(result);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[ReleaseReportController] Failed to publish release report', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         success: false,
         partialFailure: false,
         error: error instanceof Error ? error.message : 'Failed to publish release report',
       });
     }
-  };
+  }
 }

@@ -1,13 +1,13 @@
 import { randomUUID } from 'crypto';
 import type { Prisma } from '@prisma/client';
 import { ChannelScopeType, ChannelType, MessageType, UserType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { db } from '@/database/client';
 import { runWithContext } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
-import { extractPlainTextFromHtml } from '@/utils/contentUtils';
+import { readRowFacts } from '@/database/readFacts';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { redisService } from '@/services/redisService';
-import { askDecision } from '@/services/decision/ask';
 import {
   classifierTarget,
   configuredEngine,
@@ -20,7 +20,7 @@ import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 import { loadProactivityConfig, type ProactivityConfig } from './config';
 import { ProactivityPolicy } from './policy';
 import { addToEpisode, finishRunning, takeIfDue } from './episodes';
-import { buildSnapshot, threadMessages } from './snapshot';
+import { buildSnapshot, burstTexts, threadMessages } from './snapshot';
 import {
   agentBySlug,
   agentByUserId,
@@ -31,7 +31,7 @@ import {
 } from './agents';
 import { requestDraft, type DraftRequest, type DraftResult } from './dispatch';
 import { postAnswer, reactAgreement } from './delivery';
-import { saveXorCalls, XorRecorder, type XorCall, type XorStep } from './trace';
+import { saveXorCalls, xorClientFor, XorRecorder, type XorCall, type XorStep } from './trace';
 import {
   isProactivityMode,
   type AgentCard,
@@ -96,13 +96,8 @@ function xorIsOurs(): boolean {
 }
 
 /** With a recorder, every XOR request it makes is kept for tracing. */
-const policyFor = (config: ProactivityConfig, recorder?: XorRecorder) =>
-  new ProactivityPolicy(
-    config,
-    recorder?.client ??
-      ((state, questions, timeoutMs) =>
-        askDecision('agent_proactivity', state, questions, timeoutMs))
-  );
+const policyFor = (config: ProactivityConfig, workspaceId: string, recorder?: XorRecorder) =>
+  new ProactivityPolicy(config, recorder?.client ?? xorClientFor(workspaceId));
 
 /** An overall XOR budget per workspace, so a flood ends in quiet rather than a backlog. */
 async function withinBudget(workspaceId: string, config: ProactivityConfig): Promise<boolean> {
@@ -192,9 +187,6 @@ async function isCustomerFacing(channelId: string, type: string): Promise<boolea
   return Boolean(source || shared);
 }
 
-const mentionedUserIds = (html: string): string[] =>
-  [...html.matchAll(/<span\b[^>]*\bdata-user-id=["']([^"']+)["']/g)].map((m) => m[1]);
-
 /** The agent's unprompted answer this thread holds, if any. */
 async function exchangeIn(conversationId: string): Promise<Exchange | null> {
   const episode = await db.agentProactivityDecision.findFirst({
@@ -256,13 +248,20 @@ export async function onMessage(messageId: string): Promise<void> {
       { userId: message.senderId, workspaceId: message.workspaceId },
       async () => {
         const config = await loadProactivityConfig(message.workspaceId);
-        const policy = policyFor(config);
+        const policy = policyFor(config, message.workspaceId);
         const channel = await db.channel.findUnique({
           where: { id: channelId },
           select: { scopeType: true, type: true, agentProactivityMode: true },
         });
         if (!channel) return;
 
+        // The content is sealed: whether it has text, and whom it mentions, come as facts.
+        const facts = await readRowFacts(
+          'Message',
+          message,
+          { content: { textIsEmpty: derive.textIsEmpty, spanMentionUserIds: derive.spanMentionUserIds } },
+          message.workspaceId
+        );
         const newMessage: NewMessage = {
           messageId: message.messageId,
           conversationId: message.conversationId,
@@ -273,7 +272,7 @@ export async function onMessage(messageId: string): Promise<void> {
           isReply,
           tagsAgent: false,
           mentionsPeople: false,
-          text: extractPlainTextFromHtml(message.content),
+          hasText: facts.content?.textIsEmpty === false,
           createdAt: message.createdAt.getTime(),
         };
         const room: Room = {
@@ -292,7 +291,7 @@ export async function onMessage(messageId: string): Promise<void> {
         // ignore here is final, and most messages stop without more queries.
         let watch = policy.watch(newMessage, room);
         if (watch.kind !== 'ignore') {
-          const mentioned = mentionedUserIds(message.content);
+          const mentioned = facts.content?.spanMentionUserIds ?? [];
           const [customerFacing, tagsAgent, exchange, ownQuietThread, mentionsPeople] =
             await Promise.all([
               isCustomerFacing(channelId, channel.type),
@@ -337,7 +336,10 @@ export async function onMessage(messageId: string): Promise<void> {
             inConversation
               ? undefined
               : async (current) =>
-                  policy.sameTopic(await textsOf(current.messageIds), newMessage.text)
+                  policy.sameTopic(
+                    await burstTexts(current.messageIds, message.workspaceId),
+                    (await burstTexts([newMessage.messageId], message.workspaceId))[0] ?? ''
+                  )
           );
         }
         if (watch.kind === 'followUp' && room.exchange) {
@@ -348,16 +350,6 @@ export async function onMessage(messageId: string): Promise<void> {
   } catch (error) {
     logger.error('[Proactivity] message hook failed', { messageId, error });
   }
-}
-
-/** A waiting burst's messages as text, in order, for the same-topic check. */
-async function textsOf(messageIds: string[]): Promise<string[]> {
-  const rows = await db.message.findMany({
-    where: { messageId: { in: messageIds }, isDeleted: false },
-    select: { content: true },
-    orderBy: { createdAt: 'asc' },
-  });
-  return rows.map((row) => extractPlainTextFromHtml(row.content)).filter(Boolean);
 }
 
 async function channelInfo(
@@ -404,7 +396,7 @@ export async function onDeadline(
   });
   if (!workspace) return;
   const config = await loadProactivityConfig(workspace.workspaceId);
-  const policy = policyFor(config);
+  const policy = policyFor(config, workspace.workspaceId);
   await runWithContext({ userId: job.senderId, workspaceId: workspace.workspaceId }, async () => {
     const episode = await takeIfDue(
       job.channelId,
@@ -467,8 +459,8 @@ async function runEpisode(
   });
   if (recorded) return;
   // XOR requests are kept for tracing once the decision's row exists.
-  const recorder = new XorRecorder();
-  const xor = policyFor(config, recorder);
+  const recorder = new XorRecorder(episode.workspaceId);
+  const xor = policyFor(config, episode.workspaceId, recorder);
   const decision = {
     id: episode.id,
     workspaceId: episode.workspaceId,
@@ -531,6 +523,7 @@ async function runEpisode(
   }
 
   let snapshot = await buildSnapshot({
+    workspaceId: episode.workspaceId,
     channelId: episode.channelId,
     channelName: channel.name,
     mode: channel.mode,
@@ -552,6 +545,7 @@ async function runEpisode(
     if (!bumped)
       return quiet('bump', 'bump_nothing_earlier', snapshot.asked, { score: gate.score });
     snapshot = await buildSnapshot({
+      workspaceId: episode.workspaceId,
       channelId: episode.channelId,
       channelName: channel.name,
       mode: channel.mode,
@@ -853,8 +847,8 @@ async function check(
 ): Promise<void> {
   if (!episode.conversationId) return;
   const config = await loadProactivityConfig(episode.workspaceId);
-  const recorder = new XorRecorder();
-  const policy = policyFor(config, recorder);
+  const recorder = new XorRecorder(episode.workspaceId);
+  const policy = policyFor(config, episode.workspaceId, recorder);
   const channel = await channelInfo(episode.channelId);
 
   // The kill switch, checked again right before anything posts.
@@ -889,6 +883,7 @@ async function check(
   });
   const askedIds = [...new Set([...context.answers, ...newer.map((m) => m.messageId)])];
   const latest = await buildSnapshot({
+    workspaceId: episode.workspaceId,
     channelId: episode.channelId,
     channelName: channel.name,
     mode: channel.mode,
@@ -1010,12 +1005,12 @@ async function runFollowUp(
   if (!xorIsOurs()) return skip('xor_not_ours');
   if (!policy.runs(mode)) return skip('not_answering_here');
 
-  const thread = await threadMessages(message.conversationId);
+  const thread = await threadMessages(message.conversationId, message.workspaceId);
   const reply = thread.find((m) => m.messageId === message.messageId);
   if (!reply) return skip('messages_gone');
-  const recorder = new XorRecorder();
+  const recorder = new XorRecorder(message.workspaceId);
   const decision = await timed('follow_up', () =>
-    policyFor(config, recorder).followUp(reply, thread, exchange)
+    policyFor(config, message.workspaceId, recorder).followUp(reply, thread, exchange)
   );
 
   const row = await db.agentProactivityDecision.create({

@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import type { DerivedFacts, RequestContract, RequestOf } from '@xyne/shared';
+import type { DerivedFacts, RequestContract, RequestOf } from '@xyne/spec';
 
 export interface ApiResponse<T = any> {
   success: boolean;
@@ -73,9 +73,10 @@ declare global {
       /**
        * Set by authenticateApp when the request was relayed by a Xyne transit proxy
        * (`x-xyne-transit-proxy: <role>;<version>`). The encryption service then encrypts to the
-       * proxy key pinned for that role and version, never to a key the request names.
+       * proxy key pinned for that role and version, never to a key the request names. `claw`: set
+       * by the Claw user login (framework/clawUser.ts), whose calls come encrypted to Claw's pinned key.
        */
-      proxyClient?: { role: 'ingress' | 'egress'; version: number };
+      proxyClient?: { role: 'ingress' | 'egress' | 'claw'; version: number };
     }
   }
 }

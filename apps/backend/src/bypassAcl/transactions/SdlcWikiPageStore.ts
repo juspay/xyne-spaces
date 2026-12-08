@@ -3,11 +3,14 @@ import { placeHubItem } from '@/sdlc/hubFolders';
 import { sdlcCanvasParticipants } from '@/sdlc/sdlcCanvasAccess';
 import { newConnectId, createConnectGroupForEntity, resolveCanvasConnectId, ConnectEntityType } from '@/database/connectGroup';
 import { PageAction, SdlcWikiPageStore, WikiScope, versionName } from '@/sdlc/wiki/SdlcWikiPageStore';
-import { Prisma } from '@prisma/client';
-import type { BlockNoteBlock } from '@/types/blockNoteTypes';
+import { Prisma, type Canvas } from '@prisma/client';
+import type { WrittenCanvas } from '@/utils/canvasContentWriter';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { CanvasVisibility, SDLC_HUB_ITEM_RELATION } from '@xyne/shared';
 import { randomUUID, createHash } from 'crypto';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';
+import type { DbTx } from '@/database/db';
+import { writeCanvasRowContent, type CanvasContentWrite } from '@/bypassAcl/ysweetServices';
 
 
 export function ensureFolderPathTx(self: SdlcWikiPageStore, parent: string, name: string, scope: WikiScope, actor: { workspaceId: string; userId: string; }) {
@@ -47,15 +50,15 @@ export function ensureFolderPathTx(self: SdlcWikiPageStore, parent: string, name
     return folderId;
   });
 }
-export function createTx(self: SdlcWikiPageStore, scope: WikiScope, page: { title: string; action: "create"; markdown: string; folderPath?: string | undefined; }, content: BlockNoteBlock[], typeFolderId: string, commitSha: string | undefined, actor: { workspaceId: string; userId: string; }, parentId: string) {
-  return transaction(['Canvas', 'SdlcArtifact', 'ConnectGroup'], 'create wiki page: canvas, SDLC artifact, hub placement and first version must commit together; tx is not ACL-wrapped', self.prisma, async (tx) => {
+export function createTx(self: SdlcWikiPageStore, scope: WikiScope, page: { title: string; action: "create"; markdown: string; folderPath?: string | undefined; }, typeFolderId: string, commitSha: string | undefined, actor: { workspaceId: string; userId: string; }, parentId: string) {
+  return transaction(['Canvas', 'SdlcArtifact', 'ConnectGroup'], 'create wiki page: canvas, SDLC artifact and hub placement must commit together; tx is not ACL-wrapped', self.prisma, async (tx) => {
     // Slack Connect: a canvas is a shareable entity → its own connectId + a private connect_group row.
     const connectId = newConnectId();
     const canvas = await tx.canvas.create({
       data: {
         workspaceId: scope.workspaceId,
         title: page.title,
-        content: content as unknown as Prisma.InputJsonValue,
+        content: [],
         channelId: scope.channelId,
         folderId: typeFolderId,
         projectId: scope.projectId,
@@ -79,7 +82,6 @@ export function createTx(self: SdlcWikiPageStore, scope: WikiScope, page: { titl
       hostWorkspaceId: scope.workspaceId,
       connectId,
     });
-    await recordVersion(tx, scope, canvas.id, page.markdown, content, 'created', commitSha);
     await tx.sdlcArtifact.create({
       data: {
         workspaceId: scope.workspaceId,
@@ -97,16 +99,23 @@ export function createTx(self: SdlcWikiPageStore, scope: WikiScope, page: { titl
       targetType: 'CANVAS',
       targetId: canvas.id,
     });
-    return { artifact: canvas.id, canvasId: canvas.id, content };
+    return { artifact: canvas.id, canvasId: canvas.id };
   });
 }
-export function editTx(self: SdlcWikiPageStore, existing: any, page: PageAction<"update" | "replace_section" | "insert_section" | "remove_section">, content: BlockNoteBlock[], scope: WikiScope, markdown: string, commitSha: string | undefined) {
+
+/** The first version of a new page, once its content is written (the row had to exist first). */
+export function recordVersionTx(self: SdlcWikiPageStore, scope: WikiScope, canvasId: string, markdown: string, written: WrittenCanvas, commitSha: string | undefined) {
+  return transaction(['CanvasVersion'], 'create wiki page: its first version, after the content write', self.prisma, (tx) =>
+    recordVersion(tx, scope, canvasId, markdown, written.content, 'created', commitSha));
+}
+
+export function editTx(self: SdlcWikiPageStore, existing: Pick<Canvas, 'id'>, page: PageAction<"update" | "replace_section" | "insert_section" | "remove_section">, content: CanvasContentWrite, baseRev: number, scope: WikiScope, markdown: string, commitSha: string | undefined) {
   return transaction(['Canvas', 'SdlcArtifact'], 'edit wiki page: canvas update, version record and artifact commit sha must commit together; tx is not ACL-wrapped', self.prisma, async (tx) => {
+    await writeCanvasRowContent(existing.id, content, baseRev, tx);
     await tx.canvas.update({
       where: { id: existing.id },
       data: {
         ...(page.action === 'update' && page.title ? { title: page.title } : {}),
-        content: content as unknown as Prisma.InputJsonValue,
         lastEditedBy: scope.actorUserId,
         lastEditedAt: new Date(),
       },
@@ -118,7 +127,7 @@ export function editTx(self: SdlcWikiPageStore, existing: any, page: PageAction<
         data: { generationCommit: commitSha },
       });
     }
-    return { artifact: existing.id, canvasId: existing.id, content };
+    return existing.id as string;
   });
 }
 export function moveTx(self: SdlcWikiPageStore, scope: WikiScope, existing: any, parentId: string, page: { canvasId: string; action: "move"; folderPath: string; title?: string | undefined; }) {
@@ -148,8 +157,11 @@ export function moveTx(self: SdlcWikiPageStore, scope: WikiScope, existing: any,
   });
 }
 
-export async function recordVersion(tx: Prisma.TransactionClient, scope: WikiScope, canvasId: string, markdown: string, content: BlockNoteBlock[], action: string, commitSha: string | undefined): Promise<void> {
-    const contentHash = createHash('sha256')
+/** A keyed canvas's version is a copy of its content blob. */
+export async function recordVersion(tx: DbTx, scope: WikiScope, canvasId: string, markdown: string, content: CanvasContentWrite, action: string, commitSha: string | undefined): Promise<void> {
+    const blob = isEncryptedBlob(content) ? content : null;
+    // a blob the backend wrote has no `contentHash` (Enc hashes no backend plaintext): a fresh id never dedupes.
+    const contentHash = blob ? (blob.contentHash ?? randomUUID()) : createHash('sha256')
       .update(`${markdown}\0${commitSha ?? ''}`)
       .digest('hex');
     // Slack Connect: inherit the parent canvas's connectId (null until backfilled).

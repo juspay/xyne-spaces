@@ -5,12 +5,11 @@ import { logger } from '@/utils/logger';
 import { createTicketWithConversation } from '../core/ticketutils';
 import { Prisma } from '@prisma/client';
 import { repositories } from '@/database/repositories';
+import { syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { ticketService } from '@/services/ticketService';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
-// Disabled (LLM)
-// import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
-import { type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
+import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 import { DatabaseClient } from '@/database/client';
 import type { BoardMetadata } from '@xyne/shared';
 import {
@@ -46,11 +45,7 @@ import type { MerchantTicketListItem, TicketUserInfo } from '../types';
 import { validateChannelIdsAccess } from '../middelware/channelValidation';
 import { resolveFormFieldDefinitionsForForm } from '@/utils/fieldDefinition';
 import type { TicketCustomFormData } from '@/database/repositories/formsRepository';
-import {
-  fetchTicketInfoByIdentifier,
-  normalizeCustomFieldValue,
-  normalizeHistoryLimit,
-} from './ticketController.helpers';
+import { normalizeCustomFieldValue } from './ticketController.helpers';
 import { buildTicketFilterWhere, type TicketFilters } from './ticketFilters';
 import {
   buildCustomFieldWritePayload,
@@ -66,6 +61,7 @@ import {
   dispatchEtaNotifications,
   etaSignalsFromResult,
 } from '@/services/etaManagement';
+import type { DbTicket } from '@/database/db';
 import { transferTicketToBoardTx } from '@/bypassAcl/transactions/controllersTicketController';
 import {
   createFormEntityValue,
@@ -262,7 +258,7 @@ interface TicketConversationCursor {
  * responses can expose who a ticket is assigned to / created by without the
  * caller making a follow-up users lookup.
  */
-const getTicketUserInfoMap = async (
+export const getTicketUserInfoMap = async (
   userIds: Array<string | null | undefined>,
 ): Promise<Map<string, TicketUserInfo>> => {
   const ids = Array.from(new Set(userIds.filter((id): id is string => !!id)));
@@ -280,7 +276,7 @@ const getTicketUserInfoMap = async (
   );
 };
 
-const userInfoOrNull = (
+export const userInfoOrNull = (
   userMap: Map<string, TicketUserInfo>,
   userId: string | null | undefined,
 ): TicketUserInfo | null => (userId ? userMap.get(userId) ?? null : null);
@@ -593,11 +589,10 @@ export class TicketController {
         return;
       }
 
-      // Disabled (LLM)
-      // const duplicateScopeValues: DuplicateScopeFieldValue[] | undefined =
-      //   customFieldValues && customFieldValues.fieldValues.length > 0
-      //     ? customFieldValues.fieldValues.map(fv => ({ fieldId: fv.fieldId, value: fv.value }))
-      //     : undefined;
+      const duplicateScopeValues: DuplicateScopeFieldValue[] | undefined =
+        customFieldValues && customFieldValues.fieldValues.length > 0
+          ? customFieldValues.fieldValues.map(fv => ({ fieldId: fv.fieldId, value: fv.value }))
+          : undefined;
 
       // Resolve channelId from channelName if not provided
       const resolvedChannelId = await resolveChannelId(channelId, undefined, channelName);
@@ -679,25 +674,24 @@ export class TicketController {
         customFieldValues,
       });
 
-      // Disabled (LLM)
-      // // Check for duplicate tickets and persist references
-      // if (result.ticketId) {
-      //   ticketDuplicateService.persistDuplicateReferences({
-      //     ticketId: result.ticketId,
-      //     ticketCreatedBy: userId,
-      //     title,
-      //     description,
-      //     projectId,
-      //     userId,
-      //     channelId: resolvedChannelId,
-      //     scopeFieldValues: duplicateScopeValues,
-      //   }).catch(error => {
-      //     logger.error('[Apps Ticket Creation] Failed to persist duplicate references for ticket', {
-      //       ticketId: result.ticketId,
-      //       error,
-      //     });
-      //   });
-      // }
+      // Check for duplicate tickets and persist references
+      if (result.ticketId) {
+        ticketDuplicateService.persistDuplicateReferences({
+          ticketId: result.ticketId,
+          ticketCreatedBy: userId,
+          title,
+          description,
+          projectId,
+          userId,
+          channelId: resolvedChannelId,
+          scopeFieldValues: duplicateScopeValues,
+        }).catch(error => {
+          logger.error('[Apps Ticket Creation] Failed to persist duplicate references for ticket', {
+            ticketId: result.ticketId,
+            error,
+          });
+        });
+      }
 
       if (pendingFullRoleAssignment && userGroupId && result.ticketId) {
         try {
@@ -985,6 +979,22 @@ export class TicketController {
         logger.info(`[TicketController] Ticket direct fields updated: ${ticketId}`, { fields: Object.keys(directUpdates) });
       }
 
+      // A stage move can change the status (to the stage's default status) without going through
+      // updateTicketFields, which refreshes workload for direct status and archive changes. Read
+      // after every update above so the refresh sees the final assignee, group and board.
+      // Best-effort: a failed refresh must not fail the update.
+      if (stageName) {
+        try {
+          const current = await prismaClient.ticket.findUnique({
+            where: { id: ticketId },
+            select: { id: true, assignedTo: true, userGroupId: true, boardId: true },
+          });
+          if (current) await syncWorkloadForTicket(current, userId);
+        } catch (error) {
+          logger.error(`[Workload Sync] Failed after status or archive change on ticket ${ticketId}:`, error);
+        }
+      }
+
       if (tags !== undefined) {
         await replaceTicketTags(ticketId, tags);
         logger.info(`[TicketController] Ticket tags replaced: ${ticketId}`, { tagsCount: tags.length });
@@ -1223,7 +1233,7 @@ export class TicketController {
       } as const;
 
       const hasCustomFieldFilters = !!(customFields && Object.keys(customFields).length > 0);
-      let tickets: Array<Prisma.TicketGetPayload<{ select: typeof ticketSelect }>>;
+      let tickets: Array<DbTicket<{ select: typeof ticketSelect }>>;
 
       if (!hasCustomFieldFilters) {
         tickets = await prismaClient.ticket.findMany({
@@ -1234,7 +1244,7 @@ export class TicketController {
         });
       } else {
         const batchSize = Math.max(limit * 3, 50);
-        const matchedTickets: Array<Prisma.TicketGetPayload<{ select: typeof ticketSelect }>> = [];
+        const matchedTickets: Array<DbTicket<{ select: typeof ticketSelect }>> = [];
         let batchCursor = decodedCursor;
 
         while (matchedTickets.length < limit + 1) {
@@ -1348,102 +1358,7 @@ export class TicketController {
     }
   };
 
-  /**
-   * Get ticket information by xyneId
-   * GET /:xyneId
-   */
-  getInfo = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { xyneId } = req.params;
-      const workspaceId = req.user?.workspaceId;
-      const userId = req.user?.id;
-
-      if (!xyneId) {
-        res.status(400).json({
-          error: 'xyneId is required',
-          code: 'VALIDATION_ERROR',
-        });
-        return;
-      }
-
-      if (!workspaceId) {
-        res.status(400).json({
-          error: 'Authenticated workspace is required',
-          code: 'VALIDATION_ERROR',
-        });
-        return;
-      }
-
-      if (!userId) {
-        res.status(400).json({
-          error: 'Authenticated user is required',
-          code: 'VALIDATION_ERROR',
-        });
-        return;
-      }
-
-      const ticketInfo = await fetchTicketInfoByIdentifier(
-        {
-          identifier: xyneId,
-          workspaceId,
-          historyLimit: normalizeHistoryLimit(req.query.historyLimit),
-        },
-        {
-          getTicketByIdentifier: repositories.tickets.getTicketByXyneIdOrId.bind(repositories.tickets),
-          getTicketCustomFormData: repositories.forms.getTicketCustomFormData.bind(repositories.forms),
-          getTicketHistory: repositories.tickets.getTicketHistory.bind(repositories.tickets),
-        },
-      );
-
-      if (!ticketInfo) {
-        res.status(404).json({
-          error: `Ticket with xyneId ${xyneId} not found`,
-          code: 'TICKET_NOT_FOUND',
-        });
-        return;
-      }
-
-      const channel = await repositories.channels.findById(ticketInfo.ticket.channelId);
-      if (!channel) {
-        res.status(404).json({
-          error: 'Channel not found',
-          code: 'CHANNEL_NOT_FOUND',
-        });
-        return;
-      }
-
-      const isParticipant = await repositories.channelParticipants.isParticipant(
-        ticketInfo.ticket.channelId,
-        userId,
-      );
-      if (!isParticipant) {
-        res.status(403).json({
-          error: 'Forbidden',
-          message: 'Bot does not have channel access',
-        });
-        return;
-      }
-
-      // Same assignee/creator enrichment as POST /list/search so app callers
-      // don't need a follow-up users lookup.
-      const { assignedTo, createdBy } = ticketInfo.ticket;
-      const userMap = await getTicketUserInfoMap([assignedTo, createdBy]);
-
-      res.status(200).json({
-        ...ticketInfo.ticket,
-        assignedToUser: userInfoOrNull(userMap, assignedTo),
-        createdByUser: userInfoOrNull(userMap, createdBy),
-        customFormData: ticketInfo.customFormData,
-        history: ticketInfo.history,
-      });
-    } catch (error) {
-      logger.error('[TicketController] Error fetching ticket info:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        code: 'INTERNAL_ERROR',
-      });
-    }
-  };
+  // GET /:xyneId is the typed api.apps.ticket.info (api/apps/ticket/ticket.controller.ts): it answers sealed text.
 
   /**
    * Get the full email thread conversation for a ticket by ticket id or xyneId.

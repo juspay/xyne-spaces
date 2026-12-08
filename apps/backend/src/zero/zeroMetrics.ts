@@ -42,6 +42,11 @@ export function currentMutatorName(): string {
   return mutatorNameContext.getStore() ?? 'unknown';
 }
 
+/** The mutator running now, or undefined outside one (code shared with routes records to api_* then). */
+export function activeMutatorName(): string | undefined {
+  return mutatorNameContext.getStore();
+}
+
 /** Adds one per entry of `columns`, labelled with its column. */
 function addPerColumn(
   counter: ReturnType<typeof getFactsDerived>,

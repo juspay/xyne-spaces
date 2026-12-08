@@ -7,7 +7,8 @@ import {
   type ReactNode,
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   ArrowUpRight,
@@ -29,6 +30,13 @@ import {
   type SdlcSandboxProfile,
 } from '@xyne/shared';
 import { Button } from '@/components/ui/Button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import Input from '@/components/ui/Input';
 import { Panel, ResizableGroup, Separator } from '@/components/ui/Resizable/Resizable';
 import { Tabs } from '@/components/ui/Tabs';
@@ -40,6 +48,7 @@ import { getApiErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/classNames';
 import { ProviderIcon } from './ProviderIcon';
 import { repoUrlKey } from './repoUrlKey';
+import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
 import { useSandboxProfiles, useSetSandboxProfileEnabled } from './useSandboxProfiles';
 import { channelIcon } from '../library/shared/components/channelIcon';
 import { LibraryFilterMenu } from '../library/shared/components/LibraryFilterMenu';
@@ -56,6 +65,7 @@ function webUrl(url: string): string {
 
 function duration(ms: number | undefined): string | null {
   if (!ms) return null;
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
   const minutes = Math.round(ms / 60_000);
   return minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
 }
@@ -339,12 +349,12 @@ function RawConfig({ config }: { config: ProfileConfig }): ReactElement {
 }
 
 function SandboxPanel({
-  row,
+  url,
   profile,
   onClose,
   onEdit,
 }: {
-  row: SdlcEnvironmentRow;
+  url: string | undefined;
   profile: SdlcSandboxProfile;
   onClose: () => void;
   onEdit: () => void;
@@ -369,15 +379,19 @@ function SandboxPanel({
             {profile.builtIn && <Chip>Built-in</Chip>}
             {profile.overridden && <OverrideBadge />}
           </div>
-          <a
-            href={webUrl(row.url)}
-            target='_blank'
-            rel='noreferrer'
-            className='mt-1.5 inline-flex max-w-full items-center gap-1 text-sm text-primary hover:underline'
-          >
-            <span className='truncate'>{shortUrl(row.url)}</span>
-            <ArrowUpRight className='size-3.5 shrink-0' />
-          </a>
+          {url ? (
+            <a
+              href={webUrl(url)}
+              target='_blank'
+              rel='noreferrer'
+              className='mt-1.5 inline-flex max-w-full items-center gap-1 text-sm text-primary hover:underline'
+            >
+              <span className='truncate'>{shortUrl(url)}</span>
+              <ArrowUpRight className='size-3.5 shrink-0' />
+            </a>
+          ) : (
+            <p className='mt-1.5 text-sm text-muted-foreground'>No repository (sandbox only)</p>
+          )}
         </div>
         <div className='flex shrink-0 items-center gap-2'>
           {profile.canEdit && (
@@ -646,18 +660,86 @@ function RepoGroup({
   );
 }
 
-/** Repository → Sandbox Profile links. `channelId` is the SDLC hub the view opens filtered to. */
+/** A hub splits list and detail side by side; Admin's narrow column opens the detail in a drawer. */
+function EnvironmentsLayout({
+  inAdmin,
+  detail,
+  title,
+  onClose,
+  children,
+}: {
+  inAdmin: boolean;
+  detail: ReactNode;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}): ReactElement {
+  if (!inAdmin) {
+    return (
+      <ResizableGroup orientation='horizontal' className='flex h-full w-full bg-background'>
+        {children}
+        {detail && (
+          <>
+            <Separator className='w-px cursor-col-resize bg-border transition-colors hover:bg-primary active:bg-primary' />
+            <Panel id='environments-detail' defaultSize='50%' minSize='30%'>
+              {detail}
+            </Panel>
+          </>
+        )}
+      </ResizableGroup>
+    );
+  }
+  return (
+    <>
+      {children}
+      <DialogPrimitive.Root open={Boolean(detail)} onOpenChange={open => !open && onClose()}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className='fixed inset-0 z-50 bg-black/40' />
+          <DialogPrimitive.Content
+            className='fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col border-l border-border bg-background shadow-xl focus:outline-hidden'
+            aria-describedby={undefined}
+          >
+            <DialogPrimitive.Title className='sr-only'>{title}</DialogPrimitive.Title>
+            {detail}
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    </>
+  );
+}
+
+const ListPane = ({
+  inAdmin,
+  children,
+}: {
+  inAdmin: boolean;
+  children: ReactNode;
+}): ReactElement =>
+  inAdmin ? (
+    <>{children}</>
+  ) : (
+    <Panel id='environments-list' minSize='35%'>
+      {children}
+    </Panel>
+  );
+
+/**
+ * Repository → Sandbox Profile links. `channelId` is the SDLC hub the view opens filtered to;
+ * `inAdmin` is Admin's Sandbox tab, which owns the page title.
+ */
 export function EnvironmentsView({
   channelId,
   hubRepoIds,
   onAddRepository,
+  inAdmin = false,
 }: {
   channelId?: string | undefined;
+  inAdmin?: boolean;
   /** The hub's live repository ids; a change refetches the list. */
   hubRepoIds?: string[];
   onAddRepository?: (() => void) | undefined;
 }): ReactElement {
-  const [selection, setSelection] = useState<{ repoId: string; key: string } | null>(null);
+  const [selection, setSelection] = useState<{ repoId: string | null; key: string } | null>(null);
   const [query, setQuery] = useState('');
   // Inside an SDLC hub the filter starts on that hub; it can be changed or cleared.
   const [hubFilter, setHubFilter] = useState<string | null>(channelId ?? null);
@@ -683,15 +765,25 @@ export function EnvironmentsView({
   }, [profileList]);
   const linkedFor = (row: SdlcEnvironmentRow): SdlcSandboxProfile[] =>
     linkedByUrl.get(repoUrlKey(row.url)) ?? [];
+  // Built-ins, repo-less profiles and repos outside your hubs have no repository card.
+  const otherProfiles = useMemo(() => {
+    const repoKeys = new Set((rows ?? []).map(row => repoUrlKey(row.url)));
+    return (profileList?.profiles ?? []).filter(
+      profile =>
+        (profile.enabled || profile.canEdit) &&
+        !(profile.config.repoUrl && repoKeys.has(repoUrlKey(profile.config.repoUrl))),
+    );
+  }, [profileList, rows]);
   const canCreate = new Set(profileList?.canCreateRepoIds ?? []);
   const navigate = useNavigate();
+  const { data: isClawAdmin } = useIsClawAdmin();
   const location = useLocation();
   const { workspaceId } = useParams<{ workspaceId?: string }>();
   // One form route for both the standalone page and the hub tab; Save returns here.
   const profileFormPath = (path: string, params: Record<string, string> = {}): string =>
     `${workspaceId ? `/${workspaceId}` : ''}/ai/environments/profile/${path}?${new URLSearchParams({
       ...params,
-      returnTo: location.pathname,
+      returnTo: `${location.pathname}${location.search}`,
     }).toString()}`;
 
   const hubOptions = useMemo(
@@ -702,6 +794,19 @@ export function EnvironmentsView({
     [visibleChannels],
   );
   const hubLabel = hubOptions.find(option => option.id === hubFilter)?.name ?? 'All hubs';
+  // Repositories belong to a hub, so off a hub this opens the hub's Add repository dialog.
+  const addToHub = (hubId: string): void =>
+    void navigate(`${workspaceId ? `/${workspaceId}` : ''}/sdlc/${hubId}/environments`, {
+      state: { addRepository: true },
+    });
+  const pickedHub = hubFilter ?? (hubOptions.length === 1 ? hubOptions[0]?.id : undefined);
+  const addRepository =
+    onAddRepository ??
+    (pickedHub
+      ? (): void => addToHub(pickedHub)
+      : hubOptions.length === 0
+        ? (): void => void navigate(`${workspaceId ? `/${workspaceId}` : ''}/sdlc`)
+        : null);
 
   const q = query.trim().toLowerCase();
   const visible = (rows ?? []).filter(
@@ -713,25 +818,61 @@ export function EnvironmentsView({
         )),
   );
   const selectedRow = rows?.find(row => row.repoId === selection?.repoId);
-  const selectedProfile = selectedRow
-    ? linkedFor(selectedRow).find(profile => profile.key === selection?.key)
-    : undefined;
+  const selectedProfile =
+    selection?.repoId === null
+      ? otherProfiles.find(profile => profile.key === selection.key)
+      : selectedRow
+        ? linkedFor(selectedRow).find(profile => profile.key === selection?.key)
+        : undefined;
+  const showOthers = !hubFilter && !q && otherProfiles.length > 0;
 
   return (
-    <ResizableGroup orientation='horizontal' className='flex h-full w-full bg-background'>
-      <Panel id='environments-list' minSize='35%'>
+    <EnvironmentsLayout
+      inAdmin={inAdmin}
+      title={selectedProfile?.config.name ?? 'Sandbox'}
+      onClose={() => setSelection(null)}
+      detail={
+        selectedProfile && (
+          <SandboxPanel
+            key={`${selection?.repoId ?? ''}:${selectedProfile.key}`}
+            url={selectedRow?.url ?? selectedProfile.config.repoUrl}
+            profile={selectedProfile}
+            onClose={() => setSelection(null)}
+            onEdit={() =>
+              void navigate(profileFormPath(`${encodeURIComponent(selectedProfile.key)}/edit`))
+            }
+          />
+        )
+      }
+    >
+      <ListPane inAdmin={inAdmin}>
         <div className='h-full overflow-y-auto scrollbar-gutter-stable'>
-          {/* Inside an SDLC hub it takes the hub pages' width; the AI screen keeps its own. */}
+          {/* Inside an SDLC hub it takes the hub pages' width; Admin's column is already set. */}
           <div
             className={cn(
-              'mx-auto flex min-h-full flex-col px-8 pb-8 pt-8',
-              channelId ? 'w-full max-w-6xl' : 'max-w-ai-content',
+              'mx-auto flex min-h-full w-full flex-col pb-8',
+              !inAdmin && 'max-w-6xl px-8 pt-8',
             )}
           >
-            <h1 className='text-2xl font-semibold tracking-tight'>Environments</h1>
-            <p className='mt-1.5 text-sm leading-6 text-muted-foreground'>
+            {!inAdmin && <h1 className='text-2xl font-semibold tracking-tight'>Environments</h1>}
+            <p className={cn('text-sm leading-6 text-muted-foreground', !inAdmin && 'mt-1.5')}>
               The sandboxes each repository&apos;s agents can boot into: source, boot steps and
-              timeouts.
+              timeouts. Add a repository to a hub, then give it a sandbox profile.
+              {isClawAdmin && !inAdmin && (
+                <>
+                  {' '}
+                  Admins also see the other agent controls in{' '}
+                  <Link
+                    to={`${workspaceId ? `/${workspaceId}` : ''}/ai/admin`}
+                    className='text-primary hover:underline'
+                    data-track-category='Environments'
+                    data-track-name='Open Admin'
+                  >
+                    Admin
+                  </Link>
+                  .
+                </>
+              )}
             </p>
 
             <div className='sticky top-0 z-10 -mx-1 flex items-center gap-3 bg-background px-1 pb-4 pt-5'>
@@ -759,18 +900,47 @@ export function EnvironmentsView({
                 trackName='Filter environments by hub'
                 searchable
               />
-              {onAddRepository && hubFilter === channelId && (
+              {(channelId ? onAddRepository && hubFilter === channelId : true) && (
                 <>
                   <span className='h-6 w-px bg-border' aria-hidden />
-                  <Button
-                    onClick={onAddRepository}
-                    className='h-10'
-                    data-track-category='Environments'
-                    data-track-name='Add repository'
-                  >
-                    <Plus className='size-4' />
-                    Add repository
-                  </Button>
+                  {addRepository ? (
+                    <Button
+                      onClick={addRepository}
+                      className='h-10'
+                      data-track-category='Environments'
+                      data-track-name='Add repository'
+                    >
+                      <Plus className='size-4' />
+                      Add repository
+                    </Button>
+                  ) : (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          className='h-10'
+                          data-track-category='Environments'
+                          data-track-name='Add repository: pick hub'
+                        >
+                          <Plus className='size-4' />
+                          Add repository
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align='end' className='max-h-80 overflow-y-auto'>
+                        <DropdownMenuLabel>Add to which hub?</DropdownMenuLabel>
+                        {hubOptions.map(hub => (
+                          <DropdownMenuItem
+                            key={hub.id}
+                            onSelect={() => addToHub(hub.id)}
+                            data-track-category='Environments'
+                            data-track-name='Add repository: hub chosen'
+                          >
+                            {channelIcon(hub.visibility)}
+                            {hub.name}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
                 </>
               )}
             </div>
@@ -782,7 +952,31 @@ export function EnvironmentsView({
                 ))}
               {!isPending && visible.length === 0 && (
                 <div className='rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground'>
-                  {rows?.length ? 'No repositories match.' : 'No repositories yet.'}
+                  {rows?.length ? (
+                    'No repositories match.'
+                  ) : (
+                    <>
+                      <p>
+                        Repositories from your SDLC hubs show up here with the sandbox their agents
+                        boot into.
+                      </p>
+                      <p className='mt-1'>
+                        Choose Add repository to bring the first one in from a hub.
+                      </p>
+                      <Button
+                        variant='outline'
+                        size='sm'
+                        className='mt-4'
+                        onClick={() =>
+                          void navigate(`${workspaceId ? `/${workspaceId}` : ''}/sdlc`)
+                        }
+                        data-track-category='Environments'
+                        data-track-name='Open SDLC hubs'
+                      >
+                        Open SDLC hubs
+                      </Button>
+                    </>
+                  )}
                 </div>
               )}
               {visible.map(row => (
@@ -805,6 +999,32 @@ export function EnvironmentsView({
                   }
                 />
               ))}
+              {showOthers && (
+                <section>
+                  <h2 className='text-sm font-semibold'>Other sandboxes</h2>
+                  <p className='mb-2 text-xs text-muted-foreground'>
+                    Built-in and repository-less profiles, and profiles for repositories outside
+                    your hubs.
+                  </p>
+                  <ul className='flex flex-col gap-2'>
+                    {otherProfiles.map(profile => (
+                      <li key={profile.key}>
+                        <SandboxRow
+                          profile={profile}
+                          active={selection?.repoId === null && selection.key === profile.key}
+                          onSelect={() =>
+                            setSelection(current =>
+                              current?.repoId === null && current.key === profile.key
+                                ? null
+                                : { repoId: null, key: profile.key },
+                            )
+                          }
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               <p className='pt-1 text-xs text-muted-foreground'>
                 {visible.length} {visible.length === 1 ? 'repository' : 'repositories'}
                 {hubFilter ? ` in ${hubLabel}` : ''}
@@ -812,23 +1032,7 @@ export function EnvironmentsView({
             </div>
           </div>
         </div>
-      </Panel>
-      {selectedRow && selectedProfile && (
-        <>
-          <Separator className='w-px cursor-col-resize bg-border transition-colors hover:bg-primary active:bg-primary' />
-          <Panel id='environments-detail' defaultSize='50%' minSize='30%'>
-            <SandboxPanel
-              key={`${selectedRow.repoId}:${selectedProfile.key}`}
-              row={selectedRow}
-              profile={selectedProfile}
-              onClose={() => setSelection(null)}
-              onEdit={() =>
-                void navigate(profileFormPath(`${encodeURIComponent(selectedProfile.key)}/edit`))
-              }
-            />
-          </Panel>
-        </>
-      )}
-    </ResizableGroup>
+      </ListPane>
+    </EnvironmentsLayout>
   );
 }

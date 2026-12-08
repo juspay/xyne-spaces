@@ -18,25 +18,20 @@
 
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z, type ZodTypeAny } from 'zod';
-import { AccessType, api, BoardType, MAX_RULES, NotificationStatus, type AnyRouteContract } from '@xyne/shared';
+import { AccessType, BoardType, MAX_RULES, NotificationStatus } from '@xyne/shared';
+import { api, type AnyRouteContract } from '@xyne/spec';
 import { searchQuerySchema, searchSchemaQuerySchema } from './schemas/search';
 import { db } from '@/database/client';
 import type { AuthData } from '@/zero/mutators';
-import { ChannelController } from '@/controllers/channelController';
 import { ConversationController } from '@/controllers/conversationController';
 import { TicketController } from '@/controllers/ticketController';
 import { AttachmentController } from '@/controllers/attachmentController';
 import { DraftAttachmentController } from '@/controllers/draftAttachmentController';
 import { callController as callsController } from '@/controllers/callController';
-import { affinityController } from '@/controllers/affinityController';
-import { userManagementController } from '@/controllers/userManagementController';
-import * as dailyBriefController from '@/controllers/dailyBriefController';
-import { callTyped, ContractError, type TypedAnswer } from '@/framework/api';
+import { callTyped, ContractError, typedRateLimit, type TypedAnswer } from '@/framework/api';
 import { customEmojiController } from '@/controllers/customEmojiController';
 import { CanvasController } from '@/controllers/canvasController';
-import { deskMetricsController } from '@/controllers/deskMetricsController';
-// Disabled (LLM)
-// import { deskReportPanelController } from '@/controllers/deskReportPanelController';
+import { serveDeskReportForSdk } from '@/api/desk-report/desk-report.controller';
 import { workspaceScopedRoute } from '@/database/tenant/context';
 import { repositories } from '@/database/repositories/index';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
@@ -47,8 +42,7 @@ import { radarFeedService } from '@/services/radar/radarFeedService';
 import { radarRuleStore } from '@/services/radar/radarRuleStore';
 import { canReadTicket } from '@/services/subTicketLinkService';
 import { channelsDeskTicketsForThreads } from '@/channelsDesk/desk';
-import { cleanConditions, parsePageQuery } from '@/routes/radarExecution';
-import { searchHandler } from '@/services/vespaSearch';
+import { cleanConditions, parsePageQuery } from '@/services/radar/radarInput';
 import { schemaHandler } from '@/services/vespaSearch/schemaHandler';
 import {
   getS2SClawRunStatus,
@@ -72,9 +66,9 @@ import {
 import { uploadMultiple, uploadSingle } from '@/middleware/upload';
 import { config } from '@/config/env';
 import { SdkApiError } from './errors';
+import { sessionCookie } from './claw/session';
 import { handle } from './handler';
 
-const channelController = new ChannelController();
 const conversationController = new ConversationController();
 const ticketController = new TicketController();
 const attachmentController = new AttachmentController();
@@ -94,15 +88,17 @@ const canvasController = new CanvasController(new MessageAttachmentRepository())
  * no cookie to derive it from. Without it the roster is not narrowed to one
  * org and the same agent comes back once per org the user belongs to.
  *
- * The cookie is still forwarded when there is one, so a browser caller keeps
- * whatever claw-auth infers from it.
+ * A session caller's cookie is sent too, built from the token the login verified
+ * (`sessionCookie`), never the request's own Cookie header: with a Bearer session
+ * that header can belong to another session, whose org claw-auth would then use.
  */
 function clawIdentity(req: Request, authData: AuthData): ScopedClawIdentity {
+  const cookie = sessionCookie(req);
   return {
     userId: authData.sub,
     ...(authData.orgId ? { orgId: authData.orgId } : {}),
     ...(authData.workspaceId ? { workspaceId: authData.workspaceId } : {}),
-    ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
+    ...(cookie ? { cookie } : {}),
   };
 }
 
@@ -297,15 +293,20 @@ const notificationListQuery = z.object({
   status: z.nativeEnum(NotificationStatus).optional(),
 });
 
+// Kept as a string: the typed route's contract reads `limit` as a query string.
 const dailyBriefLimitQuery = z.object({
-  limit: z.coerce.number().int().min(1).optional(),
+  limit: z
+    .string()
+    .regex(/^\d+$/)
+    .refine((v) => Number(v) >= 1, 'Must be at least 1.')
+    .optional(),
 });
 
 const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/channels',
-    controller: channelController.createChannel,
+    typed: { contract: api.channels.create },
   },
   {
     method: 'post',
@@ -385,7 +386,8 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/search',
-    controller: searchHandler,
+    // The product's typed GET /vespaSearch: its checks, and its contract opens the hits' sealed text.
+    typed: { contract: api.vespaSearch.search },
     query: searchQuerySchema,
     // The handler rejects an absent `q` even though it supports filter-only
     // searches behind an explicit flag. Set the flag so callers can omit `q`.
@@ -530,28 +532,33 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/me/affinity',
-    controller: affinityController.getAffinity,
+    typed: { contract: api.users.myAffinity },
   },
   {
     method: 'get',
     path: '/users/search',
-    controller: userManagementController.searchUsers,
+    // Kept as strings: the typed route's contract reads limit and offset as query strings.
     query: z.object({
       q: z.string().min(1),
-      limit: z.coerce.number().int().min(1).max(100).optional(),
-      offset: z.coerce.number().int().min(0).optional(),
+      limit: z
+        .string()
+        .regex(/^\d+$/)
+        .refine((v) => Number(v) >= 1 && Number(v) <= 100, 'Must be between 1 and 100.')
+        .optional(),
+      offset: z.string().regex(/^\d+$/).optional(),
     }),
+    typed: { contract: api.users.search },
     unwrap: unwrapUserSearch,
   },
   {
     method: 'get',
     path: '/me/dms',
-    controller: channelController.getUserDMs,
+    typed: { contract: api.users.dms },
   },
   {
     method: 'post',
     path: '/me/dms',
-    controller: channelController.createNewDM,
+    typed: { contract: api.users.createDm },
     body: z.object({
       participantIds: z.array(z.string().min(1)).min(1),
       message: z.string().optional(),
@@ -637,25 +644,25 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/daily-brief/latest',
-    controller: dailyBriefController.getLatest,
+    typed: { contract: api.dailyBrief.latest },
   },
   {
     method: 'get',
     path: '/daily-brief/history',
-    controller: dailyBriefController.getHistory,
     query: dailyBriefLimitQuery,
+    typed: { contract: api.dailyBrief.history },
   },
   {
     method: 'get',
     path: '/daily-brief/dates',
-    controller: dailyBriefController.getDates,
     query: dailyBriefLimitQuery,
+    typed: { contract: api.dailyBrief.dates },
   },
   {
     method: 'get',
     path: '/daily-brief/by-date/:date',
-    controller: dailyBriefController.getByDate,
     guards: [briefDateGuard],
+    typed: { contract: api.dailyBrief.byDate },
   },
   {
     method: 'get',
@@ -685,9 +692,8 @@ const ROUTES: readonly DirectRoute[] = [
   },
 
   /*
-   * Radar. The product handlers are closures in routes/radarExecution.ts, so
-   * these call the same services with the same caller context, and share that
-   * router's query and rule-condition parsing.
+   * Radar. These call the radar services with the caller's context; query and
+   * rule-condition parsing is in services/radar/radarInput.ts.
    */
   {
     method: 'get',
@@ -795,18 +801,18 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/conversations/threads',
-    // Pagination is validated by the controller, which also decodes the cursor.
-    controller: conversationController.getUserThreads,
+    // Pagination is validated by the typed route, whose controller also decodes the cursor.
+    typed: { contract: api.conversations.threads },
   },
   {
     method: 'get',
     path: '/conversations/recent-visited',
-    controller: conversationController.getRecentVisitedConversations,
+    typed: { contract: api.conversations.recentVisited },
   },
   {
     method: 'get',
     path: '/conversations/by-message/:messageId',
-    controller: conversationController.getConversationByMessageId,
+    typed: { contract: api.conversations.byMessage },
     guards: [messageAccessGuard],
   },
 
@@ -852,7 +858,8 @@ const ROUTES: readonly DirectRoute[] = [
     // No sdlcFolderId: SDLC is not exposed, and the schema strips it.
     body: z.object({
       title: z.string().min(1),
-      markdown: z.string().min(1),
+      // none from a transit client: it seals the content itself, with the PATCH below.
+      markdown: z.string().min(1).optional(),
       visibility: z.enum(['PUBLIC', 'PRIVATE']).optional(),
       channelId: z.string().min(1).optional(),
     }),
@@ -867,13 +874,18 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/canvases/:canvasId/markdown',
-    controller: canvasController.readCanvas,
+    // The product's typed route: its contract opens the sealed title.
+    typed: { contract: api.canvas.markdown },
   },
   {
     method: 'patch',
     path: '/canvases/:canvasId/markdown',
-    controller: canvasController.updateCanvas,
-    body: z.object({ markdown: z.string().min(1) }),
+    typed: { contract: api.canvas.updateMarkdown },
+    // a keyed canvas takes only `content` sealed under the key its GET returned, on that GET's `rev`.
+    body: z.union([
+      z.object({ markdown: z.string().min(1) }),
+      z.object({ content: z.object({ _enc: z.literal('v1'), keyVersion: z.number().int(), data: z.string().min(1) }), baseRev: z.number().int().min(0) }),
+    ]),
   },
   {
     method: 'post',
@@ -886,13 +898,13 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/canvases/labels',
-    controller: canvasController.getCanvasLabels,
+    typed: { contract: api.canvas.labels },
     query: z.object({ canvasIds: z.string().min(1) }),
   },
   {
     method: 'get',
     path: '/canvases/labels/suggestions',
-    controller: canvasController.getCanvasLabelSuggestions,
+    typed: { contract: api.canvas.labelSuggestions },
     query: z.object({
       query: z.string().optional(),
       offset: z.string().regex(/^\d+$/).optional(),
@@ -902,7 +914,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/canvases/:canvasId/labels',
-    controller: canvasController.addCanvasLabel,
+    typed: { contract: api.canvas.addLabels },
     body: z.object({ names: z.array(z.string()).min(1) }),
   },
   {
@@ -910,7 +922,7 @@ const ROUTES: readonly DirectRoute[] = [
     // not every HTTP client will send on a DELETE.
     method: 'post',
     path: '/canvases/:canvasId/labels/remove',
-    controller: canvasController.removeCanvasLabel,
+    typed: { contract: api.canvas.removeLabels },
     body: z.object({ labelIds: z.array(z.string()).min(1) }),
     unwrap: unwrapEnvelope,
   },
@@ -965,59 +977,72 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/channels/:channelId/metrics',
-    controller: deskMetricsController.getMetrics,
     query: deskMetricsQuery,
+    typed: { contract: api.channels.metrics.get },
   },
   {
     method: 'get',
     path: '/desk-metrics/aggregate',
-    controller: deskMetricsController.getAggregateMetrics,
     query: deskMetricsQuery.extend({ channelIds: z.string().min(1) }),
+    typed: { contract: api.deskMetrics.aggregate },
   },
   {
     method: 'get',
     path: '/desk-metrics/desks',
-    controller: deskMetricsController.listDesks,
+    typed: { contract: api.deskMetrics.desks },
   },
-  // Disabled (LLM)
-  // {
-  //   method: 'get',
-  //   path: '/desk-report/:channelId/latest',
-  //   controller: deskReportPanelController.getLatest,
-  //   unwrap: unwrapDeskReportLatest,
-  // },
-  // {
-  //   // HTML, not JSON: the controller sets a text/html Content-Type, so the
-  //   // router passes the body through untouched (see createDirectRouter).
-  //   method: 'get',
-  //   path: '/desk-report/:channelId/view',
-  //   controller: deskReportPanelController.serveReport,
-  //   // The controller reads `download === '1'`; anything else is inline.
-  //   query: z.object({ download: z.enum(['0', '1']).optional() }),
-  // },
-  // {
-  //   // Starts an agent run; owner / channel admin only, checked by the controller.
-  //   method: 'post',
-  //   path: '/desk-report/:channelId/generate',
-  //   controller: deskReportPanelController.generateNow,
-  //   unwrap: unwrapDeskReportGenerate,
-  // },
+  {
+    method: 'get',
+    path: '/desk-report/:channelId/latest',
+    typed: { contract: api.deskReport.latest },
+    unwrap: unwrapDeskReportLatest,
+  },
+  {
+    // HTML, not JSON: the controller sets a text/html Content-Type, so the
+    // router passes the body through untouched (see createDirectRouter).
+    method: 'get',
+    path: '/desk-report/:channelId/view',
+    controller: serveDeskReportForSdk,
+    // The controller reads `download === '1'`; anything else is inline.
+    query: z.object({ download: z.enum(['0', '1']).optional() }),
+  },
+  {
+    // Starts an agent run; owner / channel admin only, checked by the controller.
+    method: 'post',
+    path: '/desk-report/:channelId/generate',
+    typed: { contract: api.deskReport.generate },
+    unwrap: unwrapDeskReportGenerate,
+  },
 
   /*
-   * The agent-facing desk metrics surface (the product's
-   * /api/desk-metrics/claw mount). The query body is validated by the
-   * controller's own strict schema, whose 400s name the offending field.
+   * The agent-facing desk metrics surface: the product's typed
+   * /api/desk-metrics/claw routes. The query body is checked by the
+   * contract's strict schema, whose 400s name the offending field.
    */
   {
     method: 'get',
     path: '/claw/desk-metrics/desks',
-    controller: deskMetricsController.listDesks,
+    typed: { contract: api.deskMetrics.claw.desks },
   },
   {
     method: 'post',
     path: '/claw/desk-metrics/query',
-    controller: deskMetricsController.queryMetrics,
+    typed: { contract: api.deskMetrics.claw.query },
   },
+
+  /*
+   * Transit encryption for SDK clients: the dashboard's /api/transit/* and
+   * /api/encryption-manifest routes, served here behind the SDK API's login,
+   * which also takes the session as a Bearer header (a browser SDK client has
+   * no cookie to send). Session callers only: the key and the manifest belong
+   * to a session. Register keeps its own rate limit (typedRateLimit). The
+   * artifact bridge never forwards these: an app's request runs with the
+   * viewer's dashboard session, whose key it would replace.
+   */
+  { method: 'get', path: '/transit/config', typed: { contract: api.transit.config }, guards: [requireSession] },
+  { method: 'get', path: '/transit/server-keys', typed: { contract: api.transit.serverKeys }, guards: [requireSession] },
+  { method: 'post', path: '/transit/register', typed: { contract: api.transit.register }, guards: [requireSession] },
+  { method: 'get', path: '/encryption-manifest', typed: { contract: api.encryptionManifest.get }, guards: [requireSession] },
 ];
 
 /** Build the router for every direct operation. */
@@ -1028,6 +1053,7 @@ export function createDirectRouter(): Router {
     router[route.method](
       route.path,
       ...(route.middleware ?? []),
+      ...(route.typed ? [typedLimit(route.typed.contract)] : []),
       handle(async (req: Request, res: Response) => {
         // Reached by operation id, the v1 handler has already named the call.
         req.sdkCall ??= { op: `${route.method.toUpperCase()} ${route.path}`, kind: 'direct' };
@@ -1035,7 +1061,9 @@ export function createDirectRouter(): Router {
 
         if (route.typed) {
           const { status, body, headers } = await runTyped(route, req);
-          if (headers) res.set(headers);
+          // Only caching headers: never one an answer could carry from the request, such as its Content-Type.
+          const cacheControl = headerValue(headers ?? {}, 'cache-control');
+          if (cacheControl) res.set('Cache-Control', cacheControl);
           if (status === 204 || body === undefined) {
             res.status(status).end();
             return;
@@ -1094,7 +1122,35 @@ export function createDirectRouter(): Router {
  * Run a route backed by a typed handler: validate with the route's own schemas first (then the
  * contract's), call the handler with the checked request, and answer in the SDK shape.
  */
-async function runTyped(route: DirectRoute & { typed: TypedHandler }, req: Request): Promise<TypedAnswer> {
+/** The typed handler's answer: its `withStatus` status and headers when it gave them, else the route's success status. */
+/** A caller with a Spaces session: an app guest token has none, and so no transit key or manifest. */
+async function requireSession(req: Request): Promise<void> {
+  if (!req.user?.sid) {
+    throw new SdkApiError('forbidden', 'Transit encryption needs a Spaces session; an app guest token has none.');
+  }
+}
+
+/**
+ * The typed route's own rate limit, looked up per request (the typed routes are mounted after
+ * this router is built), with its refusal in the SDK envelope (`rateLimitRefusal`).
+ */
+function typedLimit(contract: AnyRouteContract): RequestHandler {
+  return (req, res, next) => {
+    const limit = typedRateLimit(contract);
+    if (!limit) {
+      next();
+      return;
+    }
+    res.locals.onRateLimited = (pass: NextFunction): void =>
+      pass(new SdkApiError('rate_limited', 'Too many requests of this kind; wait a minute, then retry.'));
+    limit(req, res, next);
+  };
+}
+
+async function runTyped(
+  route: DirectRoute & { typed: TypedHandler },
+  req: Request,
+): Promise<{ status: number; body: unknown; headers?: Record<string, string> }> {
   if (!req.user) throw new SdkApiError('unauthenticated', 'Missing authenticated principal.');
   // The SDK's own checks first (its query coercions, its body shape), then the typed route's.
   const query = route.query ? (route.query.parse(req.query) as Record<string, unknown>) : req.query;
@@ -1102,12 +1158,13 @@ async function runTyped(route: DirectRoute & { typed: TypedHandler }, req: Reque
 
   let answer: TypedAnswer;
   try {
-    answer = await callTyped(route.typed.contract, req, { params: req.params, query, body });
+    // typedLimit has run the route's own rate limit, if it has one.
+    answer = await callTyped(route.typed.contract, req, { params: req.params, query, body }, { rateLimited: true });
   } catch (error) {
     if (error instanceof ContractError) throw controllerError(error.status, error.body);
     throw error;
   }
-  return { ...answer, body: route.unwrap ? route.unwrap(answer.body) : answer.body };
+  return { status: answer.status, body: route.unwrap ? route.unwrap(answer.body) : answer.body, headers: answer.headers };
 }
 
 interface ControllerResult {
@@ -1433,31 +1490,29 @@ function unwrapEnvelope(raw: unknown): unknown {
  * `{ report, canGenerate }`, keeping the flag `unwrapEnvelope` would drop.
  * `report` is null when the desk has never had one.
  */
-// Disabled (LLM)
-// function unwrapDeskReportLatest(raw: unknown): unknown {
-//   const body = raw as { success?: boolean; data?: unknown; canGenerate?: unknown; error?: string } | undefined;
-//   if (body?.success === false) {
-//     throw new SdkApiError('internal', body.error ?? 'The request failed.');
-//   }
-//   return { report: body?.data ?? null, canGenerate: body?.canGenerate === true };
-// }
+function unwrapDeskReportLatest(raw: unknown): unknown {
+  const body = raw as { success?: boolean; data?: unknown; canGenerate?: unknown; error?: string } | undefined;
+  if (body?.success === false) {
+    throw new SdkApiError('internal', body.error ?? 'The request failed.');
+  }
+  return { report: body?.data ?? null, canGenerate: body?.canGenerate === true };
+}
 
 /**
  * "Generate now" reports a refusal — no desk owner, a run already in flight, the
  * agent not installed — as HTTP 200 with `success: false`. Each is a business
  * rule the caller can act on, so it is a 400 carrying the controller's message.
  */
-// Disabled (LLM)
-// function unwrapDeskReportGenerate(raw: unknown): unknown {
-//   const body = raw as { success?: boolean; error?: string } | undefined;
-//   if (body?.success !== true) {
-//     throw new SdkApiError('validation_failed', body?.error ?? 'The desk report could not be started.');
-//   }
-//   return { started: true };
-// }
+function unwrapDeskReportGenerate(raw: unknown): unknown {
+  const body = raw as { success?: boolean; error?: string } | undefined;
+  if (body?.success !== true) {
+    throw new SdkApiError('validation_failed', body?.error ?? 'The desk report could not be started.');
+  }
+  return { started: true };
+}
 
 function controllerError(status: number, body: unknown): SdkApiError {
-  const payload = body as { error?: unknown; message?: unknown } | undefined;
+  const payload = body as { error?: unknown; message?: unknown; code?: unknown } | undefined;
   const message =
     // Plain-text controllers (the desk report's HTML route) fail with a string body.
     (typeof body === 'string' && body) ||
@@ -1465,19 +1520,26 @@ function controllerError(status: number, body: unknown): SdkApiError {
     (typeof payload?.error === 'string' && payload.error) ||
     'Request failed.';
 
+  // A route's machine-readable code (e.g. TRANSIT_KEY_REQUIRED) is kept as the reason, which the
+  // SDK reads to recover.
+  const code = (body as { code?: unknown } | undefined)?.code;
+  const opts = typeof code === 'string' && code ? { reason: code } : {};
+
   switch (status) {
     case 400:
     case 409:
     case 422:
-      return new SdkApiError('validation_failed', message);
+      return new SdkApiError('validation_failed', message, opts);
     case 401:
-      return new SdkApiError('unauthenticated', message);
+      return new SdkApiError('unauthenticated', message, opts);
     case 403:
-      return new SdkApiError('forbidden', message);
+      return new SdkApiError('forbidden', message, opts);
     case 404:
-      return new SdkApiError('not_found', message);
+      return new SdkApiError('not_found', message, opts);
+    case 429:
+      return new SdkApiError('rate_limited', message, opts);
     default:
-      return new SdkApiError('internal', 'The handler failed.', { cause: body });
+      return new SdkApiError('internal', 'The handler failed.', { ...opts, cause: body });
   }
 }
 

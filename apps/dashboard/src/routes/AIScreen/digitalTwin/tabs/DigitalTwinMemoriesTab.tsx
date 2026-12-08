@@ -1,18 +1,35 @@
-import { ReactElement, useMemo, useState } from 'react';
+import { lazy, ReactElement, Suspense, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { SearchDefault } from '@xyne/icons';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { AdminSearchField } from '@/routes/AIScreen/library/admin/components/AdminSearchField';
 import { TabMessage } from '@/routes/AIScreen/library/admin/components/TabMessage';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { Button } from '@/components/ui/Button/index';
+import { Dialog } from '@/components/ui/Dialog';
+import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { useClawDigitalTwinMemories, useDeleteDigitalTwinMemory } from '@/hooks/useClawDigitalTwin';
 import { MemoryCard } from '../components/MemoryCard';
 import { CategoryBadge } from '../components/CategoryBadge';
 import { CATEGORY_LEGEND, CATEGORY_STYLES } from '../components/subsystems';
+import { resolveMemoriesView, type MemoriesView } from '../digitalTwinTabs';
+import DigitalTwinHotTab from './DigitalTwinHotTab';
+import DigitalTwinRecallTab from './DigitalTwinRecallTab';
+
+// Graph pulls in @xyflow, so keep it out of the eager bundle.
+const DigitalTwinGraphTab = lazy(() => import('./DigitalTwinGraphTab'));
+
+const VIEW_OPTIONS: { value: MemoriesView; label: string }[] = [
+  { value: 'list', label: 'List' },
+  { value: 'hot', label: 'Hot' },
+  { value: 'graph', label: 'Graph' },
+];
 
 const DELETE_COPY =
   'This removes it from Hindsight and marks all related review rows as rejected. Recall-hit history is retained.';
 
-const DigitalTwinMemoriesTab = (): ReactElement => {
+const MemoriesList = (): ReactElement => {
   const { data, isLoading } = useClawDigitalTwinMemories();
   const deleteMutation = useDeleteDigitalTwinMemory();
   const [search, setSearch] = useState('');
@@ -124,6 +141,62 @@ const DigitalTwinMemoriesTab = (): ReactElement => {
           );
         }}
       />
+    </div>
+  );
+};
+
+const DigitalTwinMemoriesTab = (): ReactElement => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = resolveMemoriesView(searchParams.get('view'), searchParams.get('tab'));
+  const [recallOpen, setRecallOpen] = useState(false);
+
+  const setView = (next: MemoriesView): void => {
+    const params = new URLSearchParams(searchParams);
+    params.set('tab', 'memories');
+    params.set('view', next);
+    setSearchParams(params, { replace: true });
+  };
+
+  return (
+    <div className='flex flex-col gap-3'>
+      <div className='flex items-center justify-between gap-2'>
+        <SegmentedToggle
+          options={VIEW_OPTIONS}
+          value={view}
+          onChange={setView}
+          trackCategory='Claw Digital Twin'
+          trackPrefix='Digital Twin memories view'
+        />
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          onClick={() => setRecallOpen(true)}
+          data-track-category='Claw Digital Twin'
+          data-track-name='Digital Twin: open test recall'
+        >
+          <SearchDefault className='size-4' aria-hidden />
+          Test recall
+        </Button>
+      </div>
+      {view === 'list' && <MemoriesList />}
+      {view === 'hot' && <DigitalTwinHotTab />}
+      {view === 'graph' && (
+        <Suspense fallback={<Skeleton className='h-[420px] w-full rounded-lg' />}>
+          <DigitalTwinGraphTab />
+        </Suspense>
+      )}
+      <Dialog
+        open={recallOpen}
+        onOpenChange={setRecallOpen}
+        title='Test recall'
+        description='Runs the retrieval your Twin uses when drafting a reply.'
+        className='max-w-2xl'
+      >
+        <div className='p-4'>
+          <DigitalTwinRecallTab />
+        </div>
+      </Dialog>
     </div>
   );
 };

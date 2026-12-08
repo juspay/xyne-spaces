@@ -1,12 +1,13 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getAccessibleCollectionRootIds } from '../util/collection-access-helper'
+import type { Db } from '@/database/db';
 
 export class CollectionsACL extends BaseQueryACL<
   Prisma.CollectionWhereInput,
   Prisma.CollectionUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 
