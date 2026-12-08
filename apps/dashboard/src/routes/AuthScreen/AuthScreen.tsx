@@ -52,7 +52,7 @@ const AuthScreen = (): ReactElement | null => {
     enterpriseJoinTarget,
   } = useAuth();
   const navigate = useNavigate();
-  const { data: providers } = useOAuthProviders();
+  const { data: providers, isPending: isProvidersPending } = useOAuthProviders();
   const [searchParams] = useSearchParams();
   const [isEnrollmentFlow, setIsEnrollmentFlow] = useState(false);
   const [orgName, setOrgName] = useState('');
@@ -75,6 +75,12 @@ const AuthScreen = (): ReactElement | null => {
     ?.toLowerCase()
     .includes('organization already exists for');
   const isPublicEmailDomainError = error?.toLowerCase().includes('public email domains');
+  const isNewOrgFlow =
+    isCreatingOrg &&
+    !userExistsButRemoved &&
+    !isOrganizationDomainConflictError &&
+    !isPublicEmailDomainError;
+  const isOrgCreationDisabled = isNewOrgFlow && providers?.orgCreationEnabled === false;
 
   // Forgot password flow
   const [showForgotPassword, setShowForgotPassword] = useState(false);
@@ -481,6 +487,34 @@ const AuthScreen = (): ReactElement | null => {
                 </div>
               )}
 
+              {isNewOrgFlow && isProvidersPending && (
+                <div role='status' aria-label='Loading' className='flex justify-center py-6'>
+                  <Loader2 className='h-5 w-5 animate-spin text-muted-foreground' />
+                </div>
+              )}
+
+              {isOrgCreationDisabled && (
+                <div className='flex flex-col gap-4'>
+                  <div className='p-4 bg-amber-50 border border-amber-200 rounded-lg text-center'>
+                    <h3 className='text-base font-semibold text-amber-800 mb-2'>
+                      You don&apos;t have access to Xyne Spaces yet
+                    </h3>
+                    <p className='text-sm text-amber-700'>Ask your admin for an invite.</p>
+                  </div>
+
+                  <button
+                    type='button'
+                    onClick={handleTryDifferentAccount}
+                    className='text-sm text-muted-foreground hover:text-foreground text-center cursor-pointer'
+                    data-track-category='Auth'
+                    data-track-name='TryDifferentAccount'
+                    data-track-metadata={JSON.stringify({ reason: 'org_creation_disabled' })}
+                  >
+                    Try with a different account
+                  </button>
+                </div>
+              )}
+
               {isCreatingOrg && isOrganizationDomainConflictError && (
                 <div className='flex flex-col gap-4'>
                   <div className='p-4 bg-amber-50 border border-amber-200 rounded-lg text-center'>
@@ -615,7 +649,9 @@ const AuthScreen = (): ReactElement | null => {
               {((isCreatingOrg &&
                 !userExistsButRemoved &&
                 !isOrganizationDomainConflictError &&
-                !isPublicEmailDomainError) ||
+                !isPublicEmailDomainError &&
+                !isProvidersPending &&
+                !isOrgCreationDisabled) ||
                 showCreateOrgForm) && (
                 <form onSubmit={handleCreateOrg} className='flex flex-col gap-4'>
                   <div className='text-center'>

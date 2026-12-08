@@ -46,7 +46,6 @@ import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { ContractError, controller, type CookieWriter, redirect } from '@/framework/api';
 import { orgCreationEnabled, resourceAccess } from '@/framework/dashboardAccess';
 
-const orgCreationIsEnabled = orgCreationEnabled();
 const canCreateWorkspace = resourceAccess('WORKSPACE', AccessType.WRITE);
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
@@ -1606,7 +1605,7 @@ export class AuthV2Controller {
    * Create a new organization and workspace
    * POST /api/auth/create-org
    */
-  createOrg = controller(api.auth.createOrg, { checks: { orgCreation: orgCreationIsEnabled } }, async (input, reply) => {
+  createOrg = controller(api.auth.createOrg, async (input, reply) => {
     try {
       const { orgName, workspaceName } = input.body as { orgName: string; workspaceName: string };
 
@@ -1629,6 +1628,8 @@ export class AuthV2Controller {
         });
       }
       const { oauthUserData, provider, pendingRefreshToken, pendingTokenKey } = parsedAuth;
+
+      await orgCreationEnabled()(input);
 
       if (!oauthUserData?.email) {
         throw new ContractError(401, {
