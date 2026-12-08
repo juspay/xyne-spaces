@@ -46,6 +46,7 @@ export type SpacesActor =
   | { kind: "continuation"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
   | { kind: "goalRefire"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
   | { kind: "chainHandoff"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
+  | { kind: "queueDrain"; userId: string; orgId: string; agentSlug: string; eventType: string }
   | { kind: "artifactApp"; userId: string; orgId: string; agentSlug: string }
   | { kind: "spacesMention"; userId: string; orgId: string; agentSlug: string; verifiedSenderId: string }
   | { kind: "flowCard"; userId: string; orgId?: string; agentSlug: string | undefined }
@@ -118,6 +119,30 @@ const DAILY_BRIEF_EVENT = "daily_brief";
 const MENTION_EVENTS = ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"] as const;
 const AUTOMATION_EVENT = "automation";
 const SCHEDULED_EVENT = "scheduled_job";
+
+/**
+ * Event types a conversation-mode queue drain may replay.
+ *
+ * Every value here has verified production provenance — a writer that can put it
+ * on the queue WITHOUT a stored dispatchPayload, which is what routes a record
+ * to the rebuilding drain rather than the verbatim one:
+ *
+ *   APP_MENTIONED / DIRECT_MESSAGE  the mention gate (lib/conversation-gate.ts),
+ *                                   the result-handler requeue, the agent-call card
+ *   automation                      the automation webhook's own queue
+ *   scheduled_job                   a scheduled run's lock-contention requeue:
+ *                                   queue/scheduled-jobs-worker.ts registers
+ *                                   recovery with the same payload it dispatched
+ *   USER_MENTIONED                  a TWIN drain's lock-contention requeue: the
+ *                                   stored-payload drain registers recovery too,
+ *                                   and the requeue keeps neither twinUserScopeId
+ *                                   nor responseMode, so it lands here
+ *
+ * The last two are transitive through run-recovery-worker and are the reason this
+ * is an allowlist rather than a literal: the requeue copies eventType out of a
+ * stored payload, so the value is an unbounded string by the time it arrives.
+ */
+const QUEUE_DRAIN_EVENTS = [...MENTION_EVENTS, AUTOMATION_EVENT, SCHEDULED_EVENT] as const;
 const ARTIFACT_APP_EVENT = "artifact_app";
 const PROACTIVITY_EVENT = "proactivity";
 
@@ -281,6 +306,32 @@ export function capabilitiesForKind(kind: SpacesActorKind): ActorCapabilities {
         skipOwnershipBackstop: false,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: ["APP_MENTIONED"],
+        triggerSources: [],
+      };
+    /**
+     * A conversation-mode queue drain, replayed from a QueuedMessage record
+     * (surfaces/spaces/mention-dispatch.ts redispatchQueuedMessage).
+     *
+     * RECORDING is granted because a /record-skill run keeps its refs across the
+     * queue hop — dropping them re-binds nothing in Redis for the new sessionId
+     * and analyze-skill-recording 404s mid-conversation. No AGENT_CONFIG and no
+     * PROVIDER_CONFIGS: the record carries neither, and the run layer resolves
+     * both itself.
+     *
+     * skipOwnershipBackstop is FALSE, which is STRICTER than this path's history:
+     * the drain passed no actor at all, and lib/start-run.ts only runs the
+     * backstop when there IS a verified actor. Attaching one turns the check on
+     * for every drain whose eventType is not automation/scheduled_job. That is a
+     * deliberate change — an implicit exemption is not a grant anyone decided to
+     * give.
+     */
+    case "queueDrain":
+      return {
+        runShaping: true,
+        bodyTrust: true,
+        skipOwnershipBackstop: false,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, RECORDING],
+        eventTypes: [...QUEUE_DRAIN_EVENTS],
         triggerSources: [],
       };
     case "artifactApp":
@@ -569,6 +620,48 @@ export async function actorFromFlowClick(args: RawEventInput): Promise<FlowClick
     workspaceId: ev.event.workspaceId,
     agentSlug: ev.agentSlug,
   };
+}
+
+/**
+ * The actor for a conversation-mode queue drain.
+ *
+ * Its evidence is the QueuedMessage record's own TOP-LEVEL fields. Those are
+ * written by claw-auth itself at enqueue time and are the only identity on the
+ * record the drain may use — never anything nested in `dispatchPayload`, which
+ * is a replayed blob that a stored-payload drain (a different path) owns.
+ *
+ * `eventType` is checked against the grant's own allowlist rather than trusted,
+ * because the lock-contention requeue copies it out of a stored recovery payload
+ * written by eight different dispatch sites: by the time it reaches here it is an
+ * unbounded string. An unrecognised value FAILS CLOSED — no actor, which the
+ * caller turns into a thrown drain rather than an actorless dispatch, so the
+ * queue slot is released and the user is told.
+ *
+ * `orgId` is resolved by the caller through its existing ladder (record → user
+ * row → session context → latest run → agent row) and is required non-empty
+ * here; the caller already throws when that ladder yields nothing.
+ */
+export function actorForQueueDrain(args: {
+  userId: string | undefined;
+  orgId: string | undefined;
+  agentSlug: string | undefined;
+  eventType: unknown;
+}): SpacesActorResult {
+  const userId = args.userId?.trim();
+  const orgId = args.orgId?.trim();
+  const agentSlug = args.agentSlug?.trim();
+  if (!userId) return { ok: false, status: 403, error: "queued record names no user" };
+  if (!orgId) return { ok: false, status: 403, error: "queued record has no resolvable org" };
+  if (!agentSlug) return { ok: false, status: 400, error: "queued record names no agent" };
+  const eventType = typeof args.eventType === "string" ? args.eventType : "";
+  if (!(QUEUE_DRAIN_EVENTS as readonly string[]).includes(eventType)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `queued record carries an eventType this drain does not replay: "${String(args.eventType)}"`,
+    };
+  }
+  return { ok: true, actor: seal({ kind: "queueDrain", userId, orgId, agentSlug, eventType }) };
 }
 
 /**

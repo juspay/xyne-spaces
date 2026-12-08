@@ -37,7 +37,7 @@ import { resolveProvidersForDispatch } from "../../lib/provider-resolution.js";
 import { postDroppedNotice, publishQueueNotice, queueEventFor, queueNoticeTargetFor, refreshQueueNotice } from "../../lib/queue-notice.js";
 import { toResolvedAgent } from "../../lib/resolved-agent.js";
 import type { ResolvedAgent } from "../../lib/resolved-agent.js";
-import { isVerifiedActor } from "../../lib/run-actor.js";
+import { actorForQueueDrain, isVerifiedActor } from "../../lib/run-actor.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../../lib/run-attachment-store.js";
 import { cancelRun, runFor } from "../../lib/run-control.js";
 import { callerService } from "../../lib/service-assertion.js";
@@ -1302,7 +1302,23 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
   }
   const traceId = createTraceId();
   const fastModeEnabled = await resolveFastMode(msg.conversationId, msg.agentSlug, agentRow.config);
-  const res = await runFor({
+  // Identity comes from the record's own top-level fields and the org ladder
+  // above — never from anything nested in the record. An eventType the drain does
+  // not replay yields NO actor, and that is thrown rather than dispatched without
+  // one: the catch in drainNextQueued releases the slot and posts the dropped
+  // notice, which is what this path has always done on a failed redispatch.
+  const drainActor = actorForQueueDrain({
+    userId: msg.userId,
+    orgId: queuedOrgId,
+    agentSlug: msg.agentSlug,
+    eventType: msg.eventType,
+  });
+  if (!drainActor.ok) {
+    throw new Error(
+      `queued redispatch refused (${drainActor.error}) conv=${msg.conversationId} agent=${msg.agentSlug} user=${msg.userId}`,
+    );
+  }
+  const drainBody = {
     userId: msg.userId,
     task: msg.task,
     conversationId: msg.conversationId,
@@ -1327,7 +1343,15 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     // persist normally on drain.
     ...(msg.alreadyPersisted ? { __skipUserMessagePersist: true } : {}),
     fastMode: fastModeEnabled,
-  }, { userId: msg.userId });
+  };
+  // No runFor arm: there is nothing to fall back TO. A refusal here is an
+  // authorization answer, and retrying around the boundary would make it
+  // advisory. The throw keeps the queue's own failure semantics.
+  const res = await dispatchSpacesRun({
+    actor: drainActor.actor,
+    subject: { userId: msg.userId, orgId: queuedOrgId },
+    body: stripIdentityFields(drainBody),
+  });
   if (!res.ok) {
     throw new Error(`run for queued message failed with HTTP ${res.status}: ${res.error}`);
   }

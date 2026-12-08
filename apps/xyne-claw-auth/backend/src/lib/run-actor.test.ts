@@ -45,6 +45,7 @@ vi.mock("./users-jit.js", () => ({
 
 const {
   actorForAgentCall,
+  actorForQueueDrain,
   actorFromFlowClick,
   actorFromResultCallback,
   actorFromSpacesEvent,
@@ -96,6 +97,7 @@ const ALL_KINDS = [
   "continuation",
   "goalRefire",
   "chainHandoff",
+  "queueDrain",
   "artifactApp",
   "spacesMention",
   "flowCard",
@@ -116,9 +118,9 @@ const _everyKindIsListed: [MissingFromList] extends [never] ? true : false = tru
 void _everyKindIsListed;
 
 describe("the policy table covers every caller kind", () => {
-  it("lists all 19, and the type system agrees none is missing", () => {
-    expect(ALL_KINDS).toHaveLength(19);
-    expect(new Set(ALL_KINDS).size).toBe(19);
+  it("lists all 20, and the type system agrees none is missing", () => {
+    expect(ALL_KINDS).toHaveLength(20);
+    expect(new Set(ALL_KINDS).size).toBe(20);
   });
 
   it.each(ALL_KINDS)("%s has a complete, well-formed grant", (kind) => {
@@ -482,6 +484,103 @@ describe("flow-click: verified once, and only once", () => {
     verifyEvent.mockResolvedValue({ ...goodEvent, purpose: "event:something-else" });
     await actorFromFlowClick(rawEvent);
     expect(claimJti).not.toHaveBeenCalled();
+  });
+});
+
+describe("the queueDrain grant replays a record without buying an exemption", () => {
+  it("grants callbackUrl, progressUrl, eventType and recordingRefs, and nothing else", () => {
+    const caps = capabilitiesForKind("queueDrain");
+    expect([...caps.privilegedFields].sort()).toEqual([
+      "callbackUrl",
+      "eventType",
+      "progressUrl",
+      "recordingRefs",
+    ]);
+  });
+
+  it("allows exactly the five event types with verified provenance", () => {
+    expect([...capabilitiesForKind("queueDrain").eventTypes].sort()).toEqual([
+      "APP_MENTIONED",
+      "DIRECT_MESSAGE",
+      "USER_MENTIONED",
+      "automation",
+      "scheduled_job",
+    ]);
+  });
+
+  it("does NOT skip the ownership backstop", () => {
+    // Stricter than this path's history, deliberately: the drain used to pass no
+    // actor at all, and start-run only runs the backstop when there IS one.
+    expect(capabilitiesForKind("queueDrain").skipOwnershipBackstop).toBe(false);
+  });
+
+  it("grants no triggerSource, no agentConfig and no providerConfigs", () => {
+    const caps = capabilitiesForKind("queueDrain");
+    expect(caps.triggerSources).toHaveLength(0);
+    expect(caps.privilegedFields).not.toContain("agentConfig");
+    expect(caps.privilegedFields).not.toContain("providerConfigs");
+  });
+});
+
+describe("actorForQueueDrain: the record's own fields, and an allowlisted event", () => {
+  const args = {
+    userId: "u-q",
+    orgId: "org-q",
+    agentSlug: "helper",
+    eventType: "APP_MENTIONED",
+  };
+
+  it("seals an actor carrying the record's identity and event", () => {
+    const r = actorForQueueDrain(args);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.actor).toMatchObject({
+      kind: "queueDrain",
+      userId: "u-q",
+      orgId: "org-q",
+      agentSlug: "helper",
+      eventType: "APP_MENTIONED",
+    });
+    expect(capabilitiesFor(r.actor)).toEqual(capabilitiesForKind("queueDrain"));
+  });
+
+  it.each(["APP_MENTIONED", "DIRECT_MESSAGE", "USER_MENTIONED", "automation", "scheduled_job"])(
+    "accepts %s",
+    (eventType) => {
+      expect(actorForQueueDrain({ ...args, eventType }).ok).toBe(true);
+    },
+  );
+
+  it.each([
+    ["an event type no writer produces", "daily_brief"],
+    ["an arbitrary string", "ARBITRARY"],
+    ["an empty string", ""],
+    ["a number", 42],
+    ["undefined", undefined],
+    ["an array whose String() looks right", ["automation"]],
+  ])("fails closed on %s", (_label, eventType) => {
+    // The array case matters: String(["automation"]) is "automation", so a
+    // coercing check would have accepted a value the run layer reads differently.
+    expect(actorForQueueDrain({ ...args, eventType })).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it.each([
+    ["no user", { userId: undefined }],
+    ["a blank user", { userId: "   " }],
+    ["no org", { orgId: undefined }],
+    ["a blank org", { orgId: "" }],
+  ])("refuses %s rather than sealing an unattributable actor", (_label, over) => {
+    expect(actorForQueueDrain({ ...args, ...over })).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("refuses a record naming no agent", () => {
+    expect(actorForQueueDrain({ ...args, agentSlug: undefined })).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("trims the identity it seals rather than sealing padded ids", () => {
+    const r = actorForQueueDrain({ ...args, userId: " u-q ", orgId: " org-q " });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.actor).toMatchObject({ userId: "u-q", orgId: "org-q" });
   });
 });
 

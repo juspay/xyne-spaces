@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   identities: { "spaces-sender": "u-sender", "spaces-mentioned": "u-mentioned" } as Record<string, string>,
   agentSlug: "digital-twin",
   queued: null as unknown,
+  /** Set => the run layer refuses, to prove a drain refusal is not retried. */
+  startRunRefusal: null as null | Record<string, unknown>,
 }));
 
 const probes = vi.hoisted(() => ({
@@ -160,12 +162,16 @@ vi.mock("../lib/resolved-agent.js", () => ({
   })),
 }));
 
-// The two run boundaries. handleWebhook dispatches through startRun; the queue
-// drains go through runFor. Both capture instead of running.
+// The run boundaries. handleWebhook and the conversation-mode drain both reach
+// startRun (the latter through dispatchSpacesRun); the stored-payload/twin drain
+// still calls runFor directly. Both capture instead of running.
 vi.mock("../lib/start-run.js", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
   startRun: vi.fn(async (input: Record<string, unknown>) => {
+    // Recorded before the refusal check, so "reached the boundary and was
+    // refused" stays distinguishable from "never reached it".
     probes.startRun.push(input);
+    if (state.startRunRefusal) return state.startRunRefusal;
     return { ok: true, sessionId: `sess-${probes.startRun.length}` };
   }),
 }));
@@ -332,6 +338,7 @@ beforeEach(() => {
   probes.droppedNotices.length = 0;
   state.queued = null;
   state.agentSlug = "digital-twin";
+  state.startRunRefusal = null;
 });
 
 afterEach(() => {
@@ -422,7 +429,7 @@ describe("the twin drain takes identity from the queue record, not its payload",
   });
 });
 
-describe("the conversation-mode drain attributes its own run", () => {
+describe("the conversation-mode drain goes through the shared boundary", () => {
   const thinRecord = (over: Record<string, unknown> = {}) => ({
     conversationId: "conv-t",
     agentSlug: "digital-twin",
@@ -430,21 +437,148 @@ describe("the conversation-mode drain attributes its own run", () => {
     orgId: "org-1",
     workspaceId: "ws-1",
     task: "do the thin thing",
+    // Required on every real record (QueuedMessage.eventType is not optional)
+    // and now load-bearing: the drain replays only an allowlisted value.
+    eventType: "APP_MENTIONED",
     ...over,
   });
 
-  it("takes the thin path when there is no stored payload, as its own user", async () => {
+  const drain = async (over: Record<string, unknown> = {}) => {
     // No dispatchPayload/sessionContext => redispatchQueuedMessage, which
-    // re-derives context instead of replaying a blob.
-    state.queued = thinRecord();
+    // rebuilds the payload instead of replaying a blob.
+    state.queued = thinRecord(over);
     await drainNextQueued("conv-t", "digital-twin", "tok");
-    expect(probes.runFor).toHaveLength(1);
-    expect(probes.runFor[0]!.dispatch["userId"]).toBe("u-queue");
+  };
+
+  it("dispatches via dispatchSpacesRun, not the direct runFor call", async () => {
+    await drain();
+    expect(probes.startRun).toHaveLength(1);
+    expect(probes.runFor).toHaveLength(0);
   });
 
-  // GAP: the thin drain's "no org to attribute the run to" refusal has no
-  // behavioural test. A record with no orgId does fail to dispatch, but removing
-  // the orgId guard does not change that, so the test I wrote was passing for an
-  // unverified reason and is not worth having. Covering it needs the drain's
-  // org-recovery chain (session -> agentRun -> agent) driven deliberately.
+  it("carries a sealed queueDrain actor built from the record's own fields", async () => {
+    await drain();
+    expect(probes.startRun[0]!["actor"]).toMatchObject({
+      kind: "queueDrain",
+      userId: "u-queue",
+      orgId: "org-1",
+      agentSlug: "digital-twin",
+      eventType: "APP_MENTIONED",
+    });
+  });
+
+  it("acts for the record's user, in the resolved org", async () => {
+    await drain();
+    expect(probes.startRun[0]).toMatchObject({
+      authenticatedUserId: "u-queue",
+      headerOrgId: "org-1",
+    });
+  });
+
+  it("sends no userId or orgId in the body", async () => {
+    await drain();
+    const body = probes.startRun[0]!["body"] as Record<string, unknown>;
+    expect(body["userId"]).toBeUndefined();
+    expect(body["orgId"]).toBeUndefined();
+  });
+
+  it("keeps every non-identity field the replay depends on", async () => {
+    await drain({
+      context: "carried context",
+      experiment: { id: "x-1", epoch: 2, deadlineAt: "2026-01-01T00:00:00Z" },
+      recordingRefs: [{ attachmentId: "abcdefgh", fileName: "v.mp4", mimeType: "video/mp4", fileSize: 10 }],
+      alreadyPersisted: true,
+    });
+    const body = probes.startRun[0]!["body"] as Record<string, unknown>;
+    expect(body).toMatchObject({
+      task: "do the thin thing",
+      conversationId: "conv-t",
+      agentSlug: "digital-twin",
+      eventType: "APP_MENTIONED",
+      context: "carried context",
+      callbackUrl: "http://claw.invalid/claw/api/v1/webhook/result",
+      progressUrl: "http://claw.invalid/claw/api/v1/webhook/progress",
+      __skipUserMessagePersist: true,
+    });
+    // recordingRefs is a PRIVILEGED field; it reaching the run layer is the
+    // proof the grant covers it rather than the boundary dropping the refs.
+    expect(body["recordingRefs"]).toHaveLength(1);
+    expect(body["experiment"]).toMatchObject({ id: "x-1", epoch: 2 });
+    expect(typeof body["traceId"]).toBe("string");
+  });
+
+  it("is still an internal run, as the direct call was", async () => {
+    await drain();
+    expect(probes.startRun[0]!["isInternalRun"]).toBe(true);
+  });
+
+  it("registers the drained session so the turn stays continuous", async () => {
+    await drain();
+    expect(probes.startRun).toHaveLength(1);
+    // The slot is kept (a run became active) rather than released.
+    expect(probes.droppedNotices).toHaveLength(0);
+  });
 });
+
+describe("the drain replays only event types it has provenance for", () => {
+  const record = (eventType: unknown) => ({
+    conversationId: "conv-e",
+    agentSlug: "digital-twin",
+    userId: "u-queue",
+    orgId: "org-1",
+    task: "t",
+    eventType,
+  });
+
+  it.each(["APP_MENTIONED", "DIRECT_MESSAGE", "USER_MENTIONED", "automation", "scheduled_job"])(
+    "replays %s",
+    async (eventType) => {
+      state.queued = record(eventType);
+      await drainNextQueued("conv-e", "digital-twin", "tok");
+      expect(probes.startRun).toHaveLength(1);
+      expect((probes.startRun[0]!["body"] as Record<string, unknown>)["eventType"]).toBe(eventType);
+    },
+  );
+
+  it.each([
+    ["an event type no writer produces", "daily_brief"],
+    ["a value from nowhere", "ARBITRARY"],
+    ["an empty string", ""],
+    ["a non-string", 42],
+    ["nothing at all", undefined],
+  ])("refuses %s, and starts nothing", async (_label, eventType) => {
+    state.queued = record(eventType);
+    await drainNextQueued("conv-e", "digital-twin", "tok");
+    // Fail closed: no actor, and NOT an actorless dispatch around the boundary.
+    expect(probes.startRun).toHaveLength(0);
+    expect(probes.runFor).toHaveLength(0);
+    // The queue's own failure path still runs, so the slot comes back.
+    expect(probes.releasedSlots.length).toBeGreaterThan(0);
+    expect(probes.droppedNotices.length).toBeGreaterThan(0);
+  });
+});
+
+describe("a drain refused by the boundary is not retried around it", () => {
+  it("starts no second run and hands the slot back", async () => {
+    state.startRunRefusal = { ok: false, status: 403, error: "subject mismatch" };
+    state.queued = {
+      conversationId: "conv-r",
+      agentSlug: "digital-twin",
+      userId: "u-queue",
+      orgId: "org-1",
+      task: "t",
+      eventType: "APP_MENTIONED",
+    };
+    await drainNextQueued("conv-r", "digital-twin", "tok");
+    // Reached the boundary once, was refused, and stopped there.
+    expect(probes.startRun).toHaveLength(1);
+    expect(probes.runFor).toHaveLength(0);
+    expect(probes.releasedSlots.length).toBeGreaterThan(0);
+    expect(probes.droppedNotices.length).toBeGreaterThan(0);
+  });
+});
+
+// GAP: the thin drain's "no org to attribute the run to" refusal still has no
+// behavioural test. The org ladder throws before the actor is minted, so the
+// minter's own orgId check is unreachable defence-in-depth; covering the ladder
+// needs its session -> agentRun -> agent chain driven deliberately.
