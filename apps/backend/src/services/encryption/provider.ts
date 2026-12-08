@@ -158,8 +158,8 @@ const provider: EncryptionProvider = {
     return unsupported('openFileChunksForTransit');
   },
 
-  async openFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
-    return unsupported('openFileChunks');
+  async decryptFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
+    return unsupported('decryptFileChunks');
   },
 
 
