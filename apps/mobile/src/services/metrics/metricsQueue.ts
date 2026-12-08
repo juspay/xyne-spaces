@@ -1,7 +1,8 @@
 import type { StartupTimingsPayload } from '@/src/utils/startupTimings';
-import { AppState, InteractionManager } from 'react-native';
+import { AppState } from 'react-native';
 import { getJson, setJson } from '@/src/services/localStorage';
 import { metrics } from '@opentelemetry/api';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 const METRICS_QUEUE_KEY = '@lotus_metrics_startup_queue';
 // Hard cap so the queue (and its AsyncStorage mirror, re-drained on every foreground)
@@ -56,7 +57,7 @@ function setupBackgroundFlush(): void {
       persistQueue();
       await flushWithTimeout(2000); // Attempt flush before app is suspended without blocking exit
     } else if (nextAppState === 'active') {
-      InteractionManager.runAfterInteractions(() => {
+      deferToNextTask(() => {
         drainPersistedQueue();
         void flushMetricsQueue();
         scheduleRetryFlush();

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { InteractionManager } from 'react-native';
 
 import { useStartupPhase } from '@/src/providers/StartupPhaseProvider';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 type TabPreloader = {
   preload: (name: string) => void;
@@ -40,7 +40,7 @@ export function usePreloadTabs(navigation: TabPreloader, routeNames: readonly st
     let cancelled = false;
     let frame: number | null = null;
 
-    const task = InteractionManager.runAfterInteractions(() => {
+    const task = deferToNextTask(() => {
       const step = (): void => {
         if (cancelled) return;
         const next = pending.shift();
