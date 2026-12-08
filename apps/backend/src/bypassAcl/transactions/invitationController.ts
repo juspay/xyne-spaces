@@ -40,6 +40,11 @@ export function provisionOrgTx(prisma: Db, orgId: string, orgName: string, invit
       orgId: workspace.orgId,
       entityType: 'WORKSPACE_CALLS',
     });
+    await getEncryptionProvider().provisionEntity({
+      entityId: workspace.id,
+      orgId: workspace.orgId,
+      entityType: 'WORKSPACE_CANVAS',
+    });
 
     // DM project required for every workspace
     await tx.project.create({

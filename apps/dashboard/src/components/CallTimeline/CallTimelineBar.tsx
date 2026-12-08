@@ -15,7 +15,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { ChevronDown, Loader2, Pause, Play } from 'lucide-react';
 import { formatElapsedTime } from '../../utils/recordingUtils';
 import { cn } from '../../utils/classNames';
-import { parseMarkedItems, type MarkedItem } from './markedItems';
+import { useMarkedItems, type MarkedItem } from './markedItems';
 import {
   JoinLeaveGlyph,
   JoinLeaveRow,
@@ -81,7 +81,7 @@ export function CallTimelineBar({
   onLoadRecording,
   className,
 }: CallTimelineBarProps): ReactElement | null {
-  const items = useMemo(() => parseMarkedItems(markedItems), [markedItems]);
+  const items = useMarkedItems(markedItems);
   const hasContent = items.length > 0 || participantEvents.length > 0 || recordedSpans.length > 0;
 
   // One clock for everything on the track: the call's start. The widening keeps a

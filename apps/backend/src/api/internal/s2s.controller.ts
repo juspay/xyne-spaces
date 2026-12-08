@@ -15,8 +15,11 @@ import { ContractError, controller, type CheckInput } from '@/framework/api';
 import { keysMatch } from '@/middleware/validateS2SKey';
 import { addReactionAsUser } from '@/services/reactionService';
 import { coerceTwinReplyDraft, createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
+import type { BlockNoteBlock } from '@/types/blockNoteTypes';
+import { replaceBlocksDiff } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
+import { getServerEditor, YSweetHttpError } from '@/utils/ysweetUtils';
 import { s2sKey } from './sdlc.controller';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, /internal/content/..., the ──────
@@ -126,8 +129,9 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
     if (!isComposeTemplateName(template)) {
       throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: unknown compose template`, index });
     }
+    let built: string;
     try {
-      results.push(runComposeTemplate(template, inputs));
+      built = runComposeTemplate(template, inputs);
     } catch (error) {
       // The input paths of a shape mismatch; otherwise the template refused inputs of the
       // right shape (a forward edit of content that is not a forward). Never the error's own
@@ -139,9 +143,32 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
         : `template ${template} cannot be built from these inputs`;
       throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: ${message}`, index });
     }
+    results.push(template === 'callSummary' || template === 'canvasMarkdown' ? await withLiveDocUpdate(built, inputs) : built);
   }
   return { results };
 });
+
+/**
+ * callSummary's or canvasMarkdown's output plus `update`: the live doc's change to its markdown's blocks (Yjs v1,
+ * base64), for the encryption service to encrypt. Without it the summary reaches the doc through
+ * an editor's browser.
+ */
+async function withLiveDocUpdate(built: string, inputs: unknown): Promise<string> {
+  const { canvasId } = inputs as { canvasId?: unknown };
+  if (typeof canvasId !== 'string') return built;
+  try {
+    const summary = JSON.parse(built) as { markdown: string };
+    const blocks = await getServerEditor().tryParseMarkdownToBlocks(summary.markdown);
+    const { diff } = await replaceBlocksDiff(canvasId, blocks as BlockNoteBlock[]);
+    return JSON.stringify({ ...summary, update: Buffer.from(diff).toString('base64') });
+  } catch (error) {
+    logger.warn('[compose-batch] canvas markdown without a live doc update', {
+      canvasId,
+      error: error instanceof YSweetHttpError ? error.message : (error as Error | null)?.name,
+    });
+    return built;
+  }
+}
 
 /** POST /internal/getOrCreateDm: the DM channel between `userId` and `targetUserId`. */
 export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, options, async ({ body }) => {

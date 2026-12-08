@@ -644,8 +644,35 @@ export const unknownGroupProbeTemplate = declareComposeTemplate({
   inputs: z.object({ html: unreadableString() }),
 });
 
+/**
+ * The detailed-summary canvas from a call summary's LLM reply: the encryption service sets
+ * `reply` (the egress proxy's LLM answer, decrypted there) and `canvasId`, the backend sends the
+ * rest. Returns `CallSummaryOutput` as JSON; the encryption service seals its `markdown` as the
+ * canvas blob. The transformer adds `update`, the live doc's change to the summary (Yjs v1, base64).
+ */
+export const callSummaryTemplate = declareComposeTemplate({
+  name: 'callSummary',
+  inputs: z.object({
+    reply: z.string(),
+    canvasId: z.string().optional(),
+    callId: z.string(),
+    segments: z.array(z.object({ n: z.number(), timestamp: z.string(), speaker: z.string(), speakerId: z.string(), snippet: z.string() })),
+    participants: z.array(z.object({ userId: z.string(), username: z.string(), userEmail: z.string(), userPicture: z.string() })),
+  }),
+});
+
+/**
+ * An SDK write of a keyed canvas: the encryption service sets `markdown` (opened from the sealed content) and
+ * `canvasId`. Returns `{ markdown }`; the transformer adds `update`, the live doc's change to it (Yjs v1, base64).
+ */
+export const canvasMarkdownTemplate = declareComposeTemplate({
+  name: 'canvasMarkdown',
+  inputs: z.object({ markdown: z.string(), canvasId: z.string() }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
+  canvasMarkdown: canvasMarkdownTemplate,
   forwardedMessage: forwardedMessageTemplate,
   forwardedMessageEdit: forwardedMessageEditTemplate,
   initialMessageMd: initialMessageMdTemplate,
@@ -683,6 +710,7 @@ export const COMPOSE_TEMPLATES = {
   callInvitationHtml: callInvitationHtmlTemplate,
   callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
+  callSummary: callSummaryTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

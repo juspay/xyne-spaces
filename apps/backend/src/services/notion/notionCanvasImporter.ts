@@ -29,7 +29,7 @@ import { newConnectId, resolveCanvasConnectId } from '@/database/connectGroup';
 import { createCanvasWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
 import { convertMarkdownToBlockNote, getCanvasUrl } from '@/services/canvasService';
 import { getStorageService } from '@/services/storage';
-import { initializeYSweetDoc, syncToYSweet } from '@/utils/ysweetUtils';
+import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { enqueueCanvasPermissionRefresh } from '@/services/canvasPermissionSync';
@@ -535,7 +535,6 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
           where: { id: canvasId },
           data: {
             title: node.title,
-            content: blocks,
             lastEditedBy: placement.ownerIds[0],
             lastEditedAt: new Date(),
             metadata: notionMeta({ commentThreads: previous?.notionImport?.commentThreads ?? {}, commentIds: previous?.notionImport?.commentIds ?? [] }),
@@ -557,10 +556,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
         if (commentState) {
           await db.canvas.update({
             where: { id: canvasId },
-            data: {
-              content: blocks, // now carries the comment highlights (marked by importComments)
-              metadata: notionMeta(commentState),
-            },
+            data: { metadata: notionMeta(commentState) },
           });
         }
         return false;
@@ -580,10 +576,9 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
         });
         continue;
       }
-      const ysweetOk = node.created
-        ? await initializeYSweetDoc(canvasId, blocks as unknown as BlockNoteBlock[], placement.ownerIds[0])
-        : await syncToYSweet(canvasId, blocks as unknown as BlockNoteBlock[], placement.ownerIds[0]);
-      if (!ysweetOk) summary.warnings.push(`Y-Sweet sync failed for "${node.title}" (DB content is saved; the editor may show it empty)`);
+      // `blocks` now carries the comment highlights (marked by importComments). Written to Y-Sweet and the DB JSON.
+      const ysweetOk = await writeCanvasContent(canvasId, blocks as unknown as BlockNoteBlock[], { markdown });
+      if (!ysweetOk) summary.warnings.push(`Canvas content write failed for "${node.title}" (the editor may show it empty)`);
 
       await vespaQueue
         .addJob({ schema: fileSchema, docId: canvasId, jobType: 'feed', userId: placement.ownerIds[0], workspaceId: target.workspaceId, app: SubApp.CANVAS })
@@ -956,6 +951,7 @@ async function importComments(input: {
           workspaceId: input.workspaceId,
           canvasId: input.canvasId,
           blockId: anchorFor(first.anchorText),
+          // re-import reads it back to place the highlights.
           anchorText: first.anchorText?.slice(0, 200) ?? null,
           commentCount: 0,
           status: 'OPEN',
@@ -1199,6 +1195,7 @@ async function findOrCreateCanvasLocked(
   await ensureOwners(canvasId, p.ownerIds, t.workspaceId);
   await ensureOwners(canvasId, p.editorIds, t.workspaceId, CanvasRole.EDITOR);
   await ensureOwners(canvasId, p.viewerIds, t.workspaceId, CanvasRole.VIEWER);
+  await keyNewCanvas(canvasId, { workspaceId: t.workspaceId });
   return { id: canvasId, created: true };
 }
 
