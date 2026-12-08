@@ -124,7 +124,7 @@ export function legacyRequireAdmin(): AccessCheck<void> {
  */
 export function orgCreationEnabled(): AccessCheck<void> {
   return async () => {
-    if (!config.enableOrgCreation) throw new ContractError(403, { error: 'Organization creation is disabled' });
+    if (!config.enableOrgCreation) throw new ContractError(403, { error: 'Organization creation is disabled', code: 'ORG_CREATION_DISABLED' });
   };
 }
 

@@ -81,5 +81,6 @@ export const providers = controller(api.authV2.providers, async (_input) => {
     google: Boolean(config.email.clientId && config.email.clientSecret),
     microsoft: Boolean(config.microsoft.clientId && config.microsoft.clientSecret),
     email: true as const,
+    orgCreationEnabled: config.enableOrgCreation,
   };
 });

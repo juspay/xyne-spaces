@@ -117,7 +117,12 @@ export const authV2 = route('/v2/auth', {
   providers: {
     method: 'GET',
     path: '/providers',
-    response: z.object({ google: z.boolean(), microsoft: z.boolean(), email: z.literal(true) }),
+    response: z.object({
+      google: z.boolean(),
+      microsoft: z.boolean(),
+      email: z.literal(true),
+      orgCreationEnabled: z.boolean(),
+    }),
   },
   /** Sends the browser to Google's login (or answers 400 for a desktop login without a code challenge). */
   login: { method: 'GET', path: '/login', query: loginQuery, redirect: true, cookies, response: z.never() },
