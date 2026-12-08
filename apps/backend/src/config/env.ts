@@ -609,6 +609,9 @@ const envSchema = Joi.object({
   // Off on a stack with no Claw (no claw-auth to ask): every installed app is then an APP, never an AGENT.
   XYNE_CLAW_ENABLED: Joi.boolean().default(true),
   XYNE_CLAW_URL: Joi.string().uri().default('http://localhost:3002'),
+  // Xyne Colleague, the voice agent in calls (python-agent colleague_main.py): the LiveKit agent name
+  // its workers register under; every call dispatches it (liveKitService.dispatchColleagueForCall). Unset: off.
+  XYNE_COLLEAGUE_AGENT_NAME: Joi.string().allow('').default(''),
   // EC P-256 private key (PKCS#8 PEM) that signs Spaces→claw-auth delegation tokens
   // (services/clawDelegationToken.ts). claw-auth holds the public key.
   CLAW_DELEGATION_PRIVATE_KEY: Joi.string().allow('').default(''),
@@ -1559,6 +1562,9 @@ export const config = {
     fromEmail: envVars.EMAIL_FROM as string,
     fromName: envVars.EMAIL_FROM_NAME as string,
     proxyUrl: (envVars.EMAIL_PROXY_URL as string).trim(),
+  },
+  xyneColleague: {
+    agentName: envVars.XYNE_COLLEAGUE_AGENT_NAME as string,
   },
   microsoftGraph: {
     baseUrl: envVars.MICROSOFT_GRAPH_BASE_URL as string,

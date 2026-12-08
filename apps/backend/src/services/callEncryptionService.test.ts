@@ -196,6 +196,15 @@ describe('callEncryptionService with keys from the encryption service', () => {
     expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'transcription', version: 3 } });
   });
 
+  it("encrypts the voice agent's key to its own pinned key, never the transcription agent's", async () => {
+    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
+    await expect(callEncryptionService.credentialsForVoiceAgent(serviceKeyed, noPin, 2)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
+    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'voice-agent', version: 2 } });
+    await expect(callEncryptionService.credentialsForVoiceAgent(serviceKeyed, noPin, undefined)).rejects.toThrow(/voice agent has no transit key/);
+    await expect(callEncryptionService.credentialsForVoiceAgent(row('ACTIVE', { enabled: true, keyVersion: 1 }), noPin, undefined)).resolves.toEqual({ key: keyAt(1) });
+    expect(generateKey).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a service key to an agent with no transit key, before asking the service', async () => {
     await expect(callEncryptionService.credentialsForAgent(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, undefined)).rejects.toThrow(/no transit key/);
     expect(generateKey).not.toHaveBeenCalled();

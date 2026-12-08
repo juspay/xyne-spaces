@@ -151,6 +151,8 @@ export interface RawDataMessage {
   requester_name?: string;
   new_controller_id?: string;
   new_controller_name?: string;
+  /** The voice agent a control message is for (absent: Xyne AI). */
+  agent?: string;
   enabled?: boolean;
   at?: number;
   participantId?: string;
