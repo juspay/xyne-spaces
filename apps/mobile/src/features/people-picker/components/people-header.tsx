@@ -28,7 +28,7 @@ import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { RollingCount } from '@/src/ui/rolling-count';
 import { haptics } from '@/src/utils/haptics';
 
-import { createChannelDraft$, removeLastPerson } from '../state/draft-store';
+import type { PeopleSelection } from '../state/people-selection';
 import { CHIP_HEIGHT, SelectedChip } from './selected-chip';
 
 const SUBTITLE_SIZE = 13;
@@ -55,7 +55,19 @@ export function usePeopleHeaderBaseHeight(): number {
   return useSafeAreaInsets().top + SCREEN_HEADER_BAR_HEIGHT + SEARCH_HEIGHT + SEARCH_BOTTOM;
 }
 
+/** Nobody picked: shared, so the header's memoised chips never see a new array. */
+const NOBODY: readonly string[] = [];
+
 type PeopleHeaderProps = {
+  title: string;
+  /**
+   * The people picked, shown as chips under the title with a count. Leave it
+   * out for a header that only searches.
+   */
+  selection?: PeopleSelection | undefined;
+  /** Under the title while nobody is picked. */
+  emptySubtitle?: string | undefined;
+  searchPlaceholder: string;
   /** The chips' shown height, animated here; the list follows it. */
   chipsHeight: SharedValue<number>;
   query: string;
@@ -63,7 +75,7 @@ type PeopleHeaderProps = {
 };
 
 /**
- * The people screen's header: back, the title and how many are picked, the
+ * A people screen's header: back, the title and how many are picked, the
  * picked people as chips, and the search field.
  *
  * Floats frosted over the list. As chips wrap onto a new row or a row
@@ -75,6 +87,10 @@ type PeopleHeaderProps = {
  * only shows, slides instead, so the blur is never resized frame by frame.
  */
 export function PeopleHeader({
+  title,
+  selection,
+  emptySubtitle,
+  searchPlaceholder,
   chipsHeight,
   query,
   onChangeQuery,
@@ -84,7 +100,7 @@ export function PeopleHeader({
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const background = useCSSVariable(cssVar('background')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
-  const order = useValue(createChannelDraft$.order);
+  const order = useValue(() => selection?.state$.order.get() ?? NOBODY);
   const baseHeight = usePeopleHeaderBaseHeight();
   const fullHeight = baseHeight + CHIPS_MAX_HEIGHT;
 
@@ -146,15 +162,21 @@ export function PeopleHeader({
             numberOfLines={1}
             className='text-[20px] font-semibold text-spaces-foreground'
           >
-            New channel
+            {title}
           </Text>
           {count === 0 ? (
-            <Text numberOfLines={1} style={[styles.subtitle, { color: muted }]}>
-              Add people
-            </Text>
+            emptySubtitle ? (
+              <Text numberOfLines={1} style={[styles.subtitle, { color: muted }]}>
+                {emptySubtitle}
+              </Text>
+            ) : null
           ) : (
-            // The count rolls the digits that change; the word stays put.
-            <View accessible accessibilityLabel={`${count} selected`} style={styles.selectedLine}>
+            // The count rolls the digits that change; the words stay put.
+            <View
+              accessible
+              accessibilityLabel={countLabel(count, selection?.max)}
+              style={styles.selectedLine}
+            >
               {/* Not accessible itself: the line around it reads "N selected". */}
               <RollingCount
                 count={count}
@@ -162,7 +184,7 @@ export function PeopleHeader({
                 style={[styles.subtitle, { color: muted }]}
               />
               <Text numberOfLines={1} style={[styles.subtitle, { color: muted }]}>
-                {' selected'}
+                {selection?.max === undefined ? ' selected' : ` of ${selection.max} selected`}
               </Text>
             </View>
           )}
@@ -170,32 +192,39 @@ export function PeopleHeader({
       </View>
 
       {/* Sized by its chips, up to three rows; then they scroll. */}
-      <ScrollView
-        ref={chipsScrollRef}
-        style={styles.chipsScroller}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps='handled'
-      >
-        {/*
-         * Chips animate as they are picked, not when the screen opens or
-         * closes. One child, the row itself: given several, the config wraps
-         * each in its own config, and the first chip would be remounted —
-         * popping in again — when the second arrives.
-         */}
-        <LayoutAnimationConfig skipEntering skipExiting>
-          <View
-            onLayout={onChipsLayout}
-            style={[styles.chips, count > 0 ? styles.chipsFilled : null]}
-          >
-            {order.map(id => (
-              <SelectedChip key={id} id={id} />
-            ))}
-          </View>
-        </LayoutAnimationConfig>
-      </ScrollView>
+      {selection ? (
+        <ScrollView
+          ref={chipsScrollRef}
+          style={styles.chipsScroller}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps='handled'
+        >
+          {/*
+           * Chips animate as they are picked, not when the screen opens or
+           * closes. One child, the row itself: given several, the config wraps
+           * each in its own config, and the first chip would be remounted —
+           * popping in again — when the second arrives.
+           */}
+          <LayoutAnimationConfig skipEntering skipExiting>
+            <View
+              onLayout={onChipsLayout}
+              style={[styles.chips, count > 0 ? styles.chipsFilled : null]}
+            >
+              {order.map(id => (
+                <SelectedChip key={id} id={id} selection={selection} />
+              ))}
+            </View>
+          </LayoutAnimationConfig>
+        </ScrollView>
+      ) : null}
 
       <Animated.View style={[styles.searchDock, searchAnimatedStyle]}>
-        <SearchField query={query} onChangeQuery={onChangeQuery} />
+        <SearchField
+          query={query}
+          onChangeQuery={onChangeQuery}
+          placeholder={searchPlaceholder}
+          onBackspaceEmpty={selection?.removeLastPerson}
+        />
       </Animated.View>
     </Animated.View>
   );
@@ -204,10 +233,17 @@ export function PeopleHeader({
 type SearchFieldProps = {
   query: string;
   onChangeQuery: (query: string) => void;
+  placeholder: string;
+  /** Backspace while empty: removes the last chip, where there are chips. */
+  onBackspaceEmpty?: (() => void) | undefined;
 };
 
-/** "Who would you like to add?" Backspace in it while empty removes the last chip. */
-function SearchField({ query, onChangeQuery }: SearchFieldProps): ReactElement {
+function SearchField({
+  query,
+  onChangeQuery,
+  placeholder,
+  onBackspaceEmpty,
+}: SearchFieldProps): ReactElement {
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
@@ -220,12 +256,12 @@ function SearchField({ query, onChangeQuery }: SearchFieldProps): ReactElement {
         value={query}
         onChangeText={onChangeQuery}
         onKeyPress={event => {
-          if (event.nativeEvent.key === 'Backspace' && query.length === 0) {
+          if (event.nativeEvent.key === 'Backspace' && query.length === 0 && onBackspaceEmpty) {
             void haptics.selection();
-            removeLastPerson();
+            onBackspaceEmpty();
           }
         }}
-        placeholder='Who would you like to add?'
+        placeholder={placeholder}
         placeholderTextColor={muted}
         selectionColor={accent}
         cursorColor={accent}
@@ -248,6 +284,10 @@ function SearchField({ query, onChangeQuery }: SearchFieldProps): ReactElement {
       ) : null}
     </View>
   );
+}
+
+function countLabel(count: number, max: number | undefined): string {
+  return max === undefined ? `${count} selected` : `${count} of ${max} selected`;
 }
 
 const styles = StyleSheet.create({
