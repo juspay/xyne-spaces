@@ -8,6 +8,7 @@ import { classifyQueryIntent } from '@/services/queryIntent';
 import { searchVespa } from '@/services/vespaSearch';
 import { vespaSearchQuerySchema } from '@/validators/vespaSearchValidator';
 import { boxHitText } from '../hitText';
+import { vespaSchemaFor } from '@/api/vespa-search/vespa-search.controller';
 
 // ─── cmd+K search for the Claw MCP (/vespaSearch/claw/...) ──────────────────────
 
@@ -83,3 +84,6 @@ export const clawSearch = controller(api.vespaSearch.claw.search, { encryptAnswe
   // Hit text goes out as the contract marks it (sealed columns opened by the framework).
   return boxHitText(body) as z.output<typeof api.vespaSearch.claw.search.response>;
 });
+
+/** GET /vespaSearch/claw/schema?schema=: the raw .sd schema as text/plain (vespaSchemaFor). */
+export const clawVespaSchema = controller(api.vespaSearch.claw.schema, async ({ query }, reply) => vespaSchemaFor(query, reply));

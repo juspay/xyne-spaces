@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { ContractError } from '@/framework/api';
+import { ContractError, sendCoreAnswer } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { TicketRepository, emitTicketCreated } from '../database/repositories/ticketRepository';
@@ -307,12 +307,20 @@ export class TicketController {
   }
 
   getMyTicketBoardIds = async (req: Request, res: Response): Promise<void> => {
+    await sendCoreAnswer(res, () => this.myTicketBoardIds(req.user));
+  };
+
+  /**
+   * Boards holding non-support tickets the caller created or is assigned, newest first
+   * (GET /tickets/my-board-ids, and the typed GET /tickets/claw/my-board-ids). Refusals are
+   * thrown ContractErrors.
+   */
+  async myTicketBoardIds(user: AuthenticatedUser | undefined): Promise<{ boardIds: string[]; boards: MyTicketBoardOption[] }> {
     try {
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const userId = user?.id;
+      const workspaceId = user?.workspaceId;
       if (!userId || !workspaceId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
 
       const boardRows = await prisma.ticket.findMany({
@@ -369,15 +377,16 @@ export class TicketController {
       };
     });
 
-      res.json({
+      return {
         boardIds,
         boards: boardDetails,
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[TicketController] Failed to fetch my ticket board ids', error);
-      res.status(500).json({ error: 'Failed to fetch board ids' });
+      throw new ContractError(500, { error: 'Failed to fetch board ids' });
     }
-  };
+  }
 
   getBoardTicketFields = async (req: Request, res: Response): Promise<void> => {
     try {
@@ -439,12 +448,37 @@ export class TicketController {
     }
   }
 
+  /** POST /api/tickets for the SDK dispatcher (api/sdk/direct.ts): createTicketOutcome, answered on Express. */
   createTicket = async (req: Request, res: Response): Promise<void> => {
+    const reqFiles = (req as Express.Request & { files?: { [fieldname: string]: Express.Multer.File[] } }).files || {};
+    const outcome = await this.createTicketOutcome({
+      user: req.user,
+      body: req.body ?? {},
+      files: reqFiles['files'] || [],
+      supportTicket: req.headers['x-support-ticket'] === 'true',
+    });
+    res.status(outcome.status).json(outcome.body);
+  };
+
+  /**
+   * Creates a ticket: POST /api/tickets (typed; also the SDK dispatcher's Express createTicket) and
+   * Claw's POST /api/tickets/claw. `body` is the request body with `description` in its stored form
+   * (workspace-DEK ciphertext from an encrypted route, else plaintext); `files` are the uploaded
+   * `files` parts; `supportTicket` is the `x-support-ticket: true` header (an error report, whose
+   * channel and board come from config). The answer is returned, never written.
+   */
+  async createTicketOutcome(input: {
+    user: AuthenticatedUser | undefined;
+    body: Record<string, any>;
+    files: Express.Multer.File[];
+    supportTicket: boolean;
+  }): Promise<{ status: number; body: unknown }> {
+    const body: Record<string, any> = { ...input.body };
     try {
       // Set only from server config below; the x-support-ticket header alone never trusts a channel.
       let supportChannelId: string | undefined;
       // If this is a support/error-report ticket, resolve channel+board from CAC
-      if (req.headers['x-support-ticket'] === 'true') {
+      if (input.supportTicket) {
         const cacConfig = await superpositionClient.getObjectValue(
           'error_report_channel_config',
           null,
@@ -452,40 +486,36 @@ export class TicketController {
         ) as { channelId: string; boardId?: string } | null;
 
         if (!cacConfig?.channelId) {
-          res.status(503).json({ error: 'Error reporting is not configured.' });
-          return;
+          return { status: 503, body: { error: 'Error reporting is not configured.' } };
         }
 
         const channel = await this.channelRepository.findById(cacConfig.channelId);
         if (!channel) {
-          res.status(503).json({ error: 'Support channel not found.' });
-          return;
+          return { status: 503, body: { error: 'Support channel not found.' } };
         }
 
         const SUPPORT_TAG = 'Support Ticket';
-        const existingTags: string[] = Array.isArray(req.body.tags) ? req.body.tags : [];
-        req.body.channelId = cacConfig.channelId;
+        const existingTags: string[] = Array.isArray(body.tags) ? body.tags : [];
+        body.channelId = cacConfig.channelId;
         supportChannelId = cacConfig.channelId;
         if (cacConfig.boardId) {
-          req.body.boardId = cacConfig.boardId;
+          body.boardId = cacConfig.boardId;
           const board = await this.boardRepository.findBoardById(cacConfig.boardId);
           if (!board?.projectId) {
-            res.status(503).json({ error: 'Support board has no project mapping.' });
-            return;
+            return { status: 503, body: { error: 'Support board has no project mapping.' } };
           }
-          req.body.projectId = board.projectId;
+          body.projectId = board.projectId;
         } else {
           // No explicit board configured — resolve the channel's default board
           // (ChannelBoardMapping first, legacy channel.projectId as fallback) and
           // derive projectId from that board, never from channel.projectId directly.
           const resolved = await resolveChannelDefaultBoard(db, channel.id);
           if (!resolved?.projectId) {
-            res.status(503).json({ error: 'Support channel not found or has no project mapping.' });
-            return;
+            return { status: 503, body: { error: 'Support channel not found or has no project mapping.' } };
           }
-          req.body.projectId = resolved.projectId;
+          body.projectId = resolved.projectId;
         }
-        req.body.tags = [
+        body.tags = [
           SUPPORT_TAG,
           ...existingTags.filter(t => t.toLowerCase() !== SUPPORT_TAG.toLowerCase()),
         ];
@@ -514,34 +544,31 @@ export class TicketController {
         parentTicketId,
         ticketType,
         stageName
-      }: CreateTicketRequest & { parentTicketId?: string } = req.body;
+      }: Partial<CreateTicketRequest> & { parentTicketId?: string } = body;
 
       let projectId = clientProjectId;
 
-      const fromTicketsTab = req.body.fromTicketsTab === true || req.body.fromTicketsTab === 'true';
+      const fromTicketsTab = body.fromTicketsTab === true || body.fromTicketsTab === 'true';
 
       // Validate excludedChatAttachmentIds if provided
       if (excludedChatAttachmentIds && !Array.isArray(excludedChatAttachmentIds)) {
-        res.status(400).json({ error: 'Invalid format for excludedChatAttachmentIds. Must be an array of strings.' });
-        return;
+        return { status: 400, body: { error: 'Invalid format for excludedChatAttachmentIds. Must be an array of strings.' } };
       }
 
       // Validate draftAttachmentIds if provided
       if (draftAttachmentIds && !Array.isArray(draftAttachmentIds)) {
-        res.status(400).json({ error: 'Invalid format for draftAttachmentIds. Must be an array of strings.' });
-        return;
+        return { status: 400, body: { error: 'Invalid format for draftAttachmentIds. Must be an array of strings.' } };
       }
 
       // Extract files from multer if present
       // uploadMultiple uses fields() so files are stored as { files: [...], thumbnails: [...] }
-      const reqFiles = (req as Express.Request & { files?: { [fieldname: string]: Express.Multer.File[] } }).files || {};
-      const files = reqFiles['files'] || [];
+      const files = input.files;
 
       // Parse file metadata if present (contains dimensions for images/videos)
       let fileMetadata: Array<{ fileIndex: number; hasThumbnail: boolean; thumbnailIndex?: number; width?: number; height?: number }> | undefined;
-      if (req.body.fileMetadata) {
+      if (body.fileMetadata) {
         try {
-          fileMetadata = JSON.parse(req.body.fileMetadata);
+          fileMetadata = JSON.parse(body.fileMetadata);
         } catch {
           logger.warn('[Ticket Creation] Failed to parse fileMetadata');
         }
@@ -549,43 +576,36 @@ export class TicketController {
 
       // Extract the entity-link owner stamp if present (multipart sends a JSON string).
       let entityLinkOwner: EntityLinkOwner | undefined;
-      if (req.body.entityLinkContext) {
+      if (body.entityLinkContext) {
         try {
           const rawStamp =
-            typeof req.body.entityLinkContext === 'string'
-              ? JSON.parse(req.body.entityLinkContext)
-              : req.body.entityLinkContext;
+            typeof body.entityLinkContext === 'string'
+              ? JSON.parse(body.entityLinkContext)
+              : body.entityLinkContext;
           entityLinkOwner = entityLinkOwnerSchema.parse(rawStamp);
         } catch {
-          res.status(400).json({ error: 'Invalid entityLinkContext' });
-          return;
+          return { status: 400, body: { error: 'Invalid entityLinkContext' } };
         }
       }
 
       // Extract dynamic fields — multipart sends a JSON string, JSON sends an object.
       let dynamicFields: Record<string, string | string[]> = {};
-      if (typeof req.body.dynamicFields === 'string') {
+      if (typeof body.dynamicFields === 'string') {
         try {
           dynamicFields =
-            (JSON.parse(req.body.dynamicFields) as Record<string, string | string[]>) || {};
+            (JSON.parse(body.dynamicFields) as Record<string, string | string[]>) || {};
         } catch {
-          res.status(400).json({ error: 'dynamicFields is not valid JSON' });
-          return;
+          return { status: 400, body: { error: 'dynamicFields is not valid JSON' } };
         }
-      } else if (req.body.dynamicFields && typeof req.body.dynamicFields === 'object') {
-        dynamicFields = req.body.dynamicFields as Record<string, string | string[]>;
+      } else if (body.dynamicFields && typeof body.dynamicFields === 'object') {
+        dynamicFields = body.dynamicFields as Record<string, string | string[]>;
       }
-      const requiredFields = { title, description, projectId };
-      for (const [field, value] of Object.entries(requiredFields)) {
-        if (!value) {
-          res.status(400).json({ error: `${field.charAt(0).toUpperCase() + field.slice(1)} is required` });
-          return;
-        }
-      }
+      if (!title) return { status: 400, body: { error: 'Title is required' } };
+      if (!description) return { status: 400, body: { error: 'Description is required' } };
+      if (!projectId) return { status: 400, body: { error: 'ProjectId is required' } };
 
       if (!channelId && !sourceConversationId) {
-        res.status(400).json({ error: 'Either channelId or sourceConversationId is required' });
-        return;
+        return { status: 400, body: { error: 'Either channelId or sourceConversationId is required' } };
       }
 
       // Validate multi-repo release config before the ticket exists (and the 201
@@ -594,23 +614,21 @@ export class TicketController {
       const rawReleaseRepos = dynamicFields?.['releaseRepos'];
       let releaseRepoBoardIds: string[] = [];
       if (rawReleaseRepos !== undefined) {
-        if (!req.user) {
-          res.status(401).json({ error: 'Authentication required' });
-          return;
+        if (!input.user) {
+          return { status: 401, body: { error: 'Authentication required' } };
         }
         const privileged =
-          req.user.role === WorkspaceRole.ADMIN ||
-          req.user.role === WorkspaceRole.OWNER ||
-          req.user.orgRole === OrgRole.ADMIN ||
-          req.user.orgRole === OrgRole.OWNER;
+          input.user.role === WorkspaceRole.ADMIN ||
+          input.user.role === WorkspaceRole.OWNER ||
+          input.user.orgRole === OrgRole.ADMIN ||
+          input.user.orgRole === OrgRole.OWNER;
         if (!privileged) {
           const releaseResource = await new ResourceRepository().findByName('RELEASE-MANAGER');
           const allowed = releaseResource
-            ? await new ResourceAccessRepository().hasAccess(req.user.id, releaseResource.id, AccessType.WRITE)
+            ? await new ResourceAccessRepository().hasAccess(input.user.id, releaseResource.id, AccessType.WRITE)
             : false;
           if (!allowed) {
-            res.status(403).json({ error: 'Release Manager write access is required to create a release.' });
-            return;
+            return { status: 403, body: { error: 'Release Manager write access is required to create a release.' } };
           }
         }
         let parsedReleaseRepos: unknown;
@@ -618,8 +636,7 @@ export class TicketController {
           parsedReleaseRepos =
             typeof rawReleaseRepos === 'string' ? JSON.parse(rawReleaseRepos) : rawReleaseRepos;
         } catch {
-          res.status(400).json({ error: 'releaseRepos is not valid JSON' });
-          return;
+          return { status: 400, body: { error: 'releaseRepos is not valid JSON' } };
         }
         if (Array.isArray(parsedReleaseRepos)) {
           const incomplete = parsedReleaseRepos.filter((r: any) => {
@@ -627,10 +644,9 @@ export class TicketController {
             return !(has('mainReleaseBoardId') && has('branch') && has('deployedCommit') && has('newCommit'));
           });
           if (incomplete.length > 0) {
-            res.status(400).json({
+            return { status: 400, body: {
               error: `Each release repo needs mainReleaseBoardId, branch, deployedCommit and newCommit; ${incomplete.length} repo(s) are incomplete.`,
-            });
-            return;
+            } };
           }
           const isSha = (s: string): boolean => /^[0-9a-f]{7,40}$/i.test(s);
           const invalid = parsedReleaseRepos.filter((r: any) => {
@@ -639,12 +655,11 @@ export class TicketController {
             return !isSha(deployed) || !isSha(newCommit) || deployed === newCommit;
           });
           if (invalid.length > 0) {
-            res.status(400).json({
+            return { status: 400, body: {
               error: `Each release repo needs a distinct valid deployed and new commit hash; ${invalid.length} repo(s) are invalid.`,
-            });
-            return;
+            } };
           }
-          const actorWorkspaceId = req.user.workspaceId;
+          const actorWorkspaceId = input.user.workspaceId;
           const boardIds = [
             ...new Set(
               parsedReleaseRepos.map((r: any) => String(r?.mainReleaseBoardId ?? '').trim()).filter(Boolean),
@@ -661,10 +676,9 @@ export class TicketController {
             ) &&
             new Set(repoBoards.map(b => b.projectId)).size <= 1;
           if (!owned) {
-            res.status(403).json({
+            return { status: 403, body: {
               error: 'Release repositories must be release boards in your workspace and belong to one project.',
-            });
-            return;
+            } };
           }
           releaseRepoBoardIds = boardIds;
         }
@@ -676,18 +690,17 @@ export class TicketController {
         const sourceConv = await this.conversationRepository.findById(sourceConversationId);
         if (sourceConv) {
           if (channelId && channelId !== sourceConv.channelId) {
-            res.status(400).json({
+            return { status: 400, body: {
               error: 'channelId does not match the channel of sourceConversationId',
               code: 'CHANNEL_CONVERSATION_MISMATCH',
-            });
-            return;
+            } };
           }
           actualChannelId = sourceConv.channelId;
         }
       }
 
       // Validate boardId based on channel type
-      let boardId = req.body.boardId as string | undefined;
+      let boardId = body.boardId as string | undefined;
       if (!boardId) {
         let isSupportChannel = false;
         if (actualChannelId) {
@@ -700,8 +713,7 @@ export class TicketController {
           boardId = await this.boardRepository.findDefaultBoardIdForProject(projectId);
         } else {
           // Non-support channels must provide boardId
-          res.status(400).json({ error: 'boardId is required' });
-          return;
+          return { status: 400, body: { error: 'boardId is required' } };
         }
       }
 
@@ -719,53 +731,46 @@ export class TicketController {
           select: { id: true },
         });
         if (otherChannelConfig) {
-          res.status(403).json({
+          return { status: 403, body: {
             error: "This release board belongs to another release config; create the release from that config's release channel.",
-          });
-          return;
+          } };
         }
       }
 
       // Validate enum fields if provided
       if (statusV2 && !Object.values(TicketStatusV2).includes(statusV2 as TicketStatusV2)) {
-        res.status(400).json({
+        return { status: 400, body: {
           error: `Invalid statusV2 provided. Must be one of: ${Object.values(TicketStatusV2).join(', ')}`
-        });
-        return;
+        } };
       }
 
       if (priority && !Object.values(TicketPriority).includes(priority as TicketPriority)) {
-        res.status(400).json({
+        return { status: 400, body: {
           error: `Invalid priority provided. Must be one of: ${Object.values(TicketPriority).join(', ')}`
-        });
-        return;
+        } };
       }
 
-      const userId = req.user?.id;
-      if (!userId || !req.user) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
+      const userId = input.user?.id;
+      if (!userId || !input.user) {
+        return { status: 401, body: { error: 'User not authenticated' } };
       }
 
-      if (req.body.createdBy && req.body.createdBy !== userId) {
-        res.status(400).json({ error: 'createdBy must match the authenticated user' });
-        return;
+      if (body.createdBy && body.createdBy !== userId) {
+        return { status: 400, body: { error: 'createdBy must match the authenticated user' } };
       }
-      if (req.body.updatedBy && req.body.updatedBy !== userId) {
-        res.status(400).json({ error: 'updatedBy must match the authenticated user' });
-        return;
+      if (body.updatedBy && body.updatedBy !== userId) {
+        return { status: 400, body: { error: 'updatedBy must match the authenticated user' } };
       }
-      if (req.body.closedBy && req.body.closedBy !== userId) {
-        res.status(400).json({ error: 'closedBy must match the authenticated user' });
-        return;
+      if (body.closedBy && body.closedBy !== userId) {
+        return { status: 400, body: { error: 'closedBy must match the authenticated user' } };
       }
 
       const queryContext = {
         userID: userId,
-        workspaceId: req.user.workspaceId,
-        role: req.user.role,
-        orgRole: req.user.orgRole,
-        memberId: req.user.memberId,
+        workspaceId: input.user.workspaceId,
+        role: input.user.role,
+        orgRole: input.user.orgRole,
+        memberId: input.user.memberId,
       };
 
       const initialMessageId = randomUUID();
@@ -796,8 +801,7 @@ export class TicketController {
         validatedConversation = await this.conversationRepository.findById(sourceConversationId);
 
         if (!validatedConversation) {
-          res.status(400).json({ error: 'Source conversation not found' });
-          return;
+          return { status: 400, body: { error: 'Source conversation not found' } };
         }
 
         // 🔒 SECURITY FIX: ENFORCE CONVERSATION ACCESS CONTROL
@@ -810,30 +814,27 @@ export class TicketController {
             userId
           );
           if (!isParticipant) {
-            res.status(403).json({
+            return { status: 403, body: {
               error: 'Access denied - you do not have permission to access this conversation',
               code: 'NOT_CONVERSATION_PARTICIPANT',
-            });
-            return;
+            } };
           }
         }
       }
 
       if (sourceMessageId) {
         const sourceMessage = await this.messageRepository.findById(sourceMessageId);
-        if (!sourceMessage || sourceMessage.workspaceId !== req.user.workspaceId) {
-          res.status(400).json({ error: 'Source message not found' });
-          return;
+        if (!sourceMessage || sourceMessage.workspaceId !== input.user.workspaceId) {
+          return { status: 400, body: { error: 'Source message not found' } };
         }
         const existingFromMessage = await prisma.ticket.findUnique({
           where: { messageId: sourceMessageId },
           select: { xyneId: true },
         });
         if (existingFromMessage) {
-          res.status(409).json({
+          return { status: 409, body: {
             error: `A ticket (${existingFromMessage.xyneId}) was already created from this message`,
-          });
-          return;
+          } };
         }
       }
 
@@ -905,16 +906,15 @@ export class TicketController {
       let ticket: Awaited<ReturnType<typeof createTicketTx>>['ticket'];
       try {
         ({ ticket } = await createTicketTx(projectId, sourceConversationId, validatedConversation, this, requestedTicketId, title, description, userId, finalAssignedTo, userGroupId, boardId, effectiveStatusV2, priority, eta, metadata, closedAt, closedBy, sourceMessageId, effectiveTicketType, effectiveStageName, dynamicFields, formFieldChangesForEmit, effectiveChannelId, excludedChatAttachmentIds, entityLinkOwner, fromTicketsTab, initialMessageId, board, uploadedFiles, draftAttachmentIds, {
-          workspaceId: req.user.workspaceId,
+          workspaceId: input.user.workspaceId,
           channelId: effectiveChannelId,
           boardId,
-          isGuest: req.user.role === 'GUEST',
+          isGuest: input.user.role === 'GUEST',
           trustedChannelId: supportChannelId,
         }));
       } catch (error) {
         if (error instanceof TicketCreateAccessError) {
-          res.status(403).json({ error: error.message, code: error.code });
-          return;
+          return { status: 403, body: { error: error.message, code: error.code } };
         }
         throw error;
       }
@@ -951,13 +951,15 @@ export class TicketController {
         // No-ops unless the channel has auto-draft switched on; fire-and-forget,
         // because a draft is a convenience and must never fail or delay the
         // ticket.
+        // A description from an encrypted call is sealed (an UnreadableString, opened only at the
+        // boundaries): the draft goes without it then.
         void emailService
           .triggerOpeningAutoDraft({
             ticketId: ticket.id,
             conversationId: ticket.conversationId,
             channelId: ticketChannelId,
             title: ticket.title,
-            description: description ?? '',
+            description: typeof description === 'string' ? description : '',
           })
           .catch(err =>
             logger.warn('[createTicket] opening auto-draft failed', {
@@ -1014,7 +1016,7 @@ export class TicketController {
       }
 
       // Queue Vespa job after the ticket and any form fields are fully ingested.
-      await this.pushVespaJobForTicket(ticket.id, userId, req.user?.workspaceId);
+      await this.pushVespaJobForTicket(ticket.id, userId, input.user?.workspaceId);
 
       void userActivityTrackingService.trackTicketCreated(userId, {
         ticketId: ticket.id,
@@ -1114,10 +1116,10 @@ export class TicketController {
         event: 'ticket_created',
         timestamp: new Date().toISOString(),
         userId: ticket.createdBy,
-        userName: req.user?.name ?? null,
+        userName: input.user?.name ?? null,
       });
 
-      const duplicateDecisions = duplicateDecisionsOf(req.body.duplicateDecisions);
+      const duplicateDecisions = duplicateDecisionsOf(body.duplicateDecisions);
       if (!duplicateDecisions.sameAs) {
         ticketDuplicateService.persistDuplicateReferences({
           ticketId: ticket.id,
@@ -1162,51 +1164,56 @@ export class TicketController {
         updatedAt: ticket.updatedAt,
       };
 
-      res.status(201).json(response);
-
-      // Trigger commit analysis for commit-range release tickets only.
-      const releaseTicket = isReleaseTicket(ticket.ticketType as BaseTicketType);
-      const releaseBoardConfig = releaseTicket
-        ? await prisma.board.findUnique({
-          where: { id: boardId },
-          select: { releaseTrackingMode: true },
-        })
-        : null;
-      const releaseTrackingMode =
-        releaseBoardConfig?.releaseTrackingMode ?? ReleaseTrackingMode.COMMIT_RANGE;
-
-      if (releaseTicket && releaseTrackingMode === ReleaseTrackingMode.VERSION) {
-        logger.info(`[ReleaseTrigger] skipped for ticket ${ticket.xyneId}: releaseTrackingMode=VERSION`);
-      } else {
-        let completeRepoRows: Array<{
-          workspaceId: string;
-          releaseId: string;
-          mainReleaseBoardId: string;
-          branch: string;
-          deployedCommit: string;
-          newCommit: string;
-        }> = [];
+      // After the answer, as before: persist a commit-range release's repos (logged on failure).
+      void (async () => {
         try {
-          const raw = dynamicFields?.['releaseRepos'];
-          const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          if (Array.isArray(parsed)) {
-            completeRepoRows = parsed
-              .map((r: any) => ({
-                workspaceId: ticket.workspaceId,
-                releaseId: ticket.id,
-                mainReleaseBoardId: String(r?.mainReleaseBoardId ?? '').trim(),
-                branch: String(r?.branch ?? '').trim(),
-                deployedCommit: String(r?.deployedCommit ?? '').trim(),
-                newCommit: String(r?.newCommit ?? '').trim(),
-              }))
-              .filter((r) => r.mainReleaseBoardId && r.branch && r.deployedCommit && r.newCommit);
-            await new ReleaseRepository().createReleaseRepositories(completeRepoRows);
+          const releaseTicket = isReleaseTicket(ticket.ticketType as BaseTicketType);
+          const releaseBoardConfig = releaseTicket
+            ? await prisma.board.findUnique({
+              where: { id: boardId },
+              select: { releaseTrackingMode: true },
+            })
+            : null;
+          const releaseTrackingMode =
+            releaseBoardConfig?.releaseTrackingMode ?? ReleaseTrackingMode.COMMIT_RANGE;
+
+          if (releaseTicket && releaseTrackingMode === ReleaseTrackingMode.VERSION) {
+            logger.info(`[ReleaseTrigger] skipped for ticket ${ticket.xyneId}: releaseTrackingMode=VERSION`);
+          } else {
+            let completeRepoRows: Array<{
+              workspaceId: string;
+              releaseId: string;
+              mainReleaseBoardId: string;
+              branch: string;
+              deployedCommit: string;
+              newCommit: string;
+            }> = [];
+            try {
+              const raw = dynamicFields?.['releaseRepos'];
+              const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              if (Array.isArray(parsed)) {
+                completeRepoRows = parsed
+                  .map((r: any) => ({
+                    workspaceId: ticket.workspaceId,
+                    releaseId: ticket.id,
+                    mainReleaseBoardId: String(r?.mainReleaseBoardId ?? '').trim(),
+                    branch: String(r?.branch ?? '').trim(),
+                    deployedCommit: String(r?.deployedCommit ?? '').trim(),
+                    newCommit: String(r?.newCommit ?? '').trim(),
+                  }))
+                  .filter((r) => r.mainReleaseBoardId && r.branch && r.deployedCommit && r.newCommit);
+                await new ReleaseRepository().createReleaseRepositories(completeRepoRows);
+              }
+            } catch (e) {
+              logger.error(`[ReleaseTrigger] failed to persist release repos for ticket ${ticket.xyneId}: ${e instanceof Error ? e.message : String(e)}`);
+            }
           }
         } catch (e) {
-          logger.error(`[ReleaseTrigger] failed to persist release repos for ticket ${ticket.xyneId}: ${e instanceof Error ? e.message : String(e)}`);
+          logger.error(`[ReleaseTrigger] failed for ticket ${ticket.xyneId}: ${e instanceof Error ? e.message : String(e)}`);
         }
-      }
+      })();
 
+      return { status: 201, body: response };
     } catch (error) {
       logger.error('Error creating ticket:', error);
 
@@ -1214,34 +1221,31 @@ export class TicketController {
         if (error.code === 'P2002') {
           const target = error.meta?.target as string[];
           if (target && target.includes('messageId')) {
-            res.status(409).json({
+            return { status: 409, body: {
               error: 'A ticket was already created from this message',
               code: 'DUPLICATE_SOURCE_MESSAGE',
-            });
-            return;
+            } };
           }
           if (target && target.includes('xyneId')) {
-            res.status(409).json({
+            return { status: 409, body: {
               error: 'Ticket ID conflict. Please try again.',
               code: 'DUPLICATE_ID',
-            });
-            return;
+            } };
           }
           // Client-supplied `id` (requestedTicketId) collided with an existing
           // ticket. Signal 409 so the caller can retry with a new id.
           if (!target || target.includes('id') || target.includes('PRIMARY')) {
-            res.status(409).json({
+            return { status: 409, body: {
               error: 'A ticket with this id already exists. Retry with a new id.',
               code: 'DUPLICATE_TICKET_ID',
-            });
-            return;
+            } };
           }
         }
       }
 
-      res.status(500).json({ error: 'Internal server error' });
+      return { status: 500, body: { error: 'Internal server error' } };
     }
-  };
+  }
 
   /**
    * Move every live descendant of a Flow run group to backlog.
@@ -1252,28 +1256,8 @@ export class TicketController {
     res: Response,
     next: NextFunction
   ): Promise<void> => {
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    if (!userId || !workspaceId) {
-      next(new AppError('User not authenticated', 401));
-      return;
-    }
-
-    const rootTicketId = req.params.ticketId;
-    const groupId = req.params.groupId;
-    if (!rootTicketId || !groupId) {
-      next(new AppError('ticketId and groupId are required', 400));
-      return;
-    }
-
     try {
-      const result = await backlogFlowGroup({
-        rootTicketId,
-        groupId,
-        actorUserId: userId,
-        workspaceId,
-      });
-      res.status(200).json(result);
+      res.status(200).json(await backlogFlowGroup(this.flowGroupAction(req.user, req.params.ticketId, req.params.groupId)));
     } catch (error) {
       next(error);
     }
@@ -1288,32 +1272,33 @@ export class TicketController {
     res: Response,
     next: NextFunction
   ): Promise<void> => {
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    if (!userId || !workspaceId) {
-      next(new AppError('User not authenticated', 401));
-      return;
-    }
-
-    const rootTicketId = req.params.ticketId;
-    const groupId = req.params.groupId;
-    if (!rootTicketId || !groupId) {
-      next(new AppError('ticketId and groupId are required', 400));
-      return;
-    }
-
     try {
-      const result = await skipFlowGroup({
-        rootTicketId,
-        groupId,
-        actorUserId: userId,
-        workspaceId,
-      });
-      res.status(200).json(result);
+      res.status(200).json(await skipFlowGroup(this.flowGroupAction(req.user, req.params.ticketId, req.params.groupId)));
     } catch (error) {
       next(error);
     }
   };
+
+  /**
+   * A Flow run group action's input, checked (the two routes above, and the typed
+   * POST /tickets/claw/:ticketId/flow-groups/:groupId/{backlog,skip}). Refusals are thrown
+   * AppErrors, answered by the app's error handler.
+   */
+  flowGroupAction(
+    user: AuthenticatedUser | undefined,
+    rootTicketId: string | undefined,
+    groupId: string | undefined,
+  ): { rootTicketId: string; groupId: string; actorUserId: string; workspaceId: string } {
+    const userId = user?.id;
+    const workspaceId = user?.workspaceId;
+    if (!userId || !workspaceId) {
+      throw new AppError('User not authenticated', 401);
+    }
+    if (!rootTicketId || !groupId) {
+      throw new AppError('ticketId and groupId are required', 400);
+    }
+    return { rootTicketId, groupId, actorUserId: userId, workspaceId };
+  }
 
   /**
      * Update a ticket
@@ -1562,11 +1547,17 @@ export class TicketController {
    * grouped by category with the channel's configured color (if any).
    */
   getLatestEmailTags = async (req: Request, res: Response): Promise<void> => {
-    const { ticketId } = req.params;
-    const userId = req.user?.id;
+    await sendCoreAnswer(res, () => this.latestEmailTags(req.user, req.params.ticketId));
+  };
+
+  /**
+   * The tags on the ticket's latest tagged email (GET /tickets/:ticketId/latest-email-tags, and
+   * the typed GET /tickets/claw/:ticketId/latest-email-tags). Refusals are thrown ContractErrors.
+   */
+  async latestEmailTags(user: AuthenticatedUser | undefined, ticketId: string | undefined) {
+    const userId = user?.id;
     if (!userId) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { error: 'Unauthorized' });
     }
 
     try {
@@ -1574,9 +1565,8 @@ export class TicketController {
         where: { id: ticketId },
         select: { conversationId: true, channelId: true, workspaceId: true },
       });
-      if (!ticket || ticket.workspaceId !== req.user?.workspaceId) {
-        res.status(404).json({ error: 'Ticket not found' });
-        return;
+      if (!ticket || ticket.workspaceId !== user?.workspaceId) {
+        throw new ContractError(404, { error: 'Ticket not found' });
       }
 
       // ACL: Private channels require membership; public channels are open
@@ -1584,16 +1574,14 @@ export class TicketController {
       if (channel && channel.visibility === 'PRIVATE') {
         const isParticipant = await this.channelParticipantRepository.isParticipant(ticket.channelId, userId);
         if (!isParticipant) {
-          res.status(403).json({ error: 'Access denied - you do not have permission to access this conversation' });
-          return;
+          throw new ContractError(403, { error: 'Access denied - you do not have permission to access this conversation' });
         }
       }
 
       const emailRepository = new EmailRepository();
       const emails = await emailRepository.findByConversationIdOrdered(ticket.conversationId);
       if (emails.length === 0) {
-        res.json({ groups: [] });
-        return;
+        return { groups: [] };
       }
 
       // Find which emails have active tags
@@ -1611,17 +1599,17 @@ export class TicketController {
       // Pick the latest email (emails are ordered asc) that has tags
       const latestTaggedEmail = [...emails].reverse().find(e => taggedIdSet.has(e.id));
       if (!latestTaggedEmail) {
-        res.json({ groups: [] });
-        return;
+        return { groups: [] };
       }
 
       const groups = await getGroupedTagsWithConfig(latestTaggedEmail.id, DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey(ticket.channelId));
-      res.json({ groups });
+      return { groups };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[TicketController] getLatestEmailTags failed:', error);
-      res.status(500).json({ error: 'Failed to fetch email tags' });
+      throw new ContractError(500, { error: 'Failed to fetch email tags' });
     }
-  };
+  }
 
   /**
    * POST /api/tickets/:ticketId/emails/:emailId/summarize
@@ -1885,29 +1873,35 @@ export class TicketController {
     }
   }
   mergeTicket = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { ticketId } = req.params;
-      const { targetTicketId } = req.body;
-      const userId = req.user?.id ?? '';
+    await sendCoreAnswer(res, () => this.mergeTickets(req.user, req.params.ticketId, req.body));
+  };
 
-      if (!targetTicketId) { res.status(400).json({ error: 'targetTicketId is required' }); return; }
-      if (ticketId === targetTicketId) { res.status(400).json({ error: 'Cannot merge a ticket into itself' }); return; }
+  /**
+   * Archives the ticket as merged into `body.targetTicketId` (POST /tickets/:ticketId/merge, and
+   * the typed POST /tickets/claw/:ticketId/merge). Refusals are thrown ContractErrors.
+   */
+  async mergeTickets(user: AuthenticatedUser | undefined, ticketId: string, body: { targetTicketId?: unknown }) {
+    try {
+      const { targetTicketId } = body as { targetTicketId: string };
+      const userId = user?.id ?? '';
+
+      if (!targetTicketId) throw new ContractError(400, { error: 'targetTicketId is required' });
+      if (ticketId === targetTicketId) throw new ContractError(400, { error: 'Cannot merge a ticket into itself' });
 
       const [source, target] = await Promise.all([
         prisma.ticket.findUnique({ where: { id: ticketId } }),
         prisma.ticket.findUnique({ where: { id: targetTicketId } }),
       ]);
-      if (!source) { res.status(404).json({ error: 'Source ticket not found' }); return; }
-      if (!target) { res.status(404).json({ error: 'Target ticket not found' }); return; }
-      if (source.workspaceId !== target.workspaceId) { res.status(403).json({ error: 'Cannot merge tickets across workspaces' }); return; }
-      if (source.isArchived || target.isArchived) { res.status(400).json({ error: 'Cannot merge archived tickets' }); return; }
+      if (!source) throw new ContractError(404, { error: 'Source ticket not found' });
+      if (!target) throw new ContractError(404, { error: 'Target ticket not found' });
+      if (source.workspaceId !== target.workspaceId) throw new ContractError(403, { error: 'Cannot merge tickets across workspaces' });
+      if (source.isArchived || target.isArchived) throw new ContractError(400, { error: 'Cannot merge archived tickets' });
 
       const existingMapping = await prisma.ticketReferenceMapping.findFirst({
         where: { sourceTicketId: ticketId, relationType: TicketReferenceRelation.MERGED_INTO },
       });
       if (existingMapping) {
-        res.status(400).json({ error: 'Ticket is already merged into another ticket' });
-        return;
+        throw new ContractError(400, { error: 'Ticket is already merged into another ticket' });
       }
 
       const mapping = await mergeTicketTx(ticketId, targetTicketId, userId, source, target);
@@ -1932,27 +1926,35 @@ export class TicketController {
       });
 
       logger.info('[TicketController] Ticket merged', { sourceTicketId: ticketId, targetTicketId, mappingId: mapping.id });
-      res.json({ success: true, mappingId: mapping.id, targetTicket: { id: target.id, title: target.title, xyneId: target.xyneId } });
+      return { success: true as const, mappingId: mapping.id, targetTicket: { id: target.id, title: target.title, xyneId: target.xyneId } };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[TicketController] mergeTicket error:', err);
-      res.status(500).json({ error: 'Failed to merge ticket' });
+      throw new ContractError(500, { error: 'Failed to merge ticket' });
     }
-  };
+  }
 
   unmergeTicket = async (req: Request, res: Response): Promise<void> => {
+    await sendCoreAnswer(res, () => this.unmergeTickets(req.user, req.params.ticketId));
+  };
+
+  /**
+   * Restores a merged ticket and removes its merge link (POST /tickets/:ticketId/unmerge, and the
+   * typed POST /tickets/claw/:ticketId/unmerge). Refusals are thrown ContractErrors.
+   */
+  async unmergeTickets(user: AuthenticatedUser | undefined, ticketId: string) {
     try {
-      const { ticketId } = req.params;
-      const userId = req.user?.id ?? '';
+      const userId = user?.id ?? '';
 
       const ticket = await prisma.ticket.findUnique({ where: { id: ticketId } });
-      if (!ticket) { res.status(404).json({ error: 'Ticket not found' }); return; }
-      if (!ticket.isArchived) { res.status(400).json({ error: 'Ticket is not archived' }); return; }
+      if (!ticket) throw new ContractError(404, { error: 'Ticket not found' });
+      if (!ticket.isArchived) throw new ContractError(400, { error: 'Ticket is not archived' });
 
       const mapping = await prisma.ticketReferenceMapping.findFirst({
         where: { sourceTicketId: ticketId, relationType: TicketReferenceRelation.MERGED_INTO },
         include: { targetTicket: true },
       });
-      if (!mapping) { res.status(400).json({ error: 'Ticket is not merged into another ticket' }); return; }
+      if (!mapping) throw new ContractError(400, { error: 'Ticket is not merged into another ticket' });
 
       await unmergeTicketTx(mapping, ticketId, userId, ticket);
 
@@ -1976,12 +1978,13 @@ export class TicketController {
       });
 
       logger.info('[TicketController] Ticket unmerged', { ticketId, previousTargetId: mapping.targetTicketId });
-      res.json({ success: true, restoredTicket: { id: ticket.id, title: ticket.title, xyneId: ticket.xyneId, isArchived: false } });
+      return { success: true as const, restoredTicket: { id: ticket.id, title: ticket.title, xyneId: ticket.xyneId, isArchived: false as const } };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[TicketController] unmergeTicket error:', err);
-      res.status(500).json({ error: 'Failed to unmerge ticket' });
+      throw new ContractError(500, { error: 'Failed to unmerge ticket' });
     }
-  };
+  }
 
   /**
    * POST /api/tickets/bulk-tags
@@ -1991,43 +1994,49 @@ export class TicketController {
    * NEVER trusted for cross-workspace access.
    */
   bulkUpdateTags = async (req: Request, res: Response): Promise<void> => {
+    await sendCoreAnswer(res, () => this.bulkUpdateTicketTags(req.user, req.body ?? {}));
+  };
+
+  /**
+   * The bulk tag change itself, from the unchecked body (bulkUpdateTags, and the typed
+   * POST /tickets/claw/bulk-tags). Refusals are thrown ContractErrors.
+   */
+  async bulkUpdateTicketTags(
+    user: AuthenticatedUser | undefined,
+    body: { ticketIds?: unknown; addTags?: unknown; removeTags?: unknown },
+  ) {
     try {
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const userId = user?.id;
+      const workspaceId = user?.workspaceId;
       if (!userId || !workspaceId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
+        throw new ContractError(401, { error: 'User not authenticated' });
       }
 
-      const { ticketIds, addTags, removeTags } = req.body ?? {};
+      const { ticketIds, addTags, removeTags } = body;
 
       if (
         !Array.isArray(ticketIds) ||
         ticketIds.length === 0 ||
         ticketIds.some((id: unknown) => typeof id !== 'string')
       ) {
-        res.status(400).json({ error: 'ticketIds must be a non-empty array of strings' });
-        return;
+        throw new ContractError(400, { error: 'ticketIds must be a non-empty array of strings' });
       }
 
       const MAX_BULK = 1000;
       if (ticketIds.length > MAX_BULK) {
-        res.status(400).json({ error: `ticketIds cannot exceed ${MAX_BULK} per request` });
-        return;
+        throw new ContractError(400, { error: `ticketIds cannot exceed ${MAX_BULK} per request` });
       }
 
       const isStringArray = (v: unknown): boolean =>
         v === undefined || (Array.isArray(v) && v.every(t => typeof t === 'string'));
       if (!isStringArray(addTags) || !isStringArray(removeTags)) {
-        res.status(400).json({ error: 'addTags and removeTags must be arrays of strings' });
-        return;
+        throw new ContractError(400, { error: 'addTags and removeTags must be arrays of strings' });
       }
 
       const hasAdd = Array.isArray(addTags) && addTags.length > 0;
       const hasRemove = Array.isArray(removeTags) && removeTags.length > 0;
       if (!hasAdd && !hasRemove) {
-        res.status(400).json({ error: 'At least one of addTags or removeTags is required' });
-        return;
+        throw new ContractError(400, { error: 'At least one of addTags or removeTags is required' });
       }
 
       const result = await ticketService.bulkUpdateTicketTags(
@@ -2037,12 +2046,13 @@ export class TicketController {
         userId,
       );
 
-      res.json({ success: true, ...result });
+      return { success: true as const, ...result };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[TicketController] bulkUpdateTags error:', err);
-      res.status(500).json({ error: 'Failed to bulk update ticket tags' });
+      throw new ContractError(500, { error: 'Failed to bulk update ticket tags' });
     }
-  };
+  }
 
 }
 

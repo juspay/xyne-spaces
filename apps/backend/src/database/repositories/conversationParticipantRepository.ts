@@ -6,11 +6,11 @@ import { ThreadListCursor, ThreadListSection, ThreadListSort } from '@/utils/thr
 import { ACLFactory } from '@/database/acl';
 import { getContextOrNull } from '@/database/tenant/context';
 
-export interface ThreadListEntry {
+export type ThreadListEntry = {
   conversationId: string;
   channelId: string;
   sectionAtLoad: ThreadListSection;
-}
+};
 
 export interface ThreadListPage {
   threads: ThreadListEntry[];

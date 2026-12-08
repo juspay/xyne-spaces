@@ -1,6 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
-import { sdlcClaw } from './claw.js';
+import { claw } from './claw/index.js';
 import {
   addSdlcChannelRepositoriesSchema,
   attachSdlcRepositorySchema,
@@ -18,7 +18,7 @@ import {
 
 // ─── SDLC hub (/sdlc/...): dashboard login. ─────────────────────────────────────────────
 // Repositories, hubs (SDLC channels), hub agents and knowledge, sandbox profiles, VCS
-// credentials and run contexts. Of the Claw routes (/sdlc/claw/...) only those answering sealed text are here (claw.ts). The service
+// credentials and run contexts. The SDLC screen's artifact writes are `claw` (/sdlc/claw/...). The service
 // objects (repositories, channels, links, contexts, credentials) pass through as they are, so
 // their fields stay open (z.unknown()) and nothing is stripped.
 
@@ -38,8 +38,8 @@ const sandboxProfileConfigSchema = z.custom<SandboxProfileConfig>(
 
 /** `/sdlc`: the SDLC hub screens. Key order is the mount order. */
 export const sdlc = route('/sdlc', {
-  /** Claw's tools that answer sealed text (`/claw/...`), before anything a `:param` path could capture. */
-  claw: sdlcClaw,
+  /** The SDLC screen's artifact, artifact type and link writes (`/claw/...`), before anything a `:param` path could capture. */
+  claw,
   /** Attaches a repository to a project: answers 201. */
   createRepository: {
     method: 'POST',

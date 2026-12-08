@@ -48,3 +48,49 @@ export const clawReply = controller(
     return outcome.body as ReplyAnswer;
   },
 );
+
+// ─── The dashboard's other /conversations routes, with the Claw login ───────────
+// The same ConversationController cores the Express routes (and the SDK dispatcher) run.
+
+/** GET /conversations/claw/threads: one page of the caller's threads. */
+export const clawUserThreads = controller(api.conversations.claw.threads, async ({ query, user }) =>
+  conversations.userThreads({ params: {}, query, body: undefined, user }),
+);
+
+/** GET /conversations/claw/recent-visited: the recently visited channels' conversations. */
+export const clawRecentVisited = controller(api.conversations.claw.recentVisited, async ({ user }) =>
+  conversations.recentVisitedConversations({ params: {}, query: {}, body: undefined, user }),
+);
+
+/** POST /conversations/claw/reply-drafts/:draftId/approve */
+export const clawApproveReplyDraft = controller(api.conversations.claw.approveReplyDraft, async ({ params, body, user }) =>
+  conversations.approveDraft({ params, query: {}, body, user }),
+);
+
+/** POST /conversations/claw/reply-drafts/:draftId/decline: 200, or 204 when the draft is already gone. */
+export const clawDeclineReplyDraft = controller(api.conversations.claw.declineReplyDraft, async ({ params, user }, reply) => {
+  const declined = await conversations.declineDraft({ params, query: {}, body: undefined, user });
+  if (declined !== undefined) return declined;
+  reply.status(204);
+  return null;
+});
+
+/** GET /conversations/claw/by-message/:messageId */
+export const clawConversationByMessage = controller(api.conversations.claw.byMessage, async ({ params, user }) =>
+  conversations.conversationByMessageId({ params, query: {}, body: undefined, user }),
+);
+
+/** GET /conversations/claw/:conversationId/message/:messageId */
+export const clawConversationMessage = controller(api.conversations.claw.message, async ({ params, user }) =>
+  conversations.conversationMessage({ params, query: {}, body: undefined, user }),
+);
+
+/** GET /conversations/claw/:conversationId/agent-progress */
+export const clawAgentProgress = controller(api.conversations.claw.agentProgress, async ({ params, user }) =>
+  conversations.agentProgress({ params, query: {}, body: undefined, user }),
+);
+
+/** POST /conversations/claw/:conversationId/agent-cancel: claw-auth's answer, passed through. */
+export const clawAgentCancel = controller(api.conversations.claw.agentCancel, async ({ params, body, user }) =>
+  conversations.cancelAgent({ params, query: {}, body, user }),
+);

@@ -1593,9 +1593,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         if (formData.eta) {
           formDataPayload.append('eta', formData.eta.toISOString());
         }
+        // List fields are repeated plain keys (the manifest rule names fields as sent; the backend
+        // reads one or several as a list).
         if (formData.tags && formData.tags.length > 0) {
           formData.tags.forEach(tag => {
-            formDataPayload.append('tags[]', tag);
+            formDataPayload.append('tags', tag);
           });
         }
         if (parentTicketId) {
@@ -1612,7 +1614,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         // Add draft attachment IDs if creating from conversation
         if (draftAttachmentIds.length > 0) {
           draftAttachmentIds.forEach(id => {
-            formDataPayload.append('draftAttachmentIds[]', id);
+            formDataPayload.append('draftAttachmentIds', id);
           });
         }
 
@@ -1628,7 +1630,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           formDataPayload.append('sourceConversationId', sourceConversation.conversationId);
           if (excludedChatAttachmentIds.size > 0) {
             excludedChatAttachmentIds.forEach(id => {
-              formDataPayload.append('excludedChatAttachmentIds[]', id);
+              formDataPayload.append('excludedChatAttachmentIds', id);
             });
           }
         }

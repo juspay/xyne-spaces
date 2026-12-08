@@ -2,9 +2,8 @@ import { route } from '../../../../core/api-route.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 
-// ── Dashboard-ai Claw tools (/dashboard/claw): schema reads and dashboard writes ──
-// Called by the xyne-dashboard MCP server; `text` is what the model reads. run-query is not
-// moved (it answers rows: content).
+// ── Dashboard-ai Claw tools (/dashboard/claw): schema reads, exploration queries and dashboard writes ──
+// Called by the xyne-dashboard MCP server; `text` is what the model reads.
 
 const dataSourceId = z.string().min(1);
 
@@ -30,6 +29,17 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/get-table-schema',
     body: z.object({ dataSourceId, tables: z.array(z.string().min(1)).min(1).max(10) }),
+    response: text,
+  },
+  /**
+   * An exploration query (a query plan, capped at 50 rows) on the run's data source; the rows are
+   * in `text`. They come from the workspace's own external database (Postgres, ClickHouse), not
+   * from content Xyne stores encrypted, so the answer is not encrypted for the transit proxy.
+   */
+  runQuery: {
+    method: 'POST',
+    path: '/run-query',
+    body: z.object({ dataSourceId, queryPlan: z.record(z.string(), z.unknown()) }),
     response: text,
   },
   addComponent: { method: 'POST', path: '/add-component', body: emitBody, response: emitAnswer },

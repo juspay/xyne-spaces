@@ -4,9 +4,11 @@ import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { MessageType } from '../../../enums.js';
 
-// ── Conversation replies for the Claw MCP (/conversations/claw), its `user-send-message` tool ──
-// (The old REST reply route, POST /conversations/:conversationId/messages, was removed: no client
-// called it; the dashboard sends messages through Zero.)
+// ── Conversations for the Claw MCP (/conversations/claw), app login ──
+// The reply (its `user-send-message` tool), and the dashboard's other /conversations routes with
+// the same logic (ConversationController). (The old REST reply route, POST
+// /conversations/:conversationId/messages, was removed: no client called it; the dashboard sends
+// messages through Zero.)
 
 const dateish = z.union([z.date(), z.string()]);
 
@@ -45,8 +47,52 @@ const replyAnswer = z.object({
   botExecution: z.object({ executionId: z.string(), botName: z.string(), queued: z.boolean() }).optional(),
 });
 
-/** `/conversations/claw`. Key order is the mount order. */
+/** A row as the dashboard's route answers it (a serialized Zero row): passed through whole. */
+const row = z.record(z.string(), z.unknown());
+
+/** `/conversations/claw`. Key order is the mount order: the literal paths before `/:conversationId/...`. */
 export const claw = route('/claw', {
+  /**
+   * The caller's threads, one page (`limit` 1-50, default 10; `cursor` from the last page; `sort`
+   * `sections` or `recent`). The query is checked by the handler, as on /conversations/threads.
+   */
+  threads: {
+    method: 'GET',
+    path: '/threads',
+    query: z.object({ limit: z.unknown().optional(), cursor: z.unknown().optional(), sort: z.unknown().optional() }),
+    response: z.object({ threads: z.array(row), nextCursor: z.string().nullable(), hasMore: z.boolean() }),
+  },
+  /** The latest conversations and full threads of every channel the caller visited in the last N days. */
+  recentVisited: {
+    method: 'GET',
+    path: '/recent-visited',
+    response: z.object({ days: z.number(), channels: z.array(row) }),
+  },
+  /** Approve the caller's twin reply draft (optionally edited); claw-auth posts it. */
+  approveReplyDraft: {
+    method: 'POST',
+    path: '/reply-drafts/:draftId/approve',
+    params: z.object({ draftId: z.string().min(1) }),
+    body: z.object({ editedMessage: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      posted: z.object({ channelId: z.string(), conversationId: z.string().optional() }).optional(),
+    }),
+  },
+  /** Decline the caller's twin reply draft: 200 `{ success: true }`, or 204 when it is already gone. */
+  declineReplyDraft: {
+    method: 'POST',
+    path: '/reply-drafts/:draftId/decline',
+    params: z.object({ draftId: z.string().min(1) }),
+    response: z.object({ success: z.literal(true) }).nullable(),
+  },
+  /** A conversation by one of its messages, as a channelConversationsPaginatedV3 row. */
+  byMessage: {
+    method: 'GET',
+    path: '/by-message/:messageId',
+    params: z.object({ messageId: z.string().min(1) }),
+    response: row,
+  },
   /**
    * A reply in a thread. `content` is encrypted when claw calls as the app through the transit
    * proxy (the encryption service turns it into workspace-DEK ciphertext and extracts the facts
@@ -84,5 +130,27 @@ export const claw = route('/claw', {
       },
     },
     response: replyAnswer,
+  },
+  /** One message of a conversation, as a conversationMessage row (attachments, nudge counts). */
+  message: {
+    method: 'GET',
+    path: '/:conversationId/message/:messageId',
+    params: z.object({ conversationId: z.string().min(1), messageId: z.string().min(1) }),
+    response: row,
+  },
+  /** The conversation's in-flight agent-progress signals. */
+  agentProgress: {
+    method: 'GET',
+    path: '/:conversationId/agent-progress',
+    params: z.object({ conversationId: z.string().min(1) }),
+    response: z.object({ success: z.literal(true), data: z.array(row) }),
+  },
+  /** Cancel the conversation's in-flight run of agent `agentSlug` (claw-auth); answers claw-auth's JSON. */
+  agentCancel: {
+    method: 'POST',
+    path: '/:conversationId/agent-cancel',
+    params: z.object({ conversationId: z.string().min(1) }),
+    body: z.object({ agentSlug: z.unknown().optional() }),
+    response: row,
   },
 });

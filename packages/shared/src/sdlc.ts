@@ -1,7 +1,7 @@
 // Contract parts: @xyne/spec (contract/types); plaintext-format parts: @xyne/transform (utils/sdlc). Re-exported here so existing imports keep working; the rest is client code.
 export * from '@xyne/spec/contract/types';
 export * from '@xyne/transform/utils/sdlc';
-import { SDLC_CONTENT_RELATION_TYPES, SandboxProfileConfig, addSdlcChannelRepositoriesSchema, attachSdlcRepositorySchema, checkSdlcRepositoryAccessSchema, createSdlcChannelSchema, createSdlcLinkSchema, createSdlcTrackSchema, createSdlcVcsCredentialSchema, entityLinkContextSchema, listSdlcEntityLinksSchema, resolveSdlcRepositoryLinkSchema, sdlcBitbucketTokenSchema, sdlcEntityTypeSchema, sdlcGithubTokenSchema, sdlcHubPinSchema, sdlcVcsProviderSchema, setSdlcArtifactArchivedSchema, updateSdlcVcsCredentialSchema } from '@xyne/spec/contract/types';
+import { SDLC_CONTENT_RELATION_TYPES, SandboxProfileConfig, addSdlcChannelRepositoriesSchema, attachSdlcRepositorySchema, checkSdlcRepositoryAccessSchema, createSdlcChannelSchema, createSdlcLinkSchema, createSdlcTrackSchema, createSdlcVcsCredentialSchema, entityLinkContextSchema, listSdlcEntityLinksSchema, resolveSdlcRepositoryLinkSchema, sdlcBitbucketTokenSchema, sdlcEntityTypeSchema, sdlcGithubTokenSchema, sdlcHubPinSchema, sdlcVcsProviderSchema, setSdlcArtifactArchivedSchema, updateSdlcVcsCredentialSchema, sdlcWikiFolderPathSchema, sdlcWikiTitleSchema, createSdlcClawWikiPageSchema, sdlcRepoIdsSchema, createSdlcClawArtifactSchema, createSdlcClawDocumentSchema, updateSdlcClawArtifactSchema, editSdlcClawArtifactSectionSchema, moveSdlcClawArtifactSchema, createSdlcClawTrackFolderSchema, archiveSdlcClawArtifactSchema, createSdlcClawLinkSchema, createSdlcArtifactTypeSchema } from '@xyne/spec/contract/types';
 import { keptExtensionOf } from '@xyne/transform/utils/sdlc';
 import { z } from 'zod';
 
@@ -378,14 +378,6 @@ export type CheckSdlcRepositoryAccessInput = z.infer<
   typeof checkSdlcRepositoryAccessSchema
 >;
 
-const sdlcWikiFolderPathSchema = z
-  .string()
-  .trim()
-  .max(512)
-  .describe('Folders under the wiki scope, separated by "/". Empty is the scope root.');
-
-const sdlcWikiTitleSchema = z.string().trim().min(1).max(255);
-
 const sdlcWikiHeadingSchema = z.string().trim().min(1).max(255);
 
 const sdlcWikiCanvasIdSchema = z.string().min(1);
@@ -450,17 +442,6 @@ export const writeSdlcWikiPageSchema = sdlcWikiScopeSchema.extend({
 });
 
 export type WriteSdlcWikiPageInput = z.infer<typeof writeSdlcWikiPageSchema>;
-
-/** A Wiki page on the artifact create endpoint: same row shape, placed by the Wiki store. */
-export const createSdlcClawWikiPageSchema = z.object({
-  artifactType: z.literal("WIKI"),
-  channelId: z.string().min(1),
-  // Absent is the Hub Wiki.
-  repoId: z.string().min(1).optional(),
-  folderPath: sdlcWikiFolderPathSchema.optional(),
-  title: sdlcWikiTitleSchema,
-  markdown: z.string().min(1).max(5_000_000),
-});
 
 export type CreateSdlcClawWikiPageInput = z.infer<
   typeof createSdlcClawWikiPageSchema
@@ -552,111 +533,33 @@ export interface SdlcSandboxGitCredential {
 
 export type ListSdlcEntityLinksInput = z.infer<typeof listSdlcEntityLinksSchema>;
 
-export const sdlcRepoIdsSchema = z.array(z.string().min(1)).max(50).optional();
-
-export const createSdlcClawArtifactSchema = z.object({
-  repoId: z.string().min(1).optional(),
-  repoIds: sdlcRepoIdsSchema,
-  // The hub to write into. A repository sits in several, so it cannot be inferred.
-  channelId: z.string().min(1).optional(),
-  // The artifact type (PRDs, Tech Docs, ...), stored as a CanvasFolder; tools call it artifactTypeId.
-  folderId: z.string().min(1),
-  title: z.string().trim().min(1).max(255),
-  markdown: z.string().min(1).max(5_000_000),
-  relatedCanvasIds: z.array(z.string().min(1)).optional(),
-  trackId: z.string().min(1).optional(),
-  // Track folder: an SdlcFolder inside trackId to file the artifact under instead of the track root.
-  trackFolderId: z.string().min(1).optional(),
-});
-
 export type CreateSdlcClawArtifactInput = z.infer<
   typeof createSdlcClawArtifactSchema
 >;
-
-/** Every SDLC document is a Canvas plus an SdlcArtifact row; artifactType picks the placement. */
-export const createSdlcClawDocumentSchema = z.union([
-  createSdlcClawWikiPageSchema,
-  createSdlcClawArtifactSchema,
-]);
 
 export type CreateSdlcClawDocumentInput = z.infer<
   typeof createSdlcClawDocumentSchema
 >;
 
-export const updateSdlcClawArtifactSchema = z.object({
-  repoId: z.string().min(1).optional(),
-  channelId: z.string().min(1).optional(),
-  canvasId: z.string().min(1),
-  title: z.string().trim().min(1).max(255).optional(),
-  markdown: z.string().min(1).max(5_000_000).optional(),
-  relatedCanvasIds: z.array(z.string().min(1)).optional(),
-}).refine((input) => input.markdown !== undefined || input.title !== undefined || !!input.relatedCanvasIds?.length, {
-  message: "Provide markdown, title or relatedCanvasIds",
-});
-
 export type UpdateSdlcClawArtifactInput = z.infer<
   typeof updateSdlcClawArtifactSchema
 >;
-
-export const editSdlcClawArtifactSectionSchema = z.object({
-  canvasId: z.string().min(1),
-  action: z.enum(["replace_section", "insert_section", "remove_section"]),
-  heading: z.string().trim().min(1).max(255),
-  markdown: z.string().min(1).max(5_000_000).optional(),
-});
 
 export type EditSdlcClawArtifactSectionInput = z.infer<
   typeof editSdlcClawArtifactSectionSchema
 >;
 
-/** parentId is a folder inside the artifact's track, or the track itself for its root. */
-export const moveSdlcClawArtifactSchema = z.object({
-  canvasId: z.string().min(1),
-  // Track or track folder; Hub Knowledge has no track, so it ignores this.
-  parentId: z.string().min(1).optional(),
-  // New artifact type; required to file a canvas that is not an SDLC artifact yet.
-  folderId: z.string().min(1).optional(),
-  // Set by claw-auth only on a human-approved call; filing a personal canvas needs it.
-  adoptApproved: z.boolean().optional(),
-});
-
 export type MoveSdlcClawArtifactInput = z.infer<typeof moveSdlcClawArtifactSchema>;
 
-export const createSdlcClawTrackFolderSchema = z.object({
-  channelId: z.string().min(1),
-  trackId: z.string().min(1),
-  name: z.string().trim().min(1).max(120),
-  parentTrackFolderId: z.string().min(1).optional(),
-});
-
 export type CreateSdlcClawTrackFolderInput = z.infer<typeof createSdlcClawTrackFolderSchema>;
-
-export const archiveSdlcClawArtifactSchema = z.object({
-  canvasId: z.string().min(1),
-  archived: z.boolean(),
-  generationCommit: z.string().trim().min(1).max(255).optional(),
-  repoId: z.string().min(1).optional(),
-});
 
 export type ArchiveSdlcClawArtifactInput = z.infer<typeof archiveSdlcClawArtifactSchema>;
 
 export type CreateSdlcLinkInput = z.infer<typeof createSdlcLinkSchema>;
 
-export const createSdlcClawLinkSchema = createSdlcLinkSchema.extend({
-  channelId: z.string().min(1).optional(),
-  repoId: z.string().min(1).optional(),
-  repoIds: sdlcRepoIdsSchema,
-});
-
 export type CreateSdlcClawLinkInput = z.infer<typeof createSdlcClawLinkSchema>;
 
 export type CreateSdlcTrackInput = z.infer<typeof createSdlcTrackSchema>;
-
-export const createSdlcArtifactTypeSchema = z.object({
-  repoId: z.string().min(1).optional(),
-  channelId: z.string().min(1),
-  name: z.string().trim().min(1).max(80),
-});
 
 export type CreateSdlcArtifactTypeInput = z.infer<typeof createSdlcArtifactTypeSchema>;
 
