@@ -84,6 +84,16 @@ const ALLOWED_PREFIXES = [
 ];
 
 /**
+ * SDK routes an app may never reach, although they are under `/api/sdk/`: transit key
+ * registration, the encryption config and server keys, and the client manifest. Run with the
+ * viewer's cookie, `transit/register` would replace the transit key kept for the dashboard's own
+ * session, and the dashboard (which registers once, at start-up) could no longer decrypt its
+ * answers. An app needs none of them: the host decrypts for it. Matched case-insensitively and
+ * across repeated slashes, as the backend's router would match them.
+ */
+const BLOCKED_SDK_PATHS = /^\/api\/sdk\/+v\d+\/+(transit|encryption-manifest)(\/|$)/i;
+
+/**
  * Runs an app's backend `fetch` calls as the current viewer.
  *
  * A published app is on the bundler origin with no cookies, so it cannot reach
@@ -142,6 +152,11 @@ export function useArtifactRequestBridge({ previewRef, appId }: BridgeArgs): voi
         const url = new URL(raw, window.location.origin);
         if (url.origin !== window.location.origin) return null;
         if (!ALLOWED_PREFIXES.some(prefix => url.pathname.startsWith(prefix))) return null;
+        if (
+          BLOCKED_SDK_PATHS.test(url.pathname) ||
+          BLOCKED_SDK_PATHS.test(decodeURIComponent(url.pathname))
+        )
+          return null;
         return url;
       } catch {
         return null;
