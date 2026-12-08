@@ -154,6 +154,9 @@ export interface CreateConversationWithEmailParams {
   // → the duplicate check is skipped, never widened to project-wide.
   scopeFieldValues?: DuplicateScopeFieldValue[];
   deferChannelSideEffects?: boolean;
+  // The caller assigns the ticket itself, so the classification job must not
+  // move its group or assignee.
+  skipAutoAssignment?: boolean;
   // Called once the conversation/email/ticket/thread-link transaction commits,
   // before the slower post-create side effects run.
   onThreadCommitted?: () => Promise<void>;
@@ -1232,6 +1235,7 @@ export class EmailService {
       clientVersionCode,
       scopeFieldValues,
       deferChannelSideEffects = false,
+      skipAutoAssignment = false,
       onThreadCommitted,
     } = params;
     const normalizedRfcMessageId = normalizeRfcMessageId(rfcMessageId);
@@ -1396,6 +1400,7 @@ export class EmailService {
       channelId,
       emailId: email.id,
       groupId: groupId ?? null,
+      ...(skipAutoAssignment && { runAssignment: false }),
     }).catch((err: unknown) => {
       logger.error(`[Classification] Failed to enqueue classification job for ticket ${ticket.id}`, err);
     });

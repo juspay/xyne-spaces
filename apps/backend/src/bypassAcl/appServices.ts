@@ -40,6 +40,11 @@ import { CacheManager } from '@/utils/cacheManager';
 import type { WebhookContext } from '@/apps/controllers/incomingWebhookController';
 import { db } from '@/database/client';
 import { asSystem, asService, rawQuery } from './base';
+import type { BoardMetadata } from '@xyne/shared';
+import { ticketService } from '@/services/ticketService';
+import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
+import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
+import { syncUserWorkload } from '@/utils/workloadUtils';
 
 /**
  * Relocated from apps/controllers/appController.ts's promoteApp. Promotion is authorised by org
@@ -472,3 +477,76 @@ export function processGcpIncoming(context: WebhookContext, res: Response, paylo
   );
 }
 
+/**
+ * Relocated from apps/controllers/ticketController.ts's appDeskInbound. Applies an app-supplied
+ * group and/or assignee to the ticket the app just created; a group without an assignee picks the
+ * person by the board's assignment rule, as updateTicket does. The writes refresh the members'
+ * workload, and UserWorkloadMappingsACL refuses that to anyone outside the group, which an app's
+ * bot user always is. The assignee and group were resolved under the request's own actor first,
+ * so workspace scoping still decides who the app may assign.
+ */
+export function applyAppDeskInboundAssignment(params: {
+  ticket: { id: string; boardId: string; projectId: string; channelId: string | null };
+  botUserId: string;
+  workspaceId: string;
+  assigneeId: string | undefined;
+  groupId: string | undefined;
+}): Promise<void> {
+  const { ticket, botUserId, workspaceId, assigneeId, groupId } = params;
+  return asService(
+    ['Ticket', 'TicketAssignment', 'UserWorkloadMapping'],
+    'app desk inbound assignment: the workload ACL refuses writes by a non-member, and an app bot is never a group member',
+    botUserId,
+    workspaceId,
+    async () => {
+      if (groupId) await ticketService.asignUserGroupToTicket(ticket.id, botUserId, groupId);
+
+      if (assigneeId) {
+        await ticketService.updateTicketAssignee(ticket.id, botUserId, assigneeId);
+      } else if (groupId) {
+        const boardRow = await db.board.findUnique({
+          where: { id: ticket.boardId },
+          select: { metadata: true },
+        });
+        const boardMetadata = boardRow?.metadata as BoardMetadata | undefined;
+
+        if (
+          (Array.isArray(boardMetadata?.assignmentRoles) && boardMetadata!.assignmentRoles!.length > 0)
+          || boardMetadata?.fullRoleAssignment === true
+        ) {
+          const fullRoles = await ticketAssignmentService.assignFullRolesToTicket({
+            ticketId: ticket.id,
+            userGroupId: groupId,
+            boardId: ticket.boardId,
+            createdBy: botUserId,
+            projectId: ticket.projectId,
+            channelId: ticket.channelId,
+          });
+          const primaryUserId = primaryUserIdOf(fullRoles);
+          if (primaryUserId) await ticketService.updateTicketAssignee(ticket.id, botUserId, primaryUserId);
+        } else {
+          const assignmentResult = await evaluateAssignmentRule(
+            groupId,
+            ticket.boardId,
+            undefined,
+            undefined,
+            ticket.projectId,
+            ticket.channelId,
+          );
+          if (assignmentResult.assignedUserId) {
+            await ticketService.updateTicketAssignee(ticket.id, botUserId, assignmentResult.assignedUserId);
+          }
+        }
+      }
+
+      // Role-slot holders are synced inside assignFullRolesToTicket.
+      const current = await db.ticket.findUnique({
+        where: { id: ticket.id },
+        select: { assignedTo: true, userGroupId: true, boardId: true },
+      });
+      if (current?.assignedTo && current.userGroupId && current.boardId) {
+        await syncUserWorkload(current.assignedTo, current.userGroupId, current.boardId, botUserId);
+      }
+    },
+  );
+}
