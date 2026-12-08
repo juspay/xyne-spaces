@@ -2055,19 +2055,6 @@ importers:
         specifier: 6.4.6
         version: 6.4.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.32.0)(sass@1.51.0)(tsx@4.23.1)(yaml@2.9.0)
 
-  apps/xyne-colleague:
-    dependencies:
-      '@livekit/rtc-node':
-        specifier: 1.2.2
-        version: 1.2.2
-    devDependencies:
-      '@types/node':
-        specifier: 22.20.1
-        version: 22.20.1
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
-
   packages/cache:
     dependencies:
       lru-cache:
@@ -5287,20 +5274,8 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
-  '@livekit/rtc-ffi-bindings-darwin-arm64@0.13.2':
-    resolution: {integrity: sha512-XPdp00ZHM5kiCRdKNxGer5eDrlq1KO4ck7CAisX+fWENUxTXzMhOPzbIxfjH28fMVw24Ajs8ViMJwvIUIKuBQA==}
-    engines: {node: '>= 18'}
-    cpu: [arm64]
-    os: [darwin]
-
   '@livekit/rtc-ffi-bindings-darwin-x64@0.12.68':
     resolution: {integrity: sha512-nJFgFEbDePvPF9v9nqTBlKZ1otGSBgB3DJO+qjw+KowaE2AVubb6/qCF3gjJK/xxfyMcTgVnPr2SgcXWtNZ5Kg==}
-    engines: {node: '>= 18'}
-    cpu: [x64]
-    os: [darwin]
-
-  '@livekit/rtc-ffi-bindings-darwin-x64@0.13.2':
-    resolution: {integrity: sha512-36R0qqV7JeECWPp68uJtHy46gPfDl+xlGabnUiSz2sSutmrjtNK0bTpzX2OgoP7HPqMDep0bBySTnkv/8RCPtg==}
     engines: {node: '>= 18'}
     cpu: [x64]
     os: [darwin]
@@ -5311,20 +5286,8 @@ packages:
     cpu: [arm64]
     os: [linux]
 
-  '@livekit/rtc-ffi-bindings-linux-arm64-gnu@0.13.2':
-    resolution: {integrity: sha512-flYJL65NG+o1tNisPXY3Mhx0+fGb7DlBgvTaMzwYsc+KHhefEUgIRSSo78JEF/IM1MQVEneLQsGPqXuqEMC3aA==}
-    engines: {node: '>= 18'}
-    cpu: [arm64]
-    os: [linux]
-
   '@livekit/rtc-ffi-bindings-linux-x64-gnu@0.12.68':
     resolution: {integrity: sha512-2r99lXSkrmiHjhizCquQwPEbP7mCV/zESVXq1pdEliNvbBJXibMEYbRmuSr1lf4/VZhPpRGcF+Laqg5DgFoe+A==}
-    engines: {node: '>= 18'}
-    cpu: [x64]
-    os: [linux]
-
-  '@livekit/rtc-ffi-bindings-linux-x64-gnu@0.13.2':
-    resolution: {integrity: sha512-acxG8CXMCN4Dgx+nl/1n4CP2G1c8YgmYBs2cA/BpUwYUXsCf9nlnJKRa1i/PIQlTFshdnbgq31RJtz4b3cdGNA==}
     engines: {node: '>= 18'}
     cpu: [x64]
     os: [linux]
@@ -5335,26 +5298,12 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@livekit/rtc-ffi-bindings-win32-x64-msvc@0.13.2':
-    resolution: {integrity: sha512-ho3Q6T5kdvaXEVMvvLl+RmuStlDXzwqg3rY7hm95eZXeRwSCAmkfRz+cHuUDzztCiYNAey4zI1jPkHSRK5lTGg==}
-    engines: {node: '>= 18'}
-    cpu: [x64]
-    os: [win32]
-
   '@livekit/rtc-ffi-bindings@0.12.68':
     resolution: {integrity: sha512-PNr+EOwsT/ZUHALjTdSh+y1Dcj5Msnh0p5C8DaGBF9dCrFVZOxwp1rZovZo3cM+hiYo8TAvrjMEK3V5qD3++8g==}
     engines: {node: '>= 18'}
 
-  '@livekit/rtc-ffi-bindings@0.13.2':
-    resolution: {integrity: sha512-0JrZABVvpQt/PcCR51udLxm0JAPF3jt8ncQOBu/H8qlNTLAqW00qTVhYp7hrtJ7REd7MKxIkgv+zThLQVpXXzQ==}
-    engines: {node: '>= 18'}
-
   '@livekit/rtc-node@0.13.32':
     resolution: {integrity: sha512-vub0piQa5RB0bMMTegudc97C88kgONgMWCLr3PWBts7wrXwMXNm7nHDX5lR0FwxfmfHU7g+Av0D3+L/6HGu7Hg==}
-    engines: {node: '>= 18'}
-
-  '@livekit/rtc-node@1.2.2':
-    resolution: {integrity: sha512-OiSB0d+2xuYarQktFVbVUA0BnhgALEf2Qg52EwNriMGDbua/1Pmw4793+FuN+zTXG0b7ntGFHdy1rRqu0+GHqA==}
     engines: {node: '>= 18'}
 
   '@livekit/throws-transformer@0.1.8':
@@ -17022,10 +16971,6 @@ packages:
     resolution: {integrity: sha512-ttXRkkOz6WWC95KeY9+xxWL6AtImwbyMHrL1mSwqwW9u+vLp/WIElvHvCSDg0xO/Dzrggz1zv3rN5ovTRVowKg==}
     hasBin: true
 
-  pino-pretty@13.2.0:
-    resolution: {integrity: sha512-jjghD1ML+Di/WxjJDz6j6Y4FT7hIXOlb8h27AyJ+ohtAXJXH4PS/xkv7si+RCCIW59HMgZsMKTDgzdr0RhuRrg==}
-    hasBin: true
-
   pino-std-serializers@6.2.2:
     resolution: {integrity: sha512-cHjPPsE+vhj/tnhCy/wiMh3M3z3h/j15zHQX+S9GkTBgqJuTuJzYJ4gUyACLhDaJ7kk9ba9iRDmbH2tJU03OiA==}
 
@@ -18586,9 +18531,6 @@ packages:
 
   sonic-boom@4.2.1:
     resolution: {integrity: sha512-w6AxtubXa2wTXAUsZMMWERrsIRAdrK0Sc+FUytWvYAhBJLyuI4llrMIC1DtlNSdI99EI86KZum2MMq3EAZlF9Q==}
-
-  sonic-boom@5.0.2:
-    resolution: {integrity: sha512-/JEruzo6yhNVhsLblTRchgTQHIt7SsdJP0YyrfWaNKjIOQDfrdZv9gwYraYCAsmKV39/LAdV31FLL5NCDpoL/A==}
 
   sonner@1.7.4:
     resolution: {integrity: sha512-DIS8z4PfJRbIyfVFDVnK9rO3eYDtse4Omcm6bt0oEr5/jtLgysmjuBl1frJ9E/EQZrFmKx2A8m/s5s9CRXIzhw==}
@@ -22169,7 +22111,8 @@ snapshots:
       pprof-format: 2.3.1
       source-map: 0.7.6
 
-  '@datastructures-js/deque@1.0.8': {}
+  '@datastructures-js/deque@1.0.8':
+    optional: true
 
   '@date-fns/tz@1.5.0': {}
 
@@ -24519,31 +24462,16 @@ snapshots:
   '@livekit/rtc-ffi-bindings-darwin-arm64@0.12.68':
     optional: true
 
-  '@livekit/rtc-ffi-bindings-darwin-arm64@0.13.2':
-    optional: true
-
   '@livekit/rtc-ffi-bindings-darwin-x64@0.12.68':
-    optional: true
-
-  '@livekit/rtc-ffi-bindings-darwin-x64@0.13.2':
     optional: true
 
   '@livekit/rtc-ffi-bindings-linux-arm64-gnu@0.12.68':
     optional: true
 
-  '@livekit/rtc-ffi-bindings-linux-arm64-gnu@0.13.2':
-    optional: true
-
   '@livekit/rtc-ffi-bindings-linux-x64-gnu@0.12.68':
     optional: true
 
-  '@livekit/rtc-ffi-bindings-linux-x64-gnu@0.13.2':
-    optional: true
-
   '@livekit/rtc-ffi-bindings-win32-x64-msvc@0.12.68':
-    optional: true
-
-  '@livekit/rtc-ffi-bindings-win32-x64-msvc@0.13.2':
     optional: true
 
   '@livekit/rtc-ffi-bindings@0.12.68':
@@ -24557,16 +24485,6 @@ snapshots:
       '@livekit/rtc-ffi-bindings-win32-x64-msvc': 0.12.68
     optional: true
 
-  '@livekit/rtc-ffi-bindings@0.13.2':
-    dependencies:
-      '@bufbuild/protobuf': 1.10.1
-    optionalDependencies:
-      '@livekit/rtc-ffi-bindings-darwin-arm64': 0.13.2
-      '@livekit/rtc-ffi-bindings-darwin-x64': 0.13.2
-      '@livekit/rtc-ffi-bindings-linux-arm64-gnu': 0.13.2
-      '@livekit/rtc-ffi-bindings-linux-x64-gnu': 0.13.2
-      '@livekit/rtc-ffi-bindings-win32-x64-msvc': 0.13.2
-
   '@livekit/rtc-node@0.13.32':
     dependencies:
       '@datastructures-js/deque': 1.0.8
@@ -24576,15 +24494,6 @@ snapshots:
       pino: 9.14.0
       pino-pretty: 13.1.3
     optional: true
-
-  '@livekit/rtc-node@1.2.2':
-    dependencies:
-      '@datastructures-js/deque': 1.0.8
-      '@livekit/mutex': 1.1.1
-      '@livekit/rtc-ffi-bindings': 0.13.2
-      '@livekit/typed-emitter': 3.0.0
-      pino: 9.14.0
-      pino-pretty: 13.2.0
 
   '@livekit/throws-transformer@0.1.8(typescript@5.9.3)':
     dependencies:
@@ -24598,7 +24507,8 @@ snapshots:
       '@types/dom-mediacapture-transform': 0.1.12
       livekit-client: 2.17.0(@types/dom-mediacapture-record@1.0.22)
 
-  '@livekit/typed-emitter@3.0.0': {}
+  '@livekit/typed-emitter@3.0.0':
+    optional: true
 
   '@lukeed/ms@2.0.2':
     optional: true
@@ -32634,7 +32544,8 @@ snapshots:
 
   dateformat@3.0.3: {}
 
-  dateformat@4.6.3: {}
+  dateformat@4.6.3:
+    optional: true
 
   dayjs@1.11.21: {}
 
@@ -34022,7 +33933,8 @@ snapshots:
   fast-copy@3.1.0:
     optional: true
 
-  fast-copy@4.0.4: {}
+  fast-copy@4.0.4:
+    optional: true
 
   fast-csv@4.3.6:
     dependencies:
@@ -35283,7 +35195,8 @@ snapshots:
 
   helmet@7.2.0: {}
 
-  help-me@5.0.0: {}
+  help-me@5.0.0:
+    optional: true
 
   hermes-estree@0.25.1: {}
 
@@ -36391,7 +36304,8 @@ snapshots:
       '@types/react': 19.2.17
       react: 19.2.3
 
-  joycon@3.1.1: {}
+  joycon@3.1.1:
+    optional: true
 
   jpeg-exif@1.1.4: {}
 
@@ -38816,6 +38730,7 @@ snapshots:
   pino-abstract-transport@3.0.0:
     dependencies:
       split2: 4.2.0
+    optional: true
 
   pino-pretty@11.3.0:
     dependencies:
@@ -38851,22 +38766,6 @@ snapshots:
       sonic-boom: 4.2.1
       strip-json-comments: 5.0.3
     optional: true
-
-  pino-pretty@13.2.0:
-    dependencies:
-      colorette: 2.0.20
-      dateformat: 4.6.3
-      fast-copy: 4.0.4
-      fast-safe-stringify: 2.1.1
-      help-me: 5.0.0
-      joycon: 3.1.1
-      minimist: 1.2.8
-      on-exit-leak-free: 2.1.2
-      pino-abstract-transport: 3.0.0
-      pump: 3.0.4
-      secure-json-parse: 4.1.0
-      sonic-boom: 5.0.2
-      strip-json-comments: 5.0.3
 
   pino-std-serializers@6.2.2:
     optional: true
@@ -41069,10 +40968,6 @@ snapshots:
     dependencies:
       atomic-sleep: 1.0.0
 
-  sonic-boom@5.0.2:
-    dependencies:
-      atomic-sleep: 1.0.0
-
   sonner@1.7.4(react-dom@19.2.3(react@19.2.3))(react@19.2.3):
     dependencies:
       react: 19.2.3
@@ -41360,7 +41255,8 @@ snapshots:
 
   strip-json-comments@3.1.1: {}
 
-  strip-json-comments@5.0.3: {}
+  strip-json-comments@5.0.3:
+    optional: true
 
   strip-literal@3.1.0:
     dependencies:

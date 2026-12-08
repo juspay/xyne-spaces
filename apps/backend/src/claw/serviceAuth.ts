@@ -23,7 +23,7 @@ import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 import { SPACES_ISSUER, clawRuntimePublicKey, clawServicePublicKey, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 
-export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw' | 'xyne-colleague';
+export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw';
 export const SERVICE_ASSERTION_HEADER = 'x-service-assertion';
 export const SERVICE_ASSERTION_TYP = 'xyne-service+jwt';
 const SELF: ServiceName = SPACES_ISSUER as ServiceName;

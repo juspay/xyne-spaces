@@ -23,7 +23,6 @@ import { ParticipantInfo_Kind } from '@livekit/protocol';
 import { emitCallEnded } from '@/automations/triggers/call.trigger';
 import { noteTakerWebhookController } from '@/controllers/noteTakerWebhookController';
 import { userActivityStatusService } from '@/services/userActivityStatusService';
-import { xyneColleague } from '@/services/xyneColleague';
 import { handleParticipantJoinedTx } from '@/bypassAcl/transactions/livekitWebhookController';
 import type { DbCall } from '@/database/db';
 
@@ -235,17 +234,6 @@ export class LiveKitWebhookController {
   }
 
   /**
-   * Xyne Colleague left (`identity`) or the call ended: it's told to leave. A room that finished
-   * but exists again was recreated on rejoin, with a new colleague in it.
-   */
-  private endVoiceAgent(callId: string, identity?: string): void {
-    void (async () => {
-      if (!identity && (await livekitService.getRoomInfo(callId))) return;
-      await xyneColleague.remove(callId, identity);
-    })().catch((error) => logger.error(`[LiveKit Webhook] voice_agent_end_failed | room=${callId}, error=${error}`));
-  }
-
-  /**
    * Handle room_finished event - MOST IMPORTANT
    *
    * This is the authoritative signal that the room has closed.
@@ -267,7 +255,6 @@ export class LiveKitWebhookController {
     // Tear down this room's redispatch retry chain — without this it survives the call it
     // exists for, sleeping up to 10 minutes before rediscovering the room is already gone.
     livekitService.cancelRedispatchWatch(callId);
-    this.endVoiceAgent(callId);
 
     try {
       const now = new Date();
@@ -524,7 +511,9 @@ export class LiveKitWebhookController {
     // ambient automatic-dispatch pool. A voice agent leaving needs no recovery.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
-      if (isVoiceAgentIdentity(participant.identity)) return this.endVoiceAgent(callId, participant.identity);
+      // Xyne Colleague's job ends with the room; leaving a call that's still going means its
+      // worker died, so it's dispatched again (only if people are there and no colleague is).
+      if (isVoiceAgentIdentity(participant.identity)) return void livekitService.dispatchColleagueForCall(callId, { ifAbsent: true });
       const leftCall = await repositories.calls.findByExternalId(callId).catch(() => null);
       const pinnedAgentName = (leftCall?.metadata as { agentName?: string } | null)?.agentName;
       if (pinnedAgentName) {

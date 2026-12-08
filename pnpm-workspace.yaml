@@ -15,7 +15,6 @@ packages:
   - apps/xyne-claw
   - apps/xyne-claw-auth/backend
   - apps/xyne-claw-auth/frontend
-  - apps/xyne-colleague
 
   - packages/shared
   - packages/spec

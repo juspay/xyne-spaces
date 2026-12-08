@@ -92,7 +92,6 @@ export function recordingFile(download: RecordingDownload, reply: Reply) {
   // The framework pipes the stream (and ends the response if storage fails mid-stream).
   return file(download.stream as Readable);
 }
-import { xyneColleague } from '@/services/xyneColleague';
 
 /** The upload step of POST /api/calls/:callId/save-whiteboard: one `file`, up to 15 MB, streamed to storage. */
 const saveWhiteboardUpload = uploadSingle({ fieldName: 'file', maxBytes: 15 * 1024 * 1024 });
@@ -700,7 +699,7 @@ export class CallController {
       } else {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
-      xyneColleague.joinInBackground(callExternalId);
+      void livekitService.dispatchColleagueForCall(callExternalId);
 
       setTimeout(async () => {
         try {
@@ -959,7 +958,7 @@ export class CallController {
         } else {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
         }
-        xyneColleague.joinInBackground(callId, { replace: true });
+        void livekitService.dispatchColleagueForCall(callId);
       }
 
       // Removed users re-enter through the admit queue.
