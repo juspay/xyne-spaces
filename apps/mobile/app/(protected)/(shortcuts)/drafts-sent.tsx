@@ -2,7 +2,7 @@ import { LegendList } from '@legendapp/list/react-native';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useUniwind } from 'uniwind';
 
 import { AppHeader } from '@/src/components/app-header';
@@ -48,6 +48,8 @@ import {
   createChatOpenIntent,
   executeChatOpenIntent,
 } from '@/src/features/chat/navigation/chatOpenIntent';
+import { useConversationUi } from '@/src/features/conversation/flag';
+import { getDraftsSentChatOpenMode } from '@/src/features/drafts-sent/drafts-sent-open';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useTabBarHeight } from '@/src/hooks/useTabBarHeight';
 import { useZero } from '@/src/hooks/useZero';
@@ -97,6 +99,7 @@ const openChat = (
   router: ReturnType<typeof useRouter>,
   channelId: string,
   conversationId: string | null | undefined,
+  mode: 'dismissTo' | 'push',
 ): void => {
   const intent = createChatOpenIntent(
     {
@@ -106,11 +109,13 @@ const openChat = (
     },
     'activity',
   );
-  if (intent) executeChatOpenIntent(router, intent);
+  if (intent) executeChatOpenIntent(router, intent, { mode });
 };
 
 const DraftsSentScreen = (): ReactElement => {
   const router = useRouter();
+  const navigation = useNavigation();
+  const conversationUi = useConversationUi();
   const { theme } = useUniwind();
   const zero = useZero();
   const { userID } = useAuthContextValues();
@@ -177,13 +182,18 @@ const DraftsSentScreen = (): ReactElement => {
             mutators.draftMessages.send({ id: draft.id, timestamp: Date.now() }),
           ).client;
           if (result.type === 'error') throw new Error(result.error.message);
-          openChat(router, draft.channelId, draft.conversationId);
+          openChat(
+            router,
+            draft.channelId,
+            draft.conversationId,
+            getDraftsSentChatOpenMode(navigation.getState()?.routes, conversationUi),
+          );
         } catch (error: unknown) {
           Alert.alert('Send failed', error instanceof Error ? error.message : 'Please try again.');
         }
       })();
     },
-    [router, zero],
+    [conversationUi, navigation, router, zero],
   );
 
   const handleDeleteDraft = useCallback(
@@ -220,7 +230,12 @@ const DraftsSentScreen = (): ReactElement => {
                 ).client;
                 if (result.type === 'error') throw new Error(result.error.message);
                 void haptics.success();
-                openChat(router, row.channelId, row.conversationId);
+                openChat(
+                  router,
+                  row.channelId,
+                  row.conversationId,
+                  getDraftsSentChatOpenMode(navigation.getState()?.routes, conversationUi),
+                );
               } catch (error: unknown) {
                 Alert.alert(
                   'Send failed',
@@ -232,7 +247,7 @@ const DraftsSentScreen = (): ReactElement => {
         },
       ]);
     },
-    [router, zero],
+    [conversationUi, navigation, router, zero],
   );
 
   const handleCancelScheduled = useCallback(
