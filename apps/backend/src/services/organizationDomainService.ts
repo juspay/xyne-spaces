@@ -62,13 +62,28 @@ export class EmailDomainNotAllowedError extends Error {
   }
 }
 
+export class OrganizationNameTakenError extends Error {
+  readonly code = 'ORG_NAME_TAKEN';
+  readonly statusCode = 409;
+
+  constructor(readonly orgName: string) {
+    super(`Organization with name "${orgName}" already exists. Please choose a different name.`);
+    this.name = 'OrganizationNameTakenError';
+  }
+}
+
 export function isOrganizationPolicyError(
   error: unknown,
-): error is OrganizationDomainConflictError | OrgMemberLimitError | EmailDomainNotAllowedError {
+): error is
+  | OrganizationDomainConflictError
+  | OrgMemberLimitError
+  | EmailDomainNotAllowedError
+  | OrganizationNameTakenError {
   return (
     error instanceof OrganizationDomainConflictError ||
     error instanceof OrgMemberLimitError ||
-    error instanceof EmailDomainNotAllowedError
+    error instanceof EmailDomainNotAllowedError ||
+    error instanceof OrganizationNameTakenError
   );
 }
 

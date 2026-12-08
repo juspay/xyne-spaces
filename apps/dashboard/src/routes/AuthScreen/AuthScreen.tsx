@@ -412,7 +412,9 @@ const AuthScreen = (): ReactElement | null => {
               {error &&
                 !(
                   isCreatingOrg &&
-                  (isOrganizationDomainConflictError || isPublicEmailDomainError)
+                  (isOrganizationDomainConflictError ||
+                    isPublicEmailDomainError ||
+                    isOrganizationNameTakenError)
                 ) && (
                   <div
                     className='p-3 sm:p-4 bg-red-50 border border-red-200 rounded-lg max-h-24 overflow-y-auto'
