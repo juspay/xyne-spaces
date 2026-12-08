@@ -1,5 +1,5 @@
 import type { InsertValue, Transaction, UpdateValue } from '@rocicorp/zero';
-import { CANVAS_COMMENT_ROLES, Schema } from '@xyne/shared';
+import { CanvasRole, Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
 import { assertConnectMutateAllowed } from '../core/connect-mutation-reach';
@@ -20,7 +20,7 @@ export class CanvasCommentThreadsACL extends BaseACL<'canvas_comment_threads'> {
       zql.canvas_participants
         .where('workspaceId', this.ctx.workspaceId)
         .where('canvasId', canvasId)
-        .where('role', 'IN', CANVAS_COMMENT_ROLES) // commenters may comment; content edits are checked elsewhere
+        .where('role', 'IN', [CanvasRole.EDITOR, CanvasRole.OWNER])
         .where(({ or, cmp, exists: ex }: any) =>
           or(
             cmp('userId', this.ctx.userID),

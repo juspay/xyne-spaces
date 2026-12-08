@@ -356,14 +356,12 @@ export const canvasLabels = controller(api.canvas.labels, async ({ query, user }
 
     const roleRank = (role: CanvasRole | undefined): number =>
       role === CanvasRole.OWNER
-        ? 4
+        ? 3
         : role === CanvasRole.EDITOR
-          ? 3
-          : role === CanvasRole.COMMENTER
-            ? 2
-            : role === CanvasRole.VIEWER
-              ? 1
-              : 0;
+          ? 2
+          : role === CanvasRole.VIEWER
+            ? 1
+            : 0;
     const strongerRole = (a: { role: CanvasRole } | null, b: { role: CanvasRole } | null) => {
       if (!a) return b;
       if (!b) return a;
@@ -401,7 +399,7 @@ export const canvasLabels = controller(api.canvas.labels, async ({ query, user }
       const effectiveRole = participant?.role ?? entityRole?.role;
       const hasOwnerRole = effectiveRole === CanvasRole.OWNER;
       const hasEditorRole = effectiveRole === CanvasRole.EDITOR;
-      const hasViewerRole = effectiveRole === CanvasRole.VIEWER || effectiveRole === CanvasRole.COMMENTER;
+      const hasViewerRole = effectiveRole === CanvasRole.VIEWER;
 
       const hasPublicVisibilityAccess = (() => {
         if (canvasRow.visibility !== 'PUBLIC') return false;

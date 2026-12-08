@@ -7,7 +7,6 @@ import {
   Crown,
   Shield,
   Eye,
-  MessageSquare,
   Link2,
   UsersRound,
   Hash,
@@ -63,18 +62,9 @@ interface AddCandidate {
 
 const REMOVE_ACCESS_SELECT_VALUE = '__canvas_share_remove_access__';
 
-/** Commenter: can read the canvas and its comments, and comment; can't edit the content. */
-const ROLE_LABEL: Record<CanvasRole, string> = {
-  [CanvasRole.OWNER]: 'Owner',
-  [CanvasRole.EDITOR]: 'Editor',
-  [CanvasRole.COMMENTER]: 'Commenter',
-  [CanvasRole.VIEWER]: 'Viewer',
-};
-
 const ROLE_RANK: Record<CanvasRole, number> = {
-  [CanvasRole.OWNER]: 4,
-  [CanvasRole.EDITOR]: 3,
-  [CanvasRole.COMMENTER]: 2,
+  [CanvasRole.OWNER]: 3,
+  [CanvasRole.EDITOR]: 2,
   [CanvasRole.VIEWER]: 1,
 };
 
@@ -417,14 +407,13 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
   };
 
   // ---- Display helpers ----------------------------------------------------
-  const roleName = (role: CanvasRole): string => ROLE_LABEL[role] ?? 'Viewer';
+  const roleName = (role: CanvasRole): string =>
+    role === CanvasRole.OWNER ? 'Owner' : role === CanvasRole.EDITOR ? 'Editor' : 'Viewer';
   const roleIcon = (role: CanvasRole): React.ReactNode =>
     role === CanvasRole.OWNER ? (
       <Crown className='w-3.5 h-3.5 text-yellow-500' />
     ) : role === CanvasRole.EDITOR ? (
       <Shield className='w-3.5 h-3.5 text-blue-500' />
-    ) : role === CanvasRole.COMMENTER ? (
-      <MessageSquare className='w-3.5 h-3.5 text-muted-foreground' />
     ) : (
       <Eye className='w-3.5 h-3.5 text-muted-foreground' />
     );
@@ -767,10 +756,10 @@ interface RoleSelectProps {
 }
 
 const RoleSelect: React.FC<RoleSelectProps> = ({ value, allowOwner, allowRemove, onChange }) => {
-  const label = ROLE_LABEL[value] ?? 'Viewer';
+  const label =
+    value === CanvasRole.OWNER ? 'Owner' : value === CanvasRole.EDITOR ? 'Editor' : 'Viewer';
   const roles: CanvasRole[] = [
     CanvasRole.VIEWER,
-    CanvasRole.COMMENTER,
     CanvasRole.EDITOR,
     ...(allowOwner ? [CanvasRole.OWNER] : []),
   ];
@@ -802,7 +791,13 @@ const RoleSelect: React.FC<RoleSelectProps> = ({ value, allowOwner, allowRemove,
                 <Select.ItemIndicator className='absolute left-1.5'>
                   <Check className='size-3.5' />
                 </Select.ItemIndicator>
-                <Select.ItemText>{ROLE_LABEL[role]}</Select.ItemText>
+                <Select.ItemText>
+                  {role === CanvasRole.OWNER
+                    ? 'Owner'
+                    : role === CanvasRole.EDITOR
+                      ? 'Editor'
+                      : 'Viewer'}
+                </Select.ItemText>
               </Select.Item>
             ))}
             {allowRemove ? (

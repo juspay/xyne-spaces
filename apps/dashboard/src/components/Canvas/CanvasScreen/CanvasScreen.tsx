@@ -149,10 +149,8 @@ const CANVAS_SAVE_SLOW_MS = 4000;
 const getCanvasRolePriority = (role: CanvasRole): number => {
   switch (role) {
     case CanvasRole.OWNER:
-      return 4;
-    case CanvasRole.EDITOR:
       return 3;
-    case CanvasRole.COMMENTER:
+    case CanvasRole.EDITOR:
       return 2;
     case CanvasRole.VIEWER:
       return 1;
@@ -1800,12 +1798,6 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                     channelId={selectedCanvas.channelId || state?.channelId}
                     title={currentTitle}
                     editable={canEdit}
-                    canComment={
-                      canEdit ||
-                      (!selectedCanvas.isArchived &&
-                        !selectedCanvas.channel?.isArchived &&
-                        selectedCanvas.accessLevel === CanvasRole.COMMENTER)
-                    }
                     placeholder='Start writing your canvas...'
                     className={cn(isCallDetailedSummaryCanvas && 'recording-summary-canvas-editor')}
                     trackEditedRecordingSummaryBlocks={Boolean(isCallDetailedSummaryCanvas)}

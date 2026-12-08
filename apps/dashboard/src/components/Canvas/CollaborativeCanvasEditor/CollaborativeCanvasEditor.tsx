@@ -128,8 +128,6 @@ interface CollaborativeCanvasEditorProps {
   channelId?: string | undefined;
   title?: string | undefined;
   editable?: boolean;
-  /** May add and reply to comments though the content isn't editable (Commenter). Defaults to `editable`. */
-  canComment?: boolean;
   placeholder?: string;
   className?: string;
   onFileUpload?: (file: File) => Promise<string>;
@@ -170,7 +168,6 @@ export const CollaborativeCanvasEditor = forwardRef<
       channelId,
       title,
       editable = true,
-      canComment,
       placeholder,
       className = '',
       onFileUpload,
@@ -725,28 +722,18 @@ export const CollaborativeCanvasEditor = forwardRef<
       scrollToHeading(id, containerRef.current);
     }, []);
 
-    // Commenters comment on a read-only canvas: their threads are saved without writing a highlight into it.
-    // Their document connection is always read-only (that's what keeps them from editing), so it can't gate
-    // their comments; for editors, comments still wait for a writable connection (the highlight needs it).
-    const contentEditable = editable && !isReadOnly;
-    const commentsAllowed = editable ? contentEditable : canComment === true;
-    const anchorStyleOnCreate = contentEditable ? applyCommentAnchorStyle : (): boolean => true;
-    const anchorStyleOnFail = contentEditable ? removeCommentAnchorStyle : (): void => undefined;
-
     const canvasFormattingToolbar = useMemo(
       () =>
         createCanvasFormattingToolbar(openCommentsForCurrentBlock, {
           ...(canvasId && { canvasId }),
           ...(title && { canvasTitle: title }),
-          canComment: commentsAllowed,
-          canFormat: contentEditable,
+          canComment: editable && !isReadOnly,
           canCreateTicket: editable && !isReadOnly && !isTicketChannelArchived,
           onCreateTicket: openTicketForCurrentSelection,
           onLinkTicket: openTicketLinkForCurrentSelection,
         }),
       [
         canvasId,
-        commentsAllowed,
         editable,
         isReadOnly,
         isTicketChannelArchived,
@@ -895,7 +882,7 @@ export const CollaborativeCanvasEditor = forwardRef<
                     <FormattingToolbarController formattingToolbar={canvasFormattingToolbar} />
                     <CanvasObjectToolbar
                       onAddComment={openCommentsForCurrentBlock}
-                      canComment={commentsAllowed}
+                      canComment={editable && !isReadOnly}
                       {...(canvasId && { canvasId })}
                       {...(title && { canvasTitle: title })}
                     />
@@ -919,13 +906,13 @@ export const CollaborativeCanvasEditor = forwardRef<
                 activeBlockId={activeCommentBlockId}
                 activeThreadId={activeCommentThreadId}
                 activeAnchor={activeCommentAnchor}
-                editable={commentsAllowed}
+                editable={editable && !isReadOnly}
                 onClose={() => setIsCommentsOpen(false)}
                 onSelectBlock={focusCommentBlock}
-                onBeforeCreateThread={anchorStyleOnCreate}
+                onBeforeCreateThread={applyCommentAnchorStyle}
                 onCreateThreadCreated={clearActiveCommentAnchor}
                 onShareCanvas={onShareCanvas}
-                onCreateThreadFailed={anchorStyleOnFail}
+                onCreateThreadFailed={removeCommentAnchorStyle}
               />
             )}
           </AnimatePresence>
@@ -942,12 +929,12 @@ export const CollaborativeCanvasEditor = forwardRef<
                 activeAnchor: inlineCommentThread.anchor,
               })}
               anchorRect={inlineCommentThread.rect}
-              editable={commentsAllowed}
+              editable={editable && !isReadOnly}
               onClose={closeInlineCommentThread}
-              onBeforeCreateThread={anchorStyleOnCreate}
+              onBeforeCreateThread={applyCommentAnchorStyle}
               onCreateThreadCreated={finishInlineCommentDraft}
               onShareCanvas={onShareCanvas}
-              onCreateThreadFailed={anchorStyleOnFail}
+              onCreateThreadFailed={removeCommentAnchorStyle}
             />
           )}
         </div>

@@ -29,8 +29,6 @@ type CanvasFormattingToolbarOptions = {
   canvasId?: string;
   canvasTitle?: string;
   canComment?: boolean;
-  /** Show the formatting controls (block type, styles, links). Defaults to `canComment`; false for Commenters. */
-  canFormat?: boolean;
   /**
    * Text to hand Ask AI when there is no DOM selection to read. A selected
    * diagram or equation is an object, not highlighted text, so its own source
@@ -263,7 +261,6 @@ export const createCanvasFormattingToolbar = (
     const Components = useComponentsContext();
     const askAIAvailable = useAskAIAvailable();
     const canComment = options.canComment ?? true;
-    const canFormat = options.canFormat ?? canComment;
     const canCreateTicket = options.canCreateTicket ?? false;
     const hasEditorActions = canComment || canCreateTicket;
 
@@ -276,7 +273,7 @@ export const createCanvasFormattingToolbar = (
           hasEditorActions ? '' : 'canvas-formatting-menu--ask-only'
         }`}
       >
-        {canFormat && (
+        {canComment && (
           <>
             <div className='canvas-formatting-menu__type-row'>
               <BlockTypeSelect {...(blockTypeSelectItems ? { items: blockTypeSelectItems } : {})} />
