@@ -1,7 +1,6 @@
 import { Bot } from 'lucide-react';
 import { useSelector } from '@xstate/react';
 import { roomActor, type VoiceAgentControlState } from '../../../machines/roomMachine';
-import { useConfirmDialog } from '../../../hooks/useConfirmDialog';
 import { getAiControlState, handleAiButtonClick } from '../../../utils/callControls';
 import { isVoiceAgentIdentity } from '../../../utils/livekitAgent';
 import { ControlRequestDialog } from '../CallModals/ControlRequestDialog';
@@ -29,8 +28,8 @@ function title(
 /**
  * The voice agent's button in the call bar (e.g. Xyne Colleague), as Xyne Automatic's was: talk to
  * it, stop, or ask whoever talks to it; they get the approve/deny dialog. The control state is
- * roomMachine's VOICE_AGENT_* (Xyne AI's control protocol, per agent). With transcription off the
- * agent has no call memory, so taking it says so first, once per call.
+ * roomMachine's VOICE_AGENT_* (Xyne AI's control protocol, per agent). That it has no call memory
+ * with transcription off is said in the transcription popup (CallPrivacyIndicator).
  */
 export function ColleagueControl({
   sizing,
@@ -47,8 +46,6 @@ export function ColleagueControl({
     agent ? (s.context.voiceAgents[agent.identity] ?? NO_CONTROL) : NO_CONTROL,
   );
   const localId = useSelector(roomActor, s => s.context.room?.localParticipant.identity ?? null);
-  const isTranscriptionEnabled = useSelector(roomActor, s => s.context.isTranscriptionEnabled);
-  const { confirm, ConfirmDialog } = useConfirmDialog();
 
   if (!agent) return null;
   const name = agent.name || 'Xyne Colleague';
@@ -59,18 +56,6 @@ export function ColleagueControl({
   });
   const send = (command: Command): void => {
     roomActor.send({ type: 'VOICE_AGENT_COMMAND', agent: agent.identity, command });
-  };
-  const take = async (command: 'talk' | 'ask'): Promise<void> => {
-    if (!isTranscriptionEnabled && !control.memoryNoticeShown) {
-      const proceed = await confirm({
-        title: 'Transcription is off',
-        description: `${name} won't have this call's memory. It will only hear what you say to it.`,
-        confirmLabel: 'Continue',
-      });
-      if (!proceed) return;
-      roomActor.send({ type: 'VOICE_AGENT_MEMORY_NOTICE_SHOWN', agent: agent.identity });
-    }
-    send(command);
   };
 
   return (
@@ -86,8 +71,8 @@ export function ColleagueControl({
           handleAiButtonClick({
             hasPendingRequestFromOther: state.hasPendingRequestFromOther,
             isControlledByOther: state.isControlledByOther,
-            onRequestControl: () => void take('ask'),
-            onToggleAIAssistant: () => (state.isController ? send('stop') : void take('talk')),
+            onRequestControl: () => send('ask'),
+            onToggleAIAssistant: () => send(state.isController ? 'stop' : 'talk'),
           })
         }
         data-track-category='CALLS'
@@ -113,7 +98,6 @@ export function ColleagueControl({
           trackMetadata={{ callId, agent: agent.identity }}
         />
       )}
-      <ConfirmDialog />
     </>
   );
 }

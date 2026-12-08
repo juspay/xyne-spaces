@@ -218,8 +218,6 @@ function syncBackgroundEffect(
 export interface VoiceAgentControlState {
   controller: { id: string; name: string } | null;
   request: { requesterId: string; requesterName: string } | null;
-  /** This person already saw the "no call memory" notice in this call (transcription off). */
-  memoryNoticeShown?: boolean;
 }
 
 export interface RoomContext {
@@ -432,7 +430,6 @@ export type RoomMachineEvent =
       controller: { id: string; name: string } | null;
     }
   | { type: 'VOICE_AGENT_REQUEST'; agent: string; request: VoiceAgentControlState['request'] }
-  | { type: 'VOICE_AGENT_MEMORY_NOTICE_SHOWN'; agent: string }
   | {
       type: 'VOICE_AGENT_COMMAND';
       agent: string;
@@ -2711,25 +2708,7 @@ export const roomMachine = setup({
           actions: assign({
             voiceAgents: ({ context, event }) => ({
               ...context.voiceAgents,
-              [event.agent]: {
-                ...context.voiceAgents[event.agent],
-                controller: event.controller,
-                request: null,
-              },
-            }),
-          }),
-        },
-        // Kept with the room's other per-call state, so it holds for the whole call.
-        VOICE_AGENT_MEMORY_NOTICE_SHOWN: {
-          actions: assign({
-            voiceAgents: ({ context, event }) => ({
-              ...context.voiceAgents,
-              [event.agent]: {
-                controller: null,
-                request: null,
-                ...context.voiceAgents[event.agent],
-                memoryNoticeShown: true,
-              },
+              [event.agent]: { controller: event.controller, request: null },
             }),
           }),
         },
@@ -2738,7 +2717,6 @@ export const roomMachine = setup({
             voiceAgents: ({ context, event }) => ({
               ...context.voiceAgents,
               [event.agent]: {
-                ...context.voiceAgents[event.agent],
                 controller: context.voiceAgents[event.agent]?.controller ?? null,
                 request: event.request,
               },
