@@ -321,6 +321,7 @@ const CanvasPanel = (): ReactElement => {
           mutators.canvas.create({
             id: newCanvasId,
             title: `${originalCanvas.title} (Copy)`,
+            // A copy keeps its location without automatically sharing its content.
             content: originalCanvas.content as ReadonlyJSONValue,
             visibility: originalCanvas.visibility,
             ...(originalCanvas.channelId ? { channelId: originalCanvas.channelId } : {}),

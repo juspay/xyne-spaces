@@ -423,6 +423,7 @@ export const useCanvasVersionCopy = <TVersion extends CopyableCanvasVersion>({
           mutators.canvas.create({
             id: newCanvasId,
             title,
+            // A copy keeps its location without automatically sharing its content.
             content: version.content as ReadonlyJSONValue,
             ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
             ...(canvas.channelId ? { channelId: canvas.channelId } : {}),

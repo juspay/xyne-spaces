@@ -9537,7 +9537,7 @@ export function createMutators(
             });
           }
 
-          // Add creator as participant with OWNER role
+          // Add only the creator; preserving a copy's channel does not grant channel access.
           await tx.mutate.canvas_participants.insert({
             workspaceId: authData.workspaceId,
             id: participantId,
@@ -9548,6 +9548,7 @@ export function createMutators(
             updatedAt: now,
             ...(connectId ? { canvasConnectId: connectId } : {}),
           });
+
           asyncTasks.push(async () => {
             try {
               logger.info('analytics_event', {

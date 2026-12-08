@@ -6240,7 +6240,7 @@ export const mutators = defineMutators({
           });
         }
 
-        // Add creator as participant with OWNER role
+        // Add only the creator; preserving a copy's channel does not grant channel access.
         await tx.mutate.canvas_participants.insert({
           workspaceId: ctx.workspaceId,
           id: participantId,
