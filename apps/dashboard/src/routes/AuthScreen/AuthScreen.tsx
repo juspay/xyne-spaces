@@ -43,6 +43,7 @@ const AuthScreen = (): ReactElement | null => {
     workspaces,
     isSelectingWorkspace,
     isCreatingOrg,
+    isSubmittingCreateOrg,
     isLoggingInToWorkspace,
     user,
     userExistsButRemoved,
@@ -730,12 +731,12 @@ const AuthScreen = (): ReactElement | null => {
 
                   <button
                     type='submit'
-                    disabled={isLoading || !orgName.trim() || !workspaceName.trim()}
+                    disabled={isSubmittingCreateOrg || !orgName.trim() || !workspaceName.trim()}
                     className='w-full py-2.5 bg-black text-white font-medium rounded-lg hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
                     data-track-category='Auth'
                     data-track-name='CreateOrganization'
                   >
-                    {isLoading ? 'Creating...' : 'Create Organization'}
+                    {isSubmittingCreateOrg ? 'Creating...' : 'Create Organization'}
                   </button>
 
                   {workspaces.length > 0 && (

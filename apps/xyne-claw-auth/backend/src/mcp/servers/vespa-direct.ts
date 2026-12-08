@@ -15,6 +15,8 @@
  * aclConditionForSchema() in sync with any backend ACL/schema change.
  */
 
+import { openCanvasChunks } from "../../services/canvasContent.js";
+
 // ── Rank profiles ─────────────────────────────────────────────────────────────
 // Mirrors the backend RankProfile enum (backend/src/vespa/src/types.ts):
 //   RankProfile.nativeRank === "default_native"
@@ -770,6 +772,7 @@ export async function queryDirect(
     if (e instanceof Error) (e as Error & { executedYql?: string }).executedYql = safeYql;
     throw e;
   }
+  await openCanvasChunks(raw, workspaceId);
   const root = (raw["root"] ?? {}) as Record<string, unknown>;
   const rootFields = (root["fields"] ?? {}) as Record<string, unknown>;
   const totalCount = typeof rootFields["totalCount"] === "number" ? rootFields["totalCount"] : undefined;

@@ -159,7 +159,6 @@ export const CanvasAttachmentModal: React.FC<CanvasAttachmentModalProps> = ({
               data-track-name='Insert_Canvas_Link'
               data-track-metadata={JSON.stringify({
                 canvasId: selectedCanvas?.id,
-                title: selectedCanvas?.title,
               })}
             >
               Insert

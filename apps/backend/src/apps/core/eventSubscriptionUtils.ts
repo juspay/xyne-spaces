@@ -4,6 +4,7 @@ import { BaseAppEvent } from '@/apps/types';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
+import type { CanvasRefs } from '@/utils/canvasRef';
 import { decrypt } from '@/services/encryptionService';
 import { prepareAppWebhookDispatch } from './appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
@@ -26,6 +27,7 @@ export async function sendWebhookNotification(
     webhookUrl: string,
     event: BaseAppEvent,
     signingSecret: string,
+    canvasRefs?: CanvasRefs,
 ): Promise<ExternalResponse> {
     // Sealed fields (message content, file names, call titles) go out as the values they hold:
     // ciphertext the egress proxy opens inside its seal, or the text when nothing is encrypted.
@@ -42,7 +44,13 @@ export async function sendWebhookNotification(
     // signs and seals the event to the proxy's key, so only the proxy can read it or see
     // where it goes. Internal targets (trusted in-cluster pods) stay direct.
     if (config.internal.transitProxyEgressUrl && !isInternal) {
-        return deliverViaEgressProxy(url, payload, signingSecret, event);
+        return deliverViaEgressProxy(url, payload, signingSecret, event, canvasRefs);
+    }
+    // `{{canvasRef:…}}` is filled in only by the egress proxy; the backend can't.
+    // TODO(claw-enc): the only internal target, claw-auth, ignores CALL_SUMMARY_READY today. If it
+    // starts using it, send an empty summary and let it read the canvas by canvasId.
+    if (canvasRefs) {
+        throw new Error('An encrypted canvas can be delivered only through the egress transit proxy');
     }
 
     try {
@@ -89,8 +97,10 @@ async function deliverViaEgressProxy(
     payload: string,
     signingSecret: string,
     event: BaseAppEvent,
+    canvasRefs?: CanvasRefs,
 ): Promise<ExternalResponse> {
     const { sealed } = await getEncryptionProvider().sealEvent({
+        ...(canvasRefs ? { canvasRefs: canvasRefs.refs, canvasRefNonce: canvasRefs.nonce } : {}),
         proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
         body: payload,
         ...('workspaceId' in event.payload && event.payload.workspaceId ? { workspaceId: event.payload.workspaceId } : {}),
@@ -104,8 +114,10 @@ async function deliverViaEgressProxy(
         signal: AbortSignal.timeout(config.internal.transitProxyEgressTimeoutMs),
     });
     const text = await response.text().catch(() => '');
+    // a reply may echo the canvas text the proxy put in; keep it out of errors and logs.
+    const shown = (body: unknown) => (canvasRefs ? 'withheld, the event carried canvas text' : typeof body === 'string' && body ? body : 'no body');
     if (!response.ok) {
-        throw new Error(`Egress transit proxy refused the delivery with status ${response.status}: ${text || 'no body'}`);
+        throw new Error(`Egress transit proxy refused the delivery with status ${response.status}: ${shown(text)}`);
     }
     const result = (JSON.parse(text) as { status?: unknown; body?: unknown });
     const status = typeof result.status === 'number' ? result.status : 0;

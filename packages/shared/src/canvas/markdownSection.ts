@@ -1,11 +1,15 @@
-import { AppError } from '@/middleware/errorHandler';
-
 interface MarkdownSection {
   start: number;
   end: number;
   level: number;
   heading: string;
 }
+
+export type SectionAction = 'replace_section' | 'insert_section' | 'remove_section';
+
+/** Callers map `status` to their own HTTP error. */
+const sectionError = (status: number, message: string): Error & { status: number } =>
+  Object.assign(new Error(message), { status });
 
 function normalizedHeading(value: string): string {
   return value.trim().replace(/^#{1,6}\s+/, '').trim().toLocaleLowerCase();
@@ -38,29 +42,29 @@ function sections(markdown: string): MarkdownSection[] {
 /** Edits one heading's section of any SDLC artifact's markdown. */
 export function mutateMarkdownSection(input: {
   markdown: string;
-  action: 'replace_section' | 'insert_section' | 'remove_section';
+  action: SectionAction;
   heading: string;
-  sectionMarkdown?: string;
+  sectionMarkdown?: string | undefined;
 }): string {
   const matches = sections(input.markdown).filter(
-    section => normalizedHeading(section.heading) === normalizedHeading(input.heading)
+    section => normalizedHeading(section.heading) === normalizedHeading(input.heading),
   );
   if (matches.length !== 1) {
-    throw new AppError(
+    throw sectionError(
+      409,
       matches.length === 0
         ? `[SECTION_NOT_FOUND] Section not found: ${input.heading}`
         : `[SECTION_AMBIGUOUS] Section heading is not unique: ${input.heading}`,
-      409
     );
   }
   const target = matches[0]!;
   const lines = input.markdown.split('\n');
   const replacement = input.sectionMarkdown?.trim();
   if (input.action !== 'remove_section') {
-    if (!replacement) throw new AppError('Section Markdown is required', 400);
+    if (!replacement) throw sectionError(400, 'Section Markdown is required');
     const replacementHeading = sections(replacement)[0];
     if (!replacementHeading || replacementHeading.start !== 0) {
-      throw new AppError('Section Markdown must start with a Markdown heading', 400);
+      throw sectionError(400, 'Section Markdown must start with a Markdown heading');
     }
   }
   const replacementLines = replacement?.split('\n') ?? [];

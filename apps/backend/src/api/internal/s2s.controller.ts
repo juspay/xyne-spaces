@@ -5,32 +5,27 @@ import type { ZodError } from 'zod';
 import { ChatController } from '@/apps/controllers/chatController';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
-import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion } from '@/claw/serviceAuth';
 import { handleAutoDraftCallback } from '@/controllers/autodraftCallback.handler';
 import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
 import { handleDeskReportCallback } from '@/controllers/deskReportCallback.handler';
 import { handleDeskThreadCanvasCallback } from '@/controllers/deskThreadCanvasCallback.handler';
 import { DatabaseClient } from '@/database/client';
-import { ContractError, controller, type CheckInput } from '@/framework/api';
+import { ContractError, controller } from '@/framework/api';
 import { addReactionAsUser } from '@/services/reactionService';
 import { coerceTwinReplyDraft, createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
+import type { BlockNoteBlock } from '@/types/blockNoteTypes';
+import { replaceBlocksDiff } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
+import { getServerEditor, YSweetHttpError } from '@/utils/ysweetUtils';
 import { s2sKey } from './sdlc.controller';
+import { clawService } from './clawService';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, /internal/content/..., the ──────
 // ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY) and ──
 // ─── the same answers. The bodies can carry message plaintext: never log them. ──────────────────
 
 const options = { checks: { s2sKey } };
-
-/** claw-auth's signed service assertion (claw/serviceAuth.ts): the Claw routes take no shared key. */
-async function clawService(input: CheckInput<unknown>): Promise<void> {
-  const result = await verifyServiceAssertion(input.headers[SERVICE_ASSERTION_HEADER], input.route.method, input.route.path, ['xyne-claw-auth']);
-  if (!result.ok) {
-    throw new ContractError(result.status, { error: result.status === 503 ? 'Service unavailable' : 'Unauthorized' });
-  }
-}
 
 const clawOptions = { checks: { clawService } };
 
@@ -135,8 +130,9 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
     if (!isComposeTemplateName(template)) {
       throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: unknown compose template`, index });
     }
+    let built: string;
     try {
-      results.push(runComposeTemplate(template, inputs));
+      built = runComposeTemplate(template, inputs);
     } catch (error) {
       // The input paths of a shape mismatch; otherwise the template refused inputs of the
       // right shape (a forward edit of content that is not a forward). Never the error's own
@@ -148,9 +144,32 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
         : `template ${template} cannot be built from these inputs`;
       throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: ${message}`, index });
     }
+    results.push(template === 'callSummary' || template === 'canvasMarkdown' ? await withLiveDocUpdate(built, inputs) : built);
   }
   return { results };
 });
+
+/**
+ * callSummary's or canvasMarkdown's output plus `update`: the live doc's change to its markdown's blocks (Yjs v1,
+ * base64), for the encryption service to encrypt. Without it the summary reaches the doc through
+ * an editor's browser.
+ */
+async function withLiveDocUpdate(built: string, inputs: unknown): Promise<string> {
+  const { canvasId } = inputs as { canvasId?: unknown };
+  if (typeof canvasId !== 'string') return built;
+  try {
+    const summary = JSON.parse(built) as { markdown: string };
+    const blocks = await getServerEditor().tryParseMarkdownToBlocks(summary.markdown);
+    const { diff } = await replaceBlocksDiff(canvasId, blocks as BlockNoteBlock[]);
+    return JSON.stringify({ ...summary, update: Buffer.from(diff).toString('base64') });
+  } catch (error) {
+    logger.warn('[compose-batch] canvas markdown without a live doc update', {
+      canvasId,
+      error: error instanceof YSweetHttpError ? error.message : (error as Error | null)?.name,
+    });
+    return built;
+  }
+}
 
 /** POST /internal/getOrCreateDm: the DM channel between `userId` and `targetUserId`. */
 export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, options, async ({ body }) => {

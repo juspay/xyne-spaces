@@ -1686,10 +1686,10 @@ export class CallRepository {
   async findSummaryCanvas(
     canvasId: string,
     workspaceId: string | null
-  ): Promise<{ id: string; content: Prisma.JsonValue } | null> {
+  ): Promise<{ id: string; workspaceId: string; content: Prisma.JsonValue } | null> {
     return DatabaseClient.getInstance().canvas.findFirst({
       where: { id: canvasId, ...(workspaceId ? { workspaceId } : {}) },
-      select: { id: true, content: true },
+      select: { id: true, workspaceId: true, content: true },
     });
   }
 
