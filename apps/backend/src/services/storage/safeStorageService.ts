@@ -17,10 +17,11 @@ import type {
 import { createWriteStream } from 'fs';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import { config } from '@/config/env';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { clientFileCaller, isUnencryptedFileWrite } from '@/middleware/clientFileEncryption';
 import { getEncryptionProvider, type TransitCaller } from '@/services/encryption';
-import { collect, MAX_HEADER_LENGTH, openFileForTransit, openFileRangeForTransit, sealFile } from './fileContainerStream';
+import { collect, MAX_HEADER_LENGTH, openFile, openFileForTransit, openFileRangeForTransit, sealFile } from './fileContainerStream';
 import { FILE_CHUNK_OVERHEAD, filePlaintextLength, parseFileHeader, type FileContainerHeader } from '@xyne/shared';
 
 /** Custom-metadata keys that say how an object is encrypted. */
@@ -142,13 +143,12 @@ export class SafeStorageService implements StorageService {
   async getObject(path: string): Promise<ObjectRead | null> {
     const stored = await this.storedAs(path);
     if (stored.kind !== 'container') return this.inner.getObject(path, csekKey(stored));
-    const caller = readerCaller(path);
+    const caller = containerReader(path);
     const read = await this.inner.getObject(path);
     if (!read) return null;
     // The size GCS reports is the stored container's, not the file's.
     const info = { ...read.info, size: undefined };
-    const stream = openFileForTransit(read.stream as AsyncIterable<Buffer>, { workspaceId: requireWorkspaceId(), caller });
-    return { info, stream };
+    return { info, stream: openForReader(read.stream as AsyncIterable<Buffer>, caller) };
   }
 
   async moveFile(sourcePath: string, destinationPath: string): Promise<void> {
@@ -218,11 +218,8 @@ export class SafeStorageService implements StorageService {
   }
 
   private async openContainer(path: string): Promise<Readable> {
-    const caller = readerCaller(path);
-    return openFileForTransit((await this.inner.createReadStream(path)) as AsyncIterable<Buffer>, {
-      workspaceId: requireWorkspaceId(),
-      caller,
-    });
+    const caller = containerReader(path);
+    return openForReader((await this.inner.createReadStream(path)) as AsyncIterable<Buffer>, caller);
   }
 
   /**
@@ -293,6 +290,21 @@ function readerCaller(path: string): TransitCaller {
   const caller = clientFileCaller();
   if (!caller) throw new Error(`Encrypted file can only be read by a client that decrypts it: ${path}`);
   return caller;
+}
+
+/**
+ * Who reads a whole container: a clientFileEncryption request (under its transit key), or, while
+ * client encryption is off (clients send and get files as plaintext), anyone, as plaintext (null).
+ */
+function containerReader(path: string): TransitCaller | null {
+  if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return clientFileCaller();
+  return readerCaller(path);
+}
+
+/** A stored container for `caller`'s transit key, or as plaintext when there is no caller. */
+function openForReader(source: AsyncIterable<Buffer>, caller: TransitCaller | null): Readable {
+  const workspaceId = requireWorkspaceId();
+  return caller ? openFileForTransit(source, { workspaceId, caller }) : openFile(source, { workspaceId });
 }
 
 /** New files go under their workspace's storage key, so a write without a workspace fails. */

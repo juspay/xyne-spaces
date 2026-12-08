@@ -264,6 +264,18 @@ export function openFileForTransit(source: Source, options: OpenOptions): Readab
   }, (err) => destroySource(source, err));
 }
 
+/** A stored container (`source`) as its plaintext, for a reader while client encryption is off. */
+export function openFile(source: Source, options: { workspaceId: string }): Readable {
+  return produce(async (write) => {
+    const container = await readContainer(source);
+    const header = Buffer.from(container.header.bytes).toString('base64');
+    for await (const batch of batches(container.chunks)) {
+      const opened = await getEncryptionProvider().openFileChunks({ workspaceId: options.workspaceId, header, chunks: batch });
+      for (const chunk of opened.chunks) await write(chunk);
+    }
+  }, (err) => destroySource(source, err));
+}
+
 export type OpenRangeOptions = OpenOptions & {
   /** The stored container's header (`source` holds only chunk bytes). */
   header: FileContainerHeader;
