@@ -17,6 +17,7 @@ import type { User } from '@xyne/shared/machines';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
 import { cssVar, tileGlyph, tileGradient, type TileGradient } from '@/src/design-system';
+import { useAuth } from '@/src/contexts/AuthContext';
 import { openCreateChannelScreen } from '@/src/features/create-channel';
 import {
   PERSON_ROW_HEIGHT,
@@ -25,12 +26,12 @@ import {
   usePeopleHeaderBaseHeight,
 } from '@/src/features/people-picker';
 import { useFlag } from '@/src/flags';
+import { useDmPickerSearch } from '@/src/hooks/useDmPickerSearch';
 import { avatarRadius } from '@/src/ui/avatar/avatar.geometry';
 import { BlurTarget } from '@/src/ui/chrome-blur';
 import { haptics } from '@/src/utils/haptics';
 
 import { useCloseFlow } from '../hooks/use-close-flow';
-import { useMessagePeople } from '../hooks/use-message-people';
 import { useOpenDm } from '../hooks/use-open-dm';
 
 /** Space between the header and the first row. */
@@ -45,6 +46,8 @@ const keyExtractor = (person: User): string => person.id;
 // position after one lands.
 const getFixedItemSize = (): number => PERSON_ROW_HEIGHT;
 const GROUP_HREF = '/new-message/group' as Href;
+/** The people you message most, then others; searching reaches the rest. */
+const PEOPLE_LIMIT = 50;
 
 /**
  * Starting a conversation. A tap on a person opens the DM with them; the rows
@@ -61,12 +64,13 @@ export function NewMessageScreen(): ReactElement {
   const headerBaseHeight = usePeopleHeaderBaseHeight();
   const closeFlow = useCloseFlow();
   const canCreateChannel = useFlag('ui.createChannel');
+  const selfId = useAuth().user?.user_id;
 
   const [query, setQuery] = useState('');
   // Searching every user on each keystroke can lag behind fast typing on a
   // big workspace; the field stays responsive and the list catches up.
   const deferredQuery = useDeferredValue(query);
-  const people = useMessagePeople(deferredQuery);
+  const people = useDmPickerSearch(deferredQuery, PEOPLE_LIMIT, selfId);
   const searching = deferredQuery.trim().length > 0;
   const { openDm, pendingId } = useOpenDm();
 
