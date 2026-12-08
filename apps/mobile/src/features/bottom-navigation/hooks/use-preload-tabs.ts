@@ -13,8 +13,8 @@ type TabPreloader = {
  * `BottomTabView` is lazy by default: the first `navigate` to a tab mounts that
  * screen's whole tree inside the same React commit that changes the tab state,
  * so the bar cannot paint the new tab until the destination has rendered.
- * React Navigation's `preload` puts the route in `state.preloadedRouteKeys`,
- * which renders it inactive and *unfrozen*; the later switch is then only an
+ * The navigator's `preload` adds the route to state marked `isPreloaded`, which
+ * renders it inactive and *unfrozen*; the later switch is then only an
  * `activityState` flip.
  *
  * Work is deferred past the first frame and spread one route per frame, so
