@@ -99,7 +99,7 @@ async function resolveAgentBot(orgId: string | undefined, agentSlug: string | un
 // Channel picker proxy. Two auth paths:
 //   1. User has a Spaces MCP connection → use their token with /api/query
 //      (ACL-scoped to what they can see).
-//   2. No user session → as the agent's bot, GET /api/claw-agents/bot/channel/list
+//   2. No user session → as the agent's bot, GET /api/apps/channel/list
 //      (agent token, no user session needed).
 router.get("/channels", async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
@@ -178,7 +178,7 @@ router.get("/channels", async (req: Request, res: Response) => {
     return;
   }
 
-  // Path 2: no user session — list channels as the agent's bot (/api/claw-agents/bot/channel/list)
+  // Path 2: no user session — list channels as the agent's bot (/api/apps/channel/list)
   const workspaceHint = requestWorkspaceHint(req);
   const bot = await resolveAgentBot(orgId, agentSlug, workspaceHint ?? null).catch((err) => {
     log.error("[spaces/channels] failed to resolve the agent bot:", err);
