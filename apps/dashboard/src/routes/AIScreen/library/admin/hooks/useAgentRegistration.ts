@@ -58,11 +58,11 @@ export function useAgentRegistration(onChanged: () => void): AgentRegistration {
     queryFn: listWorkspaceClawAgentIds,
     staleTime: 30_000,
   });
-  const registeredIds = useMemo(
-    () => new Set(workspaceAgents.data ?? []),
-    [workspaceAgents.data],
+  const registeredIds = useMemo(() => new Set(workspaceAgents.data ?? []), [workspaceAgents.data]);
+  const isRegistered = useCallback(
+    (agentId: string): boolean => registeredIds.has(agentId),
+    [registeredIds],
   );
-  const isRegistered = useCallback((agentId: string): boolean => registeredIds.has(agentId), [registeredIds]);
 
   const start = useCallback(
     (agent: Agent): void => {

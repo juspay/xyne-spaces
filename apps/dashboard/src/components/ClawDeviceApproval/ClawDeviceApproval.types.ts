@@ -10,4 +10,9 @@ export interface ClawDeviceApprovalProps {
   className?: string | undefined;
 }
 
-export type ClawDeviceApprovalStatus = 'idle' | 'approving' | 'sending' | 'sent' | ClawApprovalFailure;
+export type ClawDeviceApprovalStatus =
+  | 'idle'
+  | 'approving'
+  | 'sending'
+  | 'sent'
+  | ClawApprovalFailure;
