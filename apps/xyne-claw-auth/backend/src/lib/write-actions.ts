@@ -69,7 +69,7 @@ function parseGatewayActionTarget(serverType: string): { serviceName: string; ba
 export interface WriteActionAgentContext {
   /** Claw agent (prisma.agent.id) whose run queued the write. The Spaces-session
    *  server types (xyne-spaces, xyne-dashboard) act through this agent's
-   *  on-behalf-of token; without it they fail closed. */
+   *  app token (as its bot); without it they fail closed. */
   clawAgentId?: string | null;
   workspaceId?: string | null;
 }
@@ -194,7 +194,7 @@ export async function executeWriteAction(
     let credentials: Record<string, unknown>;
     let instance: string | undefined;
     if (AMBIENT_USER_CREDENTIAL_SERVER_TYPES.has(serverType)) {
-      // The run's agent acting for the approving user (on-behalf-of agent
+      // The run's agent as its bot (the agent's app
       // token). No agent in context, or Spaces refuses → no connection.
       const { resolveAgentSpacesAuth } = await import("../surfaces/spaces/user-auth.js");
       const live = await resolveAgentSpacesAuth({
@@ -211,7 +211,7 @@ export async function executeWriteAction(
           url: CONFIG.spacesInternalUrl,
           agentToken: live.agentToken,
           workspaceId: live.workspaceId,
-          principalId: live.principalId,
+          agentAppId: live.appId,
           clawAgentId: agentContext.clawAgentId,
           userId,
         };

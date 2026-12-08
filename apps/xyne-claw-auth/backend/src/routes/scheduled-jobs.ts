@@ -1393,7 +1393,7 @@ router.post("/:id/result", requireRuntime, revealAnswerBody, async (req: Request
   let resultText = payload.result ?? "";
   try {
     // No request here (job-owner session at fire time): see the note above.
-    // The job's agent acting for its creator (on-behalf-of agent token —
+    // The job's agent as its bot (the agent's app token —
     // works via a stored delegation; null → the DB-lookup fallback below).
     const senderAuth = row.userId
       ? await resolveAgentSpacesAuth({

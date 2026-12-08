@@ -1094,7 +1094,7 @@ router.use("/:sessionId/actions", requireRuntime, requireSessionToken);
 /**
  * Whether this session's Spaces calls are served in app mode, by xyne-spaces-app-tools
  * acting as the agent's bot instead of the user's xyne-spaces server: automation runs.
- * Others reach Spaces as the user, through the agent's on-behalf-of token.
+ * Others reach Spaces as the agent's bot, through its app token.
  * The swap applies only when the bot's app token resolves AND the app-tools server row
  * exists — otherwise it would strip Spaces access and silently break the run.
  * Shared by the listing and by /mcp/call + /actions/sign, which route the runner's
@@ -1246,7 +1246,7 @@ async function buildMcpResolutionEntries(args: {
 
   // Virtual xyne-spaces entry: when claw-auth can call Spaces (its service key
   // is set) the user can use Spaces tools without ever clicking "Connect" —
-  // the run's agent acts for them with an on-behalf-of agent token. Only add when there's
+  // the run's agent acts as its bot with its app token. Only add when there's
   // no existing user/global row for xyne-spaces (else we'd duplicate).
   // Skipped under the automation app-mode swap — Spaces is served by
   // xyne-spaces-app-tools for those runs.

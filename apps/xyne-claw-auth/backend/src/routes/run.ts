@@ -366,7 +366,7 @@ internalRouter.get(
     }
 
     // The run's agent (from the session token's app id) acting for the run's
-    // user: on-behalf-of agent token only (no stored app token).
+    // user: the agent's 10-minute app token only (nothing stored).
     const agent = token.appid ? await agentRepository.findBySpacesAppId(token.appid).catch(() => null) : null;
     const live = agent
       ? await resolveAgentSpacesAuth({ clawAgentId: agent.id, userId: token.uid, caller: "webhook" })

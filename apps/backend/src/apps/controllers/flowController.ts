@@ -9,7 +9,7 @@ import { decrypt } from '@/services/encryptionService';
 import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
 import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
 import { incomingWebhookController } from './incomingWebhookController';
-import { findPrincipal, isActive } from '@/claw/principals';
+import { findAgentInstall, isAgentBotUser } from '@/claw/agentApps';
 import { postAgentFlowAction } from '@/claw/events';
 import {
   validateActionRequest,
@@ -175,21 +175,13 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     };
     // Serialize exactly once: the HMAC must cover the same bytes fetch sends.
     const body = JSON.stringify(appPayload);
-    // A card posted by a Claw agent carries its principal id: send the click
-    // to that agent, only when it is active in the clicking user's workspace.
-    const principal = await findPrincipal(appId);
+    // A card posted by a Claw agent (an app with an AGENT bot): send the click to claw-auth
+    // with a Spaces-signed event token naming the clicking user, never the app HMAC.
+    const agent = userId ? await findAgentInstall(appId, workspaceId) : null;
     let appResponse: globalThis.Response;
-    if (principal) {
-      if (!isActive(principal) || principal.workspaceId !== workspaceId || !userId) {
-        throw flowError(
-          404,
-          'NOT_FOUND',
-          `Agent not available: ${appId}`,
-          'This agent is no longer available in this workspace.'
-        );
-      }
-      logger.info('[FLOW-ACTION] Calling Claw agent', { principalId: principal.id, actionId, type, messageId });
-      appResponse = await postAgentFlowAction(principal, userId, body);
+    if (agent) {
+      logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });
+      appResponse = await postAgentFlowAction(agent, userId!, body);
     } else {
       // 4. Look up the installed app to get its webhook/action URL. Multiple InstalledApps
       // rows can exist for the same appId (one per workspace) and only some carry a
@@ -205,6 +197,10 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
       });
       if (!installedApp?.webhookUrl) {
         throw flowError(502, 'MISCONFIGURED', `No webhook URL configured for app: ${appId}`);
+      }
+      // A disabled Claw agent: never fall back to the app webhook for it.
+      if (await isAgentBotUser(installedApp.userId)) {
+        throw flowError(404, 'NOT_FOUND', `Agent not available: ${appId}`, 'This agent is no longer available in this workspace.');
       }
 
       // Flow actions are sent to the same app webhook as ordinary Spaces

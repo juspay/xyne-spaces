@@ -26,7 +26,7 @@ import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js"
 import { runFor } from "../lib/run-control.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
-import { findPrincipalById } from "../lib/spaces-agent-client.js";
+import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
 import type { FlowDefinition } from "xyne-claw-shared";
@@ -2862,38 +2862,33 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
 
 router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, handleFlowAction);
 
-// ── Agent principals: clicks on cards a Claw agent posted ────────────────────
+// ── Claw agents: clicks on cards an agent posted ────────────────────────────
 // Spaces sends these straight here (not via the app webhook proxy) with an
 // event token: signed by Spaces, single use, naming the user who clicked (sub)
 // and binding the exact body. Mounted without a service gate (http/routes.ts).
 async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const principalId = String(req.params["principalId"] ?? "");
+  const appId = String(req.params["appId"] ?? "");
   const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
-  const ev = await verifySpacesEvent(req.headers[EVENT_HEADER], principalId, rawBody);
+  const ev = await verifySpacesEvent(req.headers[EVENT_HEADER], appId, rawBody);
   if (typeof ev === "string" || ev.purpose !== FLOW_ACTION_PURPOSE) {
-    log.warn(`[flow-action/agent] click token rejected (${typeof ev === "string" ? ev : "wrong purpose"}) principal=${sanitizeForLog(principalId)}`);
+    log.warn(`[flow-action/agent] click token rejected (${typeof ev === "string" ? ev : "wrong purpose"}) app=${sanitizeForLog(appId)}`);
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
   }
   if (!(await claimEventJti(ev.jti))) {
-    log.warn(`[flow-action/agent] click token replayed principal=${sanitizeForLog(principalId)}`);
+    log.warn(`[flow-action/agent] click token replayed app=${sanitizeForLog(appId)}`);
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
   }
   // The clicking user in the body must be the token's.
   const bodyUserId = (req.body as Partial<ActionRequest> | undefined)?.context?.userId;
   if (bodyUserId !== ev.spacesUserId) {
-    log.warn(`[flow-action/agent] body user does not match the click token principal=${sanitizeForLog(principalId)}`);
+    log.warn(`[flow-action/agent] body user does not match the click token app=${sanitizeForLog(appId)}`);
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
   }
-  const principal = await findPrincipalById(principalId).catch(() => null);
-  if (!principal || principal.status !== "ACTIVE" || principal.workspaceId !== ev.workspaceId) {
-    res.status(404).json({ type: "error", message: "This agent is no longer available." } satisfies AppActionResponse);
-    return;
-  }
-  const agent = await prisma.agent.findUnique({ where: { id: principal.clawAgentId }, select: { slug: true } });
-  if (!agent) {
+  const agent = await prisma.agent.findUnique({ where: { spacesAppId: appId }, select: { id: true, slug: true } });
+  if (!agent || !(await findAgentInstall(agent.id, ev.workspaceId).catch(() => null))) {
     res.status(404).json({ type: "error", message: "This agent is no longer available." } satisfies AppActionResponse);
     return;
   }
@@ -2903,7 +2898,7 @@ async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunct
 }
 
 const agentRouter = Router();
-agentRouter.post("/:principalId/action", verifyAgentFlowClick, (req: Request, res: Response) =>
+agentRouter.post("/:appId/action", verifyAgentFlowClick, (req: Request, res: Response) =>
   // Posting during this click (and its follow-up work) uses the token's workspace.
   flowWorkspace.run((res.locals["spacesEvent"] as { workspaceId: string }).workspaceId, () => handleFlowAction(req, res)),
 );

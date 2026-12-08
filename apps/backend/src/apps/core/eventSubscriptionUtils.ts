@@ -9,7 +9,7 @@ import { prepareAppWebhookDispatch } from './appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import crypto from 'crypto';
 import { repositories } from '@/database/repositories';
-import { agentPrincipalsForUsers, dispatchAgentEvent } from '@/claw/events';
+import { agentInstallsForUsers, dispatchAgentEvent } from '@/claw/events';
 
 const installedAppsRepository = new InstalledAppsRepository();
 
@@ -130,21 +130,25 @@ export async function handleEventSubscriptionsForUsers(
 
     const senderUserId = 'userId' in event.payload ? event.payload.userId : undefined;
 
-    // Claw agents (first-party principals): delivered to claw-auth with a Spaces-signed,
-    // body-bound event token instead of an app webhook + per-app secret.
+    // Claw agents (apps with an AGENT bot): delivered to claw-auth with a Spaces-signed,
+    // body-bound event token (claw/events.ts), never the app webhook + signing secret.
+    const agentUserIds = new Set<string>();
     try {
-        const agents = (await agentPrincipalsForUsers(userIds)).filter((p) => p.botUserId !== senderUserId);
-        agents.map(async (principal) => {
-            try {
-                await dispatchAgentEvent(principal, event);
-            } catch (error) {
-                logger.error('Failed to deliver event to Claw agent', {
-                    principalId: principal.id,
-                    eventType: event.eventType,
-                    error: error instanceof Error ? error.message : String(error),
-                });
-            }
-        });
+        const agents = await agentInstallsForUsers(userIds);
+        for (const agent of agents) agentUserIds.add(agent.botUserId);
+        agents
+            .filter((agent) => agent.botUserId !== senderUserId)
+            .map(async (agent) => {
+                try {
+                    await dispatchAgentEvent(agent, event);
+                } catch (error) {
+                    logger.error('Failed to deliver event to Claw agent', {
+                        appId: agent.appId,
+                        eventType: event.eventType,
+                        error: error instanceof Error ? error.message : String(error),
+                    });
+                }
+            });
     } catch (error) {
         logger.error('Failed to resolve Claw agent recipients', {
             eventType: event.eventType,
@@ -152,7 +156,10 @@ export async function handleEventSubscriptionsForUsers(
         });
     }
 
-    const installedAppsWithWebhooks = await installedAppsRepository.findWithWebhooksByUserIds(userIds);
+    // Normal apps only: an agent never gets the HMAC webhook, even with an old webhookUrl set.
+    const installedAppsWithWebhooks = await installedAppsRepository.findWithWebhooksByUserIds(
+        userIds.filter((id) => !agentUserIds.has(id)),
+    );
 
     const appsWithValidWebhooks = installedAppsWithWebhooks.filter(
         app => app.webhookUrl && isValidUrl(app.webhookUrl)

@@ -123,7 +123,6 @@ import { authenticateSdk } from '@/middleware/sdkAuth';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
 // import { decodeDraftContext, type DraftResult } from '@/services/proactivity/dispatch';
 import { clawAgentRoutes } from '@/claw/routes';
-import { agentQueryRoutes } from '@/claw/agentQuery';
 
 
 export class App {
@@ -298,10 +297,8 @@ export class App {
     this.app.use('/api/app-management', appManagementRoutes);
     // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
 
-    // Claw agents as first-party principals (claw/routes.ts): grants, and agent tokens for claw-auth.
+    // Claw agents (apps with an AGENT bot, claw/routes.ts): install, short-lived tokens and directory for claw-auth.
     this.app.use('/api/claw-agents', clawAgentRoutes);
-    // Read queries for Claw agents acting for a user: per-model scopes, user's own ACL (claw/agentQuery.ts).
-    this.app.use('/api/agent-query', authMiddleware.authenticate, agentQueryRoutes);
 
     // /api/internal/{postAsUser,reactAsUser,content/*,getOrCreateDm,twin-reply-draft,conversation-access}
     // and the email auto-draft, desk report and desk canvas callbacks are typed (api/internal/s2s.controller.ts).

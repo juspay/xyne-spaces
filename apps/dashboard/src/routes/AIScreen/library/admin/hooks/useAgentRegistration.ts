@@ -3,8 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { registerAgentInSpaces, uploadAgentPicture } from '@/services/claw/clawAdminService';
-import { getClawAgentBySlug } from '@/services/claw/clawAdminService';
-import { listWorkspaceClawAgents } from '@/services/claw/clawAgentPrincipalsService';
+import { getClawAgentBySlug, listWorkspaceClawAgentIds } from '@/services/claw/clawAdminService';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 
 export type RegistrationStep = 'register' | 'upload' | 'done';
@@ -56,11 +55,11 @@ export function useAgentRegistration(onChanged: () => void): AgentRegistration {
 
   const workspaceAgents = useQuery({
     queryKey: WORKSPACE_AGENTS_KEY,
-    queryFn: listWorkspaceClawAgents,
+    queryFn: listWorkspaceClawAgentIds,
     staleTime: 30_000,
   });
   const registeredIds = useMemo(
-    () => new Set((workspaceAgents.data ?? []).filter(p => p.status === 'ACTIVE').map(p => p.clawAgentId)),
+    () => new Set(workspaceAgents.data ?? []),
     [workspaceAgents.data],
   );
   const isRegistered = useCallback((agentId: string): boolean => registeredIds.has(agentId), [registeredIds]);

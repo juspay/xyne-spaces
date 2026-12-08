@@ -153,7 +153,7 @@ afterAll(async () => {
   if (listener) await new Promise<void>((resolve) => listener.close(() => resolve()));
 });
 
-describe("Spaces webhooks: only the signed agent route remains", () => {
+describe("Spaces webhooks: only the signed agent-app route remains", () => {
   const post = (path: string, headers: Record<string, string> = {}) =>
     fetch(`${baseUrl}${path}`, {
       method: "POST",
@@ -161,16 +161,18 @@ describe("Spaces webhooks: only the signed agent route remains", () => {
       body: JSON.stringify({ task: "run the thing" }),
     });
 
-  it("the old app-webhook routes are gone, even with a valid s2s key or a signature", async () => {
-    expect((await post("/webhook/app/app-1", { "x-s2s-key": S2S_KEY })).status).toBe(404);
-    expect((await post("/webhook/app/app-1", { "x-s2s-key": S2S_KEY, "x-xyne-signature": "deadbeef" })).status).toBe(404);
+  it("the old HMAC app webhook and agent-slug routes are gone, even with a valid s2s key or a signature", async () => {
+    // /webhook/app/:appId takes only a Spaces event token: an s2s key or an HMAC signature is no proof.
+    expect((await post("/webhook/app/app-1", { "x-s2s-key": S2S_KEY })).status).toBe(401);
+    expect((await post("/webhook/app/app-1", { "x-s2s-key": S2S_KEY, "x-xyne-signature": "deadbeef" })).status).toBe(401);
+    expect((await post("/webhook/agent/p1", { "x-s2s-key": S2S_KEY })).status).toBe(404);
     expect((await post("/webhook/legacy-agent", { "x-s2s-key": S2S_KEY })).status).toBe(404);
     expect((await post("/webhook/legacy-agent")).status).toBe(404);
   });
 
   it("the agent route rejects a caller without a Spaces event token, s2s key or not", async () => {
     for (const headers of [{ "x-s2s-key": S2S_KEY }, {}, { "x-spaces-event": "not-a-token" }]) {
-      const res = await post("/webhook/agent/p1", headers);
+      const res = await post("/webhook/app/app-1", headers);
       expect(res.status).toBe(401);
       expect(((await res.json()) as { error?: string }).error).toBe("invalid event token");
     }
