@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { roomActor } from '../../../machines/roomMachine';
+import { useVoiceAgentName, voiceAgentMemoryNote } from './useVoiceAgentName';
 
 /**
  * Host-only confirmation toast shown when they stop transcription, with an Undo
@@ -9,6 +10,7 @@ import { roomActor } from '../../../machines/roomMachine';
  */
 export function useTranscriptionHostToast(isTranscriptionEnabled: boolean, isHost: boolean): void {
   const prevEnabled = useRef(isTranscriptionEnabled);
+  const voiceAgentName = useVoiceAgentName();
 
   useEffect(() => {
     const was = prevEnabled.current;
@@ -18,7 +20,12 @@ export function useTranscriptionHostToast(isTranscriptionEnabled: boolean, isHos
     if (was && !isTranscriptionEnabled) {
       toast('Transcription off', {
         id: 'transcription-host-toast',
-        description: 'Everyone in the call was notified. You can add Xyne Automatic back anytime.',
+        description: [
+          'Everyone in the call was notified. You can add Xyne Automatic back anytime.',
+          voiceAgentName && voiceAgentMemoryNote(voiceAgentName),
+        ]
+          .filter(Boolean)
+          .join(' '),
         duration: 8000,
         closeButton: true,
         action: {
@@ -30,5 +37,5 @@ export function useTranscriptionHostToast(isTranscriptionEnabled: boolean, isHos
       // Resumed — clear the "off" toast.
       toast.dismiss('transcription-host-toast');
     }
-  }, [isTranscriptionEnabled, isHost]);
+  }, [isTranscriptionEnabled, isHost, voiceAgentName]);
 }
