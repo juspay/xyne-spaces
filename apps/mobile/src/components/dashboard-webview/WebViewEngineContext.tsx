@@ -1,5 +1,11 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
-import type WebView from 'react-native-webview';
+import type WebViewComponent from 'react-native-webview';
+
+/**
+ * react-native-webview 14 defaults its props generic to `undefined`, and a ref typed with that
+ * default narrows every prop on the element it is attached to to `never`.
+ */
+type WebView = WebViewComponent<object>;
 
 export type WebPresentation = 'hidden' | 'overlay' | 'fullscreen';
 
