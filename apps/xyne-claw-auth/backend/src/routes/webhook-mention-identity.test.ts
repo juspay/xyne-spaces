@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   identities: { "spaces-sender": "u-sender", "spaces-mentioned": "u-mentioned" } as Record<string, string>,
   agentSlug: "digital-twin",
   queued: null as unknown,
+  /** null => conversation busy, so the dispatch enqueues instead of running. */
+  slotToken: "slot-token" as string | null,
   /** Set => the run layer refuses, to prove a drain refusal is not retried. */
   startRunRefusal: null as null | Record<string, unknown>,
 }));
@@ -28,6 +30,8 @@ const probes = vi.hoisted(() => ({
   posted: [] as Array<Record<string, unknown>>,
   releasedSlots: [] as unknown[],
   droppedNotices: [] as unknown[],
+  /** What was written onto the queue — the only way to test the WRITER half. */
+  enqueued: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../config.js", () => ({
@@ -204,9 +208,14 @@ vi.mock("../lib/message-queue.js", () => ({
   refreshSlot: vi.fn(async () => undefined),
   queueDepth: vi.fn(async () => 0),
   attachSlotSession: vi.fn(async () => undefined),
-  enqueueMessage: vi.fn(async () => undefined),
+  enqueueMessage: vi.fn(async (msg: Record<string, unknown>) => {
+    probes.enqueued.push(msg);
+    return { enqueued: true, position: 1, deduped: false, full: false };
+  }),
   clearQueue: vi.fn(async () => undefined),
-  tryAcquireSlot: vi.fn(async () => "slot-token"),
+  // null => the conversation is busy, which is the only way to reach the
+  // enqueue path and therefore the only way to test what gets stored.
+  tryAcquireSlot: vi.fn(async () => state.slotToken),
 }));
 
 vi.mock("../lib/queue-notice.js", () => ({
@@ -339,6 +348,8 @@ beforeEach(() => {
   state.queued = null;
   state.agentSlug = "digital-twin";
   state.startRunRefusal = null;
+  state.slotToken = "slot-token";
+  probes.enqueued.length = 0;
 });
 
 afterEach(() => {
@@ -426,6 +437,55 @@ describe("the twin drain takes identity from the queue record, not its payload",
     // The drain's failure path: hand the slot back and say the message dropped.
     expect(probes.releasedSlots.length).toBeGreaterThan(0);
     expect(probes.droppedNotices.length).toBeGreaterThan(0);
+  });
+
+  it("refuses a record with no org rather than letting the blob's org decide", async () => {
+    // This used to be best-effort — `...(msg.orgId ? { orgId } : {})` — so a
+    // record without one left the STORED org in the dispatch. Now it fails
+    // closed, which is the last place nested identity could decide anything.
+    state.queued = storedRecord({ orgId: undefined });
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.runFor).toHaveLength(0);
+    expect(JSON.stringify(probes.runFor)).not.toContain("org-IMPOSTOR");
+    expect(probes.releasedSlots.length).toBeGreaterThan(0);
+    expect(probes.droppedNotices.length).toBeGreaterThan(0);
+  });
+
+  it("strips identity from the blob without taking the replay's payload with it", async () => {
+    // Named for what it actually proves. That `userId`/`orgId` end up correct is
+    // guaranteed by the explicit assignment after the spread, NOT by the strip —
+    // so the claim here is the other half: the strip must be narrow. Test 3
+    // below is what proves the strip itself happens.
+    state.queued = storedRecord();
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.runFor).toHaveLength(1);
+    const dispatch = probes.runFor[0]!.dispatch;
+    expect(dispatch["task"]).toBe("do the thing");
+    expect(dispatch["traceId"]).toBeTruthy();
+    expect(dispatch["userId"]).toBe("u-queue");
+    expect(dispatch["orgId"]).toBe("org-1");
+  });
+
+  it("cannot be overridden by a blob that carries every identity field", async () => {
+    state.queued = storedRecord({
+      dispatchPayload: {
+        userId: "payload-impostor",
+        orgId: "org-IMPOSTOR",
+        workspaceId: "ws-IMPOSTOR",
+        userName: "Impostor",
+        userEmail: "impostor@example.invalid",
+        senderId: "sender-IMPOSTOR",
+        spacesUserId: "spaces-IMPOSTOR",
+        task: "do the thing",
+      },
+    });
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.runFor).toHaveLength(1);
+    for (const forged of ["payload-impostor", "org-IMPOSTOR", "ws-IMPOSTOR", "Impostor",
+      "impostor@example.invalid", "sender-IMPOSTOR", "spaces-IMPOSTOR"]) {
+      expect(JSON.stringify(probes.runFor)).not.toContain(forged);
+    }
+    expect(probes.runFor[0]!.dispatch["userId"]).toBe("u-queue");
   });
 });
 
@@ -582,3 +642,42 @@ describe("a drain refused by the boundary is not retried around it", () => {
 // behavioural test. The org ladder throws before the actor is minted, so the
 // minter's own orgId check is unreachable defence-in-depth; covering the ladder
 // needs its session -> agentRun -> agent chain driven deliberately.
+
+/**
+ * The WRITER half of step 8. The reader strips nested identity unconditionally,
+ * so a reader-only test would pass even if the writer kept copying it — these
+ * assert what is actually written onto the queue.
+ */
+describe("a queue record is written without a second copy of identity", () => {
+  it("stores no identity field inside the twin's replayed payload", async () => {
+    state.slotToken = null; // conversation busy => enqueue instead of dispatch
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-mentioned"] }));
+    expect(probes.enqueued).toHaveLength(1);
+    const rec = probes.enqueued[0]!;
+    const blob = rec["dispatchPayload"] as Record<string, unknown>;
+    expect(blob).toBeDefined();
+    for (const f of ["userId", "orgId", "workspaceId", "userName", "userEmail", "senderId", "spacesUserId"]) {
+      expect(blob[f]).toBeUndefined();
+    }
+  });
+
+  it("keeps the record's own top-level identity, which is the authority", async () => {
+    state.slotToken = null;
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-mentioned"] }));
+    const rec = probes.enqueued[0]!;
+    expect(rec["userId"]).toBe("u-mentioned");
+    expect(typeof rec["orgId"]).toBe("string");
+  });
+
+  it("still stores everything the replay legitimately needs", async () => {
+    // The strip must remove identity and nothing else — a replay that lost its
+    // task or callback would fail on drain instead of running.
+    state.slotToken = null;
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-mentioned"] }));
+    const blob = probes.enqueued[0]!["dispatchPayload"] as Record<string, unknown>;
+    expect(blob["task"]).toBeTruthy();
+    expect(blob["agentSlug"]).toBeTruthy();
+    expect(blob["callbackUrl"]).toBeTruthy();
+    expect(probes.enqueued[0]!["sessionContext"]).toBeDefined();
+  });
+});

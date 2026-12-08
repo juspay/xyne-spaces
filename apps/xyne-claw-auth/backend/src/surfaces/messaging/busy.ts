@@ -1,6 +1,7 @@
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
 import { claimOrQueue } from "../../lib/conversation-gate.js";
+import { stripIdentityFields } from "../spaces/schema.js";
 import { attachSlotSession, releaseSlot } from "../../lib/message-queue.js";
 import { rememberActiveRun, rememberChatTarget } from "./commands.js";
 import { enqueueOutbound, typingFinished, typingStarted } from "./delivery.js";
@@ -34,7 +35,10 @@ export async function dispatchOrQueueChannelRun(input: ChannelRunInput): Promise
       task: input.task,
       eventType: input.eventType,
       responseMode: "conversation",
-      dispatchPayload: run.body,
+      // Identity is NOT copied into the record — the top-level userId/orgId
+      // above are the authority. Stripped here rather than in buildChannelRun
+      // because the LIVE path (postChannelRun) still reads body.userId.
+      dispatchPayload: stripIdentityFields(run.body as unknown as Record<string, unknown>),
       sessionContext: run.sessionContext as unknown as Record<string, unknown>,
     },
     place: "chat",

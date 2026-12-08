@@ -66,6 +66,33 @@ describe("dispatchOrQueueChannelRun", () => {
     await expect(dispatchOrQueueChannelRun(input)).rejects.toThrow("HTTP 500");
     expect(drainNextQueued).toHaveBeenCalledWith("conv-1", "xyne", "tok-1");
   });
+
+  it("queues no second copy of identity inside the replayed payload", async () => {
+    // The run body legitimately carries identity for the LIVE path
+    // (postChannelRun reads body.userId), so the strip happens where the record
+    // is written. The record's own top-level userId/orgId stay the authority.
+    buildChannelRun.mockResolvedValueOnce({
+      body: {
+        task: "hi",
+        userId: "body-impostor",
+        orgId: "org-IMPOSTOR",
+        workspaceId: "ws-IMPOSTOR",
+        channelDelivery: { channel: "whatsapp-cloud" },
+      },
+      sessionContext: { conversationId: "conv-1", channelDelivery: { channel: "whatsapp-cloud" } },
+    } as never);
+    claimOrQueue.mockResolvedValueOnce({ kind: "queued", accepted: true, interrupted: false, notice: "q" } as never);
+    await dispatchOrQueueChannelRun(input);
+    const message = (claimOrQueue.mock.calls[0]?.[0] as { message: Record<string, unknown> }).message;
+    const blob = message["dispatchPayload"] as Record<string, unknown>;
+    for (const f of ["userId", "orgId", "workspaceId"]) expect(blob[f]).toBeUndefined();
+    // what the replay still needs survives
+    expect(blob["task"]).toBe("hi");
+    expect(blob["channelDelivery"]).toMatchObject({ channel: "whatsapp-cloud" });
+    // and the record's own identity is intact
+    expect(message["userId"]).toBe("user-1");
+    expect(message["orgId"]).toBe("org-1");
+  });
 });
 
 describe("notifyChannelRunLocked", () => {

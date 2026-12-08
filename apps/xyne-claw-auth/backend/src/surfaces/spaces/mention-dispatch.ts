@@ -736,7 +736,13 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
           eventType,
           ...(twinUserScope ? { twinUserScopeId: twinUserScope } : {}),
           responseMode: "approval" as const,
-          dispatchPayload,
+          // Identity is NOT copied into the record. The queue row's own
+          // top-level userId/orgId above are the authority; a replayed blob must
+          // not carry a second, editable copy of who the run acts as. Stripped
+          // here rather than in the builder because the LIVE fallback below
+          // (startRun with no authenticatedUserId) still resolves identity from
+          // this body.
+          dispatchPayload: stripIdentityFields(dispatchPayload as unknown as Record<string, unknown>),
           sessionContext: sessionContext as unknown as Record<string, unknown>,
           ts: Date.now(),
         };
@@ -1451,11 +1457,21 @@ async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> 
   if (!msg.userId) {
     throw new Error(`queued twin redispatch has no user conv=${msg.conversationId} agent=${msg.agentSlug}`);
   }
+  // The record's own org is REQUIRED, not best-effort. It used to be applied
+  // only `if (msg.orgId)`, so a record without one let the stored blob's orgId
+  // reach the run — the one place nested identity could still decide anything.
+  if (!msg.orgId) {
+    throw new Error(
+      `queued twin redispatch has no org conv=${msg.conversationId} agent=${msg.agentSlug} user=${msg.userId}`,
+    );
+  }
   const dispatch: Record<string, unknown> = {
-    ...(msg.dispatchPayload as Record<string, unknown>),
+    // Unconditional strip: records written before the writer stopped copying
+    // identity still carry it, and a replay must not inherit either field.
+    ...stripIdentityFields(msg.dispatchPayload as Record<string, unknown>),
     traceId,
     userId: msg.userId,
-    ...(msg.orgId ? { orgId: msg.orgId } : {}),
+    orgId: msg.orgId,
   };
   const body = await runFor(dispatch, { userId: msg.userId });
   if (!body.ok) {
