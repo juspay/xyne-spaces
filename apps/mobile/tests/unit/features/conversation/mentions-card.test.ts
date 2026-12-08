@@ -12,7 +12,7 @@ import {
   MENTIONS_CARD_PADDING,
   MENTIONS_CARD_ROW_HEIGHT,
   MENTIONS_CARD_SIDE_INSET,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/composer';
 import {
   mentionAccessibilityLabel,
   mentionLeading,
@@ -22,9 +22,9 @@ import {
   mentionsCardEmptyLabel,
   mentionsCardListHeight,
   mentionsCardPlacement,
-  sameWindowRect,
   splitTitleMatch,
 } from '@/src/features/conversation/model/mentions-card';
+import { sameWindowRect } from '@/src/features/conversation/model/window-rect';
 
 const USER: MentionUserOption = { id: 'u1', name: 'Jane Doe', type: 'user', email: 'jane@x.io' };
 const GROUP: MentionUserOption = {

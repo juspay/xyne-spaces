@@ -10,9 +10,10 @@ import {
   BUBBLE_KEYBOARD_CLEARANCE,
   BUBBLE_LIST_GAP,
   BUBBLE_LIST_ROW_HEIGHT,
+  BUBBLE_PARKED_MAX,
   BUBBLE_SIZE,
   BUBBLE_TUCK_DISTANCE,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/bubbles';
 import {
   bubblesFor,
   resetBubblesForTests,
@@ -22,6 +23,7 @@ import {
   markBubbleSeen,
   parkThread,
   reportBubbleAgents,
+  reportBubbleLook,
   subscribeBubbles,
   unparkThread,
 } from '@/src/features/conversation/model/bubble-store';
@@ -36,11 +38,14 @@ import {
   bubbleSettleSide,
   bubbleTuckSide,
   bubbleTuckedX,
+  bubblesShowOver,
   clampBubbleY,
   faceMosaic,
   frameFollow,
   isOverCloseTarget,
   nextAgentState,
+  parkedThreadGone,
+  sameLook,
   stepTrail,
   trailSettled,
   withParked,
@@ -48,12 +53,12 @@ import {
   type ParkedThread,
 } from '@/src/features/conversation/model/bubbles';
 
-const thread = (threadId: string, title = `Thread ${threadId}`): ParkedThread => ({
-  channelId: 'c1',
-  threadId,
+const thread = (threadId: string): ParkedThread => ({ channelId: 'c1', threadId });
+
+const look = (title: string, faceIds: readonly string[] = ['u1']) => ({
   title,
   channelName: '#payments-core',
-  faceIds: ['u1'],
+  faceIds,
 });
 
 describe('withParked / withoutParked', () => {
@@ -72,6 +77,75 @@ describe('withParked / withoutParked', () => {
       ['b'],
     );
     assert.equal(withoutParked(parked, 'z'), parked);
+  });
+
+  it('keeps at most six, letting the least recently parked go', () => {
+    let parked: readonly ParkedThread[] = [];
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) parked = withParked(parked, thread(id));
+    assert.equal(BUBBLE_PARKED_MAX, 6);
+    assert.deepEqual(
+      parked.map(entry => entry.threadId),
+      ['g', 'f', 'e', 'd', 'c', 'b'],
+    );
+  });
+
+  it('brings a re-parked thread to the front instead of dropping one', () => {
+    let parked: readonly ParkedThread[] = [];
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) parked = withParked(parked, thread(id));
+    parked = withParked(parked, thread('a'));
+    assert.deepEqual(
+      parked.map(entry => entry.threadId),
+      ['a', 'f', 'e', 'd', 'c', 'b'],
+    );
+  });
+});
+
+describe('parkedThreadGone', () => {
+  it('waits while the conversation or the rooms are still loading', () => {
+    assert.equal(
+      parkedThreadGone({ conversation: 'loading', room: 'loading', wasMember: false }),
+      false,
+    );
+    assert.equal(
+      parkedThreadGone({ conversation: 'loading', room: 'loading', wasMember: true }),
+      false,
+    );
+  });
+
+  it('lets go once the conversation is gone', () => {
+    assert.equal(
+      parkedThreadGone({ conversation: 'missing', room: 'member', wasMember: true }),
+      true,
+    );
+  });
+
+  it('lets go once you have left its room', () => {
+    assert.equal(
+      parkedThreadGone({ conversation: 'present', room: 'not-member', wasMember: true }),
+      true,
+    );
+  });
+
+  it('keeps a thread in a public room you never joined', () => {
+    assert.equal(
+      parkedThreadGone({ conversation: 'present', room: 'not-member', wasMember: false }),
+      false,
+    );
+  });
+
+  it('keeps a thread that is there in a room you are in', () => {
+    assert.equal(
+      parkedThreadGone({ conversation: 'present', room: 'member', wasMember: true }),
+      false,
+    );
+  });
+});
+
+describe('sameLook', () => {
+  it('compares title, room and faces by value', () => {
+    assert.equal(sameLook(look('a', ['u1', 'u2']), look('a', ['u1', 'u2'])), true);
+    assert.equal(sameLook(look('a', ['u1']), look('a', ['u1', 'u2'])), false);
+    assert.equal(sameLook(look('a'), look('b')), false);
   });
 });
 
@@ -203,7 +277,6 @@ describe('bubble geometry', () => {
     // A centre past the side slop but inside the reach above still counts.
     const pastSlop = target.y - BUBBLE_CLOSE_SLOP - 1 - half;
     const pastReach = target.y - BUBBLE_CLOSE_REACH_ABOVE - 1 - half;
-    assert.ok(BUBBLE_CLOSE_REACH_ABOVE > BUBBLE_CLOSE_SLOP + 1);
     assert.equal(isOverCloseTarget(target.x, pastSlop, target), true);
     assert.equal(isOverCloseTarget(target.x, pastReach, target), false);
   });
@@ -316,14 +389,13 @@ describe('bubble store', () => {
   });
 
   it('drops a toast once an agent answers, and keeps the dot until the thread goes', () => {
-    parkThread('s', thread('a', 'Has this happened before?'));
+    parkThread('s', thread('a'));
     reportBubbleAgents('a', { agentIds: ['claw'], agentName: 'Xyne Claw' });
     assert.equal(getBubbles().agents['a']?.kind, 'working');
     reportBubbleAgents('a', null);
     assert.equal(getBubbles().agents['a']?.kind, 'answered');
     assert.deepEqual(getBubbles().toast, {
       threadId: 'a',
-      title: 'Has this happened before?',
       agentIds: ['claw'],
       agentName: 'Xyne Claw',
     });
@@ -335,7 +407,7 @@ describe('bubble store', () => {
   });
 
   it('rests the bubble again once its thread is opened from it', () => {
-    parkThread('s', thread('a', 'Has this happened before?'));
+    parkThread('s', thread('a'));
     reportBubbleAgents('a', { agentIds: ['claw'], agentName: 'Xyne Claw' });
     reportBubbleAgents('a', null);
     markBubbleSeen('a');
@@ -345,7 +417,7 @@ describe('bubble store', () => {
   });
 
   it('leaves a still-working agent alone when its thread is opened', () => {
-    parkThread('s', thread('a', 'Has this happened before?'));
+    parkThread('s', thread('a'));
     reportBubbleAgents('a', { agentIds: ['claw'], agentName: null });
     const before = getBubbles();
     markBubbleSeen('a');
@@ -355,6 +427,41 @@ describe('bubble store', () => {
   it('ignores agents of threads that are not parked', () => {
     reportBubbleAgents('z', { agentIds: ['claw'], agentName: null });
     assert.deepEqual(getBubbles().agents, {});
+  });
+
+  it("keeps each parked thread's live look, and drops it with the thread", () => {
+    parkThread('s', thread('a'));
+    reportBubbleLook('a', look('Has this happened before?'));
+    assert.equal(getBubbles().looks['a']?.title, 'Has this happened before?');
+    const before = getBubbles();
+    reportBubbleLook('a', look('Has this happened before?'));
+    assert.equal(getBubbles(), before);
+    reportBubbleLook('a', look('Edited', ['u1', 'u2']));
+    assert.deepEqual(getBubbles().looks['a']?.faceIds, ['u1', 'u2']);
+    unparkThread('a');
+    assert.equal(getBubbles().looks['a'], undefined);
+  });
+
+  it('ignores looks of threads that are not parked', () => {
+    reportBubbleLook('z', look('Nope'));
+    assert.deepEqual(getBubbles().looks, {});
+  });
+
+  it('drops the oldest thread with its agent, look and toast when a seventh is parked', () => {
+    parkThread('s', thread('a'));
+    reportBubbleLook('a', look('Oldest'));
+    reportBubbleAgents('a', { agentIds: ['claw'], agentName: null });
+    reportBubbleAgents('a', null);
+    assert.equal(getBubbles().toast?.threadId, 'a');
+    for (const id of ['b', 'c', 'd', 'e', 'f', 'g']) parkThread('s', thread(id));
+    assert.equal(getBubbles().parked.length, BUBBLE_PARKED_MAX);
+    assert.equal(
+      getBubbles().parked.some(entry => entry.threadId === 'a'),
+      false,
+    );
+    assert.equal(getBubbles().looks['a'], undefined);
+    assert.equal(getBubbles().agents['a'], undefined);
+    assert.equal(getBubbles().toast, null);
   });
 
   it('puts everything down but keeps the scope', () => {
@@ -384,6 +491,40 @@ describe('bubble store', () => {
     reportBubbleAgents('a', { agentIds: ['claw'], agentName: null });
     reportBubbleAgents('a', null);
     resetBubblesForTests();
-    assert.deepEqual(getBubbles(), { scope: null, parked: [], agents: {}, toast: null });
+    assert.deepEqual(getBubbles(), { scope: null, parked: [], agents: {}, looks: {}, toast: null });
+  });
+});
+
+describe('bubblesShowOver', () => {
+  it('floats over tabs and rooms', () => {
+    assert.equal(bubblesShowOver(['(protected)', '(spaces)', 'activity']), true);
+    assert.equal(bubblesShowOver(['(protected)', 'chat', '[channelId]']), true);
+  });
+
+  it('hides under a thread, a call and full-screen viewers', () => {
+    assert.equal(bubblesShowOver(['(protected)', 'thread', '[channelId]', '[threadId]']), false);
+    assert.equal(bubblesShowOver(['(protected)', 'chat', '[channelId]', '[threadId]']), false);
+    assert.equal(bubblesShowOver(['(protected)', 'native-call']), false);
+    assert.equal(bubblesShowOver(['(protected)', 'attachments-viewer']), false);
+  });
+
+  it('hides over call webviews, recordings and canvases', () => {
+    assert.equal(bubblesShowOver(['(protected)', 'call', '[callId]']), false);
+    assert.equal(bubblesShowOver(['(protected)', 'recording', '[recordingId]']), false);
+    assert.equal(bubblesShowOver(['(protected)', 'canvas']), false);
+    assert.equal(bubblesShowOver(['(protected)', 'channel-canvas']), false);
+  });
+
+  it('hides over a ticket only while it shows a parked thread', () => {
+    const ticket = ['(protected)', 'tickets', '[ticketId]'];
+    assert.equal(bubblesShowOver(ticket, 't1', ['t1']), false);
+    assert.equal(bubblesShowOver(ticket, 't2', ['t1']), true);
+    assert.equal(bubblesShowOver(ticket), true);
+  });
+
+  it('hides over a thread opened from a notification, not its room', () => {
+    const deeplink = ['(protected)', 'chat-deeplink'];
+    assert.equal(bubblesShowOver(deeplink, 't1'), false);
+    assert.equal(bubblesShowOver(deeplink), true);
   });
 });

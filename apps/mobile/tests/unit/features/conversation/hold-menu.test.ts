@@ -6,10 +6,11 @@ import {
   HOLD_EDGE_INSET as EDGE,
   HOLD_MAX_CARD_SHARE,
   HOLD_RAIL_HEIGHT,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/reactions';
 import {
   computeHoldLayout,
   holdMenuCopiedNotice,
+  holdMenuTray,
   holdMenuLabel,
   holdMenuNaturalHeight,
   orderHoldMenuActions,
@@ -134,11 +135,20 @@ describe('holdMenuLabel', () => {
 });
 
 describe('holdMenuCopiedNotice', () => {
-  it('confirms each copy row and nothing else', () => {
+  it('confirms each synchronous copy row and nothing else', () => {
     assert.equal(holdMenuCopiedNotice('copy-message'), 'Copied');
     assert.equal(holdMenuCopiedNotice('copy-link'), 'Link copied');
-    assert.equal(holdMenuCopiedNotice('copy-image'), 'Image copied');
+    assert.equal(holdMenuCopiedNotice('copy-image'), null);
     assert.equal(holdMenuCopiedNotice('pin'), null);
+  });
+});
+
+describe('holdMenuTray', () => {
+  it('answers remind and forward with trays, nothing else', () => {
+    assert.equal(holdMenuTray('remind-me'), 'remind');
+    assert.equal(holdMenuTray('forward-message'), 'forward');
+    assert.equal(holdMenuTray('copy-link'), null);
+    assert.equal(holdMenuTray('delete'), null);
   });
 });
 

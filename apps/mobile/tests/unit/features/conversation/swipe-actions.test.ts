@@ -7,8 +7,9 @@ import {
   SWIPE_REPLY_THRESHOLD,
   SWIPE_RUBBER_BAND_FACTOR,
   SWIPE_RUBBER_BAND_MAX,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/message-rows';
 import {
+  rubberBand,
   swipeAffordanceTop,
   swipeCommitAction,
   swipeDirections,
@@ -125,5 +126,19 @@ describe('swipeAffordanceTop', () => {
 
   it('centres on the top of a tall row, so it stays by the words', () => {
     assert.equal(swipeAffordanceTop(600, 32), (SWIPE_CENTRE_MAX_HEIGHT - 32) / 2);
+  });
+});
+
+describe('rubberBand', () => {
+  it('gives nothing at or before the edge', () => {
+    assert.equal(rubberBand(0, 24, 0.55), 0);
+    assert.equal(rubberBand(-10, 24, 0.55), 0);
+  });
+
+  it('grows less the further it goes and never passes the limit', () => {
+    const near = rubberBand(20, 24, 0.55);
+    const far = rubberBand(400, 24, 0.55);
+    assert.ok(near > 0 && near < 20);
+    assert.ok(far > near && far < 24);
   });
 });

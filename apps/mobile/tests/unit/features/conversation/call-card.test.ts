@@ -17,7 +17,6 @@ import {
   hasJoinedCall,
   isCallActive,
   isInCallNow,
-  isRoomInCall,
   parseCallMetadata,
   selfJoinedCall,
 } from '@/src/features/conversation/model/call-card';
@@ -171,16 +170,6 @@ describe('isCallActive', () => {
 
   it('never revives a call the message says has ended', () => {
     assert.equal(isCallActive(false, CallStatus.ACTIVE), false);
-  });
-});
-
-describe('isRoomInCall', () => {
-  it('reads the room machine as useIsInCall does, nested states by their top state', () => {
-    assert.equal(isRoomInCall('connecting'), true);
-    assert.equal(isRoomInCall({ connected: 'nativeMode' }), true);
-    assert.equal(isRoomInCall('disconnecting'), true);
-    assert.equal(isRoomInCall('idle'), false);
-    assert.equal(isRoomInCall({}), false);
   });
 });
 

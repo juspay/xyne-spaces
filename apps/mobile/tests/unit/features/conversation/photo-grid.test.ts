@@ -8,7 +8,7 @@ import {
   PHOTO_MAX_ASPECT,
   PHOTO_MIN_ASPECT,
   PHOTO_UNKNOWN_ASPECT,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/message-rows';
 import {
   knownAspectRatio,
   mediaMetadata,

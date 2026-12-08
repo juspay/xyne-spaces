@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import {
   PULL_REQUEST_TITLE_LINE_HEIGHT,
   PULL_REQUEST_TITLE_MAX_LINES,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/message-rows';
 import {
   parsePullRequestUrl,
   pullRequestCardHeight,

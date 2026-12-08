@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import {
-  replyCountLabel,
-  stripRepliers,
-  stripTime,
-} from '@/src/features/conversation/model/thread-strip';
+import { replyCountLabel, stripRepliers } from '@/src/features/conversation/model/thread-strip';
 
 describe('replyCountLabel', () => {
   it('pluralises', () => {
@@ -27,17 +23,5 @@ describe('stripRepliers', () => {
   it('returns fewer than max when there are fewer people', () => {
     assert.deepEqual(stripRepliers(['a', 'a'], 3), ['a']);
     assert.deepEqual(stripRepliers([], 3), []);
-  });
-});
-
-describe('stripTime', () => {
-  const NOW = 1_800_000_000_000;
-
-  it('shows the time the thread last moved', () => {
-    assert.equal(stripTime(NOW - 10 * 60_000, NOW), '10m ago');
-  });
-
-  it('is empty without a time', () => {
-    assert.equal(stripTime(undefined, NOW), '');
   });
 });

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { COLLAPSED_LINES } from '@/src/features/conversation/constants';
-import { flatCollapse } from '@/src/features/conversation/model/collapse';
+import { COLLAPSED_LINES } from '@/src/features/conversation/constants/message-rows';
+import { collapseOf, flatCollapse } from '@/src/features/conversation/model/collapse';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 
 const BODY_WIDTH = 300;
@@ -65,5 +65,15 @@ describe('flatCollapse', () => {
     // 4 runs of 3 lines are 12, inside the fold's 11 and its buffer of 3.
     assert.equal(flatCollapse(row(body(3)), BODY_WIDTH).isCollapsible, false);
     assert.equal(flatCollapse(row(body(4)), BODY_WIDTH).isCollapsible, true);
+  });
+});
+
+describe('collapseOf', () => {
+  it('matches flatCollapse and works it out once per row and width', () => {
+    const long = row(LONG);
+    const collapse = collapseOf(long, BODY_WIDTH);
+    assert.deepEqual(collapse, flatCollapse(long, BODY_WIDTH));
+    assert.equal(collapseOf(long, BODY_WIDTH), collapse);
+    assert.notEqual(collapseOf(long, BODY_WIDTH * 3), collapse);
   });
 });

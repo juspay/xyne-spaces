@@ -4,9 +4,11 @@ import { describe, it } from 'node:test';
 import { ChannelScopeType } from '@xyne/shared';
 
 import {
+  alsoSendLabel,
   composerPlaceholder,
   roomKindOf,
   roomTitle,
+  threadPlaceLabel,
 } from '@/src/features/conversation/model/room-title';
 
 describe('roomTitle', () => {
@@ -47,5 +49,38 @@ describe('composerPlaceholder', () => {
       composerPlaceholder('Tom Alvarez', 'dm', { isSelfDm: true }),
       'Jot something down',
     );
+  });
+});
+
+describe('threadPlaceLabel', () => {
+  it('puts a channel thread in its channel', () => {
+    assert.equal(threadPlaceLabel('payments-core', 'channel'), 'in #payments-core');
+    assert.equal(threadPlaceLabel('leads', 'channel', { isPrivate: true }), 'in leads');
+  });
+  it('puts a DM or group thread with its people, not in them', () => {
+    assert.equal(threadPlaceLabel('Lucas Moreau', 'dm'), 'with Lucas Moreau');
+    assert.equal(
+      threadPlaceLabel('Mei Tanaka, Priya Nair', 'group'),
+      'with Mei Tanaka, Priya Nair',
+    );
+  });
+  it('puts your own DM thread in your notes', () => {
+    assert.equal(threadPlaceLabel('Arjun Rao', 'dm', { isSelfDm: true }), 'in your notes');
+  });
+});
+
+describe('alsoSendLabel', () => {
+  it('names the channel', () => {
+    assert.equal(alsoSendLabel('design', 'channel'), 'Also send to #design');
+  });
+
+  it('falls back while the channel name is unknown', () => {
+    assert.equal(alsoSendLabel('', 'channel'), 'Also send to channel');
+    assert.equal(alsoSendLabel('  ', 'channel'), 'Also send to channel');
+  });
+
+  it('calls a person or group chat the conversation', () => {
+    assert.equal(alsoSendLabel('Priya Rao', 'dm'), 'Also send to conversation');
+    assert.equal(alsoSendLabel('Launch crew', 'group'), 'Also send to conversation');
   });
 });

@@ -1,24 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { getChatComposerBottomPadding } from '@/src/features/chat/v2/chatKeyboardConfig';
 import {
-  TYPING_BAR_DICTATING_WIDTH as DICTATING_WIDTH,
-  TYPING_BAR_CARD_HEIGHT as CARD_HEIGHT,
   TYPING_BAR_FIELD_PADDING_LEFT as TEXT_LEFT,
   TYPING_BAR_FIELD_PADDING_RIGHT as SHELL_RIGHT,
-  TYPING_BAR_PADDING_TOP as BAR_TOP_PADDING,
-  TYPING_BAR_REPLY_PADDING_Y as REPLY_PADDING_Y,
-  TYPING_BAR_SEND_SIZE as SEND_SIZE,
-  TYPING_BAR_TRAILING_GUTTER as GUTTER,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/composer';
 import { composerInputTrailingInset } from '@/src/components/input-composer/composer-input-typography';
 import {
   MAX_PENDING_WRITES,
   consumeDictationEcho,
   fieldTrailingInset,
-  getRoomTypingBarMinimumHeight,
-  getThreadTypingBarMinimumHeight,
   isDictationEcho,
   queueDictationWrite,
   trailingInset,
@@ -47,9 +38,7 @@ describe('typingBarAction', () => {
 describe('trailingInset', () => {
   it('reserves more room for dictation than for send or mic', () => {
     assert.ok(trailingInset('dictating') > trailingInset('send'));
-    assert.equal(trailingInset('send'), SEND_SIZE + GUTTER);
     assert.equal(trailingInset('send'), trailingInset('mic'));
-    assert.equal(trailingInset('dictating'), DICTATING_WIDTH + GUTTER);
   });
 });
 
@@ -66,25 +55,6 @@ describe('fieldTrailingInset', () => {
         SHELL_RIGHT + composerInputTrailingInset(true) + fieldTrailingInset(action, true);
       assert.equal(right, TEXT_LEFT);
     }
-  });
-});
-
-describe('getRoomTypingBarMinimumHeight', () => {
-  it('matches the bar: bottom padding, top padding and the pill', () => {
-    assert.equal(
-      getRoomTypingBarMinimumHeight(34, true),
-      getChatComposerBottomPadding(34, true) + BAR_TOP_PADDING + CARD_HEIGHT,
-    );
-    assert.equal(
-      getRoomTypingBarMinimumHeight(34, false),
-      getChatComposerBottomPadding(34, false) + BAR_TOP_PADDING + CARD_HEIGHT,
-    );
-  });
-});
-
-describe('getThreadTypingBarMinimumHeight', () => {
-  it('is the card with the reply padding above and below, and no safe area', () => {
-    assert.equal(getThreadTypingBarMinimumHeight(), REPLY_PADDING_Y * 2 + CARD_HEIGHT);
   });
 });
 

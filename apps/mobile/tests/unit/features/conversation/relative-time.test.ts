@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { formatShortRelative } from '@/src/features/conversation/model/relative-time';
+import { formatShortRelative } from '@/src/features/conversation/model/message-time';
 
 const NOW = new Date(2026, 9, 20, 12, 0, 0, 0).getTime();
 const MIN = 60_000;

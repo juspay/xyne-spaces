@@ -9,16 +9,21 @@ import {
   CODE_LINE_HEIGHT,
   CODE_PANEL_PADDING_Y,
   MESSAGE_BODY_LINE_HEIGHT,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/message-rows';
 import {
+  bodyPartsOf,
   codeFrameHeight,
+  codeLines,
+  codeRows,
   estimateCodeBodyHeight,
   foldBodyParts,
+  splitBodyParts,
   splitCodeFences,
   tokenizeCode,
   wrapCodeLine,
   type BodyPart,
 } from '@/src/features/conversation/model/code-block';
+import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 
 const hasCodeFence = (markdown: string): boolean =>
   splitCodeFences(markdown).some(part => part.kind === 'code');
@@ -216,5 +221,39 @@ describe('the height', () => {
       estimateCodeBodyHeight(splitCodeFences(`\`\`\`\n${code}\n\`\`\``), 300, null),
       codeFrameHeight(40, false),
     );
+  });
+});
+
+describe('bodyPartsOf', () => {
+  const paint = (markdown: string): ChatPaintRow => ({ body: { markdown } }) as ChatPaintRow;
+  const BODY = 'see:\n\n```ts\nconst a = 1;\n```';
+
+  it('splits a paint row once, as splitBodyParts or splitCodeFences would', () => {
+    const row = paint(BODY);
+    const parts = bodyPartsOf(row);
+    assert.deepEqual(parts, splitBodyParts(BODY));
+    assert.equal(bodyPartsOf(row), parts);
+    assert.deepEqual(bodyPartsOf(row, false), splitCodeFences(BODY));
+    assert.equal(bodyPartsOf(row, false), bodyPartsOf(row, false));
+  });
+
+  it('splits each paint row on its own', () => {
+    assert.notEqual(bodyPartsOf(paint(BODY)), bodyPartsOf(paint(BODY)));
+  });
+});
+
+describe('codeRows with maxRows', () => {
+  it('lays out only the first rows, the same as the full layout begins', () => {
+    const lines = codeLines(Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n'));
+    const full = codeRows(lines, 300);
+    const first = codeRows(lines, 300, 13);
+    assert.equal(first.rows.length, 13);
+    assert.deepEqual(first.rows, full.rows.slice(0, 13));
+    assert.equal(first.numberWidth, full.numberWidth);
+  });
+
+  it('stops mid-line when a wrapped line runs past the limit', () => {
+    const lines = codeLines('x'.repeat(2000));
+    assert.equal(codeRows(lines, 300, 3).rows.length, 3);
   });
 });

@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { FormFieldType, type EtaManagementView } from '@xyne/shared';
+
 import type { TicketPreview } from '@/src/features/chat/v2/paint/chatPaint.types';
 import {
+  customDateSaveValue,
+  customDateValue,
+  customFieldEditor,
+  customFieldValueLabel,
   dayMonthLabel,
   dueDateLabel,
+  etaNotes,
+  planningRiskNotice,
   ticketCardLabel,
   ticketCardModel,
 } from '@/src/features/conversation/model/ticket-card';
@@ -92,5 +100,91 @@ describe('dueDateLabel', () => {
     assert.equal(dueDateLabel(new Date(2026, 9, 15).getTime(), now), '15 Oct');
     assert.equal(dueDateLabel(new Date(2027, 9, 15).getTime(), now), '15 Oct 2027');
     assert.equal(dueDateLabel(null, now), '');
+  });
+});
+
+describe('etaNotes', () => {
+  const view = {
+    autoEnabled: false,
+    forecastStatus: 'COMPLETE',
+    forecastIncompleteReason: null,
+    planningRiskState: 'ACTIVE',
+    isPaused: false,
+    severity: 'NONE',
+    stageDeadline: null,
+    ticketDue: null,
+  } as unknown as EtaManagementView;
+
+  it('is empty without a view or anything to note', () => {
+    assert.deepEqual(etaNotes(null), []);
+    assert.deepEqual(etaNotes(view), []);
+  });
+
+  it('notes a planning risk, marked when paused, and an incomplete estimate', () => {
+    assert.deepEqual(
+      etaNotes({
+        ...view,
+        severity: 'PLANNING_RISK',
+        isPaused: true,
+        forecastStatus: 'INCOMPLETE',
+      }),
+      [
+        { label: 'Planning risk (paused)', tone: 'warning' },
+        { label: 'Estimate incomplete', tone: 'muted' },
+      ],
+    );
+  });
+
+  it('offers the acknowledgement only for an active planning risk', () => {
+    assert.equal(planningRiskNotice(view), null);
+    assert.equal(
+      planningRiskNotice({
+        ...view,
+        severity: 'PLANNING_RISK',
+        planningRiskState: 'ACKNOWLEDGED',
+      } as EtaManagementView),
+      null,
+    );
+    const notice = planningRiskNotice({ ...view, severity: 'PLANNING_RISK' });
+    assert.match(notice ?? '', /^The current stage deadline is later than the ticket due date\./);
+    assert.match(notice ?? '', /Automatic recalculation is off/);
+  });
+});
+
+describe('custom fields', () => {
+  const now = new Date(2026, 5, 1);
+  const nameOf = (id: string): string => (id === 'u1' ? 'Asha' : id);
+
+  it('picks the editor the classic field row does', () => {
+    assert.equal(customFieldEditor(FormFieldType.BOOLEAN), 'boolean');
+    assert.equal(customFieldEditor(FormFieldType.SINGLE_SELECT), 'single');
+    assert.equal(customFieldEditor(FormFieldType.MULTI_SELECT), 'multi');
+    assert.equal(customFieldEditor(FormFieldType.USER), 'user');
+    assert.equal(customFieldEditor(FormFieldType.DATE), 'date');
+    assert.equal(customFieldEditor(FormFieldType.NUMBER), 'number');
+    assert.equal(customFieldEditor(FormFieldType.DOC), 'text');
+  });
+
+  it('reads values as words', () => {
+    assert.equal(customFieldValueLabel(FormFieldType.BOOLEAN, 'true', nameOf, now), 'Yes');
+    assert.equal(
+      customFieldValueLabel(FormFieldType.USER, ['user:u1', 'u2'], nameOf, now),
+      'Asha, u2',
+    );
+    assert.equal(
+      customFieldValueLabel(FormFieldType.MULTI_SELECT, '["a","b"]', nameOf, now),
+      'a, b',
+    );
+    assert.equal(customFieldValueLabel(FormFieldType.DATE, '2026-10-15', nameOf, now), '15 Oct');
+    assert.equal(customFieldValueLabel(FormFieldType.STRING, null, nameOf, now), '');
+  });
+
+  it('stores and reads a date field as a day', () => {
+    const ms = customDateValue('2026-10-15');
+    assert.notEqual(ms, null);
+    assert.deepEqual(customDateSaveValue(ms), ['2026-10-15']);
+    assert.deepEqual(customDateSaveValue(null), []);
+    assert.equal(customDateValue('nope'), null);
+    assert.equal(customDateValue(''), null);
   });
 });

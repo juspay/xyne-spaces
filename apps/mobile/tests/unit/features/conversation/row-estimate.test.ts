@@ -11,14 +11,14 @@ import {
   MESSAGE_EXTRAS_GAP as GAP,
   MESSAGE_PADDING_Y as PAD,
   PULL_REQUEST_TITLE_MAX_LINES,
-  REACTION_CHIP_HEIGHT as CHIPS,
   READ_MORE_BLOCK_HEIGHT as READ_MORE,
   SMART_LINK_GAP,
   SMART_LINK_HEIGHT,
   SYSTEM_EVENT_LINE_HEIGHT as EVENT_LINE,
   SYSTEM_EVENT_PADDING_Y as EVENT_PAD,
-  THREAD_STRIP_HEIGHT as STRIP,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/message-rows';
+import { REACTION_CHIP_HEIGHT as CHIPS } from '@/src/features/conversation/constants/reactions';
+import { THREAD_STRIP_HEIGHT as STRIP } from '@/src/features/conversation/constants/room';
 import { SPECIAL_SYSTEM_ROW_ESTIMATED_HEIGHT as SPECIAL_SYSTEM } from '@/src/features/chat/v2/paint/chatPaintSizing';
 import { pullRequestCardHeight } from '@/src/features/conversation/model/pull-request';
 import { photoGridLayout } from '@/src/features/conversation/model/photo-grid';

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { FLOATING_CARD_NAV_BAR_GAP } from '@/src/features/conversation/constants';
+import { FLOATING_CARD_NAV_BAR_GAP } from '@/src/features/conversation/constants/trays';
 import { floatingCardBottom } from '@/src/features/conversation/model/floating-card';
 
 describe('floatingCardBottom', () => {

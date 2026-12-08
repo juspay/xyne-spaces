@@ -5,7 +5,7 @@ import {
   MESSAGE_BODY_LINE_HEIGHT as LINE,
   SMART_LINK_GAP as GAP,
   SMART_LINK_HEIGHT as CHIP,
-} from '@/src/features/conversation/constants';
+} from '@/src/features/conversation/constants/message-rows';
 import { chipsLink, splitBodyParts } from '@/src/features/conversation/model/code-block';
 import {
   smartLinkLineHeight,
