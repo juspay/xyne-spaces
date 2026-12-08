@@ -8,7 +8,6 @@ export { PeoplePickerScreen } from './components/people-picker-screen';
 export { PERSON_ROW_HEIGHT, PersonRow, PersonRowFrame } from './components/person-row';
 export { STEP_BUTTON_CLEARANCE, StepButton } from './components/step-button';
 export { usePickablePeople } from './hooks/use-pickable-people';
-export { useShake, type ShakeAnimatedStyle } from './hooks/use-shake';
 export { browsePeople, searchPeople, type ListedPerson } from './model/people';
 export {
   createPeopleSelection,

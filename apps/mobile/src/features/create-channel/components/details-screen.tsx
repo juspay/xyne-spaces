@@ -12,12 +12,7 @@ import {
   SettingsIconTile,
   SettingsRow,
 } from '@/src/features/settings/settings-list';
-import {
-  MembersCard,
-  STEP_BUTTON_CLEARANCE,
-  StepButton,
-  useShake,
-} from '@/src/features/people-picker';
+import { MembersCard, STEP_BUTTON_CLEARANCE, StepButton } from '@/src/features/people-picker';
 import { SettingsScreen } from '@/src/features/settings/settings-screen';
 import { ChannelService } from '@/src/services/ChannelService';
 import { Radio } from '@/src/ui/radio';
@@ -26,6 +21,7 @@ import { haptics } from '@/src/utils/haptics';
 import { useChannelProject } from '../hooks/use-channel-project';
 import { useCreateChannel } from '../hooks/use-create-channel';
 import { useHandleCheck } from '../hooks/use-handle-check';
+import { useShake } from '../hooks/use-shake';
 import {
   channelHandle,
   effectiveVisibility,
