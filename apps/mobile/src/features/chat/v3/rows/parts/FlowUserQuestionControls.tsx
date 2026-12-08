@@ -8,6 +8,7 @@ import {
   type GestureResponderEvent,
   type TextStyle,
   type ViewStyle,
+  type TextInputInstance,
 } from 'react-native';
 
 import type { FlowCardQuestionOptionColors } from './FlowCard';
@@ -165,7 +166,7 @@ const inlineTextInputStyle = (
 
 export const flowQuestionTextInputStyle = inlineTextInputStyle;
 
-export const focusFlowQuestionInput = (inputRef: RefObject<TextInput | null>): void => {
+export const focusFlowQuestionInput = (inputRef: RefObject<TextInputInstance | null>): void => {
   requestAnimationFrame(() => inputRef.current?.focus());
 };
 
@@ -175,7 +176,7 @@ export const FlowQuestionTextInput = ({
   colors,
   onPrepareFocus,
 }: {
-  inputRef: RefObject<TextInput | null>;
+  inputRef: RefObject<TextInputInstance | null>;
   inputProps: ComponentProps<typeof TextInput>;
   colors: FlowCardQuestionOptionColors;
   onPrepareFocus: () => void;
@@ -225,7 +226,7 @@ export const FlowQuestionCustomOption = ({
   live: boolean;
   isSubmitting: boolean;
   colors: FlowCardQuestionOptionColors;
-  inputRef: RefObject<TextInput | null>;
+  inputRef: RefObject<TextInputInstance | null>;
   onPrepareFocus: () => void;
   onOpen: () => void;
   onChangeText: (text: string) => void;

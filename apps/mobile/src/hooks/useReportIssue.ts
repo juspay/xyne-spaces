@@ -1,5 +1,5 @@
 import { useRef, useState, useCallback } from 'react';
-import { Alert, Platform, TextInput } from 'react-native';
+import { Alert, Platform, type TextInputInstance } from 'react-native';
 import Constants from 'expo-constants';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -36,8 +36,8 @@ function buildDescription(userText: string): string {
 }
 
 export function useReportIssue() {
-  const titleInputRef = useRef<TextInput>(null);
-  const descriptionInputRef = useRef<TextInput>(null);
+  const titleInputRef = useRef<TextInputInstance>(null);
+  const descriptionInputRef = useRef<TextInputInstance>(null);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');

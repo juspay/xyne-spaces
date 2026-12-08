@@ -5,14 +5,14 @@ import {
   useColorScheme,
   View,
   type LayoutChangeEvent,
-  type NativeSyntheticEvent,
-  type TextLayoutEventData,
-  type TextLayoutLine,
+  type TextLayoutEvent,
 } from 'react-native';
 import { Star } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { TICKET_STAR_FILLED } from '../constants';
+
+type TextLayoutLine = TextLayoutEvent['nativeEvent']['lines'][number];
 
 const STAR_SLOT = 36;
 const CHIP_GAP = 6;
@@ -101,7 +101,7 @@ export const TicketDetailSubjectRow = memo(function TicketDetailSubjectRow({
   }, []);
 
   const onTitleTextLayout = useCallback(
-    (e: NativeSyntheticEvent<TextLayoutEventData>) => {
+    (e: TextLayoutEvent) => {
       linesRef.current = [...e.nativeEvent.lines];
       recompute();
     },

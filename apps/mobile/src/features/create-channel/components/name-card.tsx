@@ -1,6 +1,13 @@
 import { Check } from 'lucide-react-native';
 import { type ReactElement, type Ref } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
@@ -18,7 +25,7 @@ const NAME_MAX_LENGTH = 100;
 const AVAILABLE_COLOR = tileGradient.green[1];
 
 type NameCardProps = {
-  inputRef: Ref<TextInput>;
+  inputRef: Ref<TextInputInstance>;
   name: string;
   onChangeName: (name: string) => void;
   onSubmit: () => void;

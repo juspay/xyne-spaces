@@ -18,6 +18,7 @@ import {
   type StyleProp,
   type TextStyle,
   type ViewStyle,
+  type TextInputInstance,
 } from 'react-native';
 
 import { Button } from '@/src/components/ui/button';
@@ -68,7 +69,7 @@ const mergeAnswers = (
   [questionId]: value,
 });
 
-const focusTextInput = (inputRef: RefObject<TextInput | null>): void => {
+const focusTextInput = (inputRef: RefObject<TextInputInstance | null>): void => {
   requestAnimationFrame(() => {
     inputRef.current?.focus();
   });
@@ -178,8 +179,8 @@ const FlowUserQuestionMessageComponent = ({
   const optionColors = useFlowCardQuestionOptionColors();
   const [activeIndex, setActiveIndex] = useState(0);
   const [showSomethingElse, setShowSomethingElse] = useState(false);
-  const somethingElseInputRef = useRef<TextInput>(null);
-  const openEndedInputRef = useRef<TextInput>(null);
+  const somethingElseInputRef = useRef<TextInputInstance>(null);
+  const openEndedInputRef = useRef<TextInputInstance>(null);
 
   const prepareInlineTextInputFocus = useCallback((): void => {
     suppressBubblePress();
@@ -188,7 +189,7 @@ const FlowUserQuestionMessageComponent = ({
   }, [suppressBubblePress]);
 
   const handleTextInputPressIn = useCallback(
-    (event: GestureResponderEvent, inputRef: RefObject<TextInput | null>): void => {
+    (event: GestureResponderEvent, inputRef: RefObject<TextInputInstance | null>): void => {
       event.stopPropagation();
       prepareInlineTextInputFocus();
       focusTextInput(inputRef);
@@ -394,7 +395,7 @@ const FlowUserQuestionMessageComponent = ({
   };
 
   const renderInlineTextInput = (
-    inputRef: RefObject<TextInput | null>,
+    inputRef: RefObject<TextInputInstance | null>,
     inputProps: ComponentProps<typeof TextInput>,
   ): ReactElement => (
     <View

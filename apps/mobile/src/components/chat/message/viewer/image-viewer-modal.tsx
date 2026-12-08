@@ -15,6 +15,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { Image } from 'expo-image';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
@@ -62,7 +63,7 @@ const VideoSlidePlaceholder = memo(function VideoSlidePlaceholder({
 export const ImageViewerModal = memo(function ImageViewerModal() {
   const { isOpen, attachments, currentIndex, close, goToIndex } = useAttachmentViewer();
   const { download, isDownloading } = useImageDownload();
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
 
   const current = attachments[currentIndex];
 

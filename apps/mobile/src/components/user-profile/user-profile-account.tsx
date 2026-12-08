@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Keyboard, Text, type TextInput } from 'react-native';
+import { Keyboard, Text, type TextInputInstance } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { Cake, Calendar, Hash, LogOut, Mail, MapPin, Phone } from 'lucide-react-native';
@@ -65,7 +65,7 @@ export function Account(): ReactElement | null {
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBirthdayOpen, setIsBirthdayOpen] = useState(false);
-  const phoneInputRef = useRef<TextInput>(null);
+  const phoneInputRef = useRef<TextInputInstance>(null);
   const isEditingPhone = phoneDraft !== null;
 
   // The row turns into a field when tapped; put the cursor in it.
