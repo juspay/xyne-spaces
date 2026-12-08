@@ -4,10 +4,8 @@ import { Bot, Captions, ChevronDown, CircleDot, Info } from 'lucide-react';
 import { RecordingType } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
 import { roomActor } from '../../../machines/roomMachine';
-import {
-  deriveTranscriptionDisplayStatus,
-  isVoiceAgentIdentity,
-} from '../../../utils/livekitAgent';
+import { deriveTranscriptionDisplayStatus } from '../../../utils/livekitAgent';
+import { useVoiceAgentName, voiceAgentMemoryNote } from '../hooks/useVoiceAgentName';
 
 interface CallPrivacyIndicatorProps {
   isTranscriptionEnabled?: boolean | undefined;
@@ -92,10 +90,7 @@ export function CallPrivacyIndicator({
   const isPending = useSelector(roomActor, state => state.context.transcriptionPending);
   const agentPresent = useSelector(roomActor, state => state.context.agentPresent);
   // A voice agent in the call (e.g. Xyne Colleague) works from the transcript for call memory.
-  const voiceAgentName = useSelector(roomActor, state => {
-    const agent = state.context.participants.find(p => isVoiceAgentIdentity(p.identity));
-    return agent ? agent.name || 'Xyne Colleague' : null;
-  });
+  const voiceAgentName = useVoiceAgentName();
   // Three display states: transcribing (agent live), connecting (meant to be on but the
   // agent isn't here yet — self-heals), off (host turned it off).
   const status = deriveTranscriptionDisplayStatus({ isTranscriptionEnabled, agentPresent });
@@ -219,10 +214,7 @@ export function CallPrivacyIndicator({
           {isPaused && voiceAgentName && (
             <p className='mt-2 flex items-start gap-2 px-4 text-xs leading-relaxed text-[#9aa0a6]'>
               <Info className='mt-0.5 h-3.5 w-3.5 shrink-0' />
-              <span>
-                <span className='font-medium text-[#e3e3e3]'>{voiceAgentName}</span> is in this call
-                but won&apos;t have its memory: it only hears what is said to it.
-              </span>
+              <span>{voiceAgentMemoryNote(voiceAgentName)}</span>
             </p>
           )}
 
