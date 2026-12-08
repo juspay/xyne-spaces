@@ -1,13 +1,5 @@
 import { Moon, Smartphone, Sun, type LucideIcon } from 'lucide-react-native';
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  useRef,
-  type ReactElement,
-  type RefObject,
-} from 'react';
+import { useCallback, useMemo, useRef, type ReactElement } from 'react';
 import { Pressable, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -40,25 +32,6 @@ import { Radio } from '@/src/ui/radio';
 import { SelectionOutline } from '@/src/ui/selection-outline';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
-
-// ─── Reveal ──────────────────────────────────────────────────────────────────
-
-type Point = { x: number; y: number };
-
-/** Where the last finger on this screen landed, in window coordinates. */
-const LastTouchContext = createContext<RefObject<Point> | null>(null);
-
-/**
- * Applies a theme change under a picture of the screen and reveals it in a
- * circle from the finger. Going light draws the dark picture back into the
- * finger; anything else grows the new look out from it.
- */
-function useRevealChange(): (towardsLight: boolean, change: () => void) => void {
-  const lastTouch = useContext(LastTouchContext);
-  return (towardsLight: boolean, change: () => void): void => {
-    void revealThemeChange(lastTouch?.current ?? { x: 0, y: 0 }, !towardsLight, change);
-  };
-}
 
 // ─── Theme cards ─────────────────────────────────────────────────────────────
 
@@ -194,8 +167,6 @@ function ColorThemeList(): ReactElement {
 
   const cellX = (index: number): number => LIST_PADDING + index * (CELL_WIDTH + CELL_GAP);
 
-  const revealChange = useRevealChange();
-
   const reveal = useCallback((id: ThemeId, animated: boolean) => {
     const index = THEME_IDS.indexOf(id);
     if (index < 0 || viewportWidth.current === 0) return;
@@ -216,10 +187,12 @@ function ColorThemeList(): ReactElement {
     (id: ThemeId) => {
       if (id === selected) return;
       void haptics.selection();
-      revealChange(false, () => setThemeId(id));
+      // Straight away: the dissolve is for a change of mode, and an accent
+      // only recolours its few roles.
+      setThemeId(id);
       reveal(id, true);
     },
-    [reveal, revealChange, selected],
+    [reveal, selected],
   );
 
   return (
@@ -272,7 +245,6 @@ function resolvePreference(preference: ModePreference): ThemeMode {
 
 function AppearanceRows(): ReactElement {
   const selectedMode = useThemeMode();
-  const revealChange = useRevealChange();
 
   return (
     <>
@@ -291,12 +263,13 @@ function AppearanceRows(): ReactElement {
               const from = theme$.mode.peek();
               const to = resolvePreference(option.value);
               // The same mode on screen (System while the device matches):
-              // nothing to reveal.
+              // nothing to slide away.
               if (from === to) {
                 setThemeMode(option.value);
                 return;
               }
-              revealChange(to === 'light', () => setThemeMode(option.value));
+              // Under a picture of the screen, slid away once the new mode is on it.
+              void revealThemeChange(() => setThemeMode(option.value));
             }}
             trailing={<Radio checked={isSelected} />}
           />
@@ -307,28 +280,17 @@ function AppearanceRows(): ReactElement {
 }
 
 export default function ThemeSettingsScreen(): ReactElement {
-  const lastTouch = useRef<Point>({ x: 0, y: 0 });
-
   return (
-    <LastTouchContext.Provider value={lastTouch}>
-      <View
-        style={{ flex: 1 }}
-        onTouchStart={event => {
-          lastTouch.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
-        }}
-      >
-        <SettingsScreen title='Theme'>
-          <SettingsCard>
-            <SettingsSectionHeader>Color theme</SettingsSectionHeader>
-            <ColorThemeList />
-          </SettingsCard>
+    <SettingsScreen title='Theme'>
+      <SettingsCard>
+        <SettingsSectionHeader>Color theme</SettingsSectionHeader>
+        <ColorThemeList />
+      </SettingsCard>
 
-          <SettingsCard>
-            <SettingsSectionHeader>Appearance</SettingsSectionHeader>
-            <AppearanceRows />
-          </SettingsCard>
-        </SettingsScreen>
-      </View>
-    </LastTouchContext.Provider>
+      <SettingsCard>
+        <SettingsSectionHeader>Appearance</SettingsSectionHeader>
+        <AppearanceRows />
+      </SettingsCard>
+    </SettingsScreen>
   );
 }

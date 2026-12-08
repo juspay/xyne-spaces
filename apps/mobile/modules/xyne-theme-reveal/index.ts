@@ -2,13 +2,13 @@ import { requireOptionalNativeModule } from 'expo';
 
 type ThemeRevealModule = {
   capture(): Promise<boolean>;
-  reveal(x: number, y: number, expand: boolean, durationMs: number): Promise<boolean>;
+  reveal(durationMs: number): Promise<boolean>;
   dismiss(): void;
 };
 
 const native = requireOptionalNativeModule<ThemeRevealModule>('XyneThemeReveal');
 
-/** Matches the circle's ease: long enough to read as one motion, short enough not to wait on. */
+/** Long enough to read as one sweep, short enough not to wait on. */
 const REVEAL_MS = 450;
 
 function nextFrame(): Promise<void> {
@@ -16,21 +16,16 @@ function nextFrame(): Promise<void> {
 }
 
 /**
- * Changes the app's look under a picture of the screen, then reveals the
- * change in a circle from `point` (window coordinates, in dp).
+ * Changes the app's look under a picture of the screen, then slides the
+ * picture away from left to right.
  *
  * The picture is up before `change` runs, so however long the screen takes to
- * re-render, nothing half done is seen; the circle starts once a frame with
- * the change in it has been drawn. `expand` grows the new look out from the
- * point; otherwise the old look draws back into it.
+ * re-render, nothing half done is seen; the slide starts once a frame with
+ * the change in it has been drawn.
  *
  * Without the native module (web, an older build) `change` simply runs.
  */
-export async function revealThemeChange(
-  point: { x: number; y: number },
-  expand: boolean,
-  change: () => void,
-): Promise<void> {
+export async function revealThemeChange(change: () => void): Promise<void> {
   if (native === null) {
     change();
     return;
@@ -48,7 +43,7 @@ export async function revealThemeChange(
   await nextFrame();
   await nextFrame();
   try {
-    await native.reveal(point.x, point.y, expand, REVEAL_MS);
+    await native.reveal(REVEAL_MS);
   } catch {
     native.dismiss();
   }

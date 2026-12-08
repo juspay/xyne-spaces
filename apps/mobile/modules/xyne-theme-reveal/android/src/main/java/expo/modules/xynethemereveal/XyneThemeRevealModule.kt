@@ -15,7 +15,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 /**
  * Covers the window with a picture of itself, so the app can change its look
- * underneath, then reveals the change away from a point.
+ * underneath, then slides it away from left to right.
  *
  * `capture` resolves `true` once the picture is up, `false` when there is no
  * window to picture. `reveal` resolves once the picture is gone.
@@ -46,14 +46,13 @@ class XyneThemeRevealModule : Module() {
       }
     }
 
-    AsyncFunction("reveal") { x: Double, y: Double, expand: Boolean, durationMs: Int, promise: Promise ->
+    AsyncFunction("reveal") { durationMs: Int, promise: Promise ->
       onMain {
         val current = overlay
         if (current == null) {
           promise.resolve(false)
           return@onMain
         }
-        val density = current.resources.displayMetrics.density
         // One more frame first, so the change underneath is on screen before
         // any of it shows through.
         Choreographer.getInstance().postFrameCallback {
@@ -61,7 +60,7 @@ class XyneThemeRevealModule : Module() {
             promise.resolve(false)
             return@postFrameCallback
           }
-          current.reveal(x.toFloat() * density, y.toFloat() * density, expand, durationMs.toLong()) {
+          current.reveal(durationMs.toLong()) {
             if (overlay === current) removeOverlay()
             promise.resolve(true)
           }
