@@ -1,7 +1,13 @@
 export { encryptField, decryptField, isCiphertextValue, isEncryptedField } from './field-decrypt.js';
 export { decryptTransitFields } from './decrypt-transit-fields.js';
 export { decryptionCache } from './decryption-cache.js';
-export { decryptPokeMessage, createDecryptingWebSocket, installSyncDecryption } from './sync-decrypt.js';
+export {
+  decryptPokeMessage,
+  createDecryptingWebSocket,
+  createEncryptingWebSocket,
+  installSyncDecryption,
+  isSyncEncryptionInstalled,
+} from './sync-decrypt.js';
 export type { SyncEncryptedFields, SyncKeyring } from './sync-decrypt.js';
 export { getCryptoLogger, setCryptoLogger } from './crypto-logger.js';
 export {
