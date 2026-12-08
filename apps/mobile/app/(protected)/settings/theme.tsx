@@ -1,8 +1,18 @@
 import { Moon, Smartphone, Sun, type LucideIcon } from 'lucide-react-native';
-import { useCallback, useMemo, useRef, type ReactElement } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactElement,
+  type RefObject,
+} from 'react';
 import { Pressable, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { revealThemeChange } from '@/modules/xyne-theme-reveal';
 import {
   THEMES,
   THEME_IDS,
@@ -10,6 +20,7 @@ import {
   resolveTheme,
   setThemeId,
   setThemeMode,
+  theme$,
   useResolvedMode,
   useThemeId,
   useThemeMode,
@@ -26,10 +37,36 @@ import {
   SettingsSectionHeader,
 } from '@/src/features/settings/settings-list';
 import { SettingsScreen } from '@/src/features/settings/settings-screen';
+import {
+  releaseTabsAfterTransition,
+  setTabsAside,
+} from '@/src/features/settings/theme-screen-open';
 import { Radio } from '@/src/ui/radio';
 import { SelectionOutline } from '@/src/ui/selection-outline';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
+
+// ─── Reveal ──────────────────────────────────────────────────────────────────
+
+type Point = { x: number; y: number };
+
+/** Where the last finger on this screen landed, in window coordinates. */
+const LastTouchContext = createContext<RefObject<Point> | null>(null);
+
+/**
+ * Applies a theme change under a picture of the screen and reveals it in a
+ * circle from the finger. Going light draws the dark picture back into the
+ * finger; anything else grows the new look out from it.
+ */
+function useRevealChange(): (towardsLight: boolean, change: () => void) => void {
+  const lastTouch = useContext(LastTouchContext);
+  return (towardsLight: boolean, change: () => void): void => {
+    void revealThemeChange(lastTouch?.current ?? { x: 0, y: 0 }, !towardsLight, () => {
+      setTabsAside();
+      change();
+    });
+  };
+}
 
 // ─── Theme cards ─────────────────────────────────────────────────────────────
 
@@ -165,6 +202,8 @@ function ColorThemeList(): ReactElement {
 
   const cellX = (index: number): number => LIST_PADDING + index * (CELL_WIDTH + CELL_GAP);
 
+  const revealChange = useRevealChange();
+
   const reveal = useCallback((id: ThemeId, animated: boolean) => {
     const index = THEME_IDS.indexOf(id);
     if (index < 0 || viewportWidth.current === 0) return;
@@ -185,10 +224,10 @@ function ColorThemeList(): ReactElement {
     (id: ThemeId) => {
       if (id === selected) return;
       void haptics.selection();
-      setThemeId(id);
+      revealChange(false, () => setThemeId(id));
       reveal(id, true);
     },
-    [reveal, selected],
+    [reveal, revealChange, selected],
   );
 
   return (
@@ -234,37 +273,74 @@ const MODES: readonly {
  * Both apply as they are tapped, with nothing to save — the screen recolours
  * under the finger, which is the preview.
  */
-export default function ThemeSettingsScreen(): ReactElement {
+/** The mode a preference puts on screen. */
+function resolvePreference(preference: ModePreference): ThemeMode {
+  return preference === 'system' ? theme$.systemScheme.peek() : preference;
+}
+
+function AppearanceRows(): ReactElement {
   const selectedMode = useThemeMode();
+  const revealChange = useRevealChange();
 
   return (
-    <SettingsScreen title='Theme'>
-      <SettingsCard>
-        <SettingsSectionHeader>Color theme</SettingsSectionHeader>
-        <ColorThemeList />
-      </SettingsCard>
-
-      <SettingsCard>
-        <SettingsSectionHeader>Appearance</SettingsSectionHeader>
-        {MODES.map(option => {
-          const isSelected = selectedMode === option.value;
-          return (
-            <SettingsRow
-              key={option.value}
-              leading={<SettingsIconTile icon={option.icon} color={option.tile} />}
-              title={option.label}
-              subtitle={option.description}
-              checked={isSelected}
-              onPress={() => {
-                if (isSelected) return;
-                void haptics.selection();
+    <>
+      {MODES.map(option => {
+        const isSelected = selectedMode === option.value;
+        return (
+          <SettingsRow
+            key={option.value}
+            leading={<SettingsIconTile icon={option.icon} color={option.tile} />}
+            title={option.label}
+            subtitle={option.description}
+            checked={isSelected}
+            onPress={() => {
+              // No haptic here: the row plays its own on press-in.
+              if (isSelected) return;
+              const from = theme$.mode.peek();
+              const to = resolvePreference(option.value);
+              // The same mode on screen (System while the device matches):
+              // nothing to reveal or set aside.
+              if (from === to) {
                 setThemeMode(option.value);
-              }}
-              trailing={<Radio checked={isSelected} />}
-            />
-          );
-        })}
-      </SettingsCard>
-    </SettingsScreen>
+                return;
+              }
+              revealChange(to === 'light', () => setThemeMode(option.value));
+            }}
+            trailing={<Radio checked={isSelected} />}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+export default function ThemeSettingsScreen(): ReactElement {
+  const lastTouch = useRef<Point>({ x: 0, y: 0 });
+
+  // Only a theme change sets the tabs aside; they come back once this
+  // screen's closing animation is over, so their catch-up never holds up Back.
+  useEffect(() => releaseTabsAfterTransition, []);
+
+  return (
+    <LastTouchContext.Provider value={lastTouch}>
+      <View
+        style={{ flex: 1 }}
+        onTouchStart={event => {
+          lastTouch.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+        }}
+      >
+        <SettingsScreen title='Theme'>
+          <SettingsCard>
+            <SettingsSectionHeader>Color theme</SettingsSectionHeader>
+            <ColorThemeList />
+          </SettingsCard>
+
+          <SettingsCard>
+            <SettingsSectionHeader>Appearance</SettingsSectionHeader>
+            <AppearanceRows />
+          </SettingsCard>
+        </SettingsScreen>
+      </View>
+    </LastTouchContext.Provider>
   );
 }

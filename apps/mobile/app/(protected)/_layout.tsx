@@ -28,6 +28,7 @@ import {
 import { ProtectedStartupScreen } from '@/src/components/startup/ProtectedStartupScreen';
 import { isWorkspaceSwitchInProgress } from '@/src/services/workspaceSessionReset';
 import { useIncomingShareTarget } from '@/src/features/share-target';
+import { onScreenAppeared } from '@/src/features/settings/theme-screen-open';
 import { UpdatePromptGate } from '@/src/features/app-update';
 import { BetaFeaturesBanner } from '@/src/features/beta-flags';
 import { setRouteSnapshot } from '@/src/features/chat/navigation/routeSnapshot';
@@ -52,6 +53,13 @@ export const unstable_settings = {
   // the same moment the flag snapshot is pinned, so it always matches the shell
   // this process will render.
   anchor: isFlagOn('ui.shell') ? '(spaces)' : '(tabs)',
+};
+
+// A screen that has finished appearing: whatever closed over it is gone.
+const STACK_LISTENERS = {
+  transitionEnd: (event: { data?: { closing?: boolean } }): void => {
+    if (event.data?.closing === false) onScreenAppeared();
+  },
 };
 
 function ClearExpiredOwnStatusEffect({ enabled }: { enabled: boolean }): null {
@@ -113,6 +121,7 @@ function NativeShell(): ReactElement {
             <CallBarVisibilityContext.Provider value={callBarVisibility}>
               <SafeAreaInsetsProvider raw={insets} content={contentInsets}>
                 <Stack
+                  screenListeners={STACK_LISTENERS}
                   screenOptions={{
                     headerShown: false,
                     // Not frozen on blur: Android loses the scroll position of a frozen
