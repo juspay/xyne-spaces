@@ -1,0 +1,517 @@
+/**
+ * The data-plane shim end to end: claim through a fake claw-auth and data plane (real HTTP on
+ * loopback), then pi-ai's own clients calling the run's shim, as resolveModel sets them up.
+ */
+import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { completeSimple, type Model } from "@earendil-works/pi-ai";
+import { refOf, sliceOutsideMarkers } from "../src/markers.js";
+
+vi.mock("../src/service-assertion.js", () => ({
+  serviceAuthHeaders: (method: string, path: string, opts: { aud?: string } = {}) => ({ "x-service-assertion": `${opts.aud ?? "xyne-claw-auth"} ${method} ${path}` }),
+}));
+vi.mock("../src/storage.js", () => ({ gcsUploadSessionFile: async () => undefined }));
+vi.mock("../src/run-credentials.js", () => ({
+  clawAuthHeaders: (_m: string, _u: string, token?: string) => ({ "x-session-token": token ?? "" }),
+}));
+
+type Seen = { path: string; headers: IncomingMessage["headers"]; body: string };
+let seen: Seen[] = [];
+/** Saved results by name, as the fake data plane keeps them (files/save). */
+const savedFiles = new Map<string, string>();
+let podKey: KeyObject | undefined;
+let llmReply: (body: Record<string, unknown>) => { status: number; type: string; body: string };
+let toolReply: (body: Record<string, unknown>) => { status: number; type: string; body: string } = () => ({ status: 500, type: "application/json", body: "{}" });
+
+function listen(handler: (req: IncomingMessage, body: string) => { status: number; type: string; body: string }): Promise<Server> {
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      seen.push({ path: req.url ?? "", headers: req.headers, body });
+      const out = handler(req, body);
+      res.writeHead(out.status, { "content-type": out.type }).end(out.body);
+    });
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+/** The pod's proof: signed by the key it claimed with, over this exact request. */
+function checkProof(req: IncomingMessage, body: string): void {
+  const [h, p, sig] = String(req.headers["x-claw-run-proof"]).split(".");
+  expect(verify("sha256", Buffer.from(`${h}.${p}`), { key: podKey!, dsaEncoding: "ieee-p1363" }, Buffer.from(sig!, "base64url"))).toBe(true);
+  const claims = JSON.parse(Buffer.from(p!, "base64url").toString());
+  expect(claims).toMatchObject({ run: "run_1", htm: "POST", htu: req.url, bh: createHash("sha256").update(body).digest("base64url") });
+}
+
+const json = (status: number, v: unknown) => ({ status, type: "application/json", body: JSON.stringify(v) });
+const sse = (frames: Array<[string | null, unknown]>) => ({
+  status: 200,
+  type: "text/event-stream",
+  body: frames.map(([e, d]) => `${e ? `event: ${e}\n` : ""}data: ${typeof d === "string" ? d : JSON.stringify(d)}\n\n`).join(""),
+});
+
+let plane: Server;
+let auth: Server;
+let dp: typeof import("../src/data-plane.js");
+
+beforeAll(async () => {
+  plane = await listen((req, body) => {
+    if (req.url === "/v1/runs/claim") {
+      podKey = createPublicKey(JSON.parse(body).podKey);
+      return json(200, { leaseUntil: 1 });
+    }
+    checkProof(req, body);
+    if (req.url === "/v1/runs/end") return json(200, { ok: true });
+    if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 } } });
+    if (req.url === "/v1/refs/seal") {
+      const items = (JSON.parse(body).items as Array<{ text: string }>).map((it, i) => {
+        const ref = `r_${String(i).padStart(24, "e")}`;
+        return { ref, marker: `⟦ref:${ref}⟧`, facts: { chars: it.text.length, tokens: 1, empty: false } };
+      });
+      return json(200, { items });
+    }
+    if (req.url === "/v1/tool") return toolReply(JSON.parse(body));
+    if (req.url === "/v1/files/save") {
+      const { ref: id, name } = JSON.parse(body) as { ref: string; name: string };
+      savedFiles.set(name, id);
+      return json(200, { name });
+    }
+    if (req.url === "/v1/read") return json(200, { page: { ref: REF, marker: MARKER, facts: { chars: 20, tokens: 5, empty: false } }, totalLines: 30, nextOffset: 8, firstLine: 5, lastLine: 7, clipped: false });
+    if (req.url === "/v1/grep") {
+      return json(200, { output: { ref: "r_0000000000000000000000ab", marker: "⟦ref:r_0000000000000000000000ab⟧", facts: { chars: 40, tokens: 10, empty: false } }, matches: 3, truncated: false, clipped: false });
+    }
+    if (req.url === "/v1/measure" && JSON.parse(body).format) {
+      return json(200, { items: [{ chars: 900, tokens: 225, empty: false, format: { words: 160, sections: [20, 130, 10] } }] });
+    }
+    if (req.url === "/v1/measure") return json(200, { items: [{ chars: 9, tokens: 3, empty: false }] });
+    return llmReply(JSON.parse(body));
+  });
+  auth = await listen(() =>
+    json(200, { success: true, data: { runId: "run_1", claimTicket: "t1", platformCredentialRef: "r_platform", classifierCredentialRef: "r_classifier", task: { ref: "r_000000000000000000000task", facts: { chars: 12, tokens: 3, empty: false }, command: "/spec" } } }),
+  );
+  process.env["CLAW_DATA_PLANE_URL"] = `http://127.0.0.1:${(plane.address() as AddressInfo).port}`;
+  process.env["XYNE_CLAW_AUTH_URL"] = `http://127.0.0.1:${(auth.address() as AddressInfo).port}`;
+  dp = await import("../src/data-plane.js");
+});
+
+afterAll(() => {
+  plane.close();
+  auth.close();
+});
+
+beforeEach(() => {
+  seen = [];
+});
+
+const REF = "r_000000000000000000000001";
+const MARKER = `⟦ref:${REF}⟧`;
+
+function model(api: "anthropic-messages" | "openai-completions", baseUrl: string): Model<typeof api> {
+  return {
+    id: "m",
+    name: "m",
+    api,
+    provider: "test",
+    baseUrl,
+    reasoning: false,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 100_000,
+    maxTokens: 1000,
+  } as Model<typeof api>;
+}
+
+describe("data-plane shim", () => {
+  it("claims with this pod's key and carries pi-ai's Anthropic call to /v1/llm", async () => {
+    let request: Record<string, unknown> = {};
+    llmReply = (b) => {
+      request = b;
+      return sse([
+        ["message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", content: [], model: "m", usage: { input_tokens: 3, output_tokens: 0 } } }],
+        ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+        ["claw_ref", { type: "claw_ref", ref: REF, facts: { chars: 11, tokens: 3, empty: false }, at: { index: 0 } }],
+        ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: MARKER } }],
+        ["content_block_stop", { type: "content_block_stop", index: 0 }],
+        ["message_delta", { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 4 } }],
+        ["message_stop", { type: "message_stop" }],
+      ]);
+    };
+    await dp.withDataPlaneRun("sess-1", "session-token", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      expect(run.platformCredentialRef).toBe("r_platform");
+      expect(seen[0]!.headers["x-session-token"]).toBe("session-token");
+      const msg = await completeSimple(model("anthropic-messages", run.baseUrl), { messages: [{ role: "user", content: "⟦ref:r_00000000000000000000000a⟧", timestamp: 0 }] }, { apiKey: "r_00000000000000000000cred" });
+      expect(msg.stopReason).toBe("stop");
+      expect(msg.content).toEqual([expect.objectContaining({ type: "text", text: MARKER })]);
+      expect(run.facts.get(REF)).toEqual({ chars: 11, tokens: 3, empty: false });
+    });
+    expect(request).toMatchObject({ api: "anthropic-messages", path: "/v1/messages", credential: "r_00000000000000000000cred" });
+    expect(JSON.stringify(request["request"])).toContain("⟦ref:r_00000000000000000000000a⟧");
+    const headers = request["headers"] as Record<string, string>;
+    expect(headers["x-api-key"]).toBeUndefined();
+    expect(headers["anthropic-version"]).toBeDefined();
+    expect(seen.at(-1)!.path).toBe("/v1/runs/end");
+  });
+
+  it("carries a Chat Completions stream and drops the claw_ref events", async () => {
+    llmReply = () =>
+      sse([
+        [null, { id: "c1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { role: "assistant" } }] }],
+        ["claw_ref", { type: "claw_ref", ref: REF, facts: { chars: 5, tokens: 2, empty: false }, at: { choice: 0, field: "content" } }],
+        [null, { id: "c1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: MARKER } }] }],
+        [null, { id: "c1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }],
+        [null, "[DONE]"],
+      ]);
+    await dp.withDataPlaneRun("sess-2", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const msg = await completeSimple(model("openai-completions", run.baseUrl), { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, { apiKey: "r_platform" });
+      expect(msg.content).toEqual([expect.objectContaining({ type: "text", text: MARKER })]);
+      expect(run.facts.get(REF)?.chars).toBe(5);
+    });
+    const llm = JSON.parse(seen.find((s) => s.path === "/v1/llm")!.body);
+    expect(llm).toMatchObject({ api: "openai-completions", path: "/chat/completions", credential: "r_platform" });
+  });
+
+  it("turns the reply-step header into `reply` and drops the claw_stream event", async () => {
+    let request: Record<string, unknown> = {};
+    llmReply = (b) => {
+      request = b;
+      return sse([
+        ["message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", content: [], model: "m", usage: { input_tokens: 3, output_tokens: 0 } } }],
+        ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+        ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: MARKER } }],
+        ["content_block_stop", { type: "content_block_stop", index: 0 }],
+        ["message_stop", { type: "message_stop" }],
+        ["claw_stream", { type: "claw_stream", delivered: true, pieces: 1 }],
+      ]);
+    };
+    await dp.withDataPlaneRun("sess-4", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const msg = await completeSimple(model("anthropic-messages", run.baseUrl), { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, { apiKey: "r_00000000000000000000cred", headers: { [dp.REPLY_STEP_HEADER]: "7" } });
+      expect(msg.stopReason).toBe("stop");
+      expect(msg.content).toEqual([expect.objectContaining({ type: "text", text: MARKER })]);
+    });
+    expect(request["reply"]).toEqual({ step: 7 });
+    expect((request["headers"] as Record<string, string>)[dp.REPLY_STEP_HEADER]).toBeUndefined();
+  });
+
+  it("turns a context overflow into the error pi-ai compacts on", async () => {
+    llmReply = () => json(400, { error: "provider-error", providerStatus: 400, type: "invalid_request_error", code: "context-overflow" });
+    await dp.withDataPlaneRun("sess-3", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const msg = await completeSimple(model("anthropic-messages", run.baseUrl), { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, { apiKey: "r_x" });
+      expect(msg.stopReason).toBe("error");
+      const { isContextOverflow } = await import("@earendil-works/pi-ai");
+      expect(isContextOverflow(msg, 100_000)).toBe(true);
+    });
+  });
+
+  it("takes the credential ref out of a Codex stand-in token", async () => {
+    let credential: unknown;
+    llmReply = (b) => {
+      credential = b["credential"];
+      return json(200, { id: "c1", choices: [{ index: 0, message: { role: "assistant", content: MARKER }, finish_reason: "stop" }], claw_refs: [{ ref: REF, facts: { chars: 1, tokens: 1, empty: false } }] });
+    };
+    const standIn = ["e30", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "a" }, xyne_cref: "r_codex" })).toString("base64url"), "x"].join(".");
+    await dp.withDataPlaneRun("sess-4", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const res = await fetch(`${run.baseUrl}/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${standIn}`, "content-type": "application/json" }, body: JSON.stringify({ model: "m", messages: [] }) });
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body["claw_refs"]).toBeUndefined();
+      expect(run.facts.has(REF)).toBe(true);
+    });
+    expect(credential).toBe("r_codex");
+  });
+
+  it("takes the credential ref out of a Claude subscription stand-in, and passes pi's Claude Code headers on", async () => {
+    let call: Record<string, unknown> | undefined;
+    llmReply = (b) => {
+      call = b;
+      return json(200, { id: "m1", type: "message", role: "assistant", content: [{ type: "text", text: MARKER }], claw_refs: [{ ref: REF, facts: { chars: 1, tokens: 1, empty: false } }] });
+    };
+    await dp.withDataPlaneRun("sess-4b", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      await fetch(`${run.baseUrl}/v1/messages`, {
+        method: "POST",
+        headers: { authorization: "Bearer sk-ant-oat01-xyne-r_claude", "anthropic-beta": "claude-code-20250219,oauth-2025-04-20", "x-app": "cli", "content-type": "application/json" },
+        body: JSON.stringify({ model: "m", messages: [], system: [{ type: "text", text: "You are Claude Code, Anthropic's official CLI for Claude." }] }),
+      });
+    });
+    expect(call!["credential"]).toBe("r_claude");
+    expect(call!["headers"]).toMatchObject({ "anthropic-beta": "claude-code-20250219,oauth-2025-04-20", "x-app": "cli" });
+  });
+
+  it("refuses unknown runs and paths", async () => {
+    await dp.withDataPlaneRun("sess-5", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      expect((await fetch(`${run.baseUrl}/v1/files`, { method: "POST", body: "{}" })).status).toBe(404);
+      expect((await fetch(run.baseUrl.replace(/[0-9a-f]{32}$/, "0".repeat(32)) + "/v1/messages", { method: "POST", body: "{}" })).status).toBe(404);
+    });
+  });
+});
+
+describe("measure", () => {
+  it("asks the data plane with the run's proof only for facts it doesn't know", async () => {
+    await dp.withDataPlaneRun("sess-6", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      expect(run.task?.command).toBe("/spec");
+      expect(await dp.measure(run, ["r_000000000000000000000task"])).toEqual([{ chars: 12, tokens: 3, empty: false }]);
+      expect(seen.some((s) => s.path === "/v1/measure")).toBe(false);
+      expect(await dp.measure(run, ["r_0000000000000000000other"])).toEqual([{ chars: 9, tokens: 3, empty: false }]);
+    });
+    expect(refOf(" ⟦ref:r_0123456789abcdef01234567⟧ ")).toBe("r_0123456789abcdef01234567");
+    expect(refOf("⟦ref:r_0123456789abcdef0123456⟧")).toBeUndefined();
+    expect(refOf("see ⟦ref:r_0123456789abcdef01234567⟧")).toBeUndefined();
+  });
+});
+
+describe("the chat format of an answer claw holds as references", () => {
+  it("is counted at the data plane: claw gets numbers and names sections by number", async () => {
+    await dp.withDataPlaneRun("sess-fmt", "tok", async () => {
+      const limits = { maxWords: 100, maxSections: 2 };
+      const check = await dp.checkReplyFormatAnywhere(`  ${MARKER} `, limits);
+      expect(check).toEqual({ ok: false, problems: ["3 sections (max 2)", "section 2 has 130 words (max 100)"] });
+      const sent = JSON.parse(seen.filter((s) => s.path === "/v1/measure").at(-1)!.body);
+      expect(sent).toEqual({ refs: [REF], format: true });
+      // Text around markers is folded into one reference first.
+      await dp.checkReplyFormatAnywhere(`Intro ${MARKER}`, limits);
+      expect(JSON.parse(seen.filter((s) => s.path === "/v1/refs/seal").at(-1)!.body).items[0]).toEqual({ text: `Intro ${MARKER}`, expand: true });
+    });
+    // Plain text outside a run is checked locally, as before.
+    expect(await dp.checkReplyFormatAnywhere("short", { maxWords: 100, maxSections: 2 })).toEqual({ ok: true, problems: [] });
+  });
+});
+
+describe("classifiers under the data plane", () => {
+  it("the plan gate asks the classifier with the task's marker and reads back a probability", async () => {
+    const { decidePlanTracking, isShortFollowUp } = await import("../src/plan-gate.js");
+    await dp.withDataPlaneRun("sess-7", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const task = `⟦ref:${run.task!.ref}⟧`;
+      expect(isShortFollowUp(run.task!.facts.chars)).toBe(true);
+      const decision = await decidePlanTracking(task, {}, {}, "⟦ref:r_0123456789abcdef01234567⟧");
+      expect(decision).toMatchObject({ plan: true, reason: "jev", probability: 0.91, withPreviousReply: true });
+    });
+    const sent = JSON.parse(seen.find((s) => s.path === "/v1/decide")!.body);
+    expect(sent).toMatchObject({ api: "xor-decisions", path: "/v1/decisions", credential: "r_classifier", request: { model: "xor-latest", questions: { multiStep: { type: "noul" } } } });
+    expect(sent.request.state).toContain("⟦ref:r_000000000000000000000task⟧");
+    expect(sent.request.state).toContain("⟦ref:r_0123456789abcdef01234567⟧");
+  });
+});
+
+describe("tool results", () => {
+  it("are sealed before they reach the history; the card still gets what the tool returned", async () => {
+    const returned = { content: [{ type: "text", text: "secret stdout" }, { type: "image", data: "AAAA", mimeType: "image/png" }, { type: "text", text: "more" }], details: { exitCode: 0 } };
+    const [tool] = dp.sealToolResults([{ name: "sandbox-exec", execute: async (_id: string) => returned }]);
+    await dp.withDataPlaneRun("sess-8", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const out = (await tool!.execute("call-1")) as typeof returned;
+      expect(JSON.stringify(out)).not.toContain("secret stdout");
+      expect(out.content.map((b) => b.type)).toEqual(["text", "image", "text"]);
+      expect(out.content[0]).toMatchObject({ type: "text", text: expect.stringMatching(/^⟦ref:r_e+0⟧$/) });
+      expect(out.content[1]).toEqual(returned.content[1]);
+      expect(out.details).toEqual({ exitCode: 0 });
+      expect(dp.toolResultAsReturned("call-1", out)).toBe(returned);
+      expect(run.facts.get("r_eeeeeeeeeeeeeeeeeeeeeee0")?.chars).toBe(13);
+    });
+    const put = JSON.parse(seen.find((x) => x.path === "/v1/refs/seal")!.body);
+    expect(put.items).toEqual([{ text: "secret stdout", expand: true }, { text: "more", expand: true }]);
+  });
+});
+
+describe("token estimates", () => {
+  it("count a marker as its reference's tokens, learning unknown ones", async () => {
+    await dp.withDataPlaneRun("sess-9", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      run.facts.set("r_0123456789abcdef01234567", { chars: 4000, tokens: 1000, empty: false });
+      const marker = "⟦ref:r_0123456789abcdef01234567⟧";
+      expect(dp.refTokenAdjustment({ role: "toolResult", content: [{ type: "text", text: `a ${marker} b` }] })).toBe(1000 - Math.ceil(marker.length / 4));
+      expect(dp.refTokenAdjustment("⟦ref:r_ffffffffffffffffffffffff⟧")).toBe(0);
+      await dp.learnRefFacts([{ message: { content: "⟦ref:r_ffffffffffffffffffffffff⟧" } }]);
+      expect(run.facts.get("r_ffffffffffffffffffffffff")).toEqual({ chars: 9, tokens: 3, empty: false });
+    });
+  });
+});
+
+describe("MCP results held at the data plane", () => {
+  const ref = (r: string, chars: number) => ({ ref: r, marker: `⟦ref:${r}⟧`, facts: { chars, tokens: Math.ceil(chars / 4), empty: false } });
+
+  it("an inline result is its marker; a spilled one is saved by name and read / grepped there", async () => {
+    const { dataPlaneResultText } = await import("../src/tool-output.js");
+    const { createSavedResultTools } = await import("../src/saved-result-tools.js");
+    const [read, grep] = createSavedResultTools();
+    await dp.withDataPlaneRun("sess-10", "tok", async () => {
+      expect(await dataPlaneResultText("", "jira", "search", { inline: ref("r_0000000000000000000000a1", 10) })).toBe("⟦ref:r_0000000000000000000000a1⟧");
+
+      const text = await dataPlaneResultText("", "jira", "search", {
+        chars: 200000,
+        spilled: { full: ref("r_0000000000000000000000f1", 200000), preview: ref("r_0000000000000000000000b1", 16384) },
+      });
+      const name = /full result saved as "([^"]+)"/.exec(text)?.[1];
+      expect(name).toMatch(/^jira-search-/);
+      expect(savedFiles.get(name!)).toBe("r_0000000000000000000000f1");
+      expect(text).toContain("Only the first 16384 of 200000 chars");
+      expect(text).toContain("⟦ref:r_0000000000000000000000b1⟧");
+
+      const page = await read!.execute("r1", { name: name!, offset: 5, limit: 3 }, undefined, undefined, undefined as never);
+      expect((page.content[0] as { text: string }).text).toBe(`${MARKER}\n\n[Showing lines 5-7 of 30. Use offset=8 to continue.]`);
+      expect(JSON.parse(seen.find((x) => x.path === "/v1/read")!.body)).toEqual({ file: name, offset: 5, limit: 3 });
+
+      // No names: the data plane searches every saved result of the conversation itself.
+      const found = await grep!.execute("g1", { pattern: "ERROR" }, undefined, undefined, undefined as never);
+      expect((found.content[0] as { text: string }).text).toContain("⟦ref:r_0000000000000000000000ab⟧");
+      expect(JSON.parse(seen.find((x) => x.path === "/v1/grep")!.body)).toEqual({ all: true, pattern: "ERROR", limit: 100 });
+      await grep!.execute("g2", { pattern: "ERROR", names: [name!] }, undefined, undefined, undefined as never);
+      expect(JSON.parse(seen.filter((x) => x.path === "/v1/grep").at(-1)!.body)).toMatchObject({ refs: [{ file: name, label: name }] });
+    });
+  });
+
+  it("callTool sends the call with the run's session token; claw-auth's refusal is an error with its status", async () => {
+    toolReply = (b) =>
+      (b["call"] as { tool: string }).tool === "blocked"
+        ? json(403, { success: false, error: "Connector blocked" })
+        : json(200, { inline: ref("r_0000000000000000000000c1", 12), citations: [{ kind: "ticket", ticketId: "PROJ-1" }] });
+    await dp.withDataPlaneRun("sess-11", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const req = { sessionToken: "session-token", toolCallId: "call_1", cap: 100, previewBytes: 10, cite: false, sift: false };
+      const out = await dp.callTool(run, { ...req, call: { serverType: "jira", tool: "search", params: {} } });
+      expect(out.inline?.marker).toBe("⟦ref:r_0000000000000000000000c1⟧");
+      expect(run.facts.get("r_0000000000000000000000c1")?.chars).toBe(12);
+      await expect(dp.callTool(run, { ...req, call: { serverType: "jira", tool: "blocked", params: {} } })).rejects.toMatchObject({ name: "ToolCallRefused", status: 403, message: "Connector blocked" });
+    });
+    expect(JSON.parse(seen.find((x) => x.path === "/v1/tool")!.body)).toMatchObject({ sessionToken: "session-token", toolCallId: "call_1", call: { serverType: "jira", tool: "search" } });
+  });
+});
+
+describe("follow-up suggestions", () => {
+  it("go through the run's shim with the platform credential; the answer's markers reach the data plane whole", async () => {
+    llmReply = () =>
+      json(200, {
+        id: "c1",
+        object: "chat.completion",
+        created: 1,
+        model: "m",
+        choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{ id: "t1", type: "function", function: { name: "record_follow_up_suggestions", arguments: JSON.stringify({ suggestions: ["Can you show the failing test?", "How would you fix the retry loop?", "Can you compare both deploy options?"] }) } }] } }],
+      });
+    const { generateFollowUpSuggestions } = await import("../src/follow-up-generator.js");
+    const answer = `${MARKER}${"x".repeat(9_000)}`;
+    const out = await dp.withDataPlaneRun("sess-12", "tok", () => generateFollowUpSuggestions({ task: "⟦ref:r_000000000000000000000task⟧", finalResponse: answer }));
+    expect(out).toMatchObject({ source: "model", suggestions: ["Can you show the failing test?", "How would you fix the retry loop?", "Can you compare both deploy options?"] });
+    const llm = JSON.parse(seen.find((s) => s.path === "/v1/llm")!.body);
+    expect(llm).toMatchObject({ api: "openai-completions", path: "/chat/completions", credential: "r_platform" });
+    const prompt = JSON.stringify(llm.request.messages);
+    expect(prompt).toContain("⟦ref:r_000000000000000000000task⟧");
+    expect(prompt).toContain(MARKER);
+    expect(prompt).not.toContain("middle of the response omitted");
+  });
+
+  it("a video's description is made through the data plane; the running state comes back as a reference", async () => {
+    llmReply = () =>
+      json(200, { id: "c2", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: MARKER } }] });
+    const { rollWindow } = await import("../src/video-attachment.js");
+    const frame = { data: "iVBORw0KGgo=", mimeType: "image/png" };
+    const next = await dp.withDataPlaneRun("sess-14", "tok", () => rollWindow("⟦ref:r_000000000000000000000task⟧", [frame], 2, 3));
+    expect(next).toBe(MARKER);
+    const llm = JSON.parse(seen.filter((s) => s.path === "/v1/llm").at(-1)!.body);
+    expect(llm).toMatchObject({ api: "openai-completions", path: "/chat/completions", credential: "r_platform" });
+    const prompt = JSON.stringify(llm.request.messages);
+    expect(prompt).toContain("⟦ref:r_000000000000000000000task⟧");
+    expect(prompt).toContain("data:image/png;base64,iVBORw0KGgo=");
+  });
+
+  it("a held run ends only after the held work settles", async () => {
+    let release!: () => void;
+    const late = new Promise<void>((resolve) => (release = resolve));
+    await dp.withDataPlaneRun("sess-13", "tok", async () => {
+      dp.holdDataPlaneRun(late);
+    });
+    expect(seen.some((s) => s.path === "/v1/runs/end")).toBe(false);
+    release();
+    await vi.waitFor(() => expect(seen.some((s) => s.path === "/v1/runs/end")).toBe(true));
+  });
+});
+
+describe("one-off model calls", () => {
+  it("a cut never splits a marker: one it crosses is left out whole", () => {
+    const text = `ab${MARKER}cd`;
+    expect(sliceOutsideMarkers(text, 0, 10)).toBe("ab");
+    expect(sliceOutsideMarkers(text, 5)).toBe("cd");
+    expect(sliceOutsideMarkers(text, -4)).toBe("cd");
+    expect(sliceOutsideMarkers(text, 0, text.length)).toBe(text);
+    expect(sliceOutsideMarkers(text, 0, 2 + MARKER.length)).toBe(`ab${MARKER}`);
+  });
+
+  it("the response verifier goes through the run's shim; the draft's markers reach the data plane whole", async () => {
+    llmReply = () =>
+      json(200, {
+        id: "c1",
+        object: "chat.completion",
+        created: 1,
+        model: "m",
+        choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{ id: "t1", type: "function", function: { name: "verdict", arguments: JSON.stringify({ ok: true, errors: [] }) } }] } }],
+      });
+    const { verifyResponse } = await import("../src/verify-response.js");
+    const draft = `${"x".repeat(7_990)}${MARKER}`;
+    const verdict = await dp.withDataPlaneRun("sess-14", "tok", () => verifyResponse({ task: "⟦ref:r_000000000000000000000task⟧", evidenceDigest: `[jira] ${MARKER}`, draft }));
+    expect(verdict).toEqual({ ok: true, errors: [] });
+    const llm = JSON.parse(seen.find((s) => s.path === "/v1/llm")!.body);
+    expect(llm).toMatchObject({ path: "/chat/completions", credential: "r_platform" });
+    const prompt = JSON.stringify(llm.request.messages);
+    expect(prompt).toContain(`[jira] ${MARKER}`);
+    // The draft's trailing marker didn't fit its cap: dropped whole, never cut.
+    expect(prompt.match(/⟦ref:/g)!.length).toBe(prompt.match(/⟧/g)!.length);
+    expect(prompt.endsWith(`${"x".repeat(7_990)}"}]`)).toBe(true);
+  });
+});
+
+describe("tool arguments", () => {
+  it("finds the free-text strings a marker can stand in for", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        status: { type: "string", enum: ["open", "closed"] },
+        due: { type: "string", format: "date" },
+        key: { type: "string", pattern: "^[A-Z]+-\\d+$" },
+        code: { type: "string", maxLength: 8 },
+        limit: { type: "integer" },
+        "a/b": { type: ["string", "null"] },
+        comments: { type: "array", items: { type: "object", properties: { body: { type: "string" } } } },
+        either: { anyOf: [{ type: "string", enum: ["x"] }, { type: "string" }] },
+      },
+    };
+    expect(dp.freeTextPointers(schema).sort()).toEqual(["/a~1b", "/comments/*/body", "/either", "/query"]);
+  });
+
+  it("the shim sends the run's registered fields with each model call", async () => {
+    llmReply = () => json(200, { id: "c1", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: MARKER } }] });
+    await dp.withDataPlaneRun("sess-15", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      dp.sealArgsFor("jira__search", { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" } } });
+      dp.sealArgsFor("calc__add", { type: "object", properties: { a: { type: "number" } } });
+      await completeSimple(model("openai-completions", run.baseUrl), { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, { apiKey: "r_platform" });
+    });
+    const llm = JSON.parse(seen.find((s) => s.path === "/v1/llm")!.body);
+    expect(llm.sealArgs).toEqual({ "jira__search": ["/query"] });
+  });
+});
+
+describe("citation tokens", () => {
+  it("stay readable in a sealed result's details, for the session's valid set", async () => {
+    await dp.withDataPlaneRun("sess-16", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const sealed = (await dp.sealToolResult(run, "call_9", {
+        content: [{ type: "text", text: "[clf-call_9#1] first\n[clf-call_9#2] second [clf-call_9#1]" }],
+        details: { kept: true },
+      })) as { content: Array<{ text: string }>; details: Record<string, unknown> };
+      expect(sealed.content[0]!.text).toMatch(/^⟦ref:r_/);
+      expect(sealed.details).toEqual({ kept: true, clfTokens: ["[clf-call_9#1]", "[clf-call_9#2]"] });
+      const { extractSessionClfTokens } = await import("xyne-claw-shared");
+      expect(extractSessionClfTokens([{ role: "toolResult", content: sealed.content, details: sealed.details }])).toEqual(["[clf-call_9#1]", "[clf-call_9#2]"]);
+    });
+  });
+});

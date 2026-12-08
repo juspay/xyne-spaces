@@ -434,6 +434,7 @@ export function AgentBehaviourTabV2({
           <BehaviourRow
             title='Delegation budget'
             hint='How many other agents this agent may hand work to in one run. Raise it for orchestrators that fan out.'
+            last
           >
             <BehaviourSelect
               value={String(behaviour.maxDelegationsPerRun)}
@@ -449,22 +450,8 @@ export function AgentBehaviourTabV2({
           </BehaviourRow>
 
           <BehaviourRow
-            title='Prefetch context'
-            hint='Look up the channels, projects and people named in a question before the first turn, so the agent does not spend turns finding them.'
-          >
-            <BehaviourToggle
-              checked={behaviour.prefetchContext}
-              editable={editable}
-              disabled={busy}
-              label='Prefetch context'
-              trackName='Agent detail v2: toggle prefetch context'
-              onChange={next => setBehaviour({ prefetchContext: next }, 'Planning updated')}
-            />
-          </BehaviourRow>
-
-          <BehaviourRow
             title='Answer from context'
-            hint='Search the workspace and knowledge base first, then answer once with no tools and no follow-up turns. Suits quick-answer surfaces; overrides Prefetch context. Unlike the read-only sandbox, it limits how the agent works, not which code it sees.'
+            hint='Search the workspace and knowledge base first, then answer once with no tools and no follow-up turns. Suits quick-answer surfaces. Unlike the read-only sandbox, it limits how the agent works, not which code it sees.'
             last
           >
             <BehaviourToggle

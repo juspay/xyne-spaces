@@ -64,7 +64,7 @@ export const SDLC_GENERIC_SANDBOX_TOOLS = [
 ] as const;
 
 export const SDLC_PLANNING_TOOLS = ["todo-read", "todo-write", "web-search"] as const;
-export const SDLC_SUBAGENTS = ["github", "bitbucket", "context7"] as const;
+export const SDLC_SUBAGENTS = ["github", "bitbucket"] as const;
 
 export const SDLC_GENERIC_SPACES_WRITE_TOOLS = [
   "spaces-create-ticket",

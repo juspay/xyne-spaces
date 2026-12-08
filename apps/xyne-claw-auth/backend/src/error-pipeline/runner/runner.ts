@@ -270,9 +270,9 @@ class Runner {
   /**
    * Run the agent WITHOUT holding a connection open for the whole run.
    *
-   * We POST /internal/run fire-and-forget (plain JSON, no SSE) — it persists the
-   * AgentRun (status "running"), dispatches to claw, and returns {sessionId}
-   * immediately. claw runs headless and POSTs its result back to the injected
+   * We start the run fire-and-forget through the automation webhook handler
+   * (no SSE) — it persists the AgentRun (status "running"), dispatches to claw,
+   * and returns {sessionId} immediately. claw runs headless and POSTs its result back to the injected
    * /webhook/result callback, which finalizes the AgentRun row (status +
    * result). We then POLL that row from our own DB until it's terminal.
    *

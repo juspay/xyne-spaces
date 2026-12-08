@@ -70,7 +70,7 @@ function flushDeltaLive(sessionId: string): void {
   const buf = deltaCoalescers.get(sessionId);
   if (!buf) return;
   buf.liveTimer = null;
-  if (!buf.batchText && !buf.batchReasoning) return;
+  if (!buf.batchText && !buf.batchReasoning && buf.batchChunks.length === 0) return;
   const textDelta = buf.batchText || undefined;
   const reasoningDelta = buf.batchReasoning || undefined;
   const chunks = buf.batchChunks;
@@ -156,6 +156,16 @@ export function pushDelta(
 ): void {
   const buf = coalescerFor(sessionId, convId, slug, assistantMessageId, knownUserId);
   const at = new Date().toISOString();
+  // A transit run's deltas (lib/transit.ts) are envelopes only the user's browser opens one
+  // by one: viewers get them as chunks; they never join the text, the parts or the stored
+  // partial answer (the final answer replaces it anyway).
+  const sealed = (d: string | undefined) => d?.startsWith("ENC:s1|") === true;
+  if (sealed(textDelta) || sealed(reasoningDelta)) {
+    if (sealed(textDelta)) buf.batchChunks.push({ type: "text", delta: textDelta!, ...(partId ? { partId } : {}) });
+    if (sealed(reasoningDelta)) buf.batchChunks.push({ type: "reasoning", delta: reasoningDelta!, ...(partId ? { partId } : {}) });
+    armTimers(sessionId, buf, true);
+    return;
+  }
   if (textDelta) {
     buf.batchText += textDelta;
     buf.accText += textDelta;

@@ -5,14 +5,12 @@ import type { ZodError } from 'zod';
 import { ChatController } from '@/apps/controllers/chatController';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
-import { config } from '@/config/env';
 import { handleAutoDraftCallback } from '@/controllers/autodraftCallback.handler';
 import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
 import { handleDeskReportCallback } from '@/controllers/deskReportCallback.handler';
 import { handleDeskThreadCanvasCallback } from '@/controllers/deskThreadCanvasCallback.handler';
 import { DatabaseClient } from '@/database/client';
-import { ContractError, controller, type CheckInput } from '@/framework/api';
-import { keysMatch } from '@/middleware/validateS2SKey';
+import { ContractError, controller } from '@/framework/api';
 import { addReactionAsUser } from '@/services/reactionService';
 import { coerceTwinReplyDraft, createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
@@ -21,12 +19,15 @@ import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
 import { getServerEditor, YSweetHttpError } from '@/utils/ysweetUtils';
 import { s2sKey } from './sdlc.controller';
+import { clawService } from './clawService';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, /internal/content/..., the ──────
-// ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY) and ──
+// ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY) and ──
 // ─── the same answers. The bodies can carry message plaintext: never log them. ──────────────────
 
 const options = { checks: { s2sKey } };
+
+const clawOptions = { checks: { clawService } };
 
 /** POST /internal/postAsUser: a USER message posted for the human `userId` (never a BOT one). 201. */
 export const internalPostAsUser = controller(api.internal.postAsUser, options, async ({ body }, reply) => {
@@ -279,34 +280,22 @@ export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCall
 );
 
 /** POST /internal/automations/claw-callback/:executionId/:stepName: Claw's result for an automation's parked agent step. */
-export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, options, async ({ params, body }) =>
+export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, body }) =>
   handleClawCallback(params, body),
 );
 
 /** POST /internal/workflows-v2/claw-callback/:executionId?nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
-export const internalWorkflowClawCallback = controller(api.internal.workflowClawCallback, options, async ({ params, query, body }) =>
+export const internalWorkflowClawCallback = controller(api.internal.workflowClawCallback, clawOptions, async ({ params, query, body }) =>
   handleWorkflowClawCallback(params, query, body),
 );
 
 /** POST /internal/call-ai/claw-callback/:runKey: Claw's terminal result for a call AI run. */
-export const internalCallAiClawCallback = controller(api.internal.callAiClawCallback, options, async ({ params, body }) =>
+export const internalCallAiClawCallback = controller(api.internal.callAiClawCallback, clawOptions, async ({ params, body }) =>
   handleClawCallAiCallback(params, body),
 );
 
-/**
- * The Claw-only key check the old /api/internal/claw router ran (validateClawS2SKey): `x-s2s-key` must be
- * XYNE_CLAW_S2S_KEY, else the same 401.
- */
-async function clawS2sKey(input: CheckInput<unknown>): Promise<void> {
-  const supplied = input.headers['x-s2s-key'];
-  const accepted = config.xyneClaw.s2sKey;
-  if (!accepted || typeof supplied !== 'string' || !keysMatch(accepted, supplied)) {
-    throw new ContractError(401, { error: 'Invalid or missing S2S key' });
-  }
-}
-
 /** POST /internal/claw/user-profile { userId }: the Spaces profile claw-auth creates its own user row from. */
-export const internalClawUserProfile = controller(api.internal.clawUserProfile, { checks: { clawS2sKey } }, async ({ body }) => {
+export const internalClawUserProfile = controller(api.internal.clawUserProfile, clawOptions, async ({ body }) => {
   try {
     const { userId } = (body ?? {}) as { userId?: unknown };
     if (typeof userId !== 'string' || !userId.trim()) {

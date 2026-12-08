@@ -1,250 +1,74 @@
-import { Router, type NextFunction, type Request, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { randomUUID } from "crypto";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
-import { decrypt } from "../crypto.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
-import { agentRepository, chatMessageRepository, agentRunRepository, chatAttachmentRepository, userProviderCredentialsRepository, userAgentInstructionRepository } from "../repositories/index.js";
+import { agentRepository, chatMessageRepository, agentRunRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { clawMetricsFields, type FinalizeRunInput } from "../repositories/agentRunRepository.js";
-import { resolveBriefAgentSlug } from "../services/dailyBrief.js";
-import { buildAgentCatalog } from "../services/agentCatalogService.js";
 import { gcsService } from "../services/storageService.js";
-import {
-  normalizeAttachedContext,
-  buildAttachedContextPayload,
-  type AttachedContextRef,
-} from "../services/agentChatContextService.js";
-import { storeForSession as storeAttachedContextForSession } from "../mcp/attached-context-injector.js";
-import { storeRunScalars } from "../mcp/run-scalars.js";
-import type { SpacesAuthContext } from "../mcp/servers/xyne-spaces-client.js";
-import { resolveCustomSubagentsForRun } from "../lib/subagent-resolver.js";
-import {
-  resolveCallableAgentsForRun,
-  resolveCallableAgentSpecForOrchestratorCall,
-  resolveOrchestratorCallableAgentsForRun,
-} from "../lib/callable-agent-resolver.js";
+import { resolveCallableAgentSpecForOrchestratorCall } from "../lib/callable-agent-resolver.js";
 
-import {
-  ClawSseParser,
-  parseToolsConfig,
-  stripPlatformConfigKeys,
-  isAgentInvocableBy,
-} from "xyne-claw-shared";
 import { mintSessionToken, verifySessionToken } from "../lib/session-tokens.js";
-import { consumeAlreadyOpenStream, streamDispatcher } from "../lib/consume-claw-stream.js";
-import {
-  resolveAgentProviderConfigs,
-  resolveSubagentProviderMode,
-  type ProviderConfig,
-} from "../lib/agent-provider-config.js";
-import { resolveFastMode } from "../lib/fast-mode.js";
-import { withAwakeningSendTool } from "../awakening/send-tool.js";
 import { redisService } from "../redis.js";
 import {
   requireAuth,
-  requireStrictS2S,
-  requireUserAuth,
   requireResultToken,
-  s2sKeyMatches,
+  requireAgentRun,
 } from "../middleware/require-auth.js";
-import { handleRunCompletion } from "../queue/run-recovery-worker.js";
-import { getDmChannelForUserAndApp, getSpacesAuthForUser, getWorkspaceIdForUser } from "../lib/spaces-db.js";
-import { isAllowedExternalCallbackUrl, isInternalCallbackOrigin, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
-import type { VerifiedCliToken } from "../lib/cli-tokens.js";
-import { agentScopeAllows, canPostToChannels, sanitizeExternalRunBody } from "../lib/service-tokens.js";
-import { encryptSurfaceSecret } from "../lib/surface-resolver.js";
-import { decryptStoredField } from "../surfaces/spaces/client.js";
-import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
+import { addRunCredentials, claimTicketFor, DataPlaneError, progressTargetFor } from "../lib/data-plane.js";
+import { endReplyStream, forwardReplyDeltas, markReplyStreaming, ReplyDelta } from "../lib/data-plane-reply.js";
+import { z } from "zod";
+import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 
 import { createLogger } from "../logger.js";
-import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
-import { fetchClawRunWithRetry } from "../lib/claw-fetch.js";
+import { getRequesterId } from "../middleware/agent-acl.js";
+import { isSpacesWebhookProgressUrl } from "../lib/run-bridge.js";
 import {
-  armHeadlessFinalizeCheck,
-  isScheduledOrAutomationEvent,
-  postBrokenSseTerminalCallback,
-} from "../lib/run-bridge.js";
-import {
-  prepareRun,
-  persistRunStart,
-  startRun,
   RECORDING_REF_PREFIX,
   RECORDING_MAX_BYTES,
-  type RunCaller,
   type RunRecordingRef,
-  type StartRunInput,
 } from "../lib/start-run.js";
-import type { SessionContext } from "./webhook.js";
+import { requireRuntime, requireService } from "../lib/service-assertion.js";
+import { revealAnswerBody } from "../lib/reveal-answer.js";
+import { cancelRun } from "../lib/run-control.js";
+import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
 const log = createLogger("run");
 
+/** Mounted at BASE: the data plane's stream and the runtime's result callback. */
 const router = Router();
+/** Mounted at BASE/internal behind requireAnyService: services only. */
+const internalRouter = Router();
 
+const Id = z.string().trim().min(1).max(200);
+const Text = z.string().max(1_000_000);
 
+/** The first problem in a failed parse, as the 400's message. */
+const firstIssue = (error: z.ZodError): string => {
+  const issue = error.issues[0];
+  return issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "invalid request";
+};
 
-function requireRunCaller(req: Request, res: Response, next: NextFunction): void | Promise<void> {
-  if (req.originalUrl.includes("/internal/run")) {
-    return requireAuth(req, res, next);
-  }
-  if ((req.body as { triggerSource?: unknown } | undefined)?.triggerSource === "api") {
-    return requireAuth(req, res, next);
-  }
-  return requireUserAuth(req, res, next);
-}
+// The user, run and caller agent come from the caller's own run token (requireAgentRun),
+// never the query: this mints a run token for the callee and adds its provider keys to the
+// run, so it must be the same user and run as the caller's, and the agent actually running.
+// The query's `caller` is accepted only when it names that agent.
+const CallableAgentSpecQuery = z.object({ caller: Id, callee: Id });
 
-
-
-// ── Resolve Spaces auth from request (for service-to-service calls) ──
-
-async function resolveSpacesAuthFromRequest(
-  req: Request,
-  userId?: string,
-): Promise<SpacesAuthContext | undefined> {
+internalRouter.get("/callable-agent-spec", requireAgentRun, async (req: Request, res: Response) => {
   try {
-    // Parse cookies — may be absent, header/Authorization fallbacks still apply.
-    const cookieMap = new Map<string, string>();
-    const cookies = req.headers.cookie;
-    if (cookies) {
-      for (const cookie of cookies.split(";")) {
-        const [name, ...rest] = cookie.trim().split("=");
-        if (name && rest.length > 0) {
-          cookieMap.set(name, rest.join("="));
-        }
-      }
-    }
-
-    // Workspace id: VERIFIED x-spaces-workspace-id (requireAuth derived it
-    // from the session's active workspace) → x-workspace-id header →
-    // xyne_last_workspace cookie. The verified header must win: the others
-    // are client-supplied conveniences.
-    const verifiedWorkspaceHeader = req.headers["x-spaces-workspace-id"];
-    const verifiedWorkspaceId =
-      typeof verifiedWorkspaceHeader === "string" && verifiedWorkspaceHeader.trim()
-        ? verifiedWorkspaceHeader.trim()
-        : undefined;
-    const workspaceHeader = req.headers["x-workspace-id"];
-    const workspaceId =
-      verifiedWorkspaceId ??
-      (typeof workspaceHeader === "string" && workspaceHeader.trim()
-        ? workspaceHeader.trim()
-        : cookieMap.get("xyne_last_workspace"));
-
-    // Token: workspace-scoped JWT → legacy google_access_token JWT → Authorization Bearer
-    let token: string | undefined;
-    if (workspaceId) {
-      const wsToken = cookieMap.get(`xyne_ws_${workspaceId}_token`);
-      if (wsToken && wsToken.split(".").length === 3) {
-        token = wsToken;
-      }
-    }
-    if (!token) {
-      const legacy = cookieMap.get("google_access_token");
-      if (legacy && legacy.split(".").length === 3) {
-        token = legacy;
-      }
-    }
-    if (!token) {
-      const authHeader = req.headers.authorization;
-      if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
-        token = authHeader.slice(7);
-      }
-    }
-
-    // Session id: x-session-id header → xyne_session cookie → user_session_id cookie.
-    // Spaces' authV2 sets `user_session_id`, not `xyne_session` — checking both
-    // keeps legacy callers working while fixing the dominant miss.
-    const sessionHeader = req.headers["x-session-id"];
-    const sessionId =
-      typeof sessionHeader === "string" && sessionHeader.trim()
-        ? sessionHeader.trim()
-        : (cookieMap.get("xyne_session") ?? cookieMap.get("user_session_id"));
-
-    if (!token && !sessionId) return undefined;
-
-    const spacesUserIdHeader = req.headers["x-spaces-user-id"];
-    const spacesUserId = typeof spacesUserIdHeader === "string" && spacesUserIdHeader.trim()
-      ? spacesUserIdHeader.trim()
-      : userId;
-    const effectiveWorkspaceId =
-      workspaceId ??
-      (spacesUserId ? await getWorkspaceIdForUser(spacesUserId, "require-auth").catch(() => null) : null) ??
-      undefined;
-    if (!workspaceId && effectiveWorkspaceId) {
-      log.info(
-        `[run] resolved Spaces workspaceId=${effectiveWorkspaceId} from user row for userId=${userId ?? "unknown"}`,
-      );
-    }
-
-    return {
-      ...(token ? { token } : {}),
-      ...(sessionId ? { sessionId } : {}),
-      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-    };
-  } catch (err) {
-    log.warn("[run] Failed to resolve Spaces auth from request:", err);
-    return undefined;
-  }
-}
-
-
-// ── POST /clone-session — forward chat-branching session clone to xyne-claw ──
-//
-// claw-auth doesn't own PI session files (xyne-claw does), so chat branching
-// asks xyne-claw to materialize a sibling JSONL via SessionManager.createBranchedSession.
-// This route is the S2S bridge. Body: { sourceConversationId, targetConversationId, branchMode? }
-router.post("/clone-session", requireStrictS2S, async (req: Request, res: Response) => {
-  const { sourceConversationId, targetConversationId, branchMode } = req.body as {
-    sourceConversationId?: string;
-    targetConversationId?: string;
-    branchMode?: "lastUser" | "beforeLastUser" | "full";
-  };
-  if (branchMode !== undefined && branchMode !== "lastUser" && branchMode !== "beforeLastUser" && branchMode !== "full") {
-    res.status(400).json({ success: false, error: "branchMode must be lastUser, beforeLastUser or full" });
-    return;
-  }
-  if (!sourceConversationId || typeof sourceConversationId !== "string") {
-    res.status(400).json({ success: false, error: "sourceConversationId is required" });
-    return;
-  }
-  if (!targetConversationId || typeof targetConversationId !== "string") {
-    res.status(400).json({ success: false, error: "targetConversationId is required" });
-    return;
-  }
-  try {
-    const clawRes = await fetch(`${CONFIG.xyneClawUrl}/clone-session`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-      },
-      body: JSON.stringify({
-        sourceConversationId,
-        targetConversationId,
-        branchMode: branchMode ?? "lastUser",
-      }),
-    });
-    const body = (await clawRes.json().catch(() => ({}))) as { success?: boolean; error?: string };
-    if (!clawRes.ok) {
-      res.status(clawRes.status).json({ success: false, error: body.error ?? `HTTP ${clawRes.status}` });
+    const query = CallableAgentSpecQuery.safeParse(req.query);
+    const userId = req.session?.userId;
+    const sessionId = req.session?.sessionId;
+    if (!query.success || !userId || !sessionId) {
+      res.status(400).json({ success: false, error: "caller and callee are required" });
       return;
     }
-    res.json({ success: body.success === true, ...(body.error ? { error: body.error } : {}) });
-  } catch (err) {
-    log.error("[run] clone-session forward failed:", err instanceof Error ? err.message : err);
-    res.status(502).json({ success: false, error: "Failed to reach agent service" });
-  }
-});
-
-router.get("/callable-agent-spec", requireStrictS2S, async (req: Request, res: Response) => {
-  try {
-    const caller = (req.query["caller"] as string | undefined)?.trim();
-    const callee = (req.query["callee"] as string | undefined)?.trim();
-    const userId = (req.query["userId"] as string | undefined)?.trim();
-    const sessionId = (req.query["sessionId"] as string | undefined)?.trim();
-    if (!caller || !callee || !userId || !sessionId) {
-      res.status(400).json({ success: false, error: "caller, callee, userId, and sessionId are required" });
+    const { caller, callee } = query.data;
+    if (caller !== req.session?.agentSlug) {
+      log.warn(`[run] callable-agent-spec: caller ${caller} is not the run's agent (${req.session?.agentSlug ?? "none"})`);
+      res.status(403).json({ success: false, error: "caller must be the agent this run token is for" });
       return;
     }
 
@@ -258,10 +82,13 @@ router.get("/callable-agent-spec", requireStrictS2S, async (req: Request, res: R
       return;
     }
 
+    // The callee runs inside the caller's run: its provider keys are added to the run's token.
+    const providerConfigs = await addRunCredentials(sessionId, resolvedSpec.spec.providerConfigs);
     res.json({
       success: true,
       data: {
         ...resolvedSpec.spec,
+        providerConfigs,
         sessionToken: mintSessionToken({
           sessionId,
           userId,
@@ -278,23 +105,105 @@ router.get("/callable-agent-spec", requireStrictS2S, async (req: Request, res: R
 });
 
 /**
+ * A claim ticket for the pod that picked this run up (lib/data-plane.ts). The run comes from
+ * the session token; the pod then claims it at the data plane with its own key.
+ */
+internalRouter.post("/data-plane/ticket", requireAgentRun, async (req: Request, res: Response) => {
+  const sessionId = req.session?.sessionId;
+  if (!sessionId) {
+    res.status(401).json({ success: false, error: "Run token required" });
+    return;
+  }
+  try {
+    res.json({ success: true, data: await claimTicketFor(sessionId) });
+  } catch (err) {
+    const status = err instanceof DataPlaneError && [404, 409].includes(err.status) ? err.status : 503;
+    log.warn(`[run] data-plane ticket session=${sessionId}: ${errMsg(err)}`);
+    res.status(status).json({ success: false, error: status === 409 ? "run is held by another pod or has ended" : "could not issue a claim ticket" });
+  }
+});
+
+const MAX_REPLY_DELTAS = 256;
+const ReplyDeltas = z.array(ReplyDelta).max(MAX_REPLY_DELTAS);
+/** `end`: the last post of a reply, with no deltas and the parts it never finished. */
+const StreamBody = z
+  .object({ sessionId: z.string().min(1), runId: z.string().min(1), deltas: ReplyDeltas, end: z.object({ unfinished: ReplyDeltas.default([]) }).optional() })
+  .refine((b) => b.end !== undefined || b.deltas.length > 0);
+
+/**
+ * The reply's text and thinking, streamed by the data plane as the model writes it
+ * (lib/data-plane.ts). Only the data plane may post here. The session and run come from the
+ * data plane, and the run must be the session's current one; the progress target is the one
+ * claw-auth stored at run start, so the runtime can't point the stream anywhere.
+ * Answers after the deltas were forwarded, so the data plane's next batch lands after them.
+ */
+router.post("/data-plane/stream", requireService("xyne-claw-data-plane"), async (req: Request, res: Response) => {
+  const parsed = StreamBody.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ success: false, error: `sessionId, runId and 1 to ${MAX_REPLY_DELTAS} deltas (or an end) are required` });
+    return;
+  }
+  const { sessionId, runId, deltas, end } = parsed.data;
+  const target = await progressTargetFor(sessionId, runId).catch(() => null);
+  if (!target) {
+    res.status(404).json({ success: false, error: "no live run for this session" });
+    return;
+  }
+  // Spaces' /webhook/progress drops text and thinking deltas (run-bridge.ts).
+  if (isSpacesWebhookProgressUrl(target.url)) {
+    res.json({ success: true, delivered: true });
+    return;
+  }
+  if (deltas.length > 0) await markReplyStreaming(runId).catch(() => {});
+  const delivered = deltas.length > 0 ? await forwardReplyDeltas(target, sessionId, deltas) : true;
+  if (end) await endReplyStream(runId, end.unfinished).catch((err) => log.warn(`[run] reply stream end not kept run=${runId}: ${errMsg(err)}`));
+  res.json({ success: true, delivered });
+});
+
+/**
  * Delegated-run lifecycle. A `call-agent` callee runs in-process inside
  * xyne-claw and never passes through `startRun`, so these give it the same row
  * and transcript a user-invoked run gets, tagged with the caller.
+ *
+ * A callee is part of the run its token names: its session is `<session>-a2a-<toolCall>`
+ * (a nested callee extends that), and its thread is its own `a2a_` conversation.
  */
-router.post("/delegated-run/start", requireStrictS2S, async (req: Request, res: Response) => {
+const isCalleeOf = (session: string, id: string) => id.startsWith(`${session}-a2a-`);
+
+const DelegatedRunStartBody = z.object({
+  sessionId: Id,
+  agentSlug: Id,
+  task: Text.min(1),
+  conversationId: Id.startsWith("a2a_"),
+  parentSessionId: Id,
+  parentAgentSlug: Id.optional(),
+  parentToolCallId: Id.optional(),
+});
+
+internalRouter.post("/delegated-run/start", requireAgentRun, async (req: Request, res: Response) => {
   try {
-    const body = (req.body ?? {}) as {
-      sessionId?: string; userId?: string; agentSlug?: string; task?: string;
-      conversationId?: string;
-      parentSessionId?: string; parentAgentSlug?: string; parentToolCallId?: string;
-    };
-    const { sessionId, userId, agentSlug, task, conversationId, parentSessionId } = body;
-    if (!sessionId || !userId || !agentSlug || !task || !conversationId || !parentSessionId) {
-      res.status(400).json({
-        success: false,
-        error: "sessionId, userId, agentSlug, task, conversationId and parentSessionId are required",
-      });
+    const parsed = DelegatedRunStartBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ success: false, error: firstIssue(parsed.error) });
+      return;
+    }
+    const body = parsed.data;
+    const { sessionId, agentSlug, task, conversationId, parentSessionId } = body;
+    // The callee runs for the caller's user, inside the caller's run: the ones its run token names.
+    const userId = req.session?.userId;
+    const runSession = req.session?.sessionId;
+    if (!userId || !runSession) {
+      res.status(401).json({ success: false, error: "Run token required" });
+      return;
+    }
+    if (!isCalleeOf(runSession, sessionId) || (parentSessionId !== runSession && !isCalleeOf(runSession, parentSessionId))) {
+      res.status(403).json({ success: false, error: "not a delegation of this run" });
+      return;
+    }
+    // A follow-up resumes the callee's thread; a thread holding another user's messages is not this one.
+    const thread = await chatMessageRepository.findByConversationAndAgent(conversationId, agentSlug);
+    if (thread.some((m) => m.userId !== userId)) {
+      res.status(404).json({ success: false, error: "conversation not found" });
       return;
     }
 
@@ -341,28 +250,37 @@ router.post("/delegated-run/start", requireStrictS2S, async (req: Request, res: 
   }
 });
 
-router.post("/delegated-run/finish", requireStrictS2S, async (req: Request, res: Response) => {
+const DelegatedRunFinishBody = z.looseObject({
+  sessionId: Id,
+  status: z.enum(["completed", "failed", "cancelled"]).default("completed"),
+  result: Text.optional(),
+  error: Text.optional(),
+  provider: Id.optional(),
+  model: Id.optional(),
+  toolsUsed: z.array(Id).max(1000).optional(),
+});
+
+internalRouter.post("/delegated-run/finish", requireAgentRun, async (req: Request, res: Response) => {
   try {
-    const body = (req.body ?? {}) as {
-      sessionId?: string;
-      status?: "completed" | "failed" | "cancelled";
-      result?: string; error?: string;
-      provider?: string; model?: string;
-      toolsUsed?: string[]; toolInvocations?: unknown;
-      tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
-      latency?: FinalizeRunInput["latency"];
-    };
-    if (!body.sessionId) {
-      res.status(400).json({ success: false, error: "sessionId is required" });
+    const parsed = DelegatedRunFinishBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ success: false, error: firstIssue(parsed.error) });
       return;
     }
-    const status = body.status ?? "completed";
+    const body = parsed.data;
+    // Only a callee of the token's own run can be closed.
+    const runSession = req.session?.sessionId;
+    const run = runSession && isCalleeOf(runSession, body.sessionId) ? await agentRunRepository.findBySessionId(body.sessionId) : null;
+    if (!run || run.userId !== req.session?.userId) {
+      res.status(404).json({ success: false, error: "run not found" });
+      return;
+    }
+    const status = body.status;
     // Close the callee's thread with its answer, linked so the messages endpoint
     // pairs this run's tool invocations to that reply instead of guessing by
     // chronology.
-    const run = await agentRunRepository.findBySessionId(body.sessionId);
     let chatMessageId: string | undefined;
-    if (run?.conversationId) {
+    if (run.conversationId) {
       const content =
         status === "completed"
           ? (body.result ?? "")
@@ -402,16 +320,22 @@ router.post("/delegated-run/finish", requireStrictS2S, async (req: Request, res:
 
 /**
  * Stream one recording that was explicitly attached to this run. Sandboxes
- * have no egress; xyne-claw presents its S2S key + per-run token and relays
+ * have no egress; xyne-claw presents its service assertion + per-run token and relays
  * this response through the Kata file API in bounded chunks.
  */
-router.get(
+const RecordingParams = z.object({ sessionId: Id, attachmentId: Id });
+
+internalRouter.get(
   "/run/:sessionId/recordings/:attachmentId",
-  requireStrictS2S,
+  requireRuntime,
   requireResultToken((req) => req.params["sessionId"]),
   async (req: Request<{ sessionId: string; attachmentId: string }>, res: Response): Promise<void> => {
-    const sessionId = req.params.sessionId;
-    const attachmentId = req.params.attachmentId;
+    const params = RecordingParams.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({ success: false, error: firstIssue(params.error) });
+      return;
+    }
+    const { sessionId, attachmentId } = params.data;
     const token = verifySessionToken(req.headers["x-session-token"] as string | undefined);
     if (typeof token === "string") {
       res.status(401).json({ success: false, error: `session token ${token}` });
@@ -441,67 +365,34 @@ router.get(
       return;
     }
 
-    const sources: Array<{ label: string; url: string; headers: Record<string, string> }> = [];
-    const live = await getSpacesAuthForUser(token.uid, "webhook").catch(() => null);
-    if (live) {
-      const cookie = [
-        `google_access_token=${live.token}`,
-        `user_session_id=${live.sessionId}`,
-        `xyne_session=${live.sessionId}`,
-        `xyne_last_workspace=${live.workspaceId}`,
-      ].join("; ");
-      sources.push({
-        label: "user-token",
-        url: `${CONFIG.spacesInternalUrl}/api/attachments/${encodeURIComponent(attachmentId)}/download`,
-        headers: {
-          Authorization: `Bearer ${live.token}`,
-          "x-session-id": live.sessionId,
-          "x-workspace-id": live.workspaceId,
-          Cookie: cookie,
-        },
-      });
-    }
-    if (token.appid) {
-      const agent = await agentRepository.findBySpacesAppId(token.appid).catch(() => null);
-      if (agent?.spacesAppToken) {
-        try {
-          const appToken = decryptStoredField(agent.spacesAppToken);
-          sources.push({
-            label: "apps-route",
-            url: `${CONFIG.spacesInternalUrl}/api/apps/files/download/${encodeURIComponent(attachmentId)}`,
-            headers: { Authorization: `Bearer ${appToken}` },
-          });
-        } catch (error) {
-          log.warn(`[recording-stream] could not decrypt app token for appid=${token.appid}: ${errMsg(error)}`);
-        }
-      }
-    }
-    if (sources.length === 0) {
+    // The run's agent (from the session token's app id) acting for the run's
+    // user: the agent's 10-minute app token only (nothing stored).
+    const agent = token.appid ? await agentRepository.findBySpacesAppId(token.appid).catch(() => null) : null;
+    const live = agent
+      ? await resolveAgentSpacesAuth({ clawAgentId: agent.id, userId: token.uid, caller: "webhook" })
+      : null;
+    if (!live) {
       res.status(401).json({ success: false, error: "No Spaces credential is available for this recording" });
       return;
     }
 
-    let upstream: globalThis.Response | null = null;
-    const failures: string[] = [];
-    for (const source of sources) {
-      try {
-        const candidate = await fetch(source.url, {
-          headers: source.headers,
-          signal: AbortSignal.timeout(30 * 60 * 1000),
-        });
-        if (candidate.ok && candidate.body) {
-          upstream = candidate;
-          break;
-        }
-        failures.push(`${source.label}: HTTP ${candidate.status}`);
-        await candidate.body?.cancel().catch(() => undefined);
-      } catch (error) {
-        failures.push(`${source.label}: ${errMsg(error)}`);
-      }
-    }
-    if (!upstream?.body) {
-      log.warn(`[recording-stream] session=${sessionId} attachment=${attachmentId} failed: ${failures.join(" | ")}`);
+    const downloadFailed = (reason: string) => {
+      log.warn(`[recording-stream] session=${sessionId} attachment=${attachmentId} failed: ${reason}`);
       res.status(502).json({ success: false, error: "Failed to download recording from Spaces" });
+    };
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(`${CONFIG.spacesInternalUrl}/api/attachments/${encodeURIComponent(attachmentId)}/download`, {
+        headers: { Authorization: `Bearer ${live.agentToken}`, "x-workspace-id": live.workspaceId },
+        signal: AbortSignal.timeout(30 * 60 * 1000),
+      });
+    } catch (error) {
+      downloadFailed(errMsg(error));
+      return;
+    }
+    if (!upstream.ok || !upstream.body) {
+      await upstream.body?.cancel().catch(() => undefined);
+      downloadFailed(`HTTP ${upstream.status}`);
       return;
     }
 
@@ -543,327 +434,76 @@ router.get(
   },
 );
 
-// ── POST /run — accept task, resolve identity + agent, forward to xyne-claw ──
+// ── POST /internal/run/:sessionId/cancel — Spaces cancels a run as its owner ──
+// Spaces (cancelS2SClawRun) signs this as the run's user with a delegation token.
 
-router.post("/run", requireRunCaller, async (req: Request, res: Response) => {
-  // Service tokens get the EXTERNAL body contract: unknown fields (provider
-  // overrides, eventType, session plumbing) are stripped before the shared
-  // destructure below ever sees them — external traffic must not be able to
-  // masquerade as internal traffic.
-  const serviceToken = (res.locals ?? {})["accessToken"] as VerifiedCliToken | undefined;
-  const isServiceTokenCaller = serviceToken?.client === "service";
-  if (isServiceTokenCaller) {
-    // Channel-delivery fields (channelId/deliverTo) survive the strip ONLY
-    // when the token carries CHANNELS_POST_SCOPE; otherwise external callers
-    // still cannot address a Spaces channel.
-    const allowChannelDelivery = canPostToChannels(serviceToken?.scopes ?? []);
-    const { sanitized, dropped } = sanitizeExternalRunBody(req.body as Record<string, unknown>, { allowChannelDelivery });
-    if (dropped.length > 0) {
-      log.warn(`[run] service token dropped non-contract fields: ${dropped.join(", ")}`);
-    }
-    req.body = sanitized;
-  }
+const CancelParams = z.object({ sessionId: Id });
 
-  const acceptHeader = (req.headers["accept"] as string | undefined) ?? "";
-  const wantsSse = acceptHeader.includes("text/event-stream");
-  const input: StartRunInput = {
-    body: req.body as Record<string, unknown>,
-    isInternalRun: req.baseUrl.includes("/internal"),
-    isInternalS2SCaller: s2sKeyMatches(req.headers["x-s2s-key"]),
-    wantsSse,
-    authenticatedUserId: getRequesterId(req),
-    headerOrgId: getOrgId(req),
-    resolveSpacesAuth: (userId: string) => resolveSpacesAuthFromRequest(req, userId),
-  };
-  const caller: RunCaller = { serviceToken };
-
-  if (!wantsSse) {
-    const result = await startRun(input, caller);
-    if (!result.ok) {
-      res.status(result.status).json({ success: false, error: result.error });
-      return;
-    }
-    res.status(input.body["detached"] === true ? 202 : 200).json({
-      success: true,
-      sessionId: result.sessionId,
-    });
+internalRouter.post("/run/:sessionId/cancel", requireAuth, async (req: Request<{ sessionId: string }>, res: Response) => {
+  const params = CancelParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ success: false, error: firstIssue(params.error) });
     return;
   }
-
-  // SSE pass-through: the caller (run-stream.ts) opted into the streaming
-  // transport via Accept: text/event-stream. The response IS the stream, so
-  // this branch stays in the route shell; everything before the wire
-  // (identity, agent resolution, forwardBody assembly) is prepareRun's.
-  try {
-    const preparation = await prepareRun(input, caller);
-    if (!preparation.ok) {
-      res.status(preparation.status).json({ success: false, error: preparation.error });
-      return;
-    }
-    const prepared = preparation.prepared;
-    const { sessionId, sessionToken, forwardBody, conversationId, agentSlug, eventType, callbackUrl } =
-      prepared;
-
-    log.info(`[run] proxy: forwarding SSE upstream to claw (sessionId=${sessionId})`);
-    const clawRes = await fetchClawRunWithRetry(
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-          ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-        },
-        body: JSON.stringify(forwardBody),
-      },
-      "sse-pass-through",
-    );
-
-    if (!clawRes.ok || !clawRes.body) {
-      const errText = await clawRes.text().catch(() => "");
-      log.error(`[run] proxy: claw SSE returned ${clawRes.status}: ${errText.slice(0, 300)}`);
-      res
-        .status(clawRes.status || 502)
-        .json({ success: false, error: errText || "Failed to reach agent service" });
-      return;
-    }
-
-    // Persist user message + AgentRun start NOW (same conditions as the JSON
-    // path below) since the SSE response will not surface a separate
-    // {success, sessionId} hand-off.
-    await persistRunStart(prepared);
-
-    // Stream the upstream SSE response straight to the caller. The caller
-    // (consumeClawStream) parses frames as they arrive — we just have to
-    // not buffer.
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-    // If the caller (run-stream.ts) drops, propagate to claw by cancelling
-    // the upstream reader so claw's res.on("close") fires and the agent
-    // abort path runs. Use res.on("close") on the inbound response, NOT
-    // req.on("close") — the latter fires as soon as Express's body parser
-    // finishes consuming the request body (well before we're done piping),
-    // which would tear down the upstream prematurely.
-    const upstreamReader = (clawRes.body as ReadableStream<Uint8Array>).getReader();
-    res.on("close", () => {
-      if (!res.writableEnded) {
-        log.info(`[run] proxy: caller disconnected, cancelling claw upstream (sessionId=${sessionId})`);
-        try {
-          upstreamReader.cancel();
-        } catch {
-          /* already done */
-        }
-      }
-    });
-
-    const parser = new ClawSseParser();
-    const decoder = new TextDecoder("utf-8");
-    let sawDone = false;
-    let streamBroken = false;
-    try {
-      for (;;) {
-        const { value, done } = await upstreamReader.read();
-        if (done) break;
-        if (value) {
-          for (const event of parser.feed(decoder.decode(value, { stream: true }))) {
-            if (event.event === "done") sawDone = true;
-          }
-          if (!res.write(Buffer.from(value))) {
-            // backpressure: wait for drain before reading the next chunk so
-            // we don't accumulate the agent's text deltas in the Node heap
-            await new Promise<void>((resolve) => res.once("drain", () => resolve()));
-          }
-        }
-      }
-    } catch (pipeErr) {
-      streamBroken = true;
-      log.error(
-        `[run] proxy: SSE pipe error (sessionId=${sessionId}):`,
-        errMsg(pipeErr),
-      );
-      if (!res.writableEnded) {
-        try {
-          res.write(
-            `event: error\ndata: ${JSON.stringify({ error: pipeErr instanceof Error ? pipeErr.message : "pipe error" })}\n\n`,
-          );
-        } catch {
-          /* socket gone */
-        }
-      }
-    } finally {
-      try {
-        upstreamReader.releaseLock();
-      } catch {
-        /* ignore */
-      }
-      if (!sawDone) {
-        if (callbackUrl && !isScheduledOrAutomationEvent(eventType)) {
-          // Same headless tolerance as the legacy-bridge paths: the runtime
-          // keeps running after a consumer disconnect and finalizes via its
-          // callback — synthesizing failure here raced that and mislabeled
-          // ~47 live runs/day as "sse stream broken" (prod 2026-07-09).
-          log.warn(`[run] proxy: pass-through stream lost; run continues headless (session=${sessionId})`);
-          armHeadlessFinalizeCheck({
-            sessionId,
-            sessionToken,
-            callbackUrl,
-            conversationId: typeof conversationId === "string" ? conversationId : undefined,
-            agentSlug: typeof agentSlug === "string" ? agentSlug : undefined,
-            eventType,
-            fastMode: prepared.effectiveFastMode,
-          });
-        } else {
-          await postBrokenSseTerminalCallback({
-            callbackUrl,
-            sessionId,
-            sessionToken,
-            conversationId: typeof conversationId === "string" ? conversationId : undefined,
-            agentSlug: typeof agentSlug === "string" ? agentSlug : undefined,
-            eventType,
-            fastMode: prepared.effectiveFastMode,
-            logPrefix: streamBroken ? "pass-through pipe error" : "pass-through ended before done",
-          });
-        }
-      }
-      if (!res.writableEnded) {
-        try {
-          res.end();
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-  } catch (err) {
-    log.error("[run] Error forwarding to xyne-claw:", err);
-    if (!res.headersSent) res.status(502).json({ success: false, error: "Failed to reach agent service" });
-  }
+  const result = await cancelRun(params.data.sessionId, getRequesterId(req) ?? "", getRequesterAliases(req));
+  res.status(result.status).json(result.body);
 });
 
-async function forwardRunControl(
-  action: "cancel" | "interrupt-with-reply",
-  req: Request<{ sessionId: string }>,
-  res: Response,
-): Promise<void> {
-  const { sessionId } = req.params;
-  if (!sessionId || typeof sessionId !== "string") {
-    res.status(400).json({ success: false, error: "sessionId is required" });
-    return;
-  }
+// ── POST /sessions/:id/result — the runtime's result for a run started with no callback ──
+// Runs with one report to /webhook/result, which posts to Spaces as the agent's app.
 
-  const callerUserId = req.headers["x-user-id"];
-  if (typeof callerUserId !== "string" || !callerUserId.trim()) {
-    res.status(400).json({ success: false, error: "x-user-id is required" });
-    return;
-  }
-
-  try {
-    const clawRes = await fetch(`${CONFIG.xyneClawUrl}/run/${encodeURIComponent(sessionId)}/${action}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-        "x-user-id": callerUserId,
-      },
-    });
-
-    const body = (await clawRes.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!clawRes.ok) {
-      res
-        .status(clawRes.status)
-        .json(body ?? { success: false, error: `${action} failed: HTTP ${clawRes.status}` });
-      return;
-    }
-
-    res.json(body ?? { success: true, sessionId });
-  } catch (err) {
-    log.error(`[run] Error forwarding ${action} to xyne-claw:`, err);
-    res.status(502).json({ success: false, error: "Failed to reach agent service" });
-  }
-}
-
-// ── POST /run/:sessionId/interrupt-with-reply — ask active run to post a partial reply, then drain queued follow-up ──
-router.post(
-  "/run/:sessionId/interrupt-with-reply",
-  requireRunCaller,
-  async (req: Request<{ sessionId: string }>, res: Response) => {
-    await forwardRunControl("interrupt-with-reply", req, res);
-  },
-);
-
-// ── POST /run/:sessionId/cancel — proxy cancel to xyne-claw ──
-router.post(
-  "/run/:sessionId/cancel",
-  requireRunCaller,
-  async (req: Request<{ sessionId: string }>, res: Response) => {
-    await forwardRunControl("cancel", req, res);
-  },
-);
-
-// ── POST /clear-session — proxy to xyne-claw (forget a thread's session) ──
-// Hit by webhook.ts when a user types `/clear`. The handler lives on the pod
-// (xyne-claw run.ts); claw-auth only needs to forward it. requireStrictS2S
-// because runRouter is also mounted at the unauthenticated BASE, so the route
-// must self-protect; the webhook supplies the same xyneClawS2sKey end-to-end.
-router.post("/clear-session", requireStrictS2S, async (req: Request, res: Response) => {
-  try {
-    const clawRes = await fetch(`${CONFIG.xyneClawUrl}/clear-session`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-      },
-      body: JSON.stringify(req.body ?? {}),
-    });
-
-    const body = (await clawRes.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!clawRes.ok) {
-      res
-        .status(clawRes.status)
-        .json(body ?? { success: false, error: `clear-session failed: HTTP ${clawRes.status}` });
-      return;
-    }
-
-    res.json(body ?? { success: true });
-  } catch (err) {
-    log.error("[run] Error forwarding clear-session to xyne-claw:", err);
-    res.status(502).json({ success: false, error: "Failed to reach agent service" });
-  }
+/** The runtime's result. Loose: the metrics fields (clawMetricsFields) pass through. */
+const SessionResult = z.looseObject({
+  status: z.string().max(40),
+  result: Text.optional(),
+  error: Text.optional(),
+  reasoning: Text.optional(),
+  provider: Id.optional(),
+  model: Id.optional(),
+  toolsUsed: z.array(Id).max(1000).optional(),
+  fastMode: z.boolean().optional(),
+  attachments: z
+    .array(z.object({ fileName: z.string().min(1).max(500), mimeType: z.string().min(1).max(200), data: z.base64() }))
+    .max(20)
+    .optional(),
 });
-
-// ── POST /sessions/:id/result — callback from xyne-claw, forward to Xyne Spaces ──
 
 router.post(
   "/sessions/:id/result",
-  requireStrictS2S,
+  requireRuntime,
   requireResultToken((req) => req.params["id"]),
+  revealAnswerBody,
   async (req: Request<{ id: string }>, res: Response) => {
     const { id } = req.params;
-    const payload = req.body as Record<string, unknown>;
+    const parsed = SessionResult.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ success: false, error: firstIssue(parsed.error) });
+      return;
+    }
+    const payload = parsed.data;
 
-    log.info(`[sessions] ${id}: received result (status=${payload["status"] as string})`);
+    log.info(`[sessions] ${id}: received result (status=${payload.status})`);
 
     // Acknowledge xyne-claw immediately (per-run token already verified by
     // requireResultToken middleware).
     res.json({ success: true });
 
     // Persist assistant message in ChatMessage table (same as /chat callback)
-    // so conversations appear in the /conversations history endpoint
-    const conversationId = payload["conversationId"] as string | undefined;
-    const agentSlug = payload["agentSlug"] as string | undefined;
-    const userId = payload["userId"] as string | undefined;
-    const content = (payload["result"] as string) || (payload["error"] as string) || "";
-    const status = payload["status"] as string;
-    const reasoning = (payload["reasoning"] as string | undefined) || undefined;
+    // so conversations appear in the /conversations history endpoint. The user,
+    // conversation and agent are the run's own (the token is bound to this run),
+    // never fields of the body.
+    const run = await agentRunRepository.findBySessionId(id).catch(() => null);
+    const conversationId = run?.conversationId ?? undefined;
+    const agentSlug = run?.agentSlug;
+    const userId = run?.userId;
+    const content = payload.result || payload.error || "";
+    const status = payload.status;
+    const reasoning = payload.reasoning || undefined;
+    const toolsUsed = payload.toolsUsed;
+    const attachments = payload.attachments;
 
-    const toolsUsed = payload["toolsUsed"] as string[] | undefined;
-    const attachments = payload["attachments"] as
-      | Array<{ fileName: string; mimeType: string; data: string }>
-      | undefined;
-
-    if (conversationId && userId) {
+    if (!run) log.warn(`[run/callback] no AgentRun found for session ${id}; skipping ChatMessage persistence`);
+    if (run && conversationId && userId) {
       try {
         // Persist any tool-generated attachments (e.g. create-ppt .pptx) into GCS
         // and the ChatAttachment table so the UI can render download cards
@@ -912,11 +552,6 @@ router.post(
           }
         }
 
-        const run = await agentRunRepository.findBySessionId(id).catch(() => null);
-        if (!run) {
-          log.warn(`[run/callback] no AgentRun found for session ${id}; skipping ChatMessage persistence`);
-          return;
-        }
         const assistantMsg = await chatMessageRepository.create({
           conversationId,
           agentSlug: agentSlug || "assistant",
@@ -950,13 +585,11 @@ router.post(
           result: content,
           error: status !== "completed" ? content : null,
           ...(reasoning ? { reasoning } : {}),
-          ...(typeof payload.provider === "string" ? { provider: payload.provider } : {}),
-          ...(typeof payload.model === "string" ? { model: payload.model } : {}),
+          ...(payload.provider ? { provider: payload.provider } : {}),
+          ...(payload.model ? { model: payload.model } : {}),
           toolsUsed: toolsUsed ?? [],
           ...clawMetricsFields(payload),
-          ...((payload as { fastMode?: boolean }).fastMode !== undefined
-            ? { fastMode: (payload as { fastMode?: boolean }).fastMode === true }
-            : {}),
+          ...(payload.fastMode !== undefined ? { fastMode: payload.fastMode } : {}),
         });
       } catch (finalizeErr) {
         log.warn(
@@ -965,28 +598,7 @@ router.post(
         );
       }
     }
-
-    // Forward result to Xyne Spaces
-    if (!CONFIG.xyneSpacesCallbackUrl) {
-      log.warn(`[sessions] ${id}: no XYNE_SPACES_CALLBACK_URL configured, result not forwarded`);
-      return;
-    }
-
-    try {
-      const { reasoning: _omitReasoning, ...spacesPayload } = payload;
-      const spacesRes = await fetch(CONFIG.xyneSpacesCallbackUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(spacesPayload),
-      });
-
-      if (!spacesRes.ok) {
-        log.error(`[sessions] ${id}: Xyne Spaces callback returned ${spacesRes.status}`);
-      }
-    } catch (err) {
-      log.error(`[sessions] ${id}: failed to forward to Xyne Spaces:`, err);
-    }
   },
 );
 
-export { router as runRouter };
+export { router as runRouter, internalRouter as internalRunRouter };

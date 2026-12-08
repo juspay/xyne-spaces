@@ -2,7 +2,6 @@ import type { ConnectedSurface, Surface } from "@prisma/client";
 import { CONFIG } from "../config.js";
 import { decrypt, encrypt } from "../crypto.js";
 import { prisma } from "../db.js";
-import { verify as verifyCliToken } from "./cli-tokens.js";
 
 export type SurfaceResolverErrorCode =
   | "UNKNOWN_SURFACE"
@@ -138,18 +137,9 @@ export async function resolveInboundForTenant(
 export async function resolveInbound(input: ResolveInboundInput): Promise<ResolvedInbound> {
   const surface = await findActiveSurface(input.surfaceKey);
 
+  // Access-token surfaces (CLI and service tokens) were removed (2026-12-02).
   if (surface.identityMode === "ACCESS_TOKEN") {
-    const verified = await verifyCliToken(input.accessToken);
-    if (!verified) {
-      throw new SurfaceResolverError("INVALID_ACCESS_TOKEN", "Invalid surface access token");
-    }
-    return {
-      surface,
-      connectedSurface: null,
-      orgId: verified.orgId,
-      userId: verified.userId,
-      publicOnly: false,
-    };
+    throw new SurfaceResolverError("INVALID_ACCESS_TOKEN", "Access-token surfaces are no longer supported");
   }
 
   if (!("surfaceTenantId" in input) || !input.surfaceTenantId) {

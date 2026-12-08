@@ -207,6 +207,8 @@ export default defineConfig(({ command, mode }) => {
       alias: {
         ...(isDev ? { '@xyne/shared': sharedSrc, '@xyne/spec': specSrc, '@xyne/transform': transformSrc } : {}),
         '@': path.resolve(__dirname, './src'),
+        // The shared Claw browser code (packages/xyne-claw-shared/browser) uses this app's zod.
+        zod: path.resolve(__dirname, 'node_modules/zod'),
         '@/lib': path.resolve(__dirname, './src/shared/lib'),
         '@/components': path.resolve(__dirname, './src/shared/components'),
         '@/hooks': path.resolve(__dirname, './src/shared/hooks'),

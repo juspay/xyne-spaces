@@ -4,6 +4,7 @@ import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyn
 import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { readCanvasAs, updateCanvasAs } from '@/controllers/canvasController';
 import { ContractError, controller, type CheckInput } from '@/framework/api';
+import { clawService } from './clawService';
 import { AppError } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
 import { canvasAuthService } from '@/services/canvasAuthService';
@@ -19,8 +20,8 @@ import { writeArtifactContentTx } from '@/bypassAcl/transactions/SdlcHubService'
 import { editTx } from '@/bypassAcl/transactions/SdlcWikiPageStore';
 import { isCanvasRevConflict, writeCanvasEdit } from '@/bypassAcl/ysweetServices';
 
-// ─── Internal canvas read/update (/internal/canvas/view/:canvasId): S2S key, for Claw's MCP ─────
-// ─── tools. They act for the user named by `x-user-id`, with the SDK route's answers. ──────────
+// ─── Internal canvas read/update (/internal/canvas/view/:canvasId): claw-auth's service ────────
+// ─── assertion, for Claw's MCP tools. They act for the user named by `x-user-id`. ──────────────
 
 /**
  * The acting user from `x-user-id` (the Express route's attachInternalUser). Without it the
@@ -32,7 +33,8 @@ async function internalUser(input: CheckInput<unknown>): Promise<{ id: string }>
   return { id: userId };
 }
 
-const options = { checks: { internalUser } };
+const options = { checks: { clawService, internalUser } };
+const clawOptions = { checks: { clawService } };
 
 /** GET /internal/canvas/view/:canvasId: the canvas as Markdown, when the acting user can view it. */
 export const internalCanvasRead = controller(api.internal.canvas.read, options, async ({ params, access }) => {
@@ -109,7 +111,7 @@ function contentError(error: unknown, op: string): ContractError {
 }
 
 /** GET /internal/canvas/:canvasId/content: the DB JSON as ciphertext (keyed) or markdown (legacy); `forEdit` adds the Y-Sweet state. */
-export const internalCanvasContent = controller(api.internal.canvas.content, async ({ params, query, headers }) => {
+export const internalCanvasContent = controller(api.internal.canvas.content, clawOptions, async ({ params, query, headers }) => {
   try {
     const forEdit = query.forEdit === '1';
     const { canvas } = await authorize({ canvasId: params.canvasId, as: query.as, userId: headers['x-user-id'] }, forEdit, sdlcFromQuery(query));
@@ -151,7 +153,7 @@ export const internalCanvasContent = controller(api.internal.canvas.content, asy
  * POST /internal/canvas/:canvasId/write: claw-auth's edit, already encrypted when the canvas is
  * keyed. Y-Sweet first, then the DB JSON with the SDLC side effects. Never plaintext over a blob.
  */
-export const internalCanvasWrite = controller(api.internal.canvas.write, async ({ params, query, headers, body }) => {
+export const internalCanvasWrite = controller(api.internal.canvas.write, clawOptions, async ({ params, query, headers, body }) => {
   try {
     // claw-auth's edits replace the whole doc: one at a time per canvas, the row read inside.
     return await withCanvasWriteLock(params.canvasId, async () => {

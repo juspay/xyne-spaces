@@ -7,10 +7,11 @@
  *     MCP and custom tools take the `customTools` path and never reach that
  *     layer. Without this, a sandbox grep or an MCP `list_resources` returning
  *     tens of MB blows the model's context window in a single turn (observed:
- *     euler/codex runs going empty after a heavy investigation). We dump the
- *     full result to `.context/tool-results/` and hand the model a small preview
- *     plus the relative path, so NOTHING is lost — it can `read`/`grep` the file
- *     on demand or re-call the tool with narrower filters.
+ *     euler/codex runs going empty after a heavy investigation). We store the
+ *     full result as a data-plane reference, save it by name, and hand the model
+ *     a small preview plus the name, so NOTHING is lost — it can page or search
+ *     it with saved_result_read / saved_result_grep (at the data plane) or
+ *     re-call the tool with narrower filters.
  *
  *     The spilled file MUST be line-structured. pi-coding-agent's built-in
  *     `read` tool paginates by LINE (offset/limit are line numbers) with a
@@ -27,21 +28,19 @@
  *     downstream invocation persistence. Stripped before anything stores them.
  */
 
-import { basename } from "node:path";
-import { gcsUploadSessionFile } from "./storage.js";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join as joinPath, resolve as resolvePath } from "node:path";
 import { randomUUID } from "node:crypto";
 import { metric } from "./metrics.js";
 
 import { createLogger } from "./logger.js";
-import { siftToolResult } from "./result-sift.js";
+import { siftRef, siftToolResult, type SiftOutcome } from "./result-sift.js";
+import { putTexts, requireRun, saveFile, type DataPlaneRun, type ToolCallResult } from "./data-plane.js";
+import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "./saved-result-tools.js";
 import { currentRunMessages, currentRunTask } from "./run-context.js";
 import { currentToolCall } from "./tool-call-context.js";
 const log = createLogger("tool-output");
 
 export const TOOL_RESULT_INLINE_CAP_BYTES = Number(process.env["XYNE_CLAW_TOOL_RESULT_INLINE_CAP_BYTES"] ?? 128 * 1024);
-const TOOL_RESULT_PREVIEW_BYTES = 16 * 1024;
+export const TOOL_RESULT_PREVIEW_BYTES = 16 * 1024;
 
 // Maximum characters allowed on a single physical line in a spilled file.
 // pi-coding-agent's built-in `read` paginates by line and caps a single line at
@@ -113,26 +112,18 @@ export function lineifyForSpill(content: string, maxLineChars: number = SPILL_MA
 }
 
 /**
- * If `rawContent` is over the inline cap, dump it to
- * `<outputBaseDir>/.context/tool-results/<category>-<toolName>-<ts>.json` and
- * return a preview + the ABSOLUTE path. Otherwise return it unchanged.
+ * If `rawContent` is over the inline cap, store it as a data-plane reference saved by name
+ * (`<category>-<toolName>-<ts>-<id>`, saved-result-tools.ts) and return a preview + that name.
+ * Otherwise return it unchanged.
  *
- * `outputBaseDir` should be the PERSISTENT session dir (not the ephemeral
- * per-run workspace) whenever a conversation is in play — see
- * session-store.ts `toolOutputBaseDir`. The per-run workspace is deleted at
- * the end of every /run and recreated fresh on resume, so a file written there
- * (and the relative path the model carries in its restored session) no longer
- * resolves on the next turn — the exact failure that made resumed runs report
- * "the uploaded log file is not readable from my current context". The session
- * dir is archived to GCS and restored on resume / cross-pod, and sits under the
- * same host data mount the sandbox sees, so an ABSOLUTE path stays valid for
- * the read/grep tools (which read absolute paths directly — no cwd containment)
- * and for the sandbox across turns.
+ * `outputBaseDir` is no longer used: results are saved at the data plane by name, not
+ * under a directory. Kept until its callers (agent.ts, mcp.ts, subagent-tools.ts) drop it.
  *
  * Always strips control bytes first, then line-structures the payload via
  * `lineifyForSpill` so the spilled file is paginable by the line-oriented
- * read/grep tools. On a disk-write failure, falls back to an inline head with a
- * clear truncation note rather than dropping silently.
+ * read/grep tools. When the result can't be saved, falls back to an inline head
+ * with a clear truncation note rather than dropping silently. Outside a
+ * data-plane run, an oversized result is an error (every agent run has one).
  */
 
 async function siftIntoContext(
@@ -155,17 +146,12 @@ async function siftIntoContext(
   }).catch(() => null);
   if (!outcome) return null;
 
-  const safeCategory = category.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const safeTool = toolName.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const dir = resolvePath(outputBaseDir, ".context", "tool-results");
-  const fileName = `${safeCategory}-${safeTool}-${stamp}-${randomUUID().slice(0, 8)}.json`;
-  const absPath = joinPath(dir, fileName);
-  const lined = lineifyForSpill(clean);
+  const safeCategory = safeName(category);
+  const safeTool = safeName(toolName);
+  const run = requireRun();
+  let name: string;
   try {
-    await mkdir(dir, { recursive: true });
-    await writeFile(absPath, lined, { encoding: "utf8" });
-    void gcsUploadSessionFile(basename(outputBaseDir), joinPath(".context", "tool-results", fileName), lined);
+    name = await saveText(run, category, toolName, lineifyForSpill(clean));
   } catch (err) {
     log.warn(`[tool-output] ${safeCategory}/${safeTool} sift skipped — full result could not be saved: ${err instanceof Error ? err.message : String(err)}`);
     return null;
@@ -174,15 +160,50 @@ async function siftIntoContext(
   metric.count("tool_output_sifted", { category: safeCategory, tool: safeTool });
   log.info(
     `[tool-output] ${safeCategory}/${safeTool} sifted ${outcome.total} → ${outcome.kept} items, ` +
-    `${outcome.charsBefore}b → ${outcome.charsAfter}b (full at ${absPath})`,
+    `${outcome.charsBefore}b → ${outcome.charsAfter}b (saved as ${name})`,
   );
+  return siftNotice(outcome, name);
+}
+
+const safeName = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
+
+/**
+ * Save reference `ref` at the data plane under a new name, `<category>-<tool>-<stamp>-<id>`;
+ * returns the name, the model's only handle on it (saved-result-tools.ts).
+ */
+async function saveResult(category: string, toolName: string, ref: string): Promise<string> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const name = `${safeName(category)}-${safeName(toolName)}-${stamp}-${randomUUID().slice(0, 8)}`;
+  await saveFile(requireRun(), ref, name);
+  return name;
+}
+
+/** Store `text` as a reference at the data plane and save it by name; returns the name. */
+async function saveText(run: DataPlaneRun, category: string, toolName: string, text: string): Promise<string> {
+  const [full] = await putTexts(run, [text]);
+  return saveResult(category, toolName, full!.ref);
+}
+
+function siftNotice(outcome: SiftOutcome, name: string): string {
   return [
     `[Relevance filter: showing ${outcome.kept} of ${outcome.total} items from this result — the ones relevant to the user's request. ` +
       `The other ${outcome.total - outcome.kept} were left out to save context, NOT because they don't exist: ` +
       `counts and totals must use ${outcome.total}, not ${outcome.kept}.`,
-    `The complete, unfiltered result is saved at ${absPath} — read or grep that file if you need an item that isn't shown.]`,
+    `The complete, unfiltered result is saved as "${name}": use ${SAVED_RESULT_READ} or ${SAVED_RESULT_GREP} with that name if you need an item that isn't shown.]`,
     ``,
     outcome.text,
+  ].join("\n");
+}
+
+function spillNotice(chars: number, name: string, previewChars: number, preview: string): string {
+  return [
+    `[Tool returned ${chars} chars — full result saved as "${name}".`,
+    `Only the first ${previewChars} of ${chars} chars are shown below. Do not answer from this preview alone:`,
+    `page it with ${SAVED_RESULT_READ} (name, offset, limit) or search it with ${SAVED_RESULT_GREP} for what you need before you answer.`,
+    `If you're looking for specific entries, consider re-calling the tool with narrower filters.]`,
+    ``,
+    `## Preview (first ${previewChars} chars)`,
+    preview,
   ].join("\n");
 }
 
@@ -193,10 +214,6 @@ export async function promoteIfOversized(
   rawContent: string,
   // Optional per-call inline cap. Defaults to TOOL_RESULT_INLINE_CAP_BYTES.
   inlineCapBytes?: number,
-  // When true, persist the raw result to a file even when it fits inline, and
-  // hand the model the path — so it can forward the whole file into a sandbox
-  // byte-for-byte (sandbox-copy-in contextPath) instead of retyping it.
-  forceFile = false,
 ): Promise<string> {
   const cap = inlineCapBytes ?? TOOL_RESULT_INLINE_CAP_BYTES;
   const clean = stripControlChars(rawContent);
@@ -212,102 +229,70 @@ export async function promoteIfOversized(
       return sifted;
     }
   }
-  if (clean.length <= cap) {
-    if (!forceFile) return clean;
-    // Persist the RAW bytes (not the control-stripped inline copy) so a sandbox-copy-in
-    // forward is byte-identical; the random suffix avoids same-millisecond collisions.
-    const safeCat = category.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const safeName = toolName.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const fileName = `${safeCat}-${safeName}-${stamp}-${randomUUID().slice(0, 8)}.json`;
-    const dir = resolvePath(outputBaseDir, ".context", "tool-results");
-    const absPath = joinPath(dir, fileName);
-    const relPath = joinPath("tool-results", fileName);
-    try {
-      await mkdir(dir, { recursive: true });
-      await writeFile(absPath, rawContent, { encoding: "utf8" });
-    } catch (err) {
-      log.warn(`[tool-output] ${safeCat}/${safeName} force-file write failed: ${err instanceof Error ? err.message : String(err)}`);
-      return clean;
-    }
-    metric.count("tool_output_spill", { category: safeCat, tool: safeName });
-    return `${clean}\n\n[Full raw result also saved at ${absPath} — forward it into a sandbox with sandbox-copy-in contextPath: "${relPath}" instead of pasting its content.]`;
-  }
+  if (clean.length <= cap) return clean;
   // Reflow to line-structured form so the spilled file is readable/greppable by
   // the line-oriented read/grep tools (a minified single-line JSON payload is
   // otherwise unusable — see lineifyForSpill / F1).
   const lined = lineifyForSpill(clean);
   const previewBytes = TOOL_RESULT_PREVIEW_BYTES;
-  const safeCategory = category.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const safeTool = toolName.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  // resolvePath (not joinPath) so the path is genuinely ABSOLUTE even when
-  // PATHS.dataDir is relative ("./data" default) — outputBaseDir is then
-  // sessions/<key> (relative), and a relative path handed to the model gets
-  // re-resolved by the scoped read tool against the SANDBOX workingDir, not the
-  // claw process CWD → the file is written under /app/xyne-claw/data/... but
-  // read-resolved under /app/xyne-claw/data/workspaces/<id>/data/... → ENOENT.
-  // An absolute path is checked as-is by the read gate and matches the (already
-  // absolute-resolved) .context read roots.
-  const dir = resolvePath(outputBaseDir, ".context", "tool-results");
-  const baseName = `${safeCategory}-${safeTool}-${stamp}-${randomUUID().slice(0, 8)}`;
-  const absPath = joinPath(dir, `${baseName}.json`);
+  const safeCategory = safeName(category);
+  const safeTool = safeName(toolName);
+  const run = requireRun();
+  let name: string;
   try {
-    await mkdir(dir, { recursive: true });
-    await writeFile(absPath, lined, { encoding: "utf8" });
-    void gcsUploadSessionFile(
-      basename(outputBaseDir),
-      joinPath(".context", "tool-results", `${baseName}.json`),
-      lined,
-    );
+    name = await saveText(run, category, toolName, lined);
   } catch (err) {
     const truncated = lined.slice(0, cap);
     return [
-      `[Tool returned ${clean.length} chars — full result could not be saved to disk:`,
+      `[Tool returned ${clean.length} chars — full result could not be saved:`,
       `   ${err instanceof Error ? err.message : String(err)}`,
       `   Showing only the first ${cap} chars; the tail was dropped.]`,
       ``,
       truncated,
     ].join("\n");
   }
-  // MCP callers (forceFile) additionally get the UNMODIFIED bytes as a sibling
-  // file: the lined copy above is reflowed for read/grep, so forwarding it into
-  // a sandbox would not be byte-identical to the tool's actual result. Costs a
-  // second write for oversized blobs; best-effort — the lined spill above is
-  // the load-bearing one.
-  let rawRelPath: string | undefined;
-  if (forceFile) {
-    const rawFileName = `${baseName}-raw.json`;
-    try {
-      await writeFile(joinPath(dir, rawFileName), rawContent, { encoding: "utf8" });
-      // Awaited, unlike the lined copy above: this is the path the model is
-      // told to forward with sandbox-copy-in, and that call lands on whichever
-      // pod claims the NEXT turn. If it is not in the archive by then, that pod
-      // restores a session without it.
-      await gcsUploadSessionFile(
-        basename(outputBaseDir),
-        joinPath(".context", "tool-results", rawFileName),
-        rawContent,
-      );
-      rawRelPath = joinPath("tool-results", rawFileName);
-    } catch (err) {
-      log.warn(`[tool-output] ${safeCategory}/${safeTool} raw sibling write failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
   const preview = lined.slice(0, previewBytes);
   metric.count("tool_output_spill", { category: safeCategory, tool: safeTool });
   metric.observe("tool_output_spill_bytes", clean.length, { category: safeCategory, tool: safeTool });
-  log.info(`[tool-output] ${safeCategory}/${safeTool} result ${clean.length}b → ${absPath} (cap ${cap}b)`);
-  return [
-    `[Tool returned ${clean.length} chars — full result saved to ${absPath}.`,
-    `Only the first ${previewBytes} of ${clean.length} chars are shown below. Do not answer from this preview alone:`,
-    `read that absolute path (with offset/limit) or grep it for what you need before you answer.`,
-    ...(rawRelPath
-      ? [`To use the whole result inside a sandbox, forward the byte-identical raw copy with sandbox-copy-in contextPath: "${rawRelPath}" instead of retyping it.`]
-      : []),
-    `If you're looking for specific entries, consider re-calling the tool with narrower filters.]`,
-    ``,
-    `## Preview (first ${previewBytes} chars)`,
-    preview,
-  ].join("\n");
+  log.info(`[tool-output] ${safeCategory}/${safeTool} result ${clean.length}b → saved as ${name} (cap ${cap}b)`);
+  return spillNotice(clean.length, name, previewBytes, preview);
+}
+
+/**
+ * The text the model gets for an MCP result held at the data plane (data-plane.ts
+ * callTool), with promoteIfOversized's wording: the result's marker when it fits; else the
+ * whole result saved by name (for saved_result_read / saved_result_grep) and a preview. With
+ * sift asked, the relevant items and the saved whole.
+ */
+export async function dataPlaneResultText(outputBaseDir: string, category: string, toolName: string, result: ToolCallResult): Promise<string> {
+  const run = requireRun();
+  const safeCategory = safeName(category);
+  const safeTool = safeName(toolName);
+  const save = (ref: string) => saveResult(category, toolName, ref);
+
+  const call = currentToolCall();
+  if (call?.sift === true && !call.sifted && result.sift) {
+    const outcome = await siftRef({
+      run,
+      toolName,
+      ref: result.sift.clean,
+      task: currentRunTask(),
+      messages: currentRunMessages(),
+      ...(call.args !== undefined ? { args: call.args } : {}),
+      charBudget: TOOL_RESULT_INLINE_CAP_BYTES,
+    }).catch(() => null);
+    if (outcome) {
+      call.sifted = true;
+      const name = await save(result.sift.full.ref);
+      metric.count("tool_output_sifted", { category: safeCategory, tool: safeTool });
+      return siftNotice(outcome, name);
+    }
+  }
+  if (result.inline) return result.inline.marker;
+  if (!result.spilled) return "";
+  const name = await save(result.spilled.full.ref);
+  const chars = result.chars ?? result.spilled.full.facts.chars;
+  metric.count("tool_output_spill", { category: safeCategory, tool: safeTool });
+  metric.observe("tool_output_spill_bytes", chars, { category: safeCategory, tool: safeTool });
+  return spillNotice(chars, name, result.spilled.preview.facts.chars, result.spilled.preview.marker);
 }

@@ -48,10 +48,6 @@ export const CHAIN_COMMAND_TEXT_MAX_LENGTH = 2000;
 export const CHAIN_JUDGE_INVOCATION_LIMIT = 40;
 export const CHAIN_JUDGE_COMMAND_EXCERPT_LENGTH = 200;
 
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((v) => typeof v === "string");
-}
-
 function toStringArray(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   return value.filter((v): v is string => typeof v === "string");

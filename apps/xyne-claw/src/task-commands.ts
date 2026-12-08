@@ -371,23 +371,21 @@ export const TASK_COMMANDS: TaskCommand[] = [
   }
 }
 
-/** The command a task invokes, or null. Matches `/name` at the very start,
- *  followed by whitespace or end-of-string (so "/explainers" never matches). */
-export function parseTaskCommand(task: string): TaskCommand | null {
-  const trimmed = task.trimStart().toLowerCase();
-  return (
-    TASK_COMMANDS.find(
-      (c) => trimmed === c.command || trimmed.startsWith(`${c.command} `) || trimmed.startsWith(`${c.command}\n`),
-    ) ?? null
-  );
+/**
+ * The command named `name`, or null. The runtime never sees the task: claw-auth reads its
+ * leading `/name` (followed by whitespace or the end, lowercased) before sealing it
+ * (taskCommandName in its data-plane.ts), so "/explainers" never matches "/explainer".
+ */
+export function taskCommandNamed(name: string | undefined): TaskCommand | null {
+  return name ? (TASK_COMMANDS.find((c) => c.command === name) ?? null) : null;
 }
 
 /** Slash-command contracts execute immediately even when the agent normally
  * starts in plan mode. The command itself is the approval gate, and a plan-mode
  * first turn would strip the command before the execution continuation. */
 export function resolveTaskCommandMode(
-  task: string,
+  command: string | undefined,
   requestedMode: "plan" | "auto" | "daily_brief" | undefined,
 ): "plan" | "auto" | "daily_brief" | undefined {
-  return parseTaskCommand(task) ? "auto" : requestedMode;
+  return taskCommandNamed(command) ? "auto" : requestedMode;
 }

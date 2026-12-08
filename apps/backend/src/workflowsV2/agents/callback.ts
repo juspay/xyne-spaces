@@ -22,9 +22,9 @@ import { logger } from '@/utils/logger';
  * path, so the path alone cannot distinguish a live callback from a superseded
  * one. Both checks are cheap: one indexed read, one integer comparison.
  *
- * Guarded by the S2S key check (INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY) on its
+ * Guarded by claw-auth's service assertion (claw/serviceAuth.ts) on its
  * typed route (api/internal/s2s.controller.ts), like the automations and SDLC callbacks: the
- * S2S key is the authorization, and the execution id is not treated as a secret.
+ * assertion is the authorization, and the execution id is not treated as a secret.
  * Throws ContractError for the 400, 404 and 500.
  */
 export async function handleWorkflowClawCallback(

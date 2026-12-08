@@ -1,15 +1,14 @@
 import { sanitizeAgentHandoff } from "./multi-agent-chat.js";
+import { AGENT_RUN_USER, isAgentRunUser } from "./agent-owned-run.js";
 import { scopeReplyFormat } from "./reply-format-scope.js";
 import { randomUUID } from "crypto";
 import { isMessagingChannelKey, type MessagingChannelKey } from "../surfaces/messaging/plugin.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
-import { decrypt } from "../crypto.js";
 import { errMsg } from "./errors.js";
 import { resolveProjectInstructions } from "./project-context.js";
 import { loadHubRunContext, resolveSdlcHubContextForUser } from "./sdlc-repository-context.js";
-import { spacesAppFetch } from "./spaces-api.js";
 import {
   chatMessageRepository,
   agentRunRepository,
@@ -42,6 +41,10 @@ import {
 import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
 import { mintSessionToken } from "./session-tokens.js";
+import { runEncryptionScopeToken } from "./encryption-scope-token.js";
+import type { BrowserRun } from "./transit.js";
+import { runFiles } from "./run-files.js";
+import { handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type DataPlaneRun, type RunTokenScope } from "./data-plane.js";
 import { resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
   resolveAgentProviderConfigs,
@@ -51,25 +54,25 @@ import {
 import { resolveFastMode } from "./fast-mode.js";
 import { withAwakeningSendTool } from "../awakening/send-tool.js";
 import { redisService } from "../redis.js";
-import { getDmChannelForUserAndApp, getWorkspaceIdForUser } from "./spaces-db.js";
+import { getDmChannelForUserAndAgent, getWorkspaceIdForUser } from "./spaces-db.js";
 import {
   isAllowedExternalCallbackUrl,
   isInternalCallbackOrigin,
   type ExternalResultCallbackConfig,
 } from "../surfaces/external-api/delivery.js";
-import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
-import type { VerifiedCliToken } from "./cli-tokens.js";
-import { agentScopeAllows } from "./service-tokens.js";
 import { encryptSurfaceSecret } from "./surface-resolver.js";
 import { isClawAdmin } from "../middleware/agent-acl.js";
 import { isScheduledOrAutomationEvent } from "./run-bridge.js";
-import { conversationAccessError } from "./conversation-access.js";
 import { dispatchRun } from "./dispatch-run.js";
 import { toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
 import { createLogger } from "../logger.js";
 import type { SessionContext } from "../routes/webhook.js";
+import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
 
 const log = createLogger("run");
+
+/** start-run's error when the data plane refused the run for want of the user's approval. */
+export const RUN_APPROVAL_REQUIRED = "approval-required";
 
 export const RECORDING_MAX_BYTES = 1024 * 1024 * 1024;
 const RECORDING_REF_TTL_SECONDS = 6 * 60 * 60;
@@ -216,15 +219,6 @@ function normalizeRecordingRefs(value: unknown): RunRecordingRef[] | null {
 }
 
 /** Loose shape check for the /experiment epoch context forwarded to the runtime. */
-async function isPublicOutboundUrl(url: string): Promise<boolean> {
-  try {
-    await assertSafeOutboundUrl(url);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function isExperimentContext(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const obj = value as Record<string, unknown>;
@@ -253,6 +247,11 @@ async function resolveUserId(
     gatewayType?: string;
     externalUserId?: string;
   };
+
+  // A run the agent owns (Spaces automations): no person to resolve (lib/agent-owned-run.ts).
+  if (isAgentRunUser(userId)) {
+    return { userId: AGENT_RUN_USER, userName: userName?.trim() ?? "", userEmail: "" };
+  }
 
   // Direct call with userId (e.g., from Xyne Spaces)
   if (userId && typeof userId === "string" && userId.trim().length > 0) {
@@ -329,6 +328,12 @@ function toRunSkill(skill: Prisma.SkillGetPayload<{ include: { files: true } }>)
   };
 }
 
+/** The agent's bot for this run: the workspace the caller named, else the agent's only one. */
+function runBotRef(clawAgentId: string, body: unknown): BotRef {
+  const ws = (body as { workspaceId?: unknown } | null)?.workspaceId;
+  return { clawAgentId, workspaceId: typeof ws === "string" && ws.trim() ? ws.trim() : null };
+}
+
 async function resolveAgent(
   agentSlug: string | undefined,
   orgId: string | undefined,
@@ -342,7 +347,6 @@ async function resolveAgent(
       orgId: string;
       delegationTier: "standard" | "orchestrator";
       spacesAppId?: string | null;
-      spacesAppToken?: string | null;
       spacesAppUserId?: string | null;
       skills?: {
         slug: string;
@@ -394,7 +398,6 @@ async function resolveAgent(
     orgId: agent.orgId,
     delegationTier: agent.delegationTier === "orchestrator" ? "orchestrator" : "standard",
     spacesAppId: agent.spacesAppId ?? null,
-    spacesAppToken: agent.spacesAppToken ?? null,
     spacesAppUserId: agent.spacesAppUserId ?? null,
     agentConfig: stripPlatformConfigKeys(agent.config as Record<string, unknown>),
     config: agent.config,
@@ -402,15 +405,13 @@ async function resolveAgent(
   };
 }
 
-export interface RunCaller {
-  serviceToken?: VerifiedCliToken | undefined;
-}
-
 export interface StartRunInput {
   body: Record<string, unknown>;
   isInternalRun: boolean;
-  isInternalS2SCaller: boolean;
   wantsSse: boolean;
+  /** What the user's browser sent with this turn; only claw-auth's chat routes have one, and
+   *  they leave out the transit key when the reply is read elsewhere. */
+  browser?: BrowserRun | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
@@ -551,13 +552,8 @@ async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
     .catch(() => {});
 }
 
-export async function prepareRun(
-  input: StartRunInput,
-  caller: RunCaller,
-): Promise<PrepareRunResult> {
+export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
   const body = input.body;
-  const serviceToken = caller.serviceToken;
-  const isServiceTokenCaller = serviceToken?.client === "service";
   {
     const { task, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, cwd, eventType, triggerSource, slackDelivery, channelDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
       task?: string;
@@ -627,7 +623,7 @@ export async function prepareRun(
     log.info(
       `[run] Received: ticketIds=${JSON.stringify(ticketIds)}, canvasIds=${JSON.stringify(canvasIds)}, callIds=${JSON.stringify(callIds)}`,
     );
-    // [AUTODBG] confirm automation forwards reach this handler (past requireStrictS2S)
+    // [AUTODBG] confirm automation forwards reach this handler (past the service-assertion gate)
     // and which dispatch path they take. Trusted internal calls preserve the
     // caller's dispatchSessionId so upstream can persist it before dispatch.
     {
@@ -644,48 +640,15 @@ export async function prepareRun(
     if (callbackUrl !== undefined && typeof callbackUrl !== "string") {
       return { ok: false, status: 400, error: "callbackUrl must be a string" };
     }
-    if (isServiceTokenCaller && serviceToken) {
-      if (!serviceToken.scopes.includes("runs:write")) {
-        return { ok: false, status: 403, error: "This token does not have the runs:write scope" };
-      }
-      const requestedAgent =
-        typeof agentSlug === "string" && agentSlug.trim() ? agentSlug.trim() : "assistant";
-      if (!agentScopeAllows(serviceToken.scopes, requestedAgent)) {
-        // Deny-by-default: tokens minted before agent scopes existed have no
-        // agent:* entries and can invoke nothing until an admin adds them
-        // (per-slug, or the explicit "agent:*" org-wide wildcard).
-        return { ok: false, status: 403, error: "This token is not scoped for the requested agent" };
-      }
-    }
-    const isInternalS2SCaller = input.isInternalS2SCaller;
     const normalizedRecordingRefs = normalizeRecordingRefs(recordingRefs);
     if (normalizedRecordingRefs === null) {
       return { ok: false, status: 400, error: "recordingRefs must contain at most four valid video references, each no larger than 1 GB" };
     }
-    if (normalizedRecordingRefs.length > 0 && !isInternalS2SCaller) {
-      return { ok: false, status: 403, error: "recordingRefs require internal service authentication" };
-    }
-    if ((triggerSource === "slack" || slackDelivery !== undefined) && !isInternalS2SCaller) {
-      return { ok: false, status: 400, error: "slackDelivery requires internal service authentication" };
-    }
-    if ((isMessagingChannelKey(triggerSource) || channelDelivery !== undefined) && !isInternalS2SCaller) {
-      return { ok: false, status: 400, error: "channelDelivery requires internal service authentication" };
-    }
-    if (callbackUrl) {
-      const allowed = isInternalS2SCaller
-        ? isInternalCallbackOrigin(callbackUrl) || isAllowedExternalCallbackUrl(callbackUrl)
-        : !isInternalCallbackOrigin(callbackUrl) &&
-          isAllowedExternalCallbackUrl(callbackUrl) &&
-          (await isPublicOutboundUrl(callbackUrl));
-      if (!allowed) {
-        return { ok: false, status: 400, error: "callbackUrl is not an allowed target" };
-      }
+    if (callbackUrl && !isInternalCallbackOrigin(callbackUrl) && !isAllowedExternalCallbackUrl(callbackUrl)) {
+      return { ok: false, status: 400, error: "callbackUrl is not an allowed target" };
     }
     if (progressUrl !== undefined && typeof progressUrl !== "string") {
       return { ok: false, status: 400, error: "progressUrl must be a string" };
-    }
-    if (progressUrl && !isInternalS2SCaller) {
-      return { ok: false, status: 400, error: "progressUrl requires internal service authentication" };
     }
     if (progressUrl && !isInternalCallbackOrigin(progressUrl) && !isAllowedExternalCallbackUrl(progressUrl)) {
       return { ok: false, status: 400, error: "progressUrl is not an allowed target" };
@@ -717,48 +680,21 @@ export async function prepareRun(
       ...body,
       ...(!bodyUserId && authenticatedUserId ? { userId: authenticatedUserId } : {}),
     };
+    // A run the agent owns is started only from inside claw-auth (routes/webhook.ts POST
+    // /automation), never by a caller naming the agent as its user.
+    const agentOwned = isAgentRunUser(identityBody["userId"] as string | undefined);
+    if (agentOwned && !input.isInternalRun) {
+      return { ok: false, status: 403, error: "an agent-owned run can only be started by claw-auth" };
+    }
     const resolved = await resolveUserId(identityBody);
     if ("error" in resolved) {
       return { ok: false, status: 400, error: resolved.error };
     }
 
-    // Conversation-ownership backstop. Claw sessions are keyed by conversationId
-    // (not userId), so a caller who supplies another user's conversationId would
-    // attach to that thread's shared session. userId is already pinned above;
-    // this stops the cross-user hijack. Only enforced on the interactive-user
-    // path — S2S/automation/scheduled/service-token runs legitimately act on
-    // conversations the authenticated caller doesn't "own". Non-existent/new
-    // conversations pass (verdict "unknown").
-    if (
-      authenticatedUserId &&
-      !isServiceTokenCaller &&
-      !isInternalS2SCaller &&
-      !isScheduledOrAutomationEvent(eventType) &&
-      (conversationId || piSessionConversationId)
-    ) {
-      // The Spaces conversation-access check matches channel_participants by the
-      // workspace-scoped Spaces id, so translate the canonical resolved.userId
-      // back to the Spaces id first. No workspace hint is available this early,
-      // so a multi-workspace user resolves to their most-recent membership —
-      // acceptable for a fail-open defense-in-depth backstop (the interactive
-      // run-stream guard enforces with the request's exact x-spaces-user-id).
-      // TODO(identity): thread the request workspace hint into StartRunInput so
-      // this resolves the exact membership for multi-workspace /run callers.
-      const spacesCheckId = await spacesUserIdForClawUser(resolved.userId).catch(() => resolved.userId);
-      const accessError = await conversationAccessError(spacesCheckId, [
-        conversationId,
-        piSessionConversationId,
-      ]);
-      if (accessError) {
-        log.warn(
-          `[run] conversation access denied userId=${spacesCheckId} conversationId=${conversationId ?? "none"} pi=${piSessionConversationId ?? "none"}`,
-        );
-        return { ok: false, status: 403, error: accessError };
-      }
-    }
-
     const headerOrgId = input.headerOrgId;
-    const runtimeOrgId = headerOrgId ?? resolved.orgId;
+    // The agent's own run: its org is the agent's, which claw-auth put in the body.
+    const agentOrgId = agentOwned && typeof body["orgId"] === "string" ? body["orgId"] : undefined;
+    const runtimeOrgId = headerOrgId ?? agentOrgId ?? resolved.orgId;
     if (agentSlug && !runtimeOrgId) {
       log.error(
         `[run] orgId is required for agentSlug lookup agentSlug=${agentSlug} userId=${resolved.userId}`,
@@ -777,7 +713,9 @@ export async function prepareRun(
     // external-API runs (they all enter here). Enforced on the RESOLVED caller
     // (resolved.userId), in addition to any service-token scope gate. Refused
     // like a disabled agent so every surface behaves consistently.
-    if (!isAgentInvocableBy(agent.config as Record<string, unknown> | null, resolved.userId)) {
+    // A run the agent owns has no caller to check: what starts it is gated where it comes from
+    // (Spaces automations: an admin-approved workflow).
+    if (!isAgentRunUser(resolved.userId) && !isAgentInvocableBy(agent.config as Record<string, unknown> | null, resolved.userId)) {
       log.warn(`[run] invocation denied (not whitelisted) agentSlug=${agentSlug} userId=${resolved.userId}`);
       return { ok: false, status: 403, error: `agent "${agentSlug}" is restricted — you don't have access to it` };
     }
@@ -826,45 +764,11 @@ export async function prepareRun(
 
     let effectiveChannelId = channelId;
     if (!effectiveChannelId && deliverTo === "dm" && authenticatedUserId) {
-      if (agent.spacesAppId) {
-        effectiveChannelId =
-          (await getDmChannelForUserAndApp(authenticatedUserId, agent.spacesAppId)) ?? undefined;
-      }
+      effectiveChannelId = (await getDmChannelForUserAndAgent(authenticatedUserId, agent.id)) ?? undefined;
       if (!effectiveChannelId) {
         log.warn(
           `[run] dm-delivery unresolved user=${authenticatedUserId} agent=${agentSlug || "assistant"}`,
         );
-      }
-    }
-
-    // Fail-closed channel authorization for external (service-token) callers.
-    // A CHANNELS_POST_SCOPE token may request channel delivery, but only into
-    // channels the agent's Spaces app can actually reach. The agent posts
-    // results and write-approval cards with THIS app token, so we validate the
-    // same principal here and reject up-front — otherwise an inaccessible
-    // channelId would silently drop both later (the original channelId-drop
-    // pain: HITL approval cards vanishing on API-triggered runs).
-    if (isServiceTokenCaller && effectiveChannelId) {
-      try {
-        const [ciphertext, iv, authTag] = (agent.spacesAppToken ?? "").split(":");
-        const appToken = ciphertext && iv && authTag
-          ? decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey)
-          : "";
-        if (!appToken) {
-          return { ok: false, status: 403, error: "This agent has no Spaces app credential; it cannot post to a channel" };
-        }
-        await spacesAppFetch("/channel/info", { channelId: effectiveChannelId }, appToken);
-      } catch (channelErr) {
-        const msg = errMsg(channelErr);
-        if (/Spaces app API 404/i.test(msg) || /CHANNEL_NOT_FOUND/i.test(msg)) {
-          return { ok: false, status: 400, error: `channel ${effectiveChannelId} not found` };
-        }
-        if (/Spaces app API 403/i.test(msg) || /forbidden/i.test(msg)) {
-          return { ok: false, status: 403, error: `agent's app is not a member of channel ${effectiveChannelId} — add the app to the channel first` };
-        }
-        // Unknown/transient lookup failure: fail OPEN so a Spaces hiccup doesn't
-        // block runs (mirrors pendingActionTargetValidation in webhook.ts).
-        log.warn(`[run] channel access precheck failed open channelId=${effectiveChannelId} err=${msg.slice(0, 200)}`);
       }
     }
 
@@ -1080,6 +984,7 @@ export async function prepareRun(
           (reason) => {
             sdlcContextError = reason;
           },
+          { clawAgentId: agent.id },
         ),
       );
       if (sdlcAgentRunContext) mergedAgentConfig = { ...mergedAgentConfig, sdlcContext: sdlcAgentRunContext };
@@ -1301,9 +1206,79 @@ export async function prepareRun(
       }
     }
 
+    // A transit run (lib/transit.ts) when the chat route passed the browser's key; the user's
+    // approval is the browser's device signature, or else a delegation the user signed.
+    const transitKey = input.browser?.transitKey;
+    const deviceSignature = input.browser?.deviceSignature;
+    // A scheduled job's fire runs under the delegation its owner signed for it (the worker names it).
+    const scheduledJobId =
+      eventType === "scheduled_job" && typeof (body as { scheduledJobId?: unknown }).scheduledJobId === "string"
+        ? (body as { scheduledJobId: string }).scheduledJobId
+        : undefined;
+
+    // The run starts at the data plane: claw gets its task, context and provider keys as
+    // references only, and makes its model calls there (lib/data-plane.ts).
+    // What this run may seal and open in xyne-claw-encryption: its own org, user, agent
+    // and conversation, for as long as its session token; and the stored provider keys its
+    // model calls (and its callees') may use, opened by the vault for the data plane.
+    const callableConfigs = callableAgentsWithSession.map((spec) => (spec as { providerConfigs?: Record<string, ProviderConfig> }).providerConfigs);
+    const tokenScope: RunTokenScope = {
+      sessionId,
+      orgId: agent.orgId,
+      userId: resolved.userId,
+      agentId: agent.id,
+      ...(conversationId ? { conversationId } : {}),
+      ttlSeconds: 6 * 60 * 60,
+      creds: runCredentials(effectiveProviderConfigs, callableConfigs),
+      automation: defaultTriggerSource === "automation" || defaultTriggerSource === "scheduled",
+    };
+    const encryptionScopeToken = runEncryptionScopeToken(tokenScope);
+    let dataPlaneRun: DataPlaneRun;
+    let sealedCallableAgents: unknown[];
+    let claimAttachments: typeof attachments;
+    try {
+      // Uploads are converted here and kept at the data plane with the context files; claw
+      // gets their names, and only images and videos as attachments (run-files.ts).
+      const run = await runFiles(attachments, mergedContextFiles, (m) => log.info(`[run] ${m}`));
+      claimAttachments = run.forClaw;
+      dataPlaneRun = await prepareDataPlaneRun({
+        files: run.files,
+        sessionId,
+        scopeToken: encryptionScopeToken,
+        tokenScope,
+        task: task.trim(),
+        context: mergedContext,
+        providerConfigs: effectiveProviderConfigs,
+        progress: progressTargetOf({ progressUrl, conversationId, agentSlug }),
+        ...(transitKey ? { transit: { key: transitKey, userId: resolved.userId } } : {}),
+        // The user's approval: their browser's device signature; or, for a scheduled job's fire,
+        // the delegation they signed for that job (the data plane checks its task, context and
+        // conversation). A run the agent owns needs none (lib/agent-owned-run.ts). Without
+        // either, the data plane refuses the run.
+        ...(isAgentRunUser(resolved.userId)
+          ? {}
+          : deviceSignature
+            ? { approval: { deviceSignature } }
+            : scheduledJobId
+              ? { approval: { delegation: { job: scheduledJobId } } }
+              : {}),
+      });
+      sealedCallableAgents = callableAgentsWithSession.map((spec, i) => {
+        const configs = callableConfigs[i];
+        return configs ? { ...spec, providerConfigs: handOutProviderConfigs(configs, tokenScope.creds) } : spec;
+      });
+    } catch (err) {
+      log.error(`[run] data plane: could not start session=${sessionId}: ${errMsg(err)}`);
+      // No (valid) approval from the user's browser: say so, so the surface can ask for their passkey.
+      if (/\/v1\/runs\/start 403: (device|signature)/.test(errMsg(err))) {
+        return { ok: false, status: 403, error: RUN_APPROVAL_REQUIRED };
+      }
+      return { ok: false, status: 503, error: "Could not start the run" };
+    }
+
     const acceptHeader = input.wantsSse ? "text/event-stream" : "";
     const hasExternalCallback = Boolean(
-      callbackUrl && !(input.isInternalS2SCaller && isInternalCallbackOrigin(callbackUrl)),
+      callbackUrl && !isInternalCallbackOrigin(callbackUrl),
     );
     const externalResultCallback: ExternalResultCallbackConfig | undefined =
       hasExternalCallback && callbackUrl
@@ -1322,11 +1297,9 @@ export async function prepareRun(
       ? injectedCallbackUrl
       : (callbackUrl ?? injectedCallbackUrl);
 
-    // Same S2S trust rule as skills: only an internal caller (the awakening
-    // dispatcher) may declare a run unattended, since the block governs the
-    // run's write policy and its live-injection wiring.
+    // Only claw-auth's own callers start runs, so the awakening dispatcher may
+    // declare a run unattended (the block governs its write policy and live injection).
     const awakeningBlock =
-      input.isInternalS2SCaller &&
       (body as { awakening?: unknown }).awakening &&
       typeof (body as { awakening?: unknown }).awakening === "object"
         ? ((body as { awakening?: Record<string, unknown> }).awakening as Record<string, unknown>)
@@ -1343,14 +1316,13 @@ export async function prepareRun(
     // this cannot be used to self-declare an unattended run from a browser.
     if (awakeningBlock) {
       try {
-        const [ciphertext, iv, authTag] = (agent.spacesAppToken ?? "").split(":");
-        const appToken =
-          ciphertext && iv && authTag ? decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey) : "";
+        const bot = runBotRef(agent.id, body);
+        const botUserId = (await getAgentBotAuth(bot.clawAgentId, bot.workspaceId))?.botUserId ?? "";
         const kind = String((awakeningBlock as Record<string, unknown>)["kind"] ?? "");
         const { setSession } = await import("../routes/webhook.js");
         await setSession(sessionId, {
-          mentionedUserId: agent.spacesAppUserId ?? "",
-          senderId: agent.spacesAppUserId ?? "",
+          mentionedUserId: botUserId,
+          senderId: botUserId,
           senderName: agentSlug || "assistant",
           channelId: "",
           channelName: "",
@@ -1366,9 +1338,9 @@ export async function prepareRun(
           // The agent posts through tools, choosing thread and wording itself;
           // its final answer is an operator log line, not a channel message.
           suppressThreadReply: true,
-          appToken,
+          bot,
           spacesAppId: agent.spacesAppId ?? "",
-          spacesAppUserId: agent.spacesAppUserId ?? "",
+          spacesAppUserId: botUserId,
           ...(traceId ? { traceId } : {}),
         });
       } catch (sessionErr) {
@@ -1423,11 +1395,10 @@ export async function prepareRun(
 
     if (injectedCallbackUrl) {
       try {
-        const [ciphertext, iv, authTag] = (agent.spacesAppToken ?? "").split(":");
-        const appToken =
-          ciphertext && iv && authTag ? decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey) : "";
+        const bot = runBotRef(agent.id, body);
+        const botUserId = (await getAgentBotAuth(bot.clawAgentId, bot.workspaceId))?.botUserId ?? "";
         const sessionContext: SessionContext = {
-          mentionedUserId: agent.spacesAppUserId ?? "",
+          mentionedUserId: botUserId,
           senderId: resolved.userId,
           // Never render the canonical id as a display name.
           senderName: resolved.userName || resolved.userEmail || resolved.userId,
@@ -1439,9 +1410,9 @@ export async function prepareRun(
           agentOrgId: agent.orgId,
           agentSlug: agentSlug || "assistant",
           responseMode: "conversation",
-          appToken,
+          bot,
           spacesAppId: agent.spacesAppId ?? "",
-          spacesAppUserId: agent.spacesAppUserId ?? "",
+          spacesAppUserId: botUserId,
           rootAgentSlug: agentSlug || "assistant",
           ...(traceId ? { traceId } : {}),
           ...(externalResultCallback ? { externalResultCallback } : {}),
@@ -1527,13 +1498,11 @@ export async function prepareRun(
     // the response stream IS the channel.
     // Caller-supplied skills, merged with the agent's attached ones.
     //
-    // S2S ONLY. A skill's content becomes agent instructions, so accepting one
-    // from a browser session would let any user rewrite what their agent is
-    // told to do for that run. Trusted internal callers (the awakening
-    // dispatcher, which inlines its operating contract rather than depending
-    // on a per-org seeded row) are the only ones allowed to add them.
+    // A skill's content becomes agent instructions, so only claw-auth's own callers
+    // add them (the awakening dispatcher inlines its operating contract rather than
+    // depending on a per-org seeded row); a chat route must never copy one from the browser.
     const callerSkills =
-      input.isInternalS2SCaller && Array.isArray(bodySkills)
+      Array.isArray(bodySkills)
         ? bodySkills.filter(
             (sk): sk is { slug?: string; name: string; description?: string; content: string } =>
               !!sk && typeof sk.name === "string" && typeof sk.content === "string",
@@ -1574,11 +1543,20 @@ export async function prepareRun(
       sessionId,
       idempotencyKey,
       sessionToken,
+      ...(encryptionScopeToken ? { encryptionScopeToken } : {}),
       userId: resolved.userId,
       userName: resolved.userName,
       userEmail: resolved.userEmail,
-      task: task.trim(),
-      context: mergedContext,
+      // Markers (⟦ref:…⟧); the text stays at the data plane.
+      task: dataPlaneRun.task.marker,
+      context: dataPlaneRun.context?.marker ?? "",
+      dataPlane: {
+        runId: dataPlaneRun.runId,
+        task: dataPlaneRun.taskMeta,
+        ...(dataPlaneRun.context ? { context: { ref: dataPlaneRun.context.ref, facts: dataPlaneRun.context.facts } } : {}),
+        ...(dataPlaneRun.platformCredentialRef ? { platformCredentialRef: dataPlaneRun.platformCredentialRef } : {}),
+        ...(dataPlaneRun.classifierCredentialRef ? { classifierCredentialRef: dataPlaneRun.classifierCredentialRef } : {}),
+      },
       conversationId,
       ...(piSessionConversationId ? { piSessionConversationId } : {}),
       ...(effectiveCallbackUrl ? { callbackUrl: effectiveCallbackUrl } : {}),
@@ -1595,16 +1573,14 @@ export async function prepareRun(
       ...(effectiveProviderOrder?.length ? { providerOrder: effectiveProviderOrder } : {}),
       ...(subagentProviders ? { subagentProviders } : {}),
       subagentProviderMode: subagentProviderMode ?? resolveSubagentProviderMode(mergedAgentConfig),
-      ...(effectiveProviderConfigs && Object.keys(effectiveProviderConfigs).length > 0
-        ? { providerConfigs: effectiveProviderConfigs }
-        : {}),
+      ...(dataPlaneRun.providerConfigs ? { providerConfigs: dataPlaneRun.providerConfigs } : {}),
       ...(cwd ? { cwd } : {}),
       ...(mergedSkills.length > 0 ? { skills: mergedSkills } : {}),
       ...(awakeningBlock ? { awakening: awakeningBlock } : {}),
       ...(progressUrl ? { progressUrl } : {}),
-      ...(attachments?.length ? { attachments } : {}),
+      ...(claimAttachments?.length ? { attachments: claimAttachments } : {}),
       ...(normalizedRecordingRefs.length ? { recordingRefs: normalizedRecordingRefs } : {}),
-      ...(mergedContextFiles.length > 0 ? { contextFiles: mergedContextFiles } : {}),
+      ...(dataPlaneRun.files?.length ? { savedFiles: dataPlaneRun.files } : {}),
       ...(attachedContext?.length ? { attachedContext } : {}),
       ...(ticketIds?.length ? { ticketIds } : {}),
       ...(canvasIds?.length ? { canvasIds } : {}),
@@ -1614,7 +1590,7 @@ export async function prepareRun(
         : {}),
       ...(additionalInstructions ? { additionalInstructions } : {}),
       ...(customSubagents.length > 0 ? { customSubagents } : {}),
-      ...(callableAgentsWithSession.length > 0 ? { callableAgents: callableAgentsWithSession } : {}),
+      ...(sealedCallableAgents.length > 0 ? { callableAgents: sealedCallableAgents } : {}),
       ...(agent.delegationTier === "orchestrator" ? { delegationMode: "orchestrator" } : {}),
       ...(isRegenerate ? { isRegenerate: true } : {}),
       ...(detached === true ? { detached: true } : {}),
@@ -1682,9 +1658,9 @@ export async function prepareRun(
   }
 }
 
-export async function startRun(input: StartRunInput, caller: RunCaller): Promise<StartRunResult> {
+export async function startRun(input: StartRunInput): Promise<StartRunResult> {
   try {
-    const preparation = await prepareRun(input, caller);
+    const preparation = await prepareRun(input);
     if (!preparation.ok) return preparation;
     const prepared = preparation.prepared;
 

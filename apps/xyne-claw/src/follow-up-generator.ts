@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { recordChatCompletion } from "./llm-usage.js";
-import { LITELLM, litellmEndpoint } from "./config.js";
+import { LITELLM } from "./config.js";
+import { chatCompletionsEndpoint } from "./data-plane.js";
+import { hasMarker } from "./markers.js";
 import { parseArgMarkup } from "./leaked-tool-call.js";
 import { createLogger } from "./logger.js";
 import type { PendingQuestion } from "xyne-claw-shared";
@@ -79,7 +81,8 @@ export function normalizeFollowUpConversationHistory(
  */
 export function clipFinalResponseForFollowUps(finalResponse: string | undefined): string {
   const trimmed = (finalResponse ?? "").trim();
-  if (trimmed.length <= FINAL_RESPONSE_HEAD_CHARS + FINAL_RESPONSE_TAIL_CHARS) return trimmed;
+  // An answer holding reference markers isn't cut (a cut would break one); the data plane fills them.
+  if (trimmed.length <= FINAL_RESPONSE_HEAD_CHARS + FINAL_RESPONSE_TAIL_CHARS || hasMarker(trimmed)) return trimmed;
   return [
     trimmed.slice(0, FINAL_RESPONSE_HEAD_CHARS).trimEnd(),
     "[… middle of the response omitted …]",
@@ -203,10 +206,6 @@ export function parseFollowUpPayload(value: unknown): string[] | undefined {
     .map((line) => line.trim().replace(/^(?:[-*•]|\d+[.)])\s*/, ""))
     .filter((line) => line.length > 0 && /[?？]$/.test(line));
   return normalizeSuggestionOptions(listed);
-}
-
-export function parseFollowUpArguments(raw: string | undefined): string[] | undefined {
-  return parseFollowUpPayload(raw);
 }
 
 export function fallbackFollowUpSuggestions(
@@ -431,20 +430,21 @@ export async function generateFollowUpSuggestions({
   conversationHistory = [],
   abortSignal,
 }: GenerateFollowUpSuggestionsArgs): Promise<FollowUpGenerationResult> {
-  if (!LITELLM.apiKey) {
+  const endpoint = chatCompletionsEndpoint();
+  if (!endpoint) {
     return fallbackResult(task, agentContext, conversationHistory, {
       failureCode: "missing_api_key",
-      failureMessage: "LITELLM_API_KEY is not configured",
+      failureMessage: "no platform model credential for this run",
     });
   }
 
   try {
     const startedAt = Date.now();
-    const response = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const response = await fetch(endpoint.url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${LITELLM.apiKey}`,
+        Authorization: `Bearer ${endpoint.key}`,
       },
       body: JSON.stringify({
         model: LITELLM.fastModel,

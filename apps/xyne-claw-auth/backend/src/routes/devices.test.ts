@@ -1,0 +1,116 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { NextFunction, Request, Response } from "express";
+import type { VerifiedUser } from "../middleware/require-auth.js";
+
+const mocks = vi.hoisted(() => ({
+  verifiedUser: vi.fn<(req: Request) => VerifiedUser | undefined>(),
+  deviceCall: vi.fn(),
+  bindClawUserInSpaces: vi.fn(),
+}));
+
+vi.mock("../middleware/require-auth.js", () => ({ verifiedUser: mocks.verifiedUser }));
+vi.mock("../lib/data-plane.js", () => ({
+  DataPlaneError: class DataPlaneError extends Error {},
+  deviceCall: mocks.deviceCall,
+}));
+vi.mock("../lib/spaces-agent-client.js", () => ({
+  SpacesAgentError: class SpacesAgentError extends Error {
+    constructor(message: string, readonly status: number) {
+      super(message);
+    }
+  },
+  bindClawUserInSpaces: mocks.bindClawUserInSpaces,
+}));
+vi.mock("../logger.js", () => ({
+  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+}));
+
+import { devicesRouter } from "./devices.js";
+import { SpacesAgentError } from "../lib/spaces-agent-client.js";
+
+type RouterLayer = {
+  route?: { path: string; stack: Array<{ handle: (req: Request, res: Response, next: NextFunction) => unknown }> };
+};
+const handler = (devicesRouter as unknown as { stack: RouterLayer[] }).stack.find((l) => l.route?.path === "/:op")!.route!.stack.at(-1)!
+  .handle;
+
+async function call(op: string, body: unknown, user: VerifiedUser | undefined, headers: Record<string, string> = {}) {
+  mocks.verifiedUser.mockReturnValue(user);
+  const status = vi.fn();
+  const json = vi.fn();
+  const res = { status, json } as unknown as Response;
+  status.mockReturnValue(res);
+  json.mockReturnValue(res);
+  // A header the caller chose: the route must not read the user from it.
+  await handler({ params: { op }, headers: { "x-user-id": "victim", ...headers }, body } as unknown as Request, res, vi.fn());
+  return { status: status.mock.calls[0]?.[0] ?? 200, body: json.mock.calls[0]?.[0] };
+}
+
+describe("devices router callers", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.deviceCall.mockResolvedValue({ ok: true });
+  });
+
+  it("relays every op for the user's browser session, as the verified user", async () => {
+    const out = await call("list", { user: "victim", org: "other" }, { userId: "user-1", orgId: "org-1", via: "session" });
+    expect(out.status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenCalledWith("list", { orgId: "org-1", userId: "user-1" }, {});
+  });
+
+  it("lets a Spaces delegation token revoke, and nothing else", async () => {
+    const spaces: VerifiedUser = { userId: "user-1", via: "delegation" };
+    expect((await call("revoke", { all: true }, spaces)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenCalledWith("revoke", { orgId: "-", userId: "user-1" }, { all: true });
+    for (const op of ["list", "challenge", "delegate"]) {
+      expect((await call(op, {}, spaces)).status, op).toBe(403);
+    }
+    expect(mocks.deviceCall).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a run token, even for revoke", async () => {
+    for (const via of ["run-token"] as const) {
+      const out = await call("revoke", { all: true }, { userId: "user-1", via });
+      expect(out, via).toEqual({ status: 403, body: { success: false, error: "browser-session-required" } });
+    }
+    expect(mocks.deviceCall).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request that names no verified user, whatever its headers say", async () => {
+    expect((await call("list", {}, undefined)).status).toBe(401);
+    expect(mocks.deviceCall).not.toHaveBeenCalled();
+  });
+});
+
+describe("devices router: binding the Claw user in Spaces before a register challenge", () => {
+  const user: VerifiedUser = { userId: "claw-user-1", orgId: "org-1", via: "session" };
+  const cookie = "xyne_session=s; xyne_last_workspace=ws-1";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.deviceCall.mockResolvedValue({ challenge: "c" });
+    mocks.bindClawUserInSpaces.mockResolvedValue(undefined);
+  });
+
+  it("binds the verified user's Claw id on their own Spaces session, then asks for the challenge", async () => {
+    const out = await call("challenge", { purpose: "register" }, user, { cookie });
+    expect(out.status).toBe(200);
+    expect(mocks.bindClawUserInSpaces).toHaveBeenCalledWith(cookie, "ws-1", "claw-user-1");
+    expect(mocks.deviceCall).toHaveBeenCalledWith("challenge", { orgId: "org-1", userId: "claw-user-1" }, { purpose: "register" });
+  });
+
+  it("refuses when Spaces has the id bound to another person", async () => {
+    mocks.bindClawUserInSpaces.mockRejectedValue(new SpacesAgentError("bound-to-another-person", 409));
+    const out = await call("challenge", { purpose: "register" }, user, { cookie });
+    expect(out).toEqual({ status: 409, body: { success: false, error: "bound-to-another-person" } });
+    expect(mocks.deviceCall).not.toHaveBeenCalled();
+  });
+
+  it("goes on when Spaces can't bind now (the vouch asks for the sign-in), and doesn't bind for approve", async () => {
+    mocks.bindClawUserInSpaces.mockRejectedValue(new SpacesAgentError("sign-in-again", 403));
+    expect((await call("challenge", { purpose: "register" }, user, { cookie })).status).toBe(200);
+    mocks.bindClawUserInSpaces.mockClear();
+    expect((await call("challenge", { purpose: "approve", devicePublicKey: "AAAA" }, user, { cookie })).status).toBe(200);
+    expect(mocks.bindClawUserInSpaces).not.toHaveBeenCalled();
+  });
+});

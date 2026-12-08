@@ -42,7 +42,7 @@ export interface ToolboxSelection {
 
 const SUBAGENT_EMOJI: Record<string, string> = {
   spaces: "🔍", bitbucket: "🔀", grafana: "📊", deepwiki: "📚",
-  context7: "📖", git: "🔧",
+  git: "🔧",
 };
 
 /** Tailwind class for the risk status dot. Unknown → write (amber). */

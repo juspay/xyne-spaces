@@ -3,7 +3,7 @@
  * `run_code` agent/chat tool) an isolated place to run code.
  *
  * The backend has no access to the Kata sandbox cluster: every run goes to xyne-claw-auth
- * (`/claw/api/v1/internal/workflow-sandbox/run`, INTERNAL_S2S_KEY), which forwards it to xyne-claw,
+ * (`/claw/api/v1/internal/workflow-sandbox/run`, Spaces' signed service assertion), which forwards it to xyne-claw,
  * which runs it in a fresh sandbox and destroys it before answering.
  *
  * So one `exec`/`bash` = one sandbox. The SDK's handle-based calls map onto that:
@@ -15,7 +15,7 @@
  * Nothing on the sandbox's filesystem survives from one run to the next; files passed through
  * `writeFiles` are re-sent each time.
  *
- * Enabled with ENABLE_WORKFLOWS_SANDBOX=true; needs XYNE_CLAW_AUTH_URL and INTERNAL_S2S_KEY.
+ * Enabled with ENABLE_WORKFLOWS_SANDBOX=true; needs XYNE_CLAW_AUTH_URL and Spaces' signing key (CLAW_DELEGATION_PRIVATE_KEY).
  */
 import { randomUUID } from 'crypto';
 import { Agent, fetch as undiciFetch } from 'undici';
@@ -28,6 +28,7 @@ import type {
 } from '@xyne/workflow-sdk';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { serviceAuthHeaders, signServiceAssertion } from '@/claw/serviceAuth';
 
 const RUN_PATH = '/claw/api/v1/internal/workflow-sandbox/run';
 /** Matches claw's default when the step gives none. */
@@ -63,10 +64,7 @@ class ClawSandboxAdapter implements SandboxAdapter {
   private readonly url: string;
   private readonly handles = new Map<string, HandleState>();
 
-  constructor(
-    clawAuthUrl: string,
-    private readonly s2sKey: string,
-  ) {
+  constructor(clawAuthUrl: string) {
     this.url = `${clawAuthUrl.replace(/\/+$/, '')}${RUN_PATH}`;
   }
 
@@ -124,7 +122,7 @@ class ClawSandboxAdapter implements SandboxAdapter {
 
     const res = await undiciFetch(this.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-s2s-key': this.s2sKey },
+      headers: { 'Content-Type': 'application/json', ...serviceAuthHeaders('xyne-claw-auth', 'POST', this.url) },
       body: JSON.stringify({
         language,
         source,
@@ -179,13 +177,12 @@ export const createWorkflowSandboxAdapter = (): SandboxAdapter | undefined => {
     return undefined;
   }
   const url = config.xyneClaw.authUrl;
-  const key = config.internalS2sKey;
-  if (!url || !key) {
+  if (!url || !signServiceAssertion('xyne-claw-auth', 'POST', RUN_PATH)) {
     logger.warn(
-      '[workflows] ENABLE_WORKFLOWS_SANDBOX is on but XYNE_CLAW_AUTH_URL or INTERNAL_S2S_KEY is not set — CODE steps unavailable',
+      '[workflows] ENABLE_WORKFLOWS_SANDBOX is on but XYNE_CLAW_AUTH_URL or Spaces\' signing key is not set — CODE steps unavailable',
     );
     return undefined;
   }
   logger.info('[workflows] code-execution sandbox: Kata, through xyne-claw-auth → xyne-claw (one sandbox per run)');
-  return new ClawSandboxAdapter(url, key);
+  return new ClawSandboxAdapter(url);
 };

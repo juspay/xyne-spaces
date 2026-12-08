@@ -55,10 +55,3 @@ export async function isRunWaitingInQueue(sessionId: string): Promise<boolean> {
 }
 
 export const RUN_EXECUTION_QUEUE_NAME = QUEUE_NAME;
-
-export async function closeRunExecutionQueue(): Promise<void> {
-  if (queue) {
-    await queue.close();
-    queue = undefined;
-  }
-}

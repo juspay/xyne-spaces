@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound } from "../lib/http.js";
 import { prisma } from "../db.js";
 import { isValidServerType } from "../validation.js";
 import type { CredentialField } from "../mcp/types.js";
