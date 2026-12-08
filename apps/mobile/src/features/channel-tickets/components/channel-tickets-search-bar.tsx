@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, type ReactElement } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { Search, X } from 'lucide-react-native';
 
 import { CHANNEL_TICKETS_SEARCH_BAR_HEIGHT, CHANNEL_TICKETS_TABLE_INSET } from '../constants';
@@ -31,7 +31,7 @@ export const ChannelTicketsSearchBar = memo(function ChannelTicketsSearchBar({
   onChangeQuery,
   onClose,
 }: ChannelTicketsSearchBarProps): ReactElement {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => inputRef.current?.focus(), 120);

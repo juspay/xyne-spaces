@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useRef, type ComponentType, type ReactElement } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   Bookmark,
@@ -154,7 +154,7 @@ export default function MoreScreen(): ReactElement {
   const router = useRouter();
   useReportTabReady('more', true);
   const { topSafeHeight, headerHeight } = useHeaderHeight();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollToTop = useCallback(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   }, []);

@@ -46,7 +46,7 @@ const iosPluginSource = readFileSync(
   'utf8',
 );
 const webViewPatchSource = readFileSync(
-  resolve(process.cwd(), 'patches/react-native-webview+13.16.1.patch'),
+  resolve(process.cwd(), 'patches/react-native-webview+14.0.1.patch'),
   'utf8',
 );
 const webViewModuleSource = readFileSync(

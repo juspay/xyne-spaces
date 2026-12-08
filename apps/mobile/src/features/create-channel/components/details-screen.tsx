@@ -2,7 +2,7 @@ import { useValue } from '@legendapp/state/react';
 import { useNavigation, useRouter } from 'expo-router';
 import { Folder, Globe, Lock } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { StyleSheet, Text, View, type TextInput } from 'react-native';
+import { StyleSheet, Text, View, type TextInputInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/src/contexts/AuthContext';
@@ -66,8 +66,8 @@ export function DetailsScreen(): ReactElement {
   const handleStatus = useHandleCheck(service, handle, project?.id);
   const [isProjectTrayOpen, setProjectTrayOpen] = useState(false);
 
-  const nameRef = useRef<TextInput>(null);
-  const descriptionRef = useRef<TextInput>(null);
+  const nameRef = useRef<TextInputInstance>(null);
+  const descriptionRef = useRef<TextInputInstance>(null);
   const { shakeAnimatedStyle, shake } = useShake();
 
   // The keyboard comes up once the screen has finished sliding in, not

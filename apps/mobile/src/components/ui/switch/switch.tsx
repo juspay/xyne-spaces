@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useMemo } from 'react';
 import type { GestureResponderEvent } from 'react-native';
-import { View, type ViewStyle } from 'react-native';
+import { View, type ViewStyle, type ViewInstance } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { AnimationSettingsProvider } from '@/src/contexts/animation-settings-context';
 import { createContext } from '@/src/contexts/create-context';
@@ -179,7 +179,7 @@ const SwitchThumb = forwardRef<SwitchPrimitivesTypes.ThumbRef, SwitchThumbProps>
 
 // --------------------------------------------------
 
-const SwitchStartContent = forwardRef<View, SwitchContentProps>((props, ref) => {
+const SwitchStartContent = forwardRef<ViewInstance, SwitchContentProps>((props, ref) => {
   const { children, className, ...restProps } = props;
 
   const startContentClassName = switchClassNames.startContent({
@@ -195,7 +195,7 @@ const SwitchStartContent = forwardRef<View, SwitchContentProps>((props, ref) => 
 
 // --------------------------------------------------
 
-const SwitchEndContent = forwardRef<View, SwitchContentProps>((props, ref) => {
+const SwitchEndContent = forwardRef<ViewInstance, SwitchContentProps>((props, ref) => {
   const { children, className, ...restProps } = props;
 
   const endContentClassName = switchClassNames.endContent({

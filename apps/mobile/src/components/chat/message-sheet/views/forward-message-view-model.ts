@@ -8,7 +8,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
-import { Alert, Keyboard, TextInput } from 'react-native';
+import { Alert, Keyboard, type TextInputInstance } from 'react-native';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import type { Zero } from '@rocicorp/zero';
@@ -67,7 +67,7 @@ const TARGET_POPOVER_SELECT_BLUR_DELAY_MS = 150;
 const TARGET_POPOVER_INTERACTION_WINDOW_MS = 250;
 
 export type ForwardMessageViewModel = {
-  inputRef: RefObject<TextInput | null>;
+  inputRef: RefObject<TextInputInstance | null>;
   searchQuery: string;
   setSearchQuery: Dispatch<SetStateAction<string>>;
   optionalMessage: string;
@@ -104,7 +104,7 @@ export function useForwardMessageViewModel({
 }: UseForwardMessageViewModelArgs): ForwardMessageViewModel {
   const { user: currentUser } = useAuth();
   const router = useRouter();
-  const inputRef = useRef<TextInput | null>(null);
+  const inputRef = useRef<TextInputInstance | null>(null);
 
   const [selectedTargets, setSelectedTargets] = useState<ForwardTarget[]>([]);
   const [searchQuery, setSearchQuery] = useState('');

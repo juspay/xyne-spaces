@@ -18,6 +18,7 @@ import {
   type TextStyle,
   type TextInputProps,
   type ViewStyle,
+  type TextInputInstance,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Search, X } from 'lucide-react-native';
@@ -33,7 +34,7 @@ export interface InputV2Props extends Omit<
 > {
   value: string;
   onChangeText: (text: string) => void;
-  inputRef?: Ref<TextInput>;
+  inputRef?: Ref<TextInputInstance>;
   withContainer?: boolean;
   variant?: InputV2Variant;
   containerClassName?: string;
@@ -74,7 +75,7 @@ export const InputV2 = ({
   ...textInputProps
 }: InputV2Props): ReactElement => {
   const isMultiline = textInputProps.multiline === true;
-  const localInputRef = useRef<TextInput>(null);
+  const localInputRef = useRef<TextInputInstance>(null);
   const [nativeValue, setNativeValue] = useState(value);
   const nativeValueRef = useRef(value);
   const pendingNativeValuesRef = useRef<string[]>([]);
@@ -117,7 +118,7 @@ export const InputV2 = ({
   );
 
   const setTextInputRef = useCallback(
-    (node: TextInput | null) => {
+    (node: TextInputInstance | null) => {
       localInputRef.current = node;
 
       if (typeof inputRef === 'function') {
@@ -126,7 +127,7 @@ export const InputV2 = ({
       }
 
       if (inputRef) {
-        (inputRef as MutableRefObject<TextInput | null>).current = node;
+        (inputRef as MutableRefObject<TextInputInstance | null>).current = node;
       }
     },
     [inputRef],

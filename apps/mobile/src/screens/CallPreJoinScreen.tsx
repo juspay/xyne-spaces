@@ -58,7 +58,6 @@ export function CallPreJoinScreen({
   const insets = useRawSafeAreaInsets();
   const { user } = useAuth();
   const { theme } = useUniwind();
-  const screenBackgroundColor = useCSSVariable('--color-chat-root-background') as string;
   const foregroundColor = useCSSVariable('--color-chat-foreground') as string;
   const actionForegroundColor = useCSSVariable('--color-accent-foreground') as string;
   const {
@@ -167,10 +166,7 @@ export function CallPreJoinScreen({
         paddingBottom: insets.bottom,
       }}
     >
-      <StatusBar
-        barStyle={theme === 'dark' ? 'light-content' : 'dark-content'}
-        backgroundColor={screenBackgroundColor}
-      />
+      <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} />
       <ScrollView
         className='flex-1'
         contentContainerClassName='grow px-5 pb-3'

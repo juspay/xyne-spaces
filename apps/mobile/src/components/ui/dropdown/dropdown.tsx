@@ -20,6 +20,7 @@ import {
   type LayoutChangeEvent,
   type PressableProps,
   type PressableStateCallbackType,
+  type ViewInstance,
 } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -263,7 +264,7 @@ const DropdownRoot = ({
 
 const DropdownTrigger = ({ children, onPress, ...props }: DropdownTriggerProps) => {
   const { openDropdown } = useDropdownContext();
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
 
   const handlePress: PressableProps['onPress'] = event => {
     void haptics.buttonTap();

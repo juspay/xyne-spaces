@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
-  TextInput,
   Pressable,
   Platform,
   ScrollView,
@@ -10,6 +9,7 @@ import {
   Keyboard,
   BackHandler,
   StyleSheet,
+  type TextInputInstance,
 } from 'react-native';
 import { BottomSheetDraggableView, BottomSheetFlatList } from '@gorhom/bottom-sheet';
 import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
@@ -332,7 +332,7 @@ interface InstantCallSheetProps {
 }
 
 export const InstantCallSheet: React.FC<InstantCallSheetProps> = ({ isOpen, onClose }) => {
-  const searchInputRef = useRef<TextInput>(null);
+  const searchInputRef = useRef<TextInputInstance>(null);
   const afterDismissRef = useRef<(() => void) | null>(null);
   const insets = useSafeAreaInsets();
   const safeBottom = insets.bottom;

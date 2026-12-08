@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { InteractionManager } from 'react-native';
 
 import { useStartupPhase } from '@/src/providers/StartupPhaseProvider';
 import {
@@ -7,6 +6,7 @@ import {
   useIsCriticalWindowActive,
 } from '@/src/utils/interactionCriticalWindow';
 import { startupTimings } from '@/src/utils/startupTimings';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 type UseDeferredLiveDataOptions = {
   name: string;
@@ -77,7 +77,7 @@ export function useDeferredLiveData({
       if (preferImmediate) {
         enableLiveData();
       } else {
-        task = InteractionManager.runAfterInteractions(enableLiveData);
+        task = deferToNextTask(enableLiveData);
       }
       timeoutTimer = setTimeout(enableLiveData, timeoutMs);
     };

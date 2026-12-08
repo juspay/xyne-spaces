@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { Gesture, type ComposedGesture } from 'react-native-gesture-handler';
+import { Gesture, type LegacyComposedGesture } from 'react-native-gesture-handler';
 import {
   cancelAnimation,
   useSharedValue,
@@ -40,7 +40,7 @@ type PillGestures = {
   touchX: SharedValue<number>;
   touchY: SharedValue<number>;
   glowProgress: SharedValue<number>;
-  panGesture: ComposedGesture;
+  panGesture: LegacyComposedGesture;
 };
 
 export function usePillGestures(

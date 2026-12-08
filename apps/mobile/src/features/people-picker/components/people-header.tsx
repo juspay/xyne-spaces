@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -104,7 +105,7 @@ export function PeopleHeader({
   const baseHeight = usePeopleHeaderBaseHeight();
   const fullHeight = baseHeight + CHIPS_MAX_HEIGHT;
 
-  const chipsScrollRef = useRef<ScrollView>(null);
+  const chipsScrollRef = useRef<ScrollViewInstance>(null);
   const lastContentHeight = useRef(0);
 
   const onChipsLayout = (event: LayoutChangeEvent): void => {

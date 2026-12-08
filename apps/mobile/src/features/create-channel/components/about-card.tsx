@@ -1,7 +1,7 @@
 import { useValue } from '@legendapp/state/react';
 import { X } from 'lucide-react-native';
 import { useState, type ReactElement, type Ref } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import Animated, {
   LinearTransition,
   ZoomIn,
@@ -29,7 +29,7 @@ const TAG_EXIT = ZoomOut.duration(150);
 const TAG_LAYOUT = LinearTransition.duration(150);
 
 type AboutCardProps = {
-  descriptionRef: Ref<TextInput>;
+  descriptionRef: Ref<TextInputInstance>;
   description: string;
   onChangeDescription: (description: string) => void;
 };

@@ -121,8 +121,16 @@ function withAndroidAppConfig(config) {
     }
 
     // Add Firebase Crashlytics SDK dependency used by LotusCrashReporterModule
-    // and generated native call service files.
-    const crashlyticsDep = 'implementation("com.google.firebase:firebase-crashlytics")';
+    // and generated native call service files. The dependency has no version of
+    // its own: React Native Firebase applies its BOM with `implementation`, which
+    // never reaches the app's compile classpath, so the app applies the same BOM
+    // version React Native Firebase builds against.
+    const firebaseBomVersion = require('@react-native-firebase/app/package.json').sdkVersions
+      .android.firebase;
+    const crashlyticsDep = [
+      `implementation(platform("com.google.firebase:firebase-bom:${firebaseBomVersion}"))`,
+      'implementation("com.google.firebase:firebase-crashlytics")',
+    ].join('\n    ');
     if (!contents.includes('firebase-crashlytics')) {
       contents = contents.replace(/dependencies\s*\{/, `dependencies {\n    ${crashlyticsDep}`);
     }

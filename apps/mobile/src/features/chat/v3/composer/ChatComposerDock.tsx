@@ -1,5 +1,5 @@
 import { useMemo, type ReactElement, type RefObject } from 'react';
-import { View, type LayoutChangeEvent } from 'react-native';
+import { View, type LayoutChangeEvent, type ViewInstance } from 'react-native';
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -16,7 +16,7 @@ export type ChatComposerDockProps = {
   disabled?: boolean;
   editingMessage?: ChatInputEditingMessage | null;
   onCancelEdit?: () => void;
-  composerRef?: RefObject<View | null>;
+  composerRef?: RefObject<ViewInstance | null>;
   onComposerLayout?: (event: LayoutChangeEvent) => void;
   joinChannel?: { channelId: string; channelTitle?: string };
 };

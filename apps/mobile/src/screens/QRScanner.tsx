@@ -121,11 +121,7 @@ export default function QRScanner({
           padding: 20,
         }}
       >
-        <StatusBar
-          barStyle={isDarkBarStyle ? 'light-content' : 'dark-content'}
-          backgroundColor={background}
-          translucent={false}
-        />
+        <StatusBar barStyle={isDarkBarStyle ? 'light-content' : 'dark-content'} />
         <Text style={{ color: primaryText, fontSize: 16, textAlign: 'center' }}>
           Requesting camera permission...
         </Text>
@@ -144,11 +140,7 @@ export default function QRScanner({
           padding: 20,
         }}
       >
-        <StatusBar
-          barStyle={isDarkBarStyle ? 'light-content' : 'dark-content'}
-          backgroundColor={background}
-          translucent={false}
-        />
+        <StatusBar barStyle={isDarkBarStyle ? 'light-content' : 'dark-content'} />
         <Text style={{ color: primaryText, fontSize: 16, textAlign: 'center' }}>
           Camera permission denied
         </Text>
@@ -170,11 +162,7 @@ export default function QRScanner({
           padding: 20,
         }}
       >
-        <StatusBar
-          barStyle={isDarkBarStyle ? 'light-content' : 'dark-content'}
-          backgroundColor={background}
-          translucent={false}
-        />
+        <StatusBar barStyle={isDarkBarStyle ? 'light-content' : 'dark-content'} />
         <Text style={{ color: primaryText, fontSize: 16, textAlign: 'center' }}>
           Preparing camera...
         </Text>
@@ -184,11 +172,7 @@ export default function QRScanner({
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: background }} edges={['left', 'right']}>
-      <StatusBar
-        barStyle={isDarkBarStyle ? 'light-content' : 'dark-content'}
-        backgroundColor={background}
-        translucent={false}
-      />
+      <StatusBar barStyle={isDarkBarStyle ? 'light-content' : 'dark-content'} />
       <View style={{ flex: 1, backgroundColor: '#000', position: 'relative', overflow: 'hidden' }}>
         <Camera
           style={StyleSheet.absoluteFill}

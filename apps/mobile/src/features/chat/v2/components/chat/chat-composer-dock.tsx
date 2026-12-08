@@ -6,7 +6,14 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { Dimensions, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import {
+  Dimensions,
+  Pressable,
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+  type ViewInstance,
+} from 'react-native';
 import {
   KeyboardController,
   KeyboardStickyView,
@@ -133,8 +140,8 @@ export function ChatComposerDock({
   shellReadyKey,
   scrollToBottomSlot,
 }: ChatComposerDockProps): ReactElement {
-  const shellRef = useRef<View>(null);
-  const composerContentRef = useRef<View>(null);
+  const shellRef = useRef<ViewInstance>(null);
+  const composerContentRef = useRef<ViewInstance>(null);
   const shellReadyRef = useRef(false);
   const shellReadyKeyRef = useRef(shellReadyKey);
   const didVerifyPlacementRef = useRef(false);

@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { ActivityIndicator, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Keyboard,
+  Pressable,
+  Text,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import { X } from 'lucide-react-native';
 import { useRawSafeAreaInsets } from '@/src/hooks/useRawSafeAreaInsets';
 import { useCSSVariable } from 'uniwind';
@@ -29,7 +37,7 @@ export function CreateWorkspaceScreen({ onClose }: { onClose: () => void }): Rea
   const placeholderColor = useCSSVariable('--color-secondary-foreground') as string;
   const dangerColor = useCSSVariable('--color-status-danger') as string;
 
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const [name, setName] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);

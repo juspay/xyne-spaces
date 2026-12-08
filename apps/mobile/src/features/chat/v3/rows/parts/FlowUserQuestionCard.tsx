@@ -1,5 +1,10 @@
 import { memo, useCallback, useEffect, useRef, type ReactElement } from 'react';
-import { TextInput, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import {
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+  type TextInputInstance,
+} from 'react-native';
 
 import {
   findFirstIncompleteRequiredQuestionIndex,
@@ -54,8 +59,8 @@ export const FlowUserQuestionCard = memo(function FlowUserQuestionCard({
     `${recyclingKey}:question-custom`,
     false,
   );
-  const somethingElseInputRef = useRef<TextInput>(null);
-  const openEndedInputRef = useRef<TextInput>(null);
+  const somethingElseInputRef = useRef<TextInputInstance>(null);
+  const openEndedInputRef = useRef<TextInputInstance>(null);
   const totalQuestions = viewModel.questions.length;
   const currentIndex = Math.min(Math.max(activeIndex, 0), Math.max(totalQuestions - 1, 0));
   const activeQuestion = viewModel.questions[currentIndex];

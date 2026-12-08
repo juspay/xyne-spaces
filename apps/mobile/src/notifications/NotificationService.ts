@@ -78,6 +78,7 @@ import {
   getRouteSnapshotPathname,
   getRouteSnapshotTarget,
 } from '@/src/features/chat/navigation/routeSnapshot';
+import { currentAppState } from '@/src/utils/currentAppState';
 
 const isReminderNotification = (data: Record<string, string>): boolean => {
   const type = data['type']?.trim().toUpperCase();
@@ -380,7 +381,7 @@ class NotificationService {
    */
   private attachForegroundRecovery(): void {
     if (this.foregroundRecoverySub) return;
-    let previous: string = AppState.currentState;
+    let previous: string = currentAppState();
     this.foregroundRecoverySub = AppState.addEventListener('change', next => {
       const wasForegrounded = isForegroundTransition(previous, next);
       previous = next;

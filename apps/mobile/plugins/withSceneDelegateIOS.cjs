@@ -8,18 +8,19 @@ const fs = require('fs');
 const { readFileIfExists } = require('./utils/fs.cjs');
 const path = require('path');
 
-// The Xcode 27 SDK requires UIScene adoption on iOS 27. React Native still starts in
-// didFinishLaunching so background launches (PushKit VoIP) run JS; the SceneDelegate only owns the window.
+// The Xcode 27 SDK requires UIScene adoption on iOS 27. Expo's template starts React Native when
+// the window scene connects; this app still starts it in didFinishLaunching so background launches
+// with no scene (PushKit VoIP) run JS, and its SceneDelegate only attaches the window.
 const PLUGIN_NAME = 'with-scene-delegate-ios';
-const PLUGIN_VERSION = '1.0.0';
+const PLUGIN_VERSION = '2.0.0';
 
-const REACT_NATIVE_START_BLOCK = `    window = UIWindow(frame: UIScreen.main.bounds)
-    factory.startReactNative(
-      withModuleName: "main",
-      in: window,
-      launchOptions: launchOptions)`;
+// What Expo's AppDelegate template has where React Native used to start.
+const TEMPLATE_SCENE_START_COMMENT = `    // The window is created and React Native is started by \`SceneDelegate\` under the
+    // scene-based life cycle (required by the iOS 27 SDK).`;
 
-const REACT_NATIVE_START_REPLACEMENT = `    let rootView = factory.rootViewFactory.view(
+const REACT_NATIVE_START_REPLACEMENT = `    // React Native starts here rather than in \`SceneDelegate\`, so a background launch with no
+    // scene (a PushKit VoIP push) still runs JS. \`SceneDelegate\` only attaches the window.
+    let rootView = factory.rootViewFactory.view(
       withModuleName: "main",
       initialProperties: nil,
       launchOptions: launchOptions)
@@ -27,16 +28,23 @@ const REACT_NATIVE_START_REPLACEMENT = `    let rootView = factory.rootViewFacto
     delegate.setRootView(rootView, toRootViewController: rootViewController)
     self.rootViewController = rootViewController`;
 
-const SCENE_DELEGATE_SWIFT = `import UIKit
+const SCENE_DELEGATE_SWIFT = `internal import Expo
+import UIKit
 
-class SceneDelegate: UIResponder, UIWindowSceneDelegate {
-  var window: UIWindow?
-
+/// Attaches the window to the React Native root view that \`AppDelegate\` already started.
+///
+/// \`ExpoAppSceneDelegate\` starts React Native when the scene connects, which never happens on a
+/// background PushKit launch, so this app starts it in \`didFinishLaunching\` instead. Everything
+/// else (URL, user-activity, quick-action and life-cycle forwarding) is Expo's: under the scene
+/// life cycle React Native's Linking only accepts links through its scene API, which Expo's
+/// handlers call.
+@objc(SceneDelegate)
+class SceneDelegate: ExpoAppSceneDelegate {
   private var appDelegate: AppDelegate? {
     UIApplication.shared.delegate as? AppDelegate
   }
 
-  func scene(
+  override func scene(
     _ scene: UIScene,
     willConnectTo session: UISceneSession,
     options connectionOptions: UIScene.ConnectionOptions
@@ -49,41 +57,22 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     self.window = window
     appDelegate.window = window
 
-    // Cold-start links arrive here instead of in launchOptions.
-    open(connectionOptions.urlContexts)
-    connectionOptions.userActivities.forEach { continueActivity($0) }
-  }
-
-  func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-    open(URLContexts)
-  }
-
-  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-    continueActivity(userActivity)
-  }
-
-  // React Native outlives the scene, so release the window before a reconnect reuses the root view controller.
-  func sceneDidDisconnect(_ scene: UIScene) {
-    window?.rootViewController = nil
-    window = nil
-    appDelegate?.window = nil
-  }
-
-  private func open(_ contexts: Set<UIOpenURLContext>) {
-    for context in contexts {
-      var options: [UIApplication.OpenURLOptionsKey: Any] = [.openInPlace: context.options.openInPlace]
-      if let sourceApplication = context.options.sourceApplication {
-        options[.sourceApplication] = sourceApplication
-      }
-      if let annotation = context.options.annotation {
-        options[.annotation] = annotation
-      }
-      _ = appDelegate?.application(UIApplication.shared, open: context.url, options: options)
+    // Cold-start links, activities and quick actions arrive here instead of in launchOptions.
+    // Send them down the same paths a warm one takes.
+    if !connectionOptions.urlContexts.isEmpty {
+      self.scene(scene, openURLContexts: connectionOptions.urlContexts)
+    }
+    connectionOptions.userActivities.forEach { self.scene(scene, continue: $0) }
+    if let shortcutItem = connectionOptions.shortcutItem {
+      self.windowScene(windowScene, performActionFor: shortcutItem) { _ in }
     }
   }
 
-  private func continueActivity(_ userActivity: NSUserActivity) {
-    _ = appDelegate?.application(UIApplication.shared, continue: userActivity) { _ in }
+  // React Native outlives the scene, so release the window before a reconnect reuses the root view controller.
+  override func sceneDidDisconnect(_ scene: UIScene) {
+    window?.rootViewController = nil
+    super.sceneDidDisconnect(scene)
+    appDelegate?.window = nil
   }
 }
 `;
@@ -116,12 +105,12 @@ function patchAppDelegate(contents) {
   }
 
   if (!next.includes('self.rootViewController = rootViewController')) {
-    if (!next.includes(REACT_NATIVE_START_BLOCK)) {
+    if (!next.includes(TEMPLATE_SCENE_START_COMMENT)) {
       throw new Error(
         `[${PLUGIN_NAME}] AppDelegate.swift no longer matches the expected Expo template; update the plugin.`,
       );
     }
-    next = next.replace(REACT_NATIVE_START_BLOCK, () => REACT_NATIVE_START_REPLACEMENT);
+    next = next.replace(TEMPLATE_SCENE_START_COMMENT, () => REACT_NATIVE_START_REPLACEMENT);
   }
 
   return next;

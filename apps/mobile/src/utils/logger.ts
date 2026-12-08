@@ -23,6 +23,7 @@ import axios from 'axios';
 import { redactLogFields, redactLogString } from '@/src/observability/logging/redactLogFields';
 import { canIncludeEmailInRemoteLogs } from '@/src/observability/logging/remote/canIncludeEmailInRemoteLogs';
 import type { NormalizedLogFields } from '@/src/observability/logging/types';
+import { currentAppState } from '@/src/utils/currentAppState';
 
 // Re-export for convenience
 export { Event, LogLevel } from '@xyne/shared/logger';
@@ -136,7 +137,7 @@ class LoggerService {
   private isEnabled: boolean = true;
   private minLevel: LogLevel = __DEV__ ? LogLevel.DEBUG : LogLevel.INFO;
   private isInitialized: boolean = false;
-  private appState: AppStateStatus = AppState.currentState;
+  private appState: AppStateStatus = currentAppState();
 
   private cachedBrand: string = 'unknown';
   private cachedModel: string = 'unknown';

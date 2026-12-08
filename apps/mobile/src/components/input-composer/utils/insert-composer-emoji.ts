@@ -1,5 +1,4 @@
 import type { RefObject } from 'react';
-import { InteractionManager } from 'react-native';
 import type { EnrichedTextInputInstance } from 'react-native-enriched';
 
 import type { EmojiPickerSelection } from '@/src/components/emoji-picker';
@@ -13,6 +12,7 @@ import {
   type ComposerCaret,
   type EmojiInsertPlan,
 } from './insert-composer-emoji.plan';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 export {
   COMPOSER_NATIVE_DOCUMENT_END,
@@ -61,7 +61,7 @@ function waitForNativeEditor(): Promise<void> {
 /** Native commands apply on a later frame — a microtask is not enough. */
 function waitForComposerNativeIdle(): Promise<void> {
   return new Promise(resolve => {
-    InteractionManager.runAfterInteractions(() => {
+    deferToNextTask(() => {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => resolve());
       });

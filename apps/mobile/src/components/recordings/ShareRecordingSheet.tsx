@@ -6,9 +6,9 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
   useWindowDimensions,
+  type TextInputInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomSheetFlatList } from '@gorhom/bottom-sheet';
@@ -97,7 +97,7 @@ export function ShareRecordingSheet({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTargets, setSelectedTargets] = useState<ShareSearchItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const searchInputRef = useRef<TextInput>(null);
+  const searchInputRef = useRef<TextInputInstance>(null);
 
   const { user: currentUser } = useAuth();
   const allVisibleChannels = useAllVisibleChannels();
@@ -270,7 +270,7 @@ export function ShareRecordingSheet({
           Share with more
         </Text>
       </View>
-    ) : null;
+    ) : undefined;
 
   const renderItem = useCallback(
     ({ item }: { item: ShareSearchItem }): ReactElement => {
