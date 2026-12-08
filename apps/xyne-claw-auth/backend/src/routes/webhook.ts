@@ -1851,7 +1851,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           const failureAgentRow = await agentRepository.findBySlug(chain.onFailure.triggerAgent, ctx.agentOrgId);
           const failureOrgId = failureAgentRow?.orgId ?? ctx.agentOrgId;
           const failureActor = await resultCallbackActor(sessionId, "agentTrigger");
-          const run = await runFor({
+          const failureBody = {
             userId: ctx.senderId,
             task: failureTask,
             agentSlug: chain.onFailure.triggerAgent,
@@ -1859,7 +1859,30 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             channelId: ctx.channelId,
             callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
             progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-          }, { userId: ctx.senderId, ...(failureActor ? { actor: failureActor } : {}) });
+          };
+          // The escalation acts for the SENDER, in the org the failure agent was
+          // looked up in — `failureOrgId` is that row's org, and the lookup above
+          // is scoped to ctx.agentOrgId, so the two are the same value either way
+          // (the `??` fallback is ctx.agentOrgId itself). Both are compared
+          // against the actor, whose identity is the AgentRun row of the run that
+          // just failed; a divergence keeps today's direct call rather than
+          // refusing an escalation.
+          const failureEligible =
+            failureActor &&
+            isVerifiedActor(failureActor) &&
+            failureActor.userId === ctx.senderId &&
+            !!ctx.agentOrgId &&
+            failureActor.orgId === ctx.agentOrgId;
+          const run = failureEligible
+            ? await dispatchSpacesRun({
+                actor: failureActor,
+                subject: { userId: ctx.senderId, orgId: ctx.agentOrgId },
+                body: stripIdentityFields(failureBody),
+              })
+            : await runFor(failureBody, {
+                userId: ctx.senderId,
+                ...(failureActor ? { actor: failureActor } : {}),
+              });
           if (!run.ok) { clog.error(`[webhook/result] Failure chain trigger HTTP ${run.status}`); return; }
           const failureBot: BotRef | undefined = failureAgentRow ? { clawAgentId: failureAgentRow.id, workspaceId: ctx.workspaceId ?? null } : undefined;
           const failureBotUserId = failureBot ? await botUserIdFor(failureBot) : "";

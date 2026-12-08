@@ -397,12 +397,27 @@ export function capabilitiesForKind(kind: SpacesActorKind): ActorCapabilities {
         eventTypes: [AUTOMATION_EVENT],
         triggerSources: [],
       };
+    /**
+     * The failure chain: a chain workflow's onFailure.triggerAgent, dispatched
+     * from /webhook/result when the previous agent failed (routes/webhook.ts).
+     *
+     * PROGRESS is granted because that dispatch sends a progressUrl, and without
+     * it progressTargetOf yields nothing (lib/data-plane.ts) and the escalation
+     * agent reports no live progress. Safe to add now rather than earlier: the
+     * chain HANDOFF used to hold this kind too and needed a wider grant, and it
+     * moved to `chainHandoff`, leaving the failure chain as the only holder.
+     *
+     * No EVENT_TYPE: that dispatch sends none. skipOwnershipBackstop stays FALSE
+     * — it sends no conversationId either, so shouldRunOwnershipBackstop is
+     * already inert for it, and an exemption would be granting something this
+     * caller has never needed.
+     */
     case "agentTrigger":
       return {
         runShaping: true,
         bodyTrust: true,
         skipOwnershipBackstop: false,
-        privilegedFields: [CALLBACK],
+        privilegedFields: [CALLBACK, PROGRESS],
         eventTypes: [],
         triggerSources: [],
       };

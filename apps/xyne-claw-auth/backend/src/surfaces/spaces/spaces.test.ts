@@ -309,12 +309,16 @@ describe("privileged fields are refused unless the actor was granted them", () =
     expect(r.ok).toBe(true);
   });
 
-  it("an agent trigger may send callbackUrl but NOT progressUrl", async () => {
+  it("an agent trigger may send callbackUrl and progressUrl, but NOT eventType", async () => {
+    // progressUrl was added when the failure chain migrated (XYNE-67486 site 5):
+    // it is that dispatch's only extra field, and agentTrigger is its one holder.
+    // eventType stays refused — the failure chain sends none.
     const actor = await callbackActor("agentTrigger");
     expect((await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", callbackUrl: "u" } })).ok).toBe(true);
-    const r = await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", progressUrl: "p" } });
+    expect((await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", progressUrl: "p" } })).ok).toBe(true);
+    const r = await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", eventType: "APP_MENTIONED" } });
     expect(r).toMatchObject({ ok: false, status: 400 });
-    if (!r.ok) expect(r.error).toContain("progressUrl");
+    if (!r.ok) expect(r.error).toContain("eventType");
   });
 
   it("no actor here may send agentConfig, providerConfigs or sessionToken", async () => {

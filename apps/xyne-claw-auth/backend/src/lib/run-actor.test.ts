@@ -606,15 +606,27 @@ describe("the chainHandoff grant is the two fields a handoff needs, and no exemp
     expect(capabilitiesForKind("chainHandoff").triggerSources).toHaveLength(0);
   });
 
-  it("is strictly agentTrigger's grant plus progressUrl and eventType", () => {
-    // Stated as a difference so a widening of agentTrigger — which the failure
-    // chain still holds and which must stay at callbackUrl only — fails here.
+  it("is strictly agentTrigger's grant plus eventType", () => {
+    // Stated as a difference so a widening of either kind has to be deliberate.
+    // agentTrigger gained progressUrl when the failure chain migrated (its only
+    // holder, since the handoff moved here); eventType is still handoff-only,
+    // because the failure chain sends none.
     const trigger = capabilitiesForKind("agentTrigger");
     const handoff = capabilitiesForKind("chainHandoff");
-    expect([...trigger.privilegedFields]).toEqual(["callbackUrl"]);
+    expect([...trigger.privilegedFields].sort()).toEqual(["callbackUrl", "progressUrl"]);
     expect(trigger.eventTypes).toHaveLength(0);
     const added = handoff.privilegedFields.filter((f) => !trigger.privilegedFields.includes(f));
-    expect([...added].sort()).toEqual(["eventType", "progressUrl"]);
+    expect([...added].sort()).toEqual(["eventType"]);
+  });
+
+  it("agentTrigger carries exactly what the failure chain dispatches, and no exemption", () => {
+    const caps = capabilitiesForKind("agentTrigger");
+    expect([...caps.privilegedFields].sort()).toEqual(["callbackUrl", "progressUrl"]);
+    expect(caps.eventTypes).toHaveLength(0);
+    expect(caps.triggerSources).toHaveLength(0);
+    // It sends no conversationId, so the backstop is already inert for it — an
+    // exemption would grant something this caller has never needed.
+    expect(caps.skipOwnershipBackstop).toBe(false);
   });
 
   it("is sealed by the result-callback resolver, with identity from the run row", async () => {

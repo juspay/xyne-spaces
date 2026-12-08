@@ -36,6 +36,8 @@ const state = vi.hoisted(() => ({
   ctx: null as null | Record<string, unknown>,
   /** The org the target-agent row comes back in. */
   targetOrgId: "org-1",
+  /** The agent row's config. Site 5 reads chain.onFailure from here. */
+  agentConfig: null as unknown,
   /** Set => the run layer refuses, to prove a boundary refusal is terminal. */
   startRunRefusal: null as null | Record<string, unknown>,
 }));
@@ -105,7 +107,7 @@ vi.mock("../repositories/index.js", () => {
         orgId: state.targetOrgId,
         spacesAppId: null,
         enabled: true,
-        config: null,
+        config: state.agentConfig,
       })),
     }),
   };
@@ -333,6 +335,7 @@ async function finishChainTurn(sessionId = "s-1") {
 beforeEach(() => {
   state.startRunRefusal = null;
   state.targetOrgId = "org-1";
+  state.agentConfig = null;
   // The finishing run's row. Agrees with the session below.
   state.run = { userId: "u-sender", orgId: "org-1", agentSlug: "previous" };
   state.ctx = {
@@ -528,6 +531,137 @@ describe("the chain's own gates still decide whether a handoff happens", () => {
     state.ctx = { ...(state.ctx as Record<string, unknown>), chainDepth: 6 };
     const { viaBoundary, runs } = await finishChainTurn();
     expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(0);
+  });
+});
+
+/**
+ * Site 5 — the failure chain. A chain workflow's `onFailure.triggerAgent`,
+ * dispatched from the same /webhook/result handler when the previous agent
+ * FAILED. It shares this harness because it is the same route and the same
+ * chain-workflow feature; what differs is the terminal status and that it reads
+ * `chain.onFailure` off the agent row's config.
+ */
+async function failChainTurn(sessionId = "s-1") {
+  probes.runFor.length = 0;
+  probes.startRun.length = 0;
+  probes.recovery.length = 0;
+  probes.sessions.length = 0;
+  const res = await fetch(`${baseUrl}/webhook/result`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-session-token": "tok" },
+    body: JSON.stringify({ sessionId, status: "failed", error: "the agent blew up" }),
+  });
+  const count = () => probes.runFor.length + probes.startRun.length + probes.recovery.length;
+  for (let quiet = 0, waited = 0; quiet < 4 && waited < 3000; waited += 25) {
+    const before = count();
+    await new Promise((r) => setTimeout(r, 25));
+    quiet = count() === before ? quiet + 1 : 0;
+  }
+  return { status: res.status, runs: probes.runFor, viaBoundary: probes.startRun };
+}
+
+describe("site 5: the failure chain escalates through the shared boundary", () => {
+  beforeEach(() => {
+    state.agentConfig = { chain: { onFailure: { triggerAgent: "escalator" } } };
+  });
+
+  it("dispatches via dispatchSpacesRun, not the direct runFor call", async () => {
+    const { viaBoundary, runs } = await failChainTurn();
+    expect(viaBoundary).toHaveLength(1);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("carries the sealed agentTrigger actor from the failed run", async () => {
+    const { viaBoundary } = await failChainTurn();
+    expect(viaBoundary[0]!["actor"]).toMatchObject({
+      kind: "agentTrigger",
+      userId: "u-sender",
+      orgId: "org-1",
+      agentSlug: "previous",
+    });
+  });
+
+  it("acts for the sender, in the failed run's org", async () => {
+    const { viaBoundary } = await failChainTurn();
+    expect(viaBoundary[0]).toMatchObject({ authenticatedUserId: "u-sender", headerOrgId: "org-1" });
+  });
+
+  it("carries progressUrl — the one field this migration needed", async () => {
+    // agentTrigger granted only callbackUrl before Site 5. Without PROGRESS the
+    // boundary would refuse this body outright, so the field arriving IS the
+    // proof the grant covers it.
+    const body = (await failChainTurn()).viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body["progressUrl"]).toBe("http://claw.invalid/claw/api/v1/webhook/progress");
+    expect(body["callbackUrl"]).toBe("http://claw.invalid/claw/api/v1/webhook/result");
+  });
+
+  it("sends no userId or orgId in the body", async () => {
+    const body = (await failChainTurn()).viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body["userId"]).toBeUndefined();
+    expect(body["orgId"]).toBeUndefined();
+  });
+
+  it("names the escalation agent and describes the failure", async () => {
+    const body = (await failChainTurn()).viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body["agentSlug"]).toBe("escalator");
+    expect(String(body["task"])).toContain("the agent blew up");
+    expect(body["channelId"]).toBe("c-1");
+  });
+
+  it("sends no eventType and no conversationId, so the backstop stays inert", async () => {
+    // This is why agentTrigger keeps skipOwnershipBackstop: false — the check
+    // cannot fire for a body with no conversation, so no exemption is needed.
+    const body = (await failChainTurn()).viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body["eventType"]).toBeUndefined();
+    expect(body["conversationId"]).toBeUndefined();
+  });
+
+  it("is still an internal run, as the direct call was", async () => {
+    const { viaBoundary } = await failChainTurn();
+    expect(viaBoundary[0]!["isInternalRun"]).toBe(true);
+  });
+
+  it("starts nothing when no failure chain is configured", async () => {
+    state.agentConfig = null;
+    const { viaBoundary, runs } = await failChainTurn();
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(0);
+  });
+});
+
+describe("site 5: identity divergence keeps today's call, refusal does not", () => {
+  beforeEach(() => {
+    state.agentConfig = { chain: { onFailure: { triggerAgent: "escalator" } } };
+  });
+
+  it("falls back when the failed run's owner is not the sender", async () => {
+    state.run = { userId: "u-OTHER", orgId: "org-1", agentSlug: "previous" };
+    const { viaBoundary, runs } = await failChainTurn();
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.who).toMatchObject({ userId: "u-sender" });
+  });
+
+  it("falls back when the failed run's org is not the session's", async () => {
+    state.run = { userId: "u-sender", orgId: "org-OTHER", agentSlug: "previous" };
+    const { viaBoundary, runs } = await failChainTurn();
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+  });
+
+  it("falls back when no actor can be sealed from the failed run", async () => {
+    state.run = null;
+    const { viaBoundary, runs } = await failChainTurn();
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.who["actor"]).toBeUndefined();
+  });
+
+  it("does not retry through runFor when the boundary refuses", async () => {
+    state.startRunRefusal = { ok: false, status: 403, error: "subject mismatch" };
+    const { viaBoundary, runs } = await failChainTurn();
+    expect(viaBoundary).toHaveLength(1);
     expect(runs).toHaveLength(0);
   });
 });
