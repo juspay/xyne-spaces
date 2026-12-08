@@ -51,8 +51,14 @@ SDK-specific token. `authenticateSdk` (`middleware/sdkAuth.ts`) takes it two way
   header, so this is how a browser client authenticates. The workspace is the
   token's own; an `x-workspace-id` naming another is refused.
 - **The session cookie** (`xyne_ws_<ws>_token`, workspace from `x-workspace-id`,
-  else `xyne_last_workspace`), as the dashboard sends it. A Bearer, when present,
-  is used instead.
+  else `xyne_last_workspace`), as the dashboard sends it. A Bearer that is a
+  session JWT is used instead; any other Bearer (an app's bot token, a gateway's
+  own) is ignored and the cookie answers. A session JWT that fails is refused
+  as itself (`TOKEN_EXPIRED` can be refreshed), never swapped for the cookie.
+
+Whatever authenticated the call is the one session it acts as: the cookie sent
+on to claw-auth is rebuilt from that token (`claw/session.ts`), never copied
+from the request.
 
 Either way every check of `authMiddleware.authenticate` runs: the JWT, a revoked
 session, a user removed from the workspace or org, the email-domain policy. An
@@ -78,12 +84,15 @@ dashboard. The SDK (0.3.0 and later) does its half:
 - **Key.** It generates a P-256 key pair, registers the public key with
   `POST /api/sdk/v3/transit/register` (stored against the auth session's `sid`)
   and derives its AES-256-GCM keys from the server keys that call returns.
-  `transit.ts` serves the dashboard's transit routes under v3, behind the SDK's
-  login, through their own typed controllers: `GET /transit/config`,
-  `GET /transit/server-keys`, `POST /transit/register` (the same per-session
-  rate limit) and `GET /encryption-manifest`. SDK 0.3.0–0.3.3 call the
-  dashboard's `/api/transit/*` and `/api/encryption-manifest` with the cookie,
-  which still works.
+  The dashboard's transit routes are served under v3 as typed direct routes
+  (`direct.ts`), behind the SDK's login and run through their own controllers:
+  `GET /transit/config`, `GET /transit/server-keys`, `POST /transit/register`
+  (the route's own per-session rate limit, refused as `rate_limited`) and
+  `GET /encryption-manifest`. Session callers only: an app guest token gets
+  `forbidden`. The artifact bridge never forwards these four, since an app's
+  request runs as the viewer's dashboard session, whose key `register` would
+  replace. SDK 0.3.0–0.3.3 call the dashboard's `/api/transit/*` and
+  `/api/encryption-manifest` with the cookie, which still works.
 - **Responses.** `encryptResponseBodyMiddleware` encrypts every JSON response
   for the session's registered key (`ENC:v1|tk-<version>|…`); the SDK decrypts.
   Event streams are not encrypted. A session with no registered key gets

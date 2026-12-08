@@ -36,6 +36,7 @@ import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { getEncryptionProvider } from '@/services/encryption';
 import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decryptionMiddleware';
+import { bearerToken } from '@/middleware/bearerToken';
 import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
@@ -169,8 +170,7 @@ export type RouteAuth = SharedRouteAuth;
  * through authenticateApp, which verifies it; anything else through the session login.
  */
 const userOrApp: RequestHandler = (req, res, next) => {
-  const header = req.headers.authorization;
-  const token = header?.startsWith('Bearer ') ? header.substring(7).trim() : '';
+  const token = bearerToken(req) ?? '';
   let decoded: unknown = null;
   try {
     decoded = token ? jwt.decode(token) : null;
@@ -1037,24 +1037,57 @@ function mount(route: MountedRoute<AnyRouteContract>, at: Pick<Mounting, 'router
 export type TypedAnswer = { status: number; body: unknown; headers?: Record<string, string> };
 
 /**
+ * A mounted typed route's rate limit, for another caller of the same route (the SDK dispatcher),
+ * which runs it as Express middleware before `callTyped`. Undefined when the route has none.
+ */
+export function typedRateLimit(contract: AnyRouteContract): RequestHandler | undefined {
+  return mountedImpls.get(contract)?.rateLimit;
+}
+
+/**
+ * express-rate-limit's `handler` for a typed route's limiter: the limiter's own 429 answer, unless
+ * the request's other caller set `res.locals.onRateLimited` (the SDK API, which answers in its
+ * own error envelope).
+ */
+export const rateLimitRefusal = (_req: Request, res: Response, next: NextFunction, options: { statusCode: number; message: unknown }): void => {
+  const onRateLimited = (res.locals as { onRateLimited?: (next: NextFunction) => void }).onRateLimited;
+  if (onRateLimited) {
+    onRateLimited(next);
+    return;
+  }
+  res.status(options.statusCode).send(options.message);
+};
+
+/**
  * Runs a mounted typed route's own steps for another caller of the same API (the SDK
  * dispatcher), so the two cannot drift: the request check, the route's access checks (its
  * routers' included), its controller, and the answer check. The caller has already logged the
  * user in and passes the raw params, query and body. A ContractError is the route's refusal.
+ * A workspace-scoped route is scoped here as it is when mounted.
  *
  * Not for routes with encrypted fields (their encryption pipeline is Express middleware), for
  * app-token routes (`app`, `slack-app`), or for the SAM login: those throw, so
- * they fail loudly instead of running without their steps.
+ * they fail loudly instead of running without their steps. Nor for a route with a rate limit
+ * unless the caller ran it first (`typedRateLimit`) and says so with `rateLimited`.
  */
-export async function callTyped(contract: AnyRouteContract, req: Request, raw: RequestParts): Promise<TypedAnswer> {
+export async function callTyped(
+  contract: AnyRouteContract,
+  req: Request,
+  raw: RequestParts,
+  options: { rateLimited?: boolean } = {},
+): Promise<TypedAnswer> {
   const impl = mountedImpls.get(contract);
   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
+  if (impl.rateLimit && !options.rateLimited) {
+    throw new Error(`[api] ${contract.key} has a rate limit; run typedRateLimit(contract) before callTyped and pass rateLimited`);
+  }
   if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
   if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
   if (impl.auth !== 'session' && impl.auth !== 'public' && impl.auth !== 'user-or-app') {
     throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
   }
   if (impl.rawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
+  if (impl.workspaceScoped) workspaceScopedRoute(req, undefined as never, () => undefined);
 
   const parts = checkRequest(contract, raw, impl.invalidRequest);
   const input: CheckInput<AnyRouteContract> = {

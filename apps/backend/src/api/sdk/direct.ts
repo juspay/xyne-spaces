@@ -28,7 +28,7 @@ import { TicketController } from '@/controllers/ticketController';
 import { AttachmentController } from '@/controllers/attachmentController';
 import { DraftAttachmentController } from '@/controllers/draftAttachmentController';
 import { callController as callsController } from '@/controllers/callController';
-import { callTyped, ContractError, type TypedAnswer } from '@/framework/api';
+import { callTyped, ContractError, typedRateLimit, type TypedAnswer } from '@/framework/api';
 import { customEmojiController } from '@/controllers/customEmojiController';
 import { CanvasController } from '@/controllers/canvasController';
 import { serveDeskReportForSdk } from '@/api/desk-report/desk-report.controller';
@@ -66,6 +66,7 @@ import {
 import { uploadMultiple, uploadSingle } from '@/middleware/upload';
 import { config } from '@/config/env';
 import { SdkApiError } from './errors';
+import { sessionCookie } from './claw/session';
 import { handle } from './handler';
 
 const conversationController = new ConversationController();
@@ -87,15 +88,17 @@ const canvasController = new CanvasController(new MessageAttachmentRepository())
  * no cookie to derive it from. Without it the roster is not narrowed to one
  * org and the same agent comes back once per org the user belongs to.
  *
- * The cookie is still forwarded when there is one, so a browser caller keeps
- * whatever claw-auth infers from it.
+ * A session caller's cookie is sent too, built from the token the login verified
+ * (`sessionCookie`), never the request's own Cookie header: with a Bearer session
+ * that header can belong to another session, whose org claw-auth would then use.
  */
 function clawIdentity(req: Request, authData: AuthData): ScopedClawIdentity {
+  const cookie = sessionCookie(req);
   return {
     userId: authData.sub,
     ...(authData.orgId ? { orgId: authData.orgId } : {}),
     ...(authData.workspaceId ? { workspaceId: authData.workspaceId } : {}),
-    ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
+    ...(cookie ? { cookie } : {}),
   };
 }
 
@@ -1021,6 +1024,20 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/claw/desk-metrics/query',
     typed: { contract: api.deskMetrics.claw.query },
   },
+
+  /*
+   * Transit encryption for SDK clients: the dashboard's /api/transit/* and
+   * /api/encryption-manifest routes, served here behind the SDK API's login,
+   * which also takes the session as a Bearer header (a browser SDK client has
+   * no cookie to send). Session callers only: the key and the manifest belong
+   * to a session. Register keeps its own rate limit (typedRateLimit). The
+   * artifact bridge never forwards these: an app's request runs with the
+   * viewer's dashboard session, whose key it would replace.
+   */
+  { method: 'get', path: '/transit/config', typed: { contract: api.transit.config }, guards: [requireSession] },
+  { method: 'get', path: '/transit/server-keys', typed: { contract: api.transit.serverKeys }, guards: [requireSession] },
+  { method: 'post', path: '/transit/register', typed: { contract: api.transit.register }, guards: [requireSession] },
+  { method: 'get', path: '/encryption-manifest', typed: { contract: api.encryptionManifest.get }, guards: [requireSession] },
 ];
 
 /** Build the router for every direct operation. */
@@ -1031,6 +1048,7 @@ export function createDirectRouter(): Router {
     router[route.method](
       route.path,
       ...(route.middleware ?? []),
+      ...(route.typed ? [typedLimit(route.typed.contract)] : []),
       handle(async (req: Request, res: Response) => {
         // Reached by operation id, the v1 handler has already named the call.
         req.sdkCall ??= { op: `${route.method.toUpperCase()} ${route.path}`, kind: 'direct' };
@@ -1038,7 +1056,9 @@ export function createDirectRouter(): Router {
 
         if (route.typed) {
           const { status, body, headers } = await runTyped(route, req);
-          if (headers) res.set(headers);
+          // Only caching headers: never one an answer could carry from the request, such as its Content-Type.
+          const cacheControl = headerValue(headers ?? {}, 'cache-control');
+          if (cacheControl) res.set('Cache-Control', cacheControl);
           if (status === 204 || body === undefined) {
             res.status(status).end();
             return;
@@ -1098,6 +1118,30 @@ export function createDirectRouter(): Router {
  * contract's), call the handler with the checked request, and answer in the SDK shape.
  */
 /** The typed handler's answer: its `withStatus` status and headers when it gave them, else the route's success status. */
+/** A caller with a Spaces session: an app guest token has none, and so no transit key or manifest. */
+async function requireSession(req: Request): Promise<void> {
+  if (!req.user?.sid) {
+    throw new SdkApiError('forbidden', 'Transit encryption needs a Spaces session; an app guest token has none.');
+  }
+}
+
+/**
+ * The typed route's own rate limit, looked up per request (the typed routes are mounted after
+ * this router is built), with its refusal in the SDK envelope (`rateLimitRefusal`).
+ */
+function typedLimit(contract: AnyRouteContract): RequestHandler {
+  return (req, res, next) => {
+    const limit = typedRateLimit(contract);
+    if (!limit) {
+      next();
+      return;
+    }
+    res.locals.onRateLimited = (pass: NextFunction): void =>
+      pass(new SdkApiError('rate_limited', 'Too many requests of this kind; wait a minute, then retry.'));
+    limit(req, res, next);
+  };
+}
+
 async function runTyped(
   route: DirectRoute & { typed: TypedHandler },
   req: Request,
@@ -1109,7 +1153,8 @@ async function runTyped(
 
   let answer: TypedAnswer;
   try {
-    answer = await callTyped(route.typed.contract, req, { params: req.params, query, body });
+    // typedLimit has run the route's own rate limit, if it has one.
+    answer = await callTyped(route.typed.contract, req, { params: req.params, query, body }, { rateLimited: true });
   } catch (error) {
     if (error instanceof ContractError) throw controllerError(error.status, error.body);
     throw error;
@@ -1470,19 +1515,26 @@ function controllerError(status: number, body: unknown): SdkApiError {
     (typeof payload?.error === 'string' && payload.error) ||
     'Request failed.';
 
+  // A route's machine-readable code (e.g. TRANSIT_KEY_REQUIRED) is kept as the reason, which the
+  // SDK reads to recover.
+  const code = (body as { code?: unknown } | undefined)?.code;
+  const opts = typeof code === 'string' && code ? { reason: code } : {};
+
   switch (status) {
     case 400:
     case 409:
     case 422:
-      return new SdkApiError('validation_failed', message);
+      return new SdkApiError('validation_failed', message, opts);
     case 401:
-      return new SdkApiError('unauthenticated', message);
+      return new SdkApiError('unauthenticated', message, opts);
     case 403:
-      return new SdkApiError('forbidden', message);
+      return new SdkApiError('forbidden', message, opts);
     case 404:
-      return new SdkApiError('not_found', message);
+      return new SdkApiError('not_found', message, opts);
+    case 429:
+      return new SdkApiError('rate_limited', message, opts);
     default:
-      return new SdkApiError('internal', 'The handler failed.', { cause: body });
+      return new SdkApiError('internal', 'The handler failed.', { ...opts, cause: body });
   }
 }
 

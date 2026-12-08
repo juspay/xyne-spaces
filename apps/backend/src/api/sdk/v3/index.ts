@@ -13,7 +13,8 @@
  *                                 an operation's rule in its decrypted manifest;
  *   - /transit/*, /encryption-manifest
  *                                 key registration and the manifest, as the dashboard has them
- *                                 under /api, behind the SDK API's login (see `../transit.ts`).
+ *                                 under /api, behind the SDK API's login (direct routes, see
+ *                                 `../direct.ts`).
  *
  * v1 and v2 predate this and answer 503 (see `../retired.ts`); @xyne/spaces-sdk 0.3.0 and
  * later call v3.
@@ -24,7 +25,6 @@ import { createClawProxyRouter } from '../claw/proxy';
 import { createClawRunStreamRouter } from '../claw/run-stream';
 import { createClawRunsRouter } from '../claw/runs';
 import { createEncryptionRulesRouter } from '../encryption-rules';
-import { createTransitRouter } from '../transit';
 import { resolveV3Operation, v3OperationIds } from '../operations';
 import { createSdkVersionRouter } from '../v1';
 
@@ -36,7 +36,6 @@ export function createSdkV3Router(): Router {
     // As in v2: the typed run stream before the proxy, and `createClawRunsRouter` shadows
     // the shared direct route of the same path.
     routers: [
-      createTransitRouter(),
       createEncryptionRulesRouter(v3OperationIds, resolveV3Operation),
       createClawRunsRouter(),
       createClawRunStreamRouter(),

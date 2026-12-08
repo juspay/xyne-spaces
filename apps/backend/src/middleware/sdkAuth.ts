@@ -5,10 +5,10 @@ import type { NextFunction, Request, Response } from 'express';
 import { SdkApiError } from '@/api/sdk/errors';
 import { GuestTokenError, isGuestToken, resolveGuestToken } from '@/apps/core/guestToken';
 import { authMiddleware } from './auth';
+import { bearerToken } from './bearerToken';
 
 export async function authenticateSdk(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const header = req.headers.authorization;
-  const token = header?.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+  const token = bearerToken(req);
   if (!token || !isGuestToken(token)) {
     return authMiddleware.authenticateWithBearer(req, res, next);
   }

@@ -43,6 +43,8 @@ jest.mock('@/middleware/decryptionMiddleware', () => ({
     res.setHeader('x-test-response-encryption', '1');
     next();
   },
+  // Every typed request's input names its transit caller (the login's access token).
+  transitCaller: (req: Request) => (req.authToken ? { authToken: req.authToken } : {}),
 }));
 jest.mock('@/apps/middelware/authenticator', () => ({
   TRANSIT_PROXY_HEADER: 'x-xyne-transit-proxy',
