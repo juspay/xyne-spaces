@@ -24,6 +24,7 @@ export interface UseAuthReturn {
   pendingUserData: { email: string; name: string; picture?: string } | null;
   isSelectingWorkspace: boolean;
   isCreatingOrg: boolean;
+  isSubmittingCreateOrg: boolean;
   isLoggingInToWorkspace: boolean;
   userExistsButRemoved: boolean;
   selfDmChannelId: string | null;
@@ -148,14 +149,14 @@ export const useAuth = (): UseAuthReturn => {
       state.matches('validatingSession') ||
       state.matches('loggingOut') ||
       state.matches('authenticating') ||
-      state.matches('loggingInToWorkspace') ||
-      state.matches('submittingCreateOrg'),
+      state.matches('loggingInToWorkspace'),
     state: state.value as AuthState,
     isNewUser: state.context.isNewUser,
     workspaces: state.context.workspaces,
     pendingUserData: state.context.pendingUserData,
     isSelectingWorkspace: state.matches('selectingWorkspace'),
-    isCreatingOrg: state.matches('creatingOrg'),
+    isCreatingOrg: state.matches('creatingOrg') || state.matches('submittingCreateOrg'),
+    isSubmittingCreateOrg: state.matches('submittingCreateOrg'),
     isLoggingInToWorkspace: state.matches('loggingInToWorkspace'),
     userExistsButRemoved: state.context.userExistsButRemoved,
     selfDmChannelId: state.context.selfDmChannelId,
