@@ -10,7 +10,11 @@
  *     transformed by the encryption service before it runs (see `../mutation.ts` and the
  *     request-body decrypt, which leaves those args as sent);
  *   - GET /encryption-rules       operation id → ruled Zero mutator, so the client can find
- *                                 an operation's rule in its decrypted manifest.
+ *                                 an operation's rule in its decrypted manifest;
+ *   - /transit/*, /encryption-manifest
+ *                                 key registration and the manifest, as the dashboard has them
+ *                                 under /api, behind the SDK API's login (direct routes, see
+ *                                 `../direct.ts`).
  *
  * v1 and v2 predate this and answer 503 (see `../retired.ts`); @xyne/spaces-sdk 0.3.0 and
  * later call v3.

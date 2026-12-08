@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { Request, RequestHandler, Response } from 'express';
 import multer from 'multer';
 import z from 'zod';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, stream as streamAnswer } from '@/framework/api';
 import { normalizeMulterError } from '@/middleware/upload';
 import { superpositionClient } from '@/services/superpositionClient';
 import { storageService } from '@/services/storage';
 import { callAdminAccessService } from '@/services/callAdminAccessService';
-import { setSafeInlineImageHeaders } from '@/utils/safeAttachmentDownload';
+import { headerSetter, setSafeInlineImageHeaders, type HeaderTarget } from '@/utils/safeAttachmentDownload';
 import { jpegDimensions } from '@/utils/jpegDimensions';
 import { logger } from '@/utils/logger';
 
@@ -52,6 +52,27 @@ const fitsWithin = (buffer: Buffer, max: { width: number; height: number }): boo
   );
 };
 
+/**
+ * The storage path of a background image (`variant=thumb` for the thumbnail), or null when the id
+ * is not a background id: GET /api/calls/backgrounds/:id/image and its Claw twin.
+ */
+export const backgroundImagePath = (id: unknown, variant: unknown): string | null => {
+  const parsed = z.string().uuid().safeParse(id);
+  return parsed.success ? imagePath(parsed.data, variant === 'thumb' ? 'thumb' : 'full') : null;
+};
+
+/**
+ * A background image's headers. Content never changes for an id, so it is cached as immutable —
+ * privately, since the response is authenticated. Cross-origin readable because the camera
+ * pipeline uploads it into WebGL (the global CORS middleware supplies the allow-origin headers).
+ */
+export const setBackgroundImageHeaders = (target: HeaderTarget): void => {
+  setSafeInlineImageHeaders(target, 'image/jpeg');
+  const set = headerSetter(target);
+  set('Cache-Control', 'private, max-age=31536000, immutable');
+  set('Cross-Origin-Resource-Policy', 'cross-origin');
+};
+
 export const callBackgroundController = {
   /**
    * GET /api/calls/backgrounds
@@ -85,17 +106,14 @@ export const callBackgroundController = {
 
 /**
  * GET /api/calls/backgrounds/:id/image[?variant=thumb]
- * Streams a background from storage. Content never changes for an id, so it is
- * cached as immutable — privately, since the response is cookie-authenticated. Cross-origin readable because the camera pipeline uploads it
- * into WebGL (the global CORS middleware supplies the allow-origin headers).
+ * Streams a background from storage, with setBackgroundImageHeaders' headers.
  * A stream answer (not a file answer) so a storage error before the first byte still answers 404.
  */
 export const callBackgroundImage = controller(api.calls.backgroundImage, async (input) => {
-  const id = z.string().uuid().safeParse(input.params.id);
-  if (!id.success) {
+  const path = backgroundImagePath(input.params.id, input.query.variant);
+  if (!path) {
     throw new ContractError(404, { error: 'Background not found' });
   }
-  const path = imagePath(id.data, input.query.variant === 'thumb' ? 'thumb' : 'full');
   let stream: NodeJS.ReadableStream;
   try {
     stream = await storageService.createReadStream(path);
@@ -105,9 +123,7 @@ export const callBackgroundImage = controller(api.calls.backgroundImage, async (
   }
   return streamAnswer(async (res) => {
     try {
-      setSafeInlineImageHeaders(res, 'image/jpeg');
-      res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      setBackgroundImageHeaders(res);
       stream.on('error', (error) => {
         logger.warn(`[CallBackgrounds] Failed to stream ${path}:`, error);
         if (!res.headersSent) res.status(404).json({ error: 'Background not found' });

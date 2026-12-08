@@ -28,7 +28,7 @@
 import { MESSAGING_CHANNEL_KEYS } from "../surfaces/messaging/plugin.js";
 import { prisma } from "../db.js";
 import { agentRunRepository } from "../repositories/agentRunRepository.js";
-import { findPrincipalById } from "./spaces-agent-client.js";
+import { findAgentInstall } from "./spaces-agent-client.js";
 import { FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "./spaces-delegation.js";
 import { claimEventJti } from "./spaces-event-replay.js";
 import { resolveClawUserIdForSpacesIdentity } from "./users-jit.js";
@@ -563,7 +563,8 @@ export function capabilitiesForKind(kind: SpacesActorKind): ActorCapabilities {
 interface RawEventInput {
   /** `req.headers[EVENT_HEADER]`, unparsed. */
   eventHeader: unknown;
-  principalId: string;
+  /** The Spaces app id the token's `app` claim must name (the agent's app). */
+  appId: string;
   /** The exact bytes the signature covers. */
   rawBody: Buffer;
 }
@@ -603,7 +604,7 @@ const ACTOR_KIND_BY_PURPOSE: Readonly<Record<string, SpacesActorKind>> = Object.
  */
 type PurposeDecision = "proceed" | "refuse" | "ignore";
 
-/** The mention surface (POST /webhook/agent/:principalId). */
+/** The mention surface (POST /webhook/app/:appId). */
 const mentionPurposePolicy = (purpose: string): PurposeDecision =>
   MENTION_PURPOSES.includes(purpose) ? "proceed" : purpose === FLOW_ACTION_PURPOSE ? "refuse" : "ignore";
 
@@ -627,9 +628,9 @@ async function verifiedEventFor(
   | { ok: true; decision: "proceed" | "ignore"; event: SpacesEvent; clawAgentId: string; orgId: string; agentSlug: string }
   | { ok: false; status: number; error: string }
 > {
-  if (!args.principalId) return { ok: false, status: 400, error: "principalId is required" };
+  if (!args.appId) return { ok: false, status: 400, error: "appId is required" };
 
-  const ev = await verifySpacesEvent(args.eventHeader, args.principalId, args.rawBody);
+  const ev = await verifySpacesEvent(args.eventHeader, args.appId, args.rawBody);
   if (typeof ev === "string") return { ok: false, status: 401, error: "invalid event token" };
 
   // A token with no purpose is evidence of nothing, and one minted for another
@@ -647,21 +648,21 @@ async function verifiedEventFor(
 
   if (!(await claimEventJti(ev.jti))) return { ok: false, status: 401, error: "event replayed" };
 
-  const principal = await findPrincipalById(args.principalId).catch(() => null);
-  if (!principal || principal.status !== "ACTIVE" || principal.workspaceId !== ev.workspaceId) {
+  // Installs replaced principals (spaces-agent-client.ts): the agent is the
+  // app's, and must be installed in the token's workspace to be reachable there.
+  const agent = await prisma.agent.findUnique({
+    where: { spacesAppId: args.appId },
+    select: { id: true, slug: true, orgId: true },
+  });
+  if (!agent || !(await findAgentInstall(agent.id, ev.workspaceId).catch(() => null))) {
     return { ok: false, status: 404, error: "Agent not found" };
   }
-  const agent = await prisma.agent.findUnique({
-    where: { id: principal.clawAgentId },
-    select: { slug: true, orgId: true },
-  });
-  if (!agent) return { ok: false, status: 404, error: "Agent not found" };
 
   return {
     ok: true,
     decision,
     event: ev,
-    clawAgentId: principal.clawAgentId,
+    clawAgentId: agent.id,
     orgId: agent.orgId,
     agentSlug: agent.slug,
   };
@@ -999,7 +1000,7 @@ export type SpacesEventOutcome =
   | { kind: "refused"; status: number; error: string };
 
 /**
- * A mention, DM or other Spaces event delivered to an agent principal.
+ * A mention, DM or other Spaces event delivered to an agent's app.
  *
  * Verifies the token and CLAIMS ITS JTI, so it must be called exactly once per
  * request — the route must not verify again.

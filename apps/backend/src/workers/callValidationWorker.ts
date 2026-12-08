@@ -1,5 +1,4 @@
 import { logger } from '@/utils/logger';
-import { Call } from '@prisma/client';
 import { CallStatus, CallOrigin, CallType } from '@xyne/shared';
 import { isHumanParticipant, livekitService } from '@/services/liveKitService';
 import { repositories } from '@/database/repositories';
@@ -10,6 +9,7 @@ import { callSideEffectService } from '@/services/callSideEffectService';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { userActivityStatusService } from '@/services/userActivityStatusService';
+import type { DbCall } from '@/database/db';
 
 const POLL_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
 
@@ -237,7 +237,7 @@ export class CallValidationWorker {
   }
 
   /** A person is in the room but its participant_joined never activated the row: do it now. */
-  private async retryPendingActivation(call: Call, joiningUserId: string): Promise<void> {
+  private async retryPendingActivation(call: DbCall, joiningUserId: string): Promise<void> {
     try {
       logger.warn(`[CallValidationWorker] pending_call_activation_retry | room=${call.externalId}, joiner=${joiningUserId}`);
       const activated = await callActivationService.activatePendingCall(call, joiningUserId);
@@ -249,7 +249,7 @@ export class CallValidationWorker {
     }
   }
 
-  private async endStaleScheduledCall(call: Call, roomInfoMap: Map<string, any>): Promise<void> {
+  private async endStaleScheduledCall(call: DbCall, roomInfoMap: Map<string, any>): Promise<void> {
     const { id: callId, externalId, recurringSeriesId } = call;
 
     try {
@@ -326,7 +326,7 @@ export class CallValidationWorker {
     }
   }
 
-  private async failStalePendingSummary(call: Call): Promise<void> {
+  private async failStalePendingSummary(call: DbCall): Promise<void> {
     const { externalId, endedAt, updatedAt } = call;
 
     try {
@@ -396,7 +396,7 @@ export class CallValidationWorker {
     }
   }
 
-  private async validateCall(call: Call, roomInfoMap: Map<string, any>): Promise<void> {
+  private async validateCall(call: DbCall, roomInfoMap: Map<string, any>): Promise<void> {
     const { externalId } = call;
     
     try {

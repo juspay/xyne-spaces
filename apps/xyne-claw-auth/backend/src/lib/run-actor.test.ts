@@ -20,18 +20,12 @@ vi.mock("./spaces-delegation.js", () => ({
 }));
 vi.mock("./spaces-event-replay.js", () => ({ claimEventJti: (jti: string) => claimJti(jti) }));
 vi.mock("./spaces-agent-client.js", () => ({
-  findPrincipalById: async () => ({
-    id: "p-1",
-    workspaceId: "ws-1",
-    orgId: "org-1",
-    clawAgentId: "agent-1",
-    name: "Agent",
-    botUserId: "bot-1",
-    status: "ACTIVE",
-  }),
+  // Installs replaced principals: a truthy install in the event's workspace.
+  findAgentInstall: async (_agentId: string, workspaceId: string) =>
+    workspaceId === "ws-1" ? { workspaceId, botUserId: "bot-1" } : null,
 }));
 vi.mock("../db.js", () => ({
-  prisma: { agent: { findUnique: async () => ({ slug: "helper", orgId: "org-1" }) } },
+  prisma: { agent: { findUnique: async () => ({ id: "agent-1", slug: "helper", orgId: "org-1" }) } },
 }));
 vi.mock("../repositories/agentRunRepository.js", () => ({
   agentRunRepository: { findBySessionId: (...a: unknown[]) => findRun(...a) },
@@ -58,11 +52,11 @@ const {
 } = await import("./run-actor.js");
 type Kind = Parameters<typeof capabilitiesForKind>[0];
 
-const rawEvent = { eventHeader: "token", principalId: "p-1", rawBody: Buffer.alloc(0) };
+const rawEvent = { eventHeader: "token", appId: "p-1", rawBody: Buffer.alloc(0) };
 const goodEvent = {
   spacesUserId: "spaces-u1",
   workspaceId: "ws-1",
-  principalId: "p-1",
+  appId: "p-1",
   jti: "jti-1",
   token: "token",
   purpose: "event:flow_action",
@@ -263,9 +257,9 @@ describe("flow-click resolver: the purpose is the authority", () => {
     await expect(actorFromFlowClick(rawEvent)).resolves.toMatchObject({ ok: false, status: 404 });
   });
 
-  it("refuses without a principalId", async () => {
+  it("refuses without an appId", async () => {
     verifyEvent.mockResolvedValue(goodEvent);
-    await expect(actorFromFlowClick({ ...rawEvent, principalId: "" })).resolves.toMatchObject({ ok: false, status: 400 });
+    await expect(actorFromFlowClick({ ...rawEvent, appId: "" })).resolves.toMatchObject({ ok: false, status: 400 });
   });
 
   it("takes org and agent from the record, never from the token", async () => {
@@ -286,7 +280,7 @@ describe("Spaces event resolver: the signed purpose decides, three ways", () => 
   const mention = (eventType: string, purpose = `event:${eventType}`) => {
     const rawBody = Buffer.from(JSON.stringify({ eventType, payload: { userId: "spaces-u1" } }), "utf8");
     verifyEvent.mockResolvedValue({ ...goodEvent, purpose });
-    return { eventHeader: "token", principalId: "p-1", rawBody };
+    return { eventHeader: "token", appId: "p-1", rawBody };
   };
 
   it.each(["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"])(
@@ -355,7 +349,7 @@ describe("Spaces event resolver: the signed purpose decides, three ways", () => 
   it("refuses a mention whose signed bytes are not JSON", async () => {
     verifyEvent.mockResolvedValue({ ...goodEvent, purpose: "event:APP_MENTIONED" });
     await expect(
-      actorFromSpacesEvent({ eventHeader: "token", principalId: "p-1", rawBody: Buffer.from("not json") }),
+      actorFromSpacesEvent({ eventHeader: "token", appId: "p-1", rawBody: Buffer.from("not json") }),
     ).resolves.toMatchObject({ kind: "refused", status: 401 });
   });
 

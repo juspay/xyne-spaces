@@ -1,6 +1,7 @@
 /**
- * Read-only directory lookups for claw-auth (service routes in claw/routes.ts),
- * replacing claw-auth's direct read access to the Spaces database.
+ * Read-only directory lookups for claw-auth (/api/claw-agents/service/users, /service/groups,
+ * claw/routes.ts). They run as the agent's bot that claw-auth names (asAgentBot), so every read
+ * is scoped to that bot's workspace: nothing in other workspaces.
  *
  * Minimal fields only. Mention lookups return active HUMAN users (never bots,
  * apps or agents) and at most 2 rows, so a caller can tell "one match" from
@@ -9,7 +10,6 @@
 
 import { UserType } from '@xyne/shared';
 import { db } from '@/database/client';
-import { runAsSystem } from '@/database/tenant/context';
 
 export interface DirectoryUser {
   id: string;
@@ -25,18 +25,15 @@ export type UserHit = { id: string; name: string };
 
 const LIMIT = 2;
 
+/** A user of the bot's workspace, or null. */
 export async function directoryUser(id: string): Promise<DirectoryUser | null> {
   if (!id) return null;
-  const u = await runAsSystem(() =>
-    db.user.findUnique({
-      where: { id },
-      select: { id: true, email: true, name: true, orgMemberId: true, workspaceId: true, status: true },
-    })
-  );
+  const u = await db.user.findUnique({
+    where: { id },
+    select: { id: true, email: true, name: true, orgMemberId: true, workspaceId: true, status: true },
+  });
   if (!u) return null;
-  const ws = u.workspaceId
-    ? await runAsSystem(() => db.workspace.findUnique({ where: { id: u.workspaceId! }, select: { orgId: true } }))
-    : null;
+  const ws = u.workspaceId ? await db.workspace.findUnique({ where: { id: u.workspaceId }, select: { orgId: true } }) : null;
   return {
     id: u.id,
     email: u.email,
@@ -48,61 +45,50 @@ export async function directoryUser(id: string): Promise<DirectoryUser | null> {
   };
 }
 
-const scope = (workspaceId?: string) => (workspaceId ? { workspaceId } : {});
-
 /** Active humans whose name or display name is exactly `name` (case-insensitive). */
-export async function usersByName(name: string, workspaceId?: string): Promise<UserHit[]> {
+export async function usersByName(name: string): Promise<UserHit[]> {
   const n = name.trim();
   if (!n) return [];
-  return runAsSystem(() =>
-    db.user.findMany({
-      where: {
-        userType: UserType.USER,
-        status: 'ACTIVE',
-        ...scope(workspaceId),
-        OR: [{ name: { equals: n, mode: 'insensitive' } }, { displayName: { equals: n, mode: 'insensitive' } }],
-      },
-      select: { id: true, name: true },
-      take: LIMIT,
-    })
-  );
+  return db.user.findMany({
+    where: {
+      userType: UserType.USER,
+      status: 'ACTIVE',
+      OR: [{ name: { equals: n, mode: 'insensitive' } }, { displayName: { equals: n, mode: 'insensitive' } }],
+    },
+    select: { id: true, name: true },
+    take: LIMIT,
+  });
 }
 
-/** Active users with this email (emails repeat across workspaces; scope when known). */
-export async function usersByEmail(email: string, workspaceId?: string): Promise<UserHit[]> {
+/** Active users with this email. */
+export async function usersByEmail(email: string): Promise<UserHit[]> {
   const e = email.trim();
   if (!e) return [];
-  return runAsSystem(() =>
-    db.user.findMany({
-      where: { status: 'ACTIVE', ...scope(workspaceId), email: { equals: e, mode: 'insensitive' } },
-      select: { id: true, name: true },
-      take: LIMIT,
-    })
-  );
+  return db.user.findMany({
+    where: { status: 'ACTIVE', email: { equals: e, mode: 'insensitive' } },
+    select: { id: true, name: true },
+    take: LIMIT,
+  });
 }
 
 /** Active users whose email local part is `handle` (`@first.last` → first.last@…). */
-export async function usersByHandle(handle: string, workspaceId?: string): Promise<UserHit[]> {
+export async function usersByHandle(handle: string): Promise<UserHit[]> {
   const h = handle.trim();
   if (!h || h.includes('@')) return [];
-  return runAsSystem(() =>
-    db.user.findMany({
-      where: { status: 'ACTIVE', ...scope(workspaceId), email: { startsWith: `${h}@`, mode: 'insensitive' } },
-      select: { id: true, name: true },
-      take: LIMIT,
-    })
-  );
+  return db.user.findMany({
+    where: { status: 'ACTIVE', email: { startsWith: `${h}@`, mode: 'insensitive' } },
+    select: { id: true, name: true },
+    take: LIMIT,
+  });
 }
 
-/** Active user group by mention alias, in the workspace when given. */
-export async function groupsByAlias(alias: string, workspaceId?: string): Promise<Array<{ id: string; name: string; alias: string | null }>> {
+/** Active user group by mention alias. */
+export async function groupsByAlias(alias: string): Promise<Array<{ id: string; name: string; alias: string | null }>> {
   const a = alias.trim();
   if (!a) return [];
-  return runAsSystem(() =>
-    db.userGroup.findMany({
-      where: { isActive: true, ...scope(workspaceId), alias: { equals: a, mode: 'insensitive' } },
-      select: { id: true, name: true, alias: true },
-      take: LIMIT,
-    })
-  );
+  return db.userGroup.findMany({
+    where: { isActive: true, alias: { equals: a, mode: 'insensitive' } },
+    select: { id: true, name: true, alias: true },
+    take: LIMIT,
+  });
 }

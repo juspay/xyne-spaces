@@ -9,6 +9,8 @@ import {
   useRef,
   createContext,
   useContext,
+  Suspense,
+  lazy,
 } from 'react';
 import {
   Globe,
@@ -55,13 +57,8 @@ import { ReadonlyContextPills, useSentMentions } from '../../../AIScreen/Readonl
 import { genericInstance } from '../../../../services/clients/genericClient';
 import { showDownloadCompleteToast } from '../../../../utils/downloadToast';
 import type { Components } from 'react-markdown';
-import {
-  SingleStat,
-  SimpleTable as Table,
-  TimeSeriesChart as Highchart,
-  BarChart1D as HighBarChart1D,
-  VolumeChart as VolumeChartRenderer,
-} from '../../../../components/Charts';
+import SingleStat from '../../../../components/Charts/SingleStat';
+import Table from '../../../../components/Charts/SimpleTable';
 import type { ToolOutput as GeniusToolOutput } from '../../../../types/toolOutput';
 import { PptSlideViewer } from '../../../PptSlideViewer';
 import type { PptSlide } from '../../../PptSlideViewer';
@@ -106,6 +103,10 @@ import {
 import { Link2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AskAiRatingButtons } from '../../../AIScreen/AskAiRatingButtons';
+
+const Highchart = lazy(() => import('../../../../components/Charts/TimeSeriesChart'));
+const HighBarChart1D = lazy(() => import('../../../../components/Charts/BarChart1D'));
+const VolumeChartRenderer = lazy(() => import('../../../../components/Charts/VolumeChart'));
 
 /**
  * v3-style inline citation chip for `[clf-<toolCallId>#<chunkIndex>]` tokens.
@@ -2112,6 +2113,12 @@ const MessageContent = ({
 
 // Tool outputs rendering
 const ToolOutputsSection = ({ toolOutputs }: { toolOutputs: GeniusToolOutput[] }): ReactElement => (
+  <Suspense fallback={null}>
+    <ToolOutputsList toolOutputs={toolOutputs} />
+  </Suspense>
+);
+
+const ToolOutputsList = ({ toolOutputs }: { toolOutputs: GeniusToolOutput[] }): ReactElement => (
   <div className='space-y-4 max-w-full'>
     {toolOutputs.map((toolOutput, index) => (
       <div key={index} className='space-y-4 max-w-full'>

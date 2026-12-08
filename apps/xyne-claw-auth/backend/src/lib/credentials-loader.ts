@@ -151,7 +151,7 @@ async function resolveSpacesAppToolsWorkspaceId(
 
 /** Synthesize EffectiveCredentials for the Spaces-session-backed server types
  *  (xyne-spaces, xyne-dashboard): the run's agent acting for the user through
- *  an on-behalf-of agent token (lib/spaces-agent-client.ts). The agent is the
+ *  the agent's app token (lib/spaces-agent-client.ts). The agent is the
  *  `agentSlug` in scope, in `agentOrgId` (else the user's org). Returns null
  *  with no agent in scope or when Spaces won't let the agent act for the user.
  *  `workspaceHint` disambiguates users holding two Spaces memberships. */
@@ -176,9 +176,9 @@ async function liveSpacesCredentials(
       url: CONFIG.spacesInternalUrl,
       agentToken: live.agentToken,
       workspaceId: live.workspaceId,
-      // The runner keys the child by principal and re-resolves the token
+      // The runner keys the child by the agent's app and re-resolves the token
       // through clawAgentId on every call (tokens refresh every ~9 min).
-      principalId: live.principalId,
+      agentAppId: live.appId,
       clawAgentId,
       userId,
     },
@@ -451,7 +451,7 @@ export async function loadEffectiveCredentials(
   }
 
   // Spaces-session servers (xyne-spaces, xyne-dashboard): ONLY the run's agent
-  // acting for the user (on-behalf-of agent token). No cached copy of the
+  // as its bot (the agent's app token). No cached copy of the
   // user's Spaces credentials (userMcpConnection) and no global fallback: if
   // no agent is in scope or Spaces won't let it act for the user, there is no
   // connection.

@@ -33,7 +33,7 @@ export interface TwinMentionPayload {
  * workspaceId) is checked once per mentioned user, so an opted-out /
  * unresolvable user is skipped individually without dropping the rest.
  * "Resolvable" now means the twin agent (`clawAgentId`) may act for that user
- * in Spaces (on-behalf-of agent token); without an agent every user is skipped.
+ * in Spaces (the agent's app token, as its bot); without an agent every user is skipped.
  */
 export async function findEligibleTwins(
   mentionedUserIds: readonly string[],

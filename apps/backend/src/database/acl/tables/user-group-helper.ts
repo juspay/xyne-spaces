@@ -1,7 +1,7 @@
-import { PrismaClient } from '@prisma/client'
+import type { Db } from '@/database/db';
 
 export async function getUserGroupIds(
-  prisma: PrismaClient,
+  prisma: Db,
   userId: string
 ): Promise<string[]> {
   const mappings = await prisma.userGroupMapping.findMany({

@@ -1,4 +1,4 @@
-import { api, type RouteResponse } from '@xyne/shared';
+import { api, type RouteResponse } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { EmailController } from '@/controllers/emailController';
 

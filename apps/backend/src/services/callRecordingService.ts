@@ -1,5 +1,5 @@
 import { EgressClient, EgressStatus, SegmentedFileOutput, SegmentedFileProtocol, GCPUpload, S3Upload, EgressInfo } from 'livekit-server-sdk';
-import { type Call, type CallRecording } from '@prisma/client';
+import { type CallRecording } from '@prisma/client';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -9,14 +9,37 @@ import { getEncryptionProvider } from '@/services/encryption';
 import { openEgressObject, openRecordingGrant, parseClientKey } from '@/services/recordingSegmentCrypto';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
+import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { getStorageService } from '@/services/storage';
 import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
 import { stitchHlsToMp4 } from '@/utils/ffmpeg';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { MessageType, AttachmentEntityType, RecordingType } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { isRecording } from '@/utils/callTypeUtils';
 import type { CreateMessageAttachmentInput } from '@/database/repositories/messageAttachmentRepository';
+import type { DbCall } from '@/database/db';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+
+/**
+ * A recording attachment's filename, "<call title> - <recording name>.mp4" (or the recording name
+ * alone without a title). A sealed title is joined by compose, so the name comes back sealed.
+ */
+async function recordingFilename(
+  callTitle: string | UnreadableString | null,
+  recordingName: string,
+  workspaceId: string,
+): Promise<string | UnreadableString> {
+  if (callTitle === null || callTitle === '') return `${recordingName}.mp4`;
+  if (typeof callTitle === 'string') return `${callTitle} - ${recordingName}.mp4`;
+  const composed = await composeSafe(
+    { template: joinTextTemplate, inputs: { parts: [{ sealed: callTitle, fallback: '' }, ` - ${recordingName}.mp4`] } },
+    { workspaceId },
+  );
+  return composed.unchanged ? `${recordingName}.mp4` : composed.value;
+}
 
 /** HLS segment length. Smaller = more frequent uploads (less data lost on crash). */
 const SEGMENT_DURATION_SECONDS = 6;
@@ -114,7 +137,7 @@ class CallRecordingService {
    * so the lock is freed immediately.
    */
   async startRecording(params: {
-    call: Call;
+    call: DbCall;
     recordingType: RecordingType;
     startedBy: string;
     name?: string | null;
@@ -405,7 +428,7 @@ class CallRecordingService {
    * grants it the same key, which only its own pinned key opens. Every object is decrypted in
    * place in this worker's private temp dir; anything that does not open fails the stitch.
    */
-  private async decryptEgressSegments(call: Call, recording: CallRecording, workDir: string): Promise<void> {
+  private async decryptEgressSegments(call: DbCall, recording: CallRecording, workDir: string): Promise<void> {
     const { stitchClientKey, proxyServerKeys } = config.callRecording;
     if (!stitchClientKey || !proxyServerKeys) {
       throw new Error('CALL_RECORDING_STITCH_CLIENT_KEY and CALL_RECORDING_PROXY_SERVER_KEYS are required to stitch encrypted segments');
@@ -446,7 +469,7 @@ class CallRecordingService {
    * The attachment metadata uses the 'recording' discriminator and carries
    * recordingId so cleanup can target exactly this recording.
    */
-  private async postRecordingMessageAndAttachment(call: Call, recording: CallRecording): Promise<void> {
+  private async postRecordingMessageAndAttachment(call: DbCall, recording: CallRecording): Promise<void> {
     const headMessage = await repositories.messages.findHeadMessageByCallId(call.externalId);
     if (!headMessage) {
       logger.warn('[CallRecording] recording_message_skipped', { recording: recording.id, reason: 'head_message_not_found' });
@@ -492,7 +515,7 @@ class CallRecordingService {
     }
 
     await repositories.messageAttachments.create(
-      this.buildRecordingAttachment(call, recording, {
+      await this.buildRecordingAttachment(call, recording, {
         entityType: AttachmentEntityType.CHAT,
         entityId: message.messageId,
         conversationId: headMessage.conversationId,
@@ -512,7 +535,7 @@ class CallRecordingService {
    * recording itself and lets the player stream the file. Best-effort and retry-safe.
    */
   private async attachNoteTakerRecording(
-    call: Call,
+    call: DbCall,
     recording: CallRecording,
     storagePath: string,
     size: number,
@@ -525,7 +548,7 @@ class CallRecordingService {
       const attachment =
         existing ??
         (await repositories.messageAttachments.create(
-          this.buildRecordingAttachment(call, recording, {
+          await this.buildRecordingAttachment(call, recording, {
             entityType: AttachmentEntityType.RECORDING,
             entityId: recording.id,
             conversationId: null,
@@ -544,17 +567,17 @@ class CallRecordingService {
     }
   }
 
-  private buildRecordingAttachment(
-    call: Call,
+  private async buildRecordingAttachment(
+    call: DbCall,
     recording: CallRecording,
     target: RecordingAttachmentTarget,
-  ): CreateMessageAttachmentInput {
+  ): Promise<CreateMessageAttachmentInput> {
     const recordingName = recording.name?.trim() || 'Recording';
     const uploader = recording.startedBy ?? call.createdByUserId;
 
     return {
       ...target,
-      originalFilename: call.title ? `${call.title} - ${recordingName}.mp4` : `${recordingName}.mp4`,
+      originalFilename: await recordingFilename(call.title, recordingName, target.workspaceId),
       mimetype: recordingMimetype(recording.recordingType),
       uploadedByUserId: uploader,
       createdBy: uploader,
@@ -568,7 +591,7 @@ class CallRecordingService {
    * (newly generated) call title. Called when a call title is generated late.
    * Operates per-recording — each recording owns its own thread message + attachment.
    */
-  async updateRecordingFilename(callExternalId: string, callTitle: string): Promise<void> {
+  async updateRecordingFilename(callExternalId: string, callTitle: string | UnreadableString): Promise<void> {
     try {
       const call = await repositories.calls.findByExternalId(callExternalId);
       if (!call) return;
@@ -580,15 +603,14 @@ class CallRecordingService {
           AttachmentEntityType.CHAT,
         );
         const label = recording.name?.trim() || 'Recording';
+        const originalFilename = await recordingFilename(callTitle, label, call.workspaceId);
         for (const attachment of attachments) {
-          await repositories.messageAttachments.update(attachment.id, {
-            originalFilename: `${callTitle} - ${label}.mp4`,
-          });
+          await repositories.messageAttachments.update(attachment.id, { originalFilename });
         }
       }
-      logger.info(`[CallRecording] Updated recording filenames for call ${callExternalId} → "${callTitle}"`);
+      logger.info(`[CallRecording] Updated recording filenames for call ${sanitizeForLog(callExternalId)}`);
     } catch (err) {
-      logger.warn(`[CallRecording] Failed to update recording filename for call ${callExternalId}:`, err);
+      logger.warn(`[CallRecording] Failed to update recording filename for call ${sanitizeForLog(callExternalId)}:`, err);
     }
   }
 

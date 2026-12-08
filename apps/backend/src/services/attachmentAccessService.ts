@@ -1,4 +1,3 @@
-import { MessageAttachment } from '@prisma/client';
 import { AttachmentEntityType, ChannelVisibility } from '@xyne/shared';
 import { db } from '../database/client';
 import { repositories } from '../database/repositories';
@@ -6,6 +5,7 @@ import { canvasAuthService } from './canvasAuthService';
 import { callShareService } from './callShareService';
 import { logger } from '../utils/logger';
 import { findFormEntityValueKeys } from '@/database/repositories/formEntityValueRepository';
+import type { DbMessageAttachment } from '@/database/db';
 
 export type AttachmentAccessResult =
   | { ok: true }
@@ -56,7 +56,7 @@ async function resolveTicketIdForAttachmentEntity(
  * workspace check only, preserving existing in-workspace access.
  */
 export async function assertAttachmentAccess(
-  attachment: MessageAttachment,
+  attachment: DbMessageAttachment,
   userId: string,
   workspaceId?: string,
 ): Promise<AttachmentAccessResult> {

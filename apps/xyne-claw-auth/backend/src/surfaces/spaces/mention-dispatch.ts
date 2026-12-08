@@ -143,7 +143,12 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
     // JIT-mirrors the mentioning user (ensureUserExists inside) — the return
     // value is unused but the side effect must run before the mention gate's
     // early return below.
-    await orgIdForSpacesUser(payload.userId, "webhook", agentRow?.orgId ?? undefined);
+    await orgIdForSpacesUser(
+      payload.userId,
+      "webhook",
+      agentRow?.orgId ?? undefined,
+      agentRow && payload.workspaceId ? { clawAgentId: agentRow.id, workspaceId: payload.workspaceId } : undefined,
+    );
 
     // USER_MENTIONED is **digital-twin-only**. Spaces fans the mention to
     // every agent installed in the channel; we accept it on exactly ONE
@@ -185,7 +190,13 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
   let senderClawUserId = await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
   let senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
   if (!senderUser) {
-    await ensureUserExists(payload.userId, "webhook", agent.orgId ?? undefined).catch(() => {});
+    const eventWorkspaceId = spacesEventWorkspaceId ?? payload.workspaceId;
+    await ensureUserExists(
+      payload.userId,
+      "webhook",
+      agent.orgId ?? undefined,
+      eventWorkspaceId ? { clawAgentId: agent.id, workspaceId: eventWorkspaceId } : undefined,
+    ).catch(() => {});
     senderClawUserId = await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
     senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
   }

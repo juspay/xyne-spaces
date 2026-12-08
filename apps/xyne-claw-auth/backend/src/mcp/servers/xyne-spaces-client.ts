@@ -73,12 +73,6 @@ export function resolveSpacesAuth(auth?: SpacesAuthContext): { headers: Record<s
   };
 }
 
-/** Path an agent token may call: plain routes only, and the agent query route for read queries. */
-export function agentPath(path: string): string {
-  const plain = path.replace(/\/claw(?=\/|$|\?)/, "");
-  return plain.replace(/^\/api\/query(?=$|\?)/, "/api/agent-query");
-}
-
 /**
  * Thrown by every Spaces client fetch on a non-2xx response, carrying the HTTP
  * `status` as a NUMBER so callers can branch on `err.status === 403` instead of
@@ -218,7 +212,6 @@ export async function spacesFetch(path: string, init?: RequestInit, auth?: Space
     throw new Error("Spaces base URL is not configured. Set SPACES_BACKEND_URL (preferred) or XYNE_SPACES_URL.");
   }
   const resolved = resolveSpacesAuth(auth);
-  if (resolved.agent) path = agentPath(path);
   const headers: Record<string, string> = {
     ...resolved.headers,
     // An agent's read for Claw's data plane comes back encrypted to it (lib/spaces-transit-lane.ts).
@@ -309,7 +302,6 @@ export async function spacesFetchBuffer(
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) throw new Error("Spaces base URL not configured");
   const resolved = resolveSpacesAuth(auth);
-  if (resolved.agent) path = agentPath(path);
 
   const url = new URL(path, `${baseUrl}/`).toString();
   const response = await fetch(url, {
@@ -330,7 +322,6 @@ export async function spacesFetchText(path: string, auth?: SpacesAuthContext): P
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) throw new Error("Spaces base URL not configured");
   const resolved = resolveSpacesAuth(auth);
-  if (resolved.agent) path = agentPath(path);
 
   const url = new URL(path, `${baseUrl}/`).toString();
   const response = await fetch(url, {

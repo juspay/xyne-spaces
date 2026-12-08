@@ -4609,16 +4609,9 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
     const { clawAgentIdForSlug } = await import("../surfaces/spaces/user-auth.js");
     const approveAgentId = await clawAgentIdForSlug(req.params.slug, approveOrgId);
     const approveWorkspaceId = extractSpacesWorkspaceId(req);
-    const approveSpacesUserId = typeof req.headers["x-spaces-user-id"] === "string" ? req.headers["x-spaces-user-id"] : undefined;
-    if (approveAgentId && approveWorkspaceId && approveSpacesUserId && typeof req.headers.cookie === "string" && req.headers.cookie) {
-      const { primeAgentAuthFromCookie } = await import("../lib/spaces-agent-client.js");
-      await primeAgentAuthFromCookie({
-        cookie: req.headers.cookie,
-        workspaceId: approveWorkspaceId,
-        clawAgentId: approveAgentId,
-        spacesUserId: approveSpacesUserId,
-      });
-    }
+    // The on-behalf-of cookie exchange is gone with principals: the agent acts
+    // as its bot via its app token, fetched on demand (spaces-agent-client.ts
+    // getSpacesAuthForAgent), so there is nothing to prime here any more.
 
     const { executeWriteAction } = await import("../lib/write-actions.js");
     const result = await executeWriteAction({

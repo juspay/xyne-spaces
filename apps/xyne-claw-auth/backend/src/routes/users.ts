@@ -173,7 +173,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
 
   // claw-auth no longer stores users' Spaces tokens or session ids (they let it
   // act as the user indefinitely). Spaces access is per request: the user's own
-  // cookie when they are present, or the agent's on-behalf-of token in a run.
+  // cookie when they are present, or the agent's app token (as its bot) in a run.
 
   ok(res, user);
 }));

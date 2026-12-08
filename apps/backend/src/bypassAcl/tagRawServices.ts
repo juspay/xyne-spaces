@@ -1,7 +1,8 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { rawQuery } from './base';
+import type { Db, DbTx } from '@/database/db';
 
-type TagClient = PrismaClient | Prisma.TransactionClient;
+type TagClient = Db | DbTx;
 
 /**
  * Relocated from tagRepository's findConversationIdsByEmailTags. The (category, tag) OR-list is

@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, file } from '@/framework/api';
 import { errorHandler } from '@/middleware/errorHandler';
 import { officeConversionLimiter } from '@/middleware/rateLimiters';

@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { ChannelRole, ChannelAddUserPolicy, ChannelScopeType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import {
@@ -10,7 +11,7 @@ import {
 } from './clawAgentService';
 import { messageMetadataService } from './messageMetadataService';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
-import { websocketService } from '@/services/websocketService';
+import { openForSocket, websocketService } from '@/services/websocketService';
 import { redisService } from '@/services/redisService';
 import { handleUnreadCount } from '@/zero/utils/unreadCountUtlis';
 import { CacConfigService } from '@/services/cacConfigService';
@@ -618,7 +619,7 @@ async function deliverSharedConversation(args: {
   message: {
     messageId: string;
     senderId: string;
-    content: string;
+    content: UnreadableString;
     msgType: string;
     hasAttachment: boolean;
     createdAt: Date;
@@ -676,7 +677,8 @@ async function deliverSharedConversation(args: {
     senderId: message.senderId,
     senderName: sender?.name ?? 'User',
     senderPicture: sender?.picture ?? undefined,
-    content: message.content,
+    // Socket / Redis broadcast: opened here, where the event payload is built.
+    content: openForSocket(message.content),
     msgType: message.msgType,
     hasAttachment: message.hasAttachment,
     attachments: [],

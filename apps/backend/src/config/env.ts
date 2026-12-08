@@ -308,6 +308,19 @@ const envSchema = Joi.object({
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
+  // Canvas content encryption: new canvases get a key in the encryption service, and Y-Sweet
+  // holds their letters and values encrypted. Needs transit encryption.
+  // all or nothing: a canvas key needs the transit lane, the workspace canvas DEK and its provisioning.
+  CANVAS_CONTENT_ENCRYPTION_ENABLED: Joi.boolean()
+    .default(false)
+    .when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ZERO_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
+    .when('ENC_WORKSPACE_PROVISION', { is: false, then: Joi.valid(false) })
+    .messages({
+      'any.only':
+        'CANVAS_CONTENT_ENCRYPTION_ENABLED needs API_CLIENT_ENCRYPTION_ENABLED, ZERO_CLIENT_ENCRYPTION_ENABLED, ENABLE_DB_ENCRYPTION and ENC_WORKSPACE_PROVISION all true',
+    }),
   // LiteLLM Configuration for AI Agents
   LITELLM_BASE_URL: Joi.string().default(''),
   LITELLM_API_KEY: Joi.string().allow('').default(''),
@@ -596,6 +609,9 @@ const envSchema = Joi.object({
   // Off on a stack with no Claw (no claw-auth to ask): every installed app is then an APP, never an AGENT.
   XYNE_CLAW_ENABLED: Joi.boolean().default(true),
   XYNE_CLAW_URL: Joi.string().uri().default('http://localhost:3002'),
+  // Xyne Colleague, the voice agent in calls (python-agent colleague_main.py): the LiveKit agent name
+  // its workers register under; every call dispatches it (liveKitService.dispatchColleagueForCall). Unset: off.
+  XYNE_COLLEAGUE_AGENT_NAME: Joi.string().allow('').default(''),
   // EC P-256 private key (PKCS#8 PEM) that signs Spaces→claw-auth delegation tokens
   // (services/clawDelegationToken.ts). claw-auth holds the public key.
   CLAW_DELEGATION_PRIVATE_KEY: Joi.string().allow('').default(''),
@@ -647,6 +663,15 @@ const envSchema = Joi.object({
   // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
   // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
   DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
+  // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
+  // mints for an agent run (empty: none is minted); the encryption service verifies it with the same
+  // secret when it opens a call's envelope. It is valid for CLAW_USER_JWT_TTL_SECONDS (15 minutes
+  // by default), without refresh. Each call's envelope (encrypted to Claw's latest pinned key in the
+  // encryption service's PROXY_CLAW_CLIENT_KEYS) carries when it was made, and is refused once older
+  // than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.
+  CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
+  CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(900),
+  CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
@@ -1262,6 +1287,7 @@ export const config = {
     url: envVars.Y_SWEET_URL,
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
+    contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },
   entityExtraction: {
     enabled: envVars.ENABLE_ENTITY_EXTRACTION,
@@ -1537,6 +1563,9 @@ export const config = {
     fromName: envVars.EMAIL_FROM_NAME as string,
     proxyUrl: (envVars.EMAIL_PROXY_URL as string).trim(),
   },
+  xyneColleague: {
+    agentName: envVars.XYNE_COLLEAGUE_AGENT_NAME as string,
+  },
   microsoftGraph: {
     baseUrl: envVars.MICROSOFT_GRAPH_BASE_URL as string,
     clientStateBackfillEnabled: envVars.MICROSOFT_GRAPH_CLIENT_STATE_BACKFILL_ENABLED as boolean,
@@ -1601,6 +1630,11 @@ export const config = {
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
     deskGatewayEnabled: envVars.DESK_GATEWAY_ENABLED as boolean,
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
+  },
+  clawUser: {
+    jwtSecret: envVars.CLAW_USER_JWT_SECRET as string,
+    jwtTtlSeconds: envVars.CLAW_USER_JWT_TTL_SECONDS as number,
+    requestMaxAgeSeconds: envVars.CLAW_USER_REQUEST_MAX_AGE_SECONDS as number,
   },
   emailFetch: {
     batchSize: envVars.EMAIL_FETCH_BATCH_SIZE as number,

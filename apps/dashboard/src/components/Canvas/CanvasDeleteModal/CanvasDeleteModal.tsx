@@ -37,7 +37,10 @@ export const CanvasDeleteModal: React.FC<CanvasDeleteModalProps> = ({
           onClick={onClose}
           data-track-category='CANVAS'
           data-track-name={cancelTrackName}
-          data-track-metadata={JSON.stringify({ entityType, itemTitle: resolvedTitle })}
+          data-track-metadata={JSON.stringify({
+            entityType,
+            ...(entityType === 'folder' ? { itemTitle: resolvedTitle } : {}),
+          })}
         >
           Cancel
         </Button>
@@ -46,7 +49,10 @@ export const CanvasDeleteModal: React.FC<CanvasDeleteModalProps> = ({
           onClick={onConfirm}
           data-track-category='CANVAS'
           data-track-name={confirmTrackName}
-          data-track-metadata={JSON.stringify({ entityType, itemTitle: resolvedTitle })}
+          data-track-metadata={JSON.stringify({
+            entityType,
+            ...(entityType === 'folder' ? { itemTitle: resolvedTitle } : {}),
+          })}
         >
           Delete
         </Button>

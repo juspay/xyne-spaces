@@ -9,6 +9,7 @@ import type {
   DecisionEngine,
   DecisionFeature,
   DecisionQuestion,
+  DecisionState,
   DecisionTask,
   EngineRun,
   LlmReply,
@@ -66,6 +67,7 @@ async function runClassifier<T>(engine: ClassifierEngine, task: DecisionTask<T>)
   const answers = await requestClassifierAnswers(task.question.state, task.question.questions, CLASSIFIER_TIMEOUT_MS, undefined, {
     target,
     engine,
+    ...(task.question.workspaceId ? { workspaceId: task.question.workspaceId } : {}),
     onFailure: (f) => {
       failure = f;
     },
@@ -90,7 +92,7 @@ export async function runSharedLlm<T>(task: DecisionTask<T>, timeoutMs: number):
     return { engine: 'llm', outcome: 'unavailable', answer: null, latencyMs: 0 };
   }
   return runLlm(task.feature, async () => {
-    const reply = await requestLlmAnswers(question.state, question.questions, timeoutMs);
+    const reply = await requestLlmAnswers(question.state, question.questions, timeoutMs, question.workspaceId);
     return { ...reply, answer: reply.answer ? task.readAnswers(reply.answer, 'llm') : null };
   });
 }
@@ -122,11 +124,13 @@ export interface AskOptions {
   /** Leave out an unusable answer instead of failing the whole batch; see requestClassifierAnswers. */
   partial?: boolean;
   onFailure?: (failure: AskFailure) => void;
+  /** The workspace whose keys a sealed state or instruction is under (required when one holds a box). */
+  workspaceId?: string;
 }
 
 type Ask = (
   feature: DecisionFeature,
-  state: string | Record<string, unknown>,
+  state: DecisionState,
   questions: Record<string, DecisionQuestion>,
   timeoutMs: number,
   signal?: AbortSignal,
@@ -136,7 +140,7 @@ type Ask = (
 /** A classifier over the Jev wire format, at `engine`'s endpoint. */
 const askClassifier =
   (engine: ClassifierEngine): Ask =>
-  async (_feature, state, questions, timeoutMs, signal, { partial = false, onFailure } = {}) => {
+  async (_feature, state, questions, timeoutMs, signal, { partial = false, onFailure, workspaceId } = {}) => {
     const target = classifierTarget(engine);
     const startedAt = performance.now();
     let failure: AskFailure | undefined;
@@ -145,6 +149,7 @@ const askClassifier =
       partial,
       target,
       engine,
+      ...(workspaceId ? { workspaceId } : {}),
       onFailure: (f) => {
         failure = f;
         onFailure?.(f);
@@ -162,8 +167,8 @@ export const askXor: Ask = askClassifier('xor');
 export const askJev: Ask = askClassifier('jev');
 
 /** The LLM given the same typed questions, under the same all-or-nothing rule unless `partial`. */
-export const askLlm: Ask = async (feature, state, questions, timeoutMs, _signal, { partial = false, onFailure } = {}) => {
-  const run = await runLlm(feature, () => requestLlmAnswers(state, questions, timeoutMs));
+export const askLlm: Ask = async (feature, state, questions, timeoutMs, _signal, { partial = false, onFailure, workspaceId } = {}) => {
+  const run = await runLlm(feature, () => requestLlmAnswers(state, questions, timeoutMs, workspaceId));
   const complete = Object.keys(questions).every((id) => run.answer?.[id]);
   if (run.answer && !partial && !complete) {
     onFailure?.({ kind: 'unusable' });

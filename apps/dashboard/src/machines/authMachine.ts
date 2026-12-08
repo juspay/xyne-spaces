@@ -439,34 +439,7 @@ export const authMachine = createMachine(
           input: ({ context }) => ({ workspaceId: context.selectedWorkspaceId! }),
           onDone: {
             target: 'authenticated',
-            actions: [
-              assign(({ context, event }) => {
-                const output = (event as XStateEvent).output;
-                if (output?.user) {
-                  localStorage.setItem('user_id', output.user.id);
-                  if (output.user.email) {
-                    localStorage.setItem('user_email', output.user.email);
-                    if (window.electronAPI?.setUserEmail) {
-                      window.electronAPI.setUserEmail(output.user.email);
-                    }
-                    if (output.user.workspaceId) {
-                      setLastActiveWorkspaceId(output.user.email, output.user.workspaceId);
-                    }
-                  }
-                }
-                return {
-                  user: output?.user || context.user,
-                  error: null,
-                  isNewUser: output?.isNewUser ?? context.isNewUser,
-                  selfDmChannelId: output?.selfDmChannelId ?? null,
-                  landingChannelId: output?.landingChannelId ?? null,
-                  workspaces: [],
-                  pendingUserData: null,
-                  selectedWorkspaceId: null,
-                };
-              }),
-              'trackLoginSuccess',
-            ],
+            actions: ['setSignedInUser', 'trackLoginSuccess'],
           },
           onError: {
             target: 'selectingWorkspace',
@@ -683,6 +656,11 @@ export const authMachine = createMachine(
           },
           OAUTH_CALLBACK_COMPLETE: [
             {
+              guard: 'hasUserInOutput',
+              target: 'authenticated',
+              actions: ['setSignedInUser', 'trackLoginSuccess'],
+            },
+            {
               guard: 'hasLastActiveWorkspace',
               target: 'loggingInToWorkspace',
               actions: assign(({ context, event }) => {
@@ -753,6 +731,11 @@ export const authMachine = createMachine(
             },
           },
           OAUTH_CALLBACK_COMPLETE: [
+            {
+              guard: 'hasUserInOutput',
+              target: 'authenticated',
+              actions: ['setSignedInUser', 'trackLoginSuccess'],
+            },
             {
               // Single-workspace auto-login (e.g. email login with exactly one workspace):
               // skip the picker and log straight into the returned workspace, mirroring OAuth.
@@ -1072,6 +1055,32 @@ export const authMachine = createMachine(
           user: event.user,
           error: null,
           isNewUser: event.isNewUser ?? context.isNewUser,
+        };
+      }),
+      /** Signed into a workspace: from login-workspace, or an Electron exchange that already did it. */
+      setSignedInUser: assign(({ context, event }) => {
+        const output = (event as XStateEvent).output;
+        if (output?.user) {
+          localStorage.setItem('user_id', output.user.id);
+          if (output.user.email) {
+            localStorage.setItem('user_email', output.user.email);
+            if (window.electronAPI?.setUserEmail) {
+              window.electronAPI.setUserEmail(output.user.email);
+            }
+            if (output.user.workspaceId) {
+              setLastActiveWorkspaceId(output.user.email, output.user.workspaceId);
+            }
+          }
+        }
+        return {
+          user: output?.user || context.user,
+          error: null,
+          isNewUser: output?.isNewUser ?? context.isNewUser,
+          selfDmChannelId: output?.selfDmChannelId ?? null,
+          landingChannelId: output?.landingChannelId ?? null,
+          workspaces: [],
+          pendingUserData: null,
+          selectedWorkspaceId: null,
         };
       }),
       trackLoginSuccess: ({ context }) => {

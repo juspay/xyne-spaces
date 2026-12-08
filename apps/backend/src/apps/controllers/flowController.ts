@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
@@ -9,7 +9,7 @@ import { decrypt } from '@/services/encryptionService';
 import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
 import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
 import { incomingWebhookController } from './incomingWebhookController';
-import { findPrincipal, isActive } from '@/claw/principals';
+import { findAgentInstall } from '@/claw/agentApps';
 import { postAgentFlowAction } from '@/claw/events';
 import {
   validateActionRequest,
@@ -20,7 +20,10 @@ import {
   isRetryableFlowActionError,
   FLOW_ACTION_ERROR_DEFAULT_MESSAGES,
   type FlowActionErrorCode,
+  UserType,
 } from '@xyne/shared';
+import { derive } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
 
 /**
  * Error body for failures the Spaces backend itself detects (XYNE-66467).
@@ -60,11 +63,6 @@ function typedAppError(status: number, text: string) {
   };
 }
 
-/** Extract appId from the <div data-flow-appid="..."> tag embedded in message content */
-function parseAppIdFromContent(content: string): string | null {
-  const match = content.match(/data-flow-appid="([^"]*)"/);
-  return match?.[1] ?? null;
-}
 
 /**
  * Execute a flow action — synchronous, stateless.
@@ -136,7 +134,9 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
           'This message no longer exists.'
         );
       }
-      appId = parseAppIdFromContent(message.content);
+      // The content is sealed: the appId of its <div data-flow-appid="..."> tag comes as a fact.
+      const facts = await readRowFacts('Message', message, { content: { flowAppId: derive.flowAppId } }, message.workspaceId);
+      appId = facts.content?.flowAppId ?? null;
     }
     if (!appId) {
       throw flowError(
@@ -175,21 +175,13 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     };
     // Serialize exactly once: the HMAC must cover the same bytes fetch sends.
     const body = JSON.stringify(appPayload);
-    // A card posted by a Claw agent carries its principal id: send the click
-    // to that agent, only when it is active in the clicking user's workspace.
-    const principal = await findPrincipal(appId);
+    // A card posted by a Claw agent (an app with an AGENT bot): send the click to claw-auth
+    // with a Spaces-signed event token naming the clicking user, never the app HMAC.
+    const agent = userId ? await findAgentInstall(appId, workspaceId) : null;
     let appResponse: globalThis.Response;
-    if (principal) {
-      if (!isActive(principal) || principal.workspaceId !== workspaceId || !userId) {
-        throw flowError(
-          404,
-          'NOT_FOUND',
-          `Agent not available: ${appId}`,
-          'This agent is no longer available in this workspace.'
-        );
-      }
-      logger.info('[FLOW-ACTION] Calling Claw agent', { principalId: principal.id, actionId, type, messageId });
-      appResponse = await postAgentFlowAction(principal, userId, body);
+    if (agent) {
+      logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });
+      appResponse = await postAgentFlowAction(agent, userId!, body);
     } else {
       // 4. Look up the installed app to get its webhook/action URL. Multiple InstalledApps
       // rows can exist for the same appId (one per workspace) and only some carry a
@@ -205,6 +197,10 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
       });
       if (!installedApp?.webhookUrl) {
         throw flowError(502, 'MISCONFIGURED', `No webhook URL configured for app: ${appId}`);
+      }
+      // A disabled Claw agent: never fall back to the app webhook for it.
+      if ((await repositories.users.findById(installedApp.userId))?.userType === UserType.AGENT) {
+        throw flowError(404, 'NOT_FOUND', `Agent not available: ${appId}`, 'This agent is no longer available in this workspace.');
       }
 
       // Flow actions are sent to the same app webhook as ordinary Spaces

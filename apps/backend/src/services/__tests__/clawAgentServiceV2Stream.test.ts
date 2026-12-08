@@ -41,9 +41,20 @@ jest.mock('@/services/clawApprovedAction', () => ({
 // The shared package ships ESM; jest here doesn't transform it — and nothing
 // in this suite needs the real value.
 jest.mock('@xyne/shared', () => ({ OrgLLMServiceAccountPurpose: {} }));
+// The sealed-prompt/egress chain drags ESM-only remark packages into jest's CJS
+// runtime; this suite sends plain strings, so passthrough semantics are exact.
+jest.mock('@/services/llm/sealedPrompt', () => ({
+  holdsSealed: () => false,
+  sealedTextValue: async (t: unknown) => t,
+}));
+jest.mock('@/services/encryption/egress', () => ({
+  isEgressGatewayOn: () => false,
+  sendExternal: jest.fn(),
+  externalBody: (b: unknown) => JSON.stringify(b),
+}));
+jest.mock('@/services/clawUserToken', () => ({ clawUserTokenHeader: () => ({}) }));
 // The shared package ships ESM; jest here doesn't transform it — and nothing
 // in this suite needs the real value.
-jest.mock('@xyne/shared', () => ({ OrgLLMServiceAccountPurpose: {} }));
 
 import { runClawAgentStream } from '../clawAgentService';
 

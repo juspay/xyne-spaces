@@ -6,6 +6,7 @@ import {
   summaryTemplateSharingNotificationService,
   
 } from './summaryTemplateSharingNotificationService';
+import type { DbTx } from '@/database/db';
 
 export type SummaryTemplateShareTarget =
   | { type: 'user'; id: string }
@@ -174,7 +175,7 @@ export class SummaryTemplateSharingService {
   }
 
   async loadManageableTemplate(
-    client: Prisma.TransactionClient | typeof db,
+    client: DbTx | typeof db,
     templateId: string,
     actor: SummaryTemplateSharingActor
   ): Promise<SummaryTemplate> {
@@ -189,7 +190,7 @@ export class SummaryTemplateSharingService {
   }
 
   async validateTargets(
-    tx: Prisma.TransactionClient,
+    tx: DbTx,
     template: SummaryTemplate,
     actor: SummaryTemplateSharingActor,
     targets: SummaryTemplateShareTarget[],
@@ -237,7 +238,7 @@ export class SummaryTemplateSharingService {
   }
 
   findShare(
-    tx: Prisma.TransactionClient,
+    tx: DbTx,
     templateId: string,
     workspaceId: string,
     target: SummaryTemplateShareTarget

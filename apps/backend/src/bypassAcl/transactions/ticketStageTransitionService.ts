@@ -14,7 +14,7 @@ import {
   findFormEntityValues,
   upsertFormEntityValue,
 } from '@/database/repositories/formEntityValueRepository';
-
+import type { DbTx } from '@/database/db';
 
 export function transitionTicketTx(currentStage: any, ticketId: string, userId: string, targetStage: any, transition: any, ticket: any, formValues: Record<string, any> | undefined, toStageName: string, systemActorId: string) {
   return transaction(['Board', 'FormEntityValues', 'FormFields', 'Stage', 'StageTransition', 'Ticket', 'TicketActivity', 'TicketStageEta'], 'transitionTicket: stage-visit versioning with ETA evaluation, ticket update, and form persistence must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
@@ -264,7 +264,7 @@ export function transitionTicketTx(currentStage: any, ticketId: string, userId: 
   /**
    * Persist form entity values scoped to a specific stage visit.
    */
-export async function saveFormValues(tx: Prisma.TransactionClient, formId: string, ticketId: string, stageId: string, version: number, formValues: Record<string, any>, workspaceId: string): Promise<void> {
+export async function saveFormValues(tx: DbTx, formId: string, ticketId: string, stageId: string, version: number, formValues: Record<string, any>, workspaceId: string): Promise<void> {
     const resolvedFields = await formService.resolveFormFieldsForFormId(formId);
 
     if (resolvedFields.length === 0) {

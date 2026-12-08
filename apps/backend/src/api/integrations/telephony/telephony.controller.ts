@@ -1,4 +1,5 @@
-import { AccessType, api } from '@xyne/shared';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { z } from 'zod';
 import { checkAppDeskManager } from '@/api/integrations/app-desk.controller';
 import { db } from '@/database/client';

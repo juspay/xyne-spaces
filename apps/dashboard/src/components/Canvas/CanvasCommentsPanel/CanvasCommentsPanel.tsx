@@ -23,6 +23,8 @@ import { cn } from '../../../utils/classNames';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { logger, Event } from '../../../utils/logger';
 import { apiInstance } from '../../../services/clients/apiClient';
+import { anchorTextToStore } from '../../../utils/canvasDbSnapshot';
+import { useOpenedAnchorText } from '../../../hooks/useCanvasDbSnapshot';
 import { MentionRenderer } from '../../Chat/RenderMessageWithHTML/RenderMessageWithHTML';
 import Avatar from '../../ui/Avatar/Avatar';
 import Button from '../../ui/Button';
@@ -372,6 +374,7 @@ function CanvasCommentThreadSection({
   const expandedComments = [initialComment, ...replies].filter(Boolean) as CanvasComment[];
 
   const isResolved = thread.status === CanvasCommentThreadStatus.RESOLVED;
+  const anchorText = useOpenedAnchorText(thread.canvasId, thread.id, thread.anchorText);
 
   return (
     <section
@@ -443,11 +446,11 @@ function CanvasCommentThreadSection({
               )}
             </div>
 
-            {isInitialComment && thread.anchorText && (
+            {isInitialComment && anchorText && (
               <div className='flex min-w-0 gap-2'>
                 <span className='w-[2px] shrink-0 rounded-sm bg-[#e5a93d]' aria-hidden='true' />
                 <span className='min-w-0 flex-1 whitespace-pre-wrap wrap-break-word text-[12.5px] leading-normal text-muted-foreground'>
-                  {thread.anchorText}
+                  {anchorText}
                 </span>
               </div>
             )}
@@ -678,19 +681,22 @@ export function CanvasCommentsPanel({
       return;
     }
 
-    const mutationResult = zero.mutate(
-      mutators.canvasComment.createThread({
-        threadId,
-        commentId: uuidv4(),
-        canvasId,
-        blockId: activeBlockId,
-        anchorText: selectedTextAnchor.anchorText,
-        body,
-        mentionedUserIds,
-        timestamp: Date.now(),
-      }),
-    );
-    void mutationResult.server
+    void anchorTextToStore(canvasId, threadId, selectedTextAnchor.anchorText)
+      .then(
+        anchorText =>
+          zero.mutate(
+            mutators.canvasComment.createThread({
+              threadId,
+              commentId: uuidv4(),
+              canvasId,
+              blockId: activeBlockId,
+              anchorText,
+              body,
+              mentionedUserIds,
+              timestamp: Date.now(),
+            }),
+          ).server,
+      )
       .then(result => {
         if (result.type !== 'error') {
           sendMentionNotifications(activeBlockId, mentionedUserIds, threadId);

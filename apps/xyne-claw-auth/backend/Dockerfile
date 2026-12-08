@@ -18,10 +18,13 @@ WORKDIR /repo
 RUN corepack enable && corepack prepare pnpm@10.15.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches ./patches
 COPY packages/kata-sdk/package.json           packages/kata-sdk/
 COPY packages/icons/package.json              packages/icons/
 COPY packages/storage/package.json            packages/storage/
 COPY packages/shared/package.json             packages/shared/
+COPY packages/spec/package.json          packages/spec/
+COPY packages/transform/package.json          packages/transform/
 COPY packages/xyne-claw-shared/package.json   packages/xyne-claw-shared/
 COPY apps/xyne-claw-auth/backend/package.json apps/xyne-claw-auth/backend/
 
@@ -34,6 +37,8 @@ COPY packages/kata-sdk         packages/kata-sdk
 COPY packages/icons            packages/icons
 COPY packages/storage          packages/storage
 COPY packages/shared           packages/shared
+COPY packages/spec        packages/spec
+COPY packages/transform        packages/transform
 COPY packages/xyne-claw-shared packages/xyne-claw-shared
 COPY apps/xyne-claw-auth/backend/prisma        apps/xyne-claw-auth/backend/prisma
 COPY apps/xyne-claw-auth/backend/tsconfig.json apps/xyne-claw-auth/backend/
@@ -50,6 +55,8 @@ RUN npx prisma generate
 # src/routes/artifact-apps.ts and xyne-claw-shared's react-artifact tool import
 # to validate icon names.
 RUN pnpm --filter @xyne/storage run build
+RUN pnpm --filter @xyne/spec run build
+RUN pnpm --filter @xyne/transform run build
 RUN pnpm --filter @xyne/shared run build
 RUN pnpm --filter @xyne/icons run build
 RUN npx tsc --noEmit

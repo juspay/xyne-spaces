@@ -7,7 +7,8 @@
  * Keys are validated before the redirect and encrypted before they reach Redis or the database.
  */
 import { Prisma } from '@prisma/client';
-import { api, ChannelType } from '@xyne/shared';
+import { ChannelType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { addMetaSourcesToChannelTx, createMetaDeskTx } from '@/bypassAcl/transactions/metaDesk';
 import { decrypt, encrypt } from '@/services/encryptionService';

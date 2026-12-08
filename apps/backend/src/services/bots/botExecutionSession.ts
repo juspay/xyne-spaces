@@ -2,14 +2,13 @@ import { MessageRepository } from '@/database/repositories/messageRepository';
 import { MessageType } from '@xyne/shared';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
-import { Message } from '@prisma/client';
 import { logger } from '@/utils/logger';
 import { websocketService } from '../websocketService';
 import { redisService } from '../redisService';
 import { getBotInfo } from '@/bots/core/bot-utils';
-import { FlowJsonUtils } from '@/utils/flowJsonUtils';
 import type { FlowJson } from '@/bots/json-ui/types';
 import { createFlowJson, createSingleLineText, createMultiLineText, createFlexLayout, createTag } from '@/bots/json-ui';
+import type { DbMessage } from '@/database/db';
 
 export interface BotMessageMetadata {
   botExecutionId: string;
@@ -33,7 +32,7 @@ export class BotExecutionSession {
     this.channelRepository = new ChannelRepository();
   }
 
-  async sendMessage(content: string, data?: Record<string, any>, messageType: 'processing' | 'response' | 'error' = 'response'): Promise<Message> {
+  async sendMessage(content: string, data?: Record<string, any>, messageType: 'processing' | 'response' | 'error' = 'response'): Promise<DbMessage> {
     try {
       
       
@@ -93,7 +92,7 @@ export class BotExecutionSession {
     }
   }
 
-  async sendError(error: string, details?: Record<string, any>): Promise<Message> {
+  async sendError(error: string, details?: Record<string, any>): Promise<DbMessage> {
     // Create a nice FlowJSON UI for the error instead of raw JSON
     const errorFlowJson = this.createErrorFlowJson(error, details);
 
@@ -117,7 +116,7 @@ export class BotExecutionSession {
     );
   }
 
-  async getTriggerMessage(): Promise<Message | null> {
+  async getTriggerMessage(): Promise<DbMessage | null> {
     try {
       return await this.messageRepository.findById(this.executionId);
     } catch (error) {
@@ -219,120 +218,5 @@ export class BotExecutionSession {
 
   getBotName(): string {
     return this.botName;
-  }
-
-  /**
-   * Update a message by appending or replacing FlowJson from this bot
-   */
-  async updateMessageWithFlowJson(messageId: string, flowJson: FlowJson): Promise<Message> {
-    try {
-      // Get current message
-      const currentMessage = await this.messageRepository.findById(messageId);
-      if (!currentMessage) {
-        throw new Error(`Message with ID ${messageId} not found`);
-      }
-
-      // Update content with FlowJson from this bot
-      const updatedContent = FlowJsonUtils.updateFlowJsonFromBot(
-        currentMessage.content,
-        this.botName,
-        flowJson
-      );
-
-      // Update the message
-      const updatedMessage = await this.messageRepository.update(messageId, { 
-        content: updatedContent 
-      });
-
-      // Broadcast the updated message
-      await this.broadcastUpdatedMessage(updatedMessage);
-
-      return updatedMessage;
-    } catch (error) {
-      logger.error(`Failed to update message ${messageId} with FlowJson:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * Remove FlowJson from this bot in a specific message
-   */
-  async removeFlowJsonFromMessage(messageId: string): Promise<Message> {
-    try {
-      // Get current message
-      const currentMessage = await this.messageRepository.findById(messageId);
-      if (!currentMessage) {
-        throw new Error(`Message with ID ${messageId} not found`);
-      }
-
-      // Remove FlowJson from this bot
-      const updatedContent = FlowJsonUtils.removeFlowJsonFromBot(
-        currentMessage.content,
-        this.botName
-      );
-
-      // Update the message
-      const updatedMessage = await this.messageRepository.update(messageId, { 
-        content: updatedContent 
-      });
-
-      // Broadcast the updated message
-      await this.broadcastUpdatedMessage(updatedMessage);
-
-      return updatedMessage;
-    } catch (error) {
-      logger.error(`Failed to remove FlowJson from message ${messageId}:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * Check if a message has FlowJson from this bot
-   */
-  async hasFlowJsonInMessage(messageId: string): Promise<boolean> {
-    try {
-      const message = await this.messageRepository.findById(messageId);
-      if (!message) {
-        return false;
-      }
-
-      return FlowJsonUtils.hasFlowJsonFromBot(message.content, this.botName);
-    } catch (error) {
-      logger.error(`Failed to check FlowJson in message ${messageId}:`, error);
-      return false;
-    }
-  }
-
-  /**
-   * Broadcast updated message to all connected clients
-   */
-  private async broadcastUpdatedMessage(message: Message): Promise<void> {
-    try {
-      // Get bot info for consistent formatting
-      const botInfo = getBotInfo(this.botName);
-      const senderName = botInfo ? botInfo.name : `${this.botName} Bot`;
-      const senderPicture = botInfo ? botInfo.picture : undefined;
-
-      // Create chat message for broadcasting
-      const chatMessage = {
-        messageId: message.messageId,
-        conversationId: message.conversationId,
-        senderId: message.senderId,
-        senderName,
-        senderPicture,
-        content: message.content,
-        msgType: message.msgType,
-        createdAt: message.createdAt,
-        isUpdate: true, // Flag to indicate this is an update
-      };
-
-      // Broadcast via WebSocket and Redis
-      await websocketService.broadcastToSession(this.conversationId, 'message_updated', chatMessage);
-      await redisService.broadcastMessageToSession(this.conversationId, chatMessage);
-
-      logger.info(`Broadcasted updated message ${message.messageId} for bot ${this.botName}`);
-    } catch (error) {
-      logger.error(`Failed to broadcast updated message ${message.messageId}:`, error);
-    }
   }
 }

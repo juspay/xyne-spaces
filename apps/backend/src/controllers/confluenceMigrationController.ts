@@ -136,7 +136,6 @@ export class ConfluenceMigrationController {
         },
         select: {
           id: true,
-          title: true,
           projectId: true,
           channelId: true,
           folderId: true,
@@ -154,7 +153,6 @@ export class ConfluenceMigrationController {
           const confluence = this.asRecord(metadata.confluence);
           return {
             canvasId: canvas.id,
-            title: canvas.title,
             projectId: canvas.projectId,
             channelId: canvas.channelId,
             folderId: canvas.folderId,

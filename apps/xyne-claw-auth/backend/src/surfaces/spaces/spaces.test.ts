@@ -22,13 +22,11 @@ vi.mock("../../lib/spaces-delegation.js", () => ({
 }));
 vi.mock("../../lib/spaces-event-replay.js", () => ({ claimEventJti: async () => true }));
 vi.mock("../../lib/spaces-agent-client.js", () => ({
-  findPrincipalById: async () => ({
-    id: "p-1", workspaceId: "ws-1", orgId: "org-1", clawAgentId: "agent-1",
-    name: "Agent", botUserId: "bot-1", status: "ACTIVE",
-  }),
+  findAgentInstall: async (_agentId: string, workspaceId: string) =>
+    workspaceId === "ws-1" ? { workspaceId, botUserId: "bot-1" } : null,
 }));
 vi.mock("../../db.js", () => ({
-  prisma: { agent: { findUnique: async () => ({ slug: "helper", orgId: "org-1" }) } },
+  prisma: { agent: { findUnique: async () => ({ id: "agent-1", slug: "helper", orgId: "org-1" }) } },
 }));
 vi.mock("../../repositories/agentRunRepository.js", () => ({
   agentRunRepository: { findBySessionId: (...a: unknown[]) => findRun(...a) },
@@ -52,14 +50,14 @@ const identity = await import("./identity.js");
 const delivery = await import("./delivery.js");
 
 const goodEvent = {
-  spacesUserId: "spaces-u1", workspaceId: "ws-1", principalId: "p-1",
+  spacesUserId: "spaces-u1", workspaceId: "ws-1", appId: "p-1",
   jti: "jti-1", token: "tok", purpose: "event:flow_action",
 };
 
 /** Sealed actors, obtained the only way they can be. */
 async function flowCardActor() {
   verifyEvent.mockResolvedValue(goodEvent);
-  const r = await actorFromFlowClick({ eventHeader: "tok", principalId: "p-1", rawBody: Buffer.alloc(0) });
+  const r = await actorFromFlowClick({ eventHeader: "tok", appId: "p-1", rawBody: Buffer.alloc(0) });
   if (!r.ok) throw new Error(r.error);
   return r.actor;
 }

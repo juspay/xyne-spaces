@@ -1,11 +1,11 @@
-import type { PrismaClient } from '@prisma/client';
 import type { SdlcEnvironmentRow } from '@xyne/shared';
 import { SDLC_MEMBERSHIP_RELATION } from '@xyne/shared/sdlc';
 import { sdlcAccessibleProjectIds } from './sdlcProjectAccess';
 import type { SdlcActor } from './types';
+import type { Db } from '@/database/db';
 
 /** repoId → ids of the hubs it belongs to that the actor may see (public, or a participant). */
-async function repoHubs(db: PrismaClient, actor: SdlcActor): Promise<Map<string, string[]>> {
+async function repoHubs(db: Db, actor: SdlcActor): Promise<Map<string, string[]>> {
   const links = await db.sdlcEntityLink.findMany({
     where: {
       workspaceId: actor.workspaceId,
@@ -26,7 +26,7 @@ async function repoHubs(db: PrismaClient, actor: SdlcActor): Promise<Map<string,
 
 // Sandbox Profiles are not stored here; the dashboard links them by matching each profile's repoUrl.
 export async function listEnvironments(
-  db: PrismaClient,
+  db: Db,
   actor: SdlcActor
 ): Promise<SdlcEnvironmentRow[]> {
   const repos = await db.repo.findMany({

@@ -1,0 +1,18 @@
+// @xyne/transform: the code that runs on the plaintext of sealed values, inside the encryption
+// service (through the backend's /internal/content/* routes) or in the backend when client
+// encryption is off. Pure: no keys, no ciphertext, no I/O. Imports only @xyne/spec. See README.md.
+//
+// extract.ts: every extractor (plaintext -> facts). compose.ts: every compose template's build.
+// utils/: the helpers they use. Nothing else lives at the top level.
+// Extraction: plaintext -> facts.
+export * from './extract.js';
+// Compose: each declared template's build (declarations are in @xyne/spec).
+export { COMPOSE_BUILDERS, runComposeTemplate } from './compose.js';
+// Helpers the backend also calls.
+export * from './utils/appCommandMessage.js';
+export * from './utils/callInvitationIcs.js';
+export * from './utils/slack/index.js';
+export { sanitizeMessageContent } from './utils/sanitize.js';
+export * from './utils/callSummary.js';
+export { applyCustomEmojis, collectShortcodeNames, type CustomEmojiRef } from './utils/customEmoji.js';
+export { buildMailMime, bytesToBase64, textToBase64, toBase64Url, type MailMimeAttachment, type MailMimeInput } from './utils/mailMime.js';

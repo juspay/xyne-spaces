@@ -71,7 +71,9 @@ export class PriorityClassificationController {
         emailSubject,
         emailBody,
         config?.priorityClassificationPrompt,
-        modelName
+        modelName,
+        config?.ownerUserId,
+        config?.workspaceId,
       );
 
       if (!priorityResult) {

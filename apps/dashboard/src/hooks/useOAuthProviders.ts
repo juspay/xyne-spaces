@@ -5,6 +5,7 @@ import { API_BASE_URL } from '../config';
 export interface OAuthProviders {
   google: boolean;
   microsoft: boolean;
+  orgCreationEnabled: boolean;
 }
 
 export const useOAuthProviders = (): UseQueryResult<OAuthProviders> => {
@@ -13,6 +14,7 @@ export const useOAuthProviders = (): UseQueryResult<OAuthProviders> => {
     queryFn: async (): Promise<OAuthProviders> => {
       const response = await axios.get<OAuthProviders>(`${API_BASE_URL}/v2/auth/providers`, {
         withCredentials: true,
+        timeout: 10000,
       });
       return response.data;
     },

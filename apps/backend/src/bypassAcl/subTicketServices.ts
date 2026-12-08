@@ -1,5 +1,5 @@
-import type { Prisma } from '@prisma/client';
 import { rawQuery } from './base';
+import type { DbTx } from '@/database/db';
 
 /**
  * Relocated from services/subTicketLinkService's assertNoCycle. The recursive CTE walks the
@@ -7,7 +7,7 @@ import { rawQuery } from './base';
  * Returns true when linking `mappedTicketId` under `ticketId` would close a loop. SQL unchanged.
  */
 export async function subTicketLinkClosesLoop(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   ticketId: string,
   mappedTicketId: string,
 ): Promise<boolean> {

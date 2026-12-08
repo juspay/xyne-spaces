@@ -6,7 +6,7 @@ import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 /**
  * A route harness for the signed flow-click surface.
  *
- * POST /flow/agent/:principalId/action is the only way a card click reaches a
+ * POST /flow/app/:appId/action is the only way a card click reaches a
  * run, and until now the whole 2,900-line module was tested by reading its
  * source. This boots the REAL agentFlowActionRouter with the REAL
  * verifyAgentFlowClick middleware and drives it with REAL ES256-signed click
@@ -219,16 +219,9 @@ vi.mock("./webhook.js", () => ({
 
 // The principal directory the click resolver cross-checks the token against.
 vi.mock("../lib/spaces-agent-client.js", () => ({
-  findPrincipalById: vi.fn(async () => ({
-    id: "p-1",
-    workspaceId: "ws-1",
-    orgId: "org-1",
-    clawAgentId: "agent-1",
-    name: "Helper",
-    botUserId: "bot-1",
-    status: "ACTIVE",
-  })),
-  primeAgentAuthFromEvent: vi.fn(async () => null),
+  findAgentInstall: vi.fn(async (_agentId: string, workspaceId: string) =>
+    workspaceId === "ws-1" ? { workspaceId, botUserId: "bot-1" } : null,
+  ),
   getSpacesAuthForAgent: vi.fn(async () => null),
   getAgentAuth: vi.fn(async () => null),
 }));
@@ -281,7 +274,7 @@ beforeAll(async () => {
       },
     }),
   );
-  server.use("/flow/agent", agentFlowActionRouter);
+  server.use("/flow/app", agentFlowActionRouter);
   const listener = server.listen(0);
   await new Promise<void>((resolve) => listener.on("listening", resolve));
   const address = listener.address();
@@ -303,7 +296,7 @@ async function clickToken(bytes: Buffer, opts: { sub?: string; prp?: string } = 
   const now = Math.floor(Date.now() / 1000);
   return new SignJWT({
     ws: "ws-1",
-    pid: "p-1",
+    app: "p-1",
     prp: opts.prp ?? "event:flow_action",
     bh: createHash("sha256").update(bytes).digest("hex"),
   })
@@ -354,7 +347,7 @@ async function clickUserAnswer(opts: ClickOpts = {}) {
     },
   };
   const bytes = Buffer.from(JSON.stringify(body), "utf8");
-  const res = await fetch(`${baseUrl}/flow/agent/p-1/action`, {
+  const res = await fetch(`${baseUrl}/flow/app/p-1/action`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -579,7 +572,7 @@ describe("site 12: the goal card goes through the shared boundary", () => {
       },
     };
     const bytes = Buffer.from(JSON.stringify(body), "utf8");
-    const res = await fetch(`${baseUrl}/flow/agent/p-1/action`, {
+    const res = await fetch(`${baseUrl}/flow/app/p-1/action`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-spaces-event": await clickToken(bytes) },
       body: bytes,
@@ -703,7 +696,7 @@ describe("site 13: the plan card goes through the shared boundary", () => {
       },
     };
     const bytes = Buffer.from(JSON.stringify(body), "utf8");
-    const res = await fetch(`${baseUrl}/flow/agent/p-1/action`, {
+    const res = await fetch(`${baseUrl}/flow/app/p-1/action`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-spaces-event": await clickToken(bytes) },
       body: bytes,
@@ -809,7 +802,7 @@ async function clickAgentCall(
     },
   };
   const bytes = Buffer.from(JSON.stringify(body), "utf8");
-  const res = await fetch(`${baseUrl}/flow/agent/p-1/action`, {
+  const res = await fetch(`${baseUrl}/flow/app/p-1/action`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-spaces-event": await clickToken(bytes) },
     body: bytes,

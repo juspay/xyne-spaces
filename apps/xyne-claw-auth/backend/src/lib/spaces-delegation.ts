@@ -107,7 +107,7 @@ const DelegationClaims = Lifetime.extend({
 const EventClaims = Lifetime.extend({
   sub: z.string().trim().min(1),
   ws: z.string().min(1),
-  pid: z.string(),
+  app: z.string(),
   bh: z.string(),
   jti: z.string(),
   prp: z.string().optional().catch(undefined),
@@ -168,23 +168,22 @@ export interface SpacesEvent {
   /** The user who caused the event (sender), or the agent's own bot for system events. */
   spacesUserId: string;
   workspaceId: string;
-  principalId: string;
+  /** The Claw agent's Spaces app the event is for. */
+  appId: string;
   purpose?: string;
   jti: string;
-  /** The raw token: usable once more as live-interaction proof when asking Spaces for an agent token. */
-  token: string;
 }
 
 /**
- * Verify an event token for `principalId` over the exact request body. Checks
- * signature (Spaces' key), typ, issuer, audience, lifetime, principal, and that
+ * Verify an event token for the agent app `appId` over the exact request body. Checks
+ * signature (Spaces' key), typ, issuer, audience, lifetime, app, and that
  * `bh` is the SHA-256 of `rawBody`. Replay is checked by the caller (jti).
  */
 export async function verifySpacesEvent(
   raw: unknown,
-  principalId: string,
+  appId: string,
   rawBody: Buffer,
-): Promise<SpacesEvent | DelegationError | "wrong-principal" | "body-mismatch"> {
+): Promise<SpacesEvent | DelegationError | "wrong-app" | "body-mismatch"> {
   if (Object.keys(CONFIG.spacesDelegationPublicKeys).length === 0) return "not-configured";
   const token = RawToken.safeParse(raw).data;
   if (!token) return "malformed";
@@ -208,17 +207,16 @@ export async function verifySpacesEvent(
     const lifetime = Lifetime.safeParse(payload).data;
     if (!lifetime) return "invalid";
     if (lifetime.exp - lifetime.iat > MAX_LIFETIME_SECONDS) return "lifetime-too-long";
-    if (payload["pid"] !== principalId) return "wrong-principal";
+    if (payload["app"] !== appId) return "wrong-app";
     if (payload["bh"] !== createHash("sha256").update(rawBody).digest("hex")) return "body-mismatch";
     const claims = EventClaims.safeParse(payload).data;
     if (!claims) return "invalid";
     return {
       spacesUserId: claims.sub,
       workspaceId: claims.ws,
-      principalId,
+      appId,
       ...(claims.prp !== undefined ? { purpose: claims.prp } : {}),
       jti: claims.jti,
-      token,
     };
   } catch {
     return "invalid";

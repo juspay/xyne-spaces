@@ -5,7 +5,7 @@
  * Its user is "agent", the vault's agent scope (claw-encryption credentials.rs AGENT_OWNER):
  * the data plane starts it without a person's approval (devices.rs check_run_start), and it can
  * reach only what the agent owns: its own provider credentials or the platform key, and Spaces
- * as the agent's bot. Never a person's keys, history or on-behalf-of token.
+ * as the agent's bot. Never a person's keys or history.
  */
 import { createHash } from "node:crypto";
 

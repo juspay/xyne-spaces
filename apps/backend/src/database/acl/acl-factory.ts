@@ -1,4 +1,4 @@
-import { PrismaClient, Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from './base-acl'
 import {
   ActivitiesACL,
@@ -135,6 +135,7 @@ import {
   TicketTagMappingsACL,
   TicketUserMailboxACL,
   UnscopedACL,
+  ClawUserBindingsACL,
 } from './tables'
 import { UserActivityEventsAcl } from './tables/user_activity_acl'
 import {
@@ -142,12 +143,13 @@ import {
   AgentProactivityXorCallsACL,
   AgentProactivityXorQuestionsACL,
 } from './tables/agent-proactivity-decisions-acl'
+import type { Db } from '@/database/db';
 
 export class ACLFactory {
   static getACL(
     modelName: Uncapitalize<Prisma.ModelName>,
     ctx: ACLContext,
-    prisma: PrismaClient,
+    prisma: Db,
   ): BaseQueryACL {
     switch (modelName) {
     case 'activity':
@@ -410,14 +412,9 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'auditLog':
       return new BaseQueryACL(ctx, prisma)
-    // Claw agent principals/grants: workspace-scoped; per-user rules live in claw/principals.ts.
-    case 'clawAgentPrincipal':
-      return new BaseQueryACL(ctx, prisma)
-    case 'clawAgentGrant':
-      return new BaseQueryACL(ctx, prisma)
     case 'clawUserBinding':
-      // Person-level (org member), not workspace-scoped; read and written only in claw/passkeyVouch.ts.
-      return new UnscopedACL(ctx, prisma)
+      // Person-level (org member), not workspace-scoped: each person sees and binds only their own.
+      return new ClawUserBindingsACL(ctx, prisma)
     case 'auditLogChange':
       return new BaseQueryACL(ctx, prisma)
     case 'activityAlias':

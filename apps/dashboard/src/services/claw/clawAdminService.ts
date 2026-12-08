@@ -41,7 +41,12 @@ export async function listPendingRequests(
 export async function getClawAgentBySlug(
   userId: string,
   slug: string,
-): Promise<{ id: string; name?: string; spacesAppId: string | null; spacesAppTokenConfigured?: boolean }> {
+): Promise<{
+  id: string;
+  name?: string;
+  spacesAppId: string | null;
+  spacesAppTokenConfigured?: boolean;
+}> {
   return clawApiRequest(`/agents/${encodeURIComponent(slug)}`, { userId });
 }
 
@@ -301,6 +306,12 @@ export async function deleteAgent(userId: string, slug: string): Promise<void> {
  * Add the agent to the current Spaces workspace and approve its permissions.
  * The caller must be a Spaces workspace admin and own or administer the agent.
  */
+/** Ids of the Claw agents added to the current Spaces workspace (claw-auth maps Spaces' agent apps back to agents). */
+export async function listWorkspaceClawAgentIds(): Promise<string[]> {
+  const data = await clawApiRequest<{ agentIds?: string[] }>('/agents/spaces-registrations');
+  return data.agentIds ?? [];
+}
+
 export async function registerAgentInSpaces(slug: string): Promise<void> {
   await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/register-in-spaces`, {
     method: 'POST',

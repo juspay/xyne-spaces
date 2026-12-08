@@ -240,10 +240,10 @@ function sessionKey(
       : "";
   // An agent-token child acts as ONE agent (Spaces principal) for the user:
   // agent A's child must never serve agent B, so the principal is in the key.
-  const credsPrincipalId = credentials?.["principalId"];
+  const credsPrincipalId = credentials?.["agentAppId"];
   const principalSegment =
     SPACES_WORKSPACE_SCOPED_SERVER_TYPES.has(serverType) && typeof credsPrincipalId === "string" && credsPrincipalId.trim()
-      ? `:pr:${credsPrincipalId.trim()}`
+      ? `:app:${credsPrincipalId.trim()}`
       : "";
   // Slack credentials can be supplied by the workspace that dispatched a
   // surface run. Keep each team's env-bound child process isolated.
@@ -325,7 +325,7 @@ async function getOrCreateSession(
         ? await resolveAgentSpacesAuth({ clawAgentId, userId, workspaceId: credsWorkspaceId ?? null, caller: "mcp-runner" })
         : null;
       if (!live) {
-        const { agentToken: _a, principalId: _p, clawAgentId: _c, ...rest } = credentials;
+        const { agentToken: _a, agentAppId: _p, clawAgentId: _c, ...rest } = credentials;
         credentials = rest;
       }
       if (live) {
@@ -340,7 +340,7 @@ async function getOrCreateSession(
         credentials = {
           ...rest,
           agentToken: live.agentToken,
-          principalId: live.principalId,
+          agentAppId: live.appId,
           workspaceId: live.workspaceId,
           userId: spacesUserId,
         };

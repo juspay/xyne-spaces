@@ -10,6 +10,8 @@ import { SpacesApiError, spacesFetch } from "../mcp/servers/xyne-spaces-client.j
 import { agentRequestRepository } from "../repositories/index.js";
 import { writeAuditLog } from "./audit.js";
 import { serviceAuthHeaders, serviceSigningConfigured } from "./service-assertion.js";
+import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/shared/crypto/canvasBlob";
+import { decryptCanvasBlob } from "../services/canvasContent.js";
 
 const log = createLogger("sdlc-repository-context");
 
@@ -139,6 +141,9 @@ function spacesServiceAuth(): { serviceSigner: (method: string, path: string) =>
   return { serviceSigner: (method, path) => serviceAuthHeaders("xyne-spaces", method, path), baseUrl: CONFIG.spacesInternalUrl };
 }
 
+/** Document: legacy markdown, or a content blob of a keyed canvas. */
+interface HubKnowledgeDocument { title: string; canvasId?: string; workspaceId?: string; markdown?: string; content?: CanvasStoredContent | null }
+
 export interface SdlcHubKnowledge {
   /** Pinned Knowledge Files, in full. */
   documents: Array<{ title: string; markdown: string }>;
@@ -156,13 +161,30 @@ export async function loadSdlcHubKnowledge(channelId: string, userId: string): P
     // Runs at every SDLC run start, which the 30 s default would stall.
     { method: "POST", body: JSON.stringify({ channelId, actorUserId: userId }), signal: AbortSignal.timeout(5_000) },
     auth,
-  )) as Partial<SdlcHubKnowledge>;
+  )) as Omit<Partial<SdlcHubKnowledge>, "documents"> & { documents?: HubKnowledgeDocument[] };
   return {
-    documents: response.documents ?? [],
+    documents: await openHubDocuments(response.documents ?? []),
     files: response.files ?? [],
     skills: response.skills ?? [],
     ...(typeof response.isHubAdmin === "boolean" ? { isHubAdmin: response.isHubAdmin } : {}),
   };
+}
+
+// TODO(claw-enc): move to the claw encryption service
+async function openHubDocuments(documents: HubKnowledgeDocument[]): Promise<Array<{ title: string; markdown: string }>> {
+  const opened = await Promise.all(
+    documents.map(async (d) => {
+      if (!isEncryptedBlob(d.content)) return { title: d.title, markdown: d.markdown ?? "" };
+      if (!d.canvasId || !d.workspaceId) return null;
+      try {
+        return { title: d.title, markdown: (await decryptCanvasBlob(d.workspaceId, d.canvasId, d.content)).markdown };
+      } catch (err) {
+        log.warn("[sdlc-hub-knowledge] document decrypt failed", { canvasId: d.canvasId, error: errMsg(err) });
+        return null;
+      }
+    }),
+  );
+  return opened.filter((d): d is { title: string; markdown: string } => d !== null);
 }
 
 // Every listed file is a prompt line in every hub run.

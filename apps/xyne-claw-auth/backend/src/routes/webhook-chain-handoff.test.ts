@@ -262,8 +262,7 @@ vi.mock("../lib/session-context.js", async (orig) => ({
 }));
 
 vi.mock("../lib/spaces-agent-client.js", () => ({
-  findPrincipalById: vi.fn(async () => null),
-  primeAgentAuthFromEvent: vi.fn(async () => null),
+  findAgentInstall: vi.fn(async () => null),
   getSpacesAuthForAgent: vi.fn(async () => null),
   getAgentAuth: vi.fn(async () => null),
 }));

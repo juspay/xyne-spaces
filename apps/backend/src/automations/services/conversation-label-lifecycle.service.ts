@@ -5,6 +5,7 @@ import { AutomationStatus } from '../types/status';
 import { DESK_AUTOMATION_WORKFLOW_TYPE } from '../types/workflow-adapter';
 import { websocketService } from '@/services/websocketService';
 import { deleteLabelTx } from '@/bypassAcl/transactions/conversationLabelLifecycleService';
+import type { DbTx } from '@/database/db';
 
 export interface ConversationLabelDeleteImpact {
   label: {
@@ -32,7 +33,7 @@ export class ConversationLabelLifecycleError extends Error {
   }
 }
 
-type LabelLifecycleDbClient = typeof db | Prisma.TransactionClient;
+type LabelLifecycleDbClient = typeof db | DbTx;
 
 export class ConversationLabelLifecycleService {
   async getDeleteImpact(

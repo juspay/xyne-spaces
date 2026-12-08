@@ -10,6 +10,7 @@ import {
 import { mtlsMultipartUpload } from '@/src/utils/mtlsFileUpload';
 import { haptics } from '@/src/utils/haptics';
 import { buildAuthenticatedHeaders } from '@/src/services/authToken';
+import { encryptFieldsByRule } from '@/src/services/apiClient';
 import { API_BASE_URL } from '@/src/config';
 
 export interface ReportAttachment {
@@ -101,16 +102,18 @@ export function useReportIssue() {
     setIsSubmitting(true);
     try {
       const authHeaders = await buildAuthenticatedHeaders();
+      // The description is encrypted by the route's manifest rule, as the API client does.
+      const fields = await encryptFieldsByRule('/tickets', 'POST', {
+        title: trimmedTitle,
+        description: buildDescription(description),
+        tags: ['xyne-spaces-native', 'Support Ticket'],
+        fileMetadata: JSON.stringify(
+          attachments.map((_, i) => ({ fileIndex: i, hasThumbnail: false })),
+        ),
+      });
       await mtlsMultipartUpload({
         url: `${API_BASE_URL}/tickets`,
-        fields: {
-          title: trimmedTitle,
-          description: buildDescription(description),
-          tags: ['xyne-spaces-native', 'Support Ticket'],
-          fileMetadata: JSON.stringify(
-            attachments.map((_, i) => ({ fileIndex: i, hasThumbnail: false })),
-          ),
-        },
+        fields,
         files: attachments.map(a => ({ uri: a.uri, name: a.name, type: a.type })),
         headers: { ...authHeaders, 'x-support-ticket': 'true' },
         allowRepeatedFields: true,

@@ -1,4 +1,5 @@
-import { api, RecurringCallSeriesStatus } from '@xyne/shared';
+import { RecurringCallSeriesStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { invalidEditRequest, scheduleCallController } from '@/controllers/scheduleCallController';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
@@ -19,7 +20,7 @@ export const createRecurringSeries = controller(
   ({ body, user }) => scheduleCallController.createSeries(user!, body),
 );
 
-/** PATCH /calls/series/:seriesId: edit a series; title and time changes cascade to its SCHEDULED instances. */
+/** POST /calls/series/:seriesId/update: edit a series; title and time changes cascade to its SCHEDULED instances. */
 export const updateRecurringSeries = controller(
   api.calls.series.update,
   { invalidRequest: invalidEditRequest },

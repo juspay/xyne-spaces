@@ -1,7 +1,7 @@
 // backend/src/utils/urlUtils.ts
 import { config } from '@/config/env';
 import { NodeType, parse, type HTMLElement, type Node } from 'node-html-parser';
-import { stripAndDecodeHtml, trimSurroundingPunctuation } from '@xyne/shared';
+import { stripAndDecodeHtml, trimSurroundingPunctuation } from '@xyne/transform';
 
 /**
  * URL detection utilities
@@ -22,7 +22,7 @@ export {
   extractFirstUrl,
   stripAndDecodeHtml,
   URL_REGEX,
-} from '@xyne/shared';
+} from '@xyne/transform';
 
 export function canonicalizeMessageLink(candidate: string): string | null {
   const trimmed = candidate.trim();

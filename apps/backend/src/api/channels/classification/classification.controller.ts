@@ -1,5 +1,6 @@
 import type { z } from 'zod';
-import { api, AutoDraftMode } from '@xyne/shared';
+import { AutoDraftMode } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { AgentsConfig } from '@/agents/config';
 import { DatabaseClient } from '@/database/client';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';

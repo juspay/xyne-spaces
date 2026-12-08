@@ -6,7 +6,7 @@
  */
 
 import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
-import { findPrincipalForAgent } from "../lib/spaces-agent-client.js";
+import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -69,7 +69,6 @@ import { createTraceId, createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { EVENT_HEADER, type SpacesEvent } from "../lib/spaces-delegation.js";
-import { primeAgentAuthFromEvent } from "../lib/spaces-agent-client.js";
 import { publishLiveEvent } from "../lib/live-conversation-bus.js";
 import { deliverXyneAiFlow, resolveXyneAiCardTarget } from "../lib/flow-card-delivery.js";
 import { renderAgentProfileCard, renderAgentProfileListCard, renderAgentSummaryCard } from "../lib/agent-card-render.js";
@@ -995,7 +994,8 @@ async function forwardResult(
     if (publicSelfOrigins.includes(targetOrigin)) {
       try {
         const target = new URL(url);
-        const internal = new URL(CONFIG.spacesInternalUrl);
+        // a shared public host serves claw-auth under /claw: those paths stay on claw-auth, not the backend.
+        const internal = new URL(target.pathname.startsWith("/claw/") ? CONFIG.internalUrl : CONFIG.spacesInternalUrl);
         target.protocol = internal.protocol;
         target.host = internal.host;
         deliveryUrl = target.toString();
@@ -2078,16 +2078,12 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     log.info(`[webhook/result] mention-resolve gate: resolveMentions=${!!ctx.resolveMentions} bot=${!!ctx.bot} hasText=${!!forwardText.trim()} pending=${payload.pendingResponses?.length ?? 0} usedPending=${!resultWithCitations.trim() && !!forwardText.trim()} sessionId=${sessionId}`);
     if (ctx.resolveMentions && ctx.bot && forwardText.trim()) {
       try {
-        // Scope name resolution to the agent's workspace.
+        // Looked up as the agent in its workspace.
         const wsId = ctx.workspaceId ?? ctx.bot.workspaceId
           ?? (ctx.spacesAppUserId ? await getSpacesUserWorkspaceId(ctx.spacesAppUserId) : null);
-        const resolved = await resolveUnboundMentions(
-          forwardText,
-          buildSpacesMentionLookups({
-            token: await botBearer(ctx.bot),
-            ...(wsId ? { workspaceId: wsId } : {}),
-          }),
-        );
+        const resolved = wsId
+          ? await resolveUnboundMentions(forwardText, buildSpacesMentionLookups({ clawAgentId: ctx.bot.clawAgentId, workspaceId: wsId }))
+          : forwardText;
         forwardText = expandSpacesMentions(resolved);
       } catch (err) {
         log.warn(`mention resolution failed — forwarding raw text: ${errMsg(err)}`);
@@ -2764,19 +2760,15 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         })
       : null;
     const resolvePendingMentions = async (text: string): Promise<string> => {
-      const lookupToken = pendingSenderAuth?.agentToken ?? (ctx.bot ? await botBearer(ctx.bot).catch(() => "") : "");
-      if (!text.trim() || !lookupToken) return text;
+      const clawAgentId = ctx.bot?.clawAgentId ?? ctx.agentId;
+      if (!text.trim() || !clawAgentId) return text;
       try {
-        // Human sender's workspace if we have one, else the agent's own.
+        // Looked up as the agent in the run's workspace, else the agent's own.
         const wsId = pendingSenderAuth?.workspaceId ?? ctx.workspaceId
           ?? (ctx.spacesAppUserId ? await getSpacesUserWorkspaceId(ctx.spacesAppUserId) : null);
-        const resolved = await resolveUnboundMentions(
-          text,
-          buildSpacesMentionLookups({
-            token: lookupToken,
-            ...(wsId ? { workspaceId: wsId } : {}),
-          }),
-        );
+        const resolved = wsId
+          ? await resolveUnboundMentions(text, buildSpacesMentionLookups({ clawAgentId, workspaceId: wsId }))
+          : text;
         return expandSpacesMentions(resolved);
       } catch (err) {
         log.warn(`pending-response mention resolution failed — posting raw: ${errMsg(err)}`);
@@ -3277,12 +3269,8 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         workingNoteStripped: true,
       });
 
-      // Resolve the triggering human's Spaces session so prepareAgentResultForPosting
-      // can do name → userId lookups for plain `@Name` mentions the LLM emitted
-      // without brackets. Falls back to null on lookup failure — the prepare
-      // function gracefully skips resolution when senderSpacesToken is absent.
-      // The run's agent acting for the sender (on-behalf-of token); null when
-      // Spaces won't let it — same fallback as a missing session.
+      // The run's agent as its bot (its app token); null when Spaces won't let
+      // it — same fallback as a missing session.
       const senderAuth = await resolveAgentSpacesAuth({
         clawAgentId: ctx.agentId ?? (await clawAgentIdForSlug(ctx.agentSlug, ctx.agentOrgId)),
         userId: ctx.senderSpacesUserId ?? ctx.senderId,
@@ -3294,20 +3282,16 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       // too long, this swaps the body for a stub + a PDF attachment, which
       // forces the multipart code path even when the original agent didn't
       // emit any attachments.
-      // Headless run (no human sender) → scope name resolution to the agent's
-      // own workspace, derived from its app user. Skipped when a sender token
-      // exists (that path carries the human's workspace already).
-      const agentWsId = !senderAuth?.agentToken && ctx.spacesAppUserId
-        ? (ctx.workspaceId ?? await getSpacesUserWorkspaceId(ctx.spacesAppUserId))
-        : null;
+      // Bare @Name mentions are looked up as the posting agent in the run's workspace.
+      const postingAgentId = ctx.agentId ?? (await clawAgentIdForSlug(ctx.agentSlug, ctx.agentOrgId));
+      const postingWsId = senderAuth?.workspaceId ?? ctx.workspaceId
+        ?? (ctx.spacesAppUserId ? await getSpacesUserWorkspaceId(ctx.spacesAppUserId) : null);
       const prepared = await prepareAgentResultForPosting(
         agentResult,
         payload.attachments as OutgoingAttachment[] | undefined,
         {
           ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
-          ...(senderAuth?.agentToken ? { senderSpacesToken: senderAuth.agentToken } : {}),
-          ...(senderAuth?.workspaceId ? { senderWorkspaceId: senderAuth.workspaceId } : {}),
-          ...(agentWsId ? { agentWorkspaceId: agentWsId } : {}),
+          ...(postingAgentId && postingWsId ? { clawAgentId: postingAgentId, workspaceId: postingWsId } : {}),
         },
       );
 
@@ -4283,8 +4267,7 @@ router.post("/automation", requireSpacesService, async (req: Request, res: Respo
   const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
   const inWorkspace = [];
   for (const candidate of candidates) {
-    const principal = await findPrincipalForAgent(candidate.id, workspaceId).catch(() => null);
-    if (principal?.status === "ACTIVE") inWorkspace.push(candidate);
+    if (await findAgentInstall(candidate.id, workspaceId).catch(() => null)) inWorkspace.push(candidate);
   }
   const agent = inWorkspace[0];
   if (!agent) {
@@ -4972,27 +4955,27 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
   }
 }
 
-// ── Agent principals (Claw agents as first-party Spaces principals) ──────────
+// ── Claw agents (Spaces apps with an AGENT bot) ─────────────────────────────
 // Spaces delivers mentions / DMs for an agent's bot user here, with an event
-// token (x-spaces-event) it signed: names the sender (sub), the principal (pid),
-// and binds the exact body (bh). No per-app secret, and the user comes from the
-// token, never from the body alone.
-router.post("/agent/:principalId", async (req: Request, res: Response): Promise<void> => {
-  const principalId = req.params["principalId"];
-  if (typeof principalId !== "string" || !principalId) {
-    res.status(400).json({ success: false, error: "principalId is required" });
+// token (x-spaces-event) it signed: names the sender (sub), the agent's app
+// (app), and binds the exact body (bh). No app secret, and the user comes from
+// the token, never from the body alone.
+router.post("/app/:appId", async (req: Request, res: Response): Promise<void> => {
+  const appId = req.params["appId"];
+  if (typeof appId !== "string" || !appId) {
+    res.status(400).json({ success: false, error: "appId is required" });
     return;
   }
   const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
-  // One call does the whole door: signature, purpose, replay, principal and
-  // agent. It claims the jti, so nothing here may verify a second time.
+  // One call does the whole door: signature, purpose, replay, app and install.
+  // It claims the jti, so nothing here may verify a second time.
   const outcome = await actorFromSpacesEvent({
     eventHeader: req.headers[EVENT_HEADER],
-    principalId,
+    appId,
     rawBody,
   });
   if (outcome.kind === "refused") {
-    clog.warn(`[webhook/agent] event refused (${outcome.error}) principal=${principalId}`);
+    clog.warn(`[webhook/app] event refused (${outcome.error}) app=${appId}`);
     res.status(outcome.status).json({ success: false, error: outcome.error });
     return;
   }
@@ -5003,23 +4986,21 @@ router.post("/agent/:principalId", async (req: Request, res: Response): Promise<
   const payload = ((req.body ?? {}) as { payload?: { userId?: unknown; workspaceId?: unknown } }).payload ?? {};
   if ((payload.userId !== undefined && payload.userId !== ev.spacesUserId) ||
       (payload.workspaceId !== undefined && payload.workspaceId !== ev.workspaceId)) {
-    clog.warn(`[webhook/agent] body identity does not match the event token principal=${principalId}`);
+    clog.warn(`[webhook/app] body identity does not match the event token app=${appId}`);
     res.status(401).json({ success: false, error: "identity mismatch" });
     return;
   }
 
   // A purpose this surface does not run. handleWebhook would drop it on the same
-  // grounds (its eventType allowlist), so this answers as it always has; the auth
-  // exchange still happens because the token is still live proof.
+  // grounds (its eventType allowlist), so this answers as it always has.
   if (outcome.kind === "ignored") {
-    await primeAgentAuthFromEvent(ev);
     res.json({ success: true });
     return;
   }
 
   const agentRow = await prisma.agent.findUnique({ where: { id: outcome.clawAgentId } });
   if (!agentRow) {
-    clog.warn(`[webhook/agent] no claw agent for principal=${principalId} clawAgentId=${outcome.clawAgentId}`);
+    clog.warn(`[webhook/app] no claw agent for app=${appId} clawAgentId=${outcome.clawAgentId}`);
     res.status(404).json({ success: false, error: "Agent not found" });
     return;
   }
@@ -5028,11 +5009,9 @@ router.post("/agent/:principalId", async (req: Request, res: Response): Promise<
   res.locals["spacesEvent"] = ev;
   // Only a resolved sender yields an actor. Unattributed events go through with
   // none, so the run keeps LEAST_PRIVILEGE while the handler JIT-mirrors the
-  // user and answers exactly as it did before.
+  // user and answers exactly as it did before. Spaces auth is fetched on demand
+  // (getSpacesAuthForAgent) — the on-behalf-of priming is gone with principals.
   if (outcome.kind === "actor") res.locals["spacesActor"] = outcome.actor;
-  // The event is the live proof: exchange it now so the run's Spaces calls can
-  // act for the sender (on-behalf-of token + 2-hour renewal, shared via Redis).
-  await primeAgentAuthFromEvent(ev);
   return handleWebhook(req, res);
 });
 

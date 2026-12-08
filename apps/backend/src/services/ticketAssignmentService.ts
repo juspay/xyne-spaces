@@ -2,7 +2,7 @@ import { DatabaseClient } from '@/database/client';
 import { TicketStatusV2, UserResponsibility } from '@xyne/shared';
 import { evaluateAllRoles, evaluateAssignmentRule, evaluateRoleSlots, filterMappingsToChannelParticipants } from '@/utils/assignmentEngine';
 import { logger } from '@/utils/logger';
-import { syncUserWorkload } from '@/utils/workloadUtils';
+import { syncUserWorkload, syncWorkloadForUsers } from '@/utils/workloadUtils';
 import { repositories } from '@/database/repositories';
 import { userResponsibilityFromRoleId, roleIdFromEnum } from '@/utils/roleFrameworkUtils';
 
@@ -326,7 +326,7 @@ export class TicketAssignmentService {
       // otherwise accumulate stale rows for the same roleId.
       const existingAssignment = await prisma.ticketAssignment.findFirst({
         where: { ticketId, roleId },
-        select: { id: true },
+        select: { id: true, userId: true },
       });
       const userResponsibility = await userResponsibilityFromRoleId(roleId);
       const data = {
@@ -343,7 +343,13 @@ export class TicketAssignmentService {
             data: { userId, ...(userResponsibility ? { userResponsibility } : {}) },
           })
         : await prisma.ticketAssignment.create({ data });
-      await syncUserWorkload(userId, userGroupId, boardId, createdBy);
+      // A slot that changes hands also takes the ticket off the previous holder's workload.
+      await syncWorkloadForUsers(
+        [userId, existingAssignment?.userId].filter((id): id is string => Boolean(id)),
+        userGroupId,
+        boardId,
+        createdBy,
+      );
       logger.info(`[ROLE-DRIVEN-ASSIGN] Assigned roleId=${roleId} → ${userId} for ticket ${ticketId}`);
       return { userId, assignmentId: assignment.id };
     };

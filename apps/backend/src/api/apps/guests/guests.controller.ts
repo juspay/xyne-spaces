@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { appPermission } from '@/apps/access';
 import { type AppCaller, ContractError, controller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';

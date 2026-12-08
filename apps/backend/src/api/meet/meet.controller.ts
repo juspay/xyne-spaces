@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
 import { insertMeetCallbackSummaryMessage } from '@/bypassAcl/callServices';
 import { meetCallbackController } from '@/controllers/meetCallbackController';

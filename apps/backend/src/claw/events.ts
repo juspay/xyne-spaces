@@ -1,24 +1,26 @@
 /**
- * Spaces → Claw events for agent principals (mentions, DMs, automation runs).
+ * Spaces → Claw events for Claw agents (apps with an AGENT bot, claw/agentApps.ts): mentions,
+ * DMs, card clicks.
  *
- * Replaces the app webhook (per-app HMAC secret + userId in the body): each
- * event carries an event token signed by Spaces that names the sender as `sub`
- * and binds the exact body (`bh` = SHA-256 of the body, hex). claw-auth
- * verifies it with Spaces' public key, checks the hash, and takes the user from
- * the token — never from the body.
+ * Instead of the app webhook (HMAC with the app's signing secret, userId in the body), each
+ * event carries an event token signed by Spaces that names the sender as `sub` and binds the
+ * exact body (`bh` = SHA-256 of the body, hex). claw-auth verifies it with Spaces' public key,
+ * checks the hash, and takes the user from the token — never from the body. Normal apps keep
+ * the HMAC webhook.
  *
  * Header `x-spaces-event: <JWT>`, typ "claw-event+jwt",
- * claims { iss "xyne-spaces", aud "xyne-claw-auth", sub, ws, pid, prp "event:<type>", bh, iat, exp (+5 min), jti }.
+ * claims { iss "xyne-spaces", aud "xyne-claw-auth", sub, ws, app, prp "event:<type>", bh, iat, exp (+5 min), jti }.
  */
 
 import { createHash, randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { runAsSystem } from '@/database/tenant/context';
+import { withWorkspaceScope } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 import type { BaseAppEvent } from '@/apps/types';
 import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, SPACES_ISSUER, signSpacesJwt } from './jwt';
-import { PRINCIPAL_ACTIVE, type PrincipalView } from './principals';
+import { UserStatus, UserType } from '@xyne/shared';
+import type { AgentInstall } from './agentApps';
 import { runApprovalFor } from './runApproval';
 
 export const CLAW_EVENT_HEADER = 'x-spaces-event';
@@ -26,21 +28,19 @@ export { CLAW_EVENT_TYP };
 const EVENT_TOKEN_LIFETIME_SECONDS = 300;
 const DISPATCH_TIMEOUT_MS = 15_000;
 
-/** Active agent principals whose bot user is among `userIds`. */
-export async function agentPrincipalsForUsers(userIds: string[]): Promise<PrincipalView[]> {
+/**
+ * Active Claw agents whose bot user is among `userIds`: a recipient fan-out, so it reads for the
+ * sender's workspace (withWorkspaceScope), not as the sender.
+ */
+export async function agentInstallsForUsers(userIds: string[]): Promise<AgentInstall[]> {
   if (userIds.length === 0) return [];
-  const rows = await runAsSystem(() =>
-    db.clawAgentPrincipal.findMany({ where: { botUserId: { in: userIds }, status: PRINCIPAL_ACTIVE, revokedAt: null } })
+  const rows = await withWorkspaceScope(() =>
+    db.installedApps.findMany({
+      where: { userId: { in: userIds }, user: { userType: UserType.AGENT, status: UserStatus.ACTIVE } },
+      select: { id: true, appId: true, userId: true, user: { select: { workspaceId: true } } },
+    })
   );
-  return rows.map((p) => ({
-    id: p.id,
-    workspaceId: p.workspaceId,
-    orgId: p.orgId,
-    clawAgentId: p.clawAgentId,
-    name: p.name,
-    botUserId: p.botUserId,
-    status: p.status,
-  }));
+  return rows.map((r) => ({ appId: r.appId, installedAppId: r.id, botUserId: r.userId, workspaceId: r.user.workspaceId }));
 }
 
 export function bodyHash(body: string): string {
@@ -48,16 +48,16 @@ export function bodyHash(body: string): string {
 }
 
 /** Event token for `body`, or undefined when Spaces has no signing key. */
-export function mintEventToken(args: { principal: PrincipalView; senderUserId?: string; eventType: string; body: string }): string | undefined {
+export function mintEventToken(args: { agent: AgentInstall; senderUserId?: string; eventType: string; body: string }): string | undefined {
   const now = Math.floor(Date.now() / 1000);
   return signSpacesJwt(
     {
       iss: SPACES_ISSUER,
       aud: CLAW_AUTH_AUDIENCE,
       // A system event with no human sender is attributed to the agent's own bot user.
-      sub: args.senderUserId || args.principal.botUserId,
-      ws: args.principal.workspaceId,
-      pid: args.principal.id,
+      sub: args.senderUserId || args.agent.botUserId,
+      ws: args.agent.workspaceId,
+      app: args.agent.appId,
       prp: `event:${args.eventType}`,
       bh: bodyHash(args.body),
       iat: now,
@@ -68,15 +68,15 @@ export function mintEventToken(args: { principal: PrincipalView; senderUserId?: 
   );
 }
 
-/** claw-auth endpoint for an agent principal (internal, trusted-config URL). */
-export function agentEventUrl(principalId: string): string {
+/** claw-auth endpoint for a Claw agent's events (internal, trusted-config URL). */
+export function agentEventUrl(appId: string): string {
   const base = (config.xyneClaw.authUrl || '').replace(/\/+$/, '');
-  return `${base}/claw/api/v1/webhook/agent/${encodeURIComponent(principalId)}`;
+  return `${base}/claw/api/v1/webhook/app/${encodeURIComponent(appId)}`;
 }
 
-/** Deliver one event to one agent principal. Returns the HTTP status and parsed body. */
+/** Deliver one event to one Claw agent. Returns the HTTP status and parsed body. */
 export async function dispatchAgentEvent(
-  principal: PrincipalView,
+  agent: AgentInstall,
   event: BaseAppEvent
 ): Promise<{ status: number; body: unknown }> {
   const payload = event.payload as unknown as Record<string, unknown>;
@@ -84,13 +84,13 @@ export async function dispatchAgentEvent(
   // The sender's approval for the run this event starts (claw/runApproval.ts), signed with the body.
   const approval = senderUserId && typeof payload?.messageId === 'string' ? await runApprovalFor(payload.messageId, senderUserId) : undefined;
   const body = JSON.stringify(approval ? { ...event, payload: { ...payload, clawRunApproval: approval } } : event);
-  if (typeof payload?.workspaceId === 'string' && payload.workspaceId !== principal.workspaceId) {
-    throw new Error('event workspace does not match the agent principal');
+  if (typeof payload?.workspaceId === 'string' && payload.workspaceId !== agent.workspaceId) {
+    throw new Error('event workspace does not match the agent');
   }
-  const token = mintEventToken({ principal, ...(senderUserId ? { senderUserId } : {}), eventType: String(event.eventType), body });
+  const token = mintEventToken({ agent, ...(senderUserId ? { senderUserId } : {}), eventType: String(event.eventType), body });
   if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent events');
 
-  const response = await fetch(agentEventUrl(principal.id), {
+  const response = await fetch(agentEventUrl(agent.appId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Source': 'XyneSpaces' },
     body,
@@ -105,14 +105,14 @@ export async function dispatchAgentEvent(
   } catch {
     /* keep raw text */
   }
-  logger.info('[ClawAgents] event delivered', { principalId: principal.id, eventType: event.eventType, status: response.status });
+  logger.info('[ClawAgents] event delivered', { appId: agent.appId, eventType: event.eventType, status: response.status });
   return { status: response.status, body: parsed };
 }
 
 /** claw-auth endpoint for a click on a flow card an agent posted. */
-export function agentFlowActionUrl(principalId: string): string {
+export function agentFlowActionUrl(appId: string): string {
   const base = (config.xyneClaw.authUrl || '').replace(/\/+$/, '');
-  return `${base}/claw/api/v1/flow/agent/${encodeURIComponent(principalId)}/action`;
+  return `${base}/claw/api/v1/flow/app/${encodeURIComponent(appId)}/action`;
 }
 
 /**
@@ -121,10 +121,10 @@ export function agentFlowActionUrl(principalId: string): string {
  * user who clicked (`sub`) and binding the body. Returns the raw response so
  * the caller handles errors and the next screen exactly as for apps.
  */
-export async function postAgentFlowAction(principal: PrincipalView, clickingUserId: string, body: string): Promise<globalThis.Response> {
-  const token = mintEventToken({ principal, senderUserId: clickingUserId, eventType: 'flow_action', body });
+export async function postAgentFlowAction(agent: AgentInstall, clickingUserId: string, body: string): Promise<globalThis.Response> {
+  const token = mintEventToken({ agent, senderUserId: clickingUserId, eventType: 'flow_action', body });
   if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent flow actions');
-  return fetch(agentFlowActionUrl(principal.id), {
+  return fetch(agentFlowActionUrl(agent.appId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Xyne-Event': 'flow_action', 'X-Source': 'XyneSpaces' },
     body,

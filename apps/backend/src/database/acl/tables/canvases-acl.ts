@@ -1,8 +1,9 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getGuestAccessibleCanvasIds, isGuestContext } from './channel-access-helper'
 import { getUserGroupIds } from './user-group-helper'
 import { connectReachWhere } from '../../connectGroup'
+import type { Db } from '@/database/db';
 
 /**
  * Non-guest reads are scoped to workspace + reachable canvases:
@@ -14,7 +15,7 @@ export class CanvasesACL extends BaseQueryACL<
   Prisma.CanvasWhereInput,
   Prisma.CanvasUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

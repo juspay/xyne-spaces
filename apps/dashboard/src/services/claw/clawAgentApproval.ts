@@ -19,10 +19,14 @@ const MENTION = /<span\b[^>]*\bdata-user-id=["']([^"']+)["'][^>]*>/g;
 
 /** Whether `html` mentions an agent. */
 async function mentionsAgent(zero: Zero, html: string): Promise<boolean> {
-  const ids = [...new Set([...html.matchAll(MENTION)].map(m => m[1]).filter((id): id is string => !!id))];
+  const ids = [
+    ...new Set([...html.matchAll(MENTION)].map(m => m[1]).filter((id): id is string => !!id)),
+  ];
   if (ids.length === 0) return false;
   // `complete`: from the server when not synced yet (an agent's bot user often isn't).
-  const users = await Promise.all(ids.map(userId => zero.run(queries.getUserById({ userId }), { type: 'complete' })));
+  const users = await Promise.all(
+    ids.map(userId => zero.run(queries.getUserById({ userId }), { type: 'complete' })),
+  );
   return users.some(u => u?.userType === UserType.AGENT);
 }
 

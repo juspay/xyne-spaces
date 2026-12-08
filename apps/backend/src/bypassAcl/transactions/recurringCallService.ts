@@ -6,11 +6,10 @@ import { scheduledCallNotificationService } from '@/services/scheduledCallNotifi
 import { addHHMMDuration } from '@/utils/dateUtils';
 import { logger } from '@/utils/logger';
 import { CallStatus, RecurringCallSeriesStatus } from '@xyne/shared';
-import { PrismaClient, Prisma } from '@prisma/client';
 import { countFutureScheduledInstances, findLastScheduledInstance, findExistingInstanceAt, findNextScheduledInstance, findCallParticipantUserIds } from '@/bypassAcl/transactions/scheduledCallRepository';
+import type { Db, DbTx } from '@/database/db';
 
-
-export function replenishInstanceBufferTx(db: PrismaClient, seriesId: string, self: RecurringCallService) {
+export function replenishInstanceBufferTx(db: Db, seriesId: string, self: RecurringCallService) {
   return transaction(['Call', 'CallParticipant', 'Channel', 'RecurringCallParticipant', 'RecurringCallSeries'], 'replenishInstanceBuffer: series read, future-instance counts and new buffered instances must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const series = await repositories.recurringCallSeries.findById(seriesId, tx);
 
@@ -82,7 +81,7 @@ export function replenishInstanceBufferTx(db: PrismaClient, seriesId: string, se
     logger.info(`Replenished buffer for series ${seriesId}: created ${createdCount} instances (${scheduledCount} → ${scheduledCount + createdCount})`);
   });
 }
-export function regenerateFutureInstancesTx(db: PrismaClient, scheduledInstanceIds: string[], series: RecurringSeriesShape, fromDate: Date, self: RecurringCallService, callIds: string[]) {
+export function regenerateFutureInstancesTx(db: Db, scheduledInstanceIds: string[], series: RecurringSeriesShape, fromDate: Date, self: RecurringCallService, callIds: string[]) {
   return transaction(['Call', 'CallParticipant', 'Channel', 'RecurringCallParticipant', 'RecurringCallSeries'], 'regenerateFutureInstances: cancelling old instances and creating replacement instances must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     // Mark scheduled instances as CANCELLED (soft-delete)
     if (scheduledInstanceIds.length > 0) {
@@ -108,7 +107,7 @@ export function regenerateFutureInstancesTx(db: PrismaClient, scheduledInstanceI
     callIds.push(...newCallIds);
   });
 }
-export function scheduleJobsForNextInstanceTx(db: PrismaClient, seriesId: string, currentInstanceEndsAt: Date) {
+export function scheduleJobsForNextInstanceTx(db: Db, seriesId: string, currentInstanceEndsAt: Date) {
   return transaction(['Call', 'CallParticipant', 'RecurringCallSeries'], 'scheduleJobsForNextInstance: series, next-instance and participant reads for job scheduling must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const series = await repositories.recurringCallSeries.findById(seriesId, tx);
 
@@ -145,7 +144,9 @@ export function scheduleJobsForNextInstanceTx(db: PrismaClient, seriesId: string
       await scheduledCallNotificationService.scheduleCallReminder(
         nextInstance.id,
         nextInstance.externalId,
-        nextInstance.title || series.title,
+        // Bull job data carries no sealed text (Call.title is sealed): the job re-reads the call
+        // by id, and its title field is only logged ('Scheduled Call' stands in).
+        '',
         nextInstance.startsAt!,
         participantUserIds,
       );
@@ -163,12 +164,12 @@ export function scheduleJobsForNextInstanceTx(db: PrismaClient, seriesId: string
     }
   });
 }
-export function cancelSeriesTx(db: PrismaClient, seriesId: string, now: Date) {
+export function cancelSeriesTx(db: Db, seriesId: string, now: Date) {
   return transaction(['Call', 'RecurringCallSeries'], 'cancelSeries: future-instance cancellation and series status update must commit atomically; tx is not ACL-wrapped', db, async (tx) =>
     repositories.scheduledCalls.cancelSeries({ seriesId, now, tx }),
   );
 }
-export function deleteSeriesTx(db: PrismaClient, seriesId: string) {
+export function deleteSeriesTx(db: Db, seriesId: string) {
   return transaction(['Call', 'RecurringCallSeries'], 'deleteSeries: scheduled-instance cancellation and series status update must commit atomically; tx is not ACL-wrapped', db, async (tx) =>
     repositories.scheduledCalls.deleteSeries({ seriesId, tx }),
   );
@@ -179,7 +180,7 @@ export function deleteSeriesTx(db: PrismaClient, seriesId: string) {
    * Only notifies participants for the first upcoming instance (to avoid notification spam).
    * Returns array of created call IDs.
    */
-export async function createInstancesForDateRange(self: RecurringCallService, series: RecurringSeriesShape, fromDate: Date, toDate: Date, tx: Prisma.TransactionClient, callUpdatesChannel?: string | null): Promise<string[]> {
+export async function createInstancesForDateRange(self: RecurringCallService, series: RecurringSeriesShape, fromDate: Date, toDate: Date, tx: DbTx, callUpdatesChannel?: string | null): Promise<string[]> {
     const occurrences = self.getOccurrencesInRange(series, fromDate, toDate);
     const callIds: string[] = [];
 

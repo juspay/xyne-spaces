@@ -1,5 +1,4 @@
 import {
-  api,
   CallOrigin,
   CallStatus,
   CallType,
@@ -11,6 +10,7 @@ import {
   RingStatus,
   SUPPORTED_TRANSCRIPT_LANGUAGES,
 } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { TrackSource } from 'livekit-server-sdk';
 import { v4 as uuidv4 } from 'uuid';
 import { hideCallTx } from '@/bypassAcl/transactions/callController';
@@ -359,7 +359,7 @@ export const getCallChatHistory = controller(api.calls.call.chatHistory, async (
   }
 });
 
-/** PATCH /calls/:callId/labels: the call's labels (the call's audience; recordings use /recordings/:callId). */
+/** POST /calls/:callId/labels: the call's labels (the call's audience; recordings use /recordings/:callId). */
 export const updateCallLabels = controller(
   api.calls.call.labels,
   { invalidRequest: firstIssue },
@@ -687,7 +687,8 @@ export const renameCallRecording = controller(
 
       const updated = await repositories.callRecordings.rename(recording.id, name);
       // Keep the recording's attachment filename in sync with the new name.
-      void callRecordingService.updateRecordingFilename(call.externalId, call.title || updated.name || 'Recording');
+      // The title is sealed: it goes as it is; an empty one falls back inside the composed filename.
+      void callRecordingService.updateRecordingFilename(call.externalId, call.title ?? updated.name ?? 'Recording');
 
       return { success: true as const, recording: { id: updated.id, name: updated.name } };
     } catch (error) {
@@ -762,7 +763,8 @@ export const updateMeetingStatus = controller(
       if (call.createdByUserId !== userId) {
         const responder = await repositories.users.findById(userId);
         const responderName = responder?.displayName || responder?.name || responder?.email || 'A participant';
-        const callName = call.title || 'Scheduled Call';
+        // The call title is sealed and stays out of notification text.
+        const callName = 'the scheduled call';
         const wholeSeries = isSeries && call.recurringSeriesId;
 
         let notificationTitle = '';

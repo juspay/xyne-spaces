@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import {
   OrgLLMServiceAccountPurpose,
   isHumanApplied,
@@ -7,10 +6,16 @@ import {
   type AppliedTag,
   type ThreadTypeEntry,
 } from '@xyne/shared';
+import { type ThreadTypeCitation } from '@xyne/transform';
+import { derive } from '@xyne/spec';
+import { readFacts } from '@/database/readFacts';
+import { chatCompletionFacts } from '@/services/llm/llmTransport';
+import { sealedJson, shaped, type ShapedSealed } from '@/services/llm/sealedPrompt';
+import type { SealedChatMessage } from '@/services/encryption/egress';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { logLLMCallStart, logLLMError, logLLMSuccess } from '@/agents/agentLogger';
+import { logLLMCallStart, logLLMError } from '@/agents/agentLogger';
 import {
   orgLLMCredentialService,
   type OrgLLMCredential,
@@ -50,12 +55,19 @@ const DM_SCOPES = new Set(['DM', 'GROUP_DM']);
 /** A ticket description can be pages long; the opening is where the intent lives. */
 const TICKET_DESCRIPTION_LIMIT = 1000;
 
-const stripHtml = (html: string): string =>
-  html
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+/**
+ * A message body or ticket description for the input: sealed, its HTML stripped inside the
+ * compose that builds the JSON (never here).
+ */
+const strippedText = (value: Parameters<typeof shaped>[0], maxLength?: number): ShapedSealed =>
+  shaped(value, { steps: ['stripHtml'], ...(maxLength !== undefined ? { maxLength } : {}) });
+
+/** Which of these sealed bodies have visible text (a fact): empty ones are not sent. */
+async function withText<T extends { content: Parameters<typeof shaped>[0] }>(rows: T[], workspaceId: string): Promise<T[]> {
+  if (rows.length === 0) return rows;
+  const facts = await readFacts('Message', rows, { content: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
+  return rows.filter((_, index) => facts[index]?.content?.textIsEmpty === false);
+}
 
 export interface ClassifyThreadResult {
   tagged: number;
@@ -220,14 +232,14 @@ export async function classifyAndTagThread(conversationId: string): Promise<Clas
 
   // Every message is offered as context: the model is classifying the thread, and it needs
   // the whole thing to pick which messages are the evidence for each type.
-  const threadMessages: ClassifierMessage[] = messages
-    .map(m => ({
-      id: m.messageId,
-      text: stripHtml(m.content ?? ''),
-      author_display_name: m.sender?.name ?? 'Unknown',
-      timestamp_iso: m.createdAt.toISOString(),
-    }))
-    .filter(m => m.text.length > 0);
+  // Bodies are sealed: messages with no visible text (a fact) are left out, as before.
+  const threadMessages: ClassifierMessage[] = (await withText(messages, channel.workspaceId)).map(m => ({
+    id: m.messageId,
+    text: strippedText(m.content),
+    author_display_name: m.sender?.name ?? 'Unknown',
+    timestamp_iso: m.createdAt.toISOString(),
+  }));
+  const precedingWithText = await withText(precedingMessages, channel.workspaceId);
 
   if (threadMessages.length < MIN_THREAD_SIZE && !ticket) {
     return { tagged: 0, skipped: 'thread-too-short' };
@@ -263,18 +275,16 @@ export async function classifyAndTagThread(conversationId: string): Promise<Clas
       // as evidence — a citation is written back onto the message, and tagging someone
       // else's unrelated DM line would be wrong and would surface as a stray evidence chip.
       ...(precedingMessages.length > 0 && {
-        preceding_messages: precedingMessages
-          .map(m => ({
-            text: stripHtml(m.content ?? ''),
-            author_display_name: m.sender?.name ?? 'Unknown',
-            timestamp_iso: m.createdAt.toISOString(),
-          }))
-          .filter(m => m.text.length > 0),
+        preceding_messages: precedingWithText.map(m => ({
+          text: strippedText(m.content),
+          author_display_name: m.sender?.name ?? 'Unknown',
+          timestamp_iso: m.createdAt.toISOString(),
+        })),
       }),
       ...(ticket && {
         ticket: {
           title: ticket.title,
-          description: stripHtml(ticket.description).slice(0, TICKET_DESCRIPTION_LIMIT),
+          description: strippedText(ticket.description, TICKET_DESCRIPTION_LIMIT),
         },
       }),
     },
@@ -450,69 +460,61 @@ const REQUEST_TIMEOUT_MS = 300_000;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
- * One LiteLLM /chat/completions call. A plain fetch rather than an agent framework — this
- * is single-shot with no tools, and going direct is what lets us set the params below.
- * Mirrors services/entityExtraction/entityLlmClient.ts against the same endpoint.
+ * One chat-completions call, single-shot with no tools, through chatCompletion (the input
+ * holds sealed message bodies). Temperature 0, and glm's <think> trace off (entity extraction
+ * went 45s -> 7.7s); a 429 is retried with backoff, since the key's parallel-request limit is
+ * shared with entity extraction.
  */
 async function callLiteLLM(
   credential: OrgLLMCredential,
   model: string,
-  messages: Array<{ role: string; content: string }>,
-): Promise<string> {
-  const url = `${credential.baseUrl.replace(/\/$/, '')}/chat/completions`;
-
-  // Disabling glm's <think> trace took entity extraction 45s -> 7.7s. Gated on the model:
-  // OpenAI 400s on unrecognised body params.
+  messages: SealedChatMessage[],
+  workspaceId: string,
+): Promise<ThreadTypeCitation[] | null> {
+  // OpenAI 400s on unrecognised body params, so the toggle is gated on the model.
   const supportsThinkingToggle = /glm/i.test(model);
 
   // agentLogger's direct-call entry points, so this reads like every other agent in logs.
   logLLMCallStart(AGENT_NAME, model, 'ORG_LITELLM_SERVICE_ACCOUNT');
 
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${credential.apiKey}`,
-      },
-      body: JSON.stringify({
+    try {
+      // The reply is never opened here: the extractor parses it into thread types and ids.
+      const { facts } = await chatCompletionFacts({
+        credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
         model,
         messages,
+        workspaceId,
         // Classification wants determinism, not variety.
-        temperature: 0,
-        ...(supportsThinkingToggle && { chat_template_kwargs: { enable_thinking: false } }),
-      }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-
-    if (response.status === 429 && attempt < RATE_LIMIT_MAX_RETRIES) {
-      // Exponential backoff with jitter: 1.5s, 3s, 6s, ... capped at 30s.
-      const waitMs = Math.min(30_000, 1500 * 2 ** attempt) + Math.floor(Math.random() * 500);
-      logger.warn(`${TAG} Rate limited, backing off`, { attempt: attempt + 1, waitMs, model });
-      await response.body?.cancel();
-      await sleep(waitMs);
-      continue;
-    }
-
-    if (!response.ok) {
-      const body = (await response.text()).slice(0, 500);
-      const error = new Error(`LiteLLM error: ${response.status} ${body}`);
+        options: {
+          temperature: 0,
+          ...(supportsThinkingToggle && { chat_template_kwargs: { enable_thinking: false } }),
+        },
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        operation: AGENT_NAME,
+      }, 'threadTypes');
+      const citations = facts.threadTypeCitations ?? null;
+      logger.info(`[${AGENT_NAME}] Success`, { threadTypes: citations?.length ?? 0 });
+      return citations;
+    } catch (error) {
+      const rateLimited = error instanceof Error && error.message.endsWith('answered 429');
+      if (rateLimited && attempt < RATE_LIMIT_MAX_RETRIES) {
+        // Exponential backoff with jitter: 1.5s, 3s, 6s, ... capped at 30s.
+        const waitMs = Math.min(30_000, 1500 * 2 ** attempt) + Math.floor(Math.random() * 500);
+        logger.warn(`${TAG} Rate limited, backing off`, { attempt: attempt + 1, waitMs, model });
+        await sleep(waitMs);
+        continue;
+      }
       logLLMError(AGENT_NAME, error);
       throw error;
     }
-
-    const data = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = data.choices?.[0]?.message?.content ?? '';
-    logLLMSuccess(AGENT_NAME, content);
-    return content;
   }
 }
 
 interface ClassifierMessage {
   id: string;
-  text: string;
+  /** The sealed body, HTML stripped inside the compose that builds the input. */
+  text: ShapedSealed;
   author_display_name: string;
   timestamp_iso: string;
 }
@@ -527,7 +529,7 @@ interface ClassifierInput {
    */
   preceding_messages?: Omit<ClassifierMessage, 'id'>[];
   /** Present when the thread was turned into a ticket. */
-  ticket?: { title: string; description: string };
+  ticket?: { title: string; description: ShapedSealed };
 }
 
 /** One thread type the model returned, with the messages it says justify it. */
@@ -545,25 +547,8 @@ interface Classification {
 /** No more than this many citations per type, matching what the prompt asks for. */
 const MAX_SOURCES_PER_TYPE = 3;
 
-// Lenient on purpose: the model's raw shape is untrusted. Anything unrecognised is dropped
-// rather than failing the whole job. Both the current object form and a bare list of names
-// are accepted — a smaller model asked for objects will sometimes answer with strings.
-const RawTypeSchema = z.union([
-  z.string(),
-  z.object({
-    name: z.string().nullish(),
-    // Tolerate a bare string as well as an array: models collapse single-element arrays
-    // even when the schema asks for one.
-    sourceMessageIds: z.union([z.string(), z.array(z.string())]).nullish(),
-  }),
-]);
-
-const RawOutputSchema = z.object({
-  threadTypes: z.union([RawTypeSchema, z.array(RawTypeSchema)]).nullish(),
-});
-
-const asArray = <T,>(value: T | T[] | null | undefined): T[] =>
-  Array.isArray(value) ? value : value == null ? [] : [value];
+// The model's raw shape (a list of { name, sourceMessageIds } or bare names) is read by the
+// threadTypeCitations extractor, leniently: anything unrecognised is dropped there.
 
 /**
  * Coerce onto the closed vocabulary. Near-misses (case, hyphens, whitespace) are worth
@@ -607,16 +592,21 @@ async function classifyThread(
     throw new Error('LiteLLM credentials are not configured for this organization');
   }
 
-  const output = await callLiteLLM(credential, modelName, [
-    { role: 'system', content: buildClassifierPrompt(vocabulary) },
-    { role: 'user', content: JSON.stringify(input, null, 2) },
-  ]);
+  // The input holds sealed bodies: its JSON is built by a compose, sent as one sealed part.
+  const userInput = await sealedJson(input, { workspaceId, indent: 2 });
+  const output = await callLiteLLM(
+    credential,
+    modelName,
+    [
+      { role: 'system', content: buildClassifierPrompt(vocabulary) },
+      { role: 'user', content: userInput },
+    ],
+    workspaceId,
+  );
 
-  // Strip reasoning blocks and pull the first JSON object out — models wrap output in
-  // prose or fences no matter how firmly the prompt says not to.
-  const cleaned = output.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-  const parsed = RawOutputSchema.parse(JSON.parse(jsonMatch ? jsonMatch[0] : cleaned));
+  // The extractor pulled the JSON out of the reply (reasoning blocks and prose dropped) and
+  // normalised the names; null when the reply held no JSON object.
+  if (output === null) throw new Error('Message classifier reply held no JSON object');
 
   // Only ids that were actually sent. Blocks a hallucinated citation, which would otherwise
   // become a Prisma update against a message that does not exist.
@@ -626,24 +616,24 @@ async function classifyThread(
   const threadTypes: ClassifiedType[] = [];
   const seen = new Set<string>();
 
-  for (const raw of asArray(parsed.threadTypes)) {
-    const rawName = typeof raw === 'string' ? raw : raw.name;
+  for (const raw of output) {
+    const rawName = raw.name;
     const name = coerce(rawName, validThreadTypes);
     if (!name) {
-      logger.warn('[MessageClassifier] Unusable thread type; dropping', { returned: rawName });
+      logger.warn('[MessageClassifier] Unusable thread type; dropping', { returnedChars: String(rawName ?? '').length });
       continue;
     }
     // A model asked for several types will sometimes repeat one; first citation wins.
     if (seen.has(name)) continue;
     seen.add(name);
 
-    const cited = typeof raw === 'string' ? [] : asArray(raw.sourceMessageIds);
+    const cited = raw.sourceMessageIds;
     const sourceMessageIds = [...new Set(cited)]
       .filter(id => {
         if (sentIds.has(id)) return true;
         logger.warn('[MessageClassifier] Type cited an unknown message id; dropping citation', {
           type: name,
-          returned: id,
+          returnedIdChars: String(id).length,
         });
         return false;
       })
@@ -654,7 +644,7 @@ async function classifyThread(
 
   if (threadTypes.length === 0) {
     logger.warn('[MessageClassifier] Model returned no usable thread type', {
-      returned: parsed.threadTypes,
+      returnedCount: output.length,
     });
   }
 

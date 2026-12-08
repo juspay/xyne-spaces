@@ -1,0 +1,691 @@
+// Every extractor: plaintext -> facts. runExtractors runs the ones a request names; the fact names
+// and output types are in @xyne/spec (core/extractors.ts). Helpers shared with compose and the
+// clients are in utils/.
+import { type ExtractorGroups, EXTRACTORS, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts } from '@xyne/spec';
+import { bytesToHex, utf8ToBytes, hexToBytes } from '@noble/hashes/utils';
+import { isHeicAttachment } from './utils/heic.js';
+import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
+import { extractAllMentions, stripCodeRegions } from './utils/mentionParser.js';
+import { keptExtensionOf } from './utils/sdlc.js';
+import { parseSlashCommandArtifactMessage } from './utils/slashCommandArtifact.js';
+import { getMessageContentLength } from './utils/messageContent.js';
+import { parseParentMessageMd, resolveConversationAnchorType } from './utils/activityMetadataParser.js';
+import { findSlackIdsInText } from './utils/slack/flow.js';
+import { collectShortcodeNames } from './utils/customEmoji.js';
+import { normalizeTextForHash } from './utils/formEntityValueColumns.js';
+import { hmac } from '@noble/hashes/hmac';
+import { sha256 } from '@noble/hashes/sha2';
+
+// ─── run / table ─────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The parsers the facts come from, each run at most once per text however many of its facts
+ * are asked for, plus the raw text for single-step facts.
+ */
+type Groups = { [G in keyof ExtractorGroups]: () => ExtractorGroups[G] } & { readonly raw: string };
+
+function groupsFor(text: string): Groups {
+  const memo: Partial<ExtractorGroups> = {};
+  return {
+    mentions: () => (memo.mentions ??= extractMentions(text)),
+    links: () => (memo.links ??= extractLinks(text)),
+    command: () => (memo.command === undefined ? (memo.command = extractCommand(text)) : memo.command),
+    text: () => (memo.text ??= extractText(text)),
+    forwarded: () => (memo.forwarded ??= extractForwardedRefs(text)),
+    raw: text,
+  };
+}
+
+/**
+ * One function per fact, typed against ExtractorOutput: a name in EXTRACTORS without a
+ * function here, or a function returning the wrong type, does not compile.
+ */
+const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] } = {
+  userIds: g => g.mentions().userIds,
+  groupIds: g => g.mentions().groupIds,
+  handles: g => g.mentions().handles,
+  mentionsChannel: g => g.mentions().channel,
+  mentionsHere: g => g.mentions().here,
+  allUrls: g => g.links().all,
+  firstUrl: g => g.links().first,
+  prLinks: g => g.links().pr,
+  meetLinks: g => g.links().meet,
+  isBotCommand: g => g.command()?.isBot ?? false,
+  commandName: g => g.command()?.name ?? null,
+  commandArgs: g => g.command()?.args ?? null,
+  textLength: g => g.text().length,
+  textIsEmpty: g => g.text().isEmpty,
+  rawLength: g => g.raw.length,
+  flowJsonPresent: g => extractFlowJsonPresent(g.raw),
+  forwardedMessageId: g => g.forwarded().messageId,
+  forwardedConversationId: g => g.forwarded().conversationId,
+  forwardedChannelId: g => g.forwarded().channelId,
+  forwardedSenderId: g => g.forwarded().senderId,
+  fileExtension: g => extractFileExtension(g.raw),
+  isHeic: g => extractIsHeic(g.raw),
+  spanMentionUserIds: g => extractAllMentions(g.raw).userIds,
+  fileExtensionAsIs: g => keptExtensionOf(g.raw),
+  spanMentionGroupIds: g => extractAllMentions(g.raw).groupIds,
+  slashArtifactCommand: g => parseSlashCommandArtifactMessage(g.raw)?.definition.command ?? null,
+  forwardedOptionalTextUserIds: g => extractAllMentions(forwardedOptionalTextOf(g.raw)).userIds,
+  forwardedOptionalTextGroupIds: g => extractAllMentions(forwardedOptionalTextOf(g.raw)).groupIds,
+  forwardedOptionalTextLength: g => getMessageContentLength(forwardedOptionalTextOf(g.raw)),
+  forwardedHasOptionalText: g => forwardedOptionalTextOf(g.raw) !== '',
+  parentAnchorType: g => {
+    const parent = parseParentMessageMd(g.raw);
+    return parent ? resolveConversationAnchorType(parent) : null;
+  },
+  slackMentionUserIds: g => findSlackIdsInText(g.raw).users,
+  slackMentionGroupIds: g => findSlackIdsInText(g.raw).groups,
+  slackMentionChannels: g => findSlackIdsInText(g.raw).channels,
+  emojiShortcodes: g => collectShortcodeNames(g.raw),
+  textHash: g => (normalizeTextForHash(g.raw) === '' ? null : textHash(g.raw)),
+  textDigest: g => extractTextDigest(g.raw),
+  titleKeyDigest: g => extractTitleKeyDigest(g.raw),
+  flowAppId: g => extractFlowAppId(g.raw),
+  stageMoveTo: g => extractStageMoveTo(g.raw),
+  markupFormat: g => extractMarkupFormat(g.raw),
+  externalId: g => extractExternalId(g.raw),
+  httpsUrl: g => extractHttpsUrl(g.raw),
+  decisionAnswers: g => extractDecisionAnswers(g.raw),
+  templateChoice: g => extractTemplateChoice(g.raw),
+  threadTypeCitations: g => extractThreadTypeCitations(g.raw),
+  duplicateVerdict: g => extractDuplicateVerdict(g.raw),
+  messageRef: g => extractMessageRef(g.raw),
+};
+
+/** A forwarded message's optional text ('' when none, or when the text is not a forward). */
+function forwardedOptionalTextOf(text: string): string {
+  return parseForwardedMessageXml(text)?.optionalText ?? '';
+}
+
+/**
+ * Computes the named facts for ONE field's plaintext. Pure (no I/O), so the encryption service
+ * can run it next to the plaintext and hand the backend only the facts. Each underlying parser
+ * runs once however many of its facts are asked for.
+ */
+export function runExtractors(text: string, names: readonly ExtractorName[]): FieldFacts {
+  const groups = groupsFor(text);
+  const facts: FieldFacts = {};
+  for (const name of names) {
+    (facts as Record<string, unknown>)[name] = EXTRACTOR_FNS[name](groups);
+  }
+  return facts;
+}
+
+/**
+ * The facts for a request body whose source fields arrived as plaintext: per field, the facts
+ * its contract entry names are computed from the field's text, and the results are keyed by
+ * field. Nothing is merged across fields. A field is skipped when it is not a non-empty
+ * string or is already ciphertext (`ENC:`). This is the backend's stand-in for the encryption
+ * service's transform when the client did not encrypt, so a handler reads the same `derived`
+ * either way. Returns undefined when no field produced facts.
+ */
+export function deriveFactsFromPlaintext(
+  body: Record<string, unknown>,
+  selection: Readonly<Record<string, readonly string[] | undefined>>,
+): DerivedFacts | undefined {
+  const fields: Record<string, FieldFacts> = {};
+  for (const field of Object.keys(selection).sort()) {
+    const names = (selection[field] ?? []).filter((n): n is ExtractorName => (EXTRACTORS as readonly string[]).includes(n));
+    if (names.length === 0) continue;
+    const value = body[field];
+    if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
+    fields[field] = runExtractors(value, names);
+  }
+  return Object.keys(fields).length === 0 ? undefined : { version: 2, fields };
+}
+
+// ─── mentions ──────────────────────────────────────────────────────────────────────────────────
+
+const ZWSP = '\u200B';
+
+/**
+ * Parsing half of the backend's extractAllUsersForNotification (utils/mentionUtils.ts):
+ * the same token formats, with every DB/Redis lookup left to the caller. `handles` are
+ * the ZWSP `@name` tokens, which the backend resolves as user names and group
+ * aliases/names exactly as it does today.
+ */
+export function extractMentions(text: string): ExtractorGroups['mentions'] {
+  // A mention inside <pre>/<code> is a false positive and must not notify.
+  const content = stripCodeRegions(text);
+  const userIds = new Set<string>();
+  const groupIds = new Set<string>();
+  const handles = new Set<string>();
+
+  // <userid:ID> mrkdwn tokens (FlowJSON text components).
+  for (const match of content.matchAll(/<userid:([\w-]+)>/g)) {
+    userIds.add(match[1]);
+  }
+
+  // User mention spans: data-user-id with data-username (spans missing either are skipped).
+  for (const match of content.matchAll(/<span\b[^>]*\bdata-user-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi)) {
+    const spanTag = match[0];
+    const userId = spanTag.match(/data-user-id=["']([^"']+)["']/i)?.[1];
+    const username = spanTag.match(/data-username=["']([^"']+)["']/i)?.[1];
+    if (userId && username) userIds.add(userId);
+  }
+
+  // <groupid:ID(:alias)> mrkdwn tokens.
+  for (const match of content.matchAll(/<groupid:([\w-]+)(?::([^>]+))?>/g)) {
+    groupIds.add(match[1]);
+  }
+
+  // Group mention spans: data-group-id with data-group-name.
+  for (const match of content.matchAll(/<span\b[^>]*\bdata-group-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi)) {
+    const spanTag = match[0];
+    const groupId = spanTag.match(/data-group-id=["']([^"']+)["']/i)?.[1];
+    const groupName = spanTag.match(/data-group-name=["']([^"']+)["']/i)?.[1];
+    if (groupId && groupName) groupIds.add(groupId);
+  }
+
+  // Legacy ZWSP-delimited `@name` tokens; need a name lookup, so they stay unresolved here.
+  for (const match of content.matchAll(new RegExp(`${ZWSP}@([^${ZWSP}]+)${ZWSP}`, 'g'))) {
+    handles.add(match[1]);
+  }
+
+  const { channel, here } = extractSpecialMentionFlags(text);
+
+  return {
+    userIds: [...userIds],
+    groupIds: [...groupIds],
+    handles: [...handles],
+    channel,
+    here,
+  };
+}
+
+/** Same detection as the backend's extractSpecialMentions, without its logging. */
+export function extractSpecialMentionFlags(content: string): { channel: boolean; here: boolean } {
+  let channel =
+    /<span[^>]*class="[^"]*chat-input-special-mention[^"]*"[^>]*data-mention-type="channel"[^>]*>@channel<\/span>/i.test(content);
+  let here =
+    /<span[^>]*class="[^"]*chat-input-special-mention[^"]*"[^>]*data-mention-type="here"[^>]*>@here<\/span>/i.test(content);
+
+  // Plain `@channel`/`@here`, or the FlowJSON broadcast tokens, outside code regions.
+  const contentWithoutCode = stripCodeRegions(content);
+  if (!channel && (/@channel\b/i.test(contentWithoutCode) || /<broadcast:channel>/i.test(contentWithoutCode))) {
+    channel = true;
+  }
+  if (!here && (/@here\b/i.test(contentWithoutCode) || /<broadcast:here>/i.test(contentWithoutCode))) {
+    here = true;
+  }
+
+  return { channel, here };
+}
+
+// ─── links ─────────────────────────────────────────────────────────────────────────────────────
+
+const TOP_TLDS = [
+  // global / generic
+  "com","org","net","info","biz","io","app","dev","ai","xyz","online","site","tech","cloud","shop","store",
+  "blog","live","pro","me","tv","fm","gg","loan","media","design","solutions","systems","agency","network",
+  "company","digital","group","software","tools","support","data",
+
+  // country / major
+  "us","uk","de","jp","fr","nl","ru","br","au","ca","in","it","es","se","no","fi","be","ch","pl","pt","mx","ar",
+  "cl","co","tr","kr","tw","hk","sg","id","my","th","vn","ph","za","eg","ae","sa","il","gr","ie","cz","hu","ro",
+
+  // misc commons
+  "edu","gov","mil","int"
+];
+
+// Add a few multi-part ccTLDs common in the wild (escaped)
+const EXTRA_MULTI_PART_TLDS = ["co\\.uk", "co\\.in", "com\\.au", "com\\.br", "com\\.mx"];
+
+// Build the final TLD group for regex. Escape any dots already present.
+const ALL_TLDS = [...TOP_TLDS.map(t => t.replace(/\./g, "\\.")), ...EXTRA_MULTI_PART_TLDS];
+const TLD_GROUP = ALL_TLDS.join("|");
+
+/**
+ * Remove HTML tags and replace them with spaces (so adjacent words don't glue together).
+ * Also performs a lightweight decode of common HTML entities and collapses whitespace.
+ */
+export function stripAndDecodeHtml(input: string): string {
+  if (!input) return "";
+
+  // 1) Remove tags
+  let s = input.replace(/<script[\s\S]*?<\/script>/gi, " ");
+  s = s.replace(/<style[\s\S]*?<\/style>/gi, " ");
+  s = s.replace(/<pre[\s\S]*?<\/pre>/gi, " ");
+  s = s.replace(/<code[\s\S]*?<\/code>/gi, " ");
+  s = s.replace(/<\/?[^>]+>/g, " "); // remove remaining tags
+
+  // 2) Decode common entities (basic, covers majority cases)
+  s = s.replace(/&amp;/g, "&")
+       .replace(/&lt;/g, "<")
+       .replace(/&gt;/g, ">")
+       .replace(/&quot;/g, '"')
+       .replace(/&#39;/g, "'");
+
+  // Numeric entities (decimal & hex)
+  s = s.replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)));
+  s = s.replace(/&#x([0-9A-Fa-f]+);/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
+
+  // 3) Collapse whitespace
+  s = s.replace(/\s+/g, " ").trim();
+
+  return s;
+}
+
+/**
+ * Main regex:
+ * - Optional protocol (http/https)
+ * - Optional www.
+ * - domain/subdomains (letters/digits/hyphen)
+ * - a dot + TLD (from curated list), TLD is required
+ * - optional path/query/fragment until whitespace or < " ' >
+ *
+ * We use a negative lookbehind to avoid matching things that look like emails (user@domain)
+ * and simple trimming of surrounding punctuation is done after matching.
+ */
+export const URL_REGEX = new RegExp(
+  String.raw`(?<![@\w\/])((?:https?:\/\/)?(?:www\.)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:${TLD_GROUP})(?:\/[^\s<>"')\]]*)?)`,
+  "gi"
+);
+
+/** Trim leading/trailing punctuation that can get captured in loose contexts. */
+export function trimSurroundingPunctuation(s: string): string {
+  return s.replace(/^[\(\[\<"'“‘\s]+|[\)\]\>\.'"”’\s,:;]+$/g, "");
+}
+
+/**
+ * Extract all unique URLs from some (possibly HTML) text.
+ * Returns array in order of first occurrence.
+ */
+export function extractUrls(text: string): string[] {
+  if (!text) return [];
+
+  const clean = stripAndDecodeHtml(text);
+  const matches = [...clean.matchAll(URL_REGEX)].map(m => m[1]);
+
+  if (!matches || matches.length === 0) return [];
+
+  // Trim punctuation and dedupe while preserving first-occurrence order
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (let raw of matches) {
+    const trimmed = trimSurroundingPunctuation(raw);
+    if (!trimmed) continue;
+
+    // If protocol missing and it looks like a bare domain, keep as-is (frontend can add https://)
+    // Normalize trailing punctuation removed above.
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Extract first URL or null.
+ */
+export function extractFirstUrl(text: string): string | null {
+  const urls = extractUrls(text);
+  return urls.length > 0 ? urls[0] : null;
+}
+
+/** Candidate Bitbucket PR URLs; the backend still checks the host against its config. */
+export const PR_LINK_REGEX = /https?:\/\/[^\s"'<>]+\/pull-requests\/\d+/g;
+
+/**
+ * Google Meet link, e.g. https://meet.google.com/abc-defg-hij (protocol optional).
+ */
+export const GOOGLE_MEET_REGEX = /(?:https?:\/\/)?meet\.google\.com\/([a-z]+(?:-[a-z]+){2})/gi;
+
+/** Mention spans are dropped before URL detection, as the link-preview path does. */
+const MENTION_SPAN_REGEX = /<span[^>]*class="[^"]*chat-input-mention[^"]*"[^>]*>@[^<]+<\/span>/g;
+
+export function extractLinks(text: string): ExtractorGroups['links'] {
+  const contentWithoutMentions = text.replace(MENTION_SPAN_REGEX, '');
+  const all = extractUrls(contentWithoutMentions);
+
+  const pr = [...new Set([...text.matchAll(PR_LINK_REGEX)].map(match => match[0]))];
+
+  const meetCodes = new Set<string>();
+  for (const match of text.matchAll(GOOGLE_MEET_REGEX)) meetCodes.add(match[1].toLowerCase());
+  const meet = [...meetCodes].map(code => `https://meet.google.com/${code}`);
+
+  return { all, first: all[0] ?? null, pr, meet };
+}
+
+// ─── text ──────────────────────────────────────────────────────────────────────────────────────
+
+/** Visible length (same rule as the composer/repository limit) and emptiness. */
+export function extractText(text: string): ExtractorGroups['text'] {
+  return { length: getMessageContentLength(text), isEmpty: text.trim() === '' };
+}
+
+// ─── command ───────────────────────────────────────────────────────────────────────────────────
+
+/** `/<bot-name> <params…>` once HTML tags are stripped. */
+export const BOT_COMMAND_REGEX = /\/([a-zA-Z-]+)\s+(.*)/;
+/** `--key value`, `--key "quoted value"` or `--key 'quoted value'`. */
+export const BOT_PARAM_REGEX = /--(\w+)\s+(?:"([^"]*)"|'([^']*)'|([^\s]+))/g;
+
+/** Message content with HTML tags removed and trimmed, as bot commands are parsed. */
+export function stripBotCommandContent(content: string): string {
+  return content.replace(/<[^>]*>/g, '').trim();
+}
+
+export function isBotCommandContent(content: string): boolean {
+  return stripBotCommandContent(content).startsWith('/');
+}
+
+export interface ParsedBotCommandText {
+  botName: string;
+  parameters: Record<string, string>;
+  rawCommand: string;
+  paramString: string;
+}
+
+/** Bot name and `--key value` parameters of a `/command`, or null when it is not one. */
+export function parseBotCommandText(content: string): ParsedBotCommandText | null {
+  const strippedContent = stripBotCommandContent(content);
+  if (!strippedContent.startsWith('/')) return null;
+
+  const match = strippedContent.match(BOT_COMMAND_REGEX);
+  if (!match) return null;
+
+  const botName = match[1];
+  const paramString = match[2];
+  const parameters: Record<string, string> = {};
+  for (const paramMatch of paramString.matchAll(BOT_PARAM_REGEX)) {
+    parameters[paramMatch[1]] = paramMatch[2] || paramMatch[3] || paramMatch[4];
+  }
+
+  return { botName, parameters, rawCommand: strippedContent, paramString };
+}
+
+export function extractCommand(text: string): ExtractorGroups['command'] {
+  const parsed = parseBotCommandText(text);
+  return {
+    isBot: isBotCommandContent(text),
+    name: parsed?.botName ?? null,
+    args: parsed?.paramString ?? null,
+  };
+}
+
+// ─── files ─────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The lowercase extension of a file name, without the dot ("Report.PDF" → "pdf"); null when
+ * the name has none. A leading dot alone (".env") is a name, not an extension.
+ */
+export function extractFileExtension(fileName: string): string | null {
+  const base = fileName.trim().split(/[\\/]/).pop() ?? '';
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return null;
+  return base.slice(dot + 1).toLowerCase();
+}
+
+/**
+ * Whether a file name is a HEIC/HEIF image by its extension, the same rule the dashboard and
+ * the backend use (utils/heic.ts). The MIME type is not part of the encrypted name; a caller
+ * that has it can still check it in plaintext.
+ */
+export function extractIsHeic(fileName: string): boolean {
+  return isHeicAttachment('', fileName);
+}
+
+// ─── flow ──────────────────────────────────────────────────────────────────────────────────────
+
+/** A FlowJSON envelope embedded in message HTML (`data-flow-json="…"`). */
+const FLOW_JSON_ATTRIBUTE = /data-flow-json="[^"]+"/i;
+/** A bot's raw FlowJSON marker before it is rendered (`flowjson|<bot>@{…}`). */
+const FLOW_JSON_BOT_MARKER = /flowjson\|[^@]+@\{/;
+
+/** Whether the message carries FlowJSON (a card, a plan, a slash-command artifact), in either stored form. */
+export function extractFlowJsonPresent(text: string): boolean {
+  return FLOW_JSON_ATTRIBUTE.test(text) || FLOW_JSON_BOT_MARKER.test(text);
+}
+
+// ─── forwarded ─────────────────────────────────────────────────────────────────────────────────
+
+/** The ids a forwarded message refers to; all null when the content is not a forwarded message. */
+export interface ForwardedRefs {
+  messageId: string | null;
+  conversationId: string | null;
+  channelId: string | null;
+  senderId: string | null;
+}
+
+/** The references of a forwarded-message XML body (forwardedMessage.ts), never its text. */
+export function extractForwardedRefs(text: string): ForwardedRefs {
+  const parsed = parseForwardedMessageXml(text);
+  return {
+    messageId: parsed?.originalMessageId ?? null,
+    conversationId: parsed?.originalConversationId ?? null,
+    channelId: parsed?.originalChannelId ?? null,
+    senderId: parsed?.originalSenderId ?? null,
+  };
+}
+
+// ─── digest ────────────────────────────────────────────────────────────────────────────────────
+
+/** SHA-256 of `text` (UTF-8), as lowercase hex. */
+export function sha256Hex(text: string): string {
+  return bytesToHex(sha256(utf8ToBytes(text)));
+}
+
+/** Digest of the text as stored: equal digests mean equal text. */
+export function extractTextDigest(text: string): string {
+  return sha256Hex(text);
+}
+
+/** Digest of a title as a case-insensitive duplicate check sees it (trimmed, lowercased). */
+export function extractTitleKeyDigest(text: string): string {
+  return sha256Hex(text.trim().toLowerCase());
+}
+
+/** `data-flow-appid="…"` of a message's flow card; null when there is none. */
+export function extractFlowAppId(text: string): string | null {
+  return /data-flow-appid="([^"]+)"/.exec(text)?.[1] ?? null;
+}
+
+/** The target stage of a "moved ticket from "A" to "B"" activity message; null otherwise. */
+export function extractStageMoveTo(text: string): string | null {
+  return /moved ticket from "(.{1,200})" to "(.{1,200})"/.exec(text.slice(0, 1000))?.[2] ?? null;
+}
+
+/** Whether text is HTML (has tags) or markdown (starts with a heading); null when neither. */
+export function extractMarkupFormat(text: string): 'html' | 'markdown' | null {
+  if (/<[^<>]+>/.test(text)) return 'html';
+  if (/^##?\s/.test(text.trim())) return 'markdown';
+  return null;
+}
+
+// ─── textHash ──────────────────────────────────────────────────────────────────────────────────
+
+let textHashKey: Uint8Array | null = null;
+
+/**
+ * Sets the key for textHash. A server calls it once at startup with FORM_FIELD_TEXT_HASH_KEY;
+ * the browser never does, so it can't compute a textHash. Changing the key means recomputing
+ * every stored textHash.
+ */
+export function setTextHashKey(hexKey: string): void {
+  textHashKey = hexToBytes(hexKey);
+}
+
+/** textHash of a STRING custom-field value: hex HMAC-SHA256 of the lowercased, trimmed text. */
+export function textHash(text: string): string {
+  if (!textHashKey) throw new Error('textHash needs setTextHashKey() at startup');
+  return bytesToHex(hmac(sha256, textHashKey, utf8ToBytes(normalizeTextForHash(text))));
+}
+
+// ─── answerValues ──────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Facts read from a remote API's answer (an egress gateway answer): bounded, typed values only,
+ * so a contract can never ask for free text back. Anything that is not the expected shape is null.
+ */
+
+const EXTERNAL_ID = /^[A-Za-z0-9._:@-]{1,256}$/;
+const MAX_URL_LENGTH = 2048;
+
+/** The value when it is identifier-shaped (an event id, a message id); null otherwise. */
+export function extractExternalId(raw: string): string | null {
+  const value = raw.trim();
+  return EXTERNAL_ID.test(value) ? value : null;
+}
+
+/** Microsoft Graph ids are base64 (`+`, `/`, `=`); RFC 5322 message ids are `<…@…>`. No spaces, no other punctuation. */
+const MESSAGE_REF = /^[A-Za-z0-9._:@=+/<>-]{1,512}$/;
+
+/** The value when it is a mail service's message or conversation reference; null otherwise. */
+export function extractMessageRef(raw: string): string | null {
+  const value = raw.trim();
+  return MESSAGE_REF.test(value) ? value : null;
+}
+
+/** The value when it is an https URL of at most MAX_URL_LENGTH characters; null otherwise. */
+export function extractHttpsUrl(raw: string): string | null {
+  const value = raw.trim();
+  if (value.length === 0 || value.length > MAX_URL_LENGTH) return null;
+  try {
+    return new URL(value).protocol === 'https:' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// ── Model answers: facts read from an AI model's JSON reply ────────────────────────────────────
+// The model's reply is free text holding JSON. Each extractor below parses it as the backend
+// did and returns only bounded values (numbers, booleans, id-shaped strings), never its prose.
+
+const MAX_ANSWER_KEYS = 64;
+const MAX_THREAD_TYPES = 20;
+const MAX_CITED_IDS = 20;
+const THREAD_TYPE_NAME = /^[A-Z0-9_]{1,64}$/;
+
+/** The reply without its reasoning blocks (`<think>` / `<thinking>`). */
+function withoutReasoning(raw: string): string {
+  // One pass forward: each block ends at the first matching close tag after its open tag, and no
+  // close tag after an open one means no later block closes either (linear, unlike a lazy regex).
+  const open = /<(think|thinking)>/gi;
+  let result = '';
+  let position = 0;
+  for (let found = open.exec(raw); found; found = open.exec(raw)) {
+    const close = new RegExp(`</${found[1]}>`, 'gi');
+    close.lastIndex = found.index + found[0].length;
+    const end = close.exec(raw);
+    if (!end) break;
+    result += raw.slice(position, found.index);
+    position = end.index + end[0].length;
+    open.lastIndex = position;
+  }
+  return (result + raw.slice(position)).trim();
+}
+
+/**
+ * The JSON object from the first `{` to the last `}` of a model reply (reasoning blocks dropped);
+ * null when there is none. Shared by the answer extractors and the model-reply compose templates.
+ */
+export function outermostJsonObject(raw: string): Record<string, unknown> | null {
+  const text = withoutReasoning(raw);
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const value: unknown = JSON.parse(text.slice(start, end + 1));
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+const idShaped = (value: unknown): string | null => (typeof value === 'string' ? extractExternalId(value) : null);
+
+/** A probability as the model may give it: a number, or yes/no/true/false. */
+function probabilityOf(value: unknown): number | undefined {
+  const n = typeof value === 'string' && /^(yes|no|true|false)$/i.test(value.trim()) ? (/^(yes|true)$/i.test(value.trim()) ? 1 : 0) : Number(value);
+  return typeof value !== 'boolean' && value !== null && value !== '' && Number.isFinite(n) && n >= 0 && n <= 1 ? n : undefined;
+}
+
+/** One decision answer's bounded values. */
+export type DecisionAnswerFact = { noul?: number; level?: number; choice?: string };
+
+/**
+ * An LLM decision reply (`{ answers: { <question id>: { noul | choice | level } | <bare value> } }`):
+ * per question id, the probability, the integer level and the id-shaped option it may hold. The
+ * backend applies each question's type to these (llmDecision's readAnswer).
+ */
+export function extractDecisionAnswers(raw: string): Record<string, DecisionAnswerFact> | null {
+  const answers = outermostJsonObject(raw)?.answers;
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return null;
+  const out: Record<string, DecisionAnswerFact> = {};
+  for (const [id, value] of Object.entries(answers as Record<string, unknown>).slice(0, MAX_ANSWER_KEYS)) {
+    if (!extractExternalId(id)) continue;
+    const wrapped = value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+    const fact: DecisionAnswerFact = {};
+    const noul = probabilityOf(wrapped ? wrapped.noul : value);
+    if (noul !== undefined) fact.noul = noul;
+    const level = Number(wrapped ? wrapped.level : value);
+    if (Number.isInteger(level) && level >= 0 && level <= 100) fact.level = level;
+    const choice = idShaped(wrapped ? wrapped.choice : value);
+    if (choice) fact.choice = choice;
+    out[id] = fact;
+  }
+  return out;
+}
+
+/** A summary template selection reply (`{ "templateId": "…" }`): the id-shaped template id. */
+export function extractTemplateChoice(raw: string): string | null {
+  // From the first `{` to the first `}` after it (indexOf, so many `{` cannot make it slow).
+  const start = raw.indexOf('{');
+  const end = start < 0 ? -1 : raw.indexOf('}', start);
+  if (end < 0) return null;
+  try {
+    return idShaped((JSON.parse(raw.slice(start, end + 1)) as { templateId?: unknown }).templateId);
+  } catch {
+    return null;
+  }
+}
+
+/** One thread type the classifier cited: its name (upper snake case) and the message ids it cites. */
+export type ThreadTypeCitation = { name: string; sourceMessageIds: string[] };
+
+/**
+ * A message classification reply (`{ threadTypes: <name | { name, sourceMessageIds }> | [...] }`):
+ * the names normalised as the classifier does (upper snake case) and the id-shaped message ids.
+ * The backend keeps those in its vocabulary and the ids it sent. Null when there is no JSON.
+ */
+export function extractThreadTypeCitations(raw: string): ThreadTypeCitation[] | null {
+  const parsed = outermostJsonObject(raw);
+  if (!parsed) return null;
+  const items = Array.isArray(parsed.threadTypes) ? parsed.threadTypes : parsed.threadTypes == null ? [] : [parsed.threadTypes];
+  const out: ThreadTypeCitation[] = [];
+  for (const item of items.slice(0, MAX_THREAD_TYPES)) {
+    const rawName = typeof item === 'string' ? item : item && typeof item === 'object' ? (item as { name?: unknown }).name : null;
+    if (typeof rawName !== 'string') continue;
+    const name = rawName.trim().toUpperCase().replace(/[\s-]+/g, '_');
+    if (!THREAD_TYPE_NAME.test(name)) continue;
+    const cited = item && typeof item === 'object' ? (item as { sourceMessageIds?: unknown }).sourceMessageIds : undefined;
+    const ids = (Array.isArray(cited) ? cited : cited == null ? [] : [cited])
+      .map(idShaped)
+      .filter((id): id is string => id !== null)
+      .slice(0, MAX_CITED_IDS);
+    out.push({ name, sourceMessageIds: ids });
+  }
+  return out;
+}
+
+/** A duplicate check's verdict: whether, which candidate (id-shaped), how sure. */
+export type DuplicateVerdict = { isDuplicate: boolean; duplicateTicketId: string | null; confidence: number };
+
+/**
+ * A duplicate analysis reply (`{ isDuplicate, duplicateTicketId, confidence, reason }`): the verdict
+ * without the model's reason. Null when the reply does not hold a valid verdict.
+ */
+export function extractDuplicateVerdict(raw: string): DuplicateVerdict | null {
+  const parsed = outermostJsonObject(raw);
+  if (!parsed || typeof parsed.isDuplicate !== 'boolean') return null;
+  const confidence = parsed.confidence;
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) return null;
+  if (parsed.duplicateTicketId !== null && typeof parsed.duplicateTicketId !== 'string') return null;
+  const duplicateTicketId = parsed.duplicateTicketId === null ? null : idShaped(parsed.duplicateTicketId);
+  return { isDuplicate: parsed.isDuplicate, duplicateTicketId, confidence };
+}

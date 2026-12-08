@@ -1,6 +1,7 @@
 import { createOrUpdateTx } from '@/bypassAcl/transactions/releaseReportCanvas';
-import { syncToYSweet } from '@/utils/ysweetUtils';
-import { Prisma, type User } from '@prisma/client';
+import { keyNewCanvas } from '@/utils/canvasContentWriter';
+import { writeCanvasThenCommit } from '@/sdlc/sdlcCanvasSync';
+import { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import type { ReleaseReport, ReleaseReportChange } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -9,6 +10,7 @@ import { CanvasSideEffectHandler } from '@/zero/side-effects/tables/canvas-handl
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
+import type { DbUser } from '@/database/db';
 
 interface ReleaseReportCanvasResult {
   canvasId: string;
@@ -182,7 +184,7 @@ export function buildReleaseReportBlocks(report: ReleaseReport): BlockNoteBlock[
 export class ReleaseReportCanvasService {
   async createOrUpdate(
     report: ReleaseReport,
-    owner: User,
+    owner: DbUser,
     version: number,
     preferredCanvasId?: string
   ): Promise<ReleaseReportCanvasResult> {
@@ -244,18 +246,19 @@ export class ReleaseReportCanvasService {
 
     const canvasId = existingCanvas?.id ?? uuidv4();
     // Persist before clearing legacy DB content or switching the editor to Y-Sweet.
-    const synced = await syncToYSweet(canvasId, content, owner.id);
-    if (!synced) {
-      throw new Error(`Failed to save release report canvas ${canvasId} to Y-Sweet`);
-    }
-
-    const result = await createOrUpdateTx(existingCanvas, title, report, owner, now, metadata, canvasId);
+    if (!existingCanvas) await keyNewCanvas(canvasId, { workspaceId: report.release.workspaceId });
+    const result = await writeCanvasThenCommit(
+      canvasId,
+      content,
+      (written) => createOrUpdateTx(existingCanvas, title, report, owner, now, metadata, canvasId, written.content, written.baseRev),
+      { workspaceId: report.release.workspaceId },
+    );
 
     await this.runSideEffects(result, owner);
     return result;
   }
 
-  private async runSideEffects(result: ReleaseReportCanvasResult, owner: User): Promise<void> {
+  private async runSideEffects(result: ReleaseReportCanvasResult, owner: DbUser): Promise<void> {
     if (!owner.workspaceId) {
       logger.warn('[ReleaseReport] Skipping Canvas side effects: owner has no workspace', {
         ownerId: owner.id,

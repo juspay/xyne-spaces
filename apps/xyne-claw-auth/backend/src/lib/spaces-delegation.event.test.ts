@@ -16,9 +16,9 @@ beforeAll(async () => {
 const body = Buffer.from(JSON.stringify({ eventType: "APP_MENTIONED", payload: { userId: "alice", workspaceId: "ws1" } }));
 const bh = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
-async function eventToken(o: { typ?: string; pid?: string; bh?: string; sub?: string; noJti?: boolean } = {}) {
+async function eventToken(o: { typ?: string; app?: string; bh?: string; sub?: string; noJti?: boolean } = {}) {
   const now = Math.floor(Date.now() / 1000);
-  const j = new SignJWT({ ws: "ws1", pid: o.pid ?? "p1", bh: o.bh ?? bh(body), prp: "event:APP_MENTIONED" })
+  const j = new SignJWT({ ws: "ws1", app: o.app ?? "p1", bh: o.bh ?? bh(body), prp: "event:APP_MENTIONED" })
     .setProtectedHeader({ alg: "ES256", kid: "spaces-1", typ: o.typ ?? "claw-event+jwt" })
     .setIssuer("xyne-spaces").setAudience("xyne-claw-auth").setSubject(o.sub ?? "alice")
     .setIssuedAt(now).setExpirationTime(now + 300);
@@ -27,13 +27,13 @@ async function eventToken(o: { typ?: string; pid?: string; bh?: string; sub?: st
 }
 
 describe("verifySpacesEvent", () => {
-  it("accepts a token for this principal over this exact body", async () => {
+  it("accepts a token for this app over this exact body", async () => {
     const { verifySpacesEvent } = await import("./spaces-delegation.js");
     const r = await verifySpacesEvent(await eventToken(), "p1", body);
-    expect(r).toMatchObject({ spacesUserId: "alice", workspaceId: "ws1", principalId: "p1", jti: "jti-1" });
+    expect(r).toMatchObject({ spacesUserId: "alice", workspaceId: "ws1", appId: "p1", jti: "jti-1" });
   });
   it.each([
-    ["for another principal", { pid: "p2" }, "wrong-principal"],
+    ["for another app", { app: "p2" }, "wrong-app"],
     ["over a different body", { bh: "00" }, "body-mismatch"],
     ["of a different type (a plain delegation token)", { typ: "JWT" }, "invalid"],
     ["without jti", { noJti: true }, "invalid"],

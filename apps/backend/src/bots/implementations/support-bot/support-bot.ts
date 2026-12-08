@@ -6,7 +6,7 @@ import type {
   BotEvent,
 } from '@/bots/unified/types/index.js'
 import { logger } from '@/utils/logger'
-import { Channel, User } from '@prisma/client';import axios from 'axios'
+import axios from 'axios'
 import { MessageType } from '@xyne/shared';
 import { superpositionClient } from '@/services/superpositionClient'
 import { UserGroupRepository, UserRepository } from '@/database/repositories'
@@ -16,6 +16,7 @@ import jwt from "jsonwebtoken";
 import { getStorageService, type FileMetadata } from '@/services/storage'
 import { escapeHtml } from '@/utils/htmlEscape'
 import { config as appConfig } from '@/config/env';
+import type { DbChannel, DbUser } from '@/database/db';
 
 const CAC_KEYS = {
   support_group_name: 'support_group_name',
@@ -147,7 +148,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
     }
   }
 
-  async getUser(userId: string): Promise<User | null> { 
+  async getUser(userId: string): Promise<DbUser | null> { 
     try { 
       const user = await this.userRepository.findById(userId);
       return user;
@@ -302,7 +303,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
           timeout: 5000,
         }
       );
-      const channel = response.data as Channel;
+      const channel = response.data as DbChannel;
 
       return channel.type === 'SUPPORT';
     } catch (error) {

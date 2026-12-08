@@ -1,12 +1,12 @@
-import { PrismaClient } from '@prisma/client';
 import { PRStatus } from '@xyne/shared';
 import { PullRequestDataWithRepo } from '../types/bitbucket.js';
 import { DatabaseClient } from '@/database/client';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import {logger} from '@/utils/logger';
+import type { Db } from '@/database/db';
 
 export class PullRequestDbService {
-  private prisma: PrismaClient;
+  private prisma: Db;
 
   constructor() {
     this.prisma = DatabaseClient.getInstance();

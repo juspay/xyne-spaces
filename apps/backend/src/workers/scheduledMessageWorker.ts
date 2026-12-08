@@ -1,8 +1,9 @@
 import Bull from 'bull';
 import { MessageType, AuthProvider, UserStatus, UserType, OrgRole } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { escapeHtml } from '@/utils/htmlEscape';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { conversationService } from '@/services/conversationService';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import {
@@ -51,9 +52,7 @@ class ScheduledMessageWorker {
       return;
     }
 
-    logger.info(
-      `[SCHEDULED-MESSAGE-WORKER] Message found: ${scheduledMessage.title}`,
-    );
+    logger.info(`[SCHEDULED-MESSAGE-WORKER] Message found: ${scheduledMessage.id}`);
 
     const channelId = scheduledMessage.channelId;
     const channelWorkspaceId = scheduledMessage.workspaceId;
@@ -114,8 +113,24 @@ class ScheduledMessageWorker {
     }
 
     // Format the message with HTML (title + content)
-    // messageContent already contains rich text HTML from InputBox
-    const formattedMessage = `<p><strong>📅 ${escapeHtml(scheduledMessage.title)}</strong></p>${scheduledMessage.messageContent}`;
+    // messageContent already contains rich text HTML from InputBox. Both are sealed, so the
+    // message is composed.
+    const composed = await composeSafe(
+      {
+        template: joinTextTemplate,
+        inputs: {
+          parts: [
+            '<p><strong>📅 ',
+            { sealed: scheduledMessage.title, steps: ['escapeHtml'] },
+            '</strong></p>',
+            { sealed: scheduledMessage.messageContent },
+          ],
+        },
+      },
+      { workspaceId: channelWorkspaceId },
+    );
+    if (composed.unchanged) throw new Error('scheduled message: compose returned unchanged without a current value');
+    const formattedMessage = composed.value;
 
     // Create a new conversation with the scheduled message
     const result = await conversationService.createConversationWithMessage({

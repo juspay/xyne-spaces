@@ -5,7 +5,7 @@
  * they need:
  *
  *   1. The agent's AgentCollection allowlist (claw-auth Prisma DB).
- *   2. Spaces auth: the agent acting for the calling user (on-behalf-of
+ *   2. Spaces auth: the run's agent as its bot (its app
  *      agent token, surfaces/spaces/user-auth.ts).
  *
  * Two-layer access check on every call:

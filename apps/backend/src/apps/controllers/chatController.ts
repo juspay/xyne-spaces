@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { logger } from '@/utils/logger';
@@ -5,12 +6,14 @@ import { findOrCreateConversation, updateConversation, deleteConversationMessage
 import { repositories } from '@/database/repositories';
 import { config } from '@/config/env';
 import { resolveChannelId } from '../utils/channelUtils';
-import { api, MessageType, appsChatPostMessageFields, refineAppsChatPostMessage, derivedNames, makeUnreadable, deriveFactsFromPlaintext, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
+import { api, appsChatPostMessageFields, refineAppsChatPostMessage, derivedNames, makeUnreadable, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/spec';
 import { ContractError } from '@/framework/api';
 import { validateFlowDefinition, formatValidationErrors, flowFallbackLabel } from '@xyne/shared';
 import { deliverEphemeralMessage } from '../core/ephemeralDelivery';
 import { checkBotMessageDelete } from '../core/botMessageDelete';
-import { buildBotMarkdown, buildBotMessage, forStorage, storedContentFacts } from '../core/botMessageContent';
+import { buildBotMarkdown, buildBotMessage, storedContentFacts } from '../core/botMessageContent';
 import { openForSocket } from '@/services/websocketService';
 import { ContentFormat, type ChatActionResponse } from '../types';
 import { updateAppActionStatus } from '@/utils/appActionMarkdownUtils';
@@ -46,29 +49,6 @@ const PostMessageBodySchema = refineAppsChatPostMessage(
 /** postMessage's encrypted fields and their facts (from the route contract's one body schema). */
 const postMessageRequest = requestContractOf(api.apps.chat.postMessage) as RequestContract;
 
-const ChannelHistoryQuerySchema = z.object({
-  channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
-  channelName: z.string().min(1, 'Channel name is required').trim().optional(),
-  conversationId: z.string().min(1, 'Conversation ID is required').trim().optional(),
-  limit: z.string().optional().transform(val => val ? parseInt(val, 10) : 1000),
-  cursor: z.string().optional(),
-}).refine(
-  data => !!data.channelId || !!data.channelName || !!data.conversationId,
-  { message: 'Either channelId, channelName, or conversationId is required', path: ['channelId'] }
-);
-
-const ConversationRepliesQuerySchema = z.object({
-  channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
-  channelName: z.string().min(1, 'Channel name is required').trim().optional(),
-  conversationId: z.string().min(1, 'Conversation ID is required').trim(),
-  limit: z.string().optional().transform(val => val ? parseInt(val, 10) : 1000),
-  cursor: z.string().optional(),
-});
-
-const ConversationAttachmentsQuerySchema = z.object({
-  conversationId: z.string().min(1, 'Conversation ID is required').trim(),
-});
-
 // The checked body. Plain or ciphertext: the typed route hands over its fields branded as
 // ciphertext (RouteBody), the internal postAsUser route plain ones; both are strings here.
 
@@ -98,26 +78,27 @@ function toChatContractError(error: unknown, logMessage: string): ContractError 
   return new ContractError(500, { error: 'Internal server error' });
 }
 
+/** A history read's failure, with the answers the Express handlers gave. */
+function historyError(error: unknown): ContractError {
+  if (error instanceof Error) {
+    if (error.message.includes('Invalid cursor format')) return new ContractError(400, { error: error.message, code: 'INVALID_CURSOR' });
+    if (error.message.includes('not found')) return new ContractError(404, { error: error.message, code: 'NOT_FOUND' });
+  }
+  return new ContractError(500, { error: 'Internal server error' });
+}
+
 export class ChatController {
   /**
-   * Get all attachments for a conversation
-   * GET /api/external-event/chat/conversationAttachments?conversationId=xxx
+   * All attachments of a conversation: GET /api/apps/chat/conversationAttachments
+   * (api/apps/chat/chat.controller.ts; its contract opens the sealed file names).
    */
-  getConversationAttachments = async (req: Request, res: Response): Promise<void> => {
+  conversationAttachments = async (conversationId: string) => {
     try {
-      const queryResult = ConversationAttachmentsQuerySchema.safeParse(req.query);
-      if (!queryResult.success) {
-        res.status(400).json({ error: 'Validation error', code: 'VALIDATION_ERROR', details: queryResult.error.issues });
-        return;
-      }
-
-      const { conversationId } = queryResult.data;
       const attachments = await repositories.messageAttachments.findByConversationId(conversationId);
-
-      res.status(200).json({ conversationId, attachments });
+      return { conversationId, attachments };
     } catch (error) {
       logger.error('Error fetching conversation attachments:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
   };
 
@@ -216,7 +197,7 @@ export class ChatController {
       const workspaceId =
         input.workspaceId ?? (await repositories.channels.findById(resolvedChannelId))?.workspaceId ?? config.defaultWorkspaceId;
 
-      let content: string;
+      let content: string | UnreadableString;
       /** Facts of `content`, for the insert side effects (they never parse it). */
       let contentFacts: FieldFacts | undefined;
       let isMarkdown = !!markdownText || contentFormat === ContentFormat.MARKDOWN;
@@ -257,14 +238,14 @@ export class ChatController {
         content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId as string)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
         isMarkdown = false;
       } else if (markdownText) {
-        content = forStorage(await buildBotMarkdown(markdownText, input.markdownFacts, workspaceId));
+        content = await buildBotMarkdown(markdownText, input.markdownFacts, workspaceId);
         contentFacts = input.markdownFacts;
       } else if (contentFormat === ContentFormat.MARKDOWN) {
-        content = text ? forStorage(await buildBotMarkdown(text, input.textFacts, workspaceId)) : '';
+        content = text ? await buildBotMarkdown(text, input.textFacts, workspaceId) : '';
         contentFacts = input.textFacts;
       } else {
         // Built from Slack-format text: its facts are the built content's, as for a stored value.
-        content = forStorage(await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId }));
+        content = await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId });
         contentFacts = await storedContentFacts(content, workspaceId);
       }
 
@@ -446,7 +427,7 @@ export class ChatController {
     try {
       const { messageId, text, markdownText, flowJSON, attachments } = input.body;
 
-      let content: string;
+      let content: string | UnreadableString;
 
       if (flowJSON) {
         const flowResult = validateFlowDefinition(flowJSON);
@@ -467,11 +448,9 @@ export class ChatController {
         const flowFallback = encodeHtmlAttr(flowFallbackLabel(flowResult.data));
         content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId as string)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
       } else if (markdownText) {
-        content = forStorage(await buildBotMarkdown(markdownText, input.markdownFacts, input.workspaceId ?? config.defaultWorkspaceId));
+        content = await buildBotMarkdown(markdownText, input.markdownFacts, input.workspaceId ?? config.defaultWorkspaceId);
       } else {
-        content = forStorage(
-          await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId: input.workspaceId ?? config.defaultWorkspaceId }),
-        );
+        content = await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId: input.workspaceId ?? config.defaultWorkspaceId });
       }
 
       return await updateConversation(messageId, content);
@@ -617,94 +596,28 @@ export class ChatController {
   };
 
   /**
-   * Get channel history with cursor-based pagination
-   * GET /api/external-event/chat/channelHistory?channelId=xxx&limit=1000&cursor=xxx
+   * Channel history with cursor-based pagination: GET /api/apps/chat/channelHistory (typed:
+   * api/apps/chat/chat.controller.ts; the channel resolved and checked by botChannel).
    */
-  channelHistory = async (req: Request, res: Response): Promise<void> => {
+  channelHistory = async (input: { channelId: string; limit: number; cursor?: string }) => {
     try {
-      const queryResult = ChannelHistoryQuerySchema.safeParse(req.query);
-
-      if (!queryResult.success) {
-        res.status(400).json({
-          error: 'Validation error',
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid query parameters',
-        });
-        return;
-      }
-
-      const { channelId, channelName, conversationId, limit, cursor } = queryResult.data;
-      const resolvedChannelId = await resolveChannelId(channelId, conversationId, channelName);
-      const response = await getChannelHistory(resolvedChannelId, limit, cursor);
-
-      res.status(200).json(response);
+      return await getChannelHistory(input.channelId, input.limit, input.cursor);
     } catch (error) {
       logger.error('Error fetching channel history:', error);
-
-      if (error instanceof Error) {
-        if (error.message.includes('Invalid cursor format')) {
-          res.status(400).json({
-            error: error.message,
-            code: 'INVALID_CURSOR',
-          });
-          return;
-        }
-        if (error.message.includes('not found')) {
-          res.status(404).json({
-            error: error.message,
-            code: 'NOT_FOUND',
-          });
-          return;
-        }
-      }
-
-      res.status(500).json({ error: 'Internal server error' });
+      throw historyError(error);
     }
   };
 
   /**
-   * Get conversation replies with cursor-based pagination
-   * GET /api/external-event/chat/conversationReplies?channelId=xxx&conversationId=xxx&limit=1000&cursor=xxx
+   * Conversation replies with cursor-based pagination: GET /api/apps/chat/conversationReplies
+   * (typed, as channelHistory).
    */
-  conversationReplies = async (req: Request, res: Response): Promise<void> => {
+  conversationReplies = async (input: { channelId: string; conversationId: string; limit: number; cursor?: string }) => {
     try {
-      const queryResult = ConversationRepliesQuerySchema.safeParse(req.query);
-
-      if (!queryResult.success) {
-        res.status(400).json({
-          error: 'Validation error',
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid query parameters',
-        });
-        return;
-      }
-
-      const { channelId, channelName, conversationId, limit, cursor } = queryResult.data;
-      const resolvedChannelId = await resolveChannelId(channelId, conversationId, channelName);
-      const response = await getConversationReplies(resolvedChannelId, conversationId, limit, cursor);
-
-      res.status(200).json(response);
+      return await getConversationReplies(input.channelId, input.conversationId, input.limit, input.cursor);
     } catch (error) {
       logger.error('Error fetching conversation replies:', error);
-
-      if (error instanceof Error) {
-        if (error.message.includes('Invalid cursor format')) {
-          res.status(400).json({
-            error: error.message,
-            code: 'INVALID_CURSOR',
-          });
-          return;
-        }
-        if (error.message.includes('not found')) {
-          res.status(404).json({
-            error: error.message,
-            code: 'NOT_FOUND',
-          });
-          return;
-        }
-      }
-
-      res.status(500).json({ error: 'Internal server error' });
+      throw historyError(error);
     }
   };
 

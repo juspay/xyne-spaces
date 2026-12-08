@@ -17,22 +17,6 @@ import {
 } from "../../queue/eval-import-queue.js";
 
 import { createLogger } from "../../logger.js";
-import { primeAgentAuthFromCookie } from "../../lib/spaces-agent-client.js";
-
-/**
- * The user is starting an import in their browser: a live interaction. Prime
- * the evals agent from their cookie so the background job can read Spaces for
- * them for the next 2 hours (lib/spaces-agent-client.ts). No-op when the evals
- * agent isn't configured or the request has no verified Spaces identity.
- */
-async function primeEvalImportAgent(req: Request): Promise<void> {
-  const cookie = req.headers.cookie;
-  const spacesUserId = req.headers["x-spaces-user-id"];
-  const workspaceId = req.headers["x-spaces-workspace-id"];
-  if (!CONFIG.evalImportAgentId || typeof cookie !== "string" || !cookie) return;
-  if (typeof spacesUserId !== "string" || !spacesUserId || typeof workspaceId !== "string" || !workspaceId) return;
-  await primeAgentAuthFromCookie({ cookie, workspaceId, clawAgentId: CONFIG.evalImportAgentId, spacesUserId });
-}
 
 const log = createLogger("import");
 
@@ -137,7 +121,6 @@ router.post("/folders/:id/import-from-spaces", async (req: Request<{ id: string 
       data.from = from.toISOString();
       data.to = to.toISOString();
     }
-    await primeEvalImportAgent(req);
     const jobId = await enqueueEvalImport(data);
     res.json({ success: true, jobId });
   } catch (err) {
@@ -195,7 +178,6 @@ router.post("/import-from-channel", async (req: Request, res: Response) => {
       ...(model ? { model } : {}),
       ...(requestWorkspaceHint(req) ? { workspaceId: requestWorkspaceHint(req) } : {}),
     };
-    await primeEvalImportAgent(req);
     const jobId = await enqueueEvalImport(data);
     res.json({ success: true, jobId, folderId: folder.id, folderName: folder.name });
   } catch (err) {

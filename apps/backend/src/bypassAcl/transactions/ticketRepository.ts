@@ -1,6 +1,5 @@
 import { transaction } from '../base';
 import { TicketRepository, prisma, type PrismaTransaction } from '@/database/repositories/ticketRepository';
-import type { PrismaClient } from '@prisma/client';
 import { evaluateEta, buildEtaActivityIntents, writeEtaActivitiesPrisma, resolveStepEstimate, isTerminalStatus } from '@/services/etaManagement';
 import { loadBoardEtaContext } from '@/bypassAcl/transactions/prismaContext';
 import { logger } from '@/utils/logger';
@@ -12,14 +11,14 @@ import { TicketStatusV2, TicketPriority, PRStatusEvent, parseTicketEtaManagement
 import { Prisma } from '@prisma/client';
 import { lockTicketMetadataAndEta } from '@/bypassAcl/rowLockServices';
 import { lockTicketStatusV2 } from '@/bypassAcl/rowLockServices';
-
+import type { Db, DbTx } from '@/database/db';
 
 /**
  * Ticket creation + initial stage visit + the ETA domain-service evaluation, run on whichever
  * client it is handed: the caller's own transaction when one was passed in, or the one
  * createTicketTx opens.
  */
-export async function createTicketWithClient(client: PrismaTransaction | PrismaClient, data: CreateTicketRequest & { xyneId: string; createdBy: string; updatedBy: string; formFieldChanges?: FormFieldChanges }, selectedStage: any, stages: any[], kanbanPosition: string) {
+export async function createTicketWithClient(client: PrismaTransaction | Db, data: CreateTicketRequest & { xyneId: string; createdBy: string; updatedBy: string; formFieldChanges?: FormFieldChanges }, selectedStage: any, stages: any[], kanbanPosition: string) {
   const board = await client.board.findUnique({ where: { id: data.boardId } });
   if (!board) {
     throw new Error(`Board ${data.boardId} not found`);
@@ -129,7 +128,7 @@ export async function createTicketWithClient(client: PrismaTransaction | PrismaC
     systemReason: 'Automatic ETA set on ticket creation',
     previousRiskFingerprint: null,
   });
-  await writeEtaActivitiesPrisma(client as Prisma.TransactionClient, activityIntents, {
+  await writeEtaActivitiesPrisma(client as DbTx, activityIntents, {
     ticketId: ticket.id,
     workspaceId: ticket.workspaceId,
     channelId: ticket.channelId,

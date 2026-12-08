@@ -14,6 +14,7 @@ import { spacesSyncRouter } from "../routes/spaces-sync.js";
 import { gatewaysRouter } from "../routes/gateways.js";
 import { webhookRouter } from "../routes/webhook.js";
 import { agentFlowActionRouter, flowActionRouter } from "../routes/flow-action.js";
+import { canvasInternalRouter, canvasSdkRouter, deskCanvasCallbackRouter, requireLoopback } from "../routes/canvas-internal.js";
 import { twinDraftInternalRouter } from "../routes/twin-draft-internal.js";
 import { attachmentsInternalRouter } from "../routes/attachments.js";
 import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js";
@@ -340,8 +341,13 @@ function mountRunAndWebhooks(app: Express): void {
   // Clicks on cards a Claw agent posted: Spaces calls this directly with a
   // signed, single-use event token (flow-action.ts verifyAgentFlowClick).
   // Must stay above the service-gated /flow mount.
-  app.use(`${BASE}/flow/agent`, agentFlowActionRouter);
+  app.use(`${BASE}/flow/app`, agentFlowActionRouter);
   app.use(`${BASE}/flow`, requireRuntime, flowActionRouter);
+  // Interim canvas read/edit only from this pod's xyne-spaces MCP child (its loopback secret);
+  // desk result from xyne-claw; SDK markdown routes for keyed canvases.
+  app.use(`${BASE}/internal/canvas`, requireLoopback, canvasInternalRouter);
+  app.use(`${BASE}/internal/desk-canvas`, requireRuntime, deskCanvasCallbackRouter);
+  app.use(`${BASE}/canvases`, requireUserAuth, canvasSdkRouter);
   // Each job runs under a delegation its owner signs in the Claw UI (the data plane checks it).
   app.use(`${BASE}/scheduled-jobs`, requireAuth, scheduledJobsRouter);
   // Runtime only: the ask-question tool stores questions here (service assertion);

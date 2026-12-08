@@ -169,23 +169,12 @@ vi.mock("../lib/users-jit.js", () => ({
   spacesUserIdForClawUser: vi.fn(async () => "spaces-u1"),
 }));
 
-// The principal directory and the on-behalf-of token exchange: real network and
-// Redis work, stubbed. `primeAgentAuthFromEvent` is recorded because the route
-// must still perform the exchange for an IGNORED event.
+// The install directory: real network work, stubbed. The on-behalf-of token
+// exchange is gone with principals — the agent acts as its bot on demand.
 vi.mock("../lib/spaces-agent-client.js", () => ({
-  findPrincipalById: vi.fn(async () => ({
-    id: "p-1",
-    workspaceId: "ws-1",
-    orgId: "org-1",
-    clawAgentId: "agent-1",
-    name: "Helper",
-    botUserId: "bot-1",
-    status: "ACTIVE",
-  })),
-  primeAgentAuthFromEvent: vi.fn(async (ev: unknown) => {
-    probes.primed.push(ev);
-    return null;
-  }),
+  findAgentInstall: vi.fn(async (_agentId: string, workspaceId: string) =>
+    workspaceId === "ws-1" ? { workspaceId, botUserId: "bot-1" } : null,
+  ),
   getSpacesAuthForAgent: vi.fn(async () => null),
   getAgentAuth: vi.fn(async () => null),
 }));
@@ -330,16 +319,18 @@ describe("Spaces webhooks: only the signed agent route remains", () => {
       body: JSON.stringify({ task: "run the thing" }),
     });
 
-  it("the old app-webhook routes are gone, even with a valid s2s key or a signature", async () => {
-    expect((await post("/webhook/app/app-1", { "x-s2s-key": S2S_KEY })).status).toBe(404);
-    expect((await post("/webhook/app/app-1", { "x-s2s-key": S2S_KEY, "x-xyne-signature": "deadbeef" })).status).toBe(404);
+  it("the signed-app-webhook door is gone: /app/:appId takes only event tokens now", async () => {
+    // The per-app signing-secret contract is dead; an s2s key or an old-style
+    // signature buys nothing — only a valid x-spaces-event token enters.
+    expect((await post("/webhook/app/app-1", { "x-s2s-key": S2S_KEY })).status).toBe(401);
+    expect((await post("/webhook/app/app-1", { "x-s2s-key": S2S_KEY, "x-xyne-signature": "deadbeef" })).status).toBe(401);
     expect((await post("/webhook/legacy-agent", { "x-s2s-key": S2S_KEY })).status).toBe(404);
     expect((await post("/webhook/legacy-agent")).status).toBe(404);
   });
 
   it("the agent route rejects a caller without a Spaces event token, s2s key or not", async () => {
     for (const headers of [{ "x-s2s-key": S2S_KEY }, {}, { "x-spaces-event": "not-a-token" }]) {
-      const res = await post("/webhook/agent/p1", headers);
+      const res = await post("/webhook/app/p1", headers);
       expect(res.status).toBe(401);
       expect(((await res.json()) as { error?: string }).error).toBe("invalid event token");
     }
@@ -354,7 +345,7 @@ async function token(
   const now = Math.floor(Date.now() / 1000);
   const claims: Record<string, unknown> = {
     ws: "ws-1",
-    pid: "p-1",
+    app: "p-1",
     bh: opts.bh ?? createHash("sha256").update(bodyBytes).digest("hex"),
   };
   if (!opts.omitPrp) claims["prp"] = opts.prp;
@@ -414,7 +405,7 @@ describe("the mention ingress acts on the signed purpose", () => {
     probes.startRun.length = 0;
     const bytes = bodyFor(eventType);
     const prp = "prp" in opts || opts.omitPrp ? opts.prp : `event:${eventType}`;
-    const res = await fetch(`${baseUrl}/webhook/agent/p-1`, {
+    const res = await fetch(`${baseUrl}/webhook/app/p-1`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-spaces-event": await token(bytes, { ...opts, prp }) },
       body: bytes,
@@ -447,7 +438,7 @@ describe("the mention ingress acts on the signed purpose", () => {
       expect(r.status).toBe(200);
       expect(r.body.success).toBe(true);
       expect(r.reached.resolvedAgent).toBe(1);
-      expect(r.reached.primed).toBe(1);
+      expect(r.reached.primed).toBe(0);
 
       // The whole point: the run boundary received a SEALED actor. isVerifiedActor
       // is identity-based, so no fixture or stub in this file could satisfy it —
@@ -506,14 +497,14 @@ describe("the mention ingress acts on the signed purpose", () => {
   });
 
   it.each(["EMAIL", "DESK_REPLY", "CALL_SUMMARY_READY", "A_TYPE_CLAW_HAS_NEVER_HEARD_OF"])(
-    "ignores %s: 200, nothing started, token still exchanged",
+    "ignores %s: 200, nothing started, nothing primed",
     async (eventType) => {
       const r = await deliver(eventType);
       expect(r.status).toBe(200);
       expect(r.body.success).toBe(true);
       expect(r.reached.resolvedAgent).toBe(0);
       expect(r.reached.startRun).toBe(0);
-      expect(r.reached.primed).toBe(1);
+      expect(r.reached.primed).toBe(0);
     },
   );
 
@@ -579,7 +570,7 @@ describe("USER_MENTIONED: the actor rides only its own target's run", () => {
   async function fanOut(mentionedUserIds: string[]): Promise<Array<{ userId: unknown; actor: unknown; isInternalRun: unknown }>> {
     probes.startRun.length = 0;
     const bytes = twinBody(mentionedUserIds);
-    const res = await fetch(`${baseUrl}/webhook/agent/p-1`, {
+    const res = await fetch(`${baseUrl}/webhook/app/p-1`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-spaces-event": await token(bytes, { prp: "event:USER_MENTIONED" }) },
       body: bytes,
@@ -672,7 +663,7 @@ describe("site 1: the sender path goes through the shared boundary", () => {
   async function send(eventType: string, extra: Record<string, unknown> = {}) {
     probes.startRun.length = 0;
     const bytes = body(eventType, extra);
-    const res = await fetch(`${baseUrl}/webhook/agent/p-1`, {
+    const res = await fetch(`${baseUrl}/webhook/app/p-1`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-spaces-event": await token(bytes, { prp: `event:${eventType}` }) },
       body: bytes,

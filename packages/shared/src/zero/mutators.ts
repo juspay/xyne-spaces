@@ -1,4 +1,6 @@
 import { ReadonlyJSONValue, Transaction, defineMutators, defineMutator } from '@rocicorp/zero';
+import type { CanvasBlob, CanvasMigratingMarker, CanvasStoredContent } from '../crypto/canvasBlob.js';
+import { canvasStoredContentSchema as canvasStoredContentShape } from '@xyne/spec';
 import {
   ChannelRole,
   AgentProactivityMode,
@@ -241,6 +243,73 @@ async function resolveCollectionPermissionRole(
     if (!role || COLLECTION_ROLE_RANK[candidate] > COLLECTION_ROLE_RANK[role]) role = candidate;
   }
   return role;
+}
+
+// @xyne/spec has no Zero types: the stored-content schema gets them here.
+const canvasStoredContentSchema = canvasStoredContentShape as unknown as z.ZodType<CanvasStoredContent, ReadonlyJSONValue>;
+
+// Inline: the canvasBlob helpers import yjs, kept out of this module.
+const isCanvasBlob = (v: unknown): v is CanvasBlob =>
+  typeof v === 'object' && v !== null && (v as { _enc?: unknown })._enc === 'v1';
+export const isCanvasMigrating = (v: unknown): v is CanvasMigratingMarker =>
+  typeof v === 'object' && v !== null && (v as { _migrating?: unknown })._migrating === 'v1';
+
+/** the integer `rev` of a canvas DB JSON envelope (blob or marker). Plain blocks are rev 0. */
+export function canvasContentRev(content: CanvasStoredContent | ReadonlyJSONValue | undefined): number {
+  const rev = (content as { rev?: unknown } | null)?.rev;
+  return !Array.isArray(content) && Number.isInteger(rev) ? (rev as number) : 0;
+}
+
+/** keyed = the DB JSON is a blob, or a migration marker (its key may already exist). */
+export function isCanvasContentKeyed(canvas: { content: CanvasStoredContent | ReadonlyJSONValue }): boolean {
+  return isCanvasBlob(canvas.content) || isCanvasMigrating(canvas.content);
+}
+
+/**
+ * Every write of `canvases.content`: no plaintext on a keyed canvas, and a conditional write
+ * on `rev`. Returns the value to store, an envelope with `rev = baseRev + 1`.
+ */
+export function checkCanvasContentWrite(
+  canvas: { content: CanvasStoredContent | ReadonlyJSONValue; metadata?: unknown },
+  next: CanvasStoredContent,
+  baseRev: number | undefined,
+): CanvasStoredContent {
+  if (isCanvasContentKeyed(canvas) && !isCanvasBlob(next) && !(isCanvasMigrating(next) && isCanvasMigrating(canvas.content))) {
+    throw new Error('CANVAS_CONTENT_MUST_BE_ENCRYPTED: this canvas takes only encrypted content');
+  }
+  const envelope = isCanvasBlob(next) || isCanvasMigrating(next);
+  // Old bundles send plain blocks with no baseRev; they never write over an envelope.
+  if (baseRev === undefined && !envelope && Array.isArray(canvas.content)) return next;
+  if (baseRev === undefined || canvasContentRev(canvas.content) !== baseRev) {
+    throw new Error('CANVAS_REV_CONFLICT: the canvas content changed; read it again and retry');
+  }
+  return envelope ? { ...next, rev: baseRev + 1 } : next;
+}
+
+/**
+ * A version's content and dedupe key. A keyed canvas's version is a copy of its current blob, so the
+ * caller sends none. A blob the backend wrote has no `contentHash` (Enc hashes no backend plaintext),
+ * so its copy dedupes on nothing: the version id.
+ */
+export function canvasVersionContent(
+  canvas: { content: CanvasStoredContent | ReadonlyJSONValue; metadata?: unknown },
+  id: string,
+  args: { content?: CanvasStoredContent | undefined; contentHash?: string | undefined },
+): { content: ReadonlyJSONValue; contentHash: string } {
+  if (!isCanvasContentKeyed(canvas)) {
+    if (args.content === undefined || !args.contentHash) {
+      throw new Error('CANVAS_VERSION_CONTENT_REQUIRED: send the version content and its hash');
+    }
+    return { content: args.content as ReadonlyJSONValue, contentHash: args.contentHash };
+  }
+  if (args.content !== undefined || args.contentHash !== undefined) {
+    throw new Error('CANVAS_VERSION_CONTENT_FROM_SERVER: a keyed canvas version copies its current content; send none');
+  }
+  if (!isCanvasBlob(canvas.content)) {
+    throw new Error('CANVAS_VERSION_NOT_READY: the canvas content is not encrypted yet');
+  }
+  const hash = canvas.content.contentHash;
+  return { content: canvas.content as ReadonlyJSONValue, contentHash: typeof hash === 'string' && hash ? hash : id };
 }
 
 export const ATTACHMENT_STILL_UPLOADING = 'Attachment is still uploading';
@@ -4111,9 +4180,11 @@ export const mutators = defineMutators({
           zql.conversations.where('conversationId', conversationId).one(),
         );
 
-        if (!conversation) {
-          throw new Error('Conversation not found');
-        }
+        // Client-only mutator (the server runs its own in apps/backend). The thread can be on screen
+        // without its conversation row in the client's Zero store (fallback mode, or an old thread
+        // this client never synced). Throwing would drop the mutation before it is pushed, so the
+        // server would never mark the thread read: skip the optimistic update and let it push.
+        if (!conversation) return;
 
         const channelId = conversation.channelId;
 
@@ -6261,7 +6332,7 @@ export const mutators = defineMutators({
       z.object({
         id: z.string(),
         title: z.string().optional(),
-        content: z.any().optional(),
+        content: canvasStoredContentSchema.optional(),
         visibility: z.nativeEnum(CanvasVisibility).optional(),
         isCollaborative: z.boolean().optional(),
         folderId: z.string().nullable().optional(),
@@ -6274,11 +6345,12 @@ export const mutators = defineMutators({
         // authorization flows through the participant checks below.
         viewAccessId: z.string().optional(),
         editAccessId: z.string().optional(),
+        baseRev: z.number().int().min(0).optional(),
       }),
       async ({
         tx,
         ctx,
-        args: { id, title, content, visibility, isCollaborative, folderId, projectId, channelId, timestamp },
+        args: { id, title, content, visibility, isCollaborative, folderId, projectId, channelId, timestamp, baseRev },
       }) => {
         const canvas = await tx.run(zql.canvases.where('id', id).one());
         if (!canvas) {
@@ -6353,14 +6425,18 @@ export const mutators = defineMutators({
           });
         }
 
+        // is the server's check: a rebase replays this write over rows that already hold it.
+        const localRev = tx.location === 'client' && baseRev !== undefined ? canvasContentRev(canvas.content) : baseRev;
+        const stored = content === undefined ? undefined : checkCanvasContentWrite(canvas, content, localRev);
+        // writing the migration marker is not an edit.
+        const markerOnly = isCanvasMigrating(content) && title === undefined;
         await tx.mutate.canvases.update({
           id,
-          lastEditedBy: ctx.userID,
-          lastEditedAt: timestamp,
+          ...(!markerOnly && { lastEditedBy: ctx.userID, lastEditedAt: timestamp }),
           updatedAt: timestamp,
           ...(title !== undefined && { title }),
           // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-          ...(content !== undefined && { content }),
+          ...(stored !== undefined && { content: stored as ReadonlyJSONValue }),
           ...(visibility !== undefined && { visibility }),
           ...(isCollaborative !== undefined && { isCollaborative }),
           ...(folderId !== undefined && { folderId }),
@@ -7110,11 +7186,12 @@ export const mutators = defineMutators({
         id: z.string(),
         canvasId: z.string(),
         name: z.string().min(1).max(120),
-        content: z.any(),
-        contentHash: z.string().min(1),
+        // none for a keyed canvas: its version copies the current content blob.
+        content: canvasStoredContentSchema.optional(),
+        contentHash: z.string().min(1).optional(),
         timestamp: z.number(),
       }),
-      async ({ tx, ctx, args: { id, canvasId, name, content, contentHash, timestamp } }) => {
+      async ({ tx, ctx, args: { id, canvasId, name, timestamp, ...sent } }) => {
         const canvas = await tx.run(zql.canvases.where('id', canvasId).one());
         if (!canvas) {
           throw new Error('Canvas not found');
@@ -7128,6 +7205,7 @@ export const mutators = defineMutators({
         if (!canEdit) {
           throw new Error('You do not have permission to edit this canvas');
         }
+        const { content, contentHash } = canvasVersionContent(canvas, id, sent);
 
         const existingVersion = await tx.run(
           zql.canvas_versions.where('canvasId', canvasId).where('contentHash', contentHash).one(),
@@ -7211,6 +7289,7 @@ export const mutators = defineMutators({
           throw new Error('You do not have permission to edit this canvas');
         }
 
+        // a collaborative canvas is restored through the editor, whatever the version format.
         await tx.mutate.canvases.update({
           id: canvas.id,
           lastEditedBy: ctx.userID,
@@ -7223,6 +7302,38 @@ export const mutators = defineMutators({
           id: version.id,
           updatedAt: timestamp,
         });
+      },
+    ),
+    reseal: defineMutator(
+      z.object({
+        id: z.string(),
+        content: canvasStoredContentSchema,
+        contentHash: z.string().min(1),
+        timestamp: z.number(),
+      }),
+      async ({ tx, ctx, args: { id, content, contentHash, timestamp } }) => {
+        const version = await tx.run(zql.canvas_versions.where('id', id).one());
+        if (!version) {
+          throw new Error('Canvas version not found');
+        }
+        const canvas = await tx.run(zql.canvases.where('id', version.canvasId).one());
+        if (!canvas) {
+          throw new Error('Canvas not found');
+        }
+        const canEdit = await hasCanvasVersionEditAccess(tx, canvas, ctx.userID, {
+          role: ctx.role,
+          workspaceId: ctx.workspaceId,
+        });
+        if (!canEdit) {
+          throw new Error('You do not have permission to edit this canvas');
+        }
+        // plaintext → blob only, and only on a canvas that has its key.
+        if (!isCanvasContentKeyed(canvas) || !isCanvasBlob(content)) {
+          throw new Error('CANVAS_VERSION_RESEAL_REFUSED: only a plaintext version can be resealed, with a blob');
+        }
+        // A replay (Zero rebase, push retry) finds its own blob: no-op, never blob over blob.
+        if (isCanvasBlob(version.content)) return;
+        await tx.mutate.canvas_versions.update({ id, content, contentHash, updatedAt: timestamp });
       },
     ),
   },

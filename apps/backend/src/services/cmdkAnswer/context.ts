@@ -1,10 +1,14 @@
+import { joinTextTemplate } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import type { ACLContext } from '@/database/acl/base-acl';
 import { logger } from '@/utils/logger';
 import { stripHtml } from '@/agents/xyne-ai/tools/helpers';
 import { vespaService } from '@/services/vespaSearch';
 import {
   transformVespaResults,
+  type HitText,
   type TransformedSearchResult,
 } from '@/services/vespaSearch/resultTransform';
 import { RankProfile, VespaDocType, type VespaSearchHit } from '@/vespa/src/types';
@@ -23,7 +27,8 @@ export interface CmdkAnswerCitation {
   channelId: string;
   conversationId?: string;
   messageId?: string;
-  label?: string;
+  /** Plain, or the hit's sealed title as a whole value (opened by the egress gateway). */
+  label?: string | UnreadableString;
   channelName?: string;
   channelType?: string;
   channelKind?: string;
@@ -36,8 +41,11 @@ export type CmdkAnswerArea = 'message' | 'ticket';
 /** One area's results, as `spaces-vespa-search` would have returned them to claw. */
 export interface CmdkAnswerSection {
   area: CmdkAnswerArea;
-  /** Rendered rows; each cited row carries a `[clf-__TOOL_CALL_ID__#N]` token claw fills in. */
-  text: string;
+  /**
+   * Rendered rows; each cited row carries a `[clf-__TOOL_CALL_ID__#N]` token claw fills in.
+   * Sealed (one compose) when a row shows a sealed hit field (message content, a description).
+   */
+  text: string | UnreadableString;
   citations: CmdkAnswerCitation[];
 }
 
@@ -78,16 +86,31 @@ const snippet = (value: string): string =>
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 
+/** One part of a row: plain text, or a sealed hit field made text in the compose. */
+type RowPart = string | { sealed: UnreadableString; steps: ['stripHtml'] };
+
+/**
+ * A hit field as row text: plain text as `snippet`; a sealed field HTML-stripped inside the
+ * compose (its `<hi>` marks drop out instead of becoming `**`).
+ */
+const snippetPart = (value: HitText): RowPart =>
+  value instanceof UnreadableString ? { sealed: value, steps: ['stripHtml'] } : snippet(value);
+
 /** A title as plain text, as claw-auth's `plainLabel` gives citation chips (no `<hi>` marks). */
-const plainTitle = (value: string): string => value.replace(/<\/?hi>/gi, '').trim();
+const plainTitle = (value: HitText): string | UnreadableString =>
+  value instanceof UnreadableString ? value : value.replace(/<\/?hi>/gi, '').trim();
 
 /** One row, in the layout of claw-auth's `formatSearchResult` (the fields a message or ticket has). */
-function formatRow(r: TransformedSearchResult, chunkIndex: number | null): string {
-  const title = `[${r.type}] ${snippet(r.title)}${r.subtitle ? ` — ${r.subtitle}` : ''}`;
-  const lines = [
-    chunkIndex == null ? title : `[clf-${TOOL_CALL_ID_PLACEHOLDER}#${chunkIndex}] ${title}`,
+function formatRow(r: TransformedSearchResult, chunkIndex: number | null): RowPart[] {
+  const title: RowPart[] = [
+    `[${r.type}] `,
+    snippetPart(r.title),
+    ...(r.subtitle ? [' — ', r.subtitle instanceof UnreadableString ? { sealed: r.subtitle, steps: ['stripHtml'] as ['stripHtml'] } : r.subtitle] : []),
   ];
-  if (r.context) lines.push(`  ${snippet(r.context)}`);
+  const lines: RowPart[][] = [
+    chunkIndex == null ? title : [`[clf-${TOOL_CALL_ID_PLACEHOLDER}#${chunkIndex}] `, ...title],
+  ];
+  if (r.context) lines.push(['  ', snippetPart(r.context)]);
 
   const sc = r.searchContext ?? {};
   const detail: string[] = [];
@@ -98,7 +121,7 @@ function formatRow(r: TransformedSearchResult, chunkIndex: number | null): strin
   if (sc.stageName) detail.push(`stage: ${sc.stageName}`);
   if (sc.msgType && sc.msgType !== 'USER') detail.push(sc.msgType.toLowerCase());
   if (typeof r.relevanceScore === 'number') detail.push(`score: ${r.relevanceScore.toFixed(3)}`);
-  if (detail.length > 0) lines.push(`  ${detail.join(' · ')}`);
+  if (detail.length > 0) lines.push([`  ${detail.join(' · ')}`]);
 
   if (sc.senderName || sc.senderEmail || sc.senderId) {
     const from = [
@@ -106,25 +129,36 @@ function formatRow(r: TransformedSearchResult, chunkIndex: number | null): strin
       sc.senderEmail && `<${sc.senderEmail}>`,
       sc.senderId && `(${sc.senderId})`,
     ];
-    lines.push(`  From: ${from.filter(Boolean).join(' ')}`);
+    lines.push([`  From: ${from.filter(Boolean).join(' ')}`]);
   }
   if (typeof sc.replyCount === 'number') {
-    lines.push(`  ${sc.replyCount} repl${sc.replyCount === 1 ? 'y' : 'ies'}`);
+    lines.push([`  ${sc.replyCount} repl${sc.replyCount === 1 ? 'y' : 'ies'}`]);
   }
   if (sc.creatorName && sc.creatorName !== 'Unknown Creator') {
-    lines.push(`  Created by: ${sc.creatorName}${sc.createdBy ? ` (${sc.createdBy})` : ''}`);
-  } else if (sc.createdBy) lines.push(`  createdBy: ${sc.createdBy}`);
+    lines.push([`  Created by: ${sc.creatorName}${sc.createdBy ? ` (${sc.createdBy})` : ''}`]);
+  } else if (sc.createdBy) lines.push([`  createdBy: ${sc.createdBy}`]);
   if (sc.assigneeName) {
-    lines.push(`  Assigned to: ${sc.assigneeName}${sc.assignedTo ? ` (${sc.assignedTo})` : ''}`);
-  } else if (sc.assignedTo) lines.push(`  assignedTo: ${sc.assignedTo}`);
-  if (sc.closedByName) lines.push(`  Closed by: ${sc.closedByName}`);
+    lines.push([`  Assigned to: ${sc.assigneeName}${sc.assignedTo ? ` (${sc.assignedTo})` : ''}`]);
+  } else if (sc.assignedTo) lines.push([`  assignedTo: ${sc.assignedTo}`]);
+  if (sc.closedByName) lines.push([`  Closed by: ${sc.closedByName}`]);
   const boardProject = [
     sc.boardName && `Board: ${sc.boardName}`,
     sc.projectName && `Project: ${sc.projectName}`,
   ];
-  if (boardProject.some(Boolean)) lines.push(`  ${boardProject.filter(Boolean).join(' · ')}`);
-  if (sc.xyneId) lines.push(`  ID: ${sc.xyneId}`);
-  return lines.join('\n');
+  if (boardProject.some(Boolean)) lines.push([`  ${boardProject.filter(Boolean).join(' · ')}`]);
+  if (sc.xyneId) lines.push([`  ID: ${sc.xyneId}`]);
+  return lines.flatMap((line, index) => (index > 0 ? ['\n', ...line] : line));
+}
+
+/**
+ * The rows as one text: plain when no row shows a sealed field, else one sealed value built by
+ * the joinText compose (the gateway opens it as a whole JSON value of the claw run).
+ */
+async function sectionText(parts: RowPart[], workspaceId: string): Promise<string | UnreadableString> {
+  if (parts.every((part): part is string => typeof part === 'string')) return parts.join('');
+  const result = await composeSafe({ template: joinTextTemplate, inputs: { parts } }, { workspaceId });
+  if (result.unchanged) throw new Error('cmd+K answer context: compose returned unchanged without a current value');
+  return result.value;
 }
 
 /** A row's citation, as claw-auth's `harvest` builds it for message and ticket rows. */
@@ -192,7 +226,8 @@ async function searchArea(
     return formatRow(r, citation ? i + 1 : null);
   });
   await applyChannelInfo(citations);
-  return { area, text: rows.join('\n\n'), citations };
+  const parts = rows.flatMap((row, index) => (index > 0 ? ['\n\n', ...row] : row));
+  return { area, text: await sectionText(parts, auth.workspaceId), citations };
 }
 
 /** Never throws; an area that fails or misses the deadline is left out, like in claw. */

@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 /**
  * Typed routes (integrations/routes/social-media.ts before): no req/res, same answers.
 

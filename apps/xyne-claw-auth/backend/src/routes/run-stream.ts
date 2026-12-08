@@ -66,7 +66,6 @@ import {
 import { buildCallbackBodyFromDone } from "./lib/sse-done-callback.js";
 
 import { createLogger } from "../logger.js";
-import { primeAgentAuthFromCookie } from "../lib/spaces-agent-client.js";
 import { internalServiceHeaders } from "../lib/internal-service-auth.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
@@ -733,14 +732,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // Exchange it with Spaces for this agent so the run's Spaces calls can act
     // for the user (on-behalf-of token + 2-hour renewal). x-spaces-* here were
     // stamped by requireAuth from the verified session, not by the client.
-    {
-      const cookie = req.headers.cookie;
-      const spacesWorkspaceId = req.headers["x-spaces-workspace-id"];
-      if (typeof cookie === "string" && cookie && typeof spacesRequesterId === "string" && spacesRequesterId &&
-          typeof spacesWorkspaceId === "string" && spacesWorkspaceId) {
-        await primeAgentAuthFromCookie({ cookie, workspaceId: spacesWorkspaceId, clawAgentId: agentRow.id, spacesUserId: spacesRequesterId });
-      }
-    }
+    // The on-behalf-of cookie exchange is gone with principals (the agent acts
+    // as its bot via its app token, fetched on demand), so nothing is primed.
 
     // Gate for `debug` SSE frames (system prompt / instructions / tool policy).
     // Same predicate the /agent-chat stream uses: only the agent's editors or a

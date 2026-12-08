@@ -13,7 +13,7 @@
  * Claims { iss <service>, aud <service>, iat, exp, jti, htm, htu }.
  *
  * It proves only which service is calling. It never names a user: user-scoped
- * work goes through agent tokens (claw/tokens.ts) or delegation tokens.
+ * work goes through agent app tokens (claw/agentApps.ts) or delegation tokens.
  */
 
 import { randomUUID } from 'crypto';
@@ -62,59 +62,69 @@ function unverifiedIssuer(raw: string): string | undefined {
   }
 }
 
+type AssertionResult = { ok: true; iss: ServiceName; kid: string; jti: string } | { ok: false; status: 401 | 503 };
+
+/** Checks a request's service assertion: one of `allow` signed it, for this method and path, once. */
+export async function verifyServiceAssertion(
+  header: string | string[] | undefined,
+  method: string,
+  path: string,
+  allow: ServiceName[]
+): Promise<AssertionResult> {
+  const raw = (Array.isArray(header) ? header[0] : header) ?? '';
+  // The issuer picks which key set to verify with; it is then checked as a signed claim.
+  const iss = unverifiedIssuer(raw) as ServiceName | undefined;
+  const resolver = iss && allow.includes(iss) ? ISSUER_KEYS[iss] : undefined;
+  if (!iss || !resolver) {
+    logger.warn('[ServiceAuth] caller not allowed', { iss: iss ?? '(none)', method, path });
+    return { ok: false, status: 401 };
+  }
+  const result = verifyEs256(raw, resolver, {
+    issuer: iss,
+    audience: SELF,
+    typ: SERVICE_ASSERTION_TYP,
+    maxLifetimeSeconds: MAX_LIFETIME_SECONDS,
+  });
+  if (typeof result === 'string') {
+    logger.warn('[ServiceAuth] assertion rejected', { reason: result, iss, method, path });
+    return { ok: false, status: 401 };
+  }
+  const { header: h, payload } = result;
+  const jti = typeof payload.jti === 'string' ? payload.jti : '';
+  if (!jti || payload.htm !== method || payload.htu !== path) {
+    logger.warn('[ServiceAuth] assertion not bound to this request', { iss, method, path });
+    return { ok: false, status: 401 };
+  }
+
+  // Single use. If Redis can't answer we refuse rather than accept a possible replay.
+  let fresh: boolean;
+  try {
+    fresh = await redisService.set(`service-assertion:${jti}`, '1', REPLAY_TTL_SECONDS, true);
+  } catch (error) {
+    logger.error('[ServiceAuth] replay check unavailable', { error: error instanceof Error ? error.message : String(error) });
+    return { ok: false, status: 503 };
+  }
+  if (!fresh) {
+    logger.warn('[ServiceAuth] assertion replayed', { iss, jti });
+    return { ok: false, status: 401 };
+  }
+  return { ok: true, iss, kid: String(h.kid), jti };
+}
+
 /** Only the listed services may call this route. Sets req.clawService. */
 export function authenticateService(...allow: ServiceName[]) {
   return async function authenticateServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const header = req.headers[SERVICE_ASSERTION_HEADER];
-    const raw = (Array.isArray(header) ? header[0] : header) ?? '';
-    // The issuer picks which key set to verify with; it is then checked as a signed claim.
-    const iss = unverifiedIssuer(raw) as ServiceName | undefined;
-    const resolver = iss && allow.includes(iss) ? ISSUER_KEYS[iss] : undefined;
-    if (!iss || !resolver) {
-      logger.warn('[ServiceAuth] caller not allowed', { iss: iss ?? '(none)', method: req.method, path: requestPath(req) });
-      res.status(401).json({ error: 'Unauthorized' });
+    const result = await verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], req.method, requestPath(req), allow);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.status === 503 ? 'Service unavailable' : 'Unauthorized' });
       return;
     }
-    const result = verifyEs256(raw, resolver, {
-      issuer: iss,
-      audience: SELF,
-      typ: SERVICE_ASSERTION_TYP,
-      maxLifetimeSeconds: MAX_LIFETIME_SECONDS,
-    });
-    if (typeof result === 'string') {
-      logger.warn('[ServiceAuth] assertion rejected', { reason: result, iss, method: req.method, path: requestPath(req) });
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
-    const { header: h, payload } = result;
-    const jti = typeof payload.jti === 'string' ? payload.jti : '';
-    if (!jti || payload.htm !== req.method || payload.htu !== requestPath(req)) {
-      logger.warn('[ServiceAuth] assertion not bound to this request', { iss, method: req.method, path: requestPath(req) });
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
-
-    // Single use. If Redis can't answer we refuse rather than accept a possible replay.
-    let fresh: boolean;
-    try {
-      fresh = await redisService.set(`service-assertion:${jti}`, '1', REPLAY_TTL_SECONDS, true);
-    } catch (error) {
-      logger.error('[ServiceAuth] replay check unavailable', { error: error instanceof Error ? error.message : String(error) });
-      res.status(503).json({ error: 'Service unavailable' });
-      return;
-    }
-    if (!fresh) {
-      logger.warn('[ServiceAuth] assertion replayed', { iss, jti });
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
-
-    req.clawService = { iss, kid: String(h.kid), jti };
+    req.clawService = { iss: result.iss, kid: result.kid, jti: result.jti };
     next();
   };
 }
 
-/** claw-auth only (agent principals, agent tokens, registration). */
+/** claw-auth only (agent app tokens, registration, directory). */
 export const authenticateClawService = authenticateService('xyne-claw-auth');
 
 /** A one-shot assertion from Spaces to `aud`, or undefined when Spaces has no signing key. */

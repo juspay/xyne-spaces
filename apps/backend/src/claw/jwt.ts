@@ -20,7 +20,6 @@ export const CLAW_AUTH_ISSUER = 'xyne-claw-auth';
 /** An event delivered to an agent principal (events.ts); also proof of a live interaction. */
 export const CLAW_EVENT_TYP = 'claw-event+jwt';
 /** Tokens Spaces issues to be handed back to Spaces itself (renewal, agent session). */
-export const SPACES_SELF_AUDIENCE = 'xyne-spaces';
 
 export type JwtPayload = Record<string, unknown> & { iat?: number; exp?: number };
 

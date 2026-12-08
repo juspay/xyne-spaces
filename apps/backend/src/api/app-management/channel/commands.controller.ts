@@ -1,5 +1,5 @@
 import { controller } from '@/framework/api';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { CommandAccessibility, CommandType } from '@/database/repositories/appCommandRepository';
 import { appCommandRepository, internal } from '../dashboard.helpers';
 
