@@ -85,21 +85,12 @@ function isWorkspaceOnly(where: Record<string, unknown>, ws: string): boolean {
   return keys.length === 1 && keys[0] === 'workspaceId' && where.workspaceId === ws;
 }
 
-/**
- * Diagnostic counter for queries the extension could not scope, deduped by
- * `model:operation:reason` and capped at 500 entries.
- */
-const unscopedSeen = new Set<string>();
-
-/** No stack capture on purpose: `model` + `operation` + the pod label is enough to grep. */
-function warnUnscoped(model: string | undefined, operation: string, reason: string): void {
-  const key = `${model ?? '?'}:${operation}:${reason}`;
-  if (unscopedSeen.has(key) || unscopedSeen.size >= 500) return;
-  unscopedSeen.add(key);
-  logger.warn('[acl] query ran with no tenant scope', { model, operation, reason });
+/** Refuse a query the extension cannot scope. `model` + `operation` + `reason` name the call site to fix. */
+function denyUnscoped(model: string | undefined, operation: string, reason: string): never {
+  throw new AclDeniedError(`No tenant scope for ${model ?? 'query'}.${operation} (${reason})`);
 }
 
-/** Counts query shapes worth reviewing, deduped by tag:model:operation and capped like the above. */
+/** Counts query shapes worth reviewing, deduped by tag:model:operation and capped at 500 entries. */
 const patternSeen = new Set<string>();
 
 function notePattern(tag: string, model: string | undefined, operation: string, detail: Record<string, unknown> = {}): void {
@@ -254,7 +245,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           if (!ws || !model) {
             // `system` is intentional; anything else reaching here has no scope to apply.
             if (ctx?.actor !== 'system')
-              warnUnscoped(model, operation, ctx ? 'no-workspace' : 'no-context');
+              denyUnscoped(model, operation, ctx ? 'no-workspace' : 'no-context');
             return query(args);
           }
 
@@ -295,10 +286,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             if (!aclWhere) {
               // Reached when the table's ACL expressed no opinion, or the caller is a
               // service actor: fall back to plain workspace scope.
-              if (!isWorkspaceScopedModel(model)) {
-                warnUnscoped(model, operation, 'no-workspace-column');
-                return query(args);
-              }
+              if (!isWorkspaceScopedModel(model)) denyUnscoped(model, operation, 'no-workspace-column');
               aclWhere = { workspaceId: ws };
             }
             // A table that declared itself unscoped (UnscopedACL) — pass straight through so
@@ -396,10 +384,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           let mutateWhere = acl ? ((await internal(() => acl.getMutateWhere(mutateQueryWhere))) as Record<string, unknown> | null) : null;
           if (!mutateWhere) {
             // Service actors only — see the read branch.
-            if (!isWorkspaceScopedModel(model)) {
-              warnUnscoped(model, operation, 'no-workspace-column');
-              return query(args);
-            }
+            if (!isWorkspaceScopedModel(model)) denyUnscoped(model, operation, 'no-workspace-column');
             mutateWhere = { workspaceId: ws };
           }
           if (isUnrestricted(mutateWhere)) {
