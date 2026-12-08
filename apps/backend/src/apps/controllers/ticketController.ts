@@ -165,6 +165,8 @@ const AppDeskInboundBodySchema = z.object({
   senderEmail: z.string().email('senderEmail must be a valid email when provided').trim().optional(),
   additionalFormFields: z.record(z.string(), z.unknown()).optional(),
   timestamp: z.string().datetime({ offset: true, message: 'timestamp must be an ISO 8601 timestamp' }).optional(),
+  assignedToEmail: z.string().email('Invalid email format').trim().optional(),
+  assignedUserGroupAlias: z.string().trim().optional(),
 });
 
 /**
@@ -2293,6 +2295,7 @@ export class TicketController {
         channelId, threadId, externalId: bodyExternalId, subject, body,
         senderEmail, senderName,
         additionalFormFields, timestamp,
+        assignedToEmail, assignedUserGroupAlias,
       } = bodyResult.data;
 
       const userId = req.user!.id;
@@ -2640,6 +2643,33 @@ export class TicketController {
         return;
       }
 
+      // Assignment applies to a new ticket only; a follow-up message never reassigns.
+      let assigneeId: string | undefined;
+      if (assignedToEmail) {
+        const user = await repositories.users.findByEmail(assignedToEmail, workspaceId);
+        if (!user) {
+          logger.warn('[AppDeskInbound] returning 404: assignedToEmail user not found', { channelId, threadId: externalThreadId });
+          res.status(404).json({ error: `User with email ${assignedToEmail} not found`, code: 'USER_NOT_FOUND' });
+          return;
+        }
+        assigneeId = user.id;
+      }
+      let assignedGroupId: string | undefined;
+      if (assignedUserGroupAlias) {
+        const userGroup = await repositories.userGroups.findByAlias(assignedUserGroupAlias, workspaceId);
+        if (!userGroup) {
+          logger.warn('[AppDeskInbound] returning 404: assignedUserGroupAlias not found', {
+            channelId,
+            threadId: externalThreadId,
+            assignedUserGroupAlias,
+          });
+          res.status(404).json({ error: `User group with alias ${assignedUserGroupAlias} not found`, code: 'USER_GROUP_NOT_FOUND' });
+          return;
+        }
+        assignedGroupId = userGroup.id;
+      }
+      const hasExplicitAssignment = !!(assigneeId || assignedGroupId);
+
       if (additionalFormFields) {
         const partialResult = await buildPartialCustomFieldWritePayload(
           effectiveBoardId,
@@ -2694,6 +2724,7 @@ export class TicketController {
         receivedAt: arrivedAt,
         boardId: effectiveBoardId,
         scopeFieldValues,
+        skipAutoAssignment: hasExplicitAssignment,
         // The thread link is committed here; waiters can find it, so stop holding them.
         onThreadCommitted: async () => {
           await releaseLock(creationLock);
@@ -2734,6 +2765,10 @@ export class TicketController {
         });
       }
 
+      if (hasExplicitAssignment && ticket?.id) {
+        await this.applyInboundAssignment(ticket, userId, assigneeId, assignedGroupId);
+      }
+
       logger[additionalFormFieldValidationErrors.length > 0 ? 'warn' : 'info']('[AppDeskInbound] created new ticket', {
         threadId: externalThreadId,
         ticketId: ticket?.id,
@@ -2768,6 +2803,68 @@ export class TicketController {
       await releaseLock(creationLock);
     }
   };
+
+  /**
+   * Applies an app-supplied group and/or assignee to a ticket appDeskInbound just
+   * created. A group without an assignee picks the person by the board's assignment
+   * rule, as updateTicket does. Best-effort: the message is already stored.
+   */
+  private async applyInboundAssignment(
+    ticket: { id: string; boardId: string; projectId: string; channelId: string | null; userGroupId: string | null },
+    userId: string,
+    assigneeId: string | undefined,
+    groupId: string | undefined,
+  ): Promise<void> {
+    try {
+      if (groupId) await ticketService.asignUserGroupToTicket(ticket.id, userId, groupId);
+
+      if (assigneeId) {
+        await ticketService.updateTicketAssignee(ticket.id, userId, assigneeId);
+      } else if (groupId) {
+        const boardRow = await prismaClient.board.findUnique({
+          where: { id: ticket.boardId },
+          select: { metadata: true },
+        });
+        const boardMetadata = boardRow?.metadata as BoardMetadata | undefined;
+
+        if (
+          (Array.isArray(boardMetadata?.assignmentRoles) && boardMetadata!.assignmentRoles!.length > 0)
+          || boardMetadata?.fullRoleAssignment === true
+        ) {
+          const fullRoles = await ticketAssignmentService.assignFullRolesToTicket({
+            ticketId: ticket.id,
+            userGroupId: groupId,
+            boardId: ticket.boardId,
+            createdBy: userId,
+            projectId: ticket.projectId,
+            channelId: ticket.channelId,
+          });
+          const primaryUserId = primaryUserIdOf(fullRoles);
+          if (primaryUserId) await ticketService.updateTicketAssignee(ticket.id, userId, primaryUserId);
+        } else {
+          const assignmentResult = await evaluateAssignmentRule(
+            groupId,
+            ticket.boardId,
+            undefined,
+            undefined,
+            ticket.projectId,
+            ticket.channelId,
+          );
+          if (assignmentResult.assignedUserId) {
+            await ticketService.updateTicketAssignee(ticket.id, userId, assignmentResult.assignedUserId);
+          }
+        }
+      }
+
+      const current = await prismaClient.ticket.findUnique({
+        where: { id: ticket.id },
+        select: { id: true, assignedTo: true, userGroupId: true, boardId: true },
+      });
+      if (current) await syncWorkloadForTicket(current, userId);
+    } catch (error) {
+      logger.error('[AppDeskInbound] failed to apply assignment to new ticket', { ticketId: ticket.id, error });
+    }
+  }
 
 }
 
