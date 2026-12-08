@@ -8,7 +8,9 @@ import { registerRunRecovery } from "../queue/run-recovery-worker.js";
 import { createTraceId, createLogger } from "../logger.js";
 import { loopCommandFor, loopCommandForWord, withLoopKind, type LoopCommandDef, type LoopKey, type LoopKind } from "xyne-claw-shared";
 import { loopDefForRun } from "./loop-command-defs.js";
-import { decryptStoredField, spacesAppFetch } from "../surfaces/spaces/client.js";
+import { spacesAppFetch } from "../surfaces/spaces/client.js";
+import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
+import { cancelRun, runFor } from "./run-control.js";
 
 const log = createLogger("experiment");
 
@@ -25,7 +27,7 @@ export type ExperimentCommand =
   | { sub: "list" }
   | { sub: "unknown"; token: string; command?: string };
 
-/** Providers a /experiment run may pin (must stay a subset of the /internal/run
+/** Providers a /experiment run may pin (must stay a subset of the run start
  *  proxy's OVERRIDABLE set — personal-cred providers still require the
  *  requester's own key, enforced by the proxy at dispatch time). */
 export const EXPERIMENT_PROVIDERS = new Set(["spaces", "litellm", "claude", "codex", "copilot"]);
@@ -136,17 +138,10 @@ function parseCustomCommand(rest: string, custom: CustomCommandMatch): Experimen
 }
 
 export async function cancelRunSession(sessionId: string, userId: string): Promise<void> {
-  const cancelRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/cancel`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-      "x-user-id": userId,
-    },
-  });
-  if (!cancelRes.ok) {
-    const body = (await cancelRes.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `Cancel failed: HTTP ${cancelRes.status}`);
+  const cancelled = await cancelRun(sessionId, userId);
+  if (cancelled.status >= 400) {
+    const error = cancelled.body["error"];
+    throw new Error(typeof error === "string" ? error : `Cancel failed: HTTP ${cancelled.status}`);
   }
 }
 
@@ -348,15 +343,17 @@ export async function postThreadMarkdown(run: { channelId: string; conversationI
     return;
   }
   const agent = await agentRepository.findBySlug(run.agentSlug, run.orgId);
-  if (!agent?.spacesAppToken || !agent.spacesAppUserId) return;
-  const appToken = decryptStoredField(agent.spacesAppToken);
+  if (!agent) return;
+  const bot: BotRef = { clawAgentId: agent.id, workspaceId: null };
+  const botAuth = await getAgentBotAuth(bot.clawAgentId, bot.workspaceId);
+  if (!botAuth) return;
   await spacesAppFetch("/chat/postMessage", {
     channelId: run.channelId,
     conversationId: run.conversationId,
     markdownText,
-    userId: agent.spacesAppUserId,
+    userId: botAuth.botUserId,
     metadata: { contentFormat: "markdown" },
-  }, appToken);
+  }, bot);
 }
 
 const DEADLINE_FINISH = "\n\nDeadline reached - call end-experiment with your final report now. First deliver (sandbox-deliver-files) any proof artifact that has not yet been attached to this thread.";
@@ -519,10 +516,12 @@ async function dispatchExperimentRun(
   // An experiment started from a chat reports there, and needs no Spaces app.
   const { chatTargetFor } = await import("../surfaces/messaging/commands.js");
   const chat = await chatTargetFor(run.conversationId);
-  if (!chat && (!agent.spacesAppToken || !agent.spacesAppId || !agent.spacesAppUserId)) {
-    throw new Error(`Experiment dispatch agent ${run.agentSlug} missing Spaces app identity`);
+  const bot: BotRef = { clawAgentId: agent.id, workspaceId: null };
+  const botAuth = chat ? null : await getAgentBotAuth(bot.clawAgentId, bot.workspaceId);
+  if (!chat && !botAuth) {
+    throw new Error(`Experiment dispatch agent ${run.agentSlug} is not added to a Spaces workspace`);
   }
-  const appToken = !chat && agent.spacesAppToken ? decryptStoredField(agent.spacesAppToken) : "";
+  const botUserId = botAuth?.botUserId ?? "";
 
   const dispatchPayload = {
     userId: run.userId,
@@ -551,21 +550,13 @@ async function dispatchExperimentRun(
     },
   };
 
-  const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-    },
-    body: JSON.stringify(dispatchPayload),
-  });
-  const body = await res.json() as { success?: boolean; sessionId?: string; error?: string };
-  if (!res.ok || !body.success || !body.sessionId) {
-    throw new Error(`Experiment dispatch failed: HTTP ${res.status} ${body.error ?? ""}`.trim());
+  const started = await runFor(dispatchPayload, { userId: dispatchPayload.userId ? String(dispatchPayload.userId) : undefined });
+  if (!started.ok) {
+    throw new Error(`Experiment dispatch failed: HTTP ${started.status} ${started.error}`.trim());
   }
 
   const sessionContext: SessionContext = {
-    mentionedUserId: chat ? run.userId : (agent.spacesAppUserId ?? ""),
+    mentionedUserId: chat ? run.userId : botUserId,
     targetUserId: run.userId,
     senderId: run.userId,
     senderName: run.userId,
@@ -577,9 +568,9 @@ async function dispatchExperimentRun(
     agentOrgId: run.orgId ?? agent.orgId,
     agentSlug: run.agentSlug,
     responseMode: "conversation",
-    appToken,
+    bot,
     spacesAppId: chat ? "" : (agent.spacesAppId ?? ""),
-    spacesAppUserId: chat ? "" : (agent.spacesAppUserId ?? ""),
+    spacesAppUserId: chat ? "" : botUserId,
     ...(chat ? { channelDelivery: chat, triggerSource: chat.channel } : {}),
     traceId,
     rootAgentSlug: run.agentSlug,
@@ -591,10 +582,10 @@ async function dispatchExperimentRun(
     // reads as a reply to it.
     ...(opts.silent ? { suppressThreadReply: true } : {}),
   };
-  await setSession(body.sessionId, sessionContext);
+  await setSession(started.sessionId, sessionContext);
   if (opts.recover) {
     await registerRunRecovery({
-      rootSessionId: body.sessionId,
+      rootSessionId: started.sessionId,
       maxRetries: CONFIG.runRecoveryMaxRetries,
       timeoutMs: CONFIG.runRecoveryTimeoutMs,
       retryBackoffMs: CONFIG.runRecoveryBackoffMs,
@@ -604,11 +595,11 @@ async function dispatchExperimentRun(
   }
   if (opts.claimAsCurrent) {
     await experimentRepository.update(run.id, {
-      currentSessionId: body.sessionId,
+      currentSessionId: started.sessionId,
       epoch: run.epoch,
     });
   }
-  return { sessionId: body.sessionId };
+  return { sessionId: started.sessionId };
 }
 
 export async function dispatchExperimentEpoch(run: ExperimentRun): Promise<{ sessionId: string }> {

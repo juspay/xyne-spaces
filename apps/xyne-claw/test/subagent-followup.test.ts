@@ -131,7 +131,6 @@ describe("SUBAGENT_DEFINITIONS supportsFollowUp invariant", () => {
     "github",
     "grafana",
     "deepwiki",
-    "context7",
   ]);
 
   // Stateful / action / delegation subagents where resuming an old child

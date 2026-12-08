@@ -13,7 +13,17 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("../config.js", () => ({
-  CONFIG: { internalUrl: "http://auth.local", xyneClawS2sKey: "s2s-secret" },
+  CONFIG: { internalUrl: "http://auth.local" },
+}));
+
+vi.mock("./run-control.js", () => ({
+  runFor: vi.fn(async (body: Record<string, unknown>) => {
+    state.fetchBodies.push(body);
+    const res = state.runResponse;
+    return res.ok && res.body.success && res.body.sessionId
+      ? { ok: true, sessionId: res.body.sessionId }
+      : { ok: false, status: 500, error: "dispatch failed" };
+  }),
 }));
 
 vi.mock("../logger.js", () => ({
@@ -66,17 +76,6 @@ beforeEach(() => {
   state.tracked = [];
   state.lockHeld = 0;
   state.runResponse = { ok: true, body: { success: true, sessionId: "sess-1" } };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_url: string, init: { body: string }) => {
-      state.fetchBodies.push(JSON.parse(init.body) as Record<string, unknown>);
-      return {
-        ok: state.runResponse.ok,
-        status: state.runResponse.ok ? 200 : 500,
-        json: async () => state.runResponse.body,
-      };
-    }),
-  );
 });
 
 describe("dispatchXyneAiContinuationRun", () => {

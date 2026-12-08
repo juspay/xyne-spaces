@@ -42,7 +42,7 @@ export function PublicDesignSharePage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401 && err.message === "auth_required") {
+        if (err instanceof ApiError && err.status === 401) {
           setAuthRequired(true);
           return;
         }
@@ -125,10 +125,10 @@ export function PublicDesignSharePage() {
           <div className="absolute inset-0 flex items-center justify-center p-6">
             <div className="max-w-md rounded-xl border border-xyne-border-subtle bg-xyne-surface p-6 text-center shadow-sm">
               <LockKeyIcon size={30} className="mx-auto text-xyne-fg-secondary" />
-              <h1 className="mt-3 text-[16px] font-semibold">Sign in to open this review room</h1>
+              <h1 className="mt-3 text-[16px] font-semibold">Sign in to open this design</h1>
               <p className="mt-1 text-[13px] leading-relaxed text-xyne-fg-muted">
-                This review room is restricted to members of the owner&apos;s organization. Sign in with your Xyne
-                account and you&apos;ll be brought straight back to this link.
+                Shared designs open only for signed-in Xyne users. Sign in and you&apos;ll be brought straight
+                back to this link.
               </p>
               <button
                 type="button"

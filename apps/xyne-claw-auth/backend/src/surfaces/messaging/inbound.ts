@@ -20,7 +20,7 @@ import {
   REDIS_PREFIX,
   UNLINKED_NOTICE_TTL_S,
 } from "./const.js";
-import { enqueueOutbound, typingCancelled, typingFinished, typingStarted } from "./delivery.js";
+import { enqueueOutbound, typingFinished, typingStarted } from "./delivery.js";
 import { pickAckReaction } from "./ack.js";
 import { agentActionGatesOf } from "./agent-tools.js";
 import { dispatchOrQueueChannelRun } from "./busy.js";

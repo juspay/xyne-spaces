@@ -75,6 +75,8 @@ import {
   encodeThreadListCursor,
   type ThreadListCursor,
 } from '@/utils/threadListCursor';
+import { clawDelegationHeaders } from '@/services/clawDelegationToken';
+import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import type { DbMessage, DbMessageAttachment } from '@/database/db';
 import { readRowFacts } from '@/database/readFacts';
 
@@ -1890,18 +1892,21 @@ export class ConversationController {
     const base = config.xyneClaw.authUrl.replace(/\/+$/, '');
     const url = `${base}/claw/api/v1/internal/twin-draft/action`;
     try {
+      const body = JSON.stringify({
+        action,
+        actorUserId,
+        ...(editedMessage !== undefined ? { editedMessage } : {}),
+        draft,
+      });
       const resp = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(config.internalS2sKey ? { 'x-s2s-key': config.internalS2sKey } : {}),
+          ...serviceAuthHeaders('xyne-claw-auth', 'POST', url),
+          // The acting user comes from a Spaces-signed delegation, not the body alone.
+          ...clawDelegationHeaders(actorUserId, { method: 'POST', url, body }),
         },
-        body: JSON.stringify({
-          action,
-          actorUserId,
-          ...(editedMessage !== undefined ? { editedMessage } : {}),
-          draft,
-        }),
+        body,
         signal: AbortSignal.timeout(30_000),
       });
       const text = await resp.text().catch(() => '');

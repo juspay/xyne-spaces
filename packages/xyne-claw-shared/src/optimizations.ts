@@ -171,14 +171,6 @@ export const OPTIMIZATIONS = {
     defaultOn: true,
     scope: "fleet",
   },
-  jev_prefetch_gate: {
-    label: "Prefetch gate",
-    summary: "Jev checks whether the first message names anything worth looking up; a clear no skips the LLM entity extractor.",
-    detail: "Only matters when Prefetch context (Behaviour → Context) is on.",
-    group: "routing",
-    defaultOn: true,
-    scope: "agent",
-  },
   jev_checkpoint_precheck: {
     label: "Checkpoint pre-check",
     summary: "When a final answer looks like a compaction checkpoint, Jev checks first; if it is clearly a real answer, the extra correction turn is skipped.",

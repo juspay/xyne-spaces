@@ -5,10 +5,10 @@ import { initFastDriftSweeper, closeFastDriftSweeper } from "../queue/fast-drift
 import { ERROR_PIPELINE } from "../config.js";
 import { runner as errorPipelineRunner } from "../error-pipeline/runner/runner.js";
 import { connectDb } from "../db.js";
-import { ensureTickScheduler, closeAwakeningQueues } from "../queue/awakening-queue.js";
-import { initAwakeningTickWorker, closeAwakeningTickWorker } from "../queue/awakening-tick-worker.js";
-import { initAwakeningWindowWorker, closeAwakeningWindowWorker } from "../queue/awakening-window-worker.js";
-import { initAwakeningReflexWorker, closeAwakeningReflexWorker } from "../queue/awakening-reflex-worker.js";
+import { closeAwakeningQueues } from "../queue/awakening-queue.js";
+import { closeAwakeningTickWorker } from "../queue/awakening-tick-worker.js";
+import { closeAwakeningWindowWorker } from "../queue/awakening-window-worker.js";
+import { closeAwakeningReflexWorker } from "../queue/awakening-reflex-worker.js";
 import { initScheduledJobsWorker, closeWorker } from "../queue/scheduled-jobs-worker.js";
 import { closeQueue } from "../queue/scheduled-jobs-queue.js";
 import { initDailyBriefWorker, closeDailyBriefWorker } from "../queue/daily-brief-worker.js";
@@ -17,11 +17,11 @@ import { initDailyBriefCron } from "../services/dailyBriefCron.js";
 import { initRunRecoveryWorker, closeRunRecoveryWorker } from "../queue/run-recovery-worker.js";
 import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js";
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
-import { initExperimentSupervisor, closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
+import { closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
 import { initDigitalTwinBackfillWorker } from "../queue/digital-twin-backfill-worker.js";
 import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
 import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
-import { initEvalImportWorker, closeEvalImportWorker } from "../queue/eval-import-worker.js";
+import { closeEvalImportWorker } from "../queue/eval-import-worker.js";
 import { initEvalGenerationWorker, closeEvalGenerationWorker } from "../queue/eval-generation-worker.js";
 import { initSearchEvalRunWorker, closeSearchEvalRunWorker } from "../queue/search-eval-run-worker.js";
 import { initEntityExtractionWorker, closeEntityExtractionWorker } from "../queue/entity-extraction-worker.js";
@@ -69,12 +69,14 @@ const WORKERS: WorkerEntry[] = [
   { name: "run-recovery-worker", init: initRunRecoveryWorker, close: closeRunRecoveryWorker },
   { name: "agent-run-queue", init: initAgentRunQueue, closeSync: closeAgentRunQueue },
   { name: "provider-retry-worker", init: initProviderRetryWorker, close: closeProviderRetryWorker },
-  { name: "experiment-supervisor", init: initExperimentSupervisor, closeSync: closeExperimentSupervisor },
+  { name: "experiment-supervisor", /* off: Spaces thread mentions only (2026-11-12) */ // init: initExperimentSupervisor,
+    closeSync: closeExperimentSupervisor },
   { name: "digital-twin-backfill-worker", init: initDigitalTwinBackfillWorker },
   { name: "digital-twin-backfill-queue", close: closeBackfillQueue },
   { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
   { name: "agent-backfill-queue", close: closeAgentBackfillQueue },
-  { name: "eval-import-worker", init: initEvalImportWorker, close: closeEvalImportWorker },
+  { name: "eval-import-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initEvalImportWorker,
+    close: closeEvalImportWorker },
   { name: "eval-generation-worker", init: initEvalGenerationWorker, close: closeEvalGenerationWorker },
   { name: "eval-judge-worker", init: initEvalJudgeWorker, close: closeEvalJudgeWorker },
   { name: "search-eval-run-worker", init: initSearchEvalRunWorker, close: closeSearchEvalRunWorker },
@@ -104,9 +106,12 @@ const WORKERS: WorkerEntry[] = [
   // ensureTickScheduler is idempotent, so every pod calling it converges on
   // a single scheduler — which is also what makes a Redis wipe self-heal on
   // the next boot instead of silently stopping every awakened agent.
-  { name: "awakening-tick-worker", init: initAwakeningTickWorker, close: closeAwakeningTickWorker },
-  { name: "awakening-window-worker", init: initAwakeningWindowWorker, close: closeAwakeningWindowWorker },
-  { name: "awakening-reflex-worker", init: initAwakeningReflexWorker, close: closeAwakeningReflexWorker },
+  { name: "awakening-tick-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningTickWorker,
+    close: closeAwakeningTickWorker },
+  { name: "awakening-window-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningWindowWorker,
+    close: closeAwakeningWindowWorker },
+  { name: "awakening-reflex-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningReflexWorker,
+    close: closeAwakeningReflexWorker },
   { name: "awakening-queues", close: closeAwakeningQueues },
   { name: "local-harness-expiry", init: initLocalHarnessExpirySweep },
   { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },
@@ -179,9 +184,11 @@ export function bootWorkers(): void {
 
   startMcpRestartListener();
 
-  void ensureTickScheduler().catch((err) =>
-    log.error("[boot] awakening tick scheduler registration failed:", err),
-  );
+  // Off: Spaces thread mentions only (2026-11-12). Awakening reads Spaces as the
+  // agent itself, which has no read path yet.
+  // void ensureTickScheduler().catch((err) =>
+  //   log.error("[boot] awakening tick scheduler registration failed:", err),
+  // );
   // Upsert custom tools from the shared registry so newly added tools (e.g.
   // google-sheets-create, google-forms-create) show up in the agent UI on
   // restart without needing a manual POST /tools/sync call.

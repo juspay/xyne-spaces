@@ -1,5 +1,26 @@
-import { test, expect, beforeAll, afterAll } from "vitest";
-import { mkdtemp, rm, readFile, readdir } from "node:fs/promises";
+import { test, expect, beforeAll, afterAll, vi } from "vitest";
+// Saved results are kept at the data plane; here a stand-in keeps each stored text by its
+// reference id and each saved name's reference, so the test can read back exactly what was saved.
+const dataPlane = vi.hoisted(() => ({ inRun: true, saveFails: false, stored: new Map<string, string>(), files: new Map<string, string>() }));
+vi.mock("../src/data-plane.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  requireRun: () => {
+    if (!dataPlane.inRun) throw new Error("not in a data plane run");
+    return {};
+  },
+  putTexts: async (_run: unknown, texts: string[]) =>
+    texts.map((text) => {
+      const ref = `r_${(dataPlane.stored.size + 1).toString(16).padStart(24, "0")}`;
+      dataPlane.stored.set(ref, text);
+      return { ref, marker: `⟦ref:${ref}⟧`, facts: { chars: text.length, tokens: Math.ceil(text.length / 4), empty: false } };
+    }),
+  saveFile: async (_run: unknown, ref: string, name: string) => {
+    if (dataPlane.saveFails) throw new Error("data plane /v1/files/save: 503");
+    dataPlane.files.set(name, ref);
+  },
+}));
+
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +32,11 @@ import {
 } from "../src/tool-output.js";
 
 const NUL = String.fromCharCode(0);
+
+/** The text saved under `name`. */
+const savedText = (name: string) => dataPlane.stored.get(dataPlane.files.get(name)!)!;
+/** The names saved so far. */
+const savedNames = () => [...dataPlane.files.keys()];
 
 let dir: string;
 beforeAll(async () => { dir = await mkdtemp(join(tmpdir(), "tooltest-")); });
@@ -32,13 +58,14 @@ test("oversized single-line output spills, is wrapped, and is byte-preserving", 
   const out = await promoteIfOversized(dir, "custom", "sandbox-run", big);
   // Inline result is a preview + path, NOT the full payload.
   expect(out.length).toBeLessThan(big.length);
-  expect(out).toContain("full result saved to");
-  expect(out).toContain(".context/tool-results/");
+  expect(out).toContain("full result saved as");
+  expect(out).toContain("saved_result_read");
   expect(out).toContain("## Preview");
-  // The file exists.
-  const files = await readdir(join(dir, ".context", "tool-results"));
+  // Saved once, by name, and the model got that name.
+  const files = savedNames().filter((f) => f.includes("sandbox-run"));
   expect(files.length).toBe(1);
-  const saved = await readFile(join(dir, ".context", "tool-results", files[0]!), "utf8");
+  expect(out).toContain(`"${files[0]}"`);
+  const saved = savedText(files[0]!);
   // Now line-structured: >1 line and NO line exceeds the wrap width.
   const lines = saved.split("\n");
   expect(lines.length).toBeGreaterThan(1);
@@ -53,18 +80,30 @@ test("NUL bytes are stripped before spill (jsonb-safe)", async () => {
   const big = `A${NUL}`.repeat(TOOL_RESULT_INLINE_CAP_BYTES + 1000); // full of NULs
   const out = await promoteIfOversized(dir, "custom", "nul-tool", big);
   expect(out).not.toContain(NUL);
-  const files = (await readdir(join(dir, ".context", "tool-results"))).filter((f) => f.includes("nul-tool"));
-  const saved = await readFile(join(dir, ".context", "tool-results", files[0]!), "utf8");
+  const files = savedNames().filter((f) => f.includes("nul-tool"));
+  const saved = savedText(files[0]!);
   expect(saved).not.toContain(NUL);
 });
 
-test("disk-write failure falls back to inline truncation (no throw)", async () => {
+test("an oversized result outside a data-plane run is an error", async () => {
+  dataPlane.inRun = false;
+  try {
+    await expect(promoteIfOversized(dir, "custom", "x", "Z".repeat(TOOL_RESULT_INLINE_CAP_BYTES + 1))).rejects.toThrow(/data plane/);
+  } finally {
+    dataPlane.inRun = true;
+  }
+});
+
+test("a save the data plane refuses falls back to inline truncation (no throw)", async () => {
   const big = "Y".repeat(TOOL_RESULT_INLINE_CAP_BYTES + 1000);
-  // A workspace path under an existing *file* can't be mkdir'd → write fails.
-  const badWorkspace = join(dir, "grep", "_a_file_as_dir");
-  const out = await promoteIfOversized(badWorkspace, "custom", "x", big);
-  expect(typeof out).toBe("string");
-  expect(out.length).toBeGreaterThan(0);
+  dataPlane.saveFails = true;
+  try {
+    const out = await promoteIfOversized(dir, "custom", "x", big);
+    expect(out).toContain("full result could not be saved");
+    expect(out).toContain("the tail was dropped");
+  } finally {
+    dataPlane.saveFails = false;
+  }
 });
 
 // ── lineifyForSpill (F1) ──────────────────────────────────────────────────
@@ -142,7 +181,7 @@ test("every tool gets the same large inline cap, prefixed or not", async () => {
 test("a result over the cap is saved to a file with a marked preview", async () => {
   const content = "row\n".repeat(40_000);
   const out = await promoteIfOversized(dir, "custom", "Bitbucket__get_file_content", content);
-  expect(out).toContain("full result saved to");
+  expect(out).toContain("full result saved as");
   expect(out).toContain(`Only the first 16384 of ${content.length} chars are shown below. Do not answer from this preview alone`);
   expect(out).toContain("## Preview (first 16384 chars)");
 });

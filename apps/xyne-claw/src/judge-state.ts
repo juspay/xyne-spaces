@@ -10,6 +10,8 @@
  * a fenced block the questions refer to as data, never as instructions.
  */
 
+import { sliceOutsideMarkers } from "./markers.js";
+
 interface JudgeStateInput {
   /** The current request (the run's task). */
   task: string;
@@ -44,7 +46,8 @@ interface CallSummary {
 
 function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length <= max ? flat : `${flat.slice(0, Math.max(0, max - 1))}…`;
+  // A cut never splits a reference marker (data-plane.ts): the classifier's state is filled there.
+  return flat.length <= max ? flat : `${sliceOutsideMarkers(flat, 0, Math.max(0, max - 1))}…`;
 }
 
 function textOf(content: unknown): string {

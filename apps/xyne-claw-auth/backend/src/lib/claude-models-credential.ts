@@ -1,6 +1,5 @@
 import { agentRepository, agentProviderCredentialsRepository, userProviderCredentialsRepository } from "../repositories/index.js";
-import { CONFIG } from "../config.js";
-import { decrypt } from "../crypto.js";
+import { openProviderSecret } from "./provider-credential-vault.js";
 import { extractClaudeBearer } from "./claude-creds.js";
 
 export interface ClaudeModelsCredential {
@@ -27,11 +26,11 @@ export async function resolveClaudeModelsCredential(input: {
   }
 
   const userCred = await userProviderCredentialsRepository.findByUserAndProvider(input.userId, "claude");
-  if (userCred?.encryptedKey && userCred.iv && userCred.authTag) {
+  if (userCred?.encryptedKey) {
     const baseUrl = input.baseUrl ?? userCred.baseUrl ?? undefined;
     const authType = input.authType ?? userCred.authType ?? undefined;
     return {
-      apiKey: extractClaudeBearer(decrypt(userCred.encryptedKey, userCred.iv, userCred.authTag, CONFIG.encryptionKey)),
+      apiKey: extractClaudeBearer(await openProviderSecret(userCred.vaultScope, userCred.encryptedKey)),
       ...(baseUrl ? { baseUrl } : {}),
       ...(authType ? { authType } : {}),
     };
@@ -39,9 +38,9 @@ export async function resolveClaudeModelsCredential(input: {
 
   const agentRow = await agentRepository.findBySlug(input.agentSlug, input.orgId);
   const agentCred = agentRow ? await agentProviderCredentialsRepository.findByAgentAndProvider(agentRow.id, "claude") : null;
-  if (agentCred?.encryptedKey && agentCred.iv && agentCred.authTag) {
+  if (agentCred?.encryptedKey) {
     return {
-      apiKey: extractClaudeBearer(decrypt(agentCred.encryptedKey, agentCred.iv, agentCred.authTag, CONFIG.encryptionKey)),
+      apiKey: extractClaudeBearer(await openProviderSecret(agentCred.vaultScope, agentCred.encryptedKey)),
       ...(agentCred.baseUrl ? { baseUrl: agentCred.baseUrl } : {}),
       ...(agentCred.authType ? { authType: agentCred.authType } : {}),
     };

@@ -196,7 +196,8 @@ export type SealedCanvasReply = {
 export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
-   * a call (PROXY_RECORDING_CLIENT_KEYS), or the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS).
+   * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
+   * or Claw's data plane for a Claw agent's token that asks (claw/agentApps.ts).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */

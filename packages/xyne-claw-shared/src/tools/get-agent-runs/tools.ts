@@ -2,7 +2,7 @@
  * get-agent-runs — system introspection tool. Any agent can call it to ask
  * "show me the recent runs of agent X" without needing admin privileges.
  *
- * Hits claw-auth's GET /claw/api/v1/runs/by-agent/:slug endpoint (S2S-gated).
+ * Hits claw-auth's GET /claw/api/v1/internal/runs/by-agent/:slug endpoint (running agent only: service assertion + run token).
  * The endpoint joins agent_runs to users so the result has email + name per
  * row — the calling agent can render a human-readable list directly.
  *
@@ -15,7 +15,6 @@ import type { ToolDefinition } from "../types.js";
 const AUTH_URL =
   process.env["XYNE_CLAW_AUTH_URL"] ?? "http://xyne-claw-auth.xyne-apps.svc.cluster.local:3003";
 
-const S2S_KEY = process.env["XYNE_CLAW_S2S_KEY"] ?? "";
 
 interface RunSummary {
   sessionId: string;
@@ -83,7 +82,7 @@ export const getAgentRunsTool: ToolDefinition = {
     },
     required: ["agentSlug"],
   },
-  execute: async (params, _context) => {
+  execute: async (params, context) => {
     const agentSlug = String(params["agentSlug"] ?? "").trim();
     if (!agentSlug) {
       return JSON.stringify({ error: "agentSlug is required" });
@@ -98,12 +97,11 @@ export const getAgentRunsTool: ToolDefinition = {
     if (status) qs.set("status", status);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
 
-    const url = `${AUTH_URL.replace(/\/$/, "")}/claw/api/v1/runs/by-agent/${encodeURIComponent(agentSlug)}${suffix}`;
+    const url = `${AUTH_URL.replace(/\/$/, "")}/claw/api/v1/internal/runs/by-agent/${encodeURIComponent(agentSlug)}${suffix}`;
 
-    if (!S2S_KEY) {
+    if (!context?.serviceAuth) {
       return JSON.stringify({
-        error:
-          "XYNE_CLAW_S2S_KEY not set in claw-pod environment — get-agent-runs cannot authenticate to claw-auth. Ask the admin to configure it.",
+        error: "This run cannot authenticate to claw-auth (no service signer in the tool context) — get-agent-runs unavailable.",
       });
     }
 
@@ -111,7 +109,7 @@ export const getAgentRunsTool: ToolDefinition = {
     try {
       res = await fetch(url, {
         method: "GET",
-        headers: { "x-s2s-key": S2S_KEY },
+        headers: context.serviceAuth("GET", url),
         signal: AbortSignal.timeout(15_000),
       });
     } catch (err) {

@@ -25,6 +25,9 @@ export type SendPayload = {
   timestamp?: number;
   attachments?: PendingAttachment[];
   entityLinkContext?: EntityLinkContextInput;
+  /** The sender's device signature for the Claw agent runs this message starts (it mentions an
+   *  agent). Sent only with the first attempt: it expires in minutes, so a retry goes without. */
+  clawRunApproval?: string;
 };
 
 export type SendResult = {
@@ -131,6 +134,7 @@ export function sendMessage(
             ...(payload.entityLinkContext !== undefined && {
               entityLinkContext: payload.entityLinkContext,
             }),
+            ...(payload.clawRunApproval !== undefined && { clawRunApproval: payload.clawRunApproval }),
           }),
         )
       : zero.mutate(
@@ -145,6 +149,7 @@ export function sendMessage(
               showInChannel: payload.alsoSendToChannel,
             }),
             ...(childConversationId !== undefined && { childConversationId }),
+            ...(payload.clawRunApproval !== undefined && { clawRunApproval: payload.clawRunApproval }),
           }),
         );
 

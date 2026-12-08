@@ -39,16 +39,29 @@ const state = vi.hoisted(() => ({
   interrupts: [] as string[],
   cancelled: [] as string[],
   relayed: [] as Array<Record<string, unknown>>,
-  fetches: [] as Array<{ url: string; headers: Record<string, string> }>,
+  /** Each run-control call, as `<sessionId>/<action>` and the user it acted as. */
+  fetches: [] as Array<{ url: string; userId: string }>,
   /** Body xyne-claw replies with to /interrupt-with-reply and /cancel. */
   clawBody: "{}" as string,
   clawStatus: 200,
   errors: [] as string[],
 }));
 
-vi.mock("../config.js", () => ({
-  CONFIG: { internalUrl: "http://auth.local", xyneClawS2sKey: "s2s-secret" },
-}));
+vi.mock("./run-control.js", () => {
+  // Mirrors controlRun: an unreadable body is success on 2xx, an error otherwise.
+  const call = (action: string) => async (sessionId: string, userId: string) => {
+    state.fetches.push({ url: `${sessionId}/${action}`, userId });
+    let body: Record<string, unknown> | null = null;
+    try {
+      body = JSON.parse(state.clawBody) as Record<string, unknown>;
+    } catch {
+      body = null;
+    }
+    if (state.clawStatus >= 400) return { status: state.clawStatus, body: body ?? { success: false } };
+    return { status: 200, body: body ?? { success: true, sessionId } };
+  };
+  return { cancelRun: call("cancel"), interruptRun: call("interrupt-with-reply") };
+});
 
 vi.mock("../logger.js", () => ({
   createLogger: () => ({
@@ -154,16 +167,6 @@ describe("awaitTurnHandoff", () => {
     state.clawBody = "{}";
     state.clawStatus = 200;
     state.errors = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: unknown, init?: RequestInit) => {
-        state.fetches.push({
-          url: String(url),
-          headers: (init?.headers ?? {}) as Record<string, string>,
-        });
-        return new Response(state.clawBody, { status: state.clawStatus });
-      }),
-    );
   });
 
   // ── The regression this suite exists for ─────────────────────────────────
@@ -211,11 +214,11 @@ describe("awaitTurnHandoff", () => {
     expect(result).toEqual({ handedOff: true, reason: "remote_wrapped_up" });
     expect(state.fetches).toHaveLength(1);
     expect(state.fetches[0]!.url).toBe(
-      "http://auth.local/claw/api/v1/internal/run/sess-prev/interrupt-with-reply",
+      "sess-prev/interrupt-with-reply",
     );
     expect(state.fetches[0]!.url).not.toContain(SELF);
     // The interrupt is posted as the interrupted run's OWNER, not the new caller.
-    expect(state.fetches[0]!.headers["x-user-id"]).toBe("owner-prev");
+    expect(state.fetches[0]!.userId).toBe("owner-prev");
     expect(labels).toEqual([TURN_HANDOFF_LABEL]);
   });
 
@@ -339,10 +342,9 @@ describe("awaitTurnHandoff", () => {
     expect(result).toEqual({ handedOff: true, reason: "remote_wrapped_up" });
     expect(state.fetches).toHaveLength(1);
     expect(state.fetches[0]!.url).toBe(
-      "http://auth.local/claw/api/v1/internal/run/sess-remote/interrupt-with-reply",
+      "sess-remote/interrupt-with-reply",
     );
-    expect(state.fetches[0]!.headers["x-s2s-key"]).toBe("s2s-secret");
-    expect(state.fetches[0]!.headers["x-user-id"]).toBe("owner-1");
+    expect(state.fetches[0]!.userId).toBe("owner-1");
   });
 
   it("cancels the remote run when it never wraps up", async () => {

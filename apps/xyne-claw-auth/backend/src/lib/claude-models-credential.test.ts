@@ -14,8 +14,7 @@ vi.mock("../repositories/index.js", () => ({
   agentRepository: { findBySlug: vi.fn(async () => state.agent) },
 }));
 
-vi.mock("../config.js", () => ({ CONFIG: { encryptionKey: Buffer.alloc(32) } }));
-vi.mock("../crypto.js", () => ({ decrypt: vi.fn((encryptedKey: string) => `plain:${encryptedKey}`) }));
+vi.mock("./provider-credential-vault.js", () => ({ openProviderSecret: vi.fn(async (_scope: unknown, encryptedKey: string) => `plain:${encryptedKey}`) }));
 vi.mock("./claude-creds.js", () => ({ extractClaudeBearer: vi.fn((value: string) => value) }));
 
 const { resolveClaudeModelsCredential } = await import("./claude-models-credential.js");

@@ -85,8 +85,3 @@ export async function getCommonRankProfiles(schemas: string[]): Promise<string[]
   if (lists.length === 0) return [];
   return lists.reduce((common, list) => common.filter((p) => list.includes(p)));
 }
-
-/** Clears the cache — call after a known Vespa redeploy, or from a test. */
-export function clearSchemaRankProfilesCache(): void {
-  cache.clear();
-}
