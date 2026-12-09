@@ -100,7 +100,7 @@ export interface RevokeActiveAuthSessionsInput {
  * Delete auth sessions and their workspace access rows. The access rows go first and
  * explicitly: the database has no foreign key to cascade them yet.
  */
-async function deleteAuthSessions(tx: Prisma.TransactionClient, ids: string[]): Promise<void> {
+async function deleteAuthSessions(tx: DbTx, ids: string[]): Promise<void> {
   await tx.authSessionWorkspaceAccess.deleteMany({ where: { authSessionId: { in: ids } } });
   await tx.authSession.deleteMany({ where: { id: { in: ids } } });
 }
