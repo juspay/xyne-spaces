@@ -1315,6 +1315,11 @@ export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth
   mount(build(ctrl.contract, implOf(ctrl as unknown as Controller<AnyRouteContract>, auth, {})));
 }
 
+/** Whether `router` is one of the typed routers, whose every route has its contract: checkLegacyRoutes skips them. */
+export function isTypedRouter(router: unknown): boolean {
+  return router === typedRouter || router === internalTypedRouter || router === clawUserRouter;
+}
+
 /**
  * createApp only: mounts the typed routers, the API's at /api, and the internal API's and the
  * Claw user routes (/internal/claw/user/...) at the root.

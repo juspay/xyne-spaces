@@ -1,6 +1,6 @@
 import { getUserData } from '@/apps/core/userUtils';
 import { getAllUserGroups } from '@/apps/core/userGroupUtils';
-import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
+import { openBotDmForUser } from '@/bypassAcl/appServices';
 import { repositories } from '@/database/repositories';
 import type { AppCaller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
@@ -118,7 +118,9 @@ export async function openSlackConversation(input: { body: { users?: string; cha
 		.filter(Boolean);
 	if (targetUserIds.length === 0) throw slackError("user_not_found");
 	if (targetUserIds.length === 1) {
-		const channel = await unifiedDMService.getOrCreateBotDM(targetUserIds[0], userId, botUser.workspaceId);
+		const target = await repositories.users.findById(targetUserIds[0]);
+		if (target?.workspaceId !== botUser.workspaceId) throw slackError("user_not_found");
+		const channel = await openBotDmForUser(userId, botUser.workspaceId, target.id);
 		return transformOpenResponse(channel.id, true);
 	}
 	const channelId = await repositories.channels.findOrCreateDMChannel(

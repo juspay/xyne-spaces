@@ -53,9 +53,13 @@ export class ReactionsACL extends BaseQueryACL<
   async getMutateWhere(): Promise<Prisma.ReactionWhereInput> {
     return {
       workspaceId: this.ctx.workspaceId,
+      // For a guest, only where they can also write the count, so the two stay in step.
+      ...(isGuestContext(this.ctx) ? await this.getWhereClause() : {}),
       OR: [
         { userId: this.ctx.userId },
         { message: { senderId: this.ctx.userId } },
+        // As MessagesACL: whoever may delete a system message may clear its reactions too.
+        { message: { msgType: 'SYSTEM' } },
       ],
     }
   }
@@ -84,8 +88,9 @@ export class ReactionsACL extends BaseQueryACL<
     const channel = message?.conversation?.channel
     if (!channel) return false
     if (channel.workspaceId !== this.ctx.workspaceId) return false
+    // A guest reacts only in channels they have access to, public ones included.
+    if (isGuestContext(this.ctx)) return hasGuestChannelAccess(this.prisma, this.ctx, channel.id)
     if (channel.visibility === 'PUBLIC') return true
-    if (channel.participants.length > 0) return true
-    return hasGuestChannelAccess(this.prisma, this.ctx, channel.id)
+    return channel.participants.length > 0
   }
 }

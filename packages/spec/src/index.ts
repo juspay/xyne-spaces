@@ -29,7 +29,10 @@ export * from './contract/types.js';
 export { EXTRACTORS, derive, derivedFactsSchema, fieldFactsSchema } from './core/extractors.js';
 export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts } from './core/extractors.js';
 export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames } from './core/define.js';
-export { UnreadableString, UnreadableStringMisuse, hasText, redactUnreadable, reveal, unreadableString } from './core/unreadable-string.js';
+export { UnreadableString, UnreadableStringMisuse, hasText, redactUnreadable, unreadableString } from './core/unreadable-string.js';
+// The five doors, the only ways to read an UnreadableString (reveal() itself is not exported).
+export { openForClient, openForEgress, openForEncryptionService, openForPrismaWrite, openForZeroWrite } from './core/unreadable-string.js';
+export type { Door } from './core/unreadable-string.js';
 // Whether a schema has an unreadableString() anywhere inside. core/compose.ts uses it to find a
 // template's unreadable inputs; nothing outside this package imports it today.
 export { holdsUnreadableSchema } from './core/unreadable-string.js';

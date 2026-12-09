@@ -162,6 +162,12 @@ export class ScheduleCallController {
     }
   }
 
+  /** A call belongs to its channel, so putting one there takes being in it. */
+  private async assertInCallChannel(channelId: string, userId: string): Promise<void> {
+    if (await repositories.channelParticipants.isParticipant(channelId, userId)) return;
+    throw new ContractError(403, { success: false, error: 'Join this channel to schedule a call' });
+  }
+
   /**
    * Compute the participant add/remove delta for a call.
    * - If `targetUserIds` is provided, use it as the desired final set.
@@ -332,7 +338,9 @@ export class ScheduleCallController {
       // selective channel call can also post its updates to a different channel.
       let finalChannelId = channelId;
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
-      if (!channelId) {
+      if (channelId) {
+        await this.assertInCallChannel(channelId, userId);
+      } else {
         // No channel supplied → direct group call, create a GROUP_DM for the participants
         // (the organizer's self-DM for a guest-only series).
         finalChannelId = await repositories.channels.findOrCreateDMChannel(
@@ -461,7 +469,9 @@ export class ScheduleCallController {
       let finalChannelId = channelId;
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
 
-      if (!channelId) {
+      if (channelId) {
+        await this.assertInCallChannel(channelId, userId);
+      } else {
         if (conversationId && !targetUserIds?.length) {
           throw new ContractError(400, { success: false, error: 'channelId is required for a thread-linked call' });
         }
@@ -692,6 +702,7 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the participant delta below, not by switching channels.
+          if (reqChannelId !== call.channelId) await this.assertInCallChannel(reqChannelId, userId);
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
           logger.info(`[updateScheduledCall] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);
@@ -1025,6 +1036,7 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the per-instance participant delta below, not by switching channels.
+          if (reqChannelId !== series.channelId) await this.assertInCallChannel(reqChannelId, userId);
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
           logger.info(`[updateRecurringSeries] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);

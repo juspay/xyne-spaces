@@ -1,3 +1,4 @@
+import { withWorkspaceScope } from '@/database/tenant/context';
 import { transaction } from '../base';
 import { NoteTakerCallRepository } from '@/database/repositories/noteTakerCallRepository';
 import { type Prisma } from '@prisma/client';
@@ -111,13 +112,17 @@ export function markThreadAnchorDeletedTx(self: NoteTakerCallRepository, message
     });
     await tx.reaction.deleteMany({ where: { messageId } });
     await tx.reactionCount.deleteMany({ where: { messageId } });
-    await tx.activity.deleteMany({
-      where: {
-        OR: [
-          { actionSource: 'message', actionSourceId: messageId },
-          ...(reactionIds.length > 0 ? [{ actionSource: 'reaction', actionSourceId: { in: reactionIds } }] : []),
-        ],
-      },
+    // Everyone's activities, as for a user delete. Awaited here: a Prisma query runs when awaited,
+    // and must run inside this scope.
+    await withWorkspaceScope(async () => {
+      await tx.activity.deleteMany({
+        where: {
+          OR: [
+            { actionSource: 'message', actionSourceId: messageId },
+            ...(reactionIds.length > 0 ? [{ actionSource: 'reaction', actionSourceId: { in: reactionIds } }] : []),
+          ],
+        },
+      });
     });
     await deleteMessageSearchRow(tx, messageId);
     await tx.message.deleteMany({ where: { messageId } });

@@ -1,6 +1,7 @@
 import { appPermission, botChannel } from '@/apps/access';
 import { ChannelRole } from '@xyne/shared';
 import { api } from '@xyne/spec';
+import { openBotDmForUser } from '@/bypassAcl/appServices';
 import { setAppChannelOnDesk } from '@/channelsDesk/admin';
 import { ChannelController } from '@/controllers/channelController';
 import { db } from '@/database/client';
@@ -42,8 +43,7 @@ export const openDm = controller(api.apps.channel.openDm, { checks: { permission
       logger.warn(`[openDm] Rejected cross-workspace/unknown target user ${targetUserId} for workspace ${workspaceId}`);
       throw new ContractError(404, { error: 'Target user not found' });
     }
-    const { unifiedDMService } = await import('@/bots/unified/services/unified-dm-service');
-    const channel = await unifiedDMService.getOrCreateBotDM(targetUserId, bot.id, workspaceId);
+    const channel = await openBotDmForUser(bot.id, workspaceId, targetUserId);
     return { channelId: channel.id };
   } catch (error) {
     if (error instanceof ContractError) throw error;

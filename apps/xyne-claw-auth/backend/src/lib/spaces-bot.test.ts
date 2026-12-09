@@ -24,7 +24,7 @@ beforeEach(() => {
 
 describe("spaces bot", () => {
   it("bot URLs go to the agent bot API, never /api/apps", () => {
-    expect(spacesBotUrl("/chat/postMessage")).toBe("http://spaces.internal:3000/api/claw-agents/bot/chat/postMessage");
+    expect(spacesBotUrl("/chat/postMessage")).toBe("http://spaces.internal:3000/api/apps/chat/postMessage");
   });
 
   it("uses the agent's app in the given workspace, as the agent itself", async () => {

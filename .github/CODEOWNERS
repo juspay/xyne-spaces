@@ -82,3 +82,80 @@
 # NOTE: the @juspay/xyne-encryption-guardians team needs at least read access to
 # this repository for this rule to take effect.
 /packages/shared/src/crypto/file-container.ts @juspay/xyne-encryption-guardians
+
+# ---------------------------------------------------------------------------
+# Unreadable values: what comes into the backend, what of it is unreadable, and
+# where an UnreadableString may be opened.
+#
+# @xyne/spec declares every API route, mutator, sealed column and compose template;
+# @xyne/transform runs on the plaintext. The five doors in @xyne/spec are the only way to
+# open an UnreadableString (reveal() is private), and the guard script holds which files may
+# use each door: adding a door, a caller or an allow-list entry needs this team's approval.
+#
+# NOTE: the @juspay/xyne-spec-guardians team needs write access to this
+# repository for these rules to take effect.
+
+# The contracts and the code that runs on the plaintext
+/packages/spec/ @juspay/xyne-spec-guardians
+/packages/transform/ @juspay/xyne-spec-guardians
+
+# The backend's encryption layer: the provider, facts,
+# compose, egress, and the transform to a recipient
+/apps/backend/src/services/encryption/ @juspay/xyne-spec-guardians
+
+# Where values become unreadable and are opened again: the Zero mutator wrapper and its
+# columns, the Prisma unreadable layer and its columns, the REST request and answer steps
+/apps/backend/src/zero/encryptedMutation.ts @juspay/xyne-spec-guardians
+/apps/backend/src/zero/unreadableTransaction.ts @juspay/xyne-spec-guardians
+/apps/backend/src/zero/unreadableColumns.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/unreadableLayer.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/sealedColumns.ts @juspay/xyne-spec-guardians
+/apps/backend/src/middleware/encryptedRoute.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/unreadableResponse.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/answerEncryption.ts @juspay/xyne-spec-guardians
+
+# The guard that keeps reveal(), transformRequest, deriveFacts and compose in their files
+/scripts/validate-unreadable-boundaries.sh @juspay/xyne-spec-guardians
+
+# Every mutator and API route has its contract: the checks, the mutator known differences, and
+# the legacy route list (it only shrinks; adding a line needs this team's approval)
+/scripts/validate-mutator-contracts.mjs @juspay/xyne-spec-guardians
+/scripts/validate-api-contracts.mjs @juspay/xyne-spec-guardians
+/apps/backend/src/framework/legacyRoutes.list.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/legacyRoutes.packages.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/legacyRoutes.private.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/legacyRoutes.ts @juspay/xyne-spec-guardians
+
+# The database clients and their layers: a client of its own, or a change to one, can skip the ACL
+# and the unreadable layer. Also the two files allowed a direct pg connection.
+/apps/backend/src/database/client.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/db.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/commonClient.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/prisma-encryption-extension.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/readFacts.ts @juspay/xyne-spec-guardians
+/apps/backend/src/zero/server.ts @juspay/xyne-spec-guardians
+/apps/backend/src/services/dynamicDashboard/dataSource/connectors/postgres/ @juspay/xyne-spec-guardians
+
+# Where routes are mounted and checked against their contracts
+/apps/backend/src/framework/api.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/createApp.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/contractGate.ts @juspay/xyne-spec-guardians
+/apps/backend/src/app.ts @juspay/xyne-spec-guardians
+
+# Files allowed to open or convert a value (their uses are pinned in the guard script)
+/apps/backend/src/services/websocketService.ts @juspay/xyne-spec-guardians
+/apps/backend/src/vespa/indexText.ts @juspay/xyne-spec-guardians
+/apps/backend/src/services/callAi/gatewayLlm.ts @juspay/xyne-spec-guardians
+
+# Where the checks above run, and this file itself: without these, a PR could drop a guard from CI
+# or remove an ownership rule with no owner's review. Either team's approval is enough.
+/.github/CODEOWNERS @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/.github/workflows/ci.yml @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/.github/actions/ci-affected/ @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/.husky/pre-commit @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/.github/workflows/CI-pr.yml @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/.github/workflows/schema-migration-check.yml @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/scripts/validate-no-acl-bypass.sh @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/scripts/validate-no-raw-sql.sh @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/apps/backend/.eslintrc.cjs @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/apps/backend/eslint-rules/ @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians

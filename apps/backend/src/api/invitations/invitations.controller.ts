@@ -1,5 +1,4 @@
-import { createId } from '@paralleldrive/cuid2';
-import { OrgRole, ProjectType, WorkspaceRole } from '@xyne/shared';
+import { OrgRole, WorkspaceRole } from '@xyne/shared';
 import { api, UnreadableString } from '@xyne/spec';
 import {
   countActiveUsersByEmail,
@@ -9,22 +8,17 @@ import {
   listPendingApprovalInvitations,
   markInvitationEmailSentOrgWide,
 } from '@/bypassAcl/invitationApprovalServices';
-import { createOwnerInvitation, syncAllBotUsersForNewWorkspace } from '@/bypassAcl/orgServices';
-import { provisionOrgTx } from '@/bypassAcl/transactions/invitationController';
 import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { withWorkspaceScope } from '@/database/tenant/context';
 import { ContractError, controller } from '@/framework/api';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
-import { aiProvisioningService } from '@/services/aiProvisioningService';
 import { CacConfigService } from '@/services/cacConfigService';
-import { getEncryptionProvider } from '@/services/encryption';
 import { invitationService } from '@/services/invitationService';
 import { isOrganizationPolicyError, organizationDomainService } from '@/services/organizationDomainService';
 import { logger } from '@/utils/logger';
 import { verifyPendingAuthToken } from '@/utils/pendingAuthToken';
-import { adminOrOwner, orgCreationEnabled } from '@/framework/dashboardAccess';
 
 /** Invitations (InvitationController before): no req/res, same answers. Accepting one stays untyped. */
 
@@ -275,6 +269,10 @@ export const approveInvitation = controller(api.invitations.approve, async (inpu
     if (!(await isOrgAdmin(input.user?.email ?? '', invitation.orgId))) {
       throw new ContractError(403, { error: 'Only organization admins can approve invitations' });
     }
+    // Approved from inside the workspace it invites to.
+    if (invitation.workspaceId !== input.user?.workspaceId) {
+      throw new ContractError(403, { error: `Log in to ${invitation.workspace?.name || 'the workspace it is for'} to approve this invitation` });
+    }
 
     // Seats may have changed since the invite was created (assertOrgMemberLimit counts every seat in the org).
     await organizationDomainService.assertOrgMemberLimit(invitation.orgId, invitation.email);
@@ -329,96 +327,5 @@ export const rejectInvitation = controller(api.invitations.reject, async (input)
     if (error instanceof ContractError) throw error;
     logger.error('[InvitationController] Failed to reject invitation:', error);
     throw new ContractError(400, { error: 'Failed to reject invitation' });
-  }
-});
-
-/**
- * POST /invitations/provision-org (admin; only when org creation is enabled): a new org and
- * workspace, the owner added by email, and their invitation. The database steps run in one
- * transaction; if the email fails, everything created is removed again. Answers 201.
- */
-export const provisionOrg = controller(api.invitations.provisionOrg, { checks: { orgCreation: orgCreationEnabled(), admin: adminOrOwner() } }, async (input, reply) => {
-    reply.status(201);
-  let invitationId: string | null = null;
-  try {
-    const { orgName, workspaceName, ownerEmail } = input.body;
-    const invitedBy = input.user!.id;
-    // Only workspace admins/owners can provision organizations.
-    const inviterRole = input.user?.role;
-    if (inviterRole !== 'ADMIN' && inviterRole !== 'OWNER') throw new ContractError(403, { error: 'Only workspace admins can provision organizations' });
-
-    const prisma = DatabaseClient.getInstance();
-    const normalizedOwnerEmail = ownerEmail.trim().toLowerCase();
-    await organizationDomainService.assertCanCreateOrgForEmail(normalizedOwnerEmail);
-
-    // The owner email must not be an active member of ANY org, not just the caller's.
-    const existingMembership = await withWorkspaceScope(() =>
-      prisma.orgMember.findFirst({ where: { email: normalizedOwnerEmail, leftAt: null }, select: { orgId: true } }),
-    );
-    if (existingMembership) throw new ContractError(409, { error: `${ownerEmail.trim()} is already a member of an organisation` });
-
-    const orgId = createId();
-    try {
-      await getEncryptionProvider().initializeOrg(orgId);
-    } catch (error) {
-      logger.error('Failed to initialize org encryption before invitation bootstrap', { orgId, error: error instanceof Error ? error.message : String(error) });
-      throw error;
-    }
-
-    // All creation steps in one transaction: rolled back on any failure.
-    const { org, workspace } = await provisionOrgTx(prisma, orgId, orgName, invitedBy, workspaceName, normalizedOwnerEmail, input.user?.email);
-    await organizationDomainService.createDomainMappingForOrg({ orgId: org.orgId, email: normalizedOwnerEmail, verifiedByUserId: invitedBy });
-    // Every hardcoded bot into the new workspace.
-    await syncAllBotUsersForNewWorkspace(workspace.id);
-
-    // The invitation outside the transaction (it sends an email). As system: the new org is not the
-    // caller's own, so the OrganizationsACL would filter out the org lookup inside createInvitation.
-    const invitation = await createOwnerInvitation(normalizedOwnerEmail, workspace.id, invitedBy, org.orgId);
-    invitationId = invitation.invitationId ?? invitation.id;
-    const invitationLink = await buildInvitationLink({ origin: originOf(input.headers), workspaceId: workspace.id, invitationId });
-    const emailResult = await invitationService.sendInvitationEmail({
-      to: normalizedOwnerEmail,
-      inviterName: input.user?.name ?? 'Administrator',
-      workspaceName: workspaceName.trim(),
-      invitationLink,
-      invitationId,
-    });
-
-    if (!emailResult.success) {
-      // Undo, newest first: invitation, domain mappings, org member, workspace-org link, DM
-      // project, workspace users (bots included), workspace, organization.
-      await invitationService.deleteInvitation(invitation.id);
-      await prisma.organizationDomain.deleteMany({ where: { orgId: org.orgId } });
-      await withWorkspaceScope(() => prisma.orgMember.delete({ where: { email: normalizedOwnerEmail } }));
-      await prisma.workspaceOrganization.delete({ where: { orgId_workspaceId: { orgId: org.orgId, workspaceId: workspace.id } } });
-      await prisma.project.deleteMany({ where: { workspaceId: workspace.id, type: ProjectType.DM } });
-      await prisma.user.deleteMany({ where: { workspaceId: workspace.id } });
-      await prisma.workspace.delete({ where: { id: workspace.id } });
-      await prisma.organization.delete({ where: { orgId: org.orgId } });
-      invitationId = null;
-      throw new Error(`Failed to send invitation email: ${emailResult.error}`);
-    }
-
-    try {
-      await aiProvisioningService.enqueueOrgSync(org.orgId);
-      await aiProvisioningService.enqueueWorkspaceSync(workspace.id);
-    } catch (error) {
-      logger.error('[InvitationController] Failed to enqueue AI provisioning jobs', { orgId: org.orgId, workspaceId: workspace.id, error });
-    }
-    logger.info(`[InvitationController] Provisioned org=${org.orgId} workspace=${workspace.id} owner=${ownerEmail.trim()}`);
-    return { success: true as const, orgId: org.orgId, workspaceId: workspace.id, invitationId };
-  } catch (error) {
-    if (error instanceof ContractError) throw error;
-    logger.error('[InvitationController] Failed to provision org:', error);
-    if (isOrganizationPolicyError(error)) {
-      throw new ContractError(error.statusCode, {
-        error: error.message,
-        code: error.code,
-        ...(error instanceof Error && 'domain' in error ? { domain: error.domain } : {}),
-        ...(error instanceof Error && 'existingOrg' in error ? { existingOrg: error.existingOrg } : {}),
-      });
-    }
-    if (error instanceof Error) throw new ContractError(error.message.includes('already exists') ? 409 : 400, { error: error.message });
-    throw new ContractError(500, { error: 'Failed to provision organisation' });
   }
 });

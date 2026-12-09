@@ -1,8 +1,7 @@
 import React, { ReactElement, useContext, useMemo } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { TicketCardV2 } from '../../Tickets/TicketCardV2/TicketCardV2';
-import { CreateTicketModal } from '../../Tickets/CreateTicketModal/CreateTicketModal';
-import { useAllVisibleChannels, useChannel } from '../../../hooks/useChannels';
+import { useAllVisibleChannels } from '../../../hooks/useChannels';
 import { usePlatform } from '../../../hooks/usePlatform';
 
 import { parseTicketMd, parseSubTicketsMd } from '@xyne/shared';
@@ -12,26 +11,13 @@ import { standaloneNavigate } from '../../../utils/electronApp';
 import { useLocation } from 'react-router-dom';
 import { SearchResultsContext } from '../SearchResults/SearchResultsContext';
 import { ThreadNavigationContext } from '../ThreadNavigationContext';
-import { discussionTitleOfBody } from '../ChatInput/ChatInput.utils';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
 
 interface BotBubbleProps {
   messageId?: string;
-  messageContent?: string;
   channelId?: string;
   conversation?: ConversationWithTicket;
-  isModalOpen?: boolean;
-  renderTicketCard?: boolean;
   context?: 'channel' | 'thread' | undefined;
-  onModalOpenChange?: (isOpen: boolean) => void;
-  onTicketCreated?: (ticket: {
-    id: string;
-    conversationId?: string;
-    createdBy?: string;
-    assignedTo?: string;
-    workflowType?: string;
-    xyneId?: string;
-  }) => void;
 }
 
 type TicketCardSummaryFromMd = NonNullable<ReturnType<typeof parseTicketMd>>;
@@ -221,86 +207,18 @@ const SubTicketsTree: React.FC<{
   );
 };
 
-// Create ticket from message - wrapper component that handles hooks properly
-const TicketCreateModeWithChannel: React.FC<{
-  messageId: string;
-  messageContent: string;
-  channelId: string;
-  conversation: ConversationWithTicket | null;
-  isModalOpen: boolean;
-  onModalOpenChange: (isOpen: boolean) => void;
-  onTicketCreated?: (ticket: { id: string; conversationId?: string }) => void;
-  trackSource: string;
-}> = ({
-  messageId,
-  messageContent,
-  channelId,
-  conversation,
-  isModalOpen,
-  onModalOpenChange,
-  onTicketCreated,
-  trackSource,
-}) => {
-  const channel = useChannel(channelId);
-  const projectId = channel?.projectId || '';
-  const opening = useMemo(() => {
-    const body = new DOMParser().parseFromString(messageContent, 'text/html').body;
-    const title = discussionTitleOfBody(body);
-    if (title) body.firstElementChild?.remove();
-    return { title, description: body.textContent ?? '' };
-  }, [messageContent]);
-
-  if (!channel) return null;
-
-  const handleTicketCreated = (ticket: {
-    id: string;
-    conversationId?: string;
-    createdBy?: string;
-    assignedTo?: string;
-    workflowType?: string;
-    xyneId?: string;
-  }): void => {
-    onModalOpenChange(false);
-
-    // Call the callback to handle linking in the parent component
-    if (onTicketCreated) {
-      onTicketCreated(ticket);
-    }
-  };
-
-  return isModalOpen ? (
-    <CreateTicketModal
-      isOpen={isModalOpen}
-      onClose={() => onModalOpenChange(false)}
-      channelId={channelId}
-      projectId={projectId}
-      trackSource={trackSource}
-      initialTitle={opening.title}
-      initialDescription={opening.description}
-      sourceMessageId={messageId}
-      sourceConversation={conversation ?? undefined}
-      {...(onTicketCreated && { onTicketCreated: handleTicketCreated })}
-    />
-  ) : null;
-};
-
 export const BotBubble: React.FC<BotBubbleProps> = ({
   messageId,
-  messageContent = '',
   channelId,
   conversation,
   context,
-  isModalOpen = false,
-  renderTicketCard = true,
-  onModalOpenChange,
-  onTicketCreated,
 }): ReactElement | null => {
   const ticketMd = (conversation as { ticket_md?: string | null } | undefined)?.ticket_md;
   const ticketSummary = ticketMd ? parseTicketMd(ticketMd) : null;
   const subTicketsMd = conversation?.sub_tickets_md;
 
   // Display existing ticket (md-only)
-  if (renderTicketCard && ticketSummary && conversation?.initialMessageId === messageId) {
+  if (ticketSummary && conversation?.initialMessageId === messageId) {
     return (
       <>
         <TicketDisplayModeV2
@@ -319,24 +237,6 @@ export const BotBubble: React.FC<BotBubbleProps> = ({
           />
         )}
       </>
-    );
-  }
-
-  if (!isModalOpen) return null;
-
-  // Show create ticket modal
-  if (messageId && messageContent && channelId && onModalOpenChange && conversation) {
-    return (
-      <TicketCreateModeWithChannel
-        messageId={messageId}
-        messageContent={messageContent}
-        channelId={channelId}
-        conversation={conversation}
-        isModalOpen={isModalOpen}
-        onModalOpenChange={onModalOpenChange}
-        trackSource={context === 'thread' ? 'thread_panel' : 'chat_message'}
-        {...(onTicketCreated && { onTicketCreated })}
-      />
     );
   }
 

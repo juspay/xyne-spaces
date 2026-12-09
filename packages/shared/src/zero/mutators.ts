@@ -2241,21 +2241,6 @@ export const mutators = defineMutators({
         }
       },
     ),
-    update: defineMutator(
-      z.object({ messageId: z.string(), content: z.string() }),
-      async ({ tx, args: { messageId, content } }) => {
-        if (content === '') {
-          throw new Error('Message content or files are required to start a conversation');
-        }
-
-        await tx.mutate.messages.update({
-          messageId,
-          content: content,
-          edited: true,
-        });
-        await updateInitialMessageMdField(tx, { messageId }, { content, edited: true });
-      },
-    ),
     togglePin: defineMutator(
       z.object({ conversationId: z.string() }),
       async ({ tx, args: { conversationId } }) => {

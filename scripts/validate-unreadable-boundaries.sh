@@ -10,21 +10,16 @@ set -euo pipefail
 #                                                                services/callAi/gatewayLlm.ts (call-AI reply)
 #   DEK -> facts         encryption provider deriveFacts        zero/unreadableTransaction.ts (tx.read)
 #   DEK -> new DEK       encryption provider compose            services/encryption/sealedBuilder.ts (composeBatch)
-#   UnreadableString ->  reveal()                               zero/unreadableTransaction.ts (the write unwrap),
-#   its value                                                    services/encryption/sealedBuilder.ts (composeBatch),
-#                                                                framework/unreadableResponse.ts (the answer fields
-#                                                                the contract marks unreadableString(), as it is sent),
-#                                                                services/websocketService.ts (openForSocket: an
-#                                                                ephemeral bot message, before it is published to sockets),
-#                                                                services/encryption/egress.ts (a request to another
-#                                                                service: sealed by the gateway, or direct when it is off),
-#                                                                vespa/indexText.ts (a search document field: the Vespa
-#                                                                encryption gateway needs the text)
+#   UnreadableString ->  one of five doors, exported by @xyne/spec (core/unreadable-string.ts; reveal()
+#   its value            itself is not exported): openForZeroWrite, openForPrismaWrite (the database writes),
+#                        openForClient (answers, socket events), openForEncryptionService (compose, facts),
+#                        openForEgress (requests to other services, the search index). Each door, and each
+#                        backend helper that opens through one, may be used only by the files its rule lists.
 #
-# reveal is defined in @xyne/spec, so the packages are checked too: a package helper that
-# reveals would hand the backend the value without the backend ever naming reveal. It may appear
-# only where it is defined and exported (packages/spec) and in the compose template runner
-# (packages/transform), and nowhere in packages/shared.
+# The doors are defined in @xyne/spec, so the packages are checked too: a package helper that opens
+# a value would hand the backend the text without the backend ever naming a door. They appear only
+# where they are defined (packages/spec), and nowhere in packages/shared or packages/transform (the
+# compose runner gets the inputs as plain strings).
 #
 # This guard fails the build when any of them is reached from another file. It runs as the
 # backend `prebuild` hook, so it runs in the pre-commit build, in CI and in the image build:
@@ -48,17 +43,43 @@ REPO_ROOT="${SCRIPT_DIR%/*}"
 EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.tsx?$'
 
 # One rule per line: scanned directory | name | kind (word: any reference, and any import of the
-# unreadable-string module; name: any reference only; member: a method of the provider) | allowed
-# files, comma-separated, relative to the scanned directory | what to do instead.
+# unreadable-string module; name: any reference only; member: a method of the provider; new:
+# constructing the class, or aliasing or subclassing it; module: importing or requiring the module) | allowed
+# files, comma-separated, relative to the scanned directory, each with its number of uses
+# (`file:N`; `file:N/M` when the private overlay replaces the file and the combined build counts
+# differently: the public count first) | what to do instead. `name` is an
+# extended regular expression without `|` (the packages' rule `openFor[A-Z][A-Za-z]*` names every door).
 # Adding a file needs a reason: it is a place where an encrypted value crosses one of these lines.
+# The number pins how many lines of that file use the name (import and re-export lines not
+# counted): one more use in an allowed file (a new call, a helper that opens a value for other
+# files) fails until the number here is changed, and the change shows up in the owners' review.
+# A use removed fails too, so the number stays exact. This file is owned in .github/CODEOWNERS,
+# so a new allowed file or a new use needs that team's approval.
 RULES=$(cat <<'EOF'
-apps/backend/src|reveal|word|zero/unreadableTransaction.ts,services/encryption/sealedBuilder.ts,services/encryption/facts.ts,framework/unreadableResponse.ts,services/websocketService.ts,services/encryption/egress.ts,vespa/indexText.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
-apps/backend/src|transformRequest|member|zero/encryptedMutation.ts,middleware/encryptedRoute.ts,services/callAi/gatewayLlm.ts|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
-apps/backend/src|deriveFacts|member|services/encryption/facts.ts|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
-apps/backend/src|compose|member|services/encryption/sealedBuilder.ts|Build the value with composeSafe() from services/encryption/sealedBuilder.ts.
+apps/backend/src|reveal|word||Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
+apps/backend/src|openForZeroWrite|name|zero/unreadableTransaction.ts:1|Door 1, a Zero write: write the value through tx.mutate, which opens it.
+apps/backend/src|openForPrismaWrite|name|database/unreadableLayer.ts:1|Door 2, a Prisma write: write the UnreadableString through db, which opens it.
+apps/backend/src|openForClient|name|framework/unreadableResponse.ts:2,services/websocketService.ts:1|Door 3, the answer to the client: mark the response field unreadableString() in its contract, or send a socket event through openForSocket.
+apps/backend/src|openForEncryptionService|name|services/encryption/sealedBuilder.ts:2,services/encryption/facts.ts:1|Door 4, the encryption service: build the value with composeSafe(), or ask for facts with tx.read / readFacts.
+apps/backend/src|openForEgress|name|services/encryption/egress.ts:2,vespa/indexText.ts:1|Door 5, a request to another service: send it with sendExternal() (services/encryption/egress.ts); a search document field through textForIndex.
+apps/backend/src|unwrapColumns|name|zero/unreadableTransaction.ts:2,database/unreadableLayer.ts:1|Opens a row at a database write door: write through tx.mutate or db instead.
+apps/backend/src|unwrapForWrite|name|zero/unreadableTransaction.ts:2,api/ysweet/ysweet.controller.ts:1|Opens a row at the Zero write door: write through tx.mutate instead. (ysweet.controller.ts: canvas/open stores the title it opens here; to move to a db write of the UnreadableString.)
+apps/backend/src|openForSocket|name|services/websocketService.ts:1,api/apps/slack/chat.controller.ts:1,apps/controllers/chatController.ts:3,controllers/channelController.ts:4,controllers/conversationController.ts:4,services/conversationService.ts:2,services/emailService.ts:1,services/shareAgentConversationService.ts:1|Opens a value at door 3 for a socket event. A new caller needs the owners' review: is the value going to the recipient's socket, right before it is published?
+apps/backend/src|openEventField|name|framework/unreadableResponse.ts:1,controllers/summarizeController.ts:1|Opens a server-sent event's sealed field at door 3. A new stream needs the owners' review.
+apps/backend/src|textForIndex|name|vespa/indexText.ts:3,zero/vespa-injection/core/mapper.ts:11|Opens a search document field at door 5. Only the Vespa mapper builds search documents.
+apps/backend/src|transformRequest|member|zero/encryptedMutation.ts:1,middleware/encryptedRoute.ts:1,services/callAi/gatewayLlm.ts:2|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
+apps/backend/src|deriveFacts|member|services/encryption/facts.ts:1|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
+apps/backend/src|compose|member|services/encryption/sealedBuilder.ts:1|Build the value with composeSafe() from services/encryption/sealedBuilder.ts.
+apps/backend/src|[A-Za-z]*PrismaClient|new|database/client.ts:2,database/commonClient.ts:2,test/setup.ts:1,database/prisma-encryption-extension.ts:0/1|A Prisma client of its own skips the ACL and the unreadable layer (sealed columns come back as plain strings). Use db / commonDb from database/.
+apps/backend/src|pg|module|zero/server.ts:1,services/dynamicDashboard/dataSource/connectors/postgres/index.ts:1|A pg connection skips Prisma, its ACL and the unreadable layer. The app database is read through db; zero-cache and dashboard data sources are the two places that connect directly.
+apps/backend/src|pg-pool|module||A pg pool skips Prisma, its ACL and the unreadable layer. Use db from database/.
+apps/backend/src|postgres|module||A postgres connection skips Prisma, its ACL and the unreadable layer. Use db from database/.
+packages/shared/src|openFor[A-Z][A-Za-z]*|name||Shared (client) code never holds an UnreadableString, so it never opens one.
+packages/transform/src|openFor[A-Z][A-Za-z]*|name||Transform gets the unreadable inputs as plain strings: the backend opens them at its doors before they arrive.
+packages/spec/src|openFor[A-Z][A-Za-z]*|name|core/unreadable-string.ts:5,index.ts:1|The doors are defined in core/unreadable-string.ts; no other spec helper may open a value on the backend's behalf.
 packages/shared/src|reveal|name||Shared (client) code never holds an UnreadableString: UnreadableString and reveal live in @xyne/spec.
-packages/spec/src|reveal|name|core/unreadable-string.ts,index.ts|Contracts define UnreadableString and never read one: no helper here may reveal on the backend's behalf.
-packages/transform/src|reveal|name|compose.ts|Transform code carries an UnreadableString and never reads it: no helper here may reveal on the backend's behalf. The compose template runner (runComposeTemplate) is the one user.
+packages/spec/src|reveal|name|core/unreadable-string.ts:6|reveal() is private to core/unreadable-string.ts: the five doors there are the only way to open a value.
+packages/transform/src|reveal|name||Transform code never reads an UnreadableString: the compose runner gets the unreadable inputs as plain strings.
 EOF
 )
 
@@ -68,23 +89,26 @@ else
   RED=''; GREEN=''; RESET=''
 fi
 
-failed=0
-
-while IFS='|' read -r dir name kind allowed hint; do
-  [ -n "$name" ] || continue
-  FILES=$(find "$REPO_ROOT/$dir" \( -name '*.ts' -o -name '*.tsx' \) -type f 2>/dev/null | grep -vE "$EXCLUDED_RE" | sort)
-  hits=""
-  while IFS= read -r file; do
-    [ -n "$file" ] || continue
-    rel="${file#"$REPO_ROOT"/}"
-    case ",$allowed," in *",${rel#"$dir"/},"*) continue ;; esac
-    h=$(awk -v rel="$rel" -v name="$name" -v kind="$kind" '
+# The lines of `file` that use `name` (of `kind`), as `rel:line:text`. With skipimports=1, import and
+# re-export lines are left out: that is the count an allowed file's `file:N` pins.
+scan() {
+  awk -v rel="$2" -v name="$3" -v kind="$4" -v skipimports="$5" '
       BEGIN { id = "[A-Za-z0-9_$]" }
       {
         line = $0
         t = line; sub(/^[ \t]+/, "", t)
         # Comment lines, including the body of a /** ... */ block.
         if (t ~ /^(\/\/|\*|\/\*)/) next
+        # Counting the uses in an allowed file: a plain import is not a use. An import that renames
+        # the name (`name as other`) is: calls through `other` would not be counted. Export lines
+        # are uses: a re-export (`export { name as x } from`) hands the name to other files.
+        # For module, the import itself is the use.
+        if (skipimports && kind != "module") {
+          renames = (t ~ ("(^|[^A-Za-z0-9_$])" name "[ \t]+as[ \t]"))
+          if (inimport) { if (t ~ /\}/) inimport = 0; if (!renames) next }
+          else if (t ~ /^import([ \t]+type)?[ \t]*\{[^}]*$/) { inimport = 1; if (!renames) next }
+          else if (t ~ /^import[ \t]/ && !renames) next
+        }
         hit = 0
         # By name in brackets, before string literals are blanked: x["name"], x[`name`].
         if (line ~ ("\\[[ \t]*[\"\047`]" name "[\"\047`][ \t]*\\]")) hit = 1
@@ -94,18 +118,89 @@ while IFS='|' read -r dir name kind allowed hint; do
         code = line
         gsub(/"([^"\\]|\\.)*"/, "\"\"", code)
         gsub(/\047([^\047\\]|\\.)*\047/, "\047\047", code)
-        gsub(/`([^`\\]|\\.)*`/, "``", code)
+        # A template literal: blank its text but keep the code in each ${...}, where a call can hide.
+        out = ""
+        while (match(code, /`([^`\\]|\\.)*`/)) {
+          start = RSTART; len = RLENGTH; lit = substr(code, start, len); keep = ""
+          while (match(lit, /\$\{[^}]*\}/)) { keep = keep " " substr(lit, RSTART + 2, RLENGTH - 3); lit = substr(lit, RSTART + RLENGTH) }
+          out = out substr(code, 1, start - 1) "``" keep " "
+          code = substr(code, start + len)
+        }
+        code = out code
         sub(/\/\/.*$/, "", code)
         word = "(^|[^A-Za-z0-9_$])" name "([^A-Za-z0-9_$]|$)"
         if ((kind == "word" || kind == "name") && code ~ word) hit = 1
+        # module: an import, export, require or dynamic import of the module `name` (or a file in it).
+        if (kind == "module" && line ~ ("(from|require[ \t]*[(]|import[ \t]*[(])[ \t]*[\"\047`]" name "(/[^\"\047`]*)?[\"\047`]")) hit = 1
+        # new: constructing the class `name`, and the ways around a plain `new name(`: an alias
+        # (`name as X`, `= name`) or a subclass (`extends name`).
+        if (kind == "new") {
+          if (code ~ ("new[ \t]+([A-Za-z0-9_$]+[ \t]*\.[ \t]*)?" name "([^A-Za-z0-9_$]|$)")) hit = 1
+          if (code ~ ("(^|[^A-Za-z0-9_$])" name "[ \t]+as[ \t]")) hit = 1
+          if (code ~ ("(=|extends)[ \t]*" name "[ \t]*([;,)]|$)")) hit = 1
+        }
         if (kind == "member") {
           if (code ~ ("\\.[ \t]*" name "([^A-Za-z0-9_$]|$)")) hit = 1
           if (code ~ ("\\{[^}]*" word "[^}]*\\}[ \t]*=([^=>]|$)")) hit = 1
         }
         if (hit) printf "%s:%d:%s\n", rel, NR, line
-      }' "$file")
+      }' "$1"
+}
+
+failed=0
+
+while IFS='|' read -r dir name kind allowed hint; do
+  [ -n "$name" ] || continue
+  FILES=$(find "$REPO_ROOT/$dir" \( -name '*.ts' -o -name '*.tsx' \) -type f 2>/dev/null | grep -vE "$EXCLUDED_RE" | sort)
+  # Only files that mention the name (or, for reveal, the unreadable-string module) can hit: a
+  # plain-text search narrows them before the awk below parses each one.
+  needles=(-e "$name")
+  [ "$kind" = "word" ] && needles+=(-e unreadable-string)
+  [ -n "$FILES" ] && FILES=$(printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 grep -lE "${needles[@]}" 2>/dev/null || true)
+  hits=""
+  miscounts=""
+  seen=","
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    rel="${file#"$REPO_ROOT"/}"
+    short="${rel#"$dir"/}"
+    case ",$allowed" in
+      *",$short:"*)
+        pinned="${allowed#*"$short:"}"
+        pinned="${pinned%%,*}"
+        seen="${seen}${short},"
+        count=$(scan "$file" "$rel" "$name" "$kind" 1 | grep -c . || true)
+        case "/$pinned/" in
+          *"/$count/"*) ;;
+          *)
+            miscounts="${miscounts}${rel}: ${count} uses, pinned ${pinned}"$'\n'
+            miscounts="${miscounts}$(scan "$file" "$rel" "$name" "$kind" 1 | sed 's/^/    /')"$'\n'
+            ;;
+        esac
+        continue
+        ;;
+    esac
+    h=$(scan "$file" "$rel" "$name" "$kind" 0)
     [ -n "$h" ] && hits="${hits}${h}"$'\n'
   done <<< "$FILES"
+  # An allowed file that no longer names it at all.
+  for entry in $(printf '%s' "$allowed" | tr ',' ' '); do
+    case "$seen" in *",${entry%:*},"*) continue ;; esac
+    case "/${entry##*:}/" in */0/*) continue ;; esac
+    miscounts="${miscounts}${dir}/${entry%:*}: 0 uses, pinned ${entry##*:}"$'\n'
+  done
+
+  if [ -n "$miscounts" ]; then
+    failed=1
+    echo -e "${RED}❌ Unreadable boundary guard: the uses of ${name} in its allowed files changed${RESET}"
+    echo ""
+    echo "$miscounts" | sed '/^$/d' | sed 's/^/    /'
+    echo ""
+    echo "  Each allowed file's number of uses is pinned in this script's RULES (\`file:N\`). A new use"
+    echo "  (a call, or a helper that opens a value for other files) needs the owners' review: change"
+    echo "  the number in scripts/validate-unreadable-boundaries.sh and say why in the PR."
+    echo ""
+  fi
 
   if [ -n "$hits" ]; then
     failed=1
@@ -114,7 +209,7 @@ while IFS='|' read -r dir name kind allowed hint; do
     echo "$hits" | sed '/^$/d' | sed 's/^/    /'
     echo ""
     echo "  $hint"
-    echo "  Allowed in ${dir}: $(echo "$allowed" | sed "s#,#, #g")"
+    echo "  Allowed in ${dir}: $(echo "$allowed" | sed -e "s#:[0-9]*##g" -e "s#,#, #g")"
     echo ""
   fi
 done <<< "$RULES"
@@ -170,5 +265,5 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 
-echo -e "${GREEN}✅ Unreadable boundary guard: reveal, transformRequest, deriveFacts and compose stay in their files (apps/backend, packages/shared, packages/spec, packages/transform).${RESET}"
+echo -e "${GREEN}✅ Unreadable boundary guard: the five UnreadableString doors, transformRequest, deriveFacts and compose stay in their files, and no new Prisma client or pg connection (apps/backend, packages/shared, packages/spec, packages/transform).${RESET}"
 exit 0

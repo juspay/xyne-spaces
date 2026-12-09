@@ -97,6 +97,7 @@ import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegist
 import { appManagementRoutes, appRoutes } from '@/apps';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import { createApp } from '@/framework/createApp';
+import { checkLegacyRoutes } from '@/framework/legacyRoutes';
 import { mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
@@ -128,6 +129,8 @@ export class App {
     mountInternalApi(internalRoutes);
     this.httpServer = createServer(this.app);
     this.initializeRoutes();
+    // Every route is mounted now: an Express route with no contract must be one LEGACY_ROUTES lists.
+    checkLegacyRoutes(this.app);
     this.initializeErrorHandling();
   }
 

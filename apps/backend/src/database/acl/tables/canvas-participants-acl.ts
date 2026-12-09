@@ -122,6 +122,17 @@ export class CanvasParticipantsACL extends BaseQueryACL<
     if (userGroupIds.length) managerFilters.push({ userGroupId: { in: userGroupIds } });
     if (channelIds.length) managerFilters.push({ channelId: { in: channelIds } });
 
+    // A workspace admin manages the workspace's guests on any of its canvases. The table has no
+    // user relation, so this covers a write that names the one guest.
+    const targetUserId = queryWhere?.userId;
+    const targetGuest =
+      (this.ctx.role === 'ADMIN' || this.ctx.role === 'OWNER') && typeof targetUserId === 'string'
+        ? await this.prisma.user.findFirst({
+            where: { id: targetUserId, workspaceId, role: 'GUEST' },
+            select: { id: true },
+          })
+        : null;
+
     return {
       AND: [
         // Slack Connect: update/delete scope follows the same single-entity gate as reads.
@@ -132,6 +143,7 @@ export class CanvasParticipantsACL extends BaseQueryACL<
         {
           OR: [
             { userId: this.ctx.userId },
+            ...(targetGuest ? [{ userId: targetGuest.id, workspaceId }] : []),
             {
               canvas: {
                 participants: {

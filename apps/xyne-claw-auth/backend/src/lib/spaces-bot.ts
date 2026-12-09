@@ -1,7 +1,7 @@
 /**
  * Posting in Spaces as a Claw agent's bot (messages, cards, DMs, files).
  *
- * Calls go to Spaces' app API for agents, /api/claw-agents/bot/* (the /api/apps routes), with the agent app's 10-minute token
+ * Calls go to Spaces' app API, /api/apps/* (through the ingress transit proxy: claw-auth's sidecar routes it there), with the agent app's 10-minute token
  * (lib/spaces-agent-client.ts); nothing long-lived is stored.
  *
  * An agent's app is installed in each Spaces workspace separately. Pass the workspace when the
@@ -16,7 +16,7 @@ import { findAgentInstall, findAgentInstalls, getAgentAuth } from "./spaces-agen
 const log = createLogger("spaces-bot");
 
 /** Spaces' app API for agents (the /api/apps routes, reachable in-cluster), relative to the Spaces base URL. */
-export const SPACES_BOT_API_PATH = "/api/claw-agents/bot";
+export const SPACES_BOT_API_PATH = "/api/apps";
 
 /** Full URL of an app API endpoint, e.g. spacesBotUrl("/chat/postMessage"). */
 export function spacesBotUrl(path: string, base: string = CONFIG.spacesInternalUrl): string {

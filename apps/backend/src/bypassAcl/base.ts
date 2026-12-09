@@ -1,5 +1,6 @@
 import { logger } from '@/utils/logger';
 import { runAsSystem, runAsServiceActor } from '@/database/tenant/context';
+import { nameTransaction, withRawTables } from '@/database/tenant/query-labels';
 import type { Prisma } from '@prisma/client';
 import type { DbTx } from '@/database/db';
 
@@ -50,10 +51,11 @@ export function transaction<T>(
   options?: TxOptions,
 ): Promise<T> {
   recordBypass({ kind: 'transaction', tables, reason });
+  nameTransaction(fn, reason);
   return options ? client.$transaction(fn, options) : client.$transaction(fn);
 }
 
 export function rawQuery<T>(tables: TableName[], reason: string, fn: () => Promise<T>): Promise<T> {
   recordBypass({ kind: 'raw', tables, reason });
-  return fn();
+  return withRawTables(tables, fn);
 }

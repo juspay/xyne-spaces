@@ -125,3 +125,20 @@ export function assertGuestWriteBlocked(
     );
   }
 }
+
+/**
+ * A guest changes a conversation's rows only in channels they have access to, public ones included.
+ * A conversation already deleted in this transaction is left to the caller's own checks.
+ */
+export async function assertGuestConversationAccess(
+  ctx: QueryContext,
+  tx: AnyTransaction,
+  conversationId: string | null | undefined,
+  tableName: string,
+): Promise<void> {
+  if (ctx.role !== 'GUEST' || !conversationId) return;
+  const conversation = await tx.run(zql.conversations.where('conversationId', '=', conversationId).one());
+  if (conversation && !(await hasGuestChannelAccess(ctx, tx, conversation.channelId))) {
+    throw new MutationACLError('Guest does not have access to this channel', tableName);
+  }
+}

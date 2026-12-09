@@ -53,7 +53,9 @@ nothing here uses belongs in `@xyne/shared` or the backend instead.
 
 - Imports only `@xyne/spec` and third-party libraries. Every build runs `scripts/check-boundaries.mjs` first.
 - Pure: same inputs, same output. No keys, ciphertext, HTTP, database or environment.
-- `reveal()` only in `src/compose.ts` (`scripts/validate-unreadable-boundaries.sh`).
+- Never opens an UnreadableString: no door (`openFor*`) is used here
+  (`scripts/validate-unreadable-boundaries.sh`). The compose runner gets the unreadable inputs as
+  plain strings, opened by the backend at its door before they arrive.
 - `@xyne/shared` (client code) may import only `@xyne/transform/utils/*`, never the root (its
   ESLint). `"sideEffects": false` lets bundlers drop what is not used.
 

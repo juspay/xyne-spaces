@@ -290,7 +290,6 @@ export const auth = defineAuth(api, {
     approve: 'session',
     create: 'session',
     pendingApprovals: 'session',
-    provisionOrg: 'session',
     reject: 'session',
     verify: 'public',
     accept: 'public',

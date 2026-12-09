@@ -47,8 +47,9 @@ const GCS_IMPORT_PATTERNS = [
   },
 ];
 
-// reveal() reads an UnreadableString. Only the files allowed below may import it (see overrides):
-// everywhere else an unreadable value is carried, written through tx.mutate, or decided on facts.
+// reveal() is private to @xyne/spec (core/unreadable-string.ts); a value is opened only through its five
+// doors, and scripts/validate-unreadable-boundaries.sh fixes which files may use each. This ban stays
+// so an old import, or the unreadable-string module imported directly, still fails here.
 const REVEAL_MESSAGE =
   'reveal() reads an unreadable value. Decide on derived facts (tx.read / the mutator facts) and write it through tx.mutate instead.';
 const REVEAL_IMPORT_PATHS = [
@@ -163,25 +164,10 @@ module.exports = {
       },
     },
     {
-      // The files allowed to reveal an UnreadableString: the Zero transaction wrapper, which
-      // unwraps right before the database write; compose, which sends stored values to the
-      // encryption service as they are held; and the response boundary, which opens only the
-      // answer fields the contract marks unreadableString(), right before the answer is sent; and
-      // the socket exit (openForSocket), for an ephemeral bot message right before it is published;
-      // the egress exit (a request to another service, sealed by the gateway when it is on); and the
-      // search index (the Vespa encryption gateway needs the text); and facts.ts, which hands stored
-      // values to the extractors as they are held (in-process when client encryption is off).
-      // scripts/validate-unreadable-boundaries.sh holds the same list.
-      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/sealedBuilder.ts', 'src/services/encryption/facts.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts', 'src/services/encryption/egress.ts', 'src/vespa/indexText.ts'],
-      rules: {
-        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: GCS_IMPORT_PATTERNS }],
-      },
-    },
-    {
-      // The doors to @xyne/transform: services/encryption (also allowed to reveal, above)...
+      // The doors to @xyne/transform: services/encryption (they open values at the @xyne/spec doors)...
       files: ['src/services/encryption/sealedBuilder.ts', 'src/services/encryption/facts.ts'],
       rules: {
-        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: GCS_IMPORT_PATTERNS }],
+        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
       },
     },
     {

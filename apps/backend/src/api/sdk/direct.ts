@@ -62,7 +62,7 @@ import {
   ConnectorRateLimitedError,
   ConnectorWriteToolError,
 } from '@/services/clawConnectorsService';
-import { uploadMultiple, uploadSingle } from '@/middleware/upload';
+import { uploadDraftAttachmentFiles, uploadMultiple, uploadSingle } from '@/middleware/upload';
 import { config } from '@/config/env';
 import { SdkApiError } from './errors';
 import { sessionCookie } from './claw/session';
@@ -337,7 +337,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/draft-attachments',
-    middleware: [uploadMultiple],
+    middleware: [uploadDraftAttachmentFiles],
     controller: draftAttachmentController.uploadDraftAttachment.bind(draftAttachmentController),
   },
 
@@ -787,7 +787,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/emojis',
-    middleware: [uploadSingle({ maxBytes: 256 * 1024 })],
+    middleware: [uploadSingle({ maxBytes: 256 * 1024, nameAfterNewRow: true })],
     controller: customEmojiController.createCustomEmoji,
     unwrap: (body) => field(body, 'emoji'),
   },
@@ -843,7 +843,7 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/canvases/upload',
     // Fields are checked by the controller, which also cleans up the stored
     // file when it refuses; a schema here would refuse after the upload.
-    middleware: [uploadSingle()],
+    middleware: [uploadSingle({ nameAfterNewRow: true })],
     controller: canvasController.uploadFile,
   },
   {

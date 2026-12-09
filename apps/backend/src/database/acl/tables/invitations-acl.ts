@@ -40,7 +40,12 @@ export class InvitationsACL extends BaseQueryACL<
   }
 
   async getMutateWhere(): Promise<Prisma.InvitationWhereInput> {
+    if (isGuestContext(this.ctx)) return denyGuestWhere('id')
     if (this.ctx.role === 'ADMIN' || this.ctx.role === 'OWNER') {
+      return { workspaceId: this.ctx.workspaceId }
+    }
+    // Org admins approve invites into the org, in whichever workspace they are logged in to.
+    if (this.ctx.orgRole === 'ADMIN' || this.ctx.orgRole === 'OWNER') {
       return { workspaceId: this.ctx.workspaceId }
     }
     return { id: { in: [] } }

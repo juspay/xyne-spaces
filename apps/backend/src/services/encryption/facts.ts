@@ -1,6 +1,6 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { runExtractors } from '@xyne/transform';
-import { UnreadableString, reveal } from '@xyne/spec';
+import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import type { DerivedSpec, ExtractorName, FieldFacts } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -47,7 +47,7 @@ export async function deriveFactsFor(
   rows.forEach((row, index) => {
     for (const [column, names] of wanted) {
       const stored = (row as Record<string, unknown>)[column];
-      const value = stored instanceof UnreadableString ? reveal(stored) : stored;
+      const value = stored instanceof UnreadableString ? openForEncryptionService(stored) : stored;
       if (typeof value === 'string') items.push({ row: index, column, value, derive: names });
     }
   });
