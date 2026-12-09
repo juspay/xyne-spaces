@@ -761,8 +761,10 @@ export function createDirectRouter(): Router {
     dispatch.route(route.method, route.path, contract, [
       typedLimit(contract),
       typedFiles(contract),
-      // A route with encrypted fields: its own encryption steps, as the dashboard's call runs them.
-      ...(requestContractOf(contract) ? [transitFieldsOutsideContract(contract), typedEncryptionSteps(contract)] : []),
+      // The body's transit fields the login could not open (a multipart body is parsed only now) or
+      // left for the route (its encrypted fields, which its own encryption steps then take).
+      transitFieldsOutsideContract(contract),
+      ...(requestContractOf(contract) ? [typedEncryptionSteps(contract)] : []),
       handle(async (req: Request, res: Response) => {
         // Reached by operation id, the v1 handler has already named the call.
         req.sdkCall ??= { op: `${route.method.toUpperCase()} ${route.path}`, kind: 'direct' };
@@ -865,9 +867,11 @@ function typedFiles(contract: AnyRouteContract): RequestHandler {
 /**
  * The request's transit fields, decrypted as the SDK API's login decrypts a body, except the
  * contract's encrypted fields: the route's encryption steps take those (the login left the body
- * for them, leaveSdkBodiesForRoutes). The SDK encrypts every string of a body; the encryption
- * service transforms only the fields its rule names, so the rest is opened here. With client
- * encryption off nothing is left for the route, as the dashboard then sends plaintext.
+ * for them, leaveSdkBodiesForRoutes). The SDK encrypts every string of a body, and every text
+ * field of a multipart one, which the login cannot open (multer parses it after the login); the
+ * encryption service transforms only the fields its rule names, so the rest is opened here. A
+ * body the login already opened has nothing left. With client encryption off nothing is left
+ * for the route, as the dashboard then sends plaintext.
  */
 function transitFieldsOutsideContract(contract: AnyRouteContract): RequestHandler {
   const encrypted = requestContractOf(contract)?.unreadableFields ?? [];
