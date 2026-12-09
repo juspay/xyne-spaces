@@ -12,6 +12,8 @@ RUN pip3 install --no-cache-dir --break-system-packages uv==0.13.6
 RUN corepack enable && corepack prepare pnpm@10.15.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+# The lockfile references patches/ (pnpm patchedDependencies); a frozen install reads them.
+COPY patches ./patches
 COPY packages/kata-sdk/package.json             packages/kata-sdk/
 COPY packages/icons/package.json                packages/icons/
 COPY packages/spec/package.json                 packages/spec/
