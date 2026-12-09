@@ -1,5 +1,6 @@
 /**
- * The v1 SDK router.
+ * The v1 SDK operation dispatch (no HTTP route serves it any more: `/api/sdk/v3/query` and
+ * `/api/sdk/v3/mutate` were removed; `sdkOperationHandler` is the handler they ran).
  *
  * A client posts an operation id and its arguments; this resolves the id through
  * `mapper.ts`, shapes the arguments through `parser.ts`, and runs the result on
@@ -19,7 +20,7 @@
  * Authentication: Cookie-based auth via authMiddleware (same as dashboard).
  */
 
-import { Router, type Request, type Response } from 'express';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { z } from 'zod';
 import type { Context } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -28,19 +29,10 @@ import type { AuthData } from '@/zero/mutators';
 import { handle } from '../handler';
 import { callQuery } from '../query';
 import { callMutator } from '../mutation';
-import { createDirectRouter } from '../direct';
+import { directRouteHandlers, findDirectRoute } from '../direct';
 import { SdkApiError } from '../errors';
 import { parseV1Args } from './parser';
 import type { V1Kind, V1Target } from './types';
-
-/**
- * The direct routes, also reachable by operation id.
- *
- * Built once and shared with the path-addressed mount below, so an id that
- * resolves to a route runs exactly what a request to that route would —
- * including any route-local middleware.
- */
-const directRouter = createDirectRouter();
 
 /**
  * Body of a v1 call.
@@ -57,7 +49,7 @@ const v1Request = z.object({
  * Build SDK auth context from req.user (set by authMiddleware).
  * Fetches orgId from the database since it's not available on req.user.
  */
-async function buildAuthContext(req: Request): Promise<{ ctx: Context; authData: AuthData }> {
+export async function buildAuthContext(req: Request): Promise<{ ctx: Context; authData: AuthData }> {
   const user = req.user;
   if (!user) {
     throw new SdkApiError('unauthenticated', 'Missing authenticated principal.');
@@ -105,11 +97,13 @@ async function buildAuthContext(req: Request): Promise<{ ctx: Context; authData:
 export interface SdkVersion {
   readonly label: 'v3';
   readonly resolve: (op: string) => V1Target | undefined;
-  /** Routes only this version serves, matched before the shared direct routes. */
-  readonly routers?: readonly Router[];
 }
 
-function operationHandler(version: SdkVersion, endpoint: Extract<V1Kind, 'query' | 'mutator'>) {
+/**
+ * The handler of a version's operation endpoint (`query` or `mutate`): resolves the posted
+ * operation id and runs it. Not mounted on any route.
+ */
+export function sdkOperationHandler(version: SdkVersion, endpoint: Extract<V1Kind, 'query' | 'mutator'>): RequestHandler {
   return handle(async (req: Request, res: Response) => {
     const { ctx, authData } = await buildAuthContext(req);
 
@@ -163,8 +157,8 @@ function operationHandler(version: SdkVersion, endpoint: Extract<V1Kind, 'query'
 /**
  * Run an operation id that resolves to a direct route.
  *
- * The request is re-entered into the direct router under the route's method and
- * path, with the parsed arguments as its body, so the route's own middleware and
+ * The request is re-entered into the direct route's handler chain under the route's method
+ * and path, with the parsed arguments as its body, so the route's own middleware and
  * response shaping apply unchanged. It is the request itself that is rewritten,
  * not a copy: the tenant scope holds this object, and route middleware such as
  * `inWorkspaceRoute` marks it. Settles when the route has answered, or
@@ -177,40 +171,45 @@ function runDirect(
   res: Response,
 ): Promise<void> {
   const path = target.path(args);
-  const original = { method: req.method, url: req.url, body: req.body as unknown };
+  const found = findDirectRoute(target.method, path);
+  if (!found) {
+    // A mapper bug rather than a caller's.
+    return Promise.reject(new SdkApiError('internal', `No direct route serves ${target.method} ${path}.`));
+  }
+  const original = { method: req.method, url: req.url, body: req.body as unknown, params: req.params };
   req.method = target.method;
   req.url = path;
   req.body = args;
+  req.params = found.params;
 
+  const handlers = directRouteHandlers(found.route);
   return new Promise<void>((resolve, reject) => {
     res.once('finish', () => resolve());
     res.once('close', () => resolve());
-    directRouter(req, res, (err?: unknown) => {
+    const fail = (err?: unknown): void => {
       // Back to what the error handler should log: the request as it arrived.
       Object.assign(req, original);
-      // Reaching `next` at all means the route did not answer: either it failed,
-      // or nothing matched, which is a mapper bug rather than a caller's.
+      // Falling off the end of the chain means the route did not answer.
       reject(err ?? new SdkApiError('internal', `No direct route serves ${target.method} ${path}.`));
-    });
+    };
+    const step = (i: number): NextFunction => (err?: unknown) => {
+      if (err !== undefined && err !== null) {
+        fail(err);
+        return;
+      }
+      const handler = handlers[i];
+      if (!handler) {
+        fail();
+        return;
+      }
+      try {
+        void handler(req, res, step(i + 1));
+      } catch (error) {
+        fail(error);
+      }
+    };
+    step(0)();
   });
-}
-
-/** One versioned surface: operation endpoints, its own routes, then the shared direct routes. */
-export function createSdkVersionRouter(version: SdkVersion): Router {
-  const router = Router();
-
-  router.post('/query', operationHandler(version, 'query'));
-  router.post('/mutate', operationHandler(version, 'mutator'));
-
-  for (const own of version.routers ?? []) router.use(own);
-
-  // Direct controller routes, reachable under their versioned paths. These still
-  // carry their own path in the client, which is the remaining half of the
-  // migration — catalog operations move first because they are the ones whose
-  // names were leaking.
-  router.use(directRouter);
-
-  return router;
 }
 
 export { V1_MAPPER, v1OperationIds, resolveV1Operation } from './mapper';

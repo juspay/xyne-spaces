@@ -3,9 +3,6 @@
 // Migrated or deleted a route? Remove its line. Written by scripts/validate-api-contracts.mjs --write;
 // checked at commit and in CI (that script) and at startup (legacyRoutes.ts). Owned in .github/CODEOWNERS.
 export const LEGACY_ROUTES: readonly string[] = [
-  'apps/backend/src/api/sdk/encryption-rules.ts GET /encryption-rules',
-  'apps/backend/src/api/sdk/v1/index.ts POST /mutate',
-  'apps/backend/src/api/sdk/v1/index.ts POST /query',
   'apps/backend/src/app.ts USE /api/v1',
   'apps/backend/src/automations/routes/automation.routes.ts POST /attachments',
   'apps/backend/src/integrations/routes/external-source-sync.ts GET /:sourceName/ingest',

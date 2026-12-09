@@ -1,5 +1,10 @@
 /**
- * The SDK's Xyne SSO device flow (`/api/sdk/auth/sso`, mounted only when the SDK is enabled).
+ * The SDK's Xyne SSO device flow, as plain functions. It was served at `/api/sdk/auth/sso`
+ * (typed routes, mounted only when the SDK was enabled); no HTTP route serves it any more.
+ * Each function answers what its route answered, and refuses with the same `ContractError`
+ * (RFC 8628's `{ error, message }`). The routes' request checks are kept as the schemas below;
+ * their per-IP rate limits (`sdkSsoInitLimiter`, `sdkSsoPollLimiter`, `sdkSsoRefreshLimiter`)
+ * stay in `middleware/rateLimiters.ts` for whatever serves this next.
  *
  * On approval the SDK receives the user's session — the value of the
  * `xyne_ws_<workspaceId>_token` cookie the dashboard sets on login — which
@@ -11,7 +16,7 @@
  * the poll, which `/refresh` trades for a new session (and a new refresh
  * token) for as long as a browser login lasts.
  *
- * Endpoints:
+ * Endpoints (as they were served):
  * - POST /api/sdk/auth/sso/init     - Initiate device flow (no auth required, rate limited)
  * - POST /api/sdk/auth/sso/poll     - Poll for authorization result (no auth required, rate limited)
  * - GET  /api/sdk/auth/sso/consent  - Redirects to the dashboard consent page
@@ -23,14 +28,12 @@
 
 import { z } from 'zod';
 import { UserStatus } from '@xyne/shared';
-import { api } from '@xyne/spec';
 import { sdkSsoService } from '@/services/sdkSsoService';
 import { jwtService } from '@/services/jwtService';
-import { sdkSsoInitLimiter, sdkSsoPollLimiter, sdkSsoRefreshLimiter } from '@/middleware/rateLimiters';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { ContractError, controller, redirect, type InvalidRequest } from '@/framework/api';
+import { ContractError } from '@/framework/api';
 
 const statusRequestSchema = z.object({
   userCode: z.string().min(1, 'userCode is required'),
@@ -44,19 +47,39 @@ const approveRequestSchema = z.object({
 /** Name of the per-workspace session cookie `authMiddleware` reads. */
 const sessionCookieName = (workspaceId: string): string => `xyne_ws_${workspaceId}_token`;
 
+/** The poll's body, as its route checked it. */
+const pollRequestSchema = z.object({ deviceCode: z.string().min(1, 'deviceCode is required') });
+
+/** A refresh token, as the poll (with `refresh: true` at init) or the last refresh issued it. */
+const refreshTokenSchema = z.object({ refreshToken: z.string().min(1, 'refreshToken is required') });
+
+/** Who asked, shown on the consent page and recorded with a refresh session. */
+export interface SdkSsoOrigin {
+  readonly ip?: string | null;
+  readonly userAgent?: string | null;
+}
+
 /** A body that breaks its contract: RFC 8628's `invalid_request`, with the first issue's message. */
-const invalidRequest: InvalidRequest = (issues) =>
-  new ContractError(400, {
+export function invalidRequest(issues: readonly { message?: string }[]): ContractError {
+  return new ContractError(400, {
     error: 'invalid_request',
     message: issues[0]?.message ?? 'Invalid request',
   });
+}
+
+/** Parse `body` with `schema`, refusing as `invalidRequest` would. */
+function parseBody<T extends z.ZodTypeAny>(schema: T, body: unknown): z.infer<T> {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) throw invalidRequest(parsed.error.issues);
+  return parsed.data;
+}
 
 /**
  * GET /api/sdk/auth/sso/consent
- * Redirects to the dashboard consent page, which handles login and consent.
+ * Where the browser was redirected: the dashboard consent page, which handles login and consent.
  */
-export const consent = controller(api.sdk.authSso.consent, async (input) => {
-  const userCode = input.query.user_code;
+export function sdkSsoConsentUrl(query: { user_code?: unknown }): string {
+  const userCode = query.user_code;
 
   if (typeof userCode !== 'string' || !userCode) {
     throw new ContractError(400, {
@@ -65,15 +88,15 @@ export const consent = controller(api.sdk.authSso.consent, async (input) => {
     });
   }
 
-  return redirect(`${config.frontendUrl}/sdk-sso/authorize?user_code=${encodeURIComponent(userCode)}`);
-});
+  return `${config.frontendUrl}/sdk-sso/authorize?user_code=${encodeURIComponent(userCode)}`;
+}
 
 /**
  * POST /api/sdk/auth/sso/init
  * Initiate the device authorization flow.
  * No authentication required - this is called by the SDK before user logs in.
  */
-export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: sdkSsoInitLimiter, invalidRequest }, async ({ body, ip, userAgent }) => {
+export async function sdkSsoInit(body: { refresh?: unknown }, { ip, userAgent }: SdkSsoOrigin = {}) {
   try {
     // The consent URL is served by the backend, so it is built on backendUrl.
     // Where the request came from is shown on the consent page, so the person
@@ -99,14 +122,15 @@ export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: sdkSsoIn
       message: 'Failed to initiate device flow',
     });
   }
-});
+}
 
 /**
  * POST /api/sdk/auth/sso/poll
  * Poll for the authorization result.
  * No authentication required - SDK polls with the device_code.
  */
-export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: sdkSsoPollLimiter, invalidRequest }, async ({ body, ip, userAgent }) => {
+export async function sdkSsoPoll(rawBody: unknown, { ip, userAgent }: SdkSsoOrigin = {}) {
+  const body = parseBody(pollRequestSchema, rawBody);
   let result: Awaited<ReturnType<typeof sdkSsoService.pollForAuthorization>>;
   try {
     result = await sdkSsoService.pollForAuthorization(body.deviceCode);
@@ -180,14 +204,15 @@ export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: sdkSsoPo
         message: 'Unknown authorization status.',
       });
   }
-});
+}
 
 /**
  * POST /api/sdk/auth/sso/refresh
  * Trade a refresh token for a new session and a new refresh token.
  * No authentication required - the refresh token is the credential.
  */
-export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: sdkSsoRefreshLimiter, invalidRequest }, async ({ body }) => {
+export async function sdkSsoRefresh(rawBody: unknown) {
+  const body = parseBody(refreshTokenSchema, rawBody);
   let result: Awaited<ReturnType<typeof sdkSsoService.refresh>>;
   try {
     result = await sdkSsoService.refresh(body.refreshToken);
@@ -224,14 +249,15 @@ export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: sd
         message: 'The refresh token is invalid, expired or revoked. Sign in again.',
       });
   }
-});
+}
 
 /**
  * POST /api/sdk/auth/sso/logout
  * End the session a refresh token renews. Idempotent: an unknown or already
- * revoked token also answers 204.
+ * revoked token also succeeds (the route answered 204).
  */
-export const sdkSsoLogout = controller(api.sdk.authSso.logout, { rateLimit: sdkSsoRefreshLimiter, invalidRequest }, async ({ body }, reply) => {
+export async function sdkSsoLogout(rawBody: unknown): Promise<void> {
+  const body = parseBody(refreshTokenSchema, rawBody);
   try {
     await sdkSsoService.revokeRefreshToken(body.refreshToken);
   } catch (error) {
@@ -241,18 +267,16 @@ export const sdkSsoLogout = controller(api.sdk.authSso.logout, { rateLimit: sdkS
       message: 'Failed to sign out',
     });
   }
-  reply.status(204);
-  return null;
-});
+}
 
 /**
  * GET /api/sdk/auth/sso/status
  * Get the status of a device authorization request.
  * Requires user session - used by the consent page to display request info.
  */
-export const status = controller(api.sdk.authSso.status, async (input) => {
+export async function sdkSsoStatus(query: { userCode?: unknown }) {
   try {
-    const { userCode } = statusRequestSchema.parse(input.query);
+    const { userCode } = statusRequestSchema.parse(query);
 
     const authRequest = await sdkSsoService.getDeviceAuthByUserCode(userCode);
 
@@ -292,17 +316,16 @@ export const status = controller(api.sdk.authSso.status, async (input) => {
       message: 'Failed to get authorization status',
     });
   }
-});
+}
 
 /**
  * POST /api/sdk/auth/sso/approve
  * Approve or deny the authorization request.
  * Requires user session - called by the consent page after user decision.
  */
-export const approve = controller(api.sdk.authSso.approve, async (input) => {
+export async function sdkSsoApprove(body: unknown, user: { readonly id: string }) {
   try {
-    const { userCode, approved } = approveRequestSchema.parse(input.body);
-    const user = input.user!;
+    const { userCode, approved } = approveRequestSchema.parse(body);
 
     const authRequest = await sdkSsoService.getDeviceAuthByUserCode(userCode);
     if (!authRequest) {
@@ -390,4 +413,4 @@ export const approve = controller(api.sdk.authSso.approve, async (input) => {
       message: 'Failed to process authorization',
     });
   }
-});
+}

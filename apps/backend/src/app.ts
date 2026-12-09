@@ -99,10 +99,6 @@ import { mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
-import { createSdkPublicRouter, createSdkRouter } from '@/api/sdk';
-import { RETIRED_SDK_VERSIONS, createSdkRetiredRouter } from '@/api/sdk/retired';
-import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
-import { authenticateSdk } from '@/middleware/sdkAuth';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
@@ -153,28 +149,6 @@ export class App {
     // it after authenticating instead of it being mounted here.
     this.app.use(encryptResponseBodyMiddleware);
 
-    // Retired SDK API versions (v1: @xyne/spaces-sdk 0.1.x, v2: 0.2.x) answer 503 whether or
-    // not the SDK API is enabled, and before authentication, so an old client always gets the
-    // upgrade message rather than a 404 or a 401.
-    for (const version of RETIRED_SDK_VERSIONS) {
-      this.app.use(`/api/sdk/${version}`, createSdkRetiredRouter(version));
-    }
-
-    // Public SDK API. authenticateSdk: the dashboard's session login, which here also takes the
-    // session as a Bearer header (browser clients). When disabled, nothing is mounted here
-    // and a request falls through to the app's own `notFoundHandler` further down.
-    //
-    // Two routers at the same prefix: the public one (version/health) is
-    // tried first and falls through on no match, then authMiddleware runs for
-    // everything else. The trailing `sdkErrorHandler` gives auth failures the
-    // SDK's own error envelope.
-    if (config.sdk.enabled) {
-      // The SSO device flow (/api/sdk/auth/sso), /api/sdk/health and /api/sdk/version are typed
-      // (api.sdk). The public router only adds the request id and call log to what stays here.
-      this.app.use('/api/sdk', createSdkPublicRouter());
-      this.app.use('/api/sdk', authenticateSdk, createSdkRouter(), sdkErrorHandler);
-      logger.info('Public SDK API mounted at /api/sdk');
-    }
 
 
 

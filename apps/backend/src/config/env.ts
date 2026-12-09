@@ -1005,7 +1005,7 @@ export const config = {
     readReplicaPoolUrl: envVars.DATABASE_READ_REPLICA_POOL_URL,
   },
   sdk: {
-    /** Master switch. The router is not mounted at all when false. */
+    /** Was the master switch for mounting /api/sdk. No route is mounted now, so nothing reads it. */
     enabled: envVars.SDK_API_ENABLED,
     /**
      * Development escape hatch: run reads against the primary pool when no read

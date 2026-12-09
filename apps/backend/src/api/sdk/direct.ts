@@ -16,7 +16,7 @@
  * Authentication: Cookie-based auth via authMiddleware (same as dashboard).
  */
 
-import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { z, type ZodTypeAny } from 'zod';
 import { AccessType, BoardType, MAX_RULES, NotificationStatus } from '@xyne/shared';
 import { api, type AnyRouteContract } from '@xyne/spec';
@@ -171,7 +171,7 @@ interface BaseRoute {
  * A route is backed by one of two things, never both: a product controller that
  * writes an Express response, or a service function that returns a value.
  */
-type DirectRoute =
+export type DirectRoute =
   | (BaseRoute & { readonly controller: Controller; readonly service?: never; readonly typed?: never })
   | (BaseRoute & { readonly service: Service; readonly controller?: never; readonly typed?: never })
   | (BaseRoute & { readonly typed: TypedHandler; readonly controller?: never; readonly service?: never });
@@ -291,7 +291,7 @@ const dailyBriefLimitQuery = z.object({
     .optional(),
 });
 
-const ROUTES: readonly DirectRoute[] = [
+export const DIRECT_ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/channels',
@@ -938,7 +938,7 @@ const ROUTES: readonly DirectRoute[] = [
   },
   {
     // HTML, not JSON: the controller sets a text/html Content-Type, so the
-    // router passes the body through untouched (see createDirectRouter).
+    // body is passed through untouched (see directRouteHandlers).
     method: 'get',
     path: '/desk-report/:channelId/view',
     controller: serveDeskReportForSdk,
@@ -984,77 +984,102 @@ const ROUTES: readonly DirectRoute[] = [
   { method: 'get', path: '/encryption-manifest', typed: { contract: api.encryptionManifest.get }, guards: [requireSession] },
 ];
 
-/** Build the router for every direct operation. */
-export function createDirectRouter(): Router {
-  const router = Router();
+/**
+ * The handler chain of one direct operation: its route-local middleware (multipart parsing),
+ * the typed route's rate limit, then the handler, which answers in the SDK shape. Formerly
+ * registered at `route.method route.path` under /api/sdk/v3; no HTTP route mounts it now.
+ * `req.params` must hold the path's parameters (see `findDirectRoute`).
+ */
+export function directRouteHandlers(route: DirectRoute): RequestHandler[] {
+  return [
+    ...(route.middleware ?? []),
+    ...(route.typed ? [typedLimit(route.typed.contract)] : []),
+    handle(async (req: Request, res: Response) => {
+      // Reached by operation id, the v1 handler has already named the call.
+      req.sdkCall ??= { op: `${route.method.toUpperCase()} ${route.path}`, kind: 'direct' };
+      for (const guard of route.guards ?? []) await guard(req);
 
-  for (const route of ROUTES) {
-    router[route.method](
-      route.path,
-      ...(route.middleware ?? []),
-      ...(route.typed ? [typedLimit(route.typed.contract)] : []),
-      handle(async (req: Request, res: Response) => {
-        // Reached by operation id, the v1 handler has already named the call.
-        req.sdkCall ??= { op: `${route.method.toUpperCase()} ${route.path}`, kind: 'direct' };
-        for (const guard of route.guards ?? []) await guard(req);
+      if (route.typed) {
+        const { status, body, headers } = await runTyped(route, req);
+        // Only caching headers: never one an answer could carry from the request, such as its Content-Type.
+        const cacheControl = headerValue(headers ?? {}, 'cache-control');
+        if (cacheControl) res.set('Cache-Control', cacheControl);
+        if (status === 204 || body === undefined) {
+          res.status(status).end();
+          return;
+        }
+        res.status(status).json(body);
+        return;
+      }
 
-        if (route.typed) {
-          const { status, body, headers } = await runTyped(route, req);
-          // Only caching headers: never one an answer could carry from the request, such as its Content-Type.
-          const cacheControl = headerValue(headers ?? {}, 'cache-control');
-          if (cacheControl) res.set('Cache-Control', cacheControl);
-          if (status === 204 || body === undefined) {
-            res.status(status).end();
-            return;
+      if (route.service) {
+        const authData = await buildAuthData(req);
+        if (route.query) route.query.parse(req.query);
+        if (route.body) route.body.parse(req.body);
+        try {
+          res.status(200).json(await route.service(req, authData));
+        } catch (err) {
+          if (err instanceof SdkApiError) throw err;
+          // An unreachable agent is the caller's mistake, not the server's:
+          // 404 with the slug named, rather than a 500 whose message the
+          // error envelope replaces with a generic string.
+          if (err instanceof ClawAgentNotAvailableError) {
+            throw new SdkApiError('not_found', err.message, { cause: err });
           }
-          res.status(status).json(body);
-          return;
-        }
-
-        if (route.service) {
-          const authData = await buildAuthData(req);
-          if (route.query) route.query.parse(req.query);
-          if (route.body) route.body.parse(req.body);
-          try {
-            res.status(200).json(await route.service(req, authData));
-          } catch (err) {
-            if (err instanceof SdkApiError) throw err;
-            // An unreachable agent is the caller's mistake, not the server's:
-            // 404 with the slug named, rather than a 500 whose message the
-            // error envelope replaces with a generic string.
-            if (err instanceof ClawAgentNotAvailableError) {
-              throw new SdkApiError('not_found', err.message, { cause: err });
-            }
-            if (err instanceof ClawAgentNotInstalledError) {
-              throw new SdkApiError('validation_failed', err.message, { reason: 'agent_not_installed', cause: err });
-            }
-            throw connectorError(err) ?? new SdkApiError('internal', serviceMessage(err), { cause: err });
+          if (err instanceof ClawAgentNotInstalledError) {
+            throw new SdkApiError('validation_failed', err.message, { reason: 'agent_not_installed', cause: err });
           }
-          return;
+          throw connectorError(err) ?? new SdkApiError('internal', serviceMessage(err), { cause: err });
         }
+        return;
+      }
 
-        const result = await callController(route, req);
-        for (const [name, value] of Object.entries(result.headers)) {
-          res.setHeader(name, value);
-        }
-        if (result.status === 204 || result.body === undefined) {
-          res.status(result.status).end();
-          return;
-        }
-        // A controller that declared a non-JSON Content-Type (the desk report's
-        // HTML) is passed through as written. Every other controller writes
-        // JSON without setting one, so this is the only branch they take.
-        const contentType = headerValue(result.headers, 'content-type');
-        if (contentType && !/\bjson\b/i.test(contentType)) {
-          res.status(result.status).send(result.body);
-          return;
-        }
-        res.status(result.status).json(result.body);
-      }),
-    );
+      const result = await callController(route, req);
+      for (const [name, value] of Object.entries(result.headers)) {
+        res.setHeader(name, value);
+      }
+      if (result.status === 204 || result.body === undefined) {
+        res.status(result.status).end();
+        return;
+      }
+      // A controller that declared a non-JSON Content-Type (the desk report's
+      // HTML) is passed through as written. Every other controller writes
+      // JSON without setting one, so this is the only branch they take.
+      const contentType = headerValue(result.headers, 'content-type');
+      if (contentType && !/\bjson\b/i.test(contentType)) {
+        res.status(result.status).send(result.body);
+        return;
+      }
+      res.status(result.status).json(result.body);
+    }),
+  ];
+}
+
+/**
+ * The direct operation `method path` names, with its path parameters, matched as Express
+ * matched them: literal segments equal, `:name` segments one non-empty segment each.
+ */
+export function findDirectRoute(
+  method: string,
+  path: string,
+): { route: DirectRoute; params: Record<string, string> } | undefined {
+  const wanted = method.toLowerCase();
+  const segments = path.split('?')[0].split('/').filter(Boolean);
+  for (const route of DIRECT_ROUTES) {
+    if (route.method !== wanted) continue;
+    const pattern = route.path.split('/').filter(Boolean);
+    if (pattern.length !== segments.length) continue;
+    const params: Record<string, string> = {};
+    const matched = pattern.every((part, i) => {
+      if (part.startsWith(':')) {
+        params[part.slice(1)] = decodeURIComponent(segments[i]);
+        return true;
+      }
+      return part === segments[i];
+    });
+    if (matched) return { route, params };
   }
-
-  return router;
+  return undefined;
 }
 
 /**
@@ -1071,7 +1096,7 @@ async function requireSession(req: Request): Promise<void> {
 
 /**
  * The typed route's own rate limit, looked up per request (the typed routes are mounted after
- * this router is built), with its refusal in the SDK envelope (`rateLimitRefusal`).
+ * these handlers are built), with its refusal in the SDK envelope (`rateLimitRefusal`).
  */
 function typedLimit(contract: AnyRouteContract): RequestHandler {
   return (req, res, next) => {

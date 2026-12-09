@@ -1,5 +1,6 @@
 /**
- * `/api/sdk/v3/claw/api/*`: the claw-auth product API, relayed as the caller.
+ * The claw-auth product API, relayed as the caller (formerly served as
+ * `/api/sdk/v3/claw/api/*`; no HTTP route mounts it now).
  *
  * Every allowed request is forwarded to claw-auth's `/claw/api/v1/*` with the
  * caller's own session rebuilt as a cookie (see `session.ts`), so claw-auth
@@ -17,11 +18,10 @@
  */
 
 import { Readable } from 'node:stream';
-import { Router, type Request, type Response } from 'express';
+import type { Request, Response } from 'express';
 import { Agent } from 'undici';
 import { getClawBaseUrl } from '@/services/clawAgentService';
 import { SdkApiError, type ErrorCode } from '../errors';
-import { handle } from '../handler';
 import { isClawRouteAllowed } from './allowlist';
 import { clawSession } from './session';
 
@@ -114,7 +114,7 @@ async function pipeBody(body: ReadableStream<Uint8Array>, res: Response, signal:
 }
 
 /** Relay one request to claw-auth. `path` is relative to `/claw/api/v1`. */
-async function relay(req: Request, res: Response, path: string): Promise<void> {
+export async function relayClawRequest(req: Request, res: Response, path: string): Promise<void> {
   req.sdkCall = { op: `${req.method} claw${path}`, kind: 'direct' };
   if (!isClawRouteAllowed(req.method, path)) {
     throw new SdkApiError('not_found', `Claw route ${req.method} ${path} is not available through the SDK.`);
@@ -214,17 +214,4 @@ async function relay(req: Request, res: Response, path: string): Promise<void> {
   } finally {
     res.off('close', onClose);
   }
-}
-
-/** Mounted at `/claw/api` inside the v3 router. */
-export function createClawProxyRouter(): Router {
-  const router = Router();
-  router.use(
-    '/claw/api',
-    handle(async (req, res) => {
-      // Inside this mount `req.path` is what follows `/claw/api`.
-      await relay(req, res, req.path);
-    }),
-  );
-  return router;
 }

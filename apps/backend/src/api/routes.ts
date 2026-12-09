@@ -23,7 +23,6 @@ import {
   aiRetriggerStatus,
   allHeaderOverrides,
   appGuestToken,
-  approve,
   approveInvitation,
   appSigningSecret,
   attachmentController,
@@ -146,7 +145,6 @@ import {
   connectWorkspace_integrations,
   connectWorkspaceInit,
   connectWorkspaceInit_integrations,
-  consent,
   conversationController,
   appsChatChannelHistory,
   appsChatConversationReplies,
@@ -609,7 +607,6 @@ import {
   startCallRecording,
   startDeskLabelRuleBackfill,
   status,
-  status_sdk,
   stopCallRecording,
   submitAutomation,
   subscribe,
@@ -779,12 +776,6 @@ import {
   clawAgentDirectoryGroups,
   clawAgentPasskeyVouch,
   clawAgentUserBinding,
-  sdkHealth,
-  sdkSsoInit,
-  sdkSsoLogout,
-  sdkSsoPoll,
-  sdkSsoRefresh,
-  sdkVersion,
   initiateCall,
   joinCall,
   leaveCall,
@@ -797,7 +788,7 @@ import {
  * controller is made for its route (controller(api.…, fn)) and carries its own checks; paths are
  * in the API and logins in the API's auth map. Groups set what all their routes share: the Slack
  * API's answer to a bad request, the analytics, user-activation, user-groups and user-management
- * checks, and whether the test and SDK routes are mounted at all. A missing route, an extra one,
+ * checks, and whether the test routes are mounted at all. A missing route, an extra one,
  * or a controller made for another route is a type error. Mounted once at startup (app.ts).
  */
 export const routes = implement(api, {
@@ -1490,19 +1481,6 @@ export const routes = implement(api, {
     login: testAuthController.testLogin,
     logout: testAuthController.testLogout,
     channelParticipants: testFixturesController.addChannelParticipants,
-  }),
-  sdk: group({ enabled: () => config.sdk.enabled }, {
-    authSso: {
-      consent,
-      status: status_sdk,
-      approve,
-      init: sdkSsoInit,
-      poll: sdkSsoPoll,
-      refresh: sdkSsoRefresh,
-      logout: sdkSsoLogout,
-    },
-    health: sdkHealth,
-    version: sdkVersion,
   }),
   auth: {
     login: authV2Controller.initiateLogin,

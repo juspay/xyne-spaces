@@ -1,5 +1,6 @@
 /**
- * The v3 SDK router: v2's surface for clients that speak transit encryption.
+ * The v3 SDK surface: v2's surface for clients that speak transit encryption. No HTTP route
+ * serves it any more (the /api/sdk routes were removed); what follows is what v3 defined.
  *
  * Operation ids, direct routes and the Claw product API are v2's. What v3 adds is the
  * client-encryption contract:
@@ -20,19 +21,19 @@
  * later call v3.
  */
 
-import type { Router } from 'express';
-import { createClawProxyRouter } from '../claw/proxy';
-import { createEncryptionRulesRouter } from '../encryption-rules';
+import { encryptionRules, type EncryptionRulesResponse } from '../encryption-rules';
 import { resolveV3Operation, v3OperationIds } from '../operations';
-import { createSdkVersionRouter } from '../v1';
+import type { SdkVersion } from '../v1';
 
-/** The authenticated v3 surface — see `../index.ts`. */
-export function createSdkV3Router(): Router {
-  return createSdkVersionRouter({
-    label: 'v3',
-    resolve: resolveV3Operation,
-    // No Claw run routes: a run starts only with the user's device approval, which an SDK
-    // caller can't give. The proxy still serves Claw's allowlisted product API.
-    routers: [createEncryptionRulesRouter(v3OperationIds, resolveV3Operation), createClawProxyRouter()],
-  });
+/**
+ * The v3 surface: v1's operation ids resolved through v3's resolver. Its operation endpoints
+ * ran `sdkOperationHandler(SDK_V3, ...)`; no HTTP route serves them any more. No Claw run
+ * routes: a run starts only with the user's device approval, which an SDK caller can't give.
+ * Claw's allowlisted product API is `relayClawRequest` (`../claw/proxy.ts`).
+ */
+export const SDK_V3: SdkVersion = { label: 'v3', resolve: resolveV3Operation };
+
+/** v3's encryption rules (formerly `GET /api/sdk/v3/encryption-rules`). */
+export function v3EncryptionRules(): EncryptionRulesResponse {
+  return encryptionRules(v3OperationIds, resolveV3Operation);
 }
