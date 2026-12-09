@@ -15,7 +15,7 @@ import { createLogger } from "../logger.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { publicChannels } from "./spaces-scope.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
-import { readGeneratedCard, type GeneratedCard } from "./config.js";
+import { isProactivityEnabled, readGeneratedCard, type GeneratedCard } from "./config.js";
 import { usageHeaders } from "../lib/http.js";
 
 const log = createLogger("agent-proactivity-card");
@@ -119,7 +119,8 @@ async function askedOf(slug: string, orgId: string, botUserId: string): Promise<
 }
 
 /**
- * Regenerates the card when it is missing or stale, or always with `force`. Only for
+ * Regenerates the card when it is missing or stale, or always with `force`, which also
+ * overrides a disabled agent. Only for
  * agents with a Spaces bot: no bot, no channel to answer in.
  */
 export async function refreshRoutingCard(agentId: string, opts: { force?: boolean } = {}): Promise<GeneratedCard | null> {
@@ -137,6 +138,8 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
     },
   });
   if (!agent?.spacesAppUserId) return null;
+  // No LLM call for an agent switched off; a manual regenerate (force) still writes.
+  if (!opts.force && !isProactivityEnabled(agent.config)) return null;
 
   const source = cardSource(agent);
   const sourceHash = hashOf(source);
