@@ -9,7 +9,7 @@ import { sendLocalIosPush } from './localIosPush';
 import { getNotificationFcmPayloadTruncated } from '@/services/otel';
 import { Prisma } from '@prisma/client';
 import { AuthSessionStatus } from './authSessionService';
-import { getOrgMemberIdForUserQuery } from '@/bypassAcl/notificationServices';
+import { withWorkspaceScope } from '@/database/tenant/context';
 import { getNotificationPushSessionSource, type PushSessionFallbackReason } from '@/services/otel/notificationMetrics';
 
 type CachedAccessToken = {
@@ -252,11 +252,15 @@ class FcmPushService {
 
   /**
    * Push tokens live on the org-level auth session (one per device sign-in), so every
-   * per-user operation resolves the user's org member first. Runs as system: delivery
-   * happens in workers with no tenant context and the recipient's workspace is unknown.
+   * per-user operation resolves the user's org member first. Read at workspace scope: the
+   * user is in the caller's workspace (the push worker runs in the recipient's), and no
+   * per-user rule (a guest sender) hides the recipient.
    */
-  private orgMemberIdOf(userId: string): Promise<string | null> {
-    return getOrgMemberIdForUserQuery(userId);
+  private async orgMemberIdOf(userId: string): Promise<string | null> {
+    const user = await withWorkspaceScope(async () =>
+      await db.user.findUnique({ where: { id: userId }, select: { orgMemberId: true } }),
+    );
+    return user?.orgMemberId ?? null;
   }
 
   async registerToken(userId: string, payload: MobilePushRegistration): Promise<void> {

@@ -13,6 +13,7 @@ import { withOptions } from '@xyne/workflow-sdk';
 import type { Attachment, ResumePayload, StepExecutionContext } from '@xyne/workflow-sdk';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { currentWorkflowTenant } from '@/workflowsV2/tenant';
 import { runS2SClawAgent } from '@/services/clawAgentService';
 import { parseAgentAttachments } from '@/automations/services/agent-attachment.service';
 import { listDispatchableClawAgents, resolveClawRunIdentity } from './identity';
@@ -235,9 +236,12 @@ export function readAgentDispatch(data: string | null): AgentDispatchRecord | un
  */
 export function buildCallbackUrl(executionId: string, nodePath: string, attempt: number, turn?: number): string {
   const base = config.xyneClaw.callbackUrl.replace(/\/$/, '');
+  // The run's tenant rides along so the callback can open its scope without reading the run as system.
+  const tenant = currentWorkflowTenant();
   return `${base}/api/internal/workflows-v2/claw-callback/${encodeURIComponent(executionId)}`
     + `?nodePath=${encodeURIComponent(nodePath)}&attempt=${String(attempt)}`
-    + (turn !== undefined ? `&turn=${String(turn)}` : '');
+    + (turn !== undefined ? `&turn=${String(turn)}` : '')
+    + (tenant ? `&workspaceId=${encodeURIComponent(tenant.workspaceId)}&userId=${encodeURIComponent(tenant.userId)}` : '');
 }
 
 function safeClawId(raw: string): string {

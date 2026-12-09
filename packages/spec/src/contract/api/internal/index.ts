@@ -123,7 +123,14 @@ export const internal = route('/internal', {
     method: 'POST',
     path: '/workflows-v2/claw-callback/:executionId',
     params: z.object({ executionId: z.string() }),
-    query: z.object({ nodePath: z.unknown().optional(), attempt: z.unknown().optional(), turn: z.unknown().optional() }),
+    query: z.object({
+      nodePath: z.unknown().optional(),
+      attempt: z.unknown().optional(),
+      turn: z.unknown().optional(),
+      /** The run's tenant, stamped when the step was dispatched; absent on callbacks dispatched before stamping. */
+      workspaceId: z.unknown().optional(),
+      userId: z.unknown().optional(),
+    }),
     body,
     response: z.object({ success: z.literal(true), ignored: z.string().optional() }),
   },

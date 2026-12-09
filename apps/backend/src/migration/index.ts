@@ -14,8 +14,8 @@ import whatsappRoutes from './whatsapp';
 import adminRoutes from './admin';
 import cleanupRoutes from './cleanUp';
 import userActivationRoutes from '@/routes/userActivation';
-import vespaWorkspaceBackfillRoutes from './vespaWorkspaceBackfill';
-import roleFrameworkBackfillRoutes from './roleFrameworkBackfill';
+// import vespaWorkspaceBackfillRoutes from './vespaWorkspaceBackfill';  (backfill done; endpoint removed)
+// import roleFrameworkBackfillRoutes from './roleFrameworkBackfill';  (backfill done; endpoint removed)
 
 const router = Router();
 
@@ -53,10 +53,10 @@ router.use('/cleanup', workspaceScopedRoute, cleanupRoutes);
 router.use('/user-activation', userActivationRoutes);
 
 // Vespa workspace/orgId backfill (accessible at /migrate/api/migration/vespa-workspace-backfill)
-router.use('/vespa-workspace-backfill', workspaceScopedRoute, vespaWorkspaceBackfillRoutes);
+// router.use('/vespa-workspace-backfill', workspaceScopedRoute, vespaWorkspaceBackfillRoutes);
 
 // Role-framework backfill (accessible at /migrate/api/migration/role-framework-backfill)
-router.use('/role-framework-backfill', workspaceScopedRoute, roleFrameworkBackfillRoutes);
+// router.use('/role-framework-backfill', workspaceScopedRoute, roleFrameworkBackfillRoutes);
 
 // Admin migration utilities
 router.use('/admin', workspaceScopedRoute, adminRoutes);

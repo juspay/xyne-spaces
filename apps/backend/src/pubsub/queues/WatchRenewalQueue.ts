@@ -14,6 +14,8 @@ import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 import { pubSubWatchService } from '../index';
 import { config as appConfig } from '@/config/env';
+import { listActiveWorkspaces } from '@/bypassAcl/workspaceServices';
+import { runWithContext } from '@/database/tenant/context';
 
 const TAG = '[WatchRenewalQueue]';
 
@@ -82,7 +84,17 @@ class WatchRenewalQueue {
     }
 
     try {
-      return await pubSubWatchService.renewAllExpiring(providerType, config.withinMs);
+      // One workspace at a time, each in its own scope.
+      const total = { renewed: 0, failed: 0, deactivated: 0 };
+      for (const ws of await listActiveWorkspaces()) {
+        const result = await runWithContext({ userId: ws.createdBy, workspaceId: ws.id }, () =>
+          pubSubWatchService.renewAllExpiring(providerType, config.withinMs),
+        );
+        total.renewed += result.renewed;
+        total.failed += result.failed;
+        total.deactivated += result.deactivated;
+      }
+      return total;
     } catch (err) {
       logger.error(`${renewalTag(providerType)} Unexpected error renewing provider`, {
         providerType,

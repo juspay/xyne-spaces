@@ -1,4 +1,4 @@
-import { asService, asSystem } from './base';
+import { asService } from './base';
 import { externalSourceCore } from '@/integrations/core/core';
 import type { BitbucketWebhookService } from '@/services/bitbucketWebhookService';
 import type { BitbucketWebhookEnvelope } from '@/types/bitbucketWebhook';
@@ -46,29 +46,20 @@ export function runBitbucketWebhook(
 
 /**
  * Relocated from services/githubWebhookService.ts's handleWebhookEvent. Unauthenticated webhook
- * (no req.user). The new /webhooks/github/:workspaceId route carries a workspaceId — used to
- * open scope before the PR-metrics/ticket-sync writes pull_request events trigger. The legacy
- * /webhooks/github route (no workspaceId) only acknowledges events — no tenant is knowable at
- * this entry point, so that branch runs as system instead.
+ * (no req.user). The /webhooks/github/:workspaceId route carries a workspaceId — used to open
+ * scope before the PR-metrics/ticket-sync writes pull_request events trigger.
  */
 export function runGitHubWebhook(
   service: GitHubWebhookService,
   eventType: string,
   payload: unknown,
-  workspaceId: string | undefined,
+  workspaceId: string,
 ): ReturnType<GitHubWebhookService['processWebhookEvent']> {
-  if (workspaceId) {
-    return asService(
-      ['PullRequests', 'Ticket', 'TicketActivity', 'WorkflowExecution', 'Workflow'],
-      'github webhook: unauthenticated, workspaceId comes only from the internal request URL',
-      'github-webhook',
-      workspaceId,
-      () => service.processWebhookEvent(eventType, payload, workspaceId),
-    );
-  }
-  return asSystem(
-    ['Ticket', 'Message', 'Conversation'],
-    'github webhook: legacy route carries no workspaceId, only acknowledges events',
+  return asService(
+    ['PullRequests', 'Ticket', 'TicketActivity', 'WorkflowExecution', 'Workflow'],
+    'github webhook: unauthenticated, workspaceId comes only from the internal request URL',
+    'github-webhook',
+    workspaceId,
     () => service.processWebhookEvent(eventType, payload, workspaceId),
   );
 }

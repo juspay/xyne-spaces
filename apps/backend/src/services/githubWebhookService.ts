@@ -109,7 +109,7 @@ export class GitHubWebhookService {
   async handleWebhookEvent(
     eventType: string,
     payload: unknown,
-    workspaceId?: string,
+    workspaceId: string,
   ): Promise<{ success: boolean; message: string }> {
     return runGitHubWebhook(this, eventType, payload, workspaceId);
   }
@@ -121,21 +121,12 @@ export class GitHubWebhookService {
   async processWebhookEvent(
     eventType: string,
     payload: unknown,
-    workspaceId?: string,
+    workspaceId: string,
   ): Promise<{ success: boolean; message: string }> {
     try {
       logger.info(`[GitHub-Webhook] Received event: ${eventType}`);
 
-      // PR processing needs the workspaceId only /github/:workspaceId carries;
-      // the legacy /github route acknowledges and skips PR events (prior behavior).
       if (eventType === 'pull_request') {
-        if (!workspaceId) {
-          logger.info(
-            '[GitHub-Webhook] pull_request received on legacy /github route (no workspaceId) — skipping. ' +
-            'Point the webhook at /webhooks/github/:workspaceId to enable release hotfix sync.',
-          );
-          return { success: true, message: 'pull_request skipped: no workspaceId on legacy route' };
-        }
         return await this.handlePullRequestEvent(payload as GitHubPullRequestPayload, workspaceId);
       }
 

@@ -29,6 +29,9 @@ export const CONVERSATIONAL_FLOW_JOB_NAME = 'run-conversational-flow';
 
 export interface ConversationalFlowJobData {
   executionId: string;
+  /** The tenant that queued it (workflowsV2/tenant.ts). Absent on jobs queued before stamping. */
+  workspaceId?: string;
+  userId?: string;
 }
 
 /**

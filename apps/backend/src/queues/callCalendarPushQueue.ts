@@ -19,7 +19,9 @@
 import Bull from 'bull';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
-import { findCallCalendarPushRevision } from '@/bypassAcl/callServices';
+import { legacyCallCalendarPushTenant } from '@/bypassAcl/callServices';
+import { repositories } from '@/database/repositories';
+import { getContextOrNull, runWithContext } from '@/database/tenant/context';
 import { syncCallToGoogleCalendar } from '@/services/callCalendarPushService';
 
 const TAG = '[CALENDAR_PUSH][QUEUE]';
@@ -32,6 +34,9 @@ type CallCalendarPushJobData = {
   callExternalId: string;
   /** Set on the follow-up job scheduled when a call was edited mid-run. */
   isFollowUp?: boolean;
+  /** The tenant that queued it: the call's workspace and the user who scheduled or edited it. Absent on jobs queued before stamping. */
+  workspaceId?: string;
+  userId?: string;
 };
 
 function pushJobId(callId: string, suffix?: string): string {
@@ -97,25 +102,33 @@ class CallCalendarPushQueue {
     // Concurrency 1: deterministic job ids already serialise per call, and a
     // single Google account is the bottleneck for every call it organizes.
     queue.process('sync-call', async (job) => {
-      const { callId, callExternalId, isFollowUp } = job.data as CallCalendarPushJobData;
-      const reconciledAt = await syncCallToGoogleCalendar(callId, callExternalId);
-      if (!reconciledAt) return;
+      const { callId, callExternalId, isFollowUp, workspaceId, userId } = job.data as CallCalendarPushJobData;
+      const tenant = workspaceId && userId ? { workspaceId, userId } : await legacyCallCalendarPushTenant(callId);
+      if (!tenant) {
+        logger.warn(`${TAG} Call not found; nothing to sync`, { callId: callExternalId });
+        return;
+      }
 
-      // A follow-up already covers one missed edit; chaining further would
-      // let a steadily-edited call re-enqueue itself indefinitely.
-      if (isFollowUp) return;
+      await runWithContext(tenant, async () => {
+        const reconciledAt = await syncCallToGoogleCalendar(callId, callExternalId);
+        if (!reconciledAt) return;
 
-      const current = await findCallCalendarPushRevision(callId);
-      if (!current || current.getTime() === reconciledAt.getTime()) return;
+        // A follow-up already covers one missed edit; chaining further would
+        // let a steadily-edited call re-enqueue itself indefinitely.
+        if (isFollowUp) return;
 
-      logger.info(`${TAG} Call changed while pushing; scheduling follow-up`, { callId: callExternalId });
-      const followUpId = pushJobId(callId, 'followup');
-      await clearDeadJobForReenqueue(queue, followUpId);
-      await queue.add(
-        'sync-call',
-        { callId, callExternalId, isFollowUp: true },
-        { jobId: followUpId, delay: PUSH_COALESCE_DELAY_MS },
-      );
+        const current = await repositories.calls.findCalendarPushRevision(callId);
+        if (!current || current.getTime() === reconciledAt.getTime()) return;
+
+        logger.info(`${TAG} Call changed while pushing; scheduling follow-up`, { callId: callExternalId });
+        const followUpId = pushJobId(callId, 'followup');
+        await clearDeadJobForReenqueue(queue, followUpId);
+        await queue.add(
+          'sync-call',
+          { callId, callExternalId, isFollowUp: true, ...tenant },
+          { jobId: followUpId, delay: PUSH_COALESCE_DELAY_MS },
+        );
+      });
     });
 
     queue.on('failed', (job, err) => {
@@ -134,7 +147,11 @@ class CallCalendarPushQueue {
     const queue = await this.ensureQueue();
     const jobId = pushJobId(callId);
     await clearDeadJobForReenqueue(queue, jobId);
-    await queue.add('sync-call', { callId, callExternalId }, { jobId, delay: PUSH_COALESCE_DELAY_MS });
+    // The job runs in the enqueuer's tenant: the call's workspace, as whoever scheduled or edited it.
+    const ctx = getContextOrNull();
+    const tenant = ctx && ctx.actor !== 'system' ? { workspaceId: ctx.workspaceId, userId: ctx.userId } : {};
+    const data: CallCalendarPushJobData = { callId, callExternalId, ...tenant };
+    await queue.add('sync-call', data, { jobId, delay: PUSH_COALESCE_DELAY_MS });
   }
 
   async close(): Promise<void> {

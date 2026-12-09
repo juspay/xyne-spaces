@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { logger } from '@/utils/logger';
 import { decrypt } from '@/services/encryptionService';
-import { repositories } from '@/database/repositories';
+import { findAppPrincipal, findAppSigningCredentials } from '@/bypassAcl/appAuthServices';
 import jwt from 'jsonwebtoken';
 import { UserType } from '@xyne/shared';
 import { clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
@@ -71,11 +71,9 @@ export async function authenticateApp(
       }
 
       // 3. Look up installed app to get signing secret
-      const found = await repositories.installedApps.findFirst({
-        where: { appId: tokenResult.data.appId, userId: tokenResult.data.userId },
-      });
+      const credentials = await findAppSigningCredentials(tokenResult.data.appId, tokenResult.data.userId);
 
-      if (!found) {
+      if (!credentials) {
         // Don't log appId/userId — attacker could be probing
         logger.warn('[APP-AUTH] Installed app not found');
         sendError(res, 401);
@@ -83,7 +81,7 @@ export async function authenticateApp(
       }
 
       // 4. Decrypt the APP-LEVEL signing secret and VERIFY the JWT — this is the actual auth check
-      const app = await repositories.apps.findById(tokenResult.data.appId);
+      const { installedApp: found, app } = credentials;
       if (!app?.signingSecret) {
         logger.warn('[APP-AUTH] App signing secret missing');
         sendError(res, 401);
@@ -119,8 +117,8 @@ export async function authenticateApp(
     // approved + delete = currently effective (active).
     // hasPendingChanges = true when any permission is 'new' or 'delete',
     // meaning a reinstall is needed to fully apply the changes.
-    const { effectiveNames, hasPendingChanges } =
-      await repositories.appPermissions.getGrantedPermissionsWithMeta(installedApp.id);
+    const principal = await findAppPrincipal(installedApp.id, tokenUserId);
+    const { effectiveNames, hasPendingChanges } = principal.permissions;
 
     if (hasPendingChanges) {
       logger.warn(
@@ -137,7 +135,7 @@ export async function authenticateApp(
 
     // Fetch user to get workspaceId for downstream controllers that expect req.user.
     // Use the userId from the verified token, not the unverified decode.
-    const user = await repositories.users.findById(tokenUserId);
+    const { user, orgMember } = principal;
     if (!user) {
       logger.warn('[APP-AUTH] User not found for app token');
       sendError(res, 401);
@@ -149,9 +147,6 @@ export async function authenticateApp(
       sendError(res, 401);
       return;
     }
-
-    // Fetch orgMember to get orgRole
-    const orgMember = await repositories.orgMembers.findById(user.orgMemberId);
 
     // Set req.user for compatibility with controllers that expect workspaceId
     req.user = {

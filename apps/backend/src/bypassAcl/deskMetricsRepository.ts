@@ -18,7 +18,8 @@ import {
   UNCLASSIFIED_AI_CATEGORY,
 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
-import { asSystem, rawQuery } from './base';
+import { rawQuery } from './base';
+import { readFormEntityTextValues } from '@/database/repositories/formEntityValueRepository';
 import type { TableName } from './base';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 
@@ -73,7 +74,6 @@ const STAGE_MOVE = Prisma.sql`(
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_BREAKDOWN_VALUES_PER_FIELD = 25;
-const PRISMA_IN_CHUNK = 1000;
 
 const activeTicketFilter = (assigneeIds: string[] = []): Prisma.Sql => {
   const assigneeCondition =
@@ -738,24 +738,8 @@ export class DeskMetricsRepository {
    * decrypts it; the replica's does not. A row missing here is left out by the caller, never
    * replaced by the raw column, which may be ciphertext.
    */
-  private async textValuesById(ids: string[]): Promise<Map<string, string>> {
-    const out = new Map<string, string>();
-    if (ids.length === 0) return out;
-    const db = DatabaseClient.getInstance();
-    await asSystem(
-      ['FormEntityValues'],
-      'desk metrics: text of the custom field rows the desk query picked',
-      async () => {
-        for (let i = 0; i < ids.length; i += PRISMA_IN_CHUNK) {
-          const rows = await db.formEntityValues.findMany({
-            where: { id: { in: ids.slice(i, i + PRISMA_IN_CHUNK) } },
-            select: { id: true, textValue: true },
-          });
-          for (const r of rows) if (r.textValue !== null) out.set(r.id, r.textValue);
-        }
-      },
-    );
-    return out;
+  private textValuesById(ids: string[]): Promise<Map<string, string>> {
+    return readFormEntityTextValues(DatabaseClient.getInstance(), ids);
   }
 
   /**

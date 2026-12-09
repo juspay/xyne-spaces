@@ -6,6 +6,7 @@
  */
 import { CONVERSATIONAL_FLOW_KIND, type QueueAdapter } from '@xyne/workflow-sdk';
 import { logger } from '@/utils/logger';
+import { currentWorkflowTenant } from '@/workflowsV2/tenant';
 import {
   WORKFLOWS_JOB_NAME,
   workflowsQueue,
@@ -53,7 +54,10 @@ export class BullQueueAdapter implements QueueAdapter {
       : workflowsQueue.getQueue();
     const jobName = conversational ? CONVERSATIONAL_FLOW_JOB_NAME : WORKFLOWS_JOB_NAME;
     const label = conversational ? 'CONVERSATIONAL-FLOW-QUEUE' : 'WORKFLOWS-QUEUE';
-    const jobData: WorkflowsJobData | ConversationalFlowJobData = { executionId: data.executionId };
+    // The pass runs in the enqueuer's tenant; without a stamp the worker falls back to reading it.
+    const tenant = currentWorkflowTenant();
+    if (!tenant) logger.warn(`[${label}] enqueue with no tenant context for ${data.executionId}`);
+    const jobData: WorkflowsJobData | ConversationalFlowJobData = { executionId: data.executionId, ...tenant };
     const jobId = data.singletonKey ?? data.executionId;
     const delay = data.delay !== undefined && data.delay > 0 ? data.delay : undefined;
     if (delay === undefined) {

@@ -65,6 +65,24 @@ function isUnrestricted(where: Record<string, unknown>): boolean {
   return Object.keys(where).length === 0;
 }
 
+/** Models whose table ACL is UnscopedACL, by camelCase name; filled on first use. */
+const unscopedTables = new Map<string, boolean>();
+
+/**
+ * True when the table declared itself unscoped (its ACL extends UnscopedACL). That policy holds
+ * for every caller with a workspace, not only HTTP requests: a background context skips the
+ * per-user ACL, but an unscoped table stays unscoped.
+ */
+function declaresUnscoped(camel: string, base: Db): boolean {
+  let unscoped = unscopedTables.get(camel);
+  if (unscoped === undefined) {
+    const probe = ACLFactory.getACL(camel as Uncapitalize<Prisma.ModelName>, { userId: '', workspaceId: '' }, base);
+    unscoped = probe instanceof UnscopedACL;
+    unscopedTables.set(camel, unscoped);
+  }
+  return unscoped;
+}
+
 /**
  * True when the filter is exactly the plain workspace scalar. Drives the transaction-safe
  * findUnique post-filter: a relational filter has to be redirected to findFirst on the base
@@ -76,20 +94,15 @@ function isWorkspaceOnly(where: Record<string, unknown>, ws: string): boolean {
 }
 
 /**
- * Diagnostic counter for queries the extension could not scope, deduped by
- * `model:operation:reason` and capped at 500 entries.
+ * Refuse a query the extension cannot scope. `model` + `operation` + `reason` name the call site to
+ * fix; logged before throwing so it shows even where a caller swallows the error.
  */
-const unscopedSeen = new Set<string>();
-
-/** No stack capture on purpose: `model` + `operation` + the pod label is enough to grep. */
-function warnUnscoped(model: string | undefined, operation: string, reason: string): void {
-  const key = `${model ?? '?'}:${operation}:${reason}`;
-  if (unscopedSeen.has(key) || unscopedSeen.size >= 500) return;
-  unscopedSeen.add(key);
-  logger.warn('[acl] query ran with no tenant scope', { model, operation, reason });
+function denyUnscoped(model: string | undefined, operation: string, reason: string): never {
+  logger.error('[acl] refused a query with no tenant scope', { model, operation, reason, stack: new Error().stack });
+  throw new AclDeniedError(`No tenant scope for ${model ?? 'query'}.${operation} (${reason})`);
 }
 
-/** Counts query shapes worth reviewing, deduped by tag:model:operation and capped like the above. */
+/** Counts query shapes worth reviewing, deduped by tag:model:operation and capped at 500 entries. */
 const patternSeen = new Set<string>();
 
 function notePattern(tag: string, model: string | undefined, operation: string, detail: Record<string, unknown> = {}): void {
@@ -255,13 +268,13 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           // Raw queries carry no model and are handled by their call sites.
           if (!ws || !model) {
             // `system` is intentional; anything else reaching here has no scope to apply.
-            if (ctx?.actor !== 'system')
-              warnUnscoped(model, operation, ctx ? 'no-workspace' : 'no-context');
             countNotAttached(
               model ?? 'unknown',
               operation,
               !ctx ? 'no_context' : ctx.actor === 'system' ? 'system' : 'no_workspace',
             );
+            if (ctx?.actor !== 'system')
+              denyUnscoped(model, operation, ctx ? 'no-workspace' : 'no-context');
             return query(args);
           }
 
@@ -304,9 +317,12 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
               // Reached when the table's ACL expressed no opinion, or the caller is a
               // service actor: fall back to plain workspace scope.
               if (!isWorkspaceScopedModel(model)) {
-                warnUnscoped(model, operation, 'no-workspace-column');
+                if (declaresUnscoped(camel, base)) {
+                  countNotAttached(model, operation, 'table_opted_out');
+                  return query(args);
+                }
                 countNotAttached(model, operation, 'no_workspace_column');
-                return query(args);
+                denyUnscoped(model, operation, 'no-workspace-column');
               }
               aclWhere = { workspaceId: ws };
             }
@@ -409,9 +425,12 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           if (!mutateWhere) {
             // Service actors only — see the read branch.
             if (!isWorkspaceScopedModel(model)) {
-              warnUnscoped(model, operation, 'no-workspace-column');
+              if (declaresUnscoped(camel, base)) {
+                countNotAttached(model, operation, 'table_opted_out');
+                return query(args);
+              }
               countNotAttached(model, operation, 'no_workspace_column');
-              return query(args);
+              denyUnscoped(model, operation, 'no-workspace-column');
             }
             mutateWhere = { workspaceId: ws };
           }

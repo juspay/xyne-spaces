@@ -56,13 +56,7 @@ import type { ConversationFact } from '@xyne/workflow-sdk/conversational-flow';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { decrypt, encrypt } from '@/services/encryptionService';
-import {
-  findActiveWorkflowsQuery,
-  listAllActiveWorkflowsQuery,
-  listAllFoldersQuery,
-  countWorkflowsInFolderQuery,
-  getExecutionQuery,
-} from '@/bypassAcl/workflowServices';
+import { withWorkspaceScope } from '@/database/tenant/context';
 import { triggerTypeToEventType } from '@/automations/types/workflow-adapter';
 import {
   CREDENTIAL_ACTIVE,
@@ -510,25 +504,35 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   }
 
   /**
-   * SYSTEM event routing, not user authorization — the SDK's own wording. A dispatched
-   * event has no caller, so this must not be reduced to anyone's workspace by the
-   * ambient scope; hence `runAsSystem`. The event's origin workspace arrives in
-   * `eventScope` (from `DispatchEventInput.metadata`) and is applied explicitly.
+   * Event routing, not user authorization — the SDK's own wording. The event's origin
+   * workspace arrives in `eventScope` (from `DispatchEventInput.metadata`) and is applied
+   * explicitly. `withWorkspaceScope` keeps the caller's workspace but drops its per-user
+   * rule, so a guest-fired event still reaches the workspace's automation workflows.
    */
   async findActiveWorkflows(
     eventType: string,
     eventScope: Record<string, unknown>,
   ): Promise<WorkflowRecord[]> {
-    return findActiveWorkflowsQuery(eventType, eventScope);
+    const workspaceId =
+      typeof eventScope['workspaceId'] === 'string' ? eventScope['workspaceId'] : undefined;
+    // No origin workspace: route nowhere rather than to every workspace.
+    if (!workspaceId) return [];
+    const rows = await withWorkspaceScope(async () =>
+      await db.workflow.findMany({
+        where: { ...WORKFLOWS_SCOPE, eventType, status: 'ACTIVE', workspaceId },
+      }),
+    );
+    return rows.map(toWorkflowRecord);
   }
 
   /**
-   * Every ACTIVE SDK workflow across all workspaces. Not part of the SDK interface —
-   * the worker's cold-start cron recovery needs it to re-register schedules after a
-   * restart, which is inherently cross-tenant.
+   * Every ACTIVE SDK workflow in the current workspace. Not part of the SDK interface — the
+   * worker's cold-start cron recovery calls it once per workspace to re-register schedules
+   * after a restart.
    */
   async listAllActiveWorkflows(): Promise<WorkflowRecord[]> {
-    return listAllActiveWorkflowsQuery();
+    const rows = await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' } });
+    return rows.map(toWorkflowRecord);
   }
 
   async createWorkflow(data: {
@@ -616,21 +620,23 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   }
 
   /**
-   * SYSTEM integrity read — the reparent cycle check must see folders the caller
-   * cannot, or a hidden descendant lets a cycle through. These rows must never be
-   * returned to a caller.
+   * Integrity read for the reparent cycle check: every folder in the workspace, including
+   * ones the caller cannot see, or a hidden descendant lets a cycle through. Per-user folder
+   * visibility is the SDK's `folder:read`; the DB scope is the workspace. These rows must
+   * never be returned to a caller.
    */
   async listAllFolders(): Promise<FolderRecord[]> {
-    return listAllFoldersQuery();
+    const rows = await db.workflowFolder.findMany();
+    return rows.map(toFolderRecord);
   }
 
   /**
-   * SYSTEM integrity read — deletion is blocked while a folder holds ANY workflow,
-   * including ones the caller cannot see. Counting only visible rows would let a
-   * caller delete a folder out from under someone else's workflows.
+   * Integrity read — deletion is blocked while a folder holds ANY workflow, including ones
+   * the caller cannot see. The Workflow table is workspace-scoped for members, so this
+   * counts the whole folder.
    */
   async countWorkflowsInFolder(folderId: string): Promise<number> {
-    return countWorkflowsInFolderQuery(folderId);
+    return db.workflow.count({ where: { folderId, ...WORKFLOWS_SCOPE } });
   }
 
   async createFolder(data: {
@@ -707,13 +713,19 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   }
 
   /**
-   * SYSTEM read. The worker calls this to discover which workspace an execution belongs
-   * to — i.e. *before* it can open a tenant context — so it must not itself be scoped by
-   * one. Without `runAsSystem` the ambient filter would reduce it to the caller's
-   * workspace, and in the worker (no context yet) it would return nothing at all.
+   * One execution, in the current workspace. The worker opens the run's tenant before
+   * calling this (workflowsV2/tenant.ts), so a run of another workspace reads as null.
    */
   async getExecution(executionId: string): Promise<ExecutionRecord | null> {
-    return getExecutionQuery(executionId);
+    const row = await db.workflowExecution.findFirst({
+      where: { id: executionId, ...WORKFLOWS_SCOPE },
+      include: {
+        workflow: { select: { metadata: true } },
+        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true } },
+      },
+    });
+    if (!row) return null;
+    return toExecutionRecord(row, row.workflow?.metadata ?? null, row.workflowExecutionState);
   }
 
   /**

@@ -1,8 +1,9 @@
 import { ChannelType } from '@xyne/shared';
 import { sdlcSectionForCanvas, type SdlcNavTarget, type SdlcSection } from '@xyne/shared/sdlc';
 import { db } from '@/database/client';
-import { memoizeAsSystem as memoize } from '@/bypassAcl/tenantUtils';
-import { isTrackReachableInChannel, ticketChannelIdForNavTarget } from '@/bypassAcl/sdlcServices';
+import { withWorkspaceScope } from '@/database/tenant/context';
+import { isTrackInChannel } from './sdlcChannelMembership';
+import { memoizeInWorkspace as memoize } from './memoize';
 import { resolveFolderTrackId, resolveItemTrackId, resolveInheritedOwner } from './entityLinkService';
 
 export interface SdlcNavIds {
@@ -31,8 +32,6 @@ interface CanvasInfo {
 }
 
 export const isSdlcChannel = memoize(
-  ['Channel'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (channelId: string) => channelId,
   async (channelId: string): Promise<boolean> => {
     const channel = await db.channel.findUnique({
@@ -44,8 +43,6 @@ export const isSdlcChannel = memoize(
 );
 
 const canvasInfo = memoize(
-  ['Canvas'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (canvasId: string) => canvasId,
   async (canvasId: string): Promise<CanvasInfo | null> => {
     const canvas = await db.canvas.findUnique({
@@ -68,30 +65,22 @@ async function canvasLocation(canvasId: string): Promise<SdlcLocation | null> {
 }
 
 export const sdlcConversationOwner = memoize(
-  ['SdlcEntityLink'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (conversationId: string) => conversationId,
   (conversationId: string) => resolveInheritedOwner(db, conversationId),
 );
 
 export const sdlcFolderTrackId = memoize(
-  ['SdlcEntityLink'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (folderId: string) => folderId,
   (folderId: string) => resolveFolderTrackId(db, folderId),
 );
 
 export const sdlcConversationTicket = memoize(
-  ['Ticket'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (conversationId: string) => conversationId,
   async (conversationId: string): Promise<string | null> =>
     (await db.ticket.findFirst({ where: { conversationId }, select: { id: true } }))?.id ?? null,
 );
 
 export const sdlcTicketConversation = memoize(
-  ['Ticket'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (ticketId: string) => ticketId,
   async (ticketId: string): Promise<string | null> =>
     (await db.ticket.findUnique({ where: { id: ticketId }, select: { conversationId: true } }))
@@ -128,8 +117,6 @@ async function ticketLocation(ticketId: string): Promise<SdlcLocation> {
 }
 
 const locationOf = memoize(
-  ['Canvas', 'SdlcEntityLink', 'Ticket'],
-  'composes canvasLocation/conversationLocation/ticketLocation, keyed on entity id alone',
   (ids: SdlcNavIds) =>
     `${ids.canvasId ?? ''}|${ids.ticketId ?? ''}|${ids.conversationId ?? ''}`,
   async (ids: SdlcNavIds): Promise<SdlcLocation | null> =>
@@ -165,9 +152,12 @@ async function resolveChannelId(ids: SdlcNavIds): Promise<string | null> {
 async function placeInChannel(place: SdlcLocation, channelId: string): Promise<boolean> {
   const { canvasId, trackId, ticketId } = place;
   if (canvasId) return (await canvasInfo(canvasId))?.channelId === channelId;
-  if (trackId) return isTrackReachableInChannel(trackId, channelId);
+  // Workspace scope: whether a place sits in the hub is a fact, not a per-user answer.
+  if (trackId) return withWorkspaceScope(async () => await isTrackInChannel(db, trackId, channelId));
   if (ticketId) {
-    const ticket = await ticketChannelIdForNavTarget(ticketId);
+    const ticket = await withWorkspaceScope(async () =>
+      await db.ticket.findUnique({ where: { id: ticketId }, select: { channelId: true } }),
+    );
     return ticket?.channelId === channelId;
   }
   return true;

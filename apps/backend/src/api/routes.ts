@@ -240,7 +240,6 @@ import {
   facebookOAuthStart,
   fileInfo,
   filesShared,
-  FormEntityValueBackfillController,
   generateDeskReport,
   generateTicketTitle,
   getAppPermissions,
@@ -275,7 +274,6 @@ import {
   getUniqueTagValues,
   getUser,
   getWorkspaceDeskStatus,
-  githubWebhook,
   githubWorkspaceWebhook,
   globalFields,
   GmailWatchRenewalController,
@@ -463,7 +461,6 @@ import {
   reconnectInstagramAccount,
   reconnectInstagramDesk,
   recordingEmailContext,
-  RecordingSummaryPointerBackfillController,
   refetchChannelSources,
   regenerate,
   regenerateAppJwt,
@@ -539,8 +536,6 @@ import {
   sdlcListVcsProviders,
   sdlcMarkAgentPending,
   sdlcRemoveChannelRepository,
-  sdlcRepoCredentialBackfillRun,
-  sdlcRepoCredentialBackfillStatus,
   ysweetDocKeyBackfillRun,
   sdlcRepositoryContext,
   sdlcResetSandboxProfile,
@@ -1633,18 +1628,19 @@ export const routes = implement(api, {
     allStats: ClearqueueManagementController.getAllStats,
   },
   admin: {
-    recordingPointerBackfill: {
-      status: RecordingSummaryPointerBackfillController.status,
-      run: RecordingSummaryPointerBackfillController.run,
-    },
-    formEntityValueBackfill: {
-      status: FormEntityValueBackfillController.status,
-      run: FormEntityValueBackfillController.run,
-    },
-    sdlcRepoCredentialBackfill: {
-      status: sdlcRepoCredentialBackfillStatus,
-      run: sdlcRepoCredentialBackfillRun,
-    },
+    // Backfills done; endpoints removed.
+    // recordingPointerBackfill: {
+    //   status: RecordingSummaryPointerBackfillController.status,
+    //   run: RecordingSummaryPointerBackfillController.run,
+    // },
+    // formEntityValueBackfill: {
+    //   status: FormEntityValueBackfillController.status,
+    //   run: FormEntityValueBackfillController.run,
+    // },
+    // sdlcRepoCredentialBackfill: {
+    //   status: sdlcRepoCredentialBackfillStatus,
+    //   run: sdlcRepoCredentialBackfillRun,
+    // },
     migrateTicketsXyneid: {
       migrate: TicketMigrationController.migrateTickets,
       preview: TicketMigrationController.previewMigration,
@@ -1852,7 +1848,7 @@ export const routes = implement(api, {
     upload: uploadCanvasAttachment,
   },
   webhooks: {
-    github: githubWebhook,
+    // github: githubWebhook,  (legacy address removed)
     githubWorkspace: githubWorkspaceWebhook,
     bitbucket: bitbucketWebhook,
     qaAlerts: qaAlertsWebhook,

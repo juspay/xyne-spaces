@@ -5,6 +5,7 @@ import { notificationRedisService } from '../config/redis';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
+import { currentWorkspaceId } from '@/database/tenant/context';
 import { v4 as uuidv4 } from 'uuid';
 
 export class NotificationProducer {
@@ -132,9 +133,12 @@ export class NotificationProducer {
     payload: MobilePushPayload
   ): Promise<void> {
     try {
+      const workspaceId = currentWorkspaceId() ?? undefined;
       const jobData: MobilePushJobData = {
         channel: DeliveryChannel.MOBILE_PUSH,
         userId,
+        // The recipient is a user of the workspace the notification is created in.
+        ...(workspaceId ? { workspaceId } : {}),
         sessionId: session.id,
         platform: session.platform,
         appVersion: session.appVersion,
