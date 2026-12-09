@@ -28,7 +28,7 @@
  * signature; it checks that the token is well-formed and was made for this
  * claim. The git-gateway does the real verification (verifyGitScope).
  *
- * The call is made like the SDLC credential bootstrap (sdlc-credential-bootstrap.ts):
+ * The call is made like the SDLC repository access call (sdlc-repository-access.ts):
  * the runtime's service proof plus the run's session token. claw-auth decides
  * which profiles the run may have signed from its own records for the session.
  *
@@ -178,7 +178,7 @@ export function checkGitScopeToken(token: unknown, expected: GitScopeSignRequest
   return null;
 }
 
-/** How the runtime reaches claw-auth; the same pieces the SDLC credential bootstrap uses. */
+/** How the runtime reaches claw-auth; the same pieces the SDLC repository access call uses. */
 export interface GitScopeSignerTransport {
   authUrl: string | undefined;
   /** Signs the call as the runtime (never a key). */

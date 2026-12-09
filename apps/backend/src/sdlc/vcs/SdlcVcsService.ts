@@ -4,10 +4,9 @@ import {
   ACLAuditTargetType,
   SDLC_GITHUB_HOST,
   sdlcTokenSchemaFor,
-  type BootstrapSdlcRuntimeCredentialInput,
   type CreateSdlcPullRequestInput,
   type CreateSdlcVcsCredentialInput,
-  type SdlcSandboxGitCredential,
+  type SdlcRepositoryAccessInput,
   type UpdateSdlcVcsCredentialInput,
 } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
@@ -20,11 +19,6 @@ import { BitbucketServerVcsAdapter } from './BitbucketServerVcsAdapter';
 import { SdlcVcsCredentialStore, type StoredSdlcVcsCredential } from './SdlcVcsCredentialStore';
 import { classifyRuntimeAccessFailure } from './accessCheckPolicy';
 import { blockedCapabilities, deriveAccessStatus, readCapabilities } from './accessStatus';
-import {
-  encryptSandboxCredentialEnvelope,
-  parseSandboxPublicKey,
-  type SandboxCredentialEnvelope,
-} from './sandboxCredentialEnvelope';
 import { providerForHost, repositoryHost } from './repositoryHost';
 import type {
   ParsedRepository,
@@ -71,9 +65,11 @@ interface RepositoryAccess {
   token: string | undefined;
 }
 
-export interface SandboxCredentialBootstrap {
-  envelope: SandboxCredentialEnvelope | null;
+/** What a run's sandbox is told about a repository. Never a login, token or key. */
+export interface SandboxRepositoryAccess {
   repository: { name: string; cloneUrl: string; baseBranch: string };
+  /** The name and email commits carry: the account of the repository's stored credential. Null when it has none. */
+  identity: { name: string; email: string } | null;
 }
 
 function isUsable(credential: StoredSdlcVcsCredential | null): credential is StoredSdlcVcsCredential & {
@@ -506,19 +502,17 @@ export class SdlcVcsService implements SdlcVcs {
     }
   }
 
-  async bootstrapSandboxCredential(
-    binding: BootstrapSdlcRuntimeCredentialInput
-  ): Promise<SandboxCredentialBootstrap> {
+  /**
+   * For a run's sandbox: where the repository is cloned from, its base branch, and the commit
+   * identity. The stored token never leaves this service on this path. A sandbox's git goes
+   * through git-gateway, which decides from the sandbox's own signed list and adds its own
+   * credential, so there is nothing to hand to the sandbox.
+   */
+  async sandboxRepositoryAccess(binding: SdlcRepositoryAccessInput): Promise<SandboxRepositoryAccess> {
     const repo = await this.prisma.repo.findUnique({ where: { id: binding.repoId } });
     if (!repo?.workspaceId) throw new AppError('SDLC repository not found', 404);
     const actor = this.runActor(binding, repo);
     await this.requireRepositoryMember(actor, repo.id);
-    let sandboxPublicKey: ReturnType<typeof parseSandboxPublicKey>;
-    try {
-      sandboxPublicKey = parseSandboxPublicKey(binding.sandboxPublicKey);
-    } catch {
-      throw new AppError('Invalid sandbox public key', 400);
-    }
     await this.requireCapabilities(actor, repo.id, ['READ_REPOSITORY']);
     const access = await this.repositoryAccess(this.prisma, repo);
     const repository = {
@@ -526,35 +520,15 @@ export class SdlcVcsService implements SdlcVcs {
       cloneUrl: access.repository.cloneUrl,
       baseBranch: requireSdlcBaseBranch(repo.baseBranch),
     };
-    if (!access.token || !access.credential) return { envelope: null, repository };
+    if (!access.token || !access.credential) return { repository, identity: null };
 
+    // Only the account's name and email are read from the credential here.
     const credential = await this.withAccountIdentity(actor, access.credential, access.adapter);
-    const auth = access.adapter.buildGitAuthentication({
-      token: access.token,
-      identityLogin: credential.identityLogin,
-    });
-    const payload: SdlcSandboxGitCredential = {
-      provider: access.repository.provider,
-      host: access.repository.host,
-      cloneUrl: access.repository.cloneUrl,
-      username: auth.username,
-      password: auth.password,
-      accountName: credential.accountName!,
-      accountEmail: credential.accountEmail!,
-    };
-    const envelope = encryptSandboxCredentialEnvelope(
-      payload,
-      {
-        workspaceId: repo.workspaceId,
-        repoId: repo.id,
-        actorUserId: actor.userId,
-        sandboxId: binding.sandboxId,
-        credentialRevision: credential.revision,
-        expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
-      },
-      sandboxPublicKey
-    );
-    return { envelope, repository };
+    const identity =
+      credential.accountName && credential.accountEmail
+        ? { name: credential.accountName, email: credential.accountEmail }
+        : null;
+    return { repository, identity };
   }
 
   async createPullRequest(input: CreateSdlcPullRequestInput) {

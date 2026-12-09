@@ -1,6 +1,5 @@
 import type {
   FirstParentHistory,
-  GitAuthentication,
   ParsedRepository,
   PullRequestInput,
   PullRequestInspection,
@@ -233,10 +232,6 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
         pullRequestPermissionProof: 'INFERRED_REQUIRED',
       },
     };
-  }
-
-  buildGitAuthentication(credential: { token: string }): GitAuthentication {
-    return { username: 'x-access-token', password: credential.token };
   }
 
   async createPullRequest(token: string, input: PullRequestInput): Promise<PullRequestResult> {
