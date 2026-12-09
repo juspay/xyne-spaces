@@ -71,7 +71,9 @@ export type OutboxItem =
   /** One file on its own, outside a run result (a long code block or diff
    *  a widget turned into a document). */
   | { kind: "file"; chatId: string; attachment: OutboxAttachment; caption?: string }
-  | { kind: "form"; chatId: string; form: FormMessage };
+  | { kind: "form"; chatId: string; form: FormMessage }
+  /** A one-time code through an authentication template (number-verification.ts). */
+  | { kind: "auth-code"; chatId: string; template: MessageTemplate; code: string };
 
 /** How much of a multi-part send already landed. A long reply goes out as
  *  several messages; if the third fails, re-sending from the first would
@@ -105,7 +107,13 @@ export type OutboxReply =
       /** The text went out as the account's template, not as written. */
       viaTemplate?: boolean;
     }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /** The messenger's own error code, when it gave one (Meta's Graph codes),
+       *  so a caller can tell "not on WhatsApp" from "bad token". */
+      code?: number;
+    };
 
 export function outboxKey(accountId: string): string {
   return `${REDIS_PREFIX}:outbox:${accountId}`;
@@ -136,6 +144,23 @@ function releaseWaiter(waiter: Redis, healthy: boolean): void {
     return;
   }
   waiterPool.push(waiter);
+}
+
+/** Wait up to `timeoutS` for something to be pushed onto `key`, on a pooled
+ *  blocking connection. Null on timeout. For waits that are not outbox
+ *  replies (a verification code's delivery receipt). */
+export async function waitForPush(key: string, timeoutS: number): Promise<string | null> {
+  const waiter = takeWaiter();
+  let healthy = true;
+  try {
+    const popped = await waiter.blpop(key, timeoutS);
+    return popped ? popped[1] : null;
+  } catch (err) {
+    healthy = false;
+    throw err;
+  } finally {
+    releaseWaiter(waiter, healthy);
+  }
 }
 
 export async function enqueueAndWait(accountId: string, item: OutboxItem, timeoutMs = 20_000): Promise<OutboxReply> {
@@ -325,6 +350,11 @@ async function sendItem(
       if (item.caption) await sendChunked(plugin, handle, item.chatId, plugin.formatText?.(item.caption) ?? item.caption);
       await sendAttachments(plugin, handle, item.chatId, [item.attachment]);
       return { ok: true };
+    }
+    case "auth-code": {
+      if (!plugin.sendAuthCode) return { ok: false, error: "verification codes are not supported on this channel" };
+      const ref = await plugin.sendAuthCode(handle, item.chatId, item.template, item.code);
+      return { ok: true, ref };
     }
     case "text": {
       const text = item.markdown === false ? item.text : outboundText(plugin, item.text);

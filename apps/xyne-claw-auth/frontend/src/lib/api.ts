@@ -8653,10 +8653,50 @@ export async function listMyChannelNumbers(channel: MessagingChannelKey): Promis
   return data.numbers;
 }
 
-export async function linkChannelNumber(channel: MessagingChannelKey, phone: string): Promise<ChannelNumberLink> {
-  const data = await request<{ success: boolean; linked: ChannelNumberLink }>(`${channelBase(channel)}/my-numbers`, {
+/** Step one of linking: sends a one-time code to the number on WhatsApp. */
+export async function requestChannelNumberCode(channel: MessagingChannelKey, phone: string): Promise<{ expiresAt: string }> {
+  const data = await request<{ success: boolean; verification: { expiresAt: string } }>(`${channelBase(channel)}/my-numbers`, {
     method: "POST",
     body: JSON.stringify({ phone }),
+  });
+  return data.verification;
+}
+
+/** Where a sent code is. "accepted" means WhatsApp took it, not that it arrived;
+ *  "delivered"/"read" come from WhatsApp's receipt; "failed" carries why. */
+export type NumberCodeState = "none" | "sending" | "accepted" | "sent" | "delivered" | "read" | "failed";
+
+export interface NumberCodeStatus {
+  state: NumberCodeState;
+  error?: string;
+  expiresAt?: string;
+}
+
+/** The code's delivery status. With `waitWhile`, the server holds the request
+ *  until the state moves off that value (or ~25s pass), so no polling timer. */
+export async function getChannelNumberCodeStatus(
+  channel: MessagingChannelKey,
+  phone: string,
+  waitWhile?: NumberCodeState,
+  signal?: AbortSignal,
+): Promise<NumberCodeStatus> {
+  const query = new URLSearchParams({ phone, ...(waitWhile ? { waitWhile } : {}) });
+  const data = await request<{ success: boolean; verification: NumberCodeStatus }>(
+    `${channelBase(channel)}/my-numbers/verification?${query.toString()}`,
+    signal ? { signal } : undefined,
+  );
+  return data.verification;
+}
+
+/** Step two: the code typed back. Links the number on every channel that can see it. */
+export async function confirmChannelNumber(
+  channel: MessagingChannelKey,
+  phone: string,
+  code: string,
+): Promise<ChannelNumberLink> {
+  const data = await request<{ success: boolean; linked: ChannelNumberLink }>(`${channelBase(channel)}/my-numbers/confirm`, {
+    method: "POST",
+    body: JSON.stringify({ phone, code }),
   });
   return data.linked;
 }
