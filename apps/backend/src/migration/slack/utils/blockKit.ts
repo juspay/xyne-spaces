@@ -3,6 +3,8 @@
  * Common Block Kit structures for modals and messages
  */
 
+import type { ModalView } from '@slack/web-api';
+
 export interface MigrationMessageData {
   syncDate?: string;
   userId?: string;
@@ -18,7 +20,7 @@ function formatSyncOptions(syncOptions?: string[]): string {
   return syncOptions.join(', ');
 }
 
-export function getSyncModal(channelId?: string) {
+export function getSyncModal(channelId?: string): ModalView {
   return {
     type: 'modal',
     callback_id: 'sync_modal',
@@ -68,54 +70,11 @@ export function getSyncModal(channelId?: string) {
           },
         },
       },
-      {
-        type: 'input',
-        block_id: 'sync_options',
-        label: {
-          type: 'plain_text',
-          text: 'Sync Options',
-        },
-        element: {
-          type: 'checkboxes',
-          action_id: 'sync_checkboxes',
-          options: [
-            {
-              text: {
-                type: 'plain_text',
-                text: 'Include thread conversation',
-              },
-              value: 'include_threads',
-            },
-            {
-              text: {
-                type: 'plain_text',
-                text: 'Include attachments',
-              },
-              value: 'include_attachments',
-            },
-            {
-              text: {
-                type: 'plain_text',
-                text: 'Include conversation from deactivated users',
-              },
-              value: 'include_deactivated_users',
-            },
-            {
-              text: {
-                type: 'plain_text',
-                text: 'Include bot messages',
-              },
-              value: 'include_bot_messages',
-            },
-          ],
-        },
-        optional: true,
-      },
     ],
   };
 }
 
-export function getSyncJiraffeModal(channelId?: string) {
+export function getSyncJiraffeModal(channelId?: string): ModalView {
   return {
     type: 'modal',
     callback_id: 'sync_jiraffe_modal',
@@ -192,7 +151,7 @@ export function getSyncJiraffeModal(channelId?: string) {
   };
 }
 
-export function getSyncParticipantsModal(channelId?: string) {
+export function getSyncParticipantsModal(channelId?: string): ModalView {
   return {
     type: 'modal',
     callback_id: 'sync_participants_modal',
@@ -230,7 +189,7 @@ export function getSyncParticipantsModal(channelId?: string) {
   };
 }
 
-export function getSyncDmModal(channelId?: string) {
+export function getSyncDmModal(channelId?: string): ModalView {
   return {
     type: 'modal',
     callback_id: 'sync_dm_modal',

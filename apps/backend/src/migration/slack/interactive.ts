@@ -3,25 +3,27 @@
  * Handles modal submission
  */
 
-import { Router, Request, Response } from 'express';
 import { logger } from '../../utils/logger';
-import { runMigration } from './slackConversationService';
 import { runMigrationJiraffe } from './slackJiraffeService';
 import { runSyncParticipants } from './syncParticipants';
-import { runMigrationAllDms } from './syncDmService';
-import { verifySlackRequest } from './middleware/verifySlackRequest';
+import { submitChannelMigrationFromBot, submitDmMigrationFromBot } from './botSelfServe';
 
-const router = Router();
+/** What a modal submission answers Slack: close the modal, or show errors on its fields. */
+export type SlackInteractionAnswer =
+  | { response_action: 'clear' }
+  | { response_action: 'errors'; errors: Record<string, string> };
 
-router.post('/interactive', verifySlackRequest, async (req: Request, res: Response) => {
+/**
+ * A modal submission (the form's `payload` field, Slack's JSON). Every outcome answers 200, as
+ * Slack expects; a migration it starts runs in the background, after the modal closes.
+ */
+export async function handleSlackInteraction(payloadString: string | null): Promise<SlackInteractionAnswer> {
   try {
-    const payloadString = req.body.payload;
-
     if (!payloadString) {
-      return res.status(200).json({ response_action: 'clear' });
+      return { response_action: 'clear' };
     }
 
-    const payload = typeof payloadString === 'string' ? JSON.parse(payloadString) : payloadString;
+    const payload = JSON.parse(payloadString);
     const { type, view, user, container, team } = payload;
     const teamId: string = team?.id ?? '';
 
@@ -41,37 +43,20 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
 
       if (!channelId) {
         logger.error('[Migration] Channel ID not found');
-        return res.status(200).json({ response_action: 'clear' });
+        return { response_action: 'clear' };
       }
 
-      // Extract form data
-      const syncDate = values.sync_date?.sync_date_picker?.selected_date;
-      const xyneSpaceChannelId = values.xyne_space_channel_id?.xyne_space_channel_input?.value;
-      const syncOptions = values.sync_options?.sync_checkboxes?.selected_options?.map(
-        (opt: any) => opt.value
-      );
+      const syncDate: string | undefined = values.sync_date?.sync_date_picker?.selected_date ?? undefined;
+      const xyneSpaceChannelId: string | undefined = values.xyne_space_channel_id?.xyne_space_channel_input?.value?.trim();
+      if (!xyneSpaceChannelId) {
+        return { response_action: 'errors', errors: { xyne_space_channel_id: 'Please enter a Xyne Space channel ID' } };
+      }
+      if (!user?.id) return { response_action: 'clear' };
 
-      // Close modal immediately
-      res.status(200).json({ response_action: 'clear' });
+      // Requested as a self-serve migration (through the migration gateway); the outcome is DMed to the caller.
+      void submitChannelMigrationFromBot({ slackUserId: user.id, teamId, slackChannelId: channelId, xyneChannelId: xyneSpaceChannelId, startDate: syncDate });
 
-      // Run migration asynchronously
-      Promise.resolve()
-        .then(() =>
-          runMigration({
-            syncDate,
-            syncOptions,
-            userId: user?.id,
-            channelId,
-            xyneSpaceChannelId,
-          })
-        )
-        .catch((error) => {
-          logger.error('[Migration] Error processing migration', {
-            error: error instanceof Error ? error.message : 'Unknown error',
-          });
-        });
-
-      return;
+      return { response_action: 'clear' };
     }
 
     if (type === 'view_submission' && view?.callback_id === 'sync_jiraffe_modal') {
@@ -86,13 +71,13 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
       // Validate: at least one of allTicketsChecked or syncDate must be present
       if (!allTicketsChecked && !syncDate) {
         // Return validation error - at least one field must be filled
-        return res.status(200).json({
+        return {
           response_action: 'errors',
           errors: {
             sync_date: 'Please select "All tickets" or provide a start date',
             all_titles_checkbox: 'Please select "All tickets" or provide a start date',
           },
-        });
+        };
       }
 
       // Get channel_id from private_metadata
@@ -106,11 +91,8 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
         }
       }
 
-      // Close modal immediately
-      res.status(200).json({ response_action: 'clear' });
-
       // Run migration asynchronously
-      Promise.resolve()
+      void Promise.resolve()
         .then(() =>
           runMigrationJiraffe({
             syncDate,
@@ -126,7 +108,7 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
           });
         });
 
-      return;
+      return { response_action: 'clear' };
     }
 
     if (type === 'view_submission' && view?.callback_id === 'sync_participants_modal') {
@@ -134,10 +116,10 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
       const xyneSpaceChannelId = values.xyne_space_channel_id?.xyne_space_channel_input?.value;
 
       if (!xyneSpaceChannelId) {
-        return res.status(200).json({
+        return {
           response_action: 'errors',
           errors: { xyne_space_channel_id: 'Please enter a Xyne Space channel ID' },
-        });
+        };
       }
 
       let channelId = container?.channel_id;
@@ -152,12 +134,10 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
 
       if (!channelId) {
         logger.error('[Migration] Channel ID not found for sync_participants_modal');
-        return res.status(200).json({ response_action: 'clear' });
+        return { response_action: 'clear' };
       }
 
-      res.status(200).json({ response_action: 'clear' });
-
-      Promise.resolve()
+      void Promise.resolve()
         .then(() =>
           runSyncParticipants({ slackChannelId: channelId, xyneSpaceChannelId, userId: user?.id, teamId })
         )
@@ -167,7 +147,7 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
           });
         });
 
-      return;
+      return { response_action: 'clear' };
     }
 
     if (type === 'view_submission' && view?.callback_id === 'sync_dm_modal') {
@@ -176,58 +156,32 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
       const userToken = values.user_token?.user_token_input?.value?.trim();
 
       if (!userToken) {
-        return res.status(200).json({
+        return {
           response_action: 'errors',
           errors: { user_token: 'Please enter your personal Slack user token (xoxp-...)' },
-        });
+        };
       }
 
       if (!userToken.startsWith('xoxp-') && !userToken.startsWith('xoxe.xoxp-')) {
-        return res.status(200).json({
+        return {
           response_action: 'errors',
           errors: { user_token: 'Token must be a user token starting with xoxp- or xoxe.xoxp-' },
-        });
+        };
       }
 
-      let responseChannelId = container?.channel_id;
-      if (!responseChannelId && view.private_metadata) {
-        try {
-          const metadata = JSON.parse(view.private_metadata);
-          responseChannelId = metadata.channel_id;
-        } catch (e) {
-          logger.warn('[Migration] Failed to parse private_metadata for sync_dm_modal', { error: e });
-        }
-      }
+      if (!user?.id) return { response_action: 'clear' };
 
-      // Close modal immediately
-      res.status(200).json({ response_action: 'clear' });
+      // Requested as a self-serve DM migration (through the migration gateway); the outcome is DMed to the caller.
+      void submitDmMigrationFromBot({ slackUserId: user.id, teamId, userToken });
 
-      // Migrate ALL DMs asynchronously
-      Promise.resolve()
-        .then(() =>
-          runMigrationAllDms({
-            userToken,
-            userId: user?.id,
-            responseChannelId,
-            teamId,
-          })
-        )
-        .catch((error) => {
-          logger.error('[Migration] Error processing bulk DM migration', {
-            error: error instanceof Error ? error.message : 'Unknown error',
-          });
-        });
-
-      return;
+      return { response_action: 'clear' };
     }
 
-    return res.status(200).json({ response_action: 'clear' });
+    return { response_action: 'clear' };
   } catch (error) {
     logger.error('[Migration] Error handling modal submission', {
       error: error instanceof Error ? error.message : 'Unknown error',
     });
-    return res.status(200).json({ response_action: 'clear' });
+    return { response_action: 'clear' };
   }
-});
-
-export default router;
+}

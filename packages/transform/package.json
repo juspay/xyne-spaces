@@ -45,6 +45,7 @@
     "fast-xml-parser": "5.10.1",
     "isomorphic-dompurify": "2.36.0",
     "js-yaml": "4.3.2",
+    "node-html-parser": "6.1.13",
     "remark-frontmatter": "5.0.0",
     "remark-parse": "11.0.0",
     "unified": "11.0.5",

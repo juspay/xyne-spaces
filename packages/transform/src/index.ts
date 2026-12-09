@@ -8,6 +8,9 @@
 export * from './extract.js';
 // Compose: each declared template's build (declarations are in @xyne/spec).
 export { COMPOSE_BUILDERS, runComposeTemplate } from './compose.js';
+// Ingest: each migration parser (names are in @xyne/spec), and what the importers share with them.
+export { INGEST_PARSERS, runIngestParser } from './ingest.js';
+export * from './migration-ingest/index.js';
 // Helpers the backend also calls.
 export * from './utils/appCommandMessage.js';
 export * from './utils/callInvitationIcs.js';

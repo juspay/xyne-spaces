@@ -1,10 +1,10 @@
 import { isCiphertextValue } from '@xyne/shared';
-import { runComposeTemplate } from '@xyne/transform';
-import { type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
+import { runComposeTemplate, runIngestParser } from '@xyne/transform';
+import { type ComposeInputs, type ComposeResult, type ComposeTemplate, type IngestParserName } from '@xyne/spec';
 import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from './provider';
-import type { ComposeItemResult } from './types';
+import type { ComposeItemResult, IngestRecord } from './types';
 import { activeMutatorName, recordComposeError, recordComposed, type MetricSource } from '@/zero/zeroMetrics';
 import { recordApiComposeError, recordApiComposed } from '@/services/otel/apiMetrics';
 
@@ -78,9 +78,24 @@ export async function composeBatch(
 }
 
 /**
+ * Runs `parser` on `input`, which may carry workspace-DEK ciphertext (values a contract made
+ * unreadable, or an UnreadableString as the database layer read it, sent as the value it holds):
+ * in the encryption service when client encryption is on, so their text is opened only there;
+ * here, on plaintext, when it is off.
+ */
+export async function ingestHeld(workspaceId: string, parser: IngestParserName, input: unknown, context?: Record<string, unknown>): Promise<IngestRecord[]> {
+  const wire = heldValue(input).value;
+  if (!config.enc.apiClientEncryptionEnabled) {
+    return runIngestParser(parser, wire, context ?? {}).items.map(({ facts, values }) => ({ facts, values }));
+  }
+  const [result] = await getEncryptionProvider().ingest({ workspaceId, requests: [{ parser, input: wire, ...(context ? { context } : {}) }] });
+  return result!.items;
+}
+
+/**
  * `inputs` as they go to the encryption service: each of the template's unreadable fields as
- * the value it holds (stored ciphertext, or plaintext), the rest as they are. An
- * `UnreadableString` in any other field is refused: it would go out as "<redacted>".
+ * the value it holds (stored ciphertext, or plaintext; an array element by element), the rest as
+ * they are. An `UnreadableString` in any other field is refused: it would go out as "<redacted>".
  */
 function heldInputs(template: ComposeTemplate, inputs: Record<string, unknown>): Record<string, unknown> {
   const wire: Record<string, unknown> = {};

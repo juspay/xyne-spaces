@@ -1,3 +1,4 @@
+import { isJiraEpicLinkField, jiraIssueValue, type JiraCustomFieldKind } from '@xyne/transform';
 import { JiraMigrationClient } from '@/services/jira/client';
 
 export interface JiraMigrationUserOption {
@@ -17,6 +18,7 @@ export interface JiraMigrationFilters {
 export interface JiraMigrationProjectIssueIndexItem {
   id: string;
   key: string;
+  /** As `tickets.title` stores it: readable unless the workspace encrypts ticket titles. */
   summary: string;
   status: string;
   issueType: string;
@@ -67,30 +69,13 @@ const normalizeFilterValues = (values?: string[]): string[] =>
   [...new Set((values || []).map(value => value.trim()).filter(Boolean))];
 
 const normalizeLabel = (label: string): string => label.trim().toLowerCase();
-const normalize = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-const resolveEpicLinkFieldIds = (
-  fieldDefinitions: Array<{ id: string; name?: string; schema?: { custom?: string } }>,
-): string[] =>
-  fieldDefinitions
-    .filter(field => {
-      const normalizedName = normalize(field.name || '');
-      const normalizedCustom = normalize(field.schema?.custom || '');
-      return (
-        normalizedName === 'epiclink' ||
-        normalizedName === 'epiclinkdeprecated' ||
-        normalizedName === 'epic_link' ||
-        normalizedCustom.includes('epiclink')
-      );
-    })
-    .map(field => field.id);
 
 export class JiraMigrationProjectIndexService {
   private jiraClient = new JiraMigrationClient();
   private cache = new Map<string, CachedProjectIssueIndex>();
 
-  private buildCacheKey(projectKey: string, dateFrom?: string): string {
-    return `${projectKey.trim().toUpperCase()}:${dateFrom || ''}`;
+  private buildCacheKey(projectKey: string, dateFrom: string | undefined, workspaceId: string): string {
+    return `${workspaceId}:${projectKey.trim().toUpperCase()}:${dateFrom || ''}`;
   }
 
   private normalizeUserOption(user: {
@@ -163,8 +148,8 @@ export class JiraMigrationProjectIndexService {
     };
   }
 
-  async getProjectIssueIndex(projectKey: string, dateFrom?: string): Promise<JiraMigrationProjectIssueIndex> {
-    const cacheKey = this.buildCacheKey(projectKey, dateFrom);
+  async getProjectIssueIndex(projectKey: string, dateFrom: string | undefined, workspaceId: string): Promise<JiraMigrationProjectIssueIndex> {
+    const cacheKey = this.buildCacheKey(projectKey, dateFrom, workspaceId);
     const cached = this.cache.get(cacheKey);
 
     if (cached && cached.expiresAt > Date.now()) {
@@ -174,8 +159,9 @@ export class JiraMigrationProjectIndexService {
     const issues: JiraMigrationProjectIssueIndexItem[] = [];
     let nextPageToken: string | undefined;
     const fieldDefinitions = await this.jiraClient.fetchFieldDefinitions();
-    const epicLinkFieldIds = resolveEpicLinkFieldIds(fieldDefinitions);
+    const epicLinkFieldIds = fieldDefinitions.filter(isJiraEpicLinkField).map(field => field.id);
     const metadataFields = [...INDEX_BASE_FIELDS, ...epicLinkFieldIds];
+    const customFields = Object.fromEntries(epicLinkFieldIds.map(fieldId => [fieldId, 'epicLink' as JiraCustomFieldKind]));
 
     const rawIssues: Array<
       JiraMigrationProjectIssueIndexItem & {
@@ -191,13 +177,14 @@ export class JiraMigrationProjectIndexService {
         INDEX_PAGE_SIZE,
         dateFrom,
         metadataFields,
+        { workspaceId, customFields },
       );
 
       rawIssues.push(
         ...page.issues.map(issue => ({
           id: issue.id,
           key: issue.key.trim().toUpperCase(),
-          summary: issue.fields.summary || 'Untitled',
+          summary: issue.values[jiraIssueValue.summary] || 'Untitled',
           status: issue.fields.status?.name || 'Unknown',
           issueType: issue.fields.issuetype?.name || 'Unknown',
           reporter: this.normalizeUserOption(issue.fields.reporter),
@@ -335,8 +322,8 @@ export class JiraMigrationProjectIndexService {
     });
   }
 
-  async getFilterOptions(projectKey: string, dateFrom?: string): Promise<JiraMigrationFilterOptions> {
-    const index = await this.getProjectIssueIndex(projectKey, dateFrom);
+  async getFilterOptions(projectKey: string, dateFrom: string | undefined, workspaceId: string): Promise<JiraMigrationFilterOptions> {
+    const index = await this.getProjectIssueIndex(projectKey, dateFrom, workspaceId);
     return this.buildFilterOptions(index.issues);
   }
 }

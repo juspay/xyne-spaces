@@ -1,12 +1,18 @@
 import { transaction } from '../base';
 import { JiraIssue, JiraUser, db, mapPriority, mapJiraIssueTypeToTicketType, JiraMigrationImportService } from '@/services/jiraMigrationImportService';
-import { TicketStatusV2, MessageType, buildInitialMessageMd, type InitialMessageSummary, ConversationParticipation, MessageDirection, ExternalEntityType } from '@xyne/shared';
+import { TicketStatusV2, MessageType, ConversationParticipation, MessageDirection, ExternalEntityType } from '@xyne/shared';
 import { randomUUID } from 'crypto';
+import type { UnreadableString } from '@xyne/spec';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
 import { composeTicketMd } from '@/utils/ticketMd';
 
 
-export function processIssuesChunkTx(generatedConversationId: string, channel: any, resolvedReporterId: string, initialMessageId: string, workspaceId: string, createdAt: Date, initialTicketMessageSenderId: any, rootMessageContent: string, project: any, issue: JiraIssue, self: JiraMigrationImportService, summary: any, description: string, fallbackUserId: any, assignee: JiraUser | undefined, resolvedAssigneeId: string, board: any, stageMatch: { stageName: string; statusV2: TicketStatusV2; }, externalSourceId: string) {
+/**
+ * The ticket, its conversation and root message for one Jira issue. `rootMessageContent`,
+ * `initialMessageMd` and `description` are as their columns store them (ciphertext through the
+ * migration gateway): written as they are, never read.
+ */
+export function processIssuesChunkTx(generatedConversationId: string, channel: any, resolvedReporterId: string, initialMessageId: string, workspaceId: string, createdAt: Date, initialTicketMessageSenderId: any, rootMessageContent: UnreadableString, initialMessageMd: UnreadableString, project: any, issue: JiraIssue, self: JiraMigrationImportService, summary: any, description: string, fallbackUserId: any, assignee: JiraUser | undefined, resolvedAssigneeId: string, board: any, stageMatch: { stageName: string; statusV2: TicketStatusV2; }, externalSourceId: string) {
   return transaction(['Board', 'Conversation', 'ConversationParticipant', 'ExternalMessage', 'Message', 'Project', 'Stage', 'StageTransition', 'Ticket', 'TicketStageEta'], 'processIssuesChunk: conversation, message, ticket and external-message rows must commit atomically; tx is not ACL-wrapped', db, async tx => {
                 await tx.conversation.create({
                   data: {
@@ -36,26 +42,6 @@ export function processIssuesChunkTx(generatedConversationId: string, channel: a
   	                  createdAt,
   	                },
   	              });
-
-  	              const initialMessageMd = buildInitialMessageMd({
-  	                messageId: initialMessageId,
-  	                conversationId: generatedConversationId,
-  	                senderId: initialTicketMessageSenderId,
-  	                content: rootMessageContent,
-  	                msgType: MessageType.USER as InitialMessageSummary['msgType'],
-  	                hasAttachment: false,
-  	                edited: false,
-  	                isDeleted: false,
-  	                showInChannel: false,
-                  visibleTo: null,
-                  createdAt: createdAt.getTime(),
-                  metadata: null,
-                  nudgeCount: null,
-                  isSent: true,
-                  reactions_md: null,
-                  link_preview_md: null,
-                  childConversationId: null,
-                });
 
                 await tx.conversationParticipant.upsert({
                   where: {

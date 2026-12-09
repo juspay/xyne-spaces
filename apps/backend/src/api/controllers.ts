@@ -74,7 +74,7 @@ export { createProject } from '@/api/projects/projects.controller';
 export { createScheduledMessage, deleteScheduledMessage, listScheduledMessages, updateScheduledMessage } from '@/api/scheduled-messages/scheduled-messages.controller';
 export { linkSubTicket, unlinkSubTicketHandler } from '@/api/sub-tickets/sub-tickets.controller';
 export { notionApproveImport, notionCancelImport, notionChannelFolders, notionChannels, notionImportJob, notionMyImports, notionOAuthCallback, notionCombinedImport } from '@/api/notion-migration/notion-migration.controller';
-export { bulkUpdateUserStatus } from '@/api/user-activation/user-activation.controller';
+export { bulkUpdateUserStatus, migrationBulkUpdateUserStatus } from '@/api/user-activation/user-activation.controller';
 export { userActivities } from '@/api/user-activity/user-activity.controller';
 export { toggleAssignmentAvailability } from '@/api/user-assignment-state/user-assignment-state.controller';
 export { currentProvider, list, oauthGoogleCallback, oauthInit, oauthMicrosoftCallback } from '@/api/user-contacts/user-contacts.controller';
@@ -126,6 +126,38 @@ export { listChannelSources, refetchChannelSources } from '@/integrations/routes
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
 export { approve, consent, status as status_sdk } from '@/routes/sdk-sso';
 export { confirmTag, createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
+export { reconstructStages } from '@/api/migration/reconstruct-stages.controller';
+export {
+  approveMigrationJob,
+  deleteMigrationJob,
+  deleteMyMigration,
+  exportMigrationJobs,
+  ingestionStatus,
+  listMigrationJobs,
+  migrationAnnouncement,
+  myMigrations,
+  pauseMigrationQueue,
+  prioritizeMigrationJob,
+  refreshMigrationJob,
+  reingestMigrationJob,
+  resumeMigrationJob,
+  resumeMigrationQueue,
+  resumeMyMigration,
+  startIngestion,
+  stopIngestion,
+  stopMigrationJob,
+  submitChannelMigration,
+  submitDmMigration,
+} from '@/api/migration/slack-migration.controller';
+export { slackBotCommand, slackBotInteraction } from '@/api/migration/slack-bot.controller';
+export { backfillPresenceStatus } from '@/api/migration/users-data-migration.controller';
+export { confluenceMigrationController } from '@/controllers/confluenceMigrationController';
+export { jiraMigrationController } from '@/controllers/jiraMigrationController';
+export { UnknownGroupBackfillController } from '@/controllers/unknownGroupBackfillController';
+export { whatsappBulkMigrationController } from '@/controllers/whatsappBulkMigrationController';
+export { whatsappMigrationController } from '@/controllers/whatsappMigrationController';
+export { WorkspaceIdBackfillController } from '@/controllers/workspaceIdBackfillController';
+export { triggerVespaWorkspaceBackfill } from '@/migration/vespaWorkspaceBackfill';
 export const dashboards = new DashboardController();
 
 export const deskTags = new DeskTagsConfigController();
@@ -212,7 +244,7 @@ export { memoryCleanupAll, memoryDelete, memoryDeleteSessions, memoryIndex, memo
 export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/vespa-search.controller';
 export { internalSdlcAgentRegistered, internalSdlcArtifactsCurrentList, internalSdlcArtifactsCurrentRead, internalSdlcArtifactsList, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcPullRequests, internalSdlcRepositoryContext, internalSdlcRuntimeCredentialsBootstrap, internalSdlcWikiPagesList, internalSdlcWikiPagesWrite } from '@/api/internal/sdlc.controller';
 export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, internalCanvasWrite } from '@/api/internal/canvas.controller';
-export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalContentComposeBatch, internalContentExtract, internalContentExtractBatch, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
+export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalContentComposeBatch, internalContentExtract, internalContentExtractBatch, internalContentIngestBatch, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
 export { bitbucketWebhook, githubWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
 export { livekitWebhook } from '@/api/livekit/livekit.controller';

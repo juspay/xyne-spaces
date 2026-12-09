@@ -17,6 +17,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { logger } from '@/utils/logger';
+import { refuseDirectRead } from '@/services/migrationGateway';
 
 const API = 'https://api.notion.com/v1';
 export const NOTION_VERSION = '2022-06-28';
@@ -126,6 +127,8 @@ export class NotionApiCollector {
   // HTTP
   // -------------------------------------------------------------------------------------------
   private async request(method: 'GET' | 'POST' | 'PATCH', pathname: string, body?: unknown): Promise<Json> {
+    // Notion is read here, not through the encryption service: refused while the migration gateway is on.
+    refuseDirectRead('Notion import');
     if (this.authError) throw this.authError;
     let refreshed = false;
     for (let attempt = 0; attempt < 6; attempt++) {

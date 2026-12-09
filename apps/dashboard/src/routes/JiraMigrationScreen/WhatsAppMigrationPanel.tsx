@@ -15,12 +15,16 @@ import { getDMParticipantIdsToFetch } from '../../components/Chat/ChatDirectory/
 import { getUserDisplayName } from '../../utils/userDisplayName';
 import { channelService } from '../../services/Chat/channelService';
 import {
+  mergeMappings,
+  parseMappingCsv,
   whatsAppMigrationService,
   type WhatsAppImportSourceSummary,
   type WhatsAppMigrationJobProgress,
+  type WhatsAppNameEmailMapping,
   type WhatsAppPurgeImportResponse,
   type WhatsAppMigrationPreviewResponse,
 } from '../../services/WhatsAppMigration/whatsAppMigrationService';
+import { migrationErrorMessage } from '../../services/clients/migrationApi';
 
 type MappingEntry = {
   whatsappName: string;
@@ -89,6 +93,9 @@ const WhatsAppMigrationPanel = (): ReactElement => {
   const [preview, setPreview] = useState<WhatsAppMigrationPreviewResponse | null>(null);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [isExecuteLoading, setIsExecuteLoading] = useState(false);
+  /** The chosen archive's staged export: its files are uploaded once, then previewed and imported by id. */
+  const [staged, setStaged] = useState<{ archive: File; stagedFileId: string } | null>(null);
+  const [progressNote, setProgressNote] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [jobProgress, setJobProgress] = useState<WhatsAppMigrationJobProgress | null>(null);
   const [importSources, setImportSources] = useState<WhatsAppImportSourceSummary[]>([]);
@@ -173,7 +180,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
         }, 2000);
       } catch (error) {
         if (cancelled) return;
-        toast.error(error instanceof Error ? error.message : 'Failed to fetch migration status');
+        toast.error(migrationErrorMessage(error, 'Failed to fetch migration status'));
         setActiveJobId(null);
       }
     };
@@ -202,7 +209,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       })
       .catch(error => {
         if (cancelled) return;
-        toast.error(error instanceof Error ? error.message : 'Failed to load imported sources');
+        toast.error(migrationErrorMessage(error, 'Failed to load imported sources'));
       })
       .finally(() => {
         if (!cancelled) setIsSourcesLoading(false);
@@ -213,7 +220,8 @@ const WhatsAppMigrationPanel = (): ReactElement => {
     };
   }, [selectedChannelId, jobProgress?.status]);
 
-  const buildPayload = (): FormData | null => {
+  /** The mappings from the textarea and the CSV file (read here), or null after telling the user what is missing. */
+  const readMappings = async (): Promise<WhatsAppNameEmailMapping[] | null> => {
     if (!archiveFile) {
       toast.error('Choose WhatsApp zip first');
       return null;
@@ -222,52 +230,74 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       toast.error('Select target channel');
       return null;
     }
-
-    const mappings = parseMappings(mappingsInput);
-    if (mappings.length === 0 && !mappingCsvFile) {
+    const mappings = mergeMappings(
+      parseMappings(mappingsInput),
+      mappingCsvFile ? parseMappingCsv(await mappingCsvFile.text()) : [],
+    );
+    if (mappings.length === 0) {
       toast.error('Add mappings in textarea or upload CSV file');
       return null;
     }
+    return mappings;
+  };
 
-    const payload = new FormData();
-    payload.append('archive', archiveFile);
-    payload.append('targetChannelId', selectedChannelId);
-    if (mappings.length > 0) {
-      payload.append('mappingJson', JSON.stringify(mappings));
-    }
-    if (mappingCsvFile) {
-      payload.append('mappingFile', mappingCsvFile);
-    }
-    return payload;
+  /** The chosen archive's staged id, opening and uploading it the first time. */
+  const stageArchive = async (archive: File): Promise<string> => {
+    if (staged?.archive === archive) return staged.stagedFileId;
+    const result = await whatsAppMigrationService.stageExport(
+      archive,
+      ({ filesDone, filesTotal }) =>
+        setProgressNote(`Uploading the export encrypted: ${filesDone} of ${filesTotal} files`),
+    );
+    setStaged({ archive, stagedFileId: result.stagedFileId });
+    return result.stagedFileId;
   };
 
   const handlePreview = async (): Promise<void> => {
-    const payload = buildPayload();
-    if (!payload) return;
+    const mappings = await readMappings();
+    if (!mappings || !archiveFile) return;
     setIsPreviewLoading(true);
     try {
-      const result = await whatsAppMigrationService.preview(payload);
+      const stagedFileId = await stageArchive(archiveFile);
+      const result = await whatsAppMigrationService.previewWhenRead(
+        { stagedFileId, mappings },
+        ({ piecesRead, piecesTotal }) =>
+          setProgressNote(
+            piecesTotal
+              ? `Reading the chat: ${piecesRead} of ${piecesTotal} parts`
+              : 'Reading the chat…',
+          ),
+      );
       setPreview(result);
       toast.success('Preview ready');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Preview failed');
+      toast.error(migrationErrorMessage(error, 'Preview failed'));
     } finally {
+      setProgressNote(null);
       setIsPreviewLoading(false);
     }
   };
 
   const handleExecute = async (): Promise<void> => {
-    const payload = buildPayload();
-    if (!payload) return;
+    const mappings = await readMappings();
+    if (!mappings || !archiveFile) return;
     setIsExecuteLoading(true);
     try {
-      const result = await whatsAppMigrationService.execute(payload);
+      const stagedFileId = await stageArchive(archiveFile);
+      const result = await whatsAppMigrationService.execute({
+        stagedFileId,
+        targetChannelId: selectedChannelId,
+        mappings,
+      });
+      // A staged export is imported once: choosing the archive again stages it anew.
+      setStaged(null);
       setActiveJobId(result.jobId);
       setJobProgress(null);
       toast.success('WhatsApp migration started');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to start migration');
+      toast.error(migrationErrorMessage(error, 'Failed to start migration'));
     } finally {
+      setProgressNote(null);
       setIsExecuteLoading(false);
     }
   };
@@ -279,7 +309,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       const result = await whatsAppMigrationService.listSources(selectedChannelId);
       setImportSources(result);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to refresh imported sources');
+      toast.error(migrationErrorMessage(error, 'Failed to refresh imported sources'));
     } finally {
       setIsSourcesLoading(false);
     }
@@ -301,7 +331,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       setPurgePreview(result);
       toast.success('Delete preview ready');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to preview delete');
+      toast.error(migrationErrorMessage(error, 'Failed to preview delete'));
     } finally {
       setIsPurgeLoading(false);
     }
@@ -330,7 +360,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       await refreshSources();
       toast.success('Imported WhatsApp messages deleted');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to delete imported messages');
+      toast.error(migrationErrorMessage(error, 'Failed to delete imported messages'));
     } finally {
       setIsPurgeLoading(false);
     }
@@ -483,7 +513,10 @@ const WhatsAppMigrationPanel = (): ReactElement => {
                 </p>
               </div>
 
-              <div className='flex flex-wrap justify-end gap-3'>
+              <div className='flex flex-wrap items-center justify-end gap-3'>
+                {progressNote ? (
+                  <span className='text-xs text-muted-foreground'>{progressNote}</span>
+                ) : null}
                 <Button
                   variant='outline'
                   onClick={() => void handlePreview()}

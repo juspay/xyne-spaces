@@ -1,7 +1,5 @@
-import { Router, Request, Response } from 'express';
-import { AccessType } from '@xyne/shared';
-import { authMiddleware } from '@/middleware/auth';
-import { authorize } from '@/middleware/authorize';
+import { api } from '@xyne/spec';
+import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { runVespaWorkspaceBackfillJob } from '@/bypassAcl/migrationServices';
@@ -19,8 +17,6 @@ import {
 } from '@/vespa/src/types';
 import { config as appConfig } from '@/config/env';
 
-const router = Router();
-
 // ─── Vespa config ────────────────────────────────────────────────────────────
 
 // 8083, not 8080: y-sweet owns 8080 and MESSAGE_CLASSIFIER_URL uses 8082, so docker-compose.dev.yml publishes
@@ -29,7 +25,7 @@ const FEED_ENDPOINT = appConfig.vespa.feedUrl;
 const VESPA_NAMESPACE = NAMESPACE;
 const VESPA_CLUSTER = CLUSTER;
 
-// ─── In-memory job registry (lost on pod restart — acceptable for one-time) ───
+// ─── Job counters (reported in the server logs when the run ends) ───
 
 export interface JobStats {
   schema: string;
@@ -41,8 +37,6 @@ export interface JobStats {
   running: boolean;
   error?: string;
 }
-
-const jobs = new Map<string, JobStats>();
 
 // ─── Workspace / org cache ───────────────────────────────────────────────────
 
@@ -65,16 +59,24 @@ async function getOrgId(workspaceId: string): Promise<string | null> {
 
 interface VespaDoc {
   id: string;
-  fields: Record<string, any>;
+  fields?: Record<string, any>;
 }
 
-async function* visitAll(schema: string, batchSize = 100): AsyncGenerator<VespaDoc> {
+/** Fields every backfilled schema is read for: the two this backfill fills in (present = skip). */
+const BACKFILL_FIELDS = ['workspaceId', 'orgId'] as const;
+
+/**
+ * Every document of `schema`, with only `fields` (Vespa's `<schema>:<field>,...` field set): the
+ * documents also hold indexed text (file chunks, mail bodies, transcripts, titles), which this
+ * backfill never needs and must not read.
+ */
+async function* visitAll(schema: string, fields: readonly string[], batchSize = 100): AsyncGenerator<VespaDoc> {
   let continuation: string | undefined;
   do {
     const params = new URLSearchParams({
       wantedDocumentCount: batchSize.toString(),
       cluster: VESPA_CLUSTER,
-      fieldSet: `${schema}:[document]`,
+      fieldSet: `${schema}:${fields.join(',')}`,
       ...(continuation ? { continuation } : {}),
     });
 
@@ -244,6 +246,8 @@ async function resolveUser(docId: string): Promise<{ workspaceId: string; orgId:
 
 export interface SchemaConfig {
   schema: VespaSchema;
+  /** Fields `resolve` reads, besides workspaceId and orgId. */
+  resolveFields?: readonly string[];
   resolve: (docId: string, fields: Record<string, any>) => Promise<{ workspaceId: string; orgId: string } | null>;
 }
 
@@ -253,7 +257,7 @@ const SCHEMAS_TO_BACKFILL: SchemaConfig[] = [
   { schema: fileSchema,          resolve: (id) => resolveFile(id) },
   { schema: mailSchema,          resolve: (id) => resolveMail(id) },
   { schema: samTranscriptSchema, resolve: (id) => resolveSamTranscript(id) },
-  { schema: memorySchema,        resolve: (id, fields) => resolveMemory(id, fields) },
+  { schema: memorySchema,        resolveFields: ['userId'], resolve: (id, fields) => resolveMemory(id, fields) },
   { schema: userSchema,          resolve: (id) => resolveUser(id) },
 ];
 
@@ -264,7 +268,7 @@ export async function backfillSchema(
   delayMs: number,
   stats: JobStats,
 ): Promise<void> {
-  const { schema, resolve } = schemaConfig;
+  const { schema, resolve, resolveFields = [] } = schemaConfig;
   const batch: { docId: string; workspaceId: string; orgId: string }[] = [];
 
   const flushBatch = async () => {
@@ -291,10 +295,11 @@ export async function backfillSchema(
     }
   };
 
-  for await (const doc of visitAll(schema)) {
+  for await (const doc of visitAll(schema, [...BACKFILL_FIELDS, ...resolveFields])) {
     stats.processed++;
     const docId = doc.id.split('::').pop() || doc.id;
-    const { fields } = doc;
+    // A document holding none of the requested fields may come back without `fields`.
+    const fields = doc.fields ?? {};
 
     // Skip if already populated
     if (fields.workspaceId && fields.orgId) {
@@ -324,30 +329,24 @@ export async function backfillSchema(
   await flushBatch();
 }
 
-// ─── Routes ──────────────────────────────────────────────────────────────────
+// ─── Typed routes (api.migration.vespaWorkspaceBackfill) ──────────────────────
 
-/**
- * POST /api/migration/vespa-workspace-backfill/trigger
- * POST /migrate/api/migration/vespa-workspace-backfill/trigger
- *
- * Body: { schema?: string, delayMs?: number }
- * Query: ?schema=chat_container&delayMs=50
- */
-router.post('/trigger', authMiddleware.authenticate, authorize('VESPA', AccessType.WRITE), async (req: Request, res: Response) => {
+/** POST /api/migration/vespa-workspace-backfill/trigger: starts a run in the background (202). */
+export const triggerVespaWorkspaceBackfill = controller(api.migration.vespaWorkspaceBackfill.trigger, async ({ body, query }, reply) => {
+  const schemaFilter = body.schema || query.schema;
+  const delayMs = Number(body.delayMs ?? query.delayMs ?? 50);
+  if (!Number.isFinite(delayMs) || delayMs < 0) {
+    throw new ContractError(400, { error: 'delayMs must be a non-negative number' });
+  }
+
+  const schemas = schemaFilter ? SCHEMAS_TO_BACKFILL.filter((s) => s.schema === schemaFilter) : SCHEMAS_TO_BACKFILL;
+  if (schemas.length === 0) {
+    throw new ContractError(400, {
+      error: `Unknown schema "${schemaFilter}". Valid: ${SCHEMAS_TO_BACKFILL.map((s) => s.schema).join(', ')}`,
+    });
+  }
+
   try {
-    const schemaFilter = (req.body.schema as string) || (req.query.schema as string);
-    const delayMs = Number(req.body.delayMs ?? req.query.delayMs ?? 50);
-
-    const schemas = schemaFilter
-      ? SCHEMAS_TO_BACKFILL.filter((s) => s.schema === schemaFilter)
-      : SCHEMAS_TO_BACKFILL;
-
-    if (schemas.length === 0) {
-      return res.status(400).json({
-        error: `Unknown schema "${schemaFilter}". Valid: ${SCHEMAS_TO_BACKFILL.map((s) => s.schema).join(', ')}`,
-      });
-    }
-
     const jobId = `vespa-ws-backfill-${Date.now()}`;
     const stats: JobStats = {
       schema: schemas.map((s) => s.schema).join(','),
@@ -358,35 +357,19 @@ router.post('/trigger', authMiddleware.authenticate, authorize('VESPA', AccessTy
       notFound: 0,
       running: true,
     };
-    jobs.set(jobId, stats);
 
-    // Fire-and-forget backfill
     void runVespaWorkspaceBackfillJob(schemas, delayMs, stats, jobId);
 
-    return res.status(202).json({
+    reply.status(202);
+    return {
       jobId,
       message: 'Backfill started in background',
       schemas: schemas.map((s) => s.schema),
       delayMs,
-      statusEndpoint: `/migrate/api/migration/vespa-workspace-backfill/status/${jobId}`,
-    });
+    };
   } catch (err) {
     logger.error('[VespaBackfill] Trigger failed:', err);
-    return res.status(500).json({ error: 'Failed to trigger backfill', message: (err as Error).message });
+    throw new ContractError(500, { error: 'Failed to trigger backfill', message: (err as Error).message });
   }
 });
 
-/**
- * GET /api/migration/vespa-workspace-backfill/status/:jobId
- * GET /migrate/api/migration/vespa-workspace-backfill/status/:jobId
- */
-router.get('/status/:jobId', authMiddleware.authenticate, authorize('VESPA', AccessType.WRITE), (req: Request, res: Response) => {
-  const jobId = req.params.jobId;
-  const stats = jobs.get(jobId);
-  if (!stats) {
-    return res.status(404).json({ error: 'Job not found', jobId });
-  }
-  return res.json({ jobId, ...stats });
-});
-
-export default router;

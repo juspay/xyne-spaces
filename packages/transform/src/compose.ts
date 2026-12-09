@@ -314,6 +314,8 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   // ─── mentions ────────────────────────────────────────────────────────────────────────────────
   unknownGroupMentions: (inputs) => replaceUnknownGroupMentions(inputs.html, inputs.groups),
   unknownGroupProbe: (inputs) => inputs.html.split(UNKNOWN_GROUP_MARKER).join(''),
+  // ─── migration ───────────────────────────────────────────────────────────────────────────────
+  importedText: (inputs) => inputs.text,
   // ─── mail ────────────────────────────────────────────────────────────────────────────────────
   mailText: (inputs) => {
     const text = joinMailText(inputs.parts);

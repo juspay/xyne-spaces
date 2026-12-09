@@ -1,9 +1,7 @@
-import { WebClient } from '@slack/web-api';
-import { Request, Response } from 'express';
 import { logger } from '../../utils/logger';
-import { fetchPinnedMessageTimestamps } from './utils/extractConversation';
+import { slackPinnedTimestamps } from './slackSource';
 import { postMessage } from './utils/postMessage';
-import { checkUserAuthorization } from './command';
+import { checkUserAuthorization, type SlackCommandAnswer, type SlackCommandForm } from './command';
 import { getBotConfigByTeamId } from './slackMigrationBotConfig';
 import { ExternalSourceRepository } from '../../database/repositories/externalSourceRepository';
 import { ExternalMessageRepository } from '../../database/repositories/externalMessageRepository';
@@ -11,24 +9,23 @@ import { MessageRepository } from '../../database/repositories/messageRepository
 import { ConversationRepository } from '../../database/repositories/conversationRepository';
 import { config } from '@/config/env';
 
-export async function handleSyncPinnedMessagesCommand(req: Request, res: Response): Promise<Response> {
+export async function handleSyncPinnedMessagesCommand(form: SlackCommandForm): Promise<SlackCommandAnswer> {
   try {
-    const { channel_id, user_id, team_id } = req.body;
+    const { channel_id, user_id, team_id } = form;
 
     const authResult = await checkUserAuthorization(user_id, team_id);
     if (!authResult.authorized) {
       logger.warn('[Migration] Unauthorized user attempted /sync-pinned-messages command', { user_id });
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: authResult.message || 'You are not authorized to perform this action.',
-      });
+      };
     }
 
     const botToken = getBotConfigByTeamId(team_id).slackBotToken;
 
-    res.status(200).json({ response_type: 'ephemeral', text: '🔄 Syncing pinned messages...' });
-
-    Promise.resolve()
+    // Runs in the background: Slack needs its answer within 3 seconds.
+    void Promise.resolve()
       .then(() => syncPinnedMessages({ slackChannelId: channel_id, botToken }))
       .catch((error) => {
         logger.error('[Migration] Error syncing pinned messages', {
@@ -36,15 +33,15 @@ export async function handleSyncPinnedMessagesCommand(req: Request, res: Respons
         });
       });
 
-    return res;
+    return { response_type: 'ephemeral', text: '🔄 Syncing pinned messages...' };
   } catch (error) {
     logger.error('[Migration] Error handling /sync-pinned-messages command', {
       error: error instanceof Error ? error.message : 'Unknown error',
     });
-    return res.status(200).json({
+    return {
       response_type: 'ephemeral',
       text: 'Failed to sync pinned messages. Please try again.',
-    });
+    };
   }
 }
 
@@ -75,8 +72,14 @@ export async function syncPinnedMessages({
     return;
   }
 
-  const client = new WebClient(token);
-  const pinnedTs = await fetchPinnedMessageTimestamps(client, slackChannelId);
+  let pinnedTs: Set<string>;
+  try {
+    pinnedTs = await slackPinnedTimestamps(token, slackChannelId);
+  } catch (error) {
+    logger.error('[SyncPins] Failed to fetch pinned messages', { slackChannelId, error: error instanceof Error ? error.message : String(error) });
+    await postMessage({ channelId: slackChannelId, text: '❌ Could not read this channel’s pinned messages. Please try again.', botToken });
+    return;
+  }
 
   if (pinnedTs.size === 0) {
     await postMessage({ channelId: slackChannelId, text: '✅ No pinned messages found in this channel.', botToken });

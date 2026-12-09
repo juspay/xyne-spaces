@@ -12,7 +12,7 @@ import { Prisma } from '@prisma/client';
 import {
   type FormEntityValueRead,
   assertFormFieldType,
-  type FormFieldType,
+  FormFieldType,
   formEntityValueItemId,
   readFormEntityValue,
   toTypedFormEntityValue,
@@ -30,12 +30,22 @@ export type FormEntityValueKey = {
   version?: number | null;
 };
 
+/**
+ * A STRING value's text as it is stored, for a writer that does not hold it readable (an
+ * import through the migration gateway): `textValue` as its column stores it (ciphertext) and
+ * the `textHash` fact derived from it next to the plaintext. Stored as a native encrypted save
+ * is: no `actualFieldValue` dual write, since the text can't be read here.
+ */
+export type StoredFormText = { textValue: string; textHash: string | null };
+
 export type NewFormEntityValue = FormEntityValueKey & {
   id?: string;
   workspaceId: string;
   formId: string;
   fieldType: FormFieldType;
   value: unknown;
+  /** Set instead of `value` for a STRING value held only as stored. */
+  text?: StoredFormText;
   createdAt?: Date;
   updatedAt?: Date;
 };
@@ -106,7 +116,15 @@ const toRecord = (row: SelectedRow): FormEntityValueRecord => ({
   value: readFormEntityValue(row),
 });
 
-function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string) {
+function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string, text?: StoredFormText) {
+  if (text) {
+    if (fieldType !== FormFieldType.STRING) throw new Error(`Only a STRING field is stored from its stored text (${fieldId})`);
+    const { columns, items } = toTypedFormEntityValue(FormFieldType.STRING, null);
+    return {
+      data: { ...columns, dateValue: null, textValue: text.textValue, textHash: text.textHash, actualFieldValue: Prisma.DbNull },
+      items,
+    };
+  }
   const typed = toTypedFormEntityValue(assertFormFieldType(fieldType, fieldId), value);
   const { dateValue, ...columns } = typed.columns;
   return {
@@ -171,7 +189,7 @@ function itemOperations(
 }
 
 const newRowData = (input: NewFormEntityValue, id: string) => {
-  const stored = storedColumns(input.fieldType, input.value, input.fieldId);
+  const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.text);
   return {
     stored,
     data: {
@@ -295,7 +313,7 @@ export async function upsertFormEntityValue(
     select: { id: true, workspaceId: true },
   });
   if (!existing) return createFormEntityValue(client, input);
-  const stored = storedColumns(input.fieldType, input.value, input.fieldId);
+  const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.text);
   await runTogether(client, [
     client.formEntityValues.update({
       where: { id: existing.id },
@@ -341,7 +359,7 @@ async function writeFormEntityValues(
   inputs.forEach((input, index) => {
     const existing = existingRows[index];
     if (existing) {
-      const stored = storedColumns(input.fieldType, input.value, input.fieldId);
+      const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.text);
       operations.push(
         client.formEntityValues.update({
           where: { id: existing.id },
@@ -387,9 +405,9 @@ export async function upsertFormEntityValues(
 export async function updateFormEntityValue(
   client: Client,
   id: string,
-  input: { fieldType: FormFieldType; value: unknown; updatedAt?: Date }
+  input: { fieldType: FormFieldType; value: unknown; text?: StoredFormText; updatedAt?: Date }
 ): Promise<WrittenFormEntityValue> {
-  const stored = storedColumns(input.fieldType, input.value, id);
+  const stored = storedColumns(input.fieldType, input.value, id, input.text);
   const row = await client.formEntityValues.findUniqueOrThrow({
     where: { id },
     select: { id: true, workspaceId: true },

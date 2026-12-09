@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import type { NextFunction, Request, Response } from 'express';
 import { FILE_ENCRYPTION_HEADER, FILE_ENCRYPTION_HEADER_VALUE, isClientEncryptedFileRoute } from '@xyne/shared';
 import { config } from '@/config/env';
@@ -6,6 +7,8 @@ import type { TransitCaller } from '@/services/encryption';
 import { transitCaller } from './decryptionMiddleware';
 
 const CLIENT_FILE_ENCRYPTION = Symbol('clientFileEncryption');
+/** A caller set for a block of work outside any request (`withFileCaller`). */
+const scopedFileCaller = new AsyncLocalStorage<TransitCaller>();
 /** The ingress transit proxy's identity header (`TRANSIT_PROXY_HEADER` in apps/middelware/authenticator.ts). */
 const TRANSIT_PROXY_HEADER = 'x-xyne-transit-proxy';
 /** Bot file routes, whose files only the ingress transit proxy encrypts and decrypts. */
@@ -78,10 +81,22 @@ export function isUnencryptedFileWrite(): boolean {
 }
 
 /**
- * The transit caller of the current request when its files travel as transit containers;
- * `null` outside such a request (other routes, jobs, workers).
+ * The transit caller whose transit containers the current uploads are: the one `withFileCaller`
+ * set, else the current request's when its files travel as transit containers; `null` otherwise
+ * (other routes, jobs, workers).
  */
 export function clientFileCaller(): TransitCaller | null {
+  const scoped = scopedFileCaller.getStore();
+  if (scoped) return scoped;
   const req = currentRequest();
   return req && isClientFileEncryption(req) ? transitCaller(req) : null;
+}
+
+/**
+ * Runs `fn` with the files it uploads read as `caller`'s transit containers, stored re-encrypted
+ * under the workspace storage key: a migration importer storing what the egress proxy downloaded
+ * (`proxyClient` egress), outside any request, without ever holding the file.
+ */
+export function withFileCaller<T>(caller: TransitCaller, fn: () => Promise<T>): Promise<T> {
+  return scopedFileCaller.run(caller, fn);
 }

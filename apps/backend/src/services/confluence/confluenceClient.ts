@@ -1,4 +1,6 @@
+import { confluencePageValue } from '@xyne/transform';
 import { config } from '@/config/env';
+import { ingest, readSourceOk, splitBySize } from '@/services/migrationGateway';
 
 export interface ConfluenceClientConfig {
   baseUrl: string;
@@ -91,6 +93,46 @@ export interface ConfluenceContentRestrictions {
   _links?: ConfluenceLinks;
 }
 
+/**
+ * A page as the migration gateway gives it (the `confluencePages` parser): its metadata as facts,
+ * whether its body has content worth a canvas, and its title and its ancestors' titles in
+ * `values`, as `canvases.title` stores them (ciphertext through the gateway).
+ */
+export interface ConfluencePageRecord {
+  id: string;
+  type: string;
+  status: string | null;
+  version: { number: number | null; when: string | null };
+  history: {
+    createdDate: string | null;
+    createdBy: ConfluenceUser | null;
+    lastUpdated: { when: string | null; by: ConfluenceUser | null };
+  } | null;
+  ancestors: Array<{ id: string }>;
+  hasMeaningfulContent: boolean;
+  values: Record<string, string>;
+}
+
+/** A page record in the shape the page tree and restriction checks take, its titles as stored. */
+export function confluencePageOfRecord(record: ConfluencePageRecord): ConfluencePage {
+  return {
+    id: record.id,
+    type: record.type,
+    ...(record.status ? { status: record.status } : {}),
+    title: record.values[confluencePageValue.title] ?? '',
+    version: {
+      ...(record.version.number !== null ? { number: record.version.number } : {}),
+      ...(record.version.when ? { when: record.version.when } : {}),
+    },
+    ancestors: record.ancestors.map(ancestor => ({
+      id: ancestor.id,
+      title: record.values[confluencePageValue.ancestorTitle(ancestor.id)] ?? '',
+    })),
+  };
+}
+
+const PREVIEW_LOG_PREFIX = '[confluence-migration][preview]';
+
 interface ConfluencePageResponse<T> {
   results: T[];
   start?: number;
@@ -147,6 +189,50 @@ export class ConfluenceClient {
     }
 
     return pages;
+  }
+
+  /**
+   * The space (its key and name are metadata, readable), through the migration gateway when it
+   * is on. The preview's reads; the import still reads Confluence directly.
+   */
+  async readSpace(spaceKey: string): Promise<ConfluenceSpace> {
+    const path = `/wiki/rest/api/space/${encodeURIComponent(spaceKey)}`;
+    return (await readSourceOk('confluence', { path }, 'space', PREVIEW_LOG_PREFIX)).body as ConfluenceSpace;
+  }
+
+  /** Every current page of the space as `ConfluencePageRecord`s: its titles as stored, its body never held. */
+  async readPageRecords(spaceKey: string, workspaceId: string): Promise<ConfluencePageRecord[]> {
+    const records: ConfluencePageRecord[] = [];
+    let start = 0;
+    const limit = 100;
+
+    for (;;) {
+      const path =
+        `/wiki/rest/api/content?spaceKey=${encodeURIComponent(spaceKey)}` +
+        `&type=page&status=current&limit=${limit}&start=${start}` +
+        '&expand=body.storage,body.view,ancestors,version,history';
+      const answer = (await readSourceOk('confluence', { path }, 'pages', PREVIEW_LOG_PREFIX)).body as ConfluencePageResponse<unknown>;
+      const results = Array.isArray(answer.results) ? answer.results : [];
+      const ingested = await ingest(
+        workspaceId,
+        splitBySize(results).map(run => ({ parser: 'confluencePages' as const, input: { results: run } })),
+      );
+      records.push(...ingested.flat().map(({ facts, values }) => toPageRecord(facts, values)));
+
+      if (!answer._links?.next || results.length === 0) {
+        break;
+      }
+
+      start += results.length;
+    }
+
+    return records;
+  }
+
+  /** A page's restrictions (who may read or edit it: people and groups), through the gateway when it is on. */
+  async readContentRestrictions(contentId: string): Promise<ConfluenceContentRestrictions> {
+    const path = `/wiki/rest/api/content/${encodeURIComponent(contentId)}/restriction/byOperation`;
+    return (await readSourceOk('confluence', { path }, 'restrictions', PREVIEW_LOG_PREFIX)).body as ConfluenceContentRestrictions;
   }
 
   async fetchAttachments(pageId: string): Promise<ConfluenceAttachment[]> {
@@ -250,4 +336,9 @@ export class ConfluenceClient {
     const path = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
     return `${this.baseUrl}${path}`;
   }
+}
+
+function toPageRecord(facts: Record<string, unknown>, values: Record<string, string>): ConfluencePageRecord {
+  const f = facts as unknown as Omit<ConfluencePageRecord, 'values' | 'type'> & { type: string | null };
+  return { ...f, type: f.type ?? 'page', values };
 }

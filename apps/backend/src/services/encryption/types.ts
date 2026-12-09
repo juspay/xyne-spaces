@@ -106,6 +106,20 @@ export type SealEventTarget =
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
   /**
+   * A migration importer reading its source: the encryption service's `JIRA_TARGET` /
+   * `CONFLUENCE_TARGET` base URL + `path` (with its query), with that target's credentials. The
+   * egress proxy encrypts the answer's text fields for this lane (ids, cursors and timestamps
+   * stay readable); `ingest` opens them for the transformer.
+   */
+  | { type: 'jira' | 'confluence'; path: string; method?: 'GET' | 'POST' }
+  /** The Slack Web API (`path` is the method and its query), with the caller's Slack token (`Bearer xoxb-…` / `xoxp-…`). */
+  | { type: 'slack'; path: string; method?: 'GET' | 'POST'; authorization: string }
+  /**
+   * A file an importer downloads (an attachment, a Slack file's `url_private`), for the egress
+   * proxy's `POST /deliver-file`: it comes back as a file container encrypted for this lane.
+   */
+  | { type: 'source-file'; source: 'jira' | 'confluence' | 'slack'; url: string; authorization?: string }
+  /**
    * Any request the backend makes: its own https URL, method and headers (keys included). The
    * encryption service opens the workspace's sealed values inside the seal; every string of the
    * answer is always encrypted for the lane. https only, never trusted: the egress proxy checks the address and
@@ -138,8 +152,8 @@ export type CanvasRef = {
 
 export type SealEventInput = {
   proxyClient: { role: 'egress'; version: number };
-  /** The request body exactly as the target will receive it. */
-  body: string;
+  /** The request body exactly as the target will receive it; none for a GET. */
+  body?: string;
   /** Whose workspace-DEK values `body` may carry; they are decrypted inside the seal. */
   workspaceId?: string;
   target: SealEventTarget;
@@ -381,6 +395,37 @@ export type ComposeInput = {
 /** Per item: the built value encrypted under the entity's key, or `unchanged` when it equals `current`. */
 export type ComposeItemResult = { unchanged: true } | { unchanged: false; value: string };
 
+/** One request of `ingest`: what to parse, with which parser of @xyne/shared's INGEST_PARSERS. */
+export type IngestRequest = {
+  parser: string;
+  /** Plain values the parser needs (which fields to read), passed as they are. */
+  context?: Record<string, unknown>;
+} & (
+  /** A source's answer as the egress proxy returned it; it may also carry the workspace's DEK ciphertext. */
+  | { input: unknown; file?: never }
+  /**
+   * A file container: the caller's transit container, or one under the workspace storage key.
+   * Every chunk, or with `piece` a run of consecutive chunks of a file read one piece per request
+   * in order (`carry`: what the previous piece's result returned; none for the first).
+   */
+  | { file: { header: string; chunks: FileChunk[] }; piece?: { carry?: string }; input?: never }
+);
+
+export type IngestInput = TransitCaller & {
+  /** Whose DEK the values come back under, and the only workspace whose ciphertext opens. */
+  workspaceId: string;
+  requests: IngestRequest[];
+};
+
+/**
+ * One record to store: `facts` the backend may read (ids, timestamps, names), and `values`, each
+ * ready to write to its column as is: workspace-DEK ciphertext, unless the parser named a column
+ * the workspace stores readable, as its native rows are.
+ */
+export type IngestRecord = { facts: Record<string, unknown>; values: Record<string, string> };
+
+/** `carry`: for a piece that does not end its file, what the next piece passes (workspace-DEK ciphertext). */
+export type IngestResult = { items: IngestRecord[]; carry?: string };
 /**
  * A call Claw makes as a user (/internal/claw/user/...), opened by the encryption service: one
  * transit ciphertext to the pinned Claw key of `{ jwt, iat, payload? }`.
@@ -491,6 +536,14 @@ export interface EncryptionProvider {
    * encrypted (or `unchanged`). The backend never sees the plaintext. One result per item, in order.
    */
   compose(input: ComposeInput): Promise<ComposeItemResult[]>;
+  /**
+   * The records a migration importer stores from what it read, without the backend holding the
+   * text: the encryption service opens each request (an egress-lane answer, the caller's transit
+   * file, or this workspace's ciphertext), the transformer parses it, and each value comes back
+   * as its column's native rows are stored (workspace-DEK ciphertext unless that column is
+   * readable for the workspace), ready to store as-is. One result per request, in order.
+   */
+  ingest(input: IngestInput): Promise<IngestResult[]>;
   /**
    * DEK-to-transit counterpart of encryptResponse: storage ciphertext (ENC:v1|<dekId>|…) in
    * `body` comes back as transit ciphertext (ENC:v1|tk-…|…) for the client of `caller`;

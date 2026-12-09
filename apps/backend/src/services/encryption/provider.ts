@@ -11,6 +11,8 @@ import type {
   FileChunksResult,
   GenerateKeyInput,
   GenerateStorageKeyInput,
+  IngestInput,
+  IngestResult,
   OpenFileChunksInput,
   OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
@@ -106,6 +108,10 @@ const provider: EncryptionProvider = {
 
   async compose(_input: ComposeInput): Promise<ComposeItemResult[]> {
     return unsupported('compose');
+  },
+
+  async ingest(_input: IngestInput): Promise<IngestResult[]> {
+    return unsupported('ingest');
   },
 
   async transformResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {

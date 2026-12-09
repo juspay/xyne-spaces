@@ -13,6 +13,7 @@ import { parseParentMessageMd, resolveConversationAnchorType } from './utils/act
 import { findSlackIdsInText } from './utils/slack/flow.js';
 import { collectShortcodeNames } from './utils/customEmoji.js';
 import { normalizeTextForHash } from './utils/formEntityValueColumns.js';
+import { UNKNOWN_GROUP_MARKER } from './utils/unknownGroupMentions.js';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha2';
 
@@ -92,6 +93,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   threadTypeCitations: g => extractThreadTypeCitations(g.raw),
   duplicateVerdict: g => extractDuplicateVerdict(g.raw),
   messageRef: g => extractMessageRef(g.raw),
+  unknownGroupMention: g => g.raw.includes(UNKNOWN_GROUP_MARKER),
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */

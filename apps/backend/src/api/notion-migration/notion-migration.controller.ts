@@ -3,6 +3,7 @@ import { api } from '@xyne/spec';
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { ContractError, controller, html, type AccessCheck } from '@/framework/api';
 import { logger } from '@/utils/logger';
+import { DirectReadBlockedError, migrationGatewayEnabled } from '@/services/migrationGateway';
 import { NotionApiCollector } from '@/services/notion/notionApiCollector';
 import { notionJobStore } from '@/services/notion/notionJobStore';
 import { runWithContext } from '@/database/tenant/context';
@@ -53,6 +54,9 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
   }
   if (typeof input.query.error === 'string') {
     return html(finishPage('Cancelled', 'Nothing was imported. You can close this tab and go back to Spaces.', false));
+  }
+  if (migrationGatewayEnabled()) {
+    return html(finishPage('Not available', 'Notion import is turned off on this server for now. Nothing was imported.', false), { status: 409 });
   }
   try {
     const { ok, status, token } = await notionTokenRequest(oauth, { grant_type: 'authorization_code', code: input.query.code, redirect_uri: oauth.redirectUri });
@@ -124,6 +128,7 @@ async function checkPersonalToken(raw: unknown, user: { email: string }): Promis
  * the user goes through Notion's consent; the import starts in the OAuth callback with both.
  */
 export const notionCombinedImport = controller(api.notionMigration.combinedImport, { checks: { bodyLimit: bodyLimit(16 * 1024) } }, async (input) => {
+  if (migrationGatewayEnabled()) throw new ContractError(409, { error: 'NOTION_IMPORT_BLOCKED', message: new DirectReadBlockedError('Notion import').message });
   const oauth = oauthConfig();
   if (!oauth) throw new ContractError(503, { error: 'NOTION_OAUTH_NOT_CONFIGURED', message: 'Notion sign-in is not set up on this server.' });
   const user = input.user!;

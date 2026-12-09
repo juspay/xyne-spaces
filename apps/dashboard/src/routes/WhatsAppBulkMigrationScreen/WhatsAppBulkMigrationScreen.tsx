@@ -11,7 +11,6 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
-import axios from 'axios';
 import { ChannelScopeType } from '@xyne/shared';
 import { toast } from 'sonner';
 import { useAllChannels } from '../../hooks/useChannels';
@@ -28,14 +27,17 @@ import Textarea from '../../components/ui/Textarea/Textarea';
 import { EntitySelector } from '../../components/ui/EntitySelector/EntitySelector';
 import type { SelectorOption } from '../../components/ui/EntitySelector/EntitySelector.types';
 import {
+  mergeMappings,
+  parseMappingCsv,
   whatsAppMigrationService,
   type WhatsAppBulkStartedJob,
-  type WhatsAppBulkStagedFile,
   type WhatsAppBulkValidationResult,
   type WhatsAppImportSourceSummary,
   type WhatsAppMigrationJobProgress,
+  type WhatsAppNameEmailMapping,
   type WhatsAppPurgeImportResponse,
 } from '../../services/WhatsAppMigration/whatsAppMigrationService';
+import { migrationErrorMessage } from '../../services/clients/migrationApi';
 import { usePageCoverage, watchShown } from '../../hooks/usePageCoverage';
 
 type MappingEntry = {
@@ -137,6 +139,8 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [hasPreviewPassed, setHasPreviewPassed] = useState(false);
+  /** Progress of staging or of the server reading the chats, shown by the actions. */
+  const [stagingNote, setStagingNote] = useState<string | null>(null);
 
   const availableChannels = useMemo(
     () =>
@@ -235,9 +239,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
         }
       } catch (error) {
         if (cancelled) return;
-        toast.error(
-          error instanceof Error ? error.message : 'Failed to fetch bulk migration status',
-        );
+        toast.error(migrationErrorMessage(error, 'Failed to fetch bulk migration status'));
       }
     };
 
@@ -276,7 +278,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       })
       .catch(error => {
         if (cancelled) return;
-        toast.error(error instanceof Error ? error.message : 'Failed to load imported sources');
+        toast.error(migrationErrorMessage(error, 'Failed to load imported sources'));
       })
       .finally(() => {
         if (!cancelled) setIsSourcesLoading(false);
@@ -287,33 +289,50 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
     };
   }, [deleteTargetChannelId]);
 
+  /** The mappings from the textarea and the CSV file, read here. */
+  const readMappings = async (): Promise<WhatsAppNameEmailMapping[]> =>
+    mergeMappings(
+      parseMappings(mappingsInput),
+      mappingCsvFile ? parseMappingCsv(await mappingCsvFile.text()) : [],
+    );
+
+  const jobsOf = (current: BulkRow[]) =>
+    current.map(row => ({ stagedFileId: row.stagedFileId, targetChannelId: row.targetChannelId }));
+
   const handleStage = async (): Promise<void> => {
     if (!canStage) return;
 
-    const payload = new FormData();
-    archiveFiles.forEach(file => payload.append('archives', file));
-
     setIsStaging(true);
+    const staged: BulkRow[] = [];
     try {
-      const stagedFiles = await whatsAppMigrationService.stageBulkArchives(payload);
-      setRows(
-        stagedFiles.map((file: WhatsAppBulkStagedFile) => ({
+      // Each archive is opened here and its files uploaded encrypted, one archive after another.
+      for (const [index, archive] of archiveFiles.entries()) {
+        const file = await whatsAppMigrationService.stageExport(
+          archive,
+          ({ filesDone, filesTotal }) =>
+            setStagingNote(
+              `Archive ${index + 1} of ${archiveFiles.length}: ${filesDone} of ${filesTotal} files uploaded`,
+            ),
+        );
+        staged.push({
           stagedFileId: file.stagedFileId,
-          originalName: file.originalName,
+          originalName: archive.name,
           gcsPath: file.gcsPath,
-          size: file.size,
+          size: archive.size,
           targetValue: '',
           targetChannelId: '',
           validation: null,
-        })),
-      );
+        });
+      }
+      toast.success(`Staged ${staged.length} WhatsApp zip file(s)`);
+    } catch (error) {
+      toast.error(migrationErrorMessage(error, 'Failed to stage WhatsApp archives'));
+    } finally {
+      setRows(staged);
       setStartedJobs([]);
       setJobProgressMap({});
       setHasPreviewPassed(false);
-      toast.success(`Staged ${stagedFiles.length} WhatsApp zip file(s)`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to stage WhatsApp archives');
-    } finally {
+      setStagingNote(null);
       setIsStaging(false);
     }
   };
@@ -321,46 +340,44 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
   const handlePreview = async (): Promise<void> => {
     if (!canPreview) return;
 
-    const payload = new FormData();
-    payload.append(
-      'jobs',
-      JSON.stringify(
-        rows.map(row => ({
-          stagedFileId: row.stagedFileId,
-          targetChannelId: row.targetChannelId,
-        })),
-      ),
-    );
-
-    const mappings = parseMappings(mappingsInput);
-    if (mappings.length > 0) {
-      payload.append('mappingJson', JSON.stringify(mappings));
-    }
-    if (mappingCsvFile) {
-      payload.append('mappingFile', mappingCsvFile);
-    }
-
     setIsPreviewing(true);
     try {
-      const validationResults = await whatsAppMigrationService.previewBulkMigration(payload);
+      const validationResults = await whatsAppMigrationService.previewBulkWhenRead(
+        { jobs: jobsOf(rows), mappings: await readMappings() },
+        results => {
+          const read = results.filter(result => result.status !== 'reading').length;
+          setStagingNote(`Reading the chats: ${read} of ${results.length} done`);
+        },
+      );
       const validationById = new Map(
         validationResults.map(result => [result.stagedFileId, result.preview]),
       );
-      const unresolved = validationResults.filter(
-        result => result.preview.unresolvedNames.length > 0,
-      );
-
       setRows(current =>
-        current.map(row => ({
-          ...row,
-          validation: validationById.get(row.stagedFileId) || null,
-        })),
+        current.map(row => ({ ...row, validation: validationById.get(row.stagedFileId) || null })),
       );
 
+      const nameOf = (stagedFileId: string) =>
+        rows.find(row => row.stagedFileId === stagedFileId)?.originalName ?? stagedFileId;
+      const failed = validationResults.filter(result => result.status === 'failed');
+      if (failed.length > 0) {
+        setHasPreviewPassed(false);
+        toast.error('Some chats could not be read', {
+          description: failed
+            .map(result => `${nameOf(result.stagedFileId)}: ${result.error}`)
+            .join(' | '),
+        });
+        return;
+      }
+      const unresolved = validationResults.filter(
+        result => (result.preview?.unresolvedNames.length ?? 0) > 0,
+      );
       if (unresolved.length > 0) {
         setHasPreviewPassed(false);
         const unresolvedSummary = unresolved
-          .map(result => `${result.originalName}: ${result.preview.unresolvedNames.join(', ')}`)
+          .map(
+            result =>
+              `${nameOf(result.stagedFileId)}: ${result.preview!.unresolvedNames.join(', ')}`,
+          )
           .join(' | ');
         toast.error('Bulk preview found unresolved participants', {
           description: unresolvedSummary,
@@ -372,10 +389,9 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       toast.success('Bulk preview passed');
     } catch (error) {
       setHasPreviewPassed(false);
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to preview WhatsApp bulk migration',
-      );
+      toast.error(migrationErrorMessage(error, 'Failed to preview WhatsApp bulk migration'));
     } finally {
+      setStagingNote(null);
       setIsPreviewing(false);
     }
   };
@@ -383,66 +399,18 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
   const handleStart = async (): Promise<void> => {
     if (!canStart) return;
 
-    const payload = new FormData();
-    payload.append(
-      'jobs',
-      JSON.stringify(
-        rows.map(row => ({
-          stagedFileId: row.stagedFileId,
-          targetChannelId: row.targetChannelId,
-        })),
-      ),
-    );
-
-    const mappings = parseMappings(mappingsInput);
-    if (mappings.length > 0) {
-      payload.append('mappingJson', JSON.stringify(mappings));
-    }
-    if (mappingCsvFile) {
-      payload.append('mappingFile', mappingCsvFile);
-    }
-
     setIsStarting(true);
     try {
-      const jobs = await whatsAppMigrationService.startBulkMigration(payload);
+      const jobs = await whatsAppMigrationService.startBulkMigration({
+        jobs: jobsOf(rows),
+        mappings: await readMappings(),
+      });
       setStartedJobs(jobs);
       setJobProgressMap({});
       toast.success('WhatsApp bulk migration started');
     } catch (error) {
-      if (axios.isAxiosError(error)) {
-        const validationResults = (
-          error.response?.data as
-            | { data?: { validationResults?: WhatsAppBulkValidationResult[] } }
-            | undefined
-        )?.data?.validationResults;
-
-        if (validationResults && validationResults.length > 0) {
-          const validationById = new Map(
-            validationResults.map(result => [result.stagedFileId, result.preview]),
-          );
-
-          setRows(current =>
-            current.map(row => ({
-              ...row,
-              validation: validationById.get(row.stagedFileId) || null,
-            })),
-          );
-          setHasPreviewPassed(false);
-
-          const unresolvedSummary = validationResults
-            .filter(result => result.preview.unresolvedNames.length > 0)
-            .map(result => `${result.originalName}: ${result.preview.unresolvedNames.join(', ')}`)
-            .join(' | ');
-
-          toast.error('Resolve WhatsApp participants before starting bulk migration', {
-            description: unresolvedSummary,
-          });
-          return;
-        }
-      }
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to start WhatsApp bulk migration',
-      );
+      setHasPreviewPassed(false);
+      toast.error(migrationErrorMessage(error, 'Failed to start WhatsApp bulk migration'));
     } finally {
       setIsStarting(false);
     }
@@ -455,7 +423,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       const result = await whatsAppMigrationService.listSources(deleteTargetChannelId);
       setImportSources(result);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to refresh imported sources');
+      toast.error(migrationErrorMessage(error, 'Failed to refresh imported sources'));
     } finally {
       setIsSourcesLoading(false);
     }
@@ -477,7 +445,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       setPurgePreview(result);
       toast.success('Delete preview ready');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to preview delete');
+      toast.error(migrationErrorMessage(error, 'Failed to preview delete'));
     } finally {
       setIsPurgeLoading(false);
     }
@@ -506,7 +474,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       await refreshSources();
       toast.success('Imported WhatsApp messages deleted');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to delete imported messages');
+      toast.error(migrationErrorMessage(error, 'Failed to delete imported messages'));
     } finally {
       setIsPurgeLoading(false);
     }
@@ -629,6 +597,9 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
                       {isStaging ? 'Staging…' : 'Stage Archives'}
                     </Button>
                   </div>
+                  {stagingNote ? (
+                    <p className='mt-2 text-xs text-muted-foreground'>{stagingNote}</p>
+                  ) : null}
                   {archiveFiles.length > 0 && (
                     <div className='mt-4 rounded-2xl border border-border/70 bg-background/70 p-3'>
                       <p className='text-xs font-medium text-foreground'>

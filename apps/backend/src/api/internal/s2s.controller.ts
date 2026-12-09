@@ -1,5 +1,5 @@
-import { runComposeTemplate, runExtractors } from '@xyne/transform';
-import { isComposeTemplateName } from '@xyne/spec';
+import { runComposeTemplate, runExtractors, runIngestParser } from '@xyne/transform';
+import { isComposeTemplateName, isIngestParserName, type IngestResult } from '@xyne/spec';
 import { api, EXTRACTORS, type ExtractorName } from '@xyne/spec';
 import type { ZodError } from 'zod';
 import { ChatController } from '@/apps/controllers/chatController';
@@ -66,8 +66,7 @@ export const internalReactAsUser = controller(api.internal.reactAsUser, options,
 // The encryption service's EXTRACTOR_URL (XYNE-67075): it decrypts, then sends the plaintext here
 // for @xyne/transform to extract facts (transform-request for client-encrypted writes, derive-facts
 // for tx.read / readFacts) or compose a value, and encrypts what comes back. Prod and the local
-// merged stack use these routes; client-encrypted writes need them. The private
-// apps/encryption-extractor serves the same API from the same package and could stand in for them.
+// merged stack use these routes; client-encrypted writes and the migration gateway's ingest need them.
 const knownExtractors = new Set<string>(EXTRACTORS);
 const isExtractItem = (item: unknown): item is { text: string; extractors: ExtractorName[] } => {
   const { text, extractors } = (item ?? {}) as { text?: unknown; extractors?: unknown };
@@ -145,6 +144,35 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
       throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: ${message}`, index });
     }
     results.push(template === 'callSummary' || template === 'canvasMarkdown' ? await withLiveDocUpdate(built, inputs) : built);
+  }
+  return { results };
+});
+
+/**
+ * POST /internal/content/ingest-batch: the transformer the encryption service calls for the
+ * migration gateway's `ingest`, with what an importer read (a source page or an uploaded file)
+ * already decrypted. `{ items: [{ parser, input, context }] }` → `{ results: [{ items: [{ facts,
+ * values }], state? } per item, in order] }`; the service encrypts the values before the
+ * importer sees them. A bad item fails the whole call, naming its `index` and parser, never a
+ * value: a validation message can quote the input.
+ */
+export const internalContentIngestBatch = controller(api.internal.contentIngestBatch, options, async ({ body }) => {
+  const { items } = (body ?? {}) as { items?: unknown };
+  if (!Array.isArray(items)) {
+    throw new ContractError(400, { error: 'Bad request', message: 'items must be an array' });
+  }
+  const results: IngestResult[] = [];
+  for (const [index, item] of items.entries()) {
+    const { parser, input, context } = (item ?? {}) as { parser?: unknown; input?: unknown; context?: unknown };
+    if (!isIngestParserName(parser)) {
+      throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: unknown ingest parser`, index });
+    }
+    try {
+      // runIngestParser checks the context and its own result against the parser's rules.
+      results.push(runIngestParser(parser, input, context));
+    } catch {
+      throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: input does not match parser ${parser}`, index });
+    }
   }
   return { results };
 });

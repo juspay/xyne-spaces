@@ -120,6 +120,17 @@ export function extractMentionedUserIdsFromContent(content?: string | null): str
   return [...new Set(userIds)];
 }
 
+/**
+ * A message's content as its column stores it (ciphertext with database encryption on), built by
+ * the encryption service (an import's compose template), so the service never reads it: custom
+ * emojis and the guest mention rule are already applied, the users it mentions come with it, and
+ * the conversation's snapshots of it (initial_message_md, parent_message_md) are composed.
+ */
+export interface StoredMessageContent {
+  content: string;
+  mentionedUserIds: string[];
+}
+
 export interface CreateConversationWithMessageParams {
   channelId: string;
   userId: string;
@@ -141,6 +152,8 @@ export interface CreateConversationWithMessageParams {
   emitsMessageReceivedViaSideEffects?: boolean;
   /** Slack migration import: with FILE_CONTENT_ENABLED=false, attachment Vespa feeds are downgraded to metadata-only. */
   isMigrationImport?: boolean;
+  /** Content as stored, in place of `content` (see StoredMessageContent). */
+  storedContent?: StoredMessageContent;
 }
 
 export interface AddMessageToConversationParams {
@@ -166,6 +179,8 @@ export interface AddMessageToConversationParams {
   emitsMessageReceivedViaSideEffects?: boolean;
   /** Slack migration import: with FILE_CONTENT_ENABLED=false, attachment Vespa feeds are downgraded to metadata-only. */
   isMigrationImport?: boolean;
+  /** Content as stored, in place of `content` (see StoredMessageContent). */
+  storedContent?: StoredMessageContent;
 }
 
 export interface UpdateMessageParams {
@@ -474,6 +489,7 @@ export class ConversationService {
       suppressAutomations = false,
       emitsMessageReceivedViaSideEffects = false,
       isMigrationImport = false,
+      storedContent,
     } = params;
 
     // Check if channel exists
@@ -520,11 +536,13 @@ export class ConversationService {
     // Read once: the guest check and the author's participation below both need it.
     const sender = await this.userRepository.findById(userId);
     const sealed =
-      content instanceof UnreadableString
+      !storedContent && content instanceof UnreadableString
         ? await this.prepareSealedContent(content, sender?.role, channelId, channel.workspaceId)
         : null;
-    const messageContent: string | UnreadableString =
-      sealed?.content ??
+    // An import's content is as stored (sealed already): written as it is, its mentions known.
+    const messageContent: string | UnreadableString = storedContent
+      ? UnreadableString.make(storedContent.content)
+      : sealed?.content ??
       (await this.guestSafeContent(
         sender?.role,
         channelId,
@@ -613,8 +631,9 @@ export class ConversationService {
       );
     }
 
-    const mentionedUserIds =
-      typeof messageContent === 'string' ? extractMentionedUserIdsFromContent(messageContent) : (sealed?.mentionedUserIds ?? []);
+    const mentionedUserIds = storedContent
+      ? storedContent.mentionedUserIds
+      : typeof messageContent === 'string' ? extractMentionedUserIdsFromContent(messageContent) : (sealed?.mentionedUserIds ?? []);
     for (const userId of mentionedUserIds) {
       if (await this.userRepository.findById(userId)) {
         await this.conversationParticipantRepository.createOrUpdateConversationParticipant(
@@ -677,6 +696,7 @@ export class ConversationService {
 
     if (
       !suppressAutomations &&
+      !storedContent &&
       !isBot &&
       message.msgType === MessageType.USER &&
       channel.workspaceId &&
@@ -773,6 +793,7 @@ export class ConversationService {
       suppressAutomations = false,
       emitsMessageReceivedViaSideEffects = false,
       isMigrationImport = false,
+      storedContent,
     } = params;
 
     const conversation = await this.conversationRepository.findById(conversationId);
@@ -827,11 +848,13 @@ export class ConversationService {
     const sender = await this.userRepository.findById(userId);
     const sealedWorkspaceId = channel?.workspaceId ?? conversation.workspaceId;
     const sealed =
-      content instanceof UnreadableString
+      !storedContent && content instanceof UnreadableString
         ? await this.prepareSealedContent(content, sender?.role, conversation.channelId, sealedWorkspaceId)
         : null;
-    const messageContent: string | UnreadableString =
-      sealed?.content ??
+    // An import's content is as stored (sealed already): written as it is, its mentions known.
+    const messageContent: string | UnreadableString = storedContent
+      ? UnreadableString.make(storedContent.content)
+      : sealed?.content ??
       (await this.guestSafeContent(
         sender?.role,
         conversation.channelId,
@@ -865,8 +888,9 @@ export class ConversationService {
       );
     }
 
-    const mentionedUserIds =
-      typeof messageContent === 'string' ? extractMentionedUserIdsFromContent(messageContent) : (sealed?.mentionedUserIds ?? []);
+    const mentionedUserIds = storedContent
+      ? storedContent.mentionedUserIds
+      : typeof messageContent === 'string' ? extractMentionedUserIdsFromContent(messageContent) : (sealed?.mentionedUserIds ?? []);
     for (const userId of mentionedUserIds) {
       if (
         (await this.userRepository.findById(userId)) &&
@@ -933,6 +957,7 @@ export class ConversationService {
 
     if (
       !suppressAutomations &&
+      !storedContent &&
       !isBot &&
       message.msgType === MessageType.USER &&
       channel?.workspaceId &&

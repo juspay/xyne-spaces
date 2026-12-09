@@ -7,7 +7,7 @@ What the inputs and facts are is declared in `@xyne/spec`.
 ## Where it runs
 
 - **Client encryption on** (prod): the encryption service decrypts, calls the backend's
-  `/internal/content/{extract,extract-batch,compose-batch}` routes, which run this code, then
+  `/internal/content/{extract,extract-batch,compose-batch,ingest-batch}` routes, which run this code, then
   encrypts the result.
 - **Client encryption off** (the public repo alone): the backend runs it in-process.
 

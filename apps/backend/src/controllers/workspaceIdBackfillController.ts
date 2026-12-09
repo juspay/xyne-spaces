@@ -1,7 +1,7 @@
-import { Request, Response } from 'express';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { ApiResponse } from '@/types/express';
+import { ContractError, controller } from '@/framework/api';
 
 const TAG = '[WorkspaceIdBackfill]';
 
@@ -267,9 +267,9 @@ export class WorkspaceIdBackfillController {
     return summary;
   }
 
-  static async triggerBackfill(req: Request, res: Response<ApiResponse>): Promise<void> {
+  static triggerBackfill = controller(api.migration.cleanup.workspaceIdBackfill, async ({ body }) => {
     try {
-      const options = WorkspaceIdBackfillController.buildOptions(req.body);
+      const options = WorkspaceIdBackfillController.buildOptions(body);
       logger.info(`${TAG} Starting backfill`, options);
 
       const summary: BackfillSummary = {
@@ -289,19 +289,19 @@ export class WorkspaceIdBackfillController {
       }
 
 
-      res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         message: options.dryRun ? 'Dry run completed' : 'Backfill completed',
         data: { options, summary },
         timestamp: new Date().toISOString(),
-      });
+      };
     } catch (error) {
       logger.error(`${TAG} Error during backfill:`, error);
-      res.status(500).json({
+      throw new ContractError(500, {
         success: false,
         error: error instanceof Error ? error.message : 'Failed to run workspaceId backfill',
         timestamp: new Date().toISOString(),
       });
     }
-  }
+  });
 }

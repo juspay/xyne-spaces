@@ -19,6 +19,8 @@ export function moveJiraProjectBoardTx(batch: { ticketId: string; stageName: str
           updatedBy: actorUserId,
           updatedAt: now,
         },
+        // Nothing of the row is needed back: returning it would read its encrypted description.
+        select: { id: true },
       });
     }
   });

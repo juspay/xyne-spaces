@@ -202,6 +202,7 @@ const envSchema = Joi.object({
   ENABLE_INSTAGRAM_REFRESH_WORKER: Joi.boolean().default(false),
   SLACK_SIGNING_SECRET: Joi.string().allow('').default(''), // Slack signing secret for request verification
   SLACK_MIGRATION_APPROVALS: Joi.string().allow('').default(''), // Comma-separated list of approved Slack user IDs
+  SLACK_MIGRATION_ADMIN_GROUP_ID: Joi.string().allow('').default('cml9ekof80268qqgsz9de3m6d'), // Xyne user group whose members may also run the Slack migration commands (default: production's "Slack Migration Admins"; '' for none)
   SLACK_IGNORED_BOT_IDS: Joi.string().allow('').default(''), // Comma-separated list of bot IDs to exclude from migration
   SLACK_MIGRATION_FINAL_MESSAGE: Joi.string().allow('').default(''), // Custom message appended to the final migration notification
   SLACK_MIGRATION_LOG_CHANNEL_ID: Joi.string().allow('').default(''), // Slack channel ID for migration progress/error logs (defaults to #slack-migration-update)
@@ -663,6 +664,11 @@ const envSchema = Joi.object({
   // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
   // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
   DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
+  // Migration importers (Jira, Confluence, Slack) read their sources through the egress proxy and
+  // hand what they read to the encryption service's ingest, so the backend never holds the text
+  // (needs TRANSIT_PROXY_EGRESS_URL). Applies only with API_CLIENT_ENCRYPTION_ENABLED: without
+  // the encryption service, importers read their sources directly, as before.
+  MIGRATION_GATEWAY_ENABLED: Joi.boolean().default(true),
   // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
   // mints for an agent run (empty: none is minted); the encryption service verifies it with the same
   // secret when it opens a call's envelope. It is valid for CLAW_USER_JWT_TTL_SECONDS (15 minutes
@@ -801,9 +807,9 @@ const envSchema = Joi.object({
   // 'enforce' blocks it. Start in shadow, switch to enforce once the logs are clean.
   UPLOAD_ARCHIVE_SCREENING: Joi.string().valid('shadow', 'enforce').default('shadow'),
   SDK_API_ENABLED: Joi.boolean().default(false),
-  // Migration routes (/api/migration/* and the /migrate/api/migration/* alias):
-  // Slack/Jira/WhatsApp/Confluence migration, cleanup, backfills. Off by default:
-  // the router is not mounted at all unless this is true.
+  // Migration routes (/api/migration/*): Slack/Jira/WhatsApp/Confluence migration,
+  // cleanup, backfills. Off by default: they are not mounted at all unless this is true
+  // (in production, only on the migration server).
   MIGRATION_ROUTES_ENABLED: Joi.boolean().default(false),
   // Continuous CPU + heap profiling pushed to Grafana Pyroscope. Off by default;
   // needs PYROSCOPE_SERVER_ADDRESS (e.g. http://localhost:4040) to do anything.
@@ -1002,6 +1008,10 @@ export const config = {
   migrationRoutes: {
     /** Master switch. The /api/migration router is not mounted at all when false. */
     enabled: envVars.MIGRATION_ROUTES_ENABLED,
+  },
+  migrationGateway: {
+    /** Importers read through the egress proxy and ingest (see MIGRATION_GATEWAY_ENABLED). */
+    enabled: (envVars.MIGRATION_GATEWAY_ENABLED as boolean) && (envVars.API_CLIENT_ENCRYPTION_ENABLED as boolean),
   },
   sdk: {
     /** Master switch. The router is not mounted at all when false. */
@@ -1219,6 +1229,7 @@ export const config = {
         .map((id: string) => id.trim())
         .filter(Boolean)
     : [],
+  slackMigrationAdminGroupId: envVars.SLACK_MIGRATION_ADMIN_GROUP_ID as string,
   slackIgnoredBotIds: envVars.SLACK_IGNORED_BOT_IDS
     ? envVars.SLACK_IGNORED_BOT_IDS.split(',')
         .map((id: string) => id.trim())

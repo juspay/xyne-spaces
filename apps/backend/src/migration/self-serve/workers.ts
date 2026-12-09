@@ -6,6 +6,7 @@ import { MigrationQueues, queueFor } from './queues';
 import { SlackMigrationEngine, type CollectedConversation, type DirUser } from './engine';
 import { MigrationJob, MigrationStatus, MigrationType, QueueName } from './types';
 import { getMigrationRuntimeConfig } from './migrationRuntimeConfig';
+import { migrationGatewayEnabled } from '@/services/migrationGateway';
 
 const HEARTBEAT_MS = 15_000;
 const RECONCILE_EVERY_MS = 60_000;
@@ -225,6 +226,10 @@ export class MigrationWorkers {
     const token = this.engine.decryptToken(job);
     await this.store.update(job.id, { status: MigrationStatus.COLLECTING });
     logger.info('[SlackMigration] collection started', { id: job.id, type: job.type });
+    const target = await this.engine.collectTarget(job);
+    // A collection begun before the gateway's dump format holds raw messages: with the gateway on, every
+    // conversation is collected again (its base dump rewritten) rather than resumed.
+    const recollectAll = migrationGatewayEnabled() && !(await this.engine.dumpFormatCurrent(job.gcsPrefix));
 
     let conversations;
     let directory: Record<string, DirUser> = {};
@@ -235,6 +240,7 @@ export class MigrationWorkers {
       await this.store.update(job.id, { checkpoint: { ...job.checkpoint, totalConversations: conversations.length } });
       logger.info('[SlackMigration] reusing existing collection plan (resume)', { id: job.id, conversations: conversations.length });
     } else {
+      await this.engine.markDumpFormat(job.gcsPrefix); // a fresh collection writes only the gateway's format
       directory = await this.engine.collectDirectory(token, job.gcsPrefix);
       await this.store.markProgress(job.id).catch(() => undefined);
       await this.engine.collectUsergroups(token, job.gcsPrefix);
@@ -246,7 +252,13 @@ export class MigrationWorkers {
       logger.info('[SlackMigration] collection plan ready', { id: job.id, users: Object.keys(directory).length, conversations: conversations.length });
     }
 
-    const done = new Set(job.checkpoint.collectedConversationIds);
+    if (recollectAll) {
+      // The checkpoint names conversations dumped raw: start it (and its counts) over before marking the format, so a
+      // resume after a crash trusts only the conversations this pass rewrote.
+      await this.store.update(job.id, { checkpoint: { ...job.checkpoint, collectedConversationIds: [] }, stats: { conversations: 0, messages: 0 } });
+      await this.engine.markDumpFormat(job.gcsPrefix);
+    }
+    const done = new Set(recollectAll ? [] : job.checkpoint.collectedConversationIds);
     const cursors = await this.engine.readCursors(job.gcsPrefix); // per-conversation last-collected ts → the delta cursor for refresh
     const PROGRESS_EVERY = 25;
     let collected = 0, messages = 0, skipped = 0, truncated = 0;
@@ -271,8 +283,9 @@ export class MigrationWorkers {
       }
       if (done.has(conv.id)) continue;
       if (conv.isEmpty) { await this.store.addCollected(job.id, conv.id, 0); collected += 1; continue; } // Slack says no messages ever → skip the history call
+      if (recollectAll) await this.engine.dropConversationSnapshots(job.gcsPrefix, conv.id);
       const result = await this.engine.collectConversation(
-        token, conv, job.gcsPrefix, job.channelInput?.startDate,
+        token, conv, target, job.channelInput?.startDate,
         isChannel
           ? (p) => this.store.setChannelProgress(job.id, { messages: p.messages, start: windowStart, end: p.newestTs, through: p.oldestTs })
           : () => this.store.markProgress(job.id), // DMs: per-page progress signal so the stall watchdog isn't tripped mid-conversation
@@ -286,7 +299,7 @@ export class MigrationWorkers {
         continue;
       }
       await this.store.addCollected(job.id, conv.id, isChannel ? 0 : result.messages); // channel count already live via setChannelProgress
-      await this.engine.collectConversationResources(token, conv.id, job.gcsPrefix).catch(() => undefined); // bookmarks/links/canvases
+      await this.engine.collectConversationResources(token, conv.id, target).catch(() => undefined); // bookmarks/links/canvases
       if (result.newestTs > 0) cursors[conv.id] = result.newestTs; // remember the newest ts so refresh only fetches the delta
       collected += 1;
       messages += result.messages;
@@ -323,6 +336,12 @@ export class MigrationWorkers {
     // Keep refreshRequested set through the run so an orphaned refresh (pod died) is re-dispatched as a refresh, not a collect.
     await this.store.update(job.id, { status: MigrationStatus.REFRESHING });
     logger.info('[SlackMigration] refresh started', { id: job.id, type: job.type });
+    const target = await this.engine.collectTarget(job);
+    // A collection from before the gateway's dump format can't be ingested with the gateway on: this refresh collects
+    // every conversation again in full (base dump rewritten, old snapshots dropped) instead of a delta.
+    // The format is marked only once every conversation is rewritten, so a refresh that stops midway runs in full again.
+    const recollectAll = migrationGatewayEnabled() && !(await this.engine.dumpFormatCurrent(job.gcsPrefix));
+    if (recollectAll) logger.info('[SlackMigration] refresh collects again in full: the collection predates the gateway format', { id: job.id });
 
     const existing = await this.engine.readManifest(job.gcsPrefix).catch(() => [] as CollectedConversation[]);
     const current = await this.engine.listConversations(token, job.type, job.channelInput);
@@ -346,31 +365,37 @@ export class MigrationWorkers {
     for (const [i, conv] of merged.entries()) {
       if (await this.store.isStopRequested(job.id)) return void this.store.update(job.id, { status: MigrationStatus.STOPPED });
       if ((i + 1) % 10 === 0 || i + 1 === merged.length) await this.store.update(job.id, { refreshDone: i + 1 });
-      if (freshEmpty.get(conv.id) === true) continue; // Slack says still no messages ever → nothing to refresh, skip the history call
+      // Slack says still no messages ever → nothing to refresh, skip the history call (unless its raw dump must be rewritten).
+      if (freshEmpty.get(conv.id) === true && !recollectAll) continue;
       const isNew = !knownIds.has(conv.id);
-      // Existing conv → delta snapshot from its cursor; new conv → full collect into base (sinceTs 0).
-      const destPath = isNew ? undefined : this.engine.conversationRefreshPath(job.gcsPrefix, conv.id, runTs);
-      const sinceTs = isNew ? 0 : (cursors[conv.id] ?? 0);
+      const full = isNew || recollectAll;
+      if (recollectAll && !isNew) await this.engine.dropConversationSnapshots(job.gcsPrefix, conv.id);
+      // Existing conv → delta snapshot from its cursor; new conv (or a full re-collect) → full collect into base (sinceTs 0).
+      const destPath = full ? undefined : this.engine.conversationRefreshPath(job.gcsPrefix, conv.id, runTs);
+      const sinceTs = full ? 0 : (cursors[conv.id] ?? 0);
       const result = await this.engine.collectConversation(
-        token, conv, job.gcsPrefix, job.channelInput?.startDate,
+        token, conv, target, job.channelInput?.startDate,
         isChannel
           ? (p) => this.store.setChannelProgress(job.id, { messages: p.messages, start: windowStart, end: p.newestTs, through: p.oldestTs })
           : () => this.store.markProgress(job.id),
         destPath, sinceTs,
       );
       if (result.outcome === 'skipped') {
-        if (!isNew) continue; // existing conv now inaccessible: keep what we have, don't record a new issue
+        // Existing conv now inaccessible: keep what we have, don't record a new issue. On a full re-collect what we had was
+        // a raw dump, now replaced by an empty one, so the conversation is lost and that is an issue.
+        if (!isNew && !recollectAll) continue;
         await this.store.addIssue(job.id, { conversationId: conv.id, label: labelFor(conv), kind: 'skipped', reason: result.reason ?? 'Inaccessible on Slack.' });
         continue;
       }
       if (result.newestTs > 0) cursors[conv.id] = Math.max(cursors[conv.id] ?? 0, result.newestTs);
-      await this.engine.collectConversationResources(token, conv.id, job.gcsPrefix).catch(() => undefined); // re-collect bookmarks/links/canvases
+      await this.engine.collectConversationResources(token, conv.id, target).catch(() => undefined); // re-collect bookmarks/links/canvases
       newMessages += result.messages;
       if (result.messages > 0) refreshedConvs += 1;
       if (isNew) { newConvs += 1; await this.store.addCollected(job.id, conv.id, isChannel ? 0 : result.messages); }
     }
 
     await this.engine.writeCursors(job.gcsPrefix, cursors).catch(() => undefined);
+    if (recollectAll) await this.engine.markDumpFormat(job.gcsPrefix);
     await this.store.update(job.id, {
       status: MigrationStatus.AWAITING_APPROVAL, refreshRequested: false, lastRefreshedAt: Date.now(), refreshCount: (job.refreshCount ?? 0) + 1,
       checkpoint: { ...job.checkpoint, totalConversations: merged.length },

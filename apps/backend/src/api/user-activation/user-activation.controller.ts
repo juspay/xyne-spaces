@@ -1,16 +1,19 @@
 import { api } from '@xyne/spec';
 import type { UserStatus } from '@xyne/shared';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, type Reply } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 import { userActivationService } from '@/services/userActivationService';
 import { logger } from '@/utils/logger';
 
 /** Bulk activate / deactivate users (UserActivationController before), in the caller's workspace only. */
 
+type UpdateInput = { body: { userIds: string[]; status: string }; user: AuthenticatedUser | undefined };
+
 /**
- * POST /user-activation: 200 when every user was updated, 207 when some were, 422 when none
- * were; the body always says which succeeded and which failed.
+ * 200 when every user was updated, 207 when some were, 422 when none were; the body always says
+ * which succeeded and which failed.
  */
-export const bulkUpdateUserStatus = controller(api.userActivation.update, async (input, reply) => {
+async function updateUserStatuses(input: UpdateInput, reply: Reply) {
   try {
     const { userIds, status } = input.body;
     // A USERS admin may change users of their own workspace only.
@@ -38,4 +41,10 @@ export const bulkUpdateUserStatus = controller(api.userActivation.update, async 
     logger.error('Error in bulkUpdateUserStatus:', error);
     throw new ContractError(500, { error: 'Internal Server Error', message: 'An error occurred while updating user statuses' });
   }
-});
+}
+
+/** POST /user-activation */
+export const bulkUpdateUserStatus = controller(api.userActivation.update, updateUserStatuses);
+
+/** POST /migration/user-activation: the same, where migration routes are on. */
+export const migrationBulkUpdateUserStatus = controller(api.migration.userActivation.update, updateUserStatuses);

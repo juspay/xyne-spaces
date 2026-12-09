@@ -25,6 +25,7 @@ import crypto from 'crypto';
 import fs from 'fs/promises';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { refuseDirectRead } from '@/services/migrationGateway';
 import { escapeHtml as esc } from '@/utils/htmlEscape';
 import { runWithContext } from '@/database/tenant/context';
 import { NOTION_VERSION, NotionApiCollector, NotionAuthError, type NotionCollectResult, type NotionTokenSource } from '@/services/notion/notionApiCollector';
@@ -309,6 +310,8 @@ async function collectAndStage(job: ImportJob, read: () => Promise<NotionCollect
 
 export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<void> {
   try {
+    // The staged pages are plaintext read straight from Notion: refused while the migration gateway is on.
+    refuseDirectRead('Notion import');
     job.status = 'ingesting';
     await persist(job, true);
     await withHeartbeat(job, async () => {

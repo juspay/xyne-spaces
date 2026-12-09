@@ -32,6 +32,7 @@ export {
   extractUserMentions,
   extractGroupMentions,
   extractAllMentions,
+  keepMentionsWithin,
   stripCodeRegions,
 } from './mentionParser.js';
 export {

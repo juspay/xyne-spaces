@@ -98,6 +98,7 @@ import { ysweet } from './ysweet/index.js';
 import { formFieldValues } from './form-field-values/index.js';
 import { officeConversion } from './office-conversion/index.js';
 import { flow } from './flow/index.js';
+import { migration } from './migration/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -203,6 +204,7 @@ export const api = route('', {
   formFieldValues,
   officeConversion,
   flow,
+  migration,
 });
 
 /**
@@ -606,6 +608,7 @@ export const auth = defineAuth(api, {
     contentExtract: 'public',
     contentExtractBatch: 'public',
     contentComposeBatch: 'public',
+    contentIngestBatch: 'public',
     getOrCreateDm: 'public',
     twinReplyDraft: 'public',
     conversationAccess: 'public',
@@ -616,5 +619,21 @@ export const auth = defineAuth(api, {
     workflowClawCallback: 'public',
     callAiClawCallback: 'public',
     clawUserProfile: 'public',
+  },
+  migration: {
+    admin: 'session',
+    cleanup: 'session',
+    confluence: 'session',
+    jira: 'session',
+    whatsapp: 'session',
+    slackMigration: 'session',
+    // Slack's own calls: each is checked against Slack's signature.
+    slackBot: {
+      command: 'public',
+      interactive: 'public',
+    },
+    vespaWorkspaceBackfill: 'session',
+    userActivation: 'session',
+    usersDataMigration: 'session',
   },
 });

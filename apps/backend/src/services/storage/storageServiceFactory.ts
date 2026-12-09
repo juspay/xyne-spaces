@@ -47,7 +47,19 @@ function buildStorageConfig(): StorageConfig {
  * is wrapped in SafeStorageService, so a file written through getStorageService() is encrypted
  * under its workspace storage key unless its bucket is listed here.
  */
-const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>([]);
+const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>(
+  config.gcs.migrationBucketName
+    ? [
+        [
+          config.gcs.migrationBucketName,
+          // A storage container opens only for a client request; these files are read back by jobs.
+          'The migration importers\' working files (dumps, file pointers, reference lists), which their ' +
+            'background jobs read back with no client request: each is encrypted by the backend itself ' +
+            '(migrationCrypto) and holds ids, facts and workspace-DEK ciphertext, never a source\'s text.',
+        ],
+      ]
+    : [],
+);
 
 function withEncryption(service: StorageService, bucketName: string): StorageService {
   const { enableStorageEncryption, enableStorageDecryption, storageFileChunkSize } = config.enc;

@@ -20,7 +20,7 @@ import { pipeline } from 'stream/promises';
 import { config } from '@/config/env';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { clientFileCaller, isUnencryptedFileWrite } from '@/middleware/clientFileEncryption';
-import { getEncryptionProvider, type TransitCaller } from '@/services/encryption';
+import { getEncryptionProvider, type FileChunk, type TransitCaller } from '@/services/encryption';
 import {
   collect,
   MAX_HEADER_LENGTH,
@@ -267,6 +267,30 @@ export class SafeStorageService implements StorageService {
       firstIndex: first,
       totalChunks: layout.totalChunks,
     });
+  }
+
+  /**
+   * An encrypted object's header and its chunks as stored, still encrypted, in runs of at most
+   * `maxRunBytes`: for the encryption service to open where the plaintext may be (an `ingest` of
+   * a stored file, one run per call). Each run is a range read, so the object is never held whole.
+   * Throws when the object is not a container.
+   */
+  async *storedContainerRuns(path: string, maxRunBytes: number): AsyncGenerator<{ header: Uint8Array; chunks: FileChunk[] }> {
+    const layout = await this.encryptedLayout(path);
+    if (!layout) throw new Error(`Not an encrypted file container: ${path}`);
+    const headerLength = layout.header.bytes.length;
+    const record = layout.header.chunkSize + FILE_CHUNK_OVERHEAD;
+    const perRun = Math.max(1, Math.floor(maxRunBytes / record));
+    for (let first = 0; first < layout.totalChunks; first += perRun) {
+      const end = Math.min(first + perRun, layout.totalChunks);
+      const start = headerLength + first * record;
+      const bytes = await collect(await this.inner.createReadStream(path, { start, end: Math.min(headerLength + end * record, layout.storedSize) - 1 }));
+      const chunks: FileChunk[] = [];
+      for (let index = first, at = 0; index < end; index += 1, at += record) {
+        chunks.push({ index, last: index === layout.totalChunks - 1, data: bytes.subarray(at, Math.min(at + record, bytes.length)) });
+      }
+      yield { header: layout.header.bytes, chunks };
+    }
   }
 
   /** How the object at `path` is stored; a missing object reads as plaintext (the read then reports it). */

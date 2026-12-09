@@ -61,6 +61,17 @@ export const internal = route('/internal', {
     body,
     response: z.object({ results: z.array(z.string()) }),
   },
+  /**
+   * `{ items: [{ parser, input, context }] }` → the records each migration ingest parser read, in
+   * order. Each result is already held to `checkIngestResult` by `runIngestParser`; left open here
+   * so no field it allows is stripped.
+   */
+  contentIngestBatch: {
+    method: 'POST',
+    path: '/content/ingest-batch',
+    body,
+    response: z.object({ results: z.array(z.unknown()) }),
+  },
   /** The DM channel between `userId` and `targetUserId` in `workspaceId`, created when missing. */
   getOrCreateDm: {
     method: 'POST',

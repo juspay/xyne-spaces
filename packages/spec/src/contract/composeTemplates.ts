@@ -645,6 +645,18 @@ export const unknownGroupProbeTemplate = declareComposeTemplate({
 });
 
 /**
+ * A value an import read from its source (a ticket's description), as the import holds it: as
+ * its column stores it, ciphertext through the migration gateway. Composed with the stored value
+ * as `current`, it answers whether that value already holds this text (`unchanged`): the
+ * encryption service compares, next to the plaintext, so a re-import can skip unchanged values
+ * without the backend reading either.
+ */
+export const importedTextTemplate = declareComposeTemplate({
+  name: 'importedText',
+  inputs: z.object({ text: unreadableString() }),
+});
+
+/**
  * The detailed-summary canvas from a call summary's LLM reply: the encryption service sets
  * `reply` (the egress proxy's LLM answer, decrypted there) and `canvasId`, the backend sends the
  * rest. Returns `CallSummaryOutput` as JSON; the encryption service seals its `markdown` as the
@@ -706,6 +718,7 @@ export const COMPOSE_TEMPLATES = {
   summaryOutput: summaryOutputTemplate,
   unknownGroupMentions: unknownGroupMentionsTemplate,
   unknownGroupProbe: unknownGroupProbeTemplate,
+  importedText: importedTextTemplate,
   mailText: mailTextTemplate,
   callInvitationHtml: callInvitationHtmlTemplate,
   callInvitationIcs: callInvitationIcsTemplate,

@@ -6,6 +6,7 @@ export interface WhatsAppMigrationJobProgress {
   jobId: string;
   status: WhatsAppMigrationJobStatus;
   targetChannelId: string;
+  /** The chat's name as stored: encrypted. */
   chatName: string | null;
   phase:
     | 'queued'
@@ -20,7 +21,8 @@ export interface WhatsAppMigrationJobProgress {
   importedMessages: number;
   totalMedia: number | null;
   importedMedia: number;
-  unresolvedNames: string[];
+  /** Participants the mapping did not resolve: a count, never their names. */
+  unresolvedCount: number;
   warnings: string[];
   startedAt: string;
   updatedAt: string;
@@ -32,7 +34,7 @@ export interface WhatsAppMigrationJobProgress {
     importedMessages: number;
     importedMedia: number;
     skippedMessages: number;
-    unmatchedMediaRefs: string[];
+    unmatchedMediaCount: number;
   };
 }
 
@@ -58,7 +60,7 @@ class WhatsAppMigrationProgressService {
       importedMessages: 0,
       totalMedia: null,
       importedMedia: 0,
-      unresolvedNames: [],
+      unresolvedCount: 0,
       warnings: [],
       startedAt: now,
       updatedAt: now,

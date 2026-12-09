@@ -27,6 +27,7 @@ import { NAMESPACE } from '../../vespa/vespaConfig';
 import { vespaBackfillQueue } from '../../queues/vespaQueue';
 import { syncConversationTicketMdFromPrismaTicket } from '../../utils/ticketMd';
 import { ingestTicketTx } from '@/bypassAcl/transactions/slackJiraffeService';
+import { migrationGatewayEnabled } from '@/services/migrationGateway';
 
 const ENABLE_NOTIFICATIONS = true;
 
@@ -452,6 +453,12 @@ async function ingestTicket(
 }
 
 export async function runMigrationJiraffe(input: MigrationJiraffeInput) {
+  // Reads Slack threads and Jiraffe directly: refused while the migration gateway is on.
+  if (migrationGatewayEnabled()) {
+    logger.warn('[Migration] /sync-jiraffe refused: the migration gateway is on', { channelId: input.channelId });
+    return;
+  }
+
   // Validate required fields
   if (!input.userId || !input.channelId || !input.xyneSpaceChannelId) {
     logger.error('[Migration] User ID, channel ID, and Xyne Space Channel ID are required');

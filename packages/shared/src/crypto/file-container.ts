@@ -47,7 +47,6 @@ export const PLAINTEXT_FILE_ROUTES: ReadonlyArray<{ method: string; path: string
   { method: 'POST', path: '/users/me/voice-signature' },
   { method: 'POST', path: '/automations/attachments' },
   { method: '*', path: '/workflows-v2/*' },
-  { method: '*', path: '/migration/*' },
   // Loaded by address, where nothing could add the header or decrypt.
   { method: 'POST', path: '/emojis' },
   { method: 'POST', path: '/calls/admin/backgrounds' },

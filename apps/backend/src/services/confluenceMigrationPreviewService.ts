@@ -1,11 +1,15 @@
 import type { ConfluenceSectionMapping } from '@/services/confluence/confluenceImportService';
 import { CanvasVisibility } from '@xyne/shared';
-import { ConfluenceClient, type ConfluenceContentRestrictions, type ConfluenceUser } from '@/services/confluence/confluenceClient';
-import { resolveConfluenceCanvasVisibility, type ConfluenceRestrictionDecision } from '@/services/confluence/contentRestrictions';
+import { UnreadableString } from '@xyne/spec';
+import { confluencePageValue } from '@xyne/transform';
 import {
-  hasMeaningfulConfluenceContent,
-  shouldPreferRenderedConfluenceView,
-} from '@/services/confluence/contentTransformer';
+  ConfluenceClient,
+  confluencePageOfRecord,
+  type ConfluenceContentRestrictions,
+  type ConfluenceUser,
+} from '@/services/confluence/confluenceClient';
+import { resolveConfluenceCanvasVisibility, type ConfluenceRestrictionDecision } from '@/services/confluence/contentRestrictions';
+import { migrationGatewayEnabled } from '@/services/migrationGateway';
 import {
   buildConfluencePageTree,
   countChildrenByParentId,
@@ -22,7 +26,11 @@ export interface ConfluenceMigrationPreviewInput {
   sectionMappings?: Record<string, ConfluenceSectionMapping>;
 }
 
-export interface ConfluenceMigrationPreviewResult {
+/**
+ * Page and section titles are as `canvases.title` stores them (ciphertext through the migration
+ * gateway), answered as `unreadableString()`; people, ids and counts are readable.
+ */
+export type ConfluenceMigrationPreviewResult = {
   spaceKey: string;
   spaceName: string;
   totalPages: number;
@@ -30,10 +38,10 @@ export interface ConfluenceMigrationPreviewResult {
   containerPages: number;
   containerPagesWithContent: number;
   expectedCanvasPages: number;
-  rootPages: Array<{ id: string; title: string; childPages: number }>;
+  rootPages: Array<{ id: string; title: UnreadableString; childPages: number }>;
   sections: Array<{
     id: string;
-    title: string;
+    title: UnreadableString;
     childPages: number;
     destination: ConfluenceSectionMapping;
   }>;
@@ -48,7 +56,7 @@ export interface ConfluenceMigrationPreviewResult {
   };
   pageAuthorSamples: Array<{
     id: string;
-    title: string;
+    title: UnreadableString;
     isLeafPage: boolean;
     xyneVisibility: CanvasVisibility | null;
     hasReadRestriction: boolean | null;
@@ -66,7 +74,7 @@ export interface ConfluenceMigrationPreviewResult {
     sectionMappings?: Record<string, ConfluenceSectionMapping>;
   };
   warnings: string[];
-}
+};
 
 interface ConfluencePreviewUser {
   accountId: string | null;
@@ -95,14 +103,19 @@ class ConfluenceMigrationPreviewService {
 
   async preview(input: ConfluenceMigrationPreviewInput): Promise<ConfluenceMigrationPreviewResult> {
     const spaceKey = input.spaceKey.trim();
+    if (!input.workspaceId) {
+      throw new Error('workspaceId is required to preview a Confluence import');
+    }
     const warnings: string[] = [];
     const client = this.getClient();
     const contentRestrictionCache = new Map<string, Promise<ConfluenceContentRestrictions>>();
 
-    const [space, pages] = await Promise.all([
-      client.getSpace(spaceKey),
-      client.fetchAllPages(spaceKey),
+    const [space, records] = await Promise.all([
+      client.readSpace(spaceKey),
+      client.readPageRecords(spaceKey, input.workspaceId),
     ]);
+    const recordById = new Map(records.map(record => [record.id, record]));
+    const pages = records.map(confluencePageOfRecord);
 
     const tree = buildConfluencePageTree(pages);
     const nodeById = tree.nodeById;
@@ -113,7 +126,7 @@ class ConfluenceMigrationPreviewService {
     const realImportNodes = [...nodeById.values()].filter(node => {
       if (node.isVirtual) return false;
       if (node.children.length === 0) return true;
-      return this.pageHasMeaningfulContent(node.page);
+      return recordById.get(node.page.id)?.hasMeaningfulContent === true;
     });
     const containerPagesWithContent = realImportNodes.filter(node => node.children.length > 0).length;
     const expectedCanvasPages = realImportNodes.length;
@@ -135,7 +148,7 @@ class ConfluenceMigrationPreviewService {
       restrictionDecisionByPageId.set(node.page.id, decision);
       if (decision.status === 'unknown') {
         warnings.push(
-          `Could not determine Confluence read restrictions for page ${node.page.id} (${node.page.title}); execute will migrate it as PRIVATE. ${decision.error || ''}`.trim(),
+          `Could not determine Confluence read restrictions for page ${node.page.id}; execute will migrate it as PRIVATE. ${decision.error || ''}`.trim(),
         );
       }
     });
@@ -187,21 +200,26 @@ class ConfluenceMigrationPreviewService {
 
     const channelIds = new Set(projectChannels.map(channel => channel.id));
     const sectionMappings = input.sectionMappings || {};
-    for (const [sectionTitle, mapping] of Object.entries(sectionMappings)) {
-      if (!sections.some(section => section.title === sectionTitle)) {
-        warnings.push(`Section mapping "${sectionTitle}" does not match a detected top-level section.`);
+    // A mapping names its section by id, or by title while titles are readable (gateway off):
+    // through the gateway a title is ciphertext, which can't be compared.
+    const titlesReadable = !migrationGatewayEnabled();
+    const mappingKeyOf = (section: { id: string; title: string }): string | undefined =>
+      section.id in sectionMappings ? section.id : titlesReadable && section.title in sectionMappings ? section.title : undefined;
+    const matchedKeys = new Set(sections.map(mappingKeyOf).filter((key): key is string => key !== undefined));
+    for (const [sectionKey, mapping] of Object.entries(sectionMappings)) {
+      if (!matchedKeys.has(sectionKey)) {
+        warnings.push(`Section mapping "${sectionKey}" does not match a detected top-level section${titlesReadable ? '' : ' id'}.`);
       }
       if (mapping.type === 'channel' && mapping.channelId && targetProjectId && !channelIds.has(mapping.channelId)) {
-        warnings.push(`Mapped channel ${mapping.channelId} for "${sectionTitle}" was not found in target project.`);
+        warnings.push(`Mapped channel ${mapping.channelId} for "${sectionKey}" was not found in target project.`);
       }
     }
 
-    const suggestedMappings = sections.reduce<Record<string, ConfluenceSectionMapping>>((acc, section) => {
-      if (sectionMappings[section.title]) {
-        acc[section.title] = sectionMappings[section.title];
-      }
-      return acc;
-    }, {});
+    const suggestedMappings: Record<string, ConfluenceSectionMapping> = {};
+    for (const section of sections) {
+      const key = mappingKeyOf(section);
+      if (key) suggestedMappings[key] = sectionMappings[key]!;
+    }
 
     return {
       spaceKey: space.key,
@@ -213,28 +231,32 @@ class ConfluenceMigrationPreviewService {
       expectedCanvasPages,
       rootPages: roots.map(root => ({
         id: root.page.id,
-        title: root.page.title,
+        title: UnreadableString.make(root.page.title),
         childPages: childCountByParentId.get(root.page.id) || 0,
       })),
-      sections: sections.map(section => ({
-        ...section,
-        destination: suggestedMappings[section.title] || { type: section.childPages > 0 ? 'channelFolder' : 'channel' },
-      })),
+      sections: sections.map(section => {
+        const key = mappingKeyOf(section);
+        return {
+          ...section,
+          title: UnreadableString.make(section.title),
+          destination: (key && suggestedMappings[key]) || { type: section.childPages > 0 ? 'channelFolder' : 'channel' },
+        };
+      }),
       targetProject,
       targetChannel,
       projectChannels,
       visibilitySummary,
-      pageAuthorSamples: pages.slice(0, 25).map(page => ({
+      pageAuthorSamples: records.slice(0, 25).map(page => ({
         id: page.id,
-        title: page.title,
+        title: UnreadableString.make(page.values[confluencePageValue.title] ?? ''),
         isLeafPage: nodeById.get(page.id)?.children.length === 0,
         xyneVisibility: restrictionDecisionByPageId.get(page.id)?.visibility || null,
         hasReadRestriction: restrictionDecisionByPageId.get(page.id)?.hasReadRestriction ?? null,
         restrictionStatus: restrictionDecisionByPageId.get(page.id)?.status || null,
         createdDate: page.history?.createdDate || null,
-        createdBy: this.toPreviewUser(page.history?.createdBy),
-        lastUpdatedAt: page.history?.lastUpdated?.when || page.version?.when || null,
-        lastUpdatedBy: this.toPreviewUser(page.history?.lastUpdated?.by),
+        createdBy: this.toPreviewUser(page.history?.createdBy ?? undefined),
+        lastUpdatedAt: page.history?.lastUpdated?.when || page.version.when || null,
+        lastUpdatedBy: this.toPreviewUser(page.history?.lastUpdated?.by ?? undefined),
       })),
       suggestedConfig: {
         spaceKey: space.key,
@@ -245,18 +267,6 @@ class ConfluenceMigrationPreviewService {
       },
       warnings,
     };
-  }
-
-  private pageHasMeaningfulContent(page: { body?: { storage?: { value?: string }, view?: { value?: string } } }): boolean {
-    return hasMeaningfulConfluenceContent(this.getPageBodyForTransform(page));
-  }
-
-  private getPageBodyForTransform(page: { body?: { storage?: { value?: string }, view?: { value?: string } } }): string {
-    const storage = page.body?.storage?.value || '';
-    const view = page.body?.view?.value || '';
-    const shouldPreferRenderedView = shouldPreferRenderedConfluenceView(storage);
-
-    return shouldPreferRenderedView && view ? view : storage || view;
   }
 
   private async resolveTargetChannel(input: {
@@ -313,7 +323,7 @@ class ConfluenceMigrationPreviewService {
     const cached = contentRestrictionCache.get(contentId);
     if (cached) return cached;
 
-    const promise = this.getClient().fetchContentRestrictions(contentId);
+    const promise = this.getClient().readContentRestrictions(contentId);
     contentRestrictionCache.set(contentId, promise);
     return promise;
   }

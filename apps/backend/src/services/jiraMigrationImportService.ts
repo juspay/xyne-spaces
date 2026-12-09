@@ -1,4 +1,5 @@
 import { DatabaseClient } from '@/database/client';
+import { currentWorkspaceId } from '@/database/tenant/context';
 import { config } from '@/config/env';
 import { TicketRepository } from '@/database/repositories/ticketRepository';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
@@ -8,27 +9,15 @@ import { logger } from '@/utils/logger';
 import { resolveFormFieldDefinitionsForForm } from '@/utils/fieldDefinition';
 import { EntitySequenceService } from '@/services/entitySequenceService';
 import { randomUUID } from 'crypto';
+import { BaseTicketType, ActivityType, AttachmentEntityType, ConversationParticipation, ExternalEntityType, FormContextType, FormEntityType, FormFieldType, MessageDirection, MessageType, TicketPriority, TicketReferenceRelation, TicketStatusV2, assertFormFieldType } from '@xyne/shared';
+import { importedTextTemplate, initialMessageMdTemplate, UnreadableString, type ComposeInputs, type ComposeResult } from '@xyne/spec';
+import { adfMentionKey, isOpaqueImportString, isSmartValuePlaceholder, jiraCommentValue, jiraCustomFieldKinds, jiraIssueValue, type AdfMention } from '@xyne/transform';
 import {
-  BaseTicketType,
-  ActivityType,
-  AttachmentEntityType,
-  ConversationParticipation,
-  ExternalEntityType,
-  FormContextType,
-  FormEntityType,
-  FormFieldType,
-  MessageDirection,
-  MessageType,
-  TicketPriority,
-  TicketReferenceRelation,
-  TicketStatusV2,
-  assertFormFieldType,
-} from '@xyne/shared';
-import { sha256Hex } from '@xyne/transform';
-import { initialMessageMdTemplate } from '@xyne/spec';
-import { derive, type UnreadableString } from '@xyne/spec';
-import { adfToHtmlAsync, adfToText } from '@/services/jira/adfHtml';
-import { JiraMigrationClient } from '@/services/jira/client';
+  JiraMigrationClient,
+  type JiraAttachmentRecord,
+  type JiraCommentRecord,
+  type JiraIssueRecord,
+} from '@/services/jira/client';
 import { JiraUserResolver, type UnresolvedJiraUser } from '@/services/jira/userResolver';
 import { getCachedJiraUserEmailMappings } from '@/services/jira/jiraUserMapCsv';
 import { UserRepository } from '@/database/repositories/users';
@@ -43,14 +32,15 @@ import {
   syncConversationTicketMdFromPrismaTicket,
 } from '@/utils/ticketMd';
 import { processIssuesChunkTx } from '@/bypassAcl/transactions/jiraMigrationImportService';
-import { readRowFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { runWithDekPassthrough } from '@/services/encryption';
+import { composeSafe, ingestHeld } from '@/services/encryption/sealedBuilder';
 import {
   createFormEntityValue,
   createFormEntityValues,
   findFormEntityValue,
   findFormEntityValueKeys,
   type NewFormEntityValue,
+  type StoredFormText,
   updateFormEntityValue,
 } from '@/database/repositories/formEntityValueRepository';
 
@@ -70,23 +60,9 @@ export type JiraUser = {
   emailAddress?: string;
 };
 
-type JiraAttachment = {
-  id: string;
-  filename: string;
-  mimeType?: string;
-  size?: number;
-  created?: string;
-  content?: string;
-  author?: JiraUser;
-};
+type JiraAttachment = JiraAttachmentRecord;
 
-type JiraComment = {
-  id: string;
-  body?: unknown;
-  created?: string;
-  updated?: string;
-  author?: JiraUser;
-};
+type JiraComment = JiraCommentRecord;
 
 type JiraCommentMediaRef = {
   mediaId: string;
@@ -111,11 +87,11 @@ type JiraIssueLink = {
   outwardIssue?: { id: string; key: string };
 };
 
-export type JiraIssue = {
-  id: string;
-  key: string;
-  fields: Record<string, any>;
-};
+/**
+ * An issue as read through `jiraIssues`: `fields` is its readable view (people, statuses, labels,
+ * dates, links, readable custom fields), `values` its texts as their columns store them.
+ */
+export type JiraIssue = JiraIssueRecord;
 
 type CachedTicketRecord = {
   id: string;
@@ -265,26 +241,6 @@ const JIRA_CUSTOM_FIELD_CUSTOM_SCHEMA_SKIP_PATTERNS = [
   'timeinstatus',
 ];
 
-const isOpaqueJiraCustomFieldString = (value: string): boolean => {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-
-  return (
-    /\{[a-z]+\=/.test(trimmed) ||
-    trimmed.includes('json={\"cachedValue\"') ||
-    trimmed.includes('dataType=pullrequest') ||
-    /\d+_\*:.*\|\*_/.test(trimmed)
-  );
-};
-
-// Jira Automation "smart values" look like `{{reporter.emailAddress}}`.
-// These are placeholders stored as literal text in Jira custom fields; we can't reliably resolve them (and Jira Cloud
-// usually doesn't expose emails anyway). Treat them as non-meaningful so we don't create/import noisy custom fields.
-const isJiraAutomationSmartValuePlaceholder = (value: string): boolean => {
-  const trimmed = value.trim();
-  if (!trimmed) return false;
-  return /\{\{[^{}]+\}\}/.test(trimmed);
-};
 
 const extractMeaningfulJiraCustomFieldValues = (value: unknown): string[] => {
   if (value === null || value === undefined) return [];
@@ -292,8 +248,8 @@ const extractMeaningfulJiraCustomFieldValues = (value: unknown): string[] => {
   if (typeof value === 'string') {
     const trimmed = value.trim();
     return trimmed &&
-      !isOpaqueJiraCustomFieldString(trimmed) &&
-      !isJiraAutomationSmartValuePlaceholder(trimmed)
+      !isOpaqueImportString(trimmed) &&
+      !isSmartValuePlaceholder(trimmed)
       ? [trimmed]
       : [];
   }
@@ -315,8 +271,8 @@ const extractMeaningfulJiraCustomFieldValues = (value: unknown): string[] => {
       .filter(
         candidate =>
           candidate &&
-          !isOpaqueJiraCustomFieldString(candidate) &&
-          !isJiraAutomationSmartValuePlaceholder(candidate),
+          !isOpaqueImportString(candidate) &&
+          !isSmartValuePlaceholder(candidate),
       );
 
     if (directCandidates.length > 0) {
@@ -332,9 +288,6 @@ const extractMeaningfulJiraCustomFieldValues = (value: unknown): string[] => {
 
   return [];
 };
-
-const valueToPreviewString = (value: unknown): string =>
-  extractMeaningfulJiraCustomFieldValues(value).join(', ');
 
 const extractJiraUsersFromCustomFieldValue = (value: unknown): JiraUser[] => {
   if (value === null || value === undefined) return [];
@@ -422,7 +375,10 @@ const mapWithConcurrency = async <T, R>(
 };
 
 
-const inferXyneFieldType = (field: JiraFieldDefinition, sampleValues: string[]): FormFieldType => {
+/** How a sampled value reads for type inference (`summarizeCustomFieldValue`, next to the plaintext). */
+type CustomFieldSample = { boolean: boolean; numeric: boolean };
+
+const inferXyneFieldType = (field: JiraFieldDefinition, samples: CustomFieldSample[]): FormFieldType => {
   const schemaType = field.schema?.type;
   const schemaItems = field.schema?.items;
 
@@ -431,12 +387,8 @@ const inferXyneFieldType = (field: JiraFieldDefinition, sampleValues: string[]):
   if (schemaType && BOARD_FIELD_TYPE_MAP[schemaType]) return BOARD_FIELD_TYPE_MAP[schemaType] as FormFieldType;
   if (schemaType === 'array') return FormFieldType.MULTI_SELECT;
 
-  const hasBoolean = sampleValues.some(v => v === 'true' || v === 'false');
-  if (hasBoolean) return FormFieldType.BOOLEAN;
-
-  const hasOnlyNumbers =
-    sampleValues.length > 0 && sampleValues.every(v => /^-?\d+(\.\d+)?$/.test(v));
-  if (hasOnlyNumbers) return FormFieldType.NUMBER;
+  if (samples.some(sample => sample.boolean)) return FormFieldType.BOOLEAN;
+  if (samples.length > 0 && samples.every(sample => sample.numeric)) return FormFieldType.NUMBER;
 
   return FormFieldType.STRING;
 };
@@ -667,6 +619,20 @@ export class JiraMigrationImportService {
     this.existingAttachmentsByKey.clear();
     this.userResolver.reset();
     this.currentWorkspaceId = null;
+  }
+
+  /**
+   * Whether `stored` (an encrypted column as stored, read with DEK passthrough) differs from
+   * `next`, the value this import would write, as the column stores it. The encryption service
+   * compares, next to the plaintext (the importedText template's `unchanged`), so the backend
+   * reads neither.
+   */
+  private async storedTextDiffers(stored: string | UnreadableString | null, next: string, workspaceId: string): Promise<boolean> {
+    const result = await composeSafe(
+      { template: importedTextTemplate, inputs: { text: UnreadableString.make(next) }, current: typeof stored === 'string' ? UnreadableString.make(stored) : stored },
+      { workspaceId },
+    );
+    return !result.unchanged;
   }
 
   private cacheTicketRecord(ticket: CachedTicketRecord, issueId?: string | null, issueKey?: string | null): void {
@@ -934,7 +900,8 @@ export class JiraMigrationImportService {
       const ticketIdChunks = chunkArray(mappedTicketIds, TICKET_PRELOAD_QUERY_BATCH_SIZE);
 
       for (const ticketIdChunk of ticketIdChunks) {
-        const mappedTickets = await db.ticket.findMany({
+        // description as stored (DEK passthrough): the cache only carries it to a sub-ticket copy.
+        const mappedTickets = await runWithDekPassthrough(async () => await db.ticket.findMany({
           where: {
             id: { in: ticketIdChunk },
           },
@@ -948,7 +915,7 @@ export class JiraMigrationImportService {
             assignedTo: true,
             workspaceId: true,
           },
-        });
+        }));
 
         for (const ticket of mappedTickets) {
           existingTicketsById.set(ticket.id, ticket);
@@ -1062,25 +1029,25 @@ export class JiraMigrationImportService {
     reusedCount: number;
     fieldMap: Map<string, { fieldId: string; fieldType: string }>;
   }> {
-    const customFieldStats = new Map<string, { values: Set<string>; issueCoverageCount: number }>();
+    // A readable field's samples are told apart by their values; a text field's can't be read,
+    // so each one counts.
+    const customFieldStats = new Map<string, { samples: CustomFieldSample[]; seen: Set<string>; issueCoverageCount: number }>();
     const fieldDefinitionMap = new Map(fieldDefinitions.map(field => [field.id, field]));
 
     for (const issue of issues) {
-      for (const [fieldId, rawValue] of Object.entries(issue.fields)) {
-        if (!fieldId.startsWith('customfield_')) continue;
+      for (const [fieldId, field] of Object.entries(issue.customFields)) {
         if (existingFieldMap.has(fieldId)) continue;
         if (skippedCustomFieldIds.has(fieldId)) continue;
         if (shouldSkipJiraCustomField(fieldDefinitionMap.get(fieldId))) continue;
-        if (rawValue === null || rawValue === undefined) continue;
-        if (Array.isArray(rawValue) && rawValue.length === 0) continue;
-        if (typeof rawValue === 'string' && rawValue.trim() === '') continue;
+        if (!field.summary.present || field.summary.importEmpty) continue;
 
-        const previewValue = valueToPreviewString(rawValue);
-        if (!previewValue) continue;
-
-        const stat = customFieldStats.get(fieldId) || { values: new Set<string>(), issueCoverageCount: 0 };
+        const stat = customFieldStats.get(fieldId) || { samples: [], seen: new Set<string>(), issueCoverageCount: 0 };
         stat.issueCoverageCount += 1;
-        stat.values.add(previewValue);
+        const sampleKey = field.kind === 'text' ? null : (field.meaningful ?? []).join(', ');
+        if (sampleKey === null || !stat.seen.has(sampleKey)) {
+          if (sampleKey !== null) stat.seen.add(sampleKey);
+          stat.samples.push({ boolean: field.summary.importBoolean, numeric: field.summary.importNumeric });
+        }
         customFieldStats.set(fieldId, stat);
       }
     }
@@ -1112,11 +1079,10 @@ export class JiraMigrationImportService {
 
       const definition = fieldDefinitionMap.get(fieldId);
       const jiraFieldName = definition?.name || fieldId;
-      const sampleValues = Array.from(stats.values).slice(0, 50);
       const suggestedXyneFieldName = sanitizeFieldName(jiraFieldName);
       const suggestedXyneFieldType = inferXyneFieldType(
         definition || { id: fieldId, name: jiraFieldName },
-        sampleValues,
+        stats.samples.slice(0, 50),
       ) as FormFieldType;
 
       const isComplexUnsupported =
@@ -1210,11 +1176,7 @@ export class JiraMigrationImportService {
       }
     }
 
-    return {
-      id: issue.id,
-      key: issue.key,
-      fields,
-    };
+    return { ...issue, fields };
   }
 
   private async ensureExactJiraStages(
@@ -1426,6 +1388,57 @@ export class JiraMigrationImportService {
     return meaningfulValues.join(', ');
   }
 
+  /**
+   * What an issue's custom field stores in its board field: a readable field's value as before;
+   * a text field's as stored (`StoredFormText`) for a STRING field, or its readable number or
+   * boolean for a NUMBER / BOOLEAN one. A text field can't fill any other type without being
+   * read, so it is left out. Null when there is nothing to store.
+   */
+  private async formValueFor(
+    issue: JiraIssue,
+    jiraFieldId: string,
+    fieldType: string,
+    fallbackUserId: string,
+    unresolvedUsers: Map<string, UnresolvedJiraUser>,
+  ): Promise<{ value: unknown; text?: StoredFormText } | null> {
+    const field = issue.customFields[jiraFieldId];
+    if (field?.kind === 'text') {
+      if (fieldType === FormFieldType.STRING) {
+        const textValue = issue.values[jiraIssueValue.customField(jiraFieldId)];
+        return textValue ? { value: null, text: { textValue, textHash: field.textHash ?? null } } : null;
+      }
+      if (fieldType === FormFieldType.NUMBER || fieldType === FormFieldType.BOOLEAN) {
+        return field.scalar ? { value: field.scalar } : null;
+      }
+      return null;
+    }
+    const value = await this.normalizeFormValue(issue.fields[jiraFieldId], fieldType, fallbackUserId, unresolvedUsers, issue.key);
+    if (
+      value === null ||
+      value === undefined ||
+      (typeof value === 'string' && value.trim() === '') ||
+      (Array.isArray(value) && value.length === 0)
+    ) {
+      return null;
+    }
+    return { value };
+  }
+
+  /** An issue's attachment names by id, as its values hold them. */
+  private attachmentFilenames(issue: JiraIssue): Record<string, string> {
+    const names: Record<string, string> = {};
+    for (const attachment of (issue.fields.attachment as JiraAttachment[] | undefined) ?? []) {
+      const name = issue.values[jiraIssueValue.attachmentFilename(attachment.id)];
+      if (name) names[attachment.id] = name;
+    }
+    return names;
+  }
+
+  /** An attachment's file name as `message_attachments.originalFilename` stores it; its id when Jira gave none. */
+  private attachmentFilename(issue: JiraIssue, attachment: JiraAttachment): string {
+    return issue.values[jiraIssueValue.attachmentFilename(attachment.id)] ?? attachment.id;
+  }
+
   private async findExistingTicketByJiraId(externalSourceId: string, issueId: string, issueKey: string) {
     const cachedTicket = this.getCachedTicketRecord(issueId, issueKey);
     if (cachedTicket) {
@@ -1439,8 +1452,10 @@ export class JiraMigrationImportService {
     );
 
     if (existingTicketMapping?.entityId) {
-      const existingTicket = await db.ticket.findUnique({
-        where: { id: existingTicketMapping.entityId },
+      // description as stored (DEK passthrough): the cache only carries it to a sub-ticket copy.
+      const existingTicketId = existingTicketMapping.entityId;
+      const existingTicket = await runWithDekPassthrough(async () => await db.ticket.findUnique({
+        where: { id: existingTicketId },
         select: {
           id: true,
           conversationId: true,
@@ -1451,7 +1466,7 @@ export class JiraMigrationImportService {
           assignedTo: true,
           workspaceId: true,
         },
-      });
+      }));
 
       if (existingTicket) {
         const cachedRecord: CachedTicketRecord = {
@@ -1576,86 +1591,147 @@ export class JiraMigrationImportService {
     }
   }
 
+  /**
+   * A Jira description or comment as the HTML a message stores (`jiraRichText`): its mentions
+   * (facts) resolved to users here, the rendering done by the encryption service next to the
+   * text (the `jiraRichText` ingest parser). With `current` (the message as stored), the parser
+   * reports `changed: false` when it still holds this.
+   */
   private async renderJiraMessageContent(
-    body: unknown,
+    text: { adf: string | undefined; mentions: AdfMention[] },
     unresolvedUsers: Map<string, UnresolvedJiraUser>,
     fallbackHtml: string,
     issueKey: string,
-  ): Promise<string> {
-    const content = await adfToHtmlAsync(body, {
-      resolveUserMention: async mention => {
-        const resolvedMentionUserId = await this.userResolver.resolveUserOrNull(
-          {
-            accountId: mention.id,
-            displayName: mention.displayName || mention.text,
-          },
-          unresolvedUsers,
-          issueKey,
-        );
+    workspaceId: string,
+    current?: UnreadableString | null,
+  ): Promise<ComposeResult> {
+    const mentions: Record<string, { userId: string; username: string }> = {};
+    for (const mention of text.mentions) {
+      const key = adfMentionKey(mention);
+      if (!key || key in mentions) continue;
+      const userId = await this.userResolver.resolveUserOrNull(
+        { accountId: mention.id, displayName: mention.displayName || mention.text },
+        unresolvedUsers,
+        issueKey,
+      );
+      const username = (mention.displayName || mention.text || '').replace(/^@/, '').trim();
+      if (userId && username) mentions[key] = { userId, username };
+    }
+    const [result] = await ingestHeld(
+      workspaceId,
+      'jiraRichText',
+      { adf: text.adf ?? null, current: current ?? null },
+      { mentions, fallbackHtml },
+    );
+    return result!.facts.changed === false ? { unchanged: true } : { unchanged: false, value: UnreadableString.make(result!.values.content!) };
+  }
 
-        if (!resolvedMentionUserId) {
-          return null;
-        }
-
-        const username = (mention.displayName || mention.text || '').replace(/^@/, '').trim();
-        return username
-          ? { userId: resolvedMentionUserId, username }
-          : null;
-      },
-    });
-
-    return content.trim() || fallbackHtml;
+  /** A rendered value as it is written: the composed value as its column stores it. */
+  private storedMessageContent(result: ComposeResult): UnreadableString {
+    if (result.unchanged) throw new Error('A new message has no stored content to keep');
+    return result.value;
   }
 
   private async syncConversationDerivedMd(conversationId: string, ticketId: string): Promise<void> {
-    const [ticket, conversation] = await Promise.all([
+    // Everything is read as stored (DEK passthrough). ticket_md is built from the ticket as stored,
+    // its description as ciphertext, as the Zero ticket handler builds it; initial_message_md is
+    // rebuilt by the encryption service (initialMessageMd template), which alone reads the text.
+    // Awaited inside the scope: a Prisma query runs when awaited.
+    const [ticket, conversation] = await runWithDekPassthrough(async () => await Promise.all([
       db.ticket.findUnique({ where: { id: ticketId } }),
-      db.conversation.findUnique({ where: { conversationId }, select: { initialMessageId: true, initial_message_md: true } }),
-    ]);
+      db.conversation.findUnique({
+        where: { conversationId },
+        select: { initialMessageId: true, initial_message_md: true, workspaceId: true },
+      }),
+    ]));
 
     if (!ticket || !conversation?.initialMessageId) return;
 
-    const initialMessage = await db.message.findUnique({
-      where: { messageId: conversation.initialMessageId },
-    });
+    const initialMessage = await runWithDekPassthrough(async () => await db.message.findUnique({
+      where: { messageId: conversation.initialMessageId! },
+    }));
 
-    await syncConversationTicketMdFromPrismaTicket(db as any, ticket);
+    await runWithDekPassthrough(async () => await syncConversationTicketMdFromPrismaTicket(db as any, ticket));
     if (initialMessage) {
-      // initial_message_md carries the sealed message content: composed, skipped when unchanged.
-      const md = await composeSafe(
-        {
-          template: initialMessageMdTemplate,
-          inputs: {
-            messageId: initialMessage.messageId,
-            conversationId: initialMessage.conversationId,
-            workspaceId: initialMessage.workspaceId,
-            senderId: initialMessage.senderId,
-            content: initialMessage.content,
-            msgType: initialMessage.msgType,
-            createdAt: initialMessage.createdAt.getTime(),
-            hasAttachment: initialMessage.hasAttachment,
-            edited: initialMessage.edited,
-            isDeleted: initialMessage.isDeleted,
-            showInChannel: initialMessage.showInChannel,
-            visibleTo: initialMessage.visibleTo,
-            metadata: initialMessage.metadata,
-            nudgeCount: initialMessage.nudgeCount,
-            isSent: initialMessage.isSent,
-            reactions_md: initialMessage.reactions_md,
-            link_preview_md: initialMessage.link_preview_md,
-            childConversationId: initialMessage.childConversationId,
-          },
-          current: conversation.initial_message_md,
-        },
-        { workspaceId: ticket.workspaceId },
-      );
-      if (!md.unchanged) {
-        await db.conversation.update({
+      const result = await this.renderInitialMessageMd(initialMessage, conversation.workspaceId, conversation.initial_message_md);
+      if (!result.unchanged) {
+        await runWithDekPassthrough(async () => await db.conversation.update({
           where: { conversationId },
-          data: { initial_message_md: md.value },
-        });
+          data: { initial_message_md: result.value },
+          select: { conversationId: true },
+        }));
       }
     }
+  }
+
+  /**
+   * A conversation's `initial_message_md` from its root message as stored (`content` and
+   * `link_preview_md` as ciphertext where encrypted), built by the encryption service. With
+   * `current` (the column as stored), `unchanged` says it already holds this.
+   */
+  private renderInitialMessageMd(
+    message: Omit<ComposeInputs<typeof initialMessageMdTemplate>, 'createdAt'> & { createdAt: Date },
+    workspaceId: string,
+    current?: UnreadableString | null,
+  ): Promise<ComposeResult> {
+    return composeSafe(
+      {
+        template: initialMessageMdTemplate,
+        inputs: {
+          messageId: message.messageId,
+          conversationId: message.conversationId,
+          workspaceId: message.workspaceId,
+          senderId: message.senderId,
+          msgType: message.msgType,
+          hasAttachment: message.hasAttachment,
+          edited: message.edited,
+          isDeleted: message.isDeleted,
+          showInChannel: message.showInChannel,
+          visibleTo: message.visibleTo,
+          metadata: message.metadata,
+          nudgeCount: message.nudgeCount,
+          isSent: message.isSent,
+          reactions_md: message.reactions_md,
+          childConversationId: message.childConversationId,
+          content: message.content,
+          createdAt: message.createdAt.getTime(),
+          link_preview_md: message.link_preview_md,
+        },
+        current,
+      },
+      { workspaceId },
+    );
+  }
+
+  /** The `initial_message_md` of a new ticket's root message, as written by `processIssuesChunkTx`. */
+  private async composeInitialMessageMd(message: {
+    messageId: string;
+    conversationId: string;
+    workspaceId: string;
+    senderId: string;
+    content: UnreadableString;
+    createdAt: Date;
+  }): Promise<UnreadableString> {
+    const result = await this.renderInitialMessageMd(
+      {
+        ...message,
+        msgType: MessageType.USER,
+        hasAttachment: false,
+        edited: false,
+        isDeleted: false,
+        showInChannel: false,
+        visibleTo: null,
+        metadata: null,
+        nudgeCount: 0,
+        isSent: true,
+        reactions_md: null,
+        link_preview_md: null,
+        childConversationId: null,
+      },
+      message.workspaceId,
+    );
+    if (result.unchanged) throw new Error('A new conversation has no stored initial message to keep');
+    return result.value;
   }
 
   private async importComments(
@@ -1673,7 +1749,7 @@ export class JiraMigrationImportService {
     commentMessageMap: Map<string, string>;
     comments: JiraComment[];
   }> {
-    const comments = await this.jiraClient.fetchAllComments(issue.key);
+    const comments = await this.jiraClient.fetchAllComments(issue.key, { workspaceId, attachmentFilenames: this.attachmentFilenames(issue) });
     await this.preloadExistingCommentMessages(
       externalSourceId,
       conversationId,
@@ -1690,7 +1766,7 @@ export class JiraMigrationImportService {
       conversationId: string;
       senderId: string;
       workspaceId: string;
-      content: string;
+      content: UnreadableString;
       msgType: MessageType;
       hasAttachment: boolean;
       edited: boolean;
@@ -1708,20 +1784,14 @@ export class JiraMigrationImportService {
 	        commentMessageMap.set(comment.id, existingMessageId);
 
 	        // Jira comments can be edited. If the comment exists, refresh content when it differs.
+	        // The content is read as stored (DEK passthrough) and compared by the encryption service.
 	        try {
-	          const existingMessage = await db.message.findUnique({
+	          const existingMessage = await runWithDekPassthrough(async () => await db.message.findUnique({
 	            where: { messageId: existingMessageId },
-	            select: { messageId: true, content: true, senderId: true, edited: true },
-	          });
+	            select: { messageId: true, content: true, senderId: true, edited: true, workspaceId: true },
+	          }));
 
 	          if (existingMessage) {
-	            // content is sealed: "did it change" compares its digest with the digest of the new text.
-	            const existingFacts = await readRowFacts(
-	              'Message',
-	              existingMessage,
-	              { content: { textDigest: derive.textDigest } },
-	              workspaceId,
-	            );
 	            const nextSenderId = await this.userResolver.resolveUser(
 	              comment.author,
 	              fallbackUserId,
@@ -1729,17 +1799,19 @@ export class JiraMigrationImportService {
 	              issue.key,
 	            );
 	            const nextContent = await this.renderJiraMessageContent(
-	              comment.body,
+	              { adf: comment.values[jiraCommentValue.bodyAdf], mentions: comment.mentions },
 	              unresolvedUsers,
 	              '<p>[Imported Jira comment]</p>',
 	              issue.key,
+	              existingMessage.workspaceId,
+	              existingMessage.content,
 	            );
 
-	            if (existingFacts.content?.textDigest !== sha256Hex(nextContent) || existingMessage.senderId !== nextSenderId) {
+	            if (existingMessage.senderId !== nextSenderId || !nextContent.unchanged) {
 	              await db.message.update({
 	                where: { messageId: existingMessageId },
 	                data: {
-	                  content: nextContent,
+	                  ...(nextContent.unchanged ? {} : { content: this.storedMessageContent(nextContent) }),
 	                  senderId: nextSenderId,
 	                  edited: true,
 	                },
@@ -1771,11 +1843,14 @@ export class JiraMigrationImportService {
 
       const senderId = await this.userResolver.resolveUser(comment.author, fallbackUserId, unresolvedUsers, issue.key);
       const createdAt = comment.created ? new Date(comment.created) : new Date();
-      const content = await this.renderJiraMessageContent(
-        comment.body,
-        unresolvedUsers,
-        '<p>[Imported Jira comment]</p>',
-        issue.key,
+      const content = this.storedMessageContent(
+        await this.renderJiraMessageContent(
+          { adf: comment.values[jiraCommentValue.bodyAdf], mentions: comment.mentions },
+          unresolvedUsers,
+          '<p>[Imported Jira comment]</p>',
+          issue.key,
+          workspaceId,
+        ),
       );
       const messageId = randomUUID();
 
@@ -1888,34 +1963,6 @@ export class JiraMigrationImportService {
     return { imported, skipped, lastCommentAt, commentMessageMap, comments };
   }
 
-  private extractCommentMediaRefs(body: unknown): JiraCommentMediaRef[] {
-    const refs: JiraCommentMediaRef[] = [];
-
-    const visit = (node: any): void => {
-      if (!node) return;
-      if (Array.isArray(node)) {
-        node.forEach(visit);
-        return;
-      }
-      if (typeof node !== 'object') return;
-
-      if (node.type === 'media' && node.attrs?.type === 'file' && typeof node.attrs?.id === 'string') {
-        refs.push({
-          mediaId: node.attrs.id,
-          width: typeof node.attrs.width === 'number' ? node.attrs.width : undefined,
-          height: typeof node.attrs.height === 'number' ? node.attrs.height : undefined,
-        });
-      }
-
-      if (Array.isArray(node.content)) {
-        node.content.forEach(visit);
-      }
-    };
-
-    visit(body);
-    return refs;
-  }
-
   private scoreCommentAttachmentCandidate(
     comment: JiraComment,
     mediaRef: JiraCommentMediaRef,
@@ -1941,9 +1988,8 @@ export class JiraMigrationImportService {
       else if (diffMinutes <= 24 * 60) score += 8;
     }
 
-    const commentText = normalizeComparableValue(adfToText(comment.body));
-    const filenameBase = normalizeComparableValue((attachment.filename || '').replace(/\.[^.]+$/, ''));
-    if (commentText && filenameBase && commentText.includes(filenameBase)) {
+    // Whether the comment's text names the attachment's file: told next to the plaintext.
+    if (comment.namesAttachmentIds.includes(attachment.id)) {
       score += 20;
     }
 
@@ -1967,7 +2013,7 @@ export class JiraMigrationImportService {
     comment: JiraComment,
     issueAttachments: JiraAttachment[],
   ): { matches: JiraCommentAttachmentMatch[]; warnings: string[] } {
-    const mediaRefs = this.extractCommentMediaRefs(comment.body);
+    const mediaRefs: JiraCommentMediaRef[] = comment.mediaRefs;
     if (mediaRefs.length === 0 || issueAttachments.length === 0) {
       return { matches: [], warnings: [] };
     }
@@ -2112,11 +2158,11 @@ export class JiraMigrationImportService {
 
     const downloadCache = new Map<
       string,
-      Promise<{ storagePath: string; size: number; filename: string; mimeType: string }>
+      Promise<{ storagePath: string; size: number; mimeType: string }>
     >();
     const getDownloadedAttachment = (
       attachment: JiraAttachment,
-    ): Promise<{ storagePath: string; size: number; filename: string; mimeType: string }> => {
+    ): Promise<{ storagePath: string; size: number; mimeType: string }> => {
       const cachedDownload = downloadCache.get(attachment.id);
       if (cachedDownload) {
         return cachedDownload;
@@ -2181,7 +2227,7 @@ export class JiraMigrationImportService {
             id: createdAttachmentId,
             entityId: plannedMatch.messageId,
             entityType: AttachmentEntityType.CHAT,
-            originalFilename: plannedMatch.attachment.filename,
+            originalFilename: this.attachmentFilename(issue, plannedMatch.attachment),
             size: attachmentData.size,
             mimetype: attachmentData.mimeType,
             url: attachmentData.url,
@@ -2331,7 +2377,7 @@ export class JiraMigrationImportService {
           attachmentId: attachment.id,
           entityId: ticketId,
           entityType: AttachmentEntityType.TICKET,
-          originalFilename: attachment.filename,
+          originalFilename: this.attachmentFilename(issue, attachment),
           size: downloaded.size,
           mimetype: downloaded.mimeType,
           url: downloaded.storagePath,
@@ -2803,6 +2849,8 @@ export class JiraMigrationImportService {
         continue;
       }
 
+      // The ticket's description is copied as stored (ciphertext under the same workspace key, kept
+      // as it is on write); only the id comes back, so nothing stored is opened.
       const subTicket = await db.subTicket.create({
         data: {
           title: candidate.childTicket.title,
@@ -2814,6 +2862,7 @@ export class JiraMigrationImportService {
           assignedTo: candidate.childTicket.assignedTo || null,
           workspaceId: candidate.childTicket.workspaceId,
         },
+        select: { id: true },
       });
 
       const mappingKey = `${candidate.parentTicket.id}:${subTicket.id}`;
@@ -2832,7 +2881,7 @@ export class JiraMigrationImportService {
         activityType: ActivityType.SUBTICKET_CREATED,
         value: {
           subTicketId: subTicket.id,
-          subTicketTitle: subTicket.title,
+          subTicketTitle: candidate.childTicket.title,
           jiraIssueKey: candidate.issue.key,
           mappedTicketId: candidate.childTicket.id,
           mappedTicketXyneId: candidate.childTicket.xyneId,
@@ -3063,6 +3112,8 @@ export class JiraMigrationImportService {
       })
       .map(field => field.id);
 
+    const readOptions = { workspaceId, customFields: jiraCustomFieldKinds(fieldDefinitions) };
+
     for (const sprintFieldId of sprintFieldIds) {
       skippedCustomFieldIds.add(sprintFieldId);
     }
@@ -3272,14 +3323,11 @@ export class JiraMigrationImportService {
           );
         }
 
-        const summary = issue.fields.summary || issue.key;
-        const description = adfToText(issue.fields.description).trim() || `[Imported from Jira ${issue.key}]`;
-        const rootMessageContent = await this.renderJiraMessageContent(
-          issue.fields.description,
-          unresolvedUsers,
-          `<p>Imported from Jira ${issue.key}</p>`,
-          issue.key,
-        );
+        // Summary and description come as their columns store them (ciphertext where encrypted).
+        const summary = issue.values[jiraIssueValue.summary] || issue.key;
+        const description = issue.values[jiraIssueValue.descriptionText] ?? `[Imported from Jira ${issue.key}]`;
+        const rootMessageText = { adf: issue.values[jiraIssueValue.descriptionAdf], mentions: issue.description.mentions };
+        const rootMessageFallback = `<p>Imported from Jira ${issue.key}</p>`;
         const createdAt = issue.fields.created ? new Date(issue.fields.created) : new Date();
         const issueResult: JiraMigrationIssueResult = {
           issueKey: issue.key,
@@ -3304,7 +3352,19 @@ export class JiraMigrationImportService {
             const initialMessageId = randomUUID();
             initialMessageIdForTicket = initialMessageId;
 
-            const ticket = await processIssuesChunkTx(generatedConversationId, channel, resolvedReporterId, initialMessageId, workspaceId, createdAt, initialTicketMessageSenderId, rootMessageContent, project, issue, this, summary, description, fallbackUserId, assignee, resolvedAssigneeId, board, stageMatch, externalSourceId);
+            const rootMessageContent = this.storedMessageContent(
+              await this.renderJiraMessageContent(rootMessageText, unresolvedUsers, rootMessageFallback, issue.key, workspaceId),
+            );
+            const initialMessageMd = await this.composeInitialMessageMd({
+              messageId: initialMessageId,
+              conversationId: generatedConversationId,
+              workspaceId,
+              senderId: initialTicketMessageSenderId,
+              content: rootMessageContent,
+              createdAt,
+            });
+
+            const ticket = await processIssuesChunkTx(generatedConversationId, channel, resolvedReporterId, initialMessageId, workspaceId, createdAt, initialTicketMessageSenderId, rootMessageContent, initialMessageMd, project, issue, this, summary, description, fallbackUserId, assignee, resolvedAssigneeId, board, stageMatch, externalSourceId);
 
             ticketId = ticket.id;
             conversationId = generatedConversationId;
@@ -3314,7 +3374,7 @@ export class JiraMigrationImportService {
                 conversationId: generatedConversationId,
                 xyneId: ticket.xyneId,
                 title: ticket.title,
-                description: ticket.description,
+                description: UnreadableString.make(description),
 	                createdBy: ticket.createdBy,
 	                assignedTo: ticket.assignedTo,
 	                workspaceId,
@@ -3385,7 +3445,9 @@ export class JiraMigrationImportService {
               let initialMessageTouched = false;
 
               if (ticketId) {
-                const currentTicket = await db.ticket.findUnique({
+                // description (encrypted) is read as stored (DEK passthrough) and compared by the
+                // encryption service below; the other fields are plain.
+                const currentTicket = await runWithDekPassthrough(async () => await db.ticket.findUnique({
                   where: { id: ticketId },
                   select: {
                     id: true,
@@ -3402,7 +3464,7 @@ export class JiraMigrationImportService {
                     createdAt: true,
                     workspaceId: true,
                   },
-                });
+                }));
 
                 if (currentTicket) {
                   const desiredTicketType = mapJiraIssueTypeToTicketType(issue.fields.issuetype?.name);
@@ -3431,17 +3493,12 @@ export class JiraMigrationImportService {
                     ticketType?: string | null;
                   } = {};
 
-                  if (currentTicket.title !== summary) nextFields.title = summary;
-                  // description is sealed: compare its digest with the digest of the incoming text
-                  // (a null description counts as '', as before).
-                  const currentDescriptionFacts = await readRowFacts(
-                    'Ticket',
-                    currentTicket,
-                    { description: { textDigest: derive.textDigest } },
-                    currentTicket.workspaceId,
-                  );
-                  const currentDescriptionDigest = currentDescriptionFacts.description?.textDigest ?? sha256Hex('');
-                  if (currentDescriptionDigest !== sha256Hex(description)) nextFields.description = description;
+                  if (await this.storedTextDiffers(currentTicket.title, summary, currentTicket.workspaceId)) {
+                    nextFields.title = summary;
+                  }
+                  if (await this.storedTextDiffers(currentTicket.description, description, currentTicket.workspaceId)) {
+                    nextFields.description = description;
+                  }
                   if (currentTicket.priority !== mapPriority(issue.fields.priority?.name)) {
                     nextFields.priority = mapPriority(issue.fields.priority?.name);
                   }
@@ -3504,30 +3561,35 @@ export class JiraMigrationImportService {
               }
 
 	              if (conversation?.initialMessageId) {
-	                const currentInitialMessage = await db.message.findUnique({
-	                  where: { messageId: conversation.initialMessageId },
-	                  select: { messageId: true, senderId: true, content: true },
-	                });
+	                // The content is read as stored (DEK passthrough) and compared by the encryption service.
+	                const initialMessageId = conversation.initialMessageId;
+	                const currentInitialMessage = await runWithDekPassthrough(async () => await db.message.findUnique({
+	                  where: { messageId: initialMessageId },
+	                  select: { messageId: true, senderId: true, content: true, workspaceId: true },
+	                }));
 	
-	                // content is sealed: "did it change" compares digests.
-	                const currentInitialFacts = currentInitialMessage
-	                  ? await readRowFacts('Message', currentInitialMessage, { content: { textDigest: derive.textDigest } }, workspaceId)
-	                  : null;
-	                if (
-	                  currentInitialMessage &&
-	                  (currentInitialMessage.senderId !== initialTicketMessageSenderId ||
-	                    currentInitialFacts?.content?.textDigest !== sha256Hex(rootMessageContent))
-	                ) {
-	                  updates.push(
-	                    db.message.update({
-	                      where: { messageId: conversation.initialMessageId },
-	                      data: {
-	                        senderId: initialTicketMessageSenderId,
-	                        content: rootMessageContent,
-	                      },
-	                    }),
+	                if (currentInitialMessage) {
+	                  const rendered = await this.renderJiraMessageContent(
+	                    rootMessageText,
+	                    unresolvedUsers,
+	                    rootMessageFallback,
+	                    issue.key,
+	                    currentInitialMessage.workspaceId,
+	                    currentInitialMessage.content,
 	                  );
-	                  initialMessageTouched = true;
+	                  const senderChanged = currentInitialMessage.senderId !== initialTicketMessageSenderId;
+	                  if (senderChanged || !rendered.unchanged) {
+	                    updates.push(
+	                      db.message.update({
+	                        where: { messageId: initialMessageId },
+	                        data: {
+	                          senderId: initialTicketMessageSenderId,
+	                          ...(rendered.unchanged ? {} : { content: this.storedMessageContent(rendered) }),
+	                        },
+	                      }),
+	                    );
+	                    initialMessageTouched = true;
+	                  }
 	                }
 	              }
 
@@ -3540,8 +3602,10 @@ export class JiraMigrationImportService {
               }
 
               if (ticketId) {
-                const refreshed = await db.ticket.findUnique({
-                  where: { id: ticketId },
+                // description as stored (DEK passthrough): the cache only carries it to a sub-ticket copy.
+                const refreshedTicketId = ticketId;
+                const refreshed = await runWithDekPassthrough(async () => await db.ticket.findUnique({
+                  where: { id: refreshedTicketId },
                   select: {
                     id: true,
                     conversationId: true,
@@ -3552,7 +3616,7 @@ export class JiraMigrationImportService {
                     assignedTo: true,
                     workspaceId: true,
                   },
-                });
+                }));
                 if (refreshed) {
                   this.cacheTicketRecord(
                     {
@@ -3615,27 +3679,14 @@ export class JiraMigrationImportService {
           const formEntityValuesData: Array<NewFormEntityValue & { contextId: string }> = [];
 
           for (const [jiraFieldId, mapping] of fieldMap.entries()) {
-            const value = await this.normalizeFormValue(
-              issue.fields[jiraFieldId],
-              mapping.fieldType,
-              fallbackUserId,
-              unresolvedUsers,
-              issue.key,
-            );
-
-            if (
-              value === null ||
-              value === undefined ||
-              (typeof value === 'string' && value.trim() === '') ||
-              (Array.isArray(value) && value.length === 0)
-            ) {
-              continue;
-            }
+            const formValue = await this.formValueFor(issue, jiraFieldId, mapping.fieldType, fallbackUserId, unresolvedUsers);
+            if (!formValue) continue;
 
             if (currentFormId) {
               formEntityValuesData.push({
                 fieldType: assertFormFieldType(mapping.fieldType, mapping.fieldId),
-                value,
+                value: formValue.value,
+                ...(formValue.text ? { text: formValue.text } : {}),
                 formId: currentFormId,
                 entityId: ticketId,
                 entityType: FormEntityType.TICKET,
@@ -3666,7 +3717,7 @@ export class JiraMigrationImportService {
                 );
                 const existingValueId = this.existingFormValuesByKey.get(formValueCacheKey);
 
-                const valueUpdate = { fieldType: formValue.fieldType, value: formValue.value };
+                const valueUpdate = { fieldType: formValue.fieldType, value: formValue.value, text: formValue.text };
                 if (existingValueId) {
                   await updateFormEntityValue(db, existingValueId, valueUpdate);
                 } else {
@@ -3684,14 +3735,15 @@ export class JiraMigrationImportService {
                       throw error;
                     }
 
-                    const existingValue = await findFormEntityValue(db, {
+                    // Only its id is used: read as stored (DEK passthrough), nothing is opened.
+                    const existingValue = await runWithDekPassthrough(async () => await findFormEntityValue(db, {
                       where: {
                         entityId: formValue.entityId,
                         entityType: formValue.entityType,
                         fieldId: formValue.fieldId,
                         contextId: formValue.contextId,
                       },
-                    });
+                    }));
 
                     if (!existingValue) {
                       throw error;
@@ -3848,14 +3900,14 @@ export class JiraMigrationImportService {
       : input.filters
         ? jiraMigrationProjectIndexService
             .filterIssues(
-              await jiraMigrationProjectIndexService.getProjectIssueIndex(jiraProjectKey, input.dateFrom),
+              await jiraMigrationProjectIndexService.getProjectIssueIndex(jiraProjectKey, input.dateFrom, workspaceId),
               input.filters,
             )
             .map(issue => issue.key)
         : undefined;
 
     if (resolvedIssueKeys && resolvedIssueKeys.length > 0) {
-      const selectedIssues = await this.jiraClient.fetchIssuesByKeys(jiraProjectKey, resolvedIssueKeys, input.dateFrom);
+      const selectedIssues = await this.jiraClient.fetchIssuesByKeys(jiraProjectKey, resolvedIssueKeys, input.dateFrom, undefined, readOptions);
       totalIssues = selectedIssues.length;
       await ensureInitialProgress();
       const selectedIssueChunks = chunkArray(selectedIssues, config.jiraMigration.issuePageSize);
@@ -3876,7 +3928,7 @@ export class JiraMigrationImportService {
 
       while (hasNextPage) {
         await checkControl();
-        const page = await this.jiraClient.fetchBoardIssuesPage(input.jiraBoardId, startAt, pageSize, input.dateFrom);
+        const page = await this.jiraClient.fetchBoardIssuesPage(input.jiraBoardId, startAt, pageSize, input.dateFrom, undefined, readOptions);
         if (!initialProgressPublished) {
           totalIssues = page.total;
           await ensureInitialProgress();
@@ -3901,7 +3953,7 @@ export class JiraMigrationImportService {
 
       while (hasNextPage) {
         await checkControl();
-        const page = await this.jiraClient.fetchIssuesPage(jiraProjectKey, nextPageToken, pageSize, input.dateFrom);
+        const page = await this.jiraClient.fetchIssuesPage(jiraProjectKey, nextPageToken, pageSize, input.dateFrom, undefined, readOptions);
         if (!initialProgressPublished) {
           totalIssues = page.total;
           await ensureInitialProgress();
@@ -3996,6 +4048,10 @@ export class JiraMigrationImportService {
   async resolveUsers(input: JiraMigrationResolveUsersInput): Promise<JiraMigrationResolveUsersResult> {
     const jiraProjectKey = input.jiraProjectKey.trim().toUpperCase();
     const unresolvedUsers = new Map<string, UnresolvedJiraUser>();
+    const workspaceId = currentWorkspaceId();
+    if (!workspaceId) throw new Error('Jira user resolution needs a workspace');
+    // Only people are read here: custom fields are not needed.
+    const readOptions = { workspaceId };
 
     const csvEmailMappings = await getCachedJiraUserEmailMappings();
     const mergedEmailMappings = {
@@ -4034,6 +4090,8 @@ export class JiraMigrationImportService {
           input.boardStartAt ?? 0,
           pageSize,
           input.dateFrom,
+          undefined,
+          readOptions,
         ).then(p => ({
           issues: p.issues,
           nextPageToken: null as string | null,
@@ -4046,6 +4104,8 @@ export class JiraMigrationImportService {
           nextPageToken || undefined,
           pageSize,
           input.dateFrom,
+          undefined,
+          readOptions,
         ).then(p => ({ ...p, boardNextStartAt: null as number | null }));
 
     const commentsByIssueKey = new Map<string, JiraComment[]>();
@@ -4055,7 +4115,7 @@ export class JiraMigrationImportService {
         const results = await Promise.all(
           chunk.map(async issue => {
             try {
-              const comments = await this.jiraClient.fetchAllComments(issue.key);
+              const comments = await this.jiraClient.fetchAllComments(issue.key, { workspaceId, attachmentFilenames: this.attachmentFilenames(issue) });
               return { issueKey: issue.key, comments };
             } catch (error) {
               logger.warn('[JiraMigrationResolveUsers] Failed to fetch Jira comments for issue', {

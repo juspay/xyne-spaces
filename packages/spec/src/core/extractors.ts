@@ -54,6 +54,7 @@ export const EXTRACTORS = [
   'threadTypeCitations',
   'duplicateVerdict',
   'messageRef',
+  'unknownGroupMention',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -190,6 +191,11 @@ export interface ExtractorOutput {
   duplicateVerdict: { isDuplicate: boolean; duplicateTicketId: string | null; confidence: number } | null;
   /** A mail service's message or conversation reference (Microsoft Graph ids, `<…@…>` message ids); null when it is not one. */
   messageRef: string | null;
+  /**
+   * The text holds a user-group mention the Slack importer could not resolve (its
+   * `<span>@unknown group</span>` placeholder): what the unknown-group backfill looks for.
+   */
+  unknownGroupMention: boolean;
 }
 
 /**
@@ -277,6 +283,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   threadTypeCitations: z.array(z.object({ name: z.string(), sourceMessageIds: z.array(z.string()) })).nullable().optional(),
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
+  unknownGroupMention: z.boolean().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

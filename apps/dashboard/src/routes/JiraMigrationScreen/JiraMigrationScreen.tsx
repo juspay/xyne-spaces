@@ -17,6 +17,7 @@ import {
   type JiraMigrationPurgeProjectMigrationResponse,
   type JiraMigrationResolveUsersResponse,
 } from '../../services/JiraMigration/jiraMigrationService';
+import { migrationErrorMessage } from '../../services/clients/migrationApi';
 import { Button } from '../../components/ui/Button/Button';
 import Input from '../../components/ui/Input/Input';
 import Dialog from '../../components/ui/Dialog';
@@ -332,7 +333,7 @@ const JiraMigrationScreen = (): ReactElement => {
           : `Updated: ${result.updatedCount}`,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to move channel';
+      const message = migrationErrorMessage(error, 'Failed to move channel');
       toast.error('Channel move failed', { description: message });
     } finally {
       setIsChannelMoveLoading(false);
@@ -377,7 +378,7 @@ const JiraMigrationScreen = (): ReactElement => {
         setIsPurgeLoading(false);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to purge migration';
+      const message = migrationErrorMessage(error, 'Failed to purge migration');
       toast.error('Purge failed', { description: message });
       setIsPurgeLoading(false);
     }
@@ -448,7 +449,7 @@ const JiraMigrationScreen = (): ReactElement => {
         });
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Move failed';
+      const message = migrationErrorMessage(error, 'Move failed');
       toast.error('Move failed', { description: message });
     } finally {
       setIsMoveBoardLoading(false);
@@ -497,7 +498,7 @@ const JiraMigrationScreen = (): ReactElement => {
         description: `${result.movedTickets} tickets • ${result.movedConversations} conversations`,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Move failed';
+      const message = migrationErrorMessage(error, 'Move failed');
       toast.error('Move failed', { description: message });
     } finally {
       setIsMoveChannelLoading(false);
@@ -716,7 +717,7 @@ const JiraMigrationScreen = (): ReactElement => {
       const history = await jiraMigrationService.getMigrationHistory();
       setMigrationHistory(history);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to load migration history';
+      const message = migrationErrorMessage(error, 'Failed to load migration history');
       toast.error('History load failed', { description: message });
     }
   };
@@ -887,7 +888,7 @@ const JiraMigrationScreen = (): ReactElement => {
         }
       } catch (error) {
         if (cancelled) return;
-        const message = error instanceof Error ? error.message : 'Failed to fetch purge status';
+        const message = migrationErrorMessage(error, 'Failed to fetch purge status');
         toast.error('Purge status check failed', { description: message });
         setPurgeJobId(null);
         setIsPurgeLoading(false);
@@ -1065,7 +1066,7 @@ const JiraMigrationScreen = (): ReactElement => {
 
       toast.success(`User scan complete. Unresolved: ${merged.length}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to resolve Jira users';
+      const message = migrationErrorMessage(error, 'Failed to resolve Jira users');
       toast.error('Resolve users failed', { description: message });
     } finally {
       setIsResolveUsersLoading(false);
@@ -1099,7 +1100,7 @@ const JiraMigrationScreen = (): ReactElement => {
         );
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to fetch boards';
+      const message = migrationErrorMessage(error, 'Failed to fetch boards');
       toast.error('Board fetch failed', { description: message });
     } finally {
       setIsFetchingBoards(false);
@@ -1219,7 +1220,7 @@ const JiraMigrationScreen = (): ReactElement => {
               }
             } catch (error) {
               hadFailure = true;
-              const message = error instanceof Error ? error.message : 'Polling failed';
+              const message = migrationErrorMessage(error, 'Polling failed');
               setPerBoardJobs(prev =>
                 prev.map((entry, idx) =>
                   idx === i
@@ -1241,7 +1242,7 @@ const JiraMigrationScreen = (): ReactElement => {
       }
     } catch (error) {
       hadFailure = true;
-      const message = error instanceof Error ? error.message : 'Failed to start bulk migration';
+      const message = migrationErrorMessage(error, 'Failed to start bulk migration');
       toast.error('Bulk start failed', { description: message });
     } finally {
       setIsPerBoardImportLoading(false);
@@ -1337,7 +1338,7 @@ const JiraMigrationScreen = (): ReactElement => {
       setMigrationPhase(prev => (prev === 'setup' ? 'map-statuses' : prev));
       toast.success('Jira migration preview loaded');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to preview migration';
+      const message = migrationErrorMessage(error, 'Failed to preview migration');
       toast.error('Preview failed', { description: message });
     } finally {
       setIsPreviewLoading(false);
@@ -1404,7 +1405,7 @@ const JiraMigrationScreen = (): ReactElement => {
       setActiveJobId(startResult.jobId);
       toast.success('Jira migration started');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to start migration';
+      const message = migrationErrorMessage(error, 'Failed to start migration');
       setIsImportLoading(false);
       toast.error('Import failed', { description: message });
     }
@@ -1417,7 +1418,7 @@ const JiraMigrationScreen = (): ReactElement => {
       setMigrationProgress(next);
       toast.warning('Stopping migration...');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to stop migration';
+      const message = migrationErrorMessage(error, 'Failed to stop migration');
       toast.error('Stop failed', { description: message });
     }
   };
@@ -1432,7 +1433,7 @@ const JiraMigrationScreen = (): ReactElement => {
       setMigrationProgress(next);
       toast.info('Migration paused for 2 minutes');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to pause migration';
+      const message = migrationErrorMessage(error, 'Failed to pause migration');
       toast.error('Pause failed', { description: message });
     }
   };
@@ -1444,7 +1445,7 @@ const JiraMigrationScreen = (): ReactElement => {
       setMigrationProgress(next);
       toast.success('Migration resumed');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to resume migration';
+      const message = migrationErrorMessage(error, 'Failed to resume migration');
       toast.error('Resume failed', { description: message });
     }
   };

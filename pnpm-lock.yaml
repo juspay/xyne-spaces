@@ -2295,6 +2295,9 @@ importers:
       js-yaml:
         specifier: 4.3.2
         version: 4.3.2
+      node-html-parser:
+        specifier: 6.1.13
+        version: 6.1.13
       remark-frontmatter:
         specifier: 5.0.0
         version: 5.0.0

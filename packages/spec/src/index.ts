@@ -41,4 +41,6 @@ export { SEALED_COLUMNS, SEALED_ON_ROW, UNREADABLE_COLUMNS, UNREADABLE_ON_ROW } 
 export { ROUTE_METHODS, defineAuth, defineRoute, defineRouter, requestContractOf, route, routeAllowsCookie, routeContracts, routeSpecProblems, unreadableResponsePaths, REPEAT_SEGMENT_PREFIX } from './core/api-route.js';
 export type { AnyRouteContract, AuthMap, ResponseFieldPath, FactsFor, Prefixed, RouteBody, RouteBodyInput, RouteContract, RouteDerived, RouteGroup, RouteMethod, RouteParams, RouteQuery, RouteAuth, RouteAuths, RouteEntries, RouteResponse, RouteTable, UnreadableKeys } from './core/api-route.js';
 export { declareComposeTemplate } from './core/compose.js';
+export { INGEST_FACT_DEPTH_MAX, INGEST_FACT_TEXT_MAX, INGEST_FACTS_BYTES_MAX, INGEST_PARSER_NAMES, checkIngestResult, defineIngestParser, isIngestParserName } from './core/ingest.js';
+export type { IngestFact, IngestParser, IngestParserName, IngestRecord, IngestResult } from './core/ingest.js';
 export type { ComposeInputs, ComposeResult, ComposeTemplate } from './core/compose.js';

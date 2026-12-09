@@ -828,7 +828,7 @@ const huddleParticipantNameCache = new Map<string, string | null>();
  * the DB stores a handle (e.g. "siraj.shaik") and email-matched users carry no
  * name at all, both of which would misrender or silently drop the participant.
  */
-async function resolveHuddleParticipantName(uid: string, botToken?: string): Promise<string | null> {
+export async function resolveHuddleParticipantName(uid: string, botToken?: string): Promise<string | null> {
   if (huddleParticipantNameCache.has(uid)) {
     return huddleParticipantNameCache.get(uid)!;
   }

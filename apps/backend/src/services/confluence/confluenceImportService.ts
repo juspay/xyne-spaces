@@ -24,13 +24,9 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { encrypt } from '@/services/encryptionService';
 import { ConfluenceClient, type ConfluenceContentRestrictions, type ConfluencePage } from './confluenceClient';
+import { refuseDirectRead } from '@/services/migrationGateway';
 import { resolveConfluenceCanvasVisibility, type ConfluenceRestrictionDecision } from './contentRestrictions';
-import {
-  hasMeaningfulConfluenceContent,
-  rewriteConfluenceCanvasLinks,
-  shouldPreferRenderedConfluenceView,
-  transformConfluenceStorageToMarkdown,
-} from './contentTransformer';
+import { hasMeaningfulConfluenceContent, rewriteConfluenceCanvasLinks, shouldPreferRenderedConfluenceView, transformConfluenceStorageToMarkdown } from '@xyne/transform';
 import { ConfluenceUserResolver, type UnresolvedConfluenceUser } from './userResolver';
 import { buildConfluencePageTree, getConfluenceSectionRoots, type ConfluencePageTreeNode } from './pageTree';
 
@@ -187,6 +183,8 @@ export class ConfluenceImportService {
     input: ConfluenceImportConfig,
     onProgress?: (update: ConfluenceImportProgressUpdate) => Promise<void> | void,
   ): Promise<ConfluenceImportSummary> {
+    // Reads pages and attachments directly: refused while the migration gateway is on.
+    refuseDirectRead('Confluence import');
     const summary: ConfluenceImportSummary = {
       spaceKey: input.spaceKey,
       projectId: input.projectId || '',

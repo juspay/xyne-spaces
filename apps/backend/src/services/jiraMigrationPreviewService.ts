@@ -1,18 +1,12 @@
 import { DatabaseClient } from '@/database/client';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { FormContextType, FormEntityType } from '@xyne/shared';
-import { config } from '@/config/env';
+import { UnreadableString } from '@xyne/spec';
+import { jiraCustomFieldKinds, jiraIssueValue } from '@xyne/transform';
 import { logger } from '@/utils/logger';
-import { JiraMigrationClient } from '@/services/jira/client';
+import { JiraMigrationClient, type JiraIssueRecord } from '@/services/jira/client';
 import { jiraMigrationProjectIndexService, type JiraMigrationFilterOptions, type JiraMigrationFilters } from '@/services/jiraMigrationProjectIndexService';
 import { queryBoardTicketFormFields } from '@/bypassAcl/formServices';
-
-const JIRA_RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
-const JIRA_MAX_RETRY_ATTEMPTS = 5;
-const JIRA_BASE_RETRY_DELAY_MS = 1000;
-const JIRA_MAX_RETRY_DELAY_MS = 15000;
-
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 type JiraFieldDefinition = {
   id: string;
@@ -32,11 +26,7 @@ type JiraUser = {
   emailAddress?: string;
 };
 
-type JiraIssue = {
-  id: string;
-  key: string;
-  fields: Record<string, any>;
-};
+type JiraIssue = JiraIssueRecord;
 
 type JiraProjectStatusesResponse = Array<{
   id: string;
@@ -77,7 +67,7 @@ export interface JiraMigrationPreviewInput {
   loadFilterOptions?: boolean;
 }
 
-export interface JiraMigrationPreviewResult {
+export type JiraMigrationPreviewResult = {
   jiraProject: {
     id: string;
     key: string;
@@ -122,7 +112,8 @@ export interface JiraMigrationPreviewResult {
     jiraFieldName: string;
     jiraFieldType: string;
     issueCoverageCount: number;
-    sampleValues: string[];
+    /** Up to 5 values seen, as the preview renders them; a text field's are encrypted. */
+    sampleValues: UnreadableString[];
     action: 'create_board_custom_field' | 'reuse_existing_board_custom_field' | 'store_in_metadata';
     suggestedXyneFieldName: string;
     suggestedXyneFieldType: string;
@@ -132,7 +123,8 @@ export interface JiraMigrationPreviewResult {
   issueSamples: Array<{
     id: string;
     key: string;
-    summary: string;
+    /** As `tickets.title` stores it. */
+    summary: UnreadableString;
     issueType: string;
     status: string;
     reporter: string | null;
@@ -142,7 +134,7 @@ export interface JiraMigrationPreviewResult {
     commentCount: number;
     attachmentCount: number;
   }>;
-  filterOptions: JiraMigrationFilterOptions;
+  filterOptions: Omit<JiraMigrationFilterOptions, 'epics'> & { epics: Array<{ issueKey: string; summary: UnreadableString }> };
   appliedFilters: JiraMigrationFilters;
   filteredIssueCount: number;
   pagination: {
@@ -152,7 +144,7 @@ export interface JiraMigrationPreviewResult {
     hasNextPage: boolean;
     requestPageToken: string | null;
   };
-}
+};
 
 const db = DatabaseClient.getInstance();
 
@@ -236,18 +228,6 @@ const JIRA_CUSTOM_FIELD_CUSTOM_SCHEMA_SKIP_PATTERNS = [
   'timeinstatus',
 ];
 
-const isOpaqueJiraCustomFieldString = (value: string): boolean => {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-
-  return (
-    /\{[a-z]+\=/.test(trimmed) ||
-    trimmed.includes('json={"cachedValue"') ||
-    trimmed.includes('summary={') ||
-    trimmed.includes('dataType=')
-  );
-};
-
 const shouldSkipJiraCustomField = (definition?: JiraFieldDefinition): boolean => {
   if (!definition) return false;
 
@@ -260,30 +240,10 @@ const shouldSkipJiraCustomField = (definition?: JiraFieldDefinition): boolean =>
   );
 };
 
-const valueToPreviewString = (value: unknown): string => {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return String(value);
-  }
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => valueToPreviewString(item))
-      .filter(Boolean)
-      .join(', ');
-  }
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>;
-    if (typeof obj.displayName === 'string') return obj.displayName;
-    if (typeof obj.name === 'string') return obj.name;
-    if (typeof obj.value === 'string') return obj.value;
-    if (typeof obj.key === 'string') return obj.key;
-    if (typeof obj.id === 'string') return obj.id;
-    return JSON.stringify(obj);
-  }
-  return String(value);
-};
+/** A preview sample: the value as the preview renders it (encrypted for a text field), and how it reads for type inference. */
+type PreviewSample = { value: UnreadableString; boolean: boolean; numeric: boolean };
 
-const inferXyneFieldType = (field: JiraFieldDefinition, sampleValues: string[]): string => {
+const inferXyneFieldType = (field: JiraFieldDefinition, samples: PreviewSample[]): string => {
   const schemaType = field.schema?.type;
   const schemaItems = field.schema?.items;
 
@@ -292,11 +252,8 @@ const inferXyneFieldType = (field: JiraFieldDefinition, sampleValues: string[]):
   if (schemaType && BOARD_FIELD_TYPE_MAP[schemaType]) return BOARD_FIELD_TYPE_MAP[schemaType];
   if (schemaType === 'array') return 'MULTI_SELECT';
 
-  const hasBoolean = sampleValues.some(v => v === 'true' || v === 'false');
-  if (hasBoolean) return 'BOOLEAN';
-
-  const hasOnlyNumbers = sampleValues.length > 0 && sampleValues.every(v => /^-?\d+(\.\d+)?$/.test(v));
-  if (hasOnlyNumbers) return 'NUMBER';
+  if (samples.some(sample => sample.boolean)) return 'BOOLEAN';
+  if (samples.length > 0 && samples.every(sample => sample.numeric)) return 'NUMBER';
 
   return 'STRING';
 };
@@ -326,114 +283,8 @@ const inferStatusMatch = (
 
 export class JiraMigrationPreviewService {
   private jiraClient = new JiraMigrationClient();
-  private buildHeaders(): Record<string, string> {
-    const { migrationBotEmail, migrationBotAuthToken } = config.jira;
-    if (!config.jira.baseUrl || !migrationBotEmail || !migrationBotAuthToken) {
-      throw new Error('Jira migration preview requires JUSPAY_JIRA_BASEURL, JIRA_MIGRATION_BOT_EMAIL, and JIRA_MIGRATION_BOT_AUTH_TOKEN');
-    }
-
-    return {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      Authorization: `Basic ${Buffer.from(`${migrationBotEmail}:${migrationBotAuthToken}`).toString('base64')}`,
-    };
-  }
-
-  private async fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await this.fetchJiraWithRetry(`${config.jira.baseUrl}${path}`, {
-      ...init,
-      headers: {
-        ...this.buildHeaders(),
-        ...(init?.headers || {}),
-      },
-    }, path);
-
-    return response.json() as Promise<T>;
-  }
-
-  private parseRetryAfterMs(value: string | null): number | null {
-    if (!value) return null;
-
-    const seconds = Number(value);
-    if (!Number.isNaN(seconds) && seconds >= 0) {
-      return seconds * 1000;
-    }
-
-    const retryAt = Date.parse(value);
-    if (Number.isNaN(retryAt)) {
-      return null;
-    }
-
-    return Math.max(0, retryAt - Date.now());
-  }
-
-  private computeRetryDelayMs(attempt: number, retryAfterHeader: string | null): number {
-    const retryAfterMs = this.parseRetryAfterMs(retryAfterHeader);
-    if (retryAfterMs !== null) {
-      return Math.min(retryAfterMs, JIRA_MAX_RETRY_DELAY_MS);
-    }
-
-    const exponentialDelay = Math.min(
-      JIRA_BASE_RETRY_DELAY_MS * 2 ** (attempt - 1),
-      JIRA_MAX_RETRY_DELAY_MS,
-    );
-    const jitter = Math.floor(Math.random() * 250);
-    return Math.min(exponentialDelay + jitter, JIRA_MAX_RETRY_DELAY_MS);
-  }
-
-  private async fetchJiraWithRetry(
-    url: string,
-    init?: RequestInit,
-    context?: string,
-  ): Promise<Response> {
-    let lastError: Error | null = null;
-
-    for (let attempt = 1; attempt <= JIRA_MAX_RETRY_ATTEMPTS; attempt += 1) {
-      try {
-        const response = await fetch(url, init);
-
-        if (response.ok) {
-          return response;
-        }
-
-        if (!JIRA_RETRYABLE_STATUS_CODES.has(response.status) || attempt === JIRA_MAX_RETRY_ATTEMPTS) {
-          const errorText = await response.text();
-          throw new Error(`Jira request failed (${response.status})${context ? ` during ${context}` : ''}: ${errorText}`);
-        }
-
-        const delayMs = this.computeRetryDelayMs(attempt, response.headers.get('Retry-After'));
-        logger.warn('[JiraMigrationPreview] Retrying Jira request after retryable response', {
-          context,
-          attempt,
-          maxAttempts: JIRA_MAX_RETRY_ATTEMPTS,
-          statusCode: response.status,
-          delayMs,
-          url,
-        });
-        await sleep(delayMs);
-      } catch (error) {
-        const err = error instanceof Error ? error : new Error(String(error));
-        lastError = err;
-
-        const isRetryableNetworkError = !('message' in err) || !err.message.includes('Jira request failed (');
-        if (!isRetryableNetworkError || attempt === JIRA_MAX_RETRY_ATTEMPTS) {
-          throw err;
-        }
-
-        const delayMs = this.computeRetryDelayMs(attempt, null);
-        logger.warn('[JiraMigrationPreview] Retrying Jira request after network error', {
-          context,
-          attempt,
-          maxAttempts: JIRA_MAX_RETRY_ATTEMPTS,
-          delayMs,
-          url,
-          error: err.message,
-        });
-        await sleep(delayMs);
-      }
-    }
-
-    throw lastError || new Error(`Jira request failed${context ? ` during ${context}` : ''}`);
+  private fetchJson<T>(path: string): Promise<T> {
+    return this.jiraClient.fetchJiraJson<T>({ path }, '[JiraMigrationPreview]');
   }
 
   private async fetchAllProjectStatuses(projectKey: string): Promise<Set<string>> {
@@ -593,6 +444,9 @@ export class JiraMigrationPreviewService {
       )
     );
 
+    const workspaceId = currentWorkspaceId();
+    if (!workspaceId) throw new Error('Jira migration preview needs a workspace');
+
     const [
       project,
       board,
@@ -613,7 +467,7 @@ export class JiraMigrationPreviewService {
         orderBy: { sequenceNumber: 'asc' },
       }),
       this.fetchJson<JiraFieldDefinition[]>('/rest/api/3/field'),
-      queryBoardTicketFormFields(db, input.targetBoardId, FormContextType.BOARD, FormEntityType.TICKET, currentWorkspaceId()),
+      queryBoardTicketFormFields(db, input.targetBoardId, FormContextType.BOARD, FormEntityType.TICKET, workspaceId),
       this.fetchAllProjectStatuses(jiraProjectKey),
       this.fetchProjectBoards(jiraProjectKey),
       this.fetchProjectStatusSequence(jiraProjectKey),
@@ -623,6 +477,8 @@ export class JiraMigrationPreviewService {
     if (!project) throw new Error('Target project not found');
     if (!board) throw new Error('Target board not found');
     if (!channel) throw new Error('Target channel not found');
+
+    const readOptions = { workspaceId, customFields: jiraCustomFieldKinds(fieldDefinitions) };
 
     const selectedJiraBoardId =
       typeof input.jiraBoardId === 'number'
@@ -661,6 +517,7 @@ export class JiraMigrationPreviewService {
             paginatedIssueKeys,
             input.dateFrom,
             buildPreviewIssueFields(fieldDefinitions),
+            readOptions,
           )
         : [];
 
@@ -674,9 +531,9 @@ export class JiraMigrationPreviewService {
           .filter((statusName): statusName is string => typeof statusName === 'string' && statusName.trim().length > 0),
       );
     } else if (shouldLoadFilters) {
-      const projectIssueIndex = await jiraMigrationProjectIndexService.getProjectIssueIndex(jiraProjectKey, input.dateFrom);
+      const projectIssueIndex = await jiraMigrationProjectIndexService.getProjectIssueIndex(jiraProjectKey, input.dateFrom, workspaceId);
       const filteredIndexIssues = jiraMigrationProjectIndexService.filterIssues(projectIssueIndex, appliedFilters);
-      filterOptions = await jiraMigrationProjectIndexService.getFilterOptions(jiraProjectKey, input.dateFrom);
+      filterOptions = await jiraMigrationProjectIndexService.getFilterOptions(jiraProjectKey, input.dateFrom, workspaceId);
       filteredIssueCount = filteredIndexIssues.length;
       filteredStatusNames = new Set(filteredIndexIssues.map(issue => issue.status).filter(Boolean));
       const paginatedIndexIssues = filteredIndexIssues.slice(pageOffset, pageOffset + pageSize);
@@ -689,6 +546,7 @@ export class JiraMigrationPreviewService {
             paginatedIssueKeys,
             input.dateFrom,
             buildPreviewIssueFields(fieldDefinitions),
+            readOptions,
           )
         : [];
 
@@ -703,6 +561,7 @@ export class JiraMigrationPreviewService {
         pageSize,
         input.dateFrom,
         buildPreviewIssueFields(fieldDefinitions),
+        readOptions,
       );
       filteredIssueCount = issueData.total;
       orderedPreviewIssues = issueData.issues;
@@ -711,9 +570,11 @@ export class JiraMigrationPreviewService {
     }
 
     const fieldDefinitionMap = new Map(fieldDefinitions.map(field => [field.id, field]));
+    // A readable field's samples are told apart by their text; a text field's are ciphertext,
+    // each encryption different, so they are kept as they come.
     const customFieldStats = new Map<
       string,
-      { values: Set<string>; issueCoverageCount: number }
+      { samples: PreviewSample[]; seen: Set<string>; issueCoverageCount: number }
     >();
     const seenStatuses = new Set<string>();
 
@@ -723,26 +584,19 @@ export class JiraMigrationPreviewService {
         seenStatuses.add(statusName);
       }
 
-      for (const [fieldId, rawValue] of Object.entries(issue.fields)) {
-        if (!fieldId.startsWith('customfield_')) continue;
+      for (const [fieldId, field] of Object.entries(issue.customFields)) {
         if (shouldSkipJiraCustomField(fieldDefinitionMap.get(fieldId))) continue;
-        if (rawValue === null || rawValue === undefined) continue;
-        if (Array.isArray(rawValue) && rawValue.length === 0) continue;
-        if (typeof rawValue === 'string' && rawValue.trim() === '') continue;
+        if (!field.summary.present) continue;
 
-        const stat = customFieldStats.get(fieldId) || {
-          values: new Set<string>(),
-          issueCoverageCount: 0,
-        };
-
+        const stat = customFieldStats.get(fieldId) || { samples: [], seen: new Set<string>(), issueCoverageCount: 0 };
         stat.issueCoverageCount += 1;
 
-        const previewValue = valueToPreviewString(rawValue);
-        if (previewValue && isOpaqueJiraCustomFieldString(previewValue)) {
-          continue;
-        }
-        if (previewValue && stat.values.size < PREVIEW_CUSTOM_FIELD_SAMPLE_LIMIT) {
-          stat.values.add(previewValue);
+        if (field.summary.previewOpaque) continue;
+        const sample = field.kind === 'text' ? issue.values[jiraIssueValue.customFieldPreview(fieldId)] : field.preview;
+        const isNew = field.kind === 'text' || (sample !== undefined && !stat.seen.has(sample));
+        if (sample && isNew && stat.samples.length < PREVIEW_CUSTOM_FIELD_SAMPLE_LIMIT) {
+          if (field.kind !== 'text') stat.seen.add(sample);
+          stat.samples.push({ value: UnreadableString.make(sample), boolean: field.summary.previewBoolean, numeric: field.summary.previewNumeric });
         }
 
         customFieldStats.set(fieldId, stat);
@@ -761,11 +615,12 @@ export class JiraMigrationPreviewService {
         const definition = fieldDefinitionMap.get(fieldId) || allProjectCustomFields.find(field => field.id === fieldId);
         const jiraFieldName = definition?.name || fieldId;
         const stats = customFieldStats.get(fieldId);
-        const sampleValues = Array.from(stats?.values || []).slice(0, 5);
+        const samples = (stats?.samples || []).slice(0, 5);
+        const sampleValues = samples.map(sample => sample.value);
         const suggestedXyneFieldName = sanitizeFieldName(jiraFieldName);
         const suggestedXyneFieldType = inferXyneFieldType(
           definition || { id: fieldId, name: jiraFieldName },
-          sampleValues,
+          samples,
         );
 
         const matchedExistingField = existingBoardFields.find(
@@ -902,7 +757,7 @@ export class JiraMigrationPreviewService {
     const issueSamples = orderedPreviewIssues.slice(0, 25).map(issue => ({
       id: issue.id,
       key: issue.key,
-      summary: issue.fields.summary || 'Untitled',
+      summary: UnreadableString.make(issue.values[jiraIssueValue.summary] || 'Untitled'),
       issueType: issue.fields.issuetype?.name || 'Unknown',
       status: issue.fields.status?.name || 'Unknown',
       reporter: (issue.fields.reporter as JiraUser | undefined)?.displayName || null,
@@ -953,7 +808,10 @@ export class JiraMigrationPreviewService {
       statusMappings,
       customFieldMappings,
       issueSamples,
-      filterOptions,
+      filterOptions: {
+        ...filterOptions,
+        epics: filterOptions.epics.map(epic => ({ issueKey: epic.issueKey, summary: UnreadableString.make(epic.summary) })),
+      },
       appliedFilters,
       filteredIssueCount,
       pagination: {
