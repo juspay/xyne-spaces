@@ -327,7 +327,7 @@ export class WorkerScheduler {
             );
             logger.info('[WORKER_SCHEDULER] Instagram token refresh scheduled via Bull (daily at 03:17 UTC)');
         } else {
-            logger.info('[WORKER_SCHEDULER] Instagram token refresh worker is disabled (ENABLE_INSTAGRAM_TOKEN_REFRESH_WORKER=false)');
+            logger.info('[WORKER_SCHEDULER] Instagram token refresh worker is disabled (ENABLE_INSTAGRAM_REFRESH_WORKER=false)');
         }
         await removeRetiredQueues(workerRedisConfig);
 
