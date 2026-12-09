@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { clientManifestRules, formatClientManifestRule, mutatorContracts } from '../dist/index.js';
+import { api, clientManifestGaps, clientManifestRules, formatClientManifestRule, mutatorContracts, routeContracts, unreadableResponsePaths } from '../dist/index.js';
 
 test('every mutator has its rule, and an unreadable field is never listed as plaintext', () => {
   const { default: rules } = clientManifestRules();
@@ -31,4 +31,33 @@ test('the rules come out the same on every run, one line each', () => {
     formatClientManifestRule({ type: 'MUTATOR', value: 'role.create', plaintextFields: ['id', 'name'] }),
     '{"type": "MUTATOR", "value": "role.create", "plaintextFields": ["id", "name"]}',
   );
+});
+
+test('an answer gets a RESPONSE rule listing its plaintext strings, never an unreadable one', () => {
+  const rules = Object.values(clientManifestRules()).flat().filter((rule) => rule.type === 'RESPONSE');
+  const contracts = new Map(routeContracts(api).map((contract) => [contract.key, contract]));
+  const path = /^(([A-Za-z_]\w*|\*)(\[\])*|(\[\])+)(\.([A-Za-z_]\w*|\*)(\[\])*)*$/;
+  let unreadable = 0;
+  for (const rule of rules) {
+    for (const listed of rule.plaintextFields) assert.match(listed, path, rule.value);
+    assert.deepEqual(rule.plaintextFields, [...new Set(rule.plaintextFields)].sort(), rule.value);
+    for (const segments of unreadableResponsePaths(contracts.get(rule.value))) {
+      const hidden = segments.reduce((text, segment) => (segment === '[]' ? `${text}[]` : text === '' ? segment : `${text}.${segment}`), '');
+      unreadable += 1;
+      for (const listed of rule.plaintextFields) {
+        assert.ok(hidden !== listed && !hidden.startsWith(`${listed}.`) && !hidden.startsWith(`${listed}[]`), `${rule.value}: "${listed}" covers the unreadable "${hidden}"`);
+      }
+    }
+  }
+  assert.ok(rules.length > 0 && unreadable > 0);
+});
+
+test('an answer paths cannot describe has no RESPONSE rule, and says why', () => {
+  const rules = clientManifestRules();
+  const gaps = clientManifestGaps();
+  assert.ok(gaps.length > 0);
+  for (const gap of gaps) {
+    assert.ok(gap.why.length > 0, gap.route);
+    assert.ok(!rules[gap.tag].some((rule) => rule.type === 'RESPONSE' && rule.value === gap.route), gap.route);
+  }
 });

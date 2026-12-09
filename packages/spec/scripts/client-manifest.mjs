@@ -4,13 +4,15 @@
 //   { "<tag>": { "sha256": "<hash of the rules>", "rules": [ {type, value, plaintextFields}, ... ] } }
 //
 //   node scripts/client-manifest.mjs                    print it
+//   node scripts/client-manifest.mjs --gaps             list the routes whose answer has no RESPONSE
+//                                                       rule, and why (JSON)
 //   node scripts/client-manifest.mjs --diff <file>      compare with a manifest written by hand
 //                                                       ({ "<tag>": [rules] }); exit 1 when they differ
 //
 // Reads the BUILT package: run `pnpm build` first.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { clientManifestRules, formatClientManifestRule } from '../dist/index.js';
+import { clientManifestGaps, clientManifestRules, formatClientManifestRule } from '../dist/index.js';
 
 const [flag, file] = process.argv.slice(2);
 const generated = clientManifestRules();
@@ -25,13 +27,17 @@ if (flag === undefined) {
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
   process.exit(0);
 }
+if (flag === '--gaps') {
+  process.stdout.write(`${JSON.stringify(clientManifestGaps(), null, 2)}\n`);
+  process.exit(0);
+}
 if (flag !== '--diff' || !file) {
-  console.error('usage: client-manifest.mjs [--diff <manifest.json>]');
+  console.error('usage: client-manifest.mjs [--gaps | --diff <manifest.json>]');
   process.exit(2);
 }
 
 // A route is the same route under another parameter name.
-const keyOf = (rule) => `${rule.type} ${rule.type === 'REQUEST' ? rule.value.replace(/:[^/]+/g, ':param') : rule.value}`;
+const keyOf = (rule) => `${rule.type} ${rule.type !== 'MUTATOR' ? rule.value.replace(/:[^/]+/g, ':param') : rule.value}`;
 const fieldsOf = (rule) => [...rule.plaintextFields].sort().join(', ');
 const written = JSON.parse(readFileSync(file, 'utf8'));
 let differences = 0;

@@ -64,18 +64,23 @@ jobs:
         run: |
           set -euo pipefail
           node packages/spec/scripts/client-manifest.mjs > client-manifest.json
+          node packages/spec/scripts/client-manifest.mjs --gaps > client-manifest-gaps.json
           {
             echo "### Client manifest"
             echo ""
-            echo "| tag | rules | sha256 |"
-            echo "| --- | --- | --- |"
-            jq -r 'to_entries[] | "| \(.key) | \(.value.rules | length) | `\(.value.sha256)` |"' client-manifest.json
+            echo "| tag | REQUEST | MUTATOR | RESPONSE | sha256 |"
+            echo "| --- | --- | --- | --- | --- |"
+            jq -r 'to_entries[] | .value.rules as $r | "| \(.key) | \([$r[] | select(.type == "REQUEST")] | length) | \([$r[] | select(.type == "MUTATOR")] | length) | \([$r[] | select(.type == "RESPONSE")] | length) | `\(.value.sha256)` |"' client-manifest.json
+            echo ""
+            echo "$(jq length client-manifest-gaps.json) routes have no RESPONSE rule (their answer is handled as without rules): see client-manifest-gaps.json in the artifact."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: client-manifest
-          path: client-manifest.json
+          path: |
+            client-manifest.json
+            client-manifest-gaps.json
           if-no-files-found: error
 
   propose:
