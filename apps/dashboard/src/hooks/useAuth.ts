@@ -11,6 +11,7 @@ import type {
 } from '../machines/authMachine';
 import { Context } from '@xyne/shared/index';
 import { apiInstance } from '../services/clients/apiClient';
+import { AUTH_ERROR_FALLBACK, getAuthErrorMessage } from '../utils/authErrorCopy';
 
 export interface UseAuthReturn {
   // State
@@ -105,15 +106,25 @@ export const useAuth = (): UseAuthReturn => {
           } as OAuthCallbackOutput,
         });
       } catch (err) {
-        const serverMessage =
-          (err as { responseData?: { message?: string } })?.responseData?.message ??
-          (axios.isAxiosError(err)
-            ? (err.response?.data as { message?: string } | undefined)?.message
-            : undefined);
+        type ErrorBody = { error?: string; message?: string; existingProvider?: string };
+        const body =
+          (err as { responseData?: ErrorBody })?.responseData ??
+          (axios.isAxiosError(err) ? (err.response?.data as ErrorBody | undefined) : undefined);
+        const status =
+          (err as { status?: number })?.status ??
+          (axios.isAxiosError(err) ? err.response?.status : undefined);
+        const serverError =
+          status !== undefined && status >= 500
+            ? 'Something went wrong on our side. Please try again in a minute.'
+            : undefined;
 
         send({
           type: 'AUTH_ERROR',
-          message: serverMessage ?? 'Email login failed. Please check your credentials.',
+          message:
+            getAuthErrorMessage(body?.error, { existingProvider: body?.existingProvider }) ??
+            serverError ??
+            body?.message ??
+            AUTH_ERROR_FALLBACK,
         });
       }
     },
