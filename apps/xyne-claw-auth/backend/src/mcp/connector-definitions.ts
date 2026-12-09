@@ -10,22 +10,14 @@ import type {
   WriteToolPolicy,
 } from "./types.js";
 import { STATIC_ADAPTERS } from "./static-adapters.js";
+import { isApprovedConnector, parseConnectorMeta } from "../lib/connector-visibility.js";
+import { applyTemplate } from "xyne-claw-shared/mcp/connectors/launch";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("connector-definitions");
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-}
-
-function applyTemplate(template: string, credentials: Record<string, unknown>): string {
-  return template.replace(/\{\{\s*([a-zA-Z0-9_.:-]+)\s*\}\}/g, (_m, token) => {
-    if (token.startsWith("b64:")) {
-      const key = token.slice(4);
-      return Buffer.from(String(credentials[key] ?? "")).toString("base64");
-    }
-    return String(credentials[token] ?? "");
-  });
 }
 
 function parseCredentialFields(row: McpServer): CredentialField[] {
@@ -67,13 +59,20 @@ function parseHealthCheck(row: McpServer): PennyDropTool {
   return { name: "ping", params: {} };
 }
 
+/**
+ * A catalog connector's write policy. Approval is default-deny: with no policy
+ * every tool asks. "denylist" lists the tools that run without approval (its
+ * reads); "allowlist" (the old "these are the writes") no longer lets the
+ * unlisted tools through, so it asks for every tool too; "allowAll" is an
+ * admin's explicit choice that nothing asks.
+ */
 function parseWritePolicy(row: McpServer): WriteToolPolicy {
   const raw = asRecord(row.writeToolPolicy);
   const tools = Array.isArray(raw["tools"]) ? raw["tools"].map((t) => String(t)) : [];
-  const modeRaw = String(raw["mode"] ?? "allowlist");
-  const mode = (modeRaw === "denylist" || modeRaw === "allAsk" || modeRaw === "allowAll")
+  const modeRaw = String(raw["mode"] ?? "allAsk");
+  const mode = (modeRaw === "denylist" || modeRaw === "allowlist" || modeRaw === "allowAll")
     ? modeRaw
-    : "allowlist";
+    : "allAsk";
   return { mode, tools };
 }
 
@@ -97,26 +96,27 @@ export function isWriteToolUnderPolicy(
       return !tools.includes(tool);
     case "allowlist":
     default:
-      return tools.includes(tool);
+      return true;
   }
 }
 
+/**
+ * Whether a call needs the user's approval. Default-deny: a tool runs without
+ * approval only if the connector lists it as a read (the adapter's `readTools`, or
+ * a catalog connector's "denylist" policy). No definition: it asks.
+ */
+export function isWriteTool(definition: ResolvedConnectorDefinition | undefined, tool: string): boolean {
+  if (!definition) return true;
+  if (definition.writePolicy) return isWriteToolUnderPolicy(definition.writePolicy, tool);
+  return !definition.readTools.includes(tool);
+}
+
+/** The listed tools that need approval (isWriteTool), for a server's listing. */
 export function effectiveWriteTools(
-  policy: WriteToolPolicy | undefined,
+  definition: ResolvedConnectorDefinition | undefined,
   allToolNames: readonly string[],
 ): readonly string[] {
-  if (!policy) return [];
-  switch (policy.mode) {
-    case "allAsk":
-      return allToolNames;
-    case "allowAll":
-      return [];
-    case "denylist":
-      return allToolNames.filter((n) => !(policy.tools ?? []).includes(n));
-    case "allowlist":
-    default:
-      return policy.tools ?? [];
-  }
+  return allToolNames.filter((name) => isWriteTool(definition, name));
 }
 
 function buildDynamicDefinition(row: McpServer): ResolvedConnectorDefinition {
@@ -132,9 +132,19 @@ function buildDynamicDefinition(row: McpServer): ResolvedConnectorDefinition {
     credentialFields,
     healthCheck,
     writeTools: writeToolsFromPolicy(writePolicy),
+    readTools: writePolicy.mode === "denylist" ? (writePolicy.tools ?? []) : [],
     writePolicy,
     staticTools: [],
     forwardFiles: row.forwardFiles === true,
+    ...(row.transport === "http"
+      ? {
+          httpTemplate: {
+            url: String(http["url"] ?? ""),
+            headers: Object.fromEntries(Object.entries(asRecord(http["headers"])).map(([k, v]) => [k, String(v)])),
+            fallbackUrl: row.url,
+          },
+        }
+      : {}),
     buildStdioCommand(credentials) {
       const envTemplate = asRecord(launch["env"]);
       const args = Array.isArray(launch["args"]) ? launch["args"].map((a) => applyTemplate(String(a), credentials)) : [];
@@ -168,12 +178,13 @@ function fromStaticAdapter(serverType: string): ResolvedConnectorDefinition | un
     credentialFields: [...adapter.credentialFields],
     healthCheck: adapter.healthCheck,
     writeTools: adapter.writeTools ?? [],
+    readTools: adapter.readTools ?? [],
     staticTools: adapter.staticTools ?? [],
     forwardFiles: adapter.forwardFiles ?? false,
     buildStdioCommand(credentials): StdioLaunchConfig {
       if (adapter.transport !== "stdio") return { cmd: "", args: [], env: {} };
       const cmd = adapter.buildCommand(credentials);
-      return { cmd: cmd.cmd, args: cmd.args, env: cmd.env };
+      return { cmd: cmd.cmd, args: cmd.args, env: cmd.env, ...(cmd.files ? { files: cmd.files } : {}) };
     },
     buildHttpConfig(credentials): HttpLaunchConfig {
       if (adapter.transport !== "http") return { url: "", headers: {} };
@@ -207,6 +218,10 @@ export async function resolveConnectorDefinition(serverType: string): Promise<Re
   }
 
   const row = await prisma.mcpServer.findUnique({ where: { type: serverType } });
+  // A connector a user registered runs only after a Claw admin approved it
+  // (lib/connector-visibility.ts). Until then its row is ignored: a type with a
+  // code adapter keeps that adapter, any other type has no definition.
+  if (row && !isApprovedConnector(parseConnectorMeta(row.connectorMeta))) return fromStaticAdapter(serverType);
   if (row && row.enabled) {
     // Only use the dynamic (DB-driven) path when the row has an actual launch
     // config — launchConfigTemplate for stdio or httpConfigTemplate for http.

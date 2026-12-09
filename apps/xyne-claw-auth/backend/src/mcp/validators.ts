@@ -1,7 +1,7 @@
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
-import { appFetch, interact, spacesFetch, SpacesApiError, type SpacesAuthContext } from "./servers/xyne-spaces-client.js";
-import { MAX_BULK_TICKETS } from "./servers/bulk-tickets.js";
+import { appFetch, interact, spacesFetch, SpacesApiError, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { MAX_BULK_TICKETS } from "xyne-claw-shared/mcp/bulk-tickets";
 import { SDLC_TOOL_NAMES } from "xyne-claw-shared";
 import { spacesConversationExists } from "../lib/spaces-post-target.js";
 const log = createLogger("validators");
@@ -14,7 +14,23 @@ type ValidatorFn = (
 const VALIDATORS: Record<string, ValidatorFn> = {};
 
 function register(serverType: string, tool: string, fn: ValidatorFn): void {
+  if (!ISSUED_CREDENTIAL_SERVERS.has(serverType)) {
+    throw new Error(`validator for ${serverType}/${tool}: validators may read only claw-auth-issued credentials`);
+  }
   VALIDATORS[`${serverType}/${tool}`] = fn;
+}
+
+/**
+ * Servers whose credentials claw-auth issues itself per call (Spaces tokens), the only ones a
+ * validator may read. A person's stored connection is never opened in claw-auth to validate a
+ * write: a check that needs it belongs where the data plane opens it, after the person's signed
+ * approval (future_plan #user-mcp-signed).
+ */
+const ISSUED_CREDENTIAL_SERVERS = new Set(["xyne-spaces"]);
+
+/** The credentials a validator may see for this server: issued ones, else none. */
+export function validatorCredentials(serverType: string, credentials: Record<string, unknown>): Record<string, unknown> {
+  return ISSUED_CREDENTIAL_SERVERS.has(serverType) ? credentials : {};
 }
 
 export async function validateWriteAction(

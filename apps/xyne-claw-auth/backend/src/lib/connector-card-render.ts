@@ -7,7 +7,7 @@ import {
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { userProviderCredentialsRepository } from "../repositories/index.js";
-import { isVisibleToUser, parseConnectorMeta } from "../routes/servers.js";
+import { isApprovedConnector, isVisibleToUser, parseConnectorMeta } from "./connector-visibility.js";
 import { availabilityForServerIds } from "./connector-availability.js";
 import { postFlowCard, type FlowCardTarget } from "./flow-card-delivery.js";
 import {
@@ -89,9 +89,10 @@ export async function resolveSuggestedConnectors(args: {
         where: { type: { in: suggestions.serverTypes }, enabled: true },
         select: { id: true, type: true, name: true, description: true, connectorMeta: true },
       });
-  const visibleRows = candidates.filter((row) =>
-    isVisibleToUser(parseConnectorMeta(row.connectorMeta), id.userId),
-  );
+  const visibleRows = candidates.filter((row) => {
+    const meta = parseConnectorMeta(row.connectorMeta);
+    return isApprovedConnector(meta) && isVisibleToUser(meta, id.userId);
+  });
   const rows = listAll ? visibleRows.slice(0, MCP_SUGGEST_ROSTER_SAMPLE) : visibleRows;
   const byType = new Map(rows.map((row) => [row.type, row]));
 

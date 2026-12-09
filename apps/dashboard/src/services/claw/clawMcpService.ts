@@ -6,6 +6,7 @@ import type {
   UserConnection,
 } from './clawMcpTypes';
 import { clawApiRequest } from './clawRequest';
+import { clawConnectionHeaders, signedInPasskeyUser } from './clawDevice';
 import { currentOAuthReturnTo } from '../../routes/AIScreen/library/shared/pickers/mcp/oauthReturnTo';
 
 /** All registered MCP servers/connectors (the catalog). */
@@ -18,12 +19,97 @@ export function listMcpConnections(userId: string): Promise<UserConnection[]> {
   return clawApiRequest<UserConnection[]>(`/users/${encodeURIComponent(userId)}/connections`);
 }
 
-/** Live reachability check of one of the user's own connections. */
-export function checkMcpHealth(userId: string, connectionId: string): Promise<HealthResult> {
+/**
+ * Live reachability check of one of the user's own connections. `headers` carries this browser's
+ * `connection` signature (clawConnectionHeaders, owner "user", action "health"): the data plane
+ * opens the credential only for it.
+ */
+export function checkMcpHealth(
+  userId: string,
+  connectionId: string,
+  headers: Record<string, string>,
+): Promise<HealthResult> {
   return clawApiRequest<HealthResult>(
     `/users/${encodeURIComponent(userId)}/connections/${encodeURIComponent(connectionId)}/health`,
-    { userId },
+    { userId, headers },
   );
+}
+
+/**
+ * After a connection is created or reconnected: list its tools through the data plane, which
+ * records them in the tool catalog (the agent-config tool picker reads it). This browser signs
+ * the list (a `connection` signature, owner "user", action "list") without prompting: when it
+ * isn't approved, or anything fails, this does nothing (a run's own listing fills the catalog).
+ */
+export async function syncMcpConnectionTools(
+  userId: string,
+  connection: { id: string; serverType: string },
+): Promise<void> {
+  try {
+    const headers = await clawConnectionHeaders({
+      server: connection.serverType,
+      owner: 'user',
+      action: 'list',
+    });
+    await clawApiRequest<unknown>(
+      `/users/${encodeURIComponent(userId)}/connections/${encodeURIComponent(connection.id)}/tools`,
+      { method: 'POST', body: JSON.stringify({}), userId, headers },
+    );
+  } catch {
+    // Best-effort.
+  }
+}
+
+const oauthReturnsSynced = new Set<string>();
+
+/**
+ * When this page is an OAuth connect landing back (`?<type>_connected=true`), sync that
+ * connection's tools (syncMcpConnectionTools). Once per landing, however many components ask.
+ * Resolves true when it tried.
+ */
+export async function syncMcpToolsAfterOAuthReturn(userId: string): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  const connectedKey = [...params.keys()].find(key => key.endsWith('_connected'));
+  if (!connectedKey || params.get(connectedKey) !== 'true') return false;
+  const serverType = connectedKey.slice(0, -'_connected'.length);
+  const landing = `${userId}|${window.location.pathname}|${window.location.search}`;
+  if (!serverType || oauthReturnsSynced.has(landing)) return false;
+  oauthReturnsSynced.add(landing);
+  try {
+    const connection = (await listMcpConnections(userId)).find(
+      c => c.mcpServer.type === serverType,
+    );
+    if (connection) await syncMcpConnectionTools(userId, { id: connection.id, serverType });
+  } catch {
+    // Best-effort.
+  }
+  return true;
+}
+
+/**
+ * syncMcpConnectionTools for an agent-pinned connection (owner `agent:<slug>:<instance>`): after
+ * it is created or its credentials replaced. Silent and best-effort the same way.
+ */
+export async function syncAgentMcpConnectionTools(
+  slug: string,
+  requesterId: string,
+  mcpServerType: string,
+  instanceSlug: string,
+): Promise<void> {
+  try {
+    const headers = await clawConnectionHeaders({
+      server: mcpServerType,
+      owner: `agent:${slug}:${instanceSlug}`,
+      action: 'list',
+    });
+    await clawApiRequest<unknown>(
+      `/agents/${encodeURIComponent(slug)}/mcp/connections/${encodeURIComponent(mcpServerType)}/${encodeURIComponent(instanceSlug)}/tools`,
+      { method: 'POST', body: JSON.stringify({}), userId: requesterId, headers },
+    );
+  } catch {
+    // Best-effort.
+  }
 }
 
 export interface McpAvailability {
@@ -85,15 +171,21 @@ export function upsertAgentMcpConnection(
 }
 
 /** Live check of one agent-pinned connection; probes under an isolated session key, so it never touches the caller's own session. */
-export function checkAgentMcpHealth(
+export async function checkAgentMcpHealth(
   slug: string,
   requesterId: string,
   mcpServerType: string,
   instanceSlug: string,
 ): Promise<HealthResult> {
+  // From a click: this browser signs the check (owner agent:<slug>:<instance>), asking for the
+  // passkey first when it isn't approved.
+  const headers = await clawConnectionHeaders(
+    { server: mcpServerType, owner: `agent:${slug}:${instanceSlug}`, action: 'health' },
+    signedInPasskeyUser(),
+  );
   return clawApiRequest<HealthResult>(
     `/agents/${encodeURIComponent(slug)}/mcp/connections/${encodeURIComponent(mcpServerType)}/${encodeURIComponent(instanceSlug)}/health`,
-    { userId: requesterId },
+    { userId: requesterId, headers },
   );
 }
 
@@ -114,19 +206,24 @@ export async function startMcpOAuth(userId: string, serverType: string): Promise
 }
 
 /**
- * Create a connection. `credentials` is empty for connectors that need none and
- * carries the connector's own fields (url, token, …) for the ones that do.
+ * Create (or replace) a connection. `credentials` is empty for connectors that need none and
+ * carries the connector's own fields (url, token, …) for the ones that do. Then syncs its tools
+ * into the catalog (syncMcpConnectionTools: silent, best-effort, not awaited).
  */
-export function createMcpConnection(
+export async function createMcpConnection(
   userId: string,
   mcpServerId: string,
   credentials: Record<string, string> = {},
 ): Promise<UserConnection> {
-  return clawApiRequest<UserConnection>(`/users/${encodeURIComponent(userId)}/connections`, {
-    method: 'POST',
-    body: JSON.stringify({ mcpServerId, credentials }),
-    userId,
+  const connection = await clawApiRequest<UserConnection>(
+    `/users/${encodeURIComponent(userId)}/connections`,
+    { method: 'POST', body: JSON.stringify({ mcpServerId, credentials }), userId },
+  );
+  void syncMcpConnectionTools(userId, {
+    id: connection.id,
+    serverType: connection.mcpServer.type,
   });
+  return connection;
 }
 
 /**

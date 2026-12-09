@@ -18,8 +18,8 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { errMsg } from "../lib/errors.js";
 import { classifyToolError, flowActionError } from "../lib/flow-action-error.js";
 import { CONFIG } from "../config.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 import { prisma } from "../db.js";
-import { isOAuthProvider, prepareOAuthCustomTool } from "../lib/oauth-custom-tool.js";
 import { executeTwinApprovalDelivery, twinDeliveryContextFromFlowData } from "../lib/twin-approval-delivery.js";
 import { fetchTicketForCard, parseSentEmailFromToolResult, parseXyneIdFromToolResult } from "../lib/ticket-card.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
@@ -212,7 +212,7 @@ async function replaceFlowCardWithText(
   }
   try {
     const spacesBase = spacesBotUrl("");
-    const res = await fetch(`${spacesBase}/chat/updateMessage`, {
+    const res = await internalFetch(`${spacesBase}/chat/updateMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${agent.token}` },
       body: JSON.stringify({
@@ -250,6 +250,13 @@ interface ActionRequest {
     userId: string | null;
   };
   applyToDraft?: boolean;
+  /**
+   * The approver's device signature for a write card (devices.rs `tool` op: { server, tool,
+   * args: sha256(canonical params), conversation?: context.conversationId, agent?: card
+   * agentSlug, subagent?: card subagentId }), put next to actionId/values/context by Spaces
+   * from the click. A stored connection's write runs only under it.
+   */
+  deviceSignature?: string;
 }
 
 type AppActionResponse =
@@ -275,7 +282,7 @@ function flowBot(agentId: string): BotRef {
 }
 
 async function postAsSpacesApp(bot: BotRef, path: string, body: Record<string, unknown>): Promise<unknown> {
-  const r = await fetch(spacesBotUrl(path), {
+  const r = await internalFetch(spacesBotUrl(path), {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(bot)}` },
     body: JSON.stringify(body),
@@ -409,7 +416,7 @@ async function replaceFlowCardWithFlow(
   }
   try {
     const spacesBase = spacesBotUrl("");
-    const res = await fetch(`${spacesBase}/chat/updateMessage`, {
+    const res = await internalFetch(`${spacesBase}/chat/updateMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${agent.token}` },
       body: JSON.stringify({
@@ -810,7 +817,7 @@ async function finishWriteFailure(opts: {
 
 const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
   const body = req.body as ActionRequest;
-  const { actionId, values, context, applyToDraft } = body;
+  const { actionId, values, context, applyToDraft, deviceSignature } = body;
   const { flowJSON, messageId, conversationId, userId: rawCallerUserId } = context;
   // Flow's signed context carries the raw Spaces membership ID. Translate it
   // for Claw-owned lookups, but retain the source ID so legacy signed cards
@@ -988,7 +995,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         const spacesBase = spacesBotUrl("");
 
         const spacesPost = async (path: string, b: Record<string, unknown>) => {
-          const r = await fetch(`${spacesBase}${path}`, {
+          const r = await internalFetch(`${spacesBase}${path}`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(sendBot)}` },
             body: JSON.stringify(b),
@@ -1137,25 +1144,6 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         await completeWriteSuccess({
           actionId, tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId,
           messageId, conversationId, channelId: continueChannelId, resultText: safeResultString(execution.result),
-          xyneAi: xyneAiCard,
-        }, resp);
-        return;
-      }
-
-      if (isOAuthProvider(serverType)) {
-        const prepared = await prepareOAuthCustomTool({ provider: serverType, tool, userId: writeUserId });
-        if (!prepared.ok) {
-          res.json({ type: "error", message: prepared.message } satisfies AppActionResponse);
-          return;
-        }
-        // Executes the user's personal OAuth token → ACL-flag the run.
-        flagUserTokenRun(conversationId, agentSlug);
-        const result = await prepared.run(params);
-        log.info(`[flow-action] ${prepared.label} write action approved: ${tool} → ${result.slice(0, 100)}`);
-        resp = { type: "close_screen", finalMessage: `${tool} ran successfully.` };
-        await completeWriteSuccess({
-          actionId, tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId,
-          messageId, conversationId, channelId: continueChannelId, resultText: safeResultString(result),
           xyneAi: xyneAiCard,
         }, resp);
         return;
@@ -1334,10 +1322,11 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
-      // MCP-based tools
-      const { callTool } = await import("../mcp/runner.js");
+      // MCP-based tools (Google and Microsoft included: their servers serve the tools)
       const { hasConnectorDefinition } = await import("../mcp/connector-definitions.js");
-      const { loadApprovedWriteCredentials, isPrivateUserCredential } = await import("../lib/credentials-loader.js");
+      const { isPrivateUserCredential } = await import("../lib/credentials-loader.js");
+      const { agentOrgIdForSpacesApp, DeviceSignatureRequiredError, NoConnectionError, runApprovedMcpWrite } = await import("../lib/mcp-connection-relay.js");
+      const { DataPlaneError } = await import("../lib/data-plane.js");
       if (!(await hasConnectorDefinition(serverType))) {
         log.error(`[flow-action] No adapter for ${serverType}`);
         res.json(flowActionError("MISCONFIGURED") satisfies AppActionResponse);
@@ -1348,37 +1337,55 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // use writeClawUserId — never the approver (callerUserId), which differs
       // for automation cards. The card's agent + subagent pick the identity
       // the write was queued under.
-      const effective = await loadApprovedWriteCredentials({
-        userId: writeClawUserId,
-        serverType,
-        agentSlug,
-        spacesAppId,
-        subagentId,
-      });
-      if (!effective) {
-        log.warn(`[flow-action] No connection for user ${writeClawUserId} / ${serverType}`);
-        res.json(flowActionError("CONNECTION_REQUIRED", `You haven't connected ${serverType} yet, or the connection expired. Connect it and try again.`) satisfies AppActionResponse);
-        return;
-      }
-      // Private user credential on an approved write → flag the run for the ACL
-      // (excludes the ambient Spaces session — see isPrivateUserCredential).
-      if (isPrivateUserCredential(serverType, effective.source)) flagUserTokenRun(conversationId, agentSlug);
-
-      let toolResult: Awaited<ReturnType<typeof callTool>>;
+      //
+      // A stored connection's write runs at the data plane under the approver's
+      // proof: their device signature when they own the connection, else (an
+      // automation card approved by someone else in its org) the owner's
+      // standing "automation-approve" delegation for the server.
+      const approvedByOwner = callerUserId === writeClawUserId || matchesCallerUserId(writeUserId);
+      let toolResult: Awaited<ReturnType<typeof runApprovedMcpWrite>>["result"];
       try {
-        // The instance keys the runner session to this credential, so the call
-        // can't reuse a client another identity (the tool listing) spawned.
-        toolResult = await callTool(
-          writeClawUserId,
+        const { result, effective } = await runApprovedMcpWrite({
+          ownerUserId: writeClawUserId,
+          actorUserId: writeClawUserId,
           serverType,
-          effective.credentials,
           tool,
           params,
           agentSlug,
-          undefined,
-          effective.instance,
-        );
+          agentOrgId: await agentOrgIdForSpacesApp(spacesAppId),
+          subagentId,
+          proof: !approvedByOwner
+            ? { delegation: { feature: "automation-approve" } }
+            : deviceSignature
+              ? { deviceSignature }
+              : undefined,
+          claims: { conversation: conversationId || undefined, agent: agentSlug || undefined, subagent: subagentId },
+        });
+        // Private user credential on an approved write → flag the run for the ACL
+        // (excludes the ambient Spaces session — see isPrivateUserCredential).
+        if (isPrivateUserCredential(serverType, effective.source)) flagUserTokenRun(conversationId, agentSlug);
+        toolResult = result;
       } catch (err) {
+        if (err instanceof NoConnectionError) {
+          log.warn(`[flow-action] No connection for user ${writeClawUserId} / ${serverType}`);
+          res.json(flowActionError("CONNECTION_REQUIRED", `You haven't connected ${serverType} yet, or the connection expired. Connect it and try again.`) satisfies AppActionResponse);
+          return;
+        }
+        // No usable proof: the browser signs again (or approves this device), or the owner
+        // turns on approvals by others. Nothing ran, so the card stays as it is.
+        const proofReason = err instanceof DeviceSignatureRequiredError
+          ? err.reason
+          : err instanceof DataPlaneError && err.status < 500 && err.reason && /^(device-|signature-|delegation-)/.test(err.reason)
+            ? err.reason
+            : undefined;
+        if (proofReason) {
+          log.warn(`[flow-action] write ${tool} refused for lack of proof: ${proofReason} approver=${callerUserId}`);
+          const message = proofReason === "delegation-missing"
+            ? "The automation's owner hasn't allowed others to approve this connector's actions. Ask them to approve it, or to allow approvals by others."
+            : "Approve this action from a browser that can sign it.";
+          res.status(403).json({ type: "error", code: proofReason, message } satisfies AppActionResponse);
+          return;
+        }
         // Classify from the RAW error: sanitizeApprovalToolError collapses JSON
         // bodies to `{...}`, which is what users used to see. Raw text goes to logs only.
         const failureResponse = classifyToolError(err, { tool }) satisfies AppActionResponse;

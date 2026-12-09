@@ -66,35 +66,41 @@ function sdlcOf(v: unknown): SdlcScope | undefined {
   };
 }
 
+/**
+ * A canvas read or edit for the Spaces tools: over the loopback routes below, or called directly
+ * when the tools run in claw-auth's own process (mcp/spaces-in-process.ts).
+ */
+export async function canvasOp(op: "read" | "edit", body: Record<string, unknown> | undefined): Promise<unknown> {
+  const canvasId = str(body?.["canvasId"]);
+  const userId = str(body?.["userId"]);
+  if (!canvasId || !userId) throw badRequest("canvasId and userId are required");
+  if (op === "read") return readCanvasMarkdown(canvasId, userId, str(body?.["versionId"]));
+  const markdown = typeof body?.["markdown"] === "string" ? body["markdown"] : undefined;
+  const section = sectionOf(body?.["section"]);
+  if (markdown === undefined && section?.action !== "remove_section") throw badRequest("markdown is required");
+  const { persisted: _persisted, ...result } = await editCanvasMarkdown(canvasId, userId, {
+    ...(markdown !== undefined ? { markdown } : {}),
+    section,
+    title: str(body?.["title"]),
+    sdlc: sdlcOf(body?.["sdlc"]),
+  });
+  return result;
+}
+
 /** `${BASE}/internal/canvas`. */
 export const canvasInternalRouter = Router();
 
 canvasInternalRouter.post(
   "/read",
   asyncHandler(async (req, res) => {
-    const canvasId = str(req.body?.canvasId);
-    const userId = str(req.body?.userId);
-    if (!canvasId || !userId) throw badRequest("canvasId and userId are required");
-    res.json(await readCanvasMarkdown(canvasId, userId, str(req.body?.versionId)));
+    res.json(await canvasOp("read", req.body));
   }),
 );
 
 canvasInternalRouter.post(
   "/edit",
   asyncHandler(async (req, res) => {
-    const canvasId = str(req.body?.canvasId);
-    const userId = str(req.body?.userId);
-    const markdown = typeof req.body?.markdown === "string" ? req.body.markdown : undefined;
-    const section = sectionOf(req.body?.section);
-    if (!canvasId || !userId) throw badRequest("canvasId and userId are required");
-    if (markdown === undefined && section?.action !== "remove_section") throw badRequest("markdown is required");
-    const { persisted: _persisted, ...result } = await editCanvasMarkdown(canvasId, userId, {
-      ...(markdown !== undefined ? { markdown } : {}),
-      section,
-      title: str(req.body?.title),
-      sdlc: sdlcOf(req.body?.sdlc),
-    });
-    res.json(result);
+    res.json(await canvasOp("edit", req.body));
   }),
 );
 

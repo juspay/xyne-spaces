@@ -3,7 +3,7 @@
  * browser OAuth (a redirect/login flow) rather than a pasteable secret.
  *
  * Used by:
- *  - credentials-loader (resolution: OAuth types resolve via resolveFreshOAuthCreds)
+ *  - credentials-loader (resolution: OAuth types resolve to the user's own row, by handle)
  *  - the /servers API (decorates each server with `oauth` so the UI can tell
  *    OAuth connectors apart WITHOUT hardcoding a list in the frontend)
  *

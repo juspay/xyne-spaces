@@ -6038,9 +6038,9 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   const handleApproveAction = useCallback(async (msgId: string, action: PendingAction) => {
     const ownerSlug = agentForMessage(msgId);
     if (!ownerSlug) throw new Error("No active agent selected");
-    const resultText = await approveChatAction(ownerSlug, userId, action);
+    const resultText = await approveChatAction(ownerSlug, userId, action, conversationId ?? undefined);
     approvePendingAction(msgId, action, resultText);
-  }, [agentForMessage, userId, approvePendingAction]);
+  }, [agentForMessage, userId, approvePendingAction, conversationId]);
 
   const handleApproveAndContinueAction = useCallback(async (msgId: string, action: PendingAction) => {
     const ownerSlug = agentForMessage(msgId);
@@ -6049,7 +6049,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     const latestUserIntent = [...messages].reverse().find((m) => m.role === "user")?.content?.trim();
 
     try {
-      const resultText = await approveChatAction(ownerSlug, userId, action);
+      const resultText = await approveChatAction(ownerSlug, userId, action, conversationId ?? undefined);
       approvePendingAction(msgId, action, resultText);
 
       const normalized = (resultText ?? "").trim();
@@ -6088,7 +6088,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
       });
       throw err;
     }
-  }, [agentForMessage, userId, approvePendingAction, messages, send]);
+  }, [agentForMessage, userId, approvePendingAction, messages, send, conversationId]);
 
   const handleDeclineAction = useCallback((msgId: string, action: PendingAction) => {
     declinePendingAction(msgId, action);

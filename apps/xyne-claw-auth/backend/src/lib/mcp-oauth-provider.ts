@@ -1,11 +1,9 @@
 import { Router, type Request, type Response } from "express";
+import { sealMcpCredentials } from "./mcp-credential-vault.js";
 import { randomBytes, createHash } from "node:crypto";
 import { prisma } from "../db.js";
-import { encrypt } from "../crypto.js";
-import { CONFIG } from "../config.js";
-import { syncToolsForServer } from "../tool-sync.js";
 import { evictSession } from "../mcp/runner.js";
-import { type OAuthAuthorizeOptions, type OAuthTokenProvider, TokenRefreshError } from "./oauth-token-endpoint.js";
+import { type OAuthAuthorizeOptions, type OAuthTokenProvider } from "./oauth-token-endpoint.js";
 import { signOAuthState, verifyOAuthState } from "./oauth-state.js";
 import { defaultOAuthReturn, resolveOAuthReturn, withOAuthResult } from "./oauth-return.js";
 import { oauthLimiter } from "../middleware/rate-limiters.js";
@@ -13,6 +11,7 @@ import { pinUserIdParam } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "./users-jit.js";
 import { asyncHandler, ok, badRequest, forbidden, HttpError } from "./http.js";
 import { createLogger } from "../logger.js";
+import { safeFetch } from "./safe-fetch.js";
 
 export interface McpOAuthConfig {
   type: string;
@@ -83,7 +82,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): McpOAuthProvider
   }
 
   async function registerClient(redirectUri: string): Promise<{ clientId: string; clientSecret?: string | undefined }> {
-    const res = await fetch(registerUrl, {
+    const res = await safeFetch(registerUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -125,16 +124,12 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): McpOAuthProvider
     });
   }
 
-  function tokenExchangeBody(params: { grantType: "authorization_code" | "refresh_token"; clientId: string; clientSecret?: string | undefined; code?: string; codeVerifier?: string; redirectUri?: string; refreshToken?: string }): URLSearchParams {
-    const body = new URLSearchParams({ grant_type: params.grantType, client_id: params.clientId });
+  function tokenExchangeBody(params: { clientId: string; clientSecret?: string | undefined; code: string; codeVerifier: string; redirectUri: string }): URLSearchParams {
+    const body = new URLSearchParams({ grant_type: "authorization_code", client_id: params.clientId });
     if (confidential && params.clientSecret) body.set("client_secret", params.clientSecret);
-    if (params.grantType === "authorization_code") {
-      body.set("code", params.code ?? "");
-      body.set("code_verifier", params.codeVerifier ?? "");
-      body.set("redirect_uri", params.redirectUri ?? "");
-    } else {
-      body.set("refresh_token", params.refreshToken ?? "");
-    }
+    body.set("code", params.code);
+    body.set("code_verifier", params.codeVerifier);
+    body.set("redirect_uri", params.redirectUri);
     return body;
   }
 
@@ -147,8 +142,8 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): McpOAuthProvider
       expires: Date.now() + expiresIn * 1000,
     };
 
-    const { ciphertext, iv, authTag } = encrypt(JSON.stringify(creds), CONFIG.encryptionKey);
     const server = await ensureServer();
+    const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId: server.id }, { ...creds });
 
     const existing = await prisma.userMcpConnection.findFirst({
       where: { userId, mcpServerId: server.id },
@@ -157,19 +152,17 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): McpOAuthProvider
     if (existing) {
       await prisma.userMcpConnection.update({
         where: { id: existing.id },
-        data: { encryptedCreds: ciphertext, iv, authTag },
+        data: sealed,
       });
     } else {
       await prisma.userMcpConnection.create({
-        data: { userId, mcpServerId: server.id, encryptedCreds: ciphertext, iv, authTag },
+        data: { userId, mcpServerId: server.id, ...sealed },
       });
     }
 
+    // The catalog picks the tools up from the first run's listing or a signed list on the
+    // connections screen: claw-auth doesn't use the credential after sealing it.
     await evictSession(userId, type).catch(() => {});
-
-    syncToolsForServer(userId, type, server.name, { accessToken, refreshToken, clientId }).catch((err) => {
-      log.error(`[${type}-oauth] tool sync failed for user ${userId}:`, err);
-    });
   }
 
   async function authorize(userId: string, opts: OAuthAuthorizeOptions = {}): Promise<string> {
@@ -197,30 +190,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): McpOAuthProvider
 
   const provider: OAuthTokenProvider = {
     serverType: type,
-    label,
     authorize,
-    async refresh(creds) {
-      const c = creds as unknown as StoredTokens;
-      const refreshRes = await fetch(tokenUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: tokenExchangeBody({ grantType: "refresh_token", clientId: c.clientId, clientSecret: c.clientSecret, refreshToken: c.refreshToken }),
-      });
-
-      if (!refreshRes.ok) {
-        throw new TokenRefreshError(502, `${refreshRes.status} ${await refreshRes.text()}`);
-      }
-
-      const tokens = (await refreshRes.json()) as { access_token: string; refresh_token?: string; expires_in: number };
-
-      return {
-        clientId: c.clientId,
-        ...(confidential ? { clientSecret: c.clientSecret } : {}),
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token ?? c.refreshToken,
-        expires: Date.now() + tokens.expires_in * 1000,
-      };
-    },
   };
 
   const router = Router();
@@ -259,10 +229,10 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): McpOAuthProvider
 
     const { clientId, clientSecret, codeVerifier, redirectUri } = statePayload;
 
-    const tokenRes = await fetch(tokenUrl, {
+    const tokenRes = await safeFetch(tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: tokenExchangeBody({ grantType: "authorization_code", clientId, clientSecret, code, codeVerifier, redirectUri }),
+      body: tokenExchangeBody({ clientId, clientSecret, code, codeVerifier, redirectUri }),
     });
 
     if (!tokenRes.ok) {
@@ -311,10 +281,10 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): McpOAuthProvider
       const { userId, clientId, clientSecret, codeVerifier, redirectUri } = statePayload;
       frontendUrl = resolveOAuthReturn(statePayload.returnTo);
 
-      const tokenRes = await fetch(tokenUrl, {
+      const tokenRes = await safeFetch(tokenUrl, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: tokenExchangeBody({ grantType: "authorization_code", clientId, clientSecret, code, codeVerifier, redirectUri }),
+        body: tokenExchangeBody({ clientId, clientSecret, code, codeVerifier, redirectUri }),
       });
 
       if (!tokenRes.ok) {

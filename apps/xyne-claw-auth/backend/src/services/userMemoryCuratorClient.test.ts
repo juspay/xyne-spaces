@@ -47,6 +47,18 @@ vi.mock("xyne-claw-shared", async (orig) => ({
 }));
 
 import { DIGITAL_TWIN_BANK_ID } from "xyne-claw-shared";
+
+// The network is the stubbed global fetch here; the SSRF helpers hand straight to it
+// (their own policy is covered in lib/safe-fetch.test.ts).
+vi.mock("../lib/safe-fetch.js", async (importOriginal) => {
+  const passThrough = (url: string | URL, init?: RequestInit) => fetch(String(url), init);
+  return {
+    ...(await importOriginal<typeof import("../lib/safe-fetch.js")>()),
+    safeFetch: passThrough,
+    internalFetch: passThrough,
+    callbackFetch: passThrough,
+  };
+});
 const { curateAndPersistBatch } = await import("./userMemoryCuratorClient.js");
 
 const NOW = new Date("2026-03-03T03:03:03.000Z");

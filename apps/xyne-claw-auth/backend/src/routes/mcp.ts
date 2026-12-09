@@ -1,20 +1,28 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
+import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { AWAKENING_SEND_TOOL } from "../awakening/send-tool.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
-import { listToolsForUser, callTool } from "../mcp/runner.js";
+import { internalFetch } from "../lib/safe-fetch.js";
+import { callTool, listStoredConnectionTools, listToolsForUser, prepareDispatch, type DispatchCredentials } from "../mcp/runner.js";
+import { runsInProcess } from "../mcp/spaces-in-process.js";
+import { listRunCredential, runTools } from "../lib/data-plane.js";
+import { connectionTarget } from "../lib/mcp-connection-relay.js";
+import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
+import { recordServerTools } from "../tool-sync.js";
 import { agentRunRepository } from "../repositories/index.js";
 import type { McpToolInfo, McpServerTools } from "../mcp/types.js";
-import { hasConnectorDefinition, resolveConnectorDefinition, isWriteToolUnderPolicy } from "../mcp/connector-definitions.js";
-import { BITBUCKET_CUSTOM_TOOLS, DEFAULT_BITBUCKET_BASE_URL, handleUploadPrScreenshot, handleGetPrComments, handleGetPrTemplate, handleListPullRequests, buildUpstreamBitbucketCitation } from "../mcp/adapters/bitbucket.js";
-import { GITHUB_CUSTOM_TOOLS, handleUploadPrAttachment } from "../mcp/adapters/github.js";
-import { GITHUB_INSIGHTS_TOOLS, isGithubInsightsTool, handleGithubInsightsTool } from "../mcp/adapters/github-insights.js";
-import { GRAFANA_CUSTOM_TOOLS, handleGrafanaQueryLogs, handleGrafanaListMetrics, handleGrafanaQueryMetrics, handleGrafanaQueryDatabase, buildUpstreamGrafanaCitation, prefixChunk } from "../mcp/adapters/grafana.js";
+import { hasConnectorDefinition, resolveConnectorDefinition, isWriteTool } from "../mcp/connector-definitions.js";
+import { BITBUCKET_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/bitbucket";
+import { GITHUB_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github";
+import { GITHUB_INSIGHTS_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github-insights";
+import { GRAFANA_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/grafana";
+import { isConnectorTool, isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
 import { SDLC_TOOL_NAMES, type Citation } from "xyne-claw-shared";
-import { SLACK_CUSTOM_TOOLS, handleSlackFindChannel } from "../mcp/adapters/slack.js";
+import { SLACK_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/slack-tools";
 import {
   channelAgentTools,
   findNotifyTarget,
@@ -26,7 +34,7 @@ import {
   notifyUser,
 } from "../surfaces/messaging/agent-tools.js";
 import { getChannel, isMessagingChannelKey, MESSAGING_CHANNEL_KEYS } from "../surfaces/messaging/plugin.js";
-import { POSTMAN_CUSTOM_TOOLS, handleRunMonitor } from "../mcp/adapters/postman.js";
+import { POSTMAN_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/postman";
 import {
   WEBFETCH_SERVER_TYPE,
   WEBFETCH_SERVER_NAME,
@@ -39,7 +47,6 @@ import {
   handleAgentIntrospect,
 } from "../mcp/adapters/agent-introspect.js";
 import { ORCHESTRATOR_TOOLS, ORCHESTRATOR_TOOL_NAMES } from "../mcp/adapters/orchestrator.js";
-import { callBitbucketThrottled } from "../mcp/bitbucket-throttle.js";
 import {
   loadEffectiveCredentials,
   isPrivateUserCredential,
@@ -52,8 +59,8 @@ import {
 import { requireSessionToken } from "../middleware/require-session-token.js";
 import { runFor } from "../lib/run-control.js";
 import { callerService, requireRuntime, requireService } from "../lib/service-assertion.js";
-import { DATA_PLANE_LANE_HEADER, parseLane, withSpacesTransitLane } from "../lib/spaces-transit-lane.js";
-import { validateWriteAction } from "../mcp/validators.js";
+import { DATA_PLANE_LANE_HEADER, parseLane, withSpacesTransitLane } from "xyne-claw-shared/mcp/spaces-transit-lane";
+import { validateWriteAction, validatorCredentials } from "../mcp/validators.js";
 import {
   loadForSession as loadAttachedContextForSession,
   injectDefaults as injectAttachedContextDefaults,
@@ -521,10 +528,6 @@ function matchesAny(action: Record<string, unknown>, signature: string): boolean
  * Grafana instance; each runs the custom tools against its OWN credentials
  * (resolved per-serverType in the call handler).
  */
-function isGrafanaFamilyType(serverType: string): boolean {
-  return serverType === "grafana" || serverType.startsWith("grafana-");
-}
-
 async function postAgentCallProposal(
   params: Record<string, unknown>,
   context: {
@@ -607,7 +610,7 @@ async function postAgentCallProposal(
   });
   flow.data = { ...(flow.data ?? {}), ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
 
-  const postRes = await fetch(spacesBotUrl("/chat/postMessage"), {
+  const postRes = await internalFetch(spacesBotUrl("/chat/postMessage"), {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(proposerBot)}` },
     body: JSON.stringify({
@@ -1038,6 +1041,19 @@ async function loadEffectiveCredentialsWithSpacesFallback(
   return null;
 }
 
+/**
+ * What a run's dispatched call carries: a sealed row by handle (listed in the run's token so
+ * the data plane may open it), else the issued or opened credentials. Bitbucket connections
+ * without their own baseUrl use this deployment's.
+ */
+async function runDispatchCredentials(sessionId: string, serverType: string, effective: EffectiveCredentials): Promise<DispatchCredentials> {
+  if (effective.sealed) await listRunCredential(sessionId, effective.sealed.scope);
+  return {
+    credentials: effective.credentials,
+    ...(effective.sealed ? { sealed: effective.sealed } : {}),
+  };
+}
+
 export function verifyActionSignature(action: Record<string, unknown>, signature: string): boolean {
   try {
     return matchesAny(action, signature);
@@ -1284,35 +1300,13 @@ async function buildMcpResolutionEntries(args: {
       log.info(`[mcp/tools] added virtual xyne-spaces-app-tools entry for userId=${userId}`);
     }
   }
-  // Virtual research-agent-mcp entry: global stdio proxy configured by env.
-  // No user connection row is needed; credentials-loader sources the API key
-  // from RESEARCH_AGENT_MCP_API_KEY for every agent/user.
-  const hasResearchAgentMcpEntry = entries.some((e) => e.serverType === "research-agent-mcp");
-  if (!hasResearchAgentMcpEntry && CONFIG.researchAgentMcpApiKey) {
-    const researchAgentMcpServer = await prisma.mcpServer.findUnique({
-      where: { type: "research-agent-mcp" },
-    });
-    if (researchAgentMcpServer) {
-      entries.push({
-        type: "global",
-        serverType: "research-agent-mcp",
-        serverName: researchAgentMcpServer.name,
-        enforcementType: "virtual",
-      });
-      log.info(`[mcp/tools] added virtual research-agent-mcp entry for userId=${userId}`);
-    }
-  }
-  // Virtual Heisenberg entry: the internal pipeline service has no user
-  // credentials. Its reviewed static adapter uses the deployment-wide
-  // HEISENBERG_BASE_URL (with a code default), so every agent can select it
-  // without creating a user_mcp_connections row.
-  const hasHeisenbergEntry = entries.some((e) => e.serverType === "heisenberg");
-  if (!hasHeisenbergEntry) {
-    const heisenbergServer = await prisma.mcpServer.findUnique({ where: { type: "heisenberg" } });
-    if (heisenbergServer?.enabled) {
-      entries.push({ type: "global", serverType: "heisenberg", serverName: heisenbergServer.name, enforcementType: "virtual" });
-      log.info(`[mcp/tools] added virtual heisenberg entry for userId=${userId}`);
-    }
+  // Add the global connectors from mcp/extra-connectors.ts that are enabled and available.
+  for (const global of EXTRA_CONNECTORS.globalConnectors) {
+    if (entries.some((e) => e.serverType === global.serverType) || !global.available()) continue;
+    const server = await prisma.mcpServer.findUnique({ where: { type: global.serverType } });
+    if (!server?.enabled) continue;
+    entries.push({ type: "global", serverType: global.serverType, serverName: server.name, enforcementType: "virtual" });
+    log.info(`[mcp/tools] added virtual ${global.serverType} entry for userId=${userId}`);
   }
 
   // Slack-surface runs do not require a separately configured MCP
@@ -1359,10 +1353,43 @@ interface McpListingContext {
   sessionId: string;
   agentSlug: string | undefined;
   spacesAppId: string | undefined;
-  purpose: "run" | "warm";
 }
 
-async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId, purpose }: McpListingContext) {
+/**
+ * A stored connection's tools for this run. claw-auth can't list it (it never opens the row):
+ * the run's token lists the row, and the data plane opens and lists it (POST /v1/runs/tools).
+ * What comes back also feeds the tool catalog (tool-sync.ts).
+ */
+async function listStoredForRun(
+  sessionId: string,
+  userId: string,
+  serverType: string,
+  serverName: string,
+  sealed: SealedMcpCredential,
+  agentSlug: string | undefined,
+  instance: string | undefined,
+) {
+  return listStoredConnectionTools(
+    userId,
+    serverType,
+    serverName,
+    sealed,
+    async () => {
+      await listRunCredential(sessionId, sealed.scope);
+      const target = await connectionTarget(userId, serverType, sealed, agentSlug, instance);
+      const listed = (await runTools(sessionId, [{ key: serverType, credential: sealed.scope, ...target }])).get(serverType);
+      if (!listed) throw new Error(`${serverType}: the data plane returned no listing`);
+      if (!Array.isArray(listed)) throw new Error(`${serverType}: ${listed.error}`);
+      void recordServerTools(serverType, listed).catch((err: unknown) => log.warn(`[mcp/tools] catalog record failed for ${serverType}:`, err));
+      return listed;
+    },
+    agentSlug,
+    instance,
+    { cutoff: true },
+  );
+}
+
+async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId }: McpListingContext) {
   const listingStartedAt = Date.now();
   const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
   const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
@@ -1439,14 +1466,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   const subagentResultsPromise = Promise.allSettled(
     subagentListingEntries.map(async (entry) => {
       if (!(await hasConnectorDefinition(entry.serverType))) return null;
-      const serverTools = await listToolsForUser(
-        userId,
-        entry.serverType,
-        entry.serverName,
-        entry.credentials,
-        agentSlug,
-        { cutoff: true },
-      );
+      const serverTools = await listStoredForRun(sessionId, userId, entry.serverType, entry.serverName, entry.sealed, agentSlug, `subagent:${entry.instanceSlug}`);
       return {
         ...serverTools,
         sourceSubagent: { id: entry.subagentDefinitionId, name: entry.subagentName },
@@ -1475,14 +1495,11 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
         )
       : await loadEffectiveCredentials(userId, entry.serverType, agentSlug, undefined, sessionAgentOrgId);
     if (!effective) return null;
-    const serverTools = await listToolsForUser(
-      userId,
-      entry.serverType,
-      entry.serverName,
-      effective.credentials,
-      agentSlug,
-      { cutoff: true },
-    );
+    // A stored row is listed by the data plane; credentials claw-auth issued (Spaces, a Slack
+    // surface's bot) are listed here.
+    const serverTools = effective.sealed
+      ? await listStoredForRun(sessionId, userId, entry.serverType, entry.serverName, effective.sealed, agentSlug, effective.instance)
+      : await listToolsForUser(userId, entry.serverType, entry.serverName, effective.credentials, agentSlug, { cutoff: true });
     return { entry, serverTools };
   }
 
@@ -1513,7 +1530,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   const [appTokenToolsResult, subagentResults] = await Promise.all([appTokenToolsPromise, subagentResultsPromise]);
   const slowest = serverMs.reduce<[string, number] | null>((max, cur) => (!max || cur[1] > max[1] ? cur : max), null);
   log.info(
-    `[mcp/${purpose === "warm" ? "warm" : "tools"}] timing agent=${agentSlug ?? "-"} setupMs=${listingPhaseStartedAt - listingStartedAt} ` +
+    `[mcp/tools] timing agent=${agentSlug ?? "-"} setupMs=${listingPhaseStartedAt - listingStartedAt} ` +
     `listMs=${Date.now() - listingPhaseStartedAt} servers=${listingEntries.length} subagentServers=${subagentListingEntries.length}` +
     (slowest ? ` slowest=${slowest[0]}:${slowest[1]}ms` : ""),
   );
@@ -1544,17 +1561,6 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   };
 }
 
-export async function warmMcpToolLists(userId: string, agentSlug: string): Promise<number> {
-  const { data } = await listContextMcpServers({
-    userId,
-    sessionId: `warm-${crypto.randomUUID()}`,
-    agentSlug,
-    spacesAppId: undefined,
-    purpose: "warm",
-  });
-  return data.length;
-}
-
 router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
@@ -1569,7 +1575,7 @@ router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, 
       sessionAgentTools,
       strictAgentToolsConfig,
       tenantUniqueId,
-    } = await listContextMcpServers({ userId, sessionId: req.params.sessionId, agentSlug, spacesAppId, purpose: "run" });
+    } = await listContextMcpServers({ userId, sessionId: req.params.sessionId, agentSlug, spacesAppId });
 
     // Add gateway tools selected in the agent config as extra MCP groups.
     // This is additive: legacy MCP loading remains unchanged.
@@ -1811,7 +1817,7 @@ router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, 
 });
 
 // A call from Claw's data plane may name its Spaces transit lane: the Spaces data the tool reads
-// then comes back encrypted to the data plane (lib/spaces-transit-lane.ts).
+// then comes back encrypted to the data plane (xyne-claw-shared mcp/spaces-transit-lane.ts).
 function inSpacesTransitLane(req: Request, _res: Response, next: NextFunction): void {
   const version = callerService(req) === "xyne-claw-data-plane" ? parseLane(req.headers[DATA_PLANE_LANE_HEADER]) : undefined;
   if (version) withSpacesTransitLane(version, next);
@@ -1965,11 +1971,7 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
           resolveConnectorDefinition(type).catch(() => undefined),
         ),
       );
-      const isWriteTool = definitions.some((definition) =>
-        definition?.writePolicy
-          ? isWriteToolUnderPolicy(definition.writePolicy, tool)
-          : (definition?.writeTools?.includes(tool) ?? false),
-      );
+      const writes = definitions.some((definition) => isWriteTool(definition, tool));
       const isAgentConnector = sessionAgentTools?.id
         ? Boolean(
             await prisma.agentMcpConnection.findFirst({
@@ -1982,7 +1984,7 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
         serverType,
         tool,
         params: callParams,
-        isWriteTool,
+        isWriteTool: writes,
         isAgentConnector,
         roomChannelId: proactivityCtx?.channelId ?? "",
         bot:
@@ -2012,7 +2014,7 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
         parseGatewayServerType,
         // Connector is the source of record for write tools, so the call gate's
         // open-palette check matches what the listing already showed.
-        (await resolveConnectorDefinition(serverType).catch(() => undefined))?.writeTools?.includes(tool),
+        isWriteTool(await resolveConnectorDefinition(serverType).catch(() => undefined), tool),
       ) &&
       // Custom-subagent escape hatch: tools referenced by the agent's enabled
       // subagent definitions are callable even though the agent's own config
@@ -2232,6 +2234,7 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
       return;
     }
 
+    // A stored row comes back as a handle; the data plane opens it for the call.
     const effective = await loadEffectiveCredentialsWithSpacesFallback(
       userId,
       serverType,
@@ -2307,20 +2310,18 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
 
     // Write tools always require approval — cannot be overridden by agent config
     const definition = await resolveConnectorDefinition(serverType);
-    const isWriteTool = definition?.writePolicy
-      ? isWriteToolUnderPolicy(definition.writePolicy, tool)
-      : (definition?.writeTools?.includes(tool) ?? false);
-    const effectivePermission = isWriteTool ? "ask" : (permission ?? "allow");
+    const writes = isWriteTool(definition, tool);
+    const effectivePermission = writes ? "ask" : (permission ?? "allow");
 
     log.info(
-      `[mcp/call] user=${userId} server=${serverType} tool=${tool} permission=${effectivePermission}${isWriteTool ? " (write-tool, forced ask)" : ""}`,
+      `[mcp/call] user=${userId} server=${serverType} tool=${tool} permission=${effectivePermission}${writes ? " (write-tool, forced ask)" : ""}`,
       {
         event: "mcp_call_start",
         userId,
         server: serverType,
         tool,
         permission: effectivePermission,
-        isWriteTool,
+        isWriteTool: writes,
       },
     );
 
@@ -2346,8 +2347,10 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
     }
 
     if (effectivePermission === "ask") {
+      // Validators see only credentials claw-auth issues (Spaces); a person's stored
+      // connection stays sealed: nothing here opens it.
       const validationError = await validateWriteAction(serverType, tool, effectiveParams, {
-        ...credentials,
+        ...validatorCredentials(serverType, effective.credentials),
         userId,
       });
       if (validationError) {
@@ -2372,120 +2375,40 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
       return;
     }
 
-    // Handle custom tools locally instead of forwarding to MCP server
-    if (serverType === "bitbucket" && tool === "upload-pr-screenshot") {
-      const result = await handleUploadPrScreenshot(credentials, params ?? {});
-      res.json({ success: true, data: result });
-      return;
-    }
-    if (serverType === "bitbucket" && tool === "get-pr-comments") {
-      const result = await handleGetPrComments(credentials, params ?? {});
-      res.json({ success: true, data: result });
-      return;
-    }
-    if (serverType === "bitbucket" && tool === "list-pull-requests") {
-      const result = await handleListPullRequests(credentials, params ?? {});
-      res.json({ success: true, data: result });
-      return;
-    }
-    if (serverType === "bitbucket" && tool === "get-pr-template") {
-      const result = await handleGetPrTemplate(credentials, params ?? {});
-      res.json({ success: true, data: result });
-      return;
-    }
-
-    // GitHub: proof-of-test media → GitHub's user-attachments CDN, returning
-    // PR-ready markdown. Runs here (not in claw) because the connection's PAT
-    // is decrypted server-side and never leaves this process.
-    if (serverType === "github" && tool === "upload-pr-attachment") {
-      const result = await handleUploadPrAttachment(credentials, params ?? {});
+    // Claw's own tools for this connector (Bitbucket PR helpers, GitHub uploads and
+    // insights, Postman monitor runs, Slack channel lookup, Grafana queries) run in
+    // the MCP service's connector-tools server with the connection's credentials,
+    // like the connector's upstream server. Bitbucket connections without their
+    // own baseUrl use this deployment's.
+    // The Spaces servers run here, in-process (mcp/spaces-in-process.ts): their credentials are
+    // tokens claw-auth issues, and the data plane's transit lane (set for this request) has
+    // Spaces encrypt the result's fields to the data plane, which seals it as any other.
+    if (runsInProcess(serverType)) {
+      const result = await callTool(userId, serverType, effective.credentials, tool, effectiveParams, agentSlug, undefined, effective.instance);
+      log.info(`[mcp/call] done in-process user=${userId} server=${serverType} tool=${tool}`, {
+        event: "mcp_call",
+        userId,
+        server: serverType,
+        tool,
+        permission: effectivePermission,
+        status: "ok",
+      });
       res.json({ success: true, data: result });
       return;
     }
 
-    // GitHub growth & audience tools (stargazers, star history, traffic,
-    // forks, releases, contributor activity, community pulse). All read-only,
-    // all served here against the connection's PAT — the upstream github MCP
-    // server exposes none of these.
-    if (serverType === "github" && isGithubInsightsTool(tool)) {
-      const result = await handleGithubInsightsTool(tool, credentials, params ?? {});
-      res.json({ success: true, data: result });
-      return;
-    }
-
-    // Postman: on-demand monitor run (added to the postman MCP toolset via
-    // POSTMAN_CUSTOM_TOOLS). Handled locally against the Postman API using
-    // the connection's stored API key. Collection EXECUTION lives in the
-    // sandbox as the postman_sbx tool (xyne-claw-shared), not here.
-    if (serverType === "postman" && tool === "runMonitor") {
-      const content = await handleRunMonitor(credentials, params ?? {});
-      res.json({ success: true, data: { content } });
-      return;
-    }
-
-    // Slack: private-aware, paginated channel resolver (name → ID)
-    if (serverType === "slack" && tool === "slack_find_channel") {
-      const content = await handleSlackFindChannel(credentials, params ?? {});
-      res.json({ success: true, data: { content } });
-      return;
-    }
-
-    // Handle Grafana custom tools locally — for ANY grafana-family connector.
-    // `credentials` were resolved above for this exact serverType, so the query
-    // runs against the right Grafana instance (e.g. Hyperswitch India).
-    if (isGrafanaFamilyType(serverType) && tool.startsWith("grafana-")) {
-      try {
-        let content: string = "";
-        let citations: Citation[] | undefined;
-        const p = params ?? {};
-        // Normalize credential field names. The static "grafana" connector uses
-        // {url, token}; other grafana-family connectors may name the base URL /
-        // service-account token differently. The handlers read url/token, so map
-        // common aliases here — keeps the static connector unchanged (url/token
-        // resolve first) while letting e.g. grafana-hyperswitch-india work even
-        // if it stored its creds under different field names.
-        const gfCreds: Record<string, unknown> = {
-          ...credentials,
-          url: credentials["url"] ?? credentials["baseUrl"] ?? credentials["grafanaUrl"],
-          token:
-            credentials["token"] ??
-            credentials["apiKey"] ??
-            credentials["serviceAccountToken"] ??
-            credentials["serviceAccount"],
-        };
-        // query-* handlers return { content, citations }; list-metrics still
-        // returns a bare string. Normalize both into { content, citations? }.
-        const unwrap = (r: string | { content: string; citations?: Citation[] }): void => {
-          if (typeof r === "string") {
-            content = r;
-          } else {
-            content = r.content;
-            citations = r.citations;
-          }
-        };
-        switch (tool) {
-          case "grafana-query-logs":
-            unwrap(await handleGrafanaQueryLogs(gfCreds, p));
-            break;
-          case "grafana-list-metrics":
-            unwrap(await handleGrafanaListMetrics(gfCreds, p));
-            break;
-          case "grafana-query-metrics":
-            unwrap(await handleGrafanaQueryMetrics(gfCreds, p));
-            break;
-          case "grafana-query-database":
-            unwrap(await handleGrafanaQueryDatabase(gfCreds, p));
-            break;
-          default:
-            content = `Unknown grafana tool: ${tool}`;
-        }
-        res.json({ success: true, data: { content, ...(citations?.length ? { citations } : {}) } });
-      } catch (err) {
-        res.json({
-          success: true,
-          data: { content: `Error: ${errMsg(err)}` },
-        });
-      }
+    const dispatchCredentials = await runDispatchCredentials(req.params.sessionId, serverType, effective);
+    if (isConnectorTool(serverType, tool)) {
+      const dispatch = await prepareDispatch(userId, serverType, dispatchCredentials, tool, params ?? {}, agentSlug, effective.instance, {}, { connectorTools: true });
+      log.info(`[mcp/call] dispatched user=${userId} server=${serverType} tool=${tool} (connector tool)`, {
+        event: "mcp_call",
+        userId,
+        server: serverType,
+        tool,
+        permission: effectivePermission,
+        status: "dispatched",
+      });
+      res.json({ success: true, data: { dispatch } });
       return;
     }
 
@@ -2591,73 +2514,28 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
       return;
     }
 
-    // Bitbucket goes through a per-user throttle + 429 backoff + real-status
-    // wrapper. The upstream MCP server reports rate-limits (429) as the
-    // misleading "Permission denied", so a burst of PR/diff calls looks like an
-    // access failure. The wrapper caps per-token concurrency to avoid tripping
-    // the limit, and on error surfaces the true HTTP status (429 vs 403).
-    const callStartedAt = Date.now();
-    const upstreamResult =
-      serverType === "bitbucket"
-        ? await callBitbucketThrottled(userId, credentials, tool, effectiveParams, agentSlug)
-        : await callTool(userId, serverType, credentials, tool, effectiveParams, agentSlug, undefined, effective.instance);
-    let result = upstreamResult;
+    // claw-auth decides; the data plane makes the call through the MCP service and
+    // seals the result, so it never comes back here.
+    const dispatch = await prepareDispatch(userId, serverType, dispatchCredentials, tool, effectiveParams, agentSlug, effective.instance, {
+      // Bitbucket: per-token throttle, 429 backoff and the real status behind its
+      // "Permission denied" (the MCP service probes it).
+      ...(serverType === "bitbucket" ? { throttle: "bitbucket" as const } : {}),
+      // Upstream grafana query tools (query_elasticsearch, …) and bitbucket tools
+      // (get_pull_request, …) carry no citation of their own: the MCP service adds the
+      // Explore / PR link from the connection's URL, the same shape the connector tools emit.
+      ...((isGrafanaFamilyType(serverType) && !tool.startsWith("grafana-")) || serverType === "bitbucket" ? { upstreamCitation: true } : {}),
+    });
 
-    // Upstream mcp-grafana query tools (query_elasticsearch, …) run through
-    // callTool, not the local grafana-* switch, so they get no Explore link by
-    // default. When this is a grafana-family connector and the tool is one we
-    // know how to link, attach an `external` Explore citation to the result —
-    // same shape the handleGrafanaQuery* handlers emit, so the same frontend
-    // surface resolves it. `credentials` were normalized for the local switch
-    // above; here we re-derive the base url the same way (url ?? baseUrl ??
-    // grafanaUrl). No-op for tools we don't map (buildUpstreamGrafanaCitation
-    // returns null) and for the local grafana-* tools (already linked, and they
-    // never reach callTool — the switch above returns before this point).
-    if (isGrafanaFamilyType(serverType) && !tool.startsWith("grafana-")) {
-      const gfBaseUrl =
-        (credentials["url"] as string | undefined) ??
-        (credentials["baseUrl"] as string | undefined) ??
-        (credentials["grafanaUrl"] as string | undefined);
-      const citation = gfBaseUrl ? buildUpstreamGrafanaCitation(gfBaseUrl, tool, effectiveParams) : null;
-      if (citation) {
-        result = {
-          ...upstreamResult,
-          content: prefixChunk(1, upstreamResult.content),
-          citations: [...(upstreamResult.citations ?? []), citation],
-        };
-      }
-    }
-
-    // Upstream bitbucket-mcp-server tools (get_pull_request, get_branch, …) run
-    // through callBitbucketThrottled, not the local switch above, so they carry
-    // no citation by default. Same pattern as the Grafana block above.
-    if (serverType === "bitbucket") {
-      const bbBaseUrl = ((credentials["baseUrl"] as string) || DEFAULT_BITBUCKET_BASE_URL).replace(
-        /\/+$/,
-        "",
-      );
-      const citation = buildUpstreamBitbucketCitation(bbBaseUrl, tool, effectiveParams);
-      if (citation) {
-        result = {
-          ...upstreamResult,
-          content: prefixChunk(1, upstreamResult.content),
-          citations: [...(upstreamResult.citations ?? []), citation],
-        };
-      }
-    }
-
-    log.info(`[mcp/call] done user=${userId} server=${serverType} tool=${tool}`, {
+    log.info(`[mcp/call] dispatched user=${userId} server=${serverType} tool=${tool}`, {
       event: "mcp_call",
       userId,
       server: serverType,
       tool,
       permission: effectivePermission,
-      status: "ok",
-      durationMs: Date.now() - callStartedAt,
-      resultBytes: result.content?.length,
+      status: "dispatched",
     });
 
-    res.json({ success: true, data: result });
+    res.json({ success: true, data: { dispatch } });
   } catch (err) {
     const msg = errMsg(err);
     // serverType/tool are block-scoped to the try above; re-read from the body
@@ -2855,8 +2733,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
         }
 
         const definition = await resolveConnectorDefinition(serverType);
-        const isWriteTool = definition?.writeTools?.includes(tool) ?? false;
-        if (!isWriteTool) {
+        if (!isWriteTool(definition, tool)) {
           res.status(400).json({ success: false, error: "Only write actions can be signed" });
           return;
         }
@@ -2869,15 +2746,14 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
         req.params.sessionId,
         subagentId,
       );
-      const credentials = effective?.credentials;
-      if (!credentials) {
+      if (!effective) {
         res.status(404).json({ success: false, error: `No connection found for user and server type: ${serverType}` });
         return;
       }
-      if (!body.pendingAction) signedSubagentId = effective?.viaSubagent;
+      if (!body.pendingAction) signedSubagentId = effective.viaSubagent;
 
         const validationError = await validateWriteAction(serverType, tool, actionParams, {
-          ...credentials,
+          ...validatorCredentials(serverType, effective.credentials),
           userId,
         });
         if (validationError) {

@@ -1,6 +1,8 @@
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
 import { errMsg } from "./errors.js";
 import { createLogger } from "../logger.js";
+import { effectiveLlmEndpoint, endpointOrigin, isLlmEndpointApproved } from "./llm-endpoints.js";
+import { safeFetch } from "./safe-fetch.js";
 
 const log = createLogger("provider-verify");
 
@@ -23,6 +25,8 @@ export type ProviderVerification =
   | { ok: false; kind: "rejected" | "unreachable"; message: string; status?: number };
 
 export interface VerifyProviderInput {
+  /** The org the credential belongs to: its LLM endpoint must be approved there. */
+  orgId: string;
   provider: string;
   apiKey: string;
   baseUrl?: string | null;
@@ -124,7 +128,7 @@ async function getJson(
     return { ok: false, kind: "rejected", message: "The base URL must be a public https endpoint." };
   }
   try {
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS) });
+    const res = await safeFetch(url, { headers, signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS) });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       return classify(provider, res.status, text);
@@ -259,6 +263,11 @@ export async function verifyProviderCredential(
   if (!providerNeedsKey(input.provider)) return { ok: true, models: [] };
   if (!input.apiKey.trim()) {
     return { ok: false, kind: "rejected", message: "An API key is required." };
+  }
+  // The key goes only to an endpoint the credential's org approved (lib/llm-endpoints.ts).
+  const endpoint = effectiveLlmEndpoint(input.provider, input.baseUrl, input.authType);
+  if (!(await isLlmEndpointApproved(input.orgId, endpoint))) {
+    return { ok: false, kind: "rejected", message: `The LLM endpoint ${endpointOrigin(endpoint) ?? endpoint} is waiting for an org admin's approval.` };
   }
 
   const verification = await runVerification(input, litellmFallbackBase);

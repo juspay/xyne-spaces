@@ -1,5 +1,6 @@
 import { Router, type Response } from "express";
 import { CONFIG } from "../config.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("research-agent");
@@ -40,7 +41,7 @@ async function proxyOptions(path: string, res: Response): Promise<void> {
       headers["Authorization"] = `Bearer ${CONFIG.researchAgentApiKey}`;
     }
 
-    const response = await fetch(`${CONFIG.researchAgentBaseUrl}${path}`, {
+    const response = await internalFetch(`${CONFIG.researchAgentBaseUrl}${path}`, {
       method: "GET",
       headers,
       signal: AbortSignal.timeout(30_000),

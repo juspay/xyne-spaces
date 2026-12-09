@@ -82,7 +82,7 @@ import {
   MANUAL_CHAT_TITLE_MAX_CHARS,
 } from "../services/chatTitleClient.js";
 import { gcsService } from "../services/storageService.js";
-import type { SpacesAuthContext } from "../mcp/servers/xyne-spaces-client.js";
+import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import {
   buildAttachedContextPayload,
   normalizeAttachedContext,
@@ -99,7 +99,7 @@ import { resolveSdlcRepositoryForUser } from "../lib/sdlc-repository-context.js"
 
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
 import { createLogger } from "../logger.js";
-import { safeFetch } from "../lib/safe-fetch.js";
+import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
 const log = createLogger("agent-chat");
 
 const XYNE_CHAT_SURFACE_PRIMER = [
@@ -1065,7 +1065,7 @@ async function listPlatformModels(): Promise<{
   const empty = { success: true as const, data: [], defaultModel: null, pinProvider: "spaces" as const };
   try {
     const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/litellm/models`;
-    const upstream = await fetch(url, {
+    const upstream = await internalFetch(url, {
       headers: serviceAuthHeaders("xyne-claw", "GET", url),
       signal: AbortSignal.timeout(20_000),
     });
@@ -3717,12 +3717,15 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
       `${beforeParam ? `&before=${encodeURIComponent(beforeParam)}` : ""}`;
     let upstream: globalThis.Response;
     try {
-      upstream = await fetch(upstreamUrl, {
+      upstream = await internalFetch(upstreamUrl, {
         headers: serviceAuthHeaders("xyne-claw", "GET", upstreamUrl),
         // A long thread's bundle can take several seconds to assemble on claw's
         // side once GCS runs are merged in. A 15s ceiling turned a slow-but-fine
         // read into a 502 that looked to the user like "no debug data exists".
         signal: AbortSignal.timeout(Number(process.env["DEBUG_PROXY_TIMEOUT_MS"] ?? 45_000)),
+      }, {
+        // A page of full run bundles can outgrow the 10 MB default.
+        maxResponseBytes: 100 * 1024 * 1024,
       });
     } catch (err) {
       log.error("[agent-chat] debug proxy fetch failed:", err instanceof Error ? err.message : err);
@@ -4388,9 +4391,21 @@ router.get("/:slug/conversations", async (req: Request<{ slug: string }>, res: R
 /**
  * POST /agents/:slug/chat/approve-action
  * User clicked "Approve" on a write-tool card inside the chat UI.
- * Body: { pendingAction: { serverType, tool, params, userId, signature, subagentId? } }
+ * Body: { pendingAction: { serverType, tool, params, userId, signature, subagentId?, agentSlug? },
+ *         conversationId?, deviceSignature? }
+ * A stored connection's write runs at the data plane under `deviceSignature`: the browser's
+ * `tool` signature over { server, tool, args: sha256(canonical params), conversation?, agent,
+ * subagent? }: agent = the route's :slug, conversation = `conversationId` and subagent =
+ * `pendingAction.subagentId` exactly when the body carries them (a subagent id recovered from
+ * the stored action below was not signed, so it is never sent as a claim).
  * Returns the tool's execution result so the UI can render it inline.
  */
+/**
+ * Refusals the browser answers with a new device signature, by approving this device, or by
+ * turning a delegation on (the data plane's reasons: device-*, signature-*, delegation-*).
+ */
+const DEVICE_PROOF_REASON = /^(device-|signature-|delegation-)/;
+
 router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const callerUserId = chatUserId(req);
@@ -4409,6 +4424,15 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
       serverType?: string; tool?: string; params?: Record<string, unknown>; userId?: string; signature?: string;
       subagentId?: unknown;
     };
+    const bodyConversationId = (req.body as { conversationId?: unknown }).conversationId;
+    // The action carries the Claw user it was issued (and HMAC-signed) for. A client that kept
+    // only the base fields gets it from the copy this run stored; the check below still has to
+    // match it to the caller, and the HMAC rejects any other id.
+    if (!action.userId && action.signature && typeof bodyConversationId === "string" && bodyConversationId) {
+      const stored = await chatMessageRepository.findPendingAction(bodyConversationId, action.signature).catch(() => null);
+      const storedUserId = stored?.["userId"];
+      if (typeof storedUserId === "string" && storedUserId) action.userId = storedUserId;
+    }
     if (!action.serverType || !action.tool || !action.userId || !action.signature) {
       res.status(400).json({ success: false, error: "pendingAction must include serverType, tool, userId, signature" });
       return;
@@ -4416,6 +4440,8 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
 
     // Only the intended user can approve an action (XYNE-12145 — same rule as
     // the Spaces Flow UI flow in flow-action.ts / legacy frontmatter in app-callback.ts).
+    // callerUserId is the session's Claw user: requireAuth resolves a Spaces session to it
+    // (resolveClawUserIdForSpacesIdentity); an action issued for the raw Spaces id predates that.
     if (callerUserId !== action.userId && !matchesAuthenticatedUserId(req, action.userId)) {
       res.status(403).json({ success: false, error: "Only the intended user can approve this action" });
       return;
@@ -4426,7 +4452,6 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
     const harnessRun = await findLocalHarnessRunForAction(callerUserId, action.signature);
 
     const harnessEnvelope = harnessRun?.envelope as { conversationId?: string } | null | undefined;
-    const bodyConversationId = (req.body as { conversationId?: unknown }).conversationId;
     const approvedConversationId = harnessEnvelope?.conversationId
       ?? (typeof bodyConversationId === "string" && bodyConversationId ? bodyConversationId : null);
     const { userOwnsConversation } = await import("../lib/conversation-artifacts.js");
@@ -4478,6 +4503,12 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
     const approveAgentId = await clawAgentIdForSlug(req.params.slug, approveOrgId);
     const approveWorkspaceId = extractSpacesWorkspaceId(req);
 
+    // What the browser's tool signature names: exactly what the body carries.
+    const deviceSignature = (req.body as { deviceSignature?: unknown }).deviceSignature;
+    const signedSubagent = typeof action.subagentId === "string" && action.subagentId ? action.subagentId : undefined;
+    const signedAgent = req.params.slug;
+    const signedConversation = typeof bodyConversationId === "string" && bodyConversationId ? bodyConversationId : undefined;
+
     const { executeWriteAction } = await import("../lib/write-actions.js");
     const result = await executeWriteAction({
       serverType: action.serverType,
@@ -4489,10 +4520,22 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
     }, {
       ...(approveAgentId ? { clawAgentId: approveAgentId } : {}),
       ...(approveWorkspaceId ? { workspaceId: approveWorkspaceId } : {}),
+      // The agent the write was queued for (the route's :slug, as the browser signed it), so the
+      // same connection row resolves as during the run.
+      agentSlug: req.params.slug,
+      ...(approveAgentId && approveOrgId ? { agentOrgId: approveOrgId } : {}),
+    }, {
+      ...(typeof deviceSignature === "string" && deviceSignature ? { proof: { deviceSignature } } : {}),
+      claims: { conversation: signedConversation, agent: signedAgent, subagent: signedSubagent },
     });
 
     if (!result.ok) {
       log.error(`[agent-chat] approve-action failed: ${sanitizeForLog(action.tool)} — ${sanitizeForLog(result.error)}`);
+      // The browser signs again (or approves this device first) on these.
+      if (result.reason && DEVICE_PROOF_REASON.test(result.reason)) {
+        res.status(403).json({ success: false, error: result.reason });
+        return;
+      }
       res.status(400).json({ success: false, error: result.error ?? "Execution failed" });
       return;
     }
@@ -4541,6 +4584,10 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
     res.status(500).json({ success: false, error: "Internal server error" });
   }
 });
+
+// The /callback replay finalizes and persists the run before it answers, so it
+// gets far longer than safeFetch's 15 s default.
+const CALLBACK_TIMEOUT_MS = 120_000;
 
 // ── SSE consumer for agent-chat ─────────────────────────────────────────────
 //
@@ -4719,14 +4766,14 @@ async function runAgentChatViaSse(
           const sid = capturedSessionId ?? (consumeResult.result["sessionId"] as string | undefined) ?? "";
           const callbackBody = { ...consumeResult.result, sessionId: sid };
           try {
-            const cbRes = await fetch(`${callbackUrl}`, {
+            const cbRes = await internalFetch(callbackUrl, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
                 ...serviceAuthHeaders("xyne-claw-auth", "POST", callbackUrl),
               },
               body: JSON.stringify(callbackBody),
-            });
+            }, { timeoutMs: CALLBACK_TIMEOUT_MS });
             if (!cbRes.ok) {
               const text = await cbRes.text().catch(() => "");
               log.warn(`[agent-chat/sse] /callback returned ${cbRes.status}: ${text.slice(0, 300)}`);
@@ -4739,7 +4786,7 @@ async function runAgentChatViaSse(
           // outer await resultPromise unblocks and the user sees an error
           // instead of the 30-min safety-net timeout.
           try {
-            await fetch(`${callbackUrl}`, {
+            await internalFetch(callbackUrl, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -4750,7 +4797,7 @@ async function runAgentChatViaSse(
                 status: "failed",
                 error: "Claw SSE stream ended without a done frame",
               }),
-            });
+            }, { timeoutMs: CALLBACK_TIMEOUT_MS });
           } catch { /* nothing else we can do */ }
         }
       } catch (err) {
@@ -4764,7 +4811,7 @@ async function runAgentChatViaSse(
         // We already returned success to the outer handler — push a synthetic
         // failed /callback so the resultPromise unblocks instead of timing out.
         try {
-          await fetch(`${callbackUrl}`, {
+          await internalFetch(callbackUrl, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -4775,7 +4822,7 @@ async function runAgentChatViaSse(
               status: "failed",
               error: err instanceof Error ? err.message : "SSE consume failed",
             }),
-          });
+          }, { timeoutMs: CALLBACK_TIMEOUT_MS });
         } catch { /* exhausted */ }
       }
     })();

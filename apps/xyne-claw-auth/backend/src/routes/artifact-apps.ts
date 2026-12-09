@@ -31,7 +31,7 @@ import { buildReactArtifact } from "xyne-claw-shared/tools/react-artifact";
 import { ICON_META } from "@xyne/icons/meta";
 import { createLogger } from "../logger.js";
 import { formatDayIST } from "../lib/ist-time.js";
-import { summarizeError } from "../lib/error-summary.js";
+import { summarizeError } from "xyne-claw-shared/mcp/error-summary";
 
 const log = createLogger("artifact-apps");
 export const artifactAppsRouter: Router = Router();
