@@ -15,6 +15,7 @@ import { errMsg } from "./errors.js";
 import { OAuthRefreshBusyError, refreshUnderLock } from "./oauth-refresh-lock.js";
 import { openProviderSecret, type CredentialScope } from "./provider-credential-vault.js";
 import { parseClaudeCred, type ClaudeOAuthBundle } from "./claude-creds.js";
+import { safeFetch } from "./safe-fetch.js";
 
 export const CLAUDE_OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
 export const CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -79,7 +80,7 @@ export async function getValidClaudeBearer(
   const doRefresh = async (): Promise<string> => {
     let res: Response;
     try {
-      res = await fetch(CLAUDE_OAUTH_TOKEN_URL, {
+      res = await safeFetch(CLAUDE_OAUTH_TOKEN_URL, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({

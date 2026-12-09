@@ -280,6 +280,7 @@ model Organization {
   skills              Skill[]
   subagentDefinitions SubagentDefinition[]
   surfaceTenantLinks  SurfaceTenantLink[]
+  llmEndpoints        LlmEndpoint[]
 
   @@map("organizations")
 }
@@ -1037,6 +1038,31 @@ model AgentProviderCredentials {
   @@index([createdByUserId])
   @@index([sharedCredentialId])
   @@map("agent_provider_credentials")
+}
+
+/// An LLM endpoint (a provider credential's custom base URL, by origin) an org admin
+/// approved for their org. A credential whose base URL is not the provider's own and
+/// not approved in its org is never used for a run, and its key is never sent there
+/// (lib/llm-endpoints.ts).
+model LlmEndpoint {
+  id                String       @id @default(cuid())
+  orgId             String
+  org               Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  /// scheme://host[:port], lowercase
+  origin            String
+  /// "pending" | "approved" | "rejected"
+  status            String       @default("pending")
+  requestedByUserId String
+  requestedAt       DateTime     @default(now())
+  reviewedByUserId  String?
+  reviewedAt        DateTime?
+  reviewNote        String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@unique([orgId, origin])
+  @@index([orgId, status])
+  @@map("llm_endpoints")
 }
 
 /// Org-level named provider credential (e.g. "Team Codex") stored ONCE and
@@ -1842,6 +1868,9 @@ enum AgentAuditEvent {
   SUBAGENT_CREATED
   SUBAGENT_UPDATED
   MCP_SERVER_CREATED
+  LLM_ENDPOINT_REQUESTED
+  LLM_ENDPOINT_APPROVED
+  LLM_ENDPOINT_REJECTED
   SUBAGENT_MCP_UPDATED
   SUBAGENT_MCP_DELETED
   // Org-level design systems. Added by migration
@@ -2114,8 +2143,8 @@ model GlobalMcpCredentials {
   mcpServer      McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
   orgId          String?
   encryptedCreds String
-  iv             String
-  authTag        String
+  iv             String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
+  authTag        String?
   setByUserId    String
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -2132,8 +2161,8 @@ model UserMcpConnection {
   mcpServerId    String
   mcpServer      McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
   encryptedCreds String
-  iv             String
-  authTag        String
+  iv             String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
+  authTag        String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -2168,8 +2197,8 @@ model AgentMcpConnection {
   /// Falls back to mcpServer.name when null.
   displayName     String?
   encryptedCreds  String
-  iv              String
-  authTag         String
+  iv              String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
+  authTag         String?
   /// User who pasted the creds — used in audit logs.
   createdByUserId String?
   createdAt       DateTime  @default(now())
@@ -2327,8 +2356,8 @@ model SubagentMcpConnection {
   displayName          String?
   nonOverridable       Boolean            @default(true)
   encryptedCreds       String
-  iv                   String
-  authTag              String
+  iv                   String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
+  authTag              String?
   createdByUserId      String?
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt

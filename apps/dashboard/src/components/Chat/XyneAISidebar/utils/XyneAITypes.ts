@@ -220,6 +220,10 @@ export interface PendingAction {
   tool: string;
   params: Record<string, unknown>;
   signature: string;
+  /** The Claw user claw-auth issued (and signed) the action for; sent back as is on approval. */
+  userId?: string;
+  /** Set when a subagent's own connection queued the write (claw-auth signs it into the action). */
+  subagentId?: string;
   resolution?: PendingActionResolution;
 }
 

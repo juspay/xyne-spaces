@@ -1,7 +1,16 @@
 import { z } from "zod";
 import { currentPasskeyAccount } from "./identity";
 import { checkCitations, checkedAnswers, LiveDeltaChunks, TransitAnswer, TransitReader, transitHeaders } from "./transit";
-import { deviceClient, runSignatureHeaders, spacesVouch } from "./device";
+import {
+  connectionSignatureHeaders,
+  deviceClient,
+  runSignatureHeaders,
+  spacesVouch,
+  toolSignature,
+  type ConnectionDelegation,
+  type ConnectionFeature,
+  type ConnectionOwner,
+} from "./device";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, GatewayServiceRow, GatewayServiceRequest, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
@@ -341,6 +350,10 @@ export async function listConnections(userId: string): Promise<UserConnection[]>
   return data.data;
 }
 
+/**
+ * Create (or replace) a connection, then sync its tools into the catalog (syncConnectionTools:
+ * silent, best-effort, not awaited).
+ */
 export async function createConnection(
   userId: string,
   payload: { mcpServerId: string; credentials: Record<string, string> },
@@ -349,7 +362,55 @@ export async function createConnection(
     `${AUTH_API_URL}/api/v1/users/${userId}/connections`,
     { method: "POST", body: JSON.stringify(payload) },
   );
+  void syncConnectionTools(userId, data.data.id, data.data.mcpServer.type);
   return data.data;
+}
+
+/**
+ * After a connection is created or reconnected: list its tools through the data plane, which
+ * records them in the tool catalog (the agent-config tool picker reads it). Signed by this
+ * browser (a `connection` signature, owner "user", action "list") without asking for the
+ * passkey: when it isn't approved, or anything fails, this does nothing (a run's own listing
+ * fills the catalog too).
+ */
+export async function syncConnectionTools(userId: string, connectionId: string, serverType: string): Promise<void> {
+  try {
+    const headers = await connectionHeaders(userId, { server: serverType, owner: "user", action: "list" });
+    await request<{ success: boolean }>(
+      `${AUTH_API_URL}/api/v1/users/${userId}/connections/${connectionId}/tools`,
+      { method: "POST", headers, body: JSON.stringify({}) },
+    );
+  } catch {
+    // Best-effort.
+  }
+}
+
+const oauthReturnsSynced = new Set<string>();
+
+/**
+ * When this page is an OAuth connect landing back (`?<type>_connected=true`), sync that
+ * connection's tools (syncConnectionTools). Reads the URL right away, so call it before the
+ * page clears the callback params; once per landing.
+ */
+export async function syncConnectionToolsAfterOAuthReturn(userId: string): Promise<void> {
+  const params = new URLSearchParams(window.location.search);
+  const serverTypes = [...params.keys()]
+    .filter((key) => key.endsWith("_connected") && params.get(key) === "true")
+    .map((key) => key.slice(0, -"_connected".length))
+    .filter((type) => type !== "" && !oauthReturnsSynced.has(`${userId}|${type}|${window.location.search}`));
+  if (!userId || serverTypes.length === 0) return;
+  for (const type of serverTypes) oauthReturnsSynced.add(`${userId}|${type}|${window.location.search}`);
+  try {
+    const connections = await listConnections(userId);
+    await Promise.all(
+      serverTypes.map((type) => {
+        const connection = connections.find((c) => c.mcpServer.type === type);
+        return connection ? syncConnectionTools(userId, connection.id, type) : undefined;
+      }),
+    );
+  } catch {
+    // Best-effort.
+  }
 }
 
 export async function deleteConnection(userId: string, id: string): Promise<void> {
@@ -388,12 +449,22 @@ export async function getSystemHealth(): Promise<SystemHealth> {
 
 // ── Connections ─────────────────────────────────────────────────────
 
+/**
+ * Live check of one of the user's connections, signed by this browser's device (a `connection`
+ * signature, owner "user", action "health", in `x-claw-device-signature`): the data plane opens
+ * the credential only for it. `approve` (a click) asks for the passkey first when this browser
+ * isn't approved; without it, an unapproved browser rejects with HttpError "device-not-approved".
+ */
 export async function checkConnectionHealth(
   userId: string,
   connectionId: string,
+  serverType: string,
+  opts: { approve?: boolean } = {},
 ): Promise<HealthResult> {
+  const headers = await connectionHeaders(userId, { server: serverType, owner: "user", action: "health" }, opts.approve);
   const data = await request<{ success: boolean; data: HealthResult }>(
     `${AUTH_API_URL}/api/v1/users/${userId}/connections/${connectionId}/health`,
+    { headers },
   );
   return data.data;
 }
@@ -2775,9 +2846,15 @@ export async function checkAgentMcpConnectionHealth(
   mcpServerType: string,
   instanceSlug = "default",
 ): Promise<HealthResult> {
+  // From a click: signed by this browser (owner agent:<slug>:<instance>), approving it first if needed.
+  const signature = await connectionHeaders(
+    requesterId,
+    { server: mcpServerType, owner: `agent:${slug}:${instanceSlug}`, action: "health" },
+    true,
+  );
   const data = await request<{ success: boolean; data: HealthResult }>(
     `${AUTH_API_URL}/api/v1/agents/${slug}/mcp/connections/${encodeURIComponent(mcpServerType)}/${encodeURIComponent(instanceSlug)}/health`,
-    { headers: { "x-user-id": requesterId } },
+    { headers: { "x-user-id": requesterId, ...signature } },
   );
   return data.data;
 }
@@ -2833,7 +2910,37 @@ export async function upsertAgentMcpConnection(
       }),
     },
   );
+  void syncAgentMcpConnectionTools(slug, requesterId, data.data.mcpServerType, data.data.slug);
   return data.data;
+}
+
+/**
+ * syncConnectionTools for an agent-pinned connection (owner `agent:<slug>:<instance>`), after it
+ * is created or its credentials replaced. Silent and best-effort the same way.
+ */
+export async function syncAgentMcpConnectionTools(
+  slug: string,
+  requesterId: string,
+  mcpServerType: string,
+  instanceSlug: string,
+): Promise<void> {
+  try {
+    const signature = await connectionHeaders(requesterId, {
+      server: mcpServerType,
+      owner: `agent:${slug}:${instanceSlug}`,
+      action: "list",
+    });
+    await request<{ success: boolean }>(
+      `${AUTH_API_URL}/api/v1/agents/${slug}/mcp/connections/${encodeURIComponent(mcpServerType)}/${encodeURIComponent(instanceSlug)}/tools`,
+      {
+        method: "POST",
+        headers: { "x-user-id": requesterId, "Content-Type": "application/json", ...signature },
+        body: JSON.stringify({}),
+      },
+    );
+  } catch {
+    // Best-effort.
+  }
 }
 
 export async function deleteAgentMcpConnection(
@@ -3392,6 +3499,8 @@ export interface PendingAction {
   params: Record<string, unknown>;
   userId: string;
   signature: string;
+  /** Set when a subagent's own connection queued the write (signed into the action). */
+  subagentId?: string;
 }
 
 export interface ChatReply {
@@ -3465,6 +3574,47 @@ async function runApprovalHeaders(userId: string, conversationId: string, transi
 }
 
 export type { DeviceList } from "./device";
+
+/** The `x-claw-device-signature` header for a connection check; `approve` (a click) approves this browser first. */
+async function connectionHeaders(
+  userId: string,
+  connection: { server: string; owner: ConnectionOwner; action: "list" | "health" },
+  approve = false,
+): Promise<Record<string, string>> {
+  if (approve) await devices.ensure(currentPasskeyAccount(userId));
+  return connectionSignatureHeaders(connection);
+}
+
+export type { ConnectionDelegation, ConnectionFeature };
+
+/** Where the user lets their connections be used without a browser (WhatsApp, Gmail inbox, apps…). */
+export const listConnectionDelegations = devices.connectionDelegations;
+
+/**
+ * Allow `feature` to use the user's `server` connection (signed by this browser; asks for the
+ * passkey when it isn't approved, so call from a click), or stop it (unsigned).
+ */
+export async function setConnectionDelegation(
+  userId: string,
+  grant: { server: string; feature: ConnectionFeature },
+  allowed: boolean,
+): Promise<void> {
+  if (allowed) await devices.delegateConnection(currentPasskeyAccount(userId), grant);
+  else await devices.revokeConnectionDelegation(grant);
+}
+
+/** Plain copy for claw-auth's proof refusals (by exact reason code), else the reason itself. */
+export function proofErrorText(reason: string): string {
+  switch (reason.trim()) {
+    case "device-signature-required":
+    case "device-not-approved":
+      return "Approve in Spaces from a browser you've approved.";
+    case "delegation-missing":
+      return "Allow this connection on WhatsApp in its settings.";
+    default:
+      return reason;
+  }
+}
 
 /** Settings → Devices: the user's passkeys, approved browsers and delegations. */
 export const listDevices = devices.list;
@@ -3763,15 +3913,33 @@ export async function approveChatAction(
   slug: string,
   userId: string,
   pendingAction: PendingAction,
+  conversationId?: string,
 ): Promise<string> {
+  // Approving runs the tool: this browser signs exactly that call (tool, canonical args,
+  // conversation, agent, subagent), asking for the passkey first when it isn't approved. The
+  // data plane runs the write only with it.
+  await devices.ensure(currentPasskeyAccount(userId));
+  const deviceSignature = await toolSignature({
+    server: pendingAction.serverType,
+    tool: pendingAction.tool,
+    params: pendingAction.params,
+    conversation: conversationId,
+    agent: slug,
+    subagent: pendingAction.subagentId,
+  });
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat/approve-action`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json", "x-user-id": userId },
-    body: JSON.stringify({ pendingAction, userId }),
+    body: JSON.stringify({
+      pendingAction,
+      userId,
+      deviceSignature,
+      ...(conversationId ? { conversationId } : {}),
+    }),
   });
   const json = (await res.json()) as { success: boolean; data?: { content: string }; error?: string };
-  if (!res.ok || !json.success) throw new Error(json.error ?? `Approve failed: HTTP ${res.status}`);
+  if (!res.ok || !json.success) throw new Error(json.error ? proofErrorText(json.error) : `Approve failed: HTTP ${res.status}`);
   return json.data?.content ?? "";
 }
 

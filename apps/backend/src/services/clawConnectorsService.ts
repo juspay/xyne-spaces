@@ -7,8 +7,9 @@ import { serviceAuthHeaders } from '@/claw/serviceAuth';
  * MCP connection and runs the tool server-side. The connector credential stays
  * in claw-auth; only the tool's text output comes back.
  *
- * Authenticated with Spaces' signed service assertion (claw-auth's `requireSpacesService`) and an
- * explicit `userId` in every body — Spaces user ids are claw's `User.id`. With
+ * Authenticated with Spaces' signed service assertion (claw-auth's `requireSpacesService`) and the
+ * viewer in every body as Spaces knows them (`spacesUserId` + `workspaceId`): claw-auth resolves
+ * that to the viewer's Claw user, since only it holds the mapping. With
  * no key configured nothing is sent: an unauthenticated request would only be
  * refused upstream, and failing here names the actual cause.
  *
@@ -82,6 +83,13 @@ export class ConnectorValidationError extends Error {
   }
 }
 
+/** The viewer as Spaces knows them; claw-auth resolves this to their Claw user. */
+export interface ConnectorViewer {
+  spacesUserId: string;
+  /** The workspace the viewer's id belongs to (a Spaces user id is workspace-scoped). */
+  workspaceId?: string;
+}
+
 const SHORT_TIMEOUT_MS = 15_000;
 /** A tool call runs a real upstream query; give it room. */
 const CALL_TIMEOUT_MS = 60_000;
@@ -149,16 +157,16 @@ async function post<T>(
 }
 
 /** Every connector the viewer can see, with whether they can use it yet. */
-export async function listConnectors(userId: string): Promise<Connector[]> {
-  const data = await post<{ connectors: Connector[] }>('list', { userId }, SHORT_TIMEOUT_MS);
+export async function listConnectors(viewer: ConnectorViewer): Promise<Connector[]> {
+  const data = await post<{ connectors: Connector[] }>('list', { ...viewer }, SHORT_TIMEOUT_MS);
   return data.connectors;
 }
 
 /** The tools a connector exposes, as the viewer's connection sees them. */
-export async function listConnectorTools(userId: string, type: string): Promise<ConnectorTool[]> {
+export async function listConnectorTools(viewer: ConnectorViewer, type: string): Promise<ConnectorTool[]> {
   const data = await post<{ tools: ConnectorTool[] }>(
     'tools',
-    { userId, serverType: type },
+    { ...viewer, serverType: type },
     SHORT_TIMEOUT_MS,
     type,
   );
@@ -167,14 +175,14 @@ export async function listConnectorTools(userId: string, type: string): Promise<
 
 /** Run one read tool as the viewer; returns the tool's raw text output. */
 export async function callConnectorTool(
-  userId: string,
+  viewer: ConnectorViewer,
   type: string,
   tool: string,
   args: Record<string, unknown> = {},
 ): Promise<{ content: string }> {
   const data = await post<{ content: string }>(
     'call',
-    { userId, serverType: type, tool, params: args },
+    { ...viewer, serverType: type, tool, params: args },
     CALL_TIMEOUT_MS,
     type,
     tool,
@@ -189,13 +197,13 @@ export async function callConnectorTool(
  * the caller and used whenever claw-auth returns none.
  */
 export async function startConnectorConnect(
-  userId: string,
+  viewer: ConnectorViewer,
   type: string,
   opts: { returnTo?: string; settingsUrl?: string | null } = {},
 ): Promise<ConnectResult> {
   const result = await post<ConnectResult>(
     'connect',
-    { userId, serverType: type, ...(opts.returnTo ? { returnTo: opts.returnTo } : {}) },
+    { ...viewer, serverType: type, ...(opts.returnTo ? { returnTo: opts.returnTo } : {}) },
     SHORT_TIMEOUT_MS,
     type,
   );

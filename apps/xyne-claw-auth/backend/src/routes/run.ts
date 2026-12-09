@@ -5,6 +5,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 import { agentRepository, chatMessageRepository, agentRunRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { clawMetricsFields, type FinalizeRunInput } from "../repositories/agentRunRepository.js";
 import { gcsService } from "../services/storageService.js";
@@ -382,10 +383,10 @@ internalRouter.get(
     };
     let upstream: globalThis.Response;
     try {
-      upstream = await fetch(`${CONFIG.spacesInternalUrl}/api/attachments/${encodeURIComponent(attachmentId)}/download`, {
+      upstream = await internalFetch(`${CONFIG.spacesInternalUrl}/api/attachments/${encodeURIComponent(attachmentId)}/download`, {
         headers: { Authorization: `Bearer ${live.agentToken}`, "x-workspace-id": live.workspaceId },
         signal: AbortSignal.timeout(30 * 60 * 1000),
-      });
+      }, { stream: true });
     } catch (error) {
       downloadFailed(errMsg(error));
       return;

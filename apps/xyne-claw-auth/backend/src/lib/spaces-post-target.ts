@@ -1,4 +1,4 @@
-import { interact, type QueryAST, type SpacesAuthContext } from "../mcp/servers/xyne-spaces-client.js";
+import { interact, type QueryAST, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 

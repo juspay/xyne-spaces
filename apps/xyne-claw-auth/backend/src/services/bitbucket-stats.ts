@@ -20,6 +20,7 @@
 
 import { CONFIG } from "../config.js";
 import { errMsg } from "../lib/errors.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("bitbucket-stats");
@@ -116,13 +117,14 @@ function baseRepoUrl(): string {
 }
 
 async function fetchPage<T>(url: string): Promise<BitbucketPagedResponse<T>> {
-  const res = await fetch(url, {
+  // internalFetch: an operator-configured Bitbucket Server (CONFIG.bitbucketDashboardBaseUrl).
+  const res = await internalFetch(url, {
     method: "GET",
     headers: {
       Authorization: authHeader(),
       Accept: "application/json",
     },
-  });
+  }, { timeoutMs: 30_000 });
   if (!res.ok) {
     const errBody = await res.text().catch(() => "");
     throw new Error(

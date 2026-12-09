@@ -4,14 +4,17 @@ const state = vi.hoisted(() => ({
   defs: [] as Array<Record<string, any>>,
   conns: [] as Array<Record<string, any>>,
   defWhere: null as any,
-  decryptImpl: (() => JSON.stringify({ apiKey: "x" })) as (...args: any[]) => string,
+  vaultSealed: true,
 }));
 
-vi.mock("../config.js", () => ({ CONFIG: { encryptionKey: Buffer.alloc(32, 7) } }));
+vi.mock("./mcp-credential-vault.js", () => ({
+  sealedMcpCredential: vi.fn(async (_ref: unknown, row: { id: string }) =>
+    state.vaultSealed ? { scope: { org: "org-1", user: "subagent", path: `creds/mcp/subagent/${row.id}` }, handle: `cred-${row.id}`, ciphertext: "ct" } : null,
+  ),
+}));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
-vi.mock("../crypto.js", () => ({ decrypt: (...a: any[]) => state.decryptImpl(...a) }));
 vi.mock("../db.js", () => ({
   prisma: {
     subagentDefinition: {
@@ -60,7 +63,7 @@ beforeEach(() => {
     conn("sub-po", "juspay-dashboard-stream"),
   ];
   state.defWhere = null;
-  state.decryptImpl = () => JSON.stringify({ apiKey: "x" });
+  state.vaultSealed = true;
 });
 
 describe("loadSubagentMcpListingEntries", () => {
@@ -75,7 +78,7 @@ describe("loadSubagentMcpListingEntries", () => {
     expect(out[0]!.serverType).toBe("juspay-dashboard-stream");
     expect(out[0]!.subagentDefinitionId).toBe("sub-pl");
     expect(out[0]!.subagentName).toBe("paymentlinks");
-    expect(out[0]!.credentials).toEqual({ apiKey: "x" });
+    expect(out[0]!.sealed.handle).toBe(`cred-${out[0]!.subagentDefinitionId === "sub-pl" ? "conn-juspay-dashboard-stream-sub-pl" : "conn-juspay-dashboard-stream-sub-po"}`);
     expect(state.defWhere.orgId).toBe("org-1");
     expect(state.defWhere.enabled).toBe(true);
   });
@@ -130,10 +133,8 @@ describe("loadSubagentMcpListingEntries", () => {
     expect(out).toEqual([]);
   });
 
-  it("skips a connection whose credentials cannot be decrypted", async () => {
-    state.decryptImpl = () => {
-      throw new Error("bad key");
-    };
+  it("skips a connection that is not vault-sealed", async () => {
+    state.vaultSealed = false;
 
     const out = await loadSubagentMcpListingEntries({
       orgId: "org-1",
