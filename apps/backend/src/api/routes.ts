@@ -407,7 +407,6 @@ import {
   memoryUpdate,
   messagesExchanged,
   messagesToday,
-  mettleEmployeeDetailsController,
   meV2,
   microsoftAuthController,
   microsoftCalendarWebhook,
@@ -1677,11 +1676,6 @@ export const routes = implement(api, {
   encryption: {
     workspaces: {
       backfillProvision: backfillProvisionWorkspaces,
-    },
-  },
-  mettle: {
-    employee: {
-      details: mettleEmployeeDetailsController.getEmployeeDetails,
     },
   },
   linkPreview: {

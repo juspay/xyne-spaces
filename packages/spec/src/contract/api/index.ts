@@ -75,7 +75,6 @@ import { transit } from './transit/index.js';
 import { encryption } from './encryption/index.js';
 import { encryptionManifest } from './encryption-manifest/index.js';
 import { drafts } from './drafts/index.js';
-import { mettle } from './mettle/index.js';
 import { linkPreview } from './link-preview/index.js';
 import { searchMetrics } from './search-metrics/index.js';
 import { merchants } from './merchants/index.js';
@@ -179,7 +178,6 @@ export const api = route('', {
   encryption,
   encryptionManifest,
   drafts,
-  mettle,
   linkPreview,
   searchMetrics,
   merchants,
@@ -498,7 +496,6 @@ export const auth = defineAuth(api, {
   encryption: 'session',
   encryptionManifest: 'session',
   drafts: 'session',
-  mettle: 'session',
   linkPreview: 'session',
   searchMetrics: 'session',
   merchants: 'session',

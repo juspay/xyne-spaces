@@ -118,7 +118,6 @@ export { FormEntityValueBackfillController } from '@/controllers/formEntityValue
 export { GmailWatchRenewalController } from '@/controllers/gmailWatchRenewalController';
 export { invitationController } from '@/controllers/invitationController';
 export { linkPreviewController } from '@/controllers/linkPreviewController';
-export { mettleEmployeeDetailsController } from '@/controllers/mettleEmployeeDetailsController';
 export { RecordingSummaryPointerBackfillController } from '@/controllers/recordingSummaryPointerBackfillController';
 export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
