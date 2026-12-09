@@ -3,8 +3,10 @@
  * Used by webhook.ts and scheduled-jobs.ts.
  */
 
-import { SpacesApiError } from "../mcp/servers/xyne-spaces-client.js";
+import { CONFIG } from "../config.js";
+import { SpacesApiError } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { botBearer, spacesBotUrl, type BotRef } from "./spaces-bot.js";
+import { internalFetch } from "./safe-fetch.js";
 
 // Re-export so callers of these helpers can branch on `err.status` without
 // reaching across into the client module.
@@ -16,7 +18,7 @@ export async function spacesAppFetch(
   bot: BotRef,
 ): Promise<unknown> {
   const url = spacesBotUrl(path);
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -39,7 +41,7 @@ export async function spacesAppFetchGet(
   bot: BotRef,
 ): Promise<unknown> {
   const url = spacesBotUrl(path);
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     headers: { Authorization: `Bearer ${await botBearer(bot)}` },
     signal: AbortSignal.timeout(15_000),
   });
@@ -56,7 +58,7 @@ export async function spacesAppFetchMultipart(
   bot: BotRef,
 ): Promise<unknown> {
   const url = spacesBotUrl(path);
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${await botBearer(bot)}`,

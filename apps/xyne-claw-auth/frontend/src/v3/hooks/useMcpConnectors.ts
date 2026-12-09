@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { UserConnection, McpServer, HealthResult } from "../../lib/types";
+import { HttpError } from "../../lib/device";
 import {
   listConnections,
   listServers,
@@ -115,10 +116,15 @@ export function useMcpConnectors(userId: string): UseMcpConnectorsReturn {
 
     setHealthMap((prev) => ({ ...prev, [conn.id]: "checking" }));
     try {
-      const result = await checkConnectionHealth(userId, conn.id);
+      // Background checks sign silently; the refresh click (force) may ask for the passkey first.
+      const result = await checkConnectionHealth(userId, conn.id, conn.mcpServer.type, { approve: !!opts?.force });
       setHealthMap((prev) => ({ ...prev, [conn.id]: result }));
-    } catch {
-      setHealthMap((prev) => ({ ...prev, [conn.id]: { healthy: false, message: "Check failed", latencyMs: 0 } }));
+    } catch (err) {
+      // The check is signed by this browser; unapproved, it waits for the Recheck click.
+      const message = err instanceof HttpError && err.reason === "device-not-approved"
+        ? "Approve this browser to check: click Recheck"
+        : "Check failed";
+      setHealthMap((prev) => ({ ...prev, [conn.id]: { healthy: false, message, latencyMs: 0 } }));
     } finally {
       setHealthCheckedAt((prev) => ({ ...prev, [conn.id]: Date.now() }));
     }

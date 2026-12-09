@@ -32,10 +32,20 @@ export function isVisibleToUser(meta: ConnectorMeta, requesterId?: string): bool
   return Boolean(requesterId && meta.ownerUserId === requesterId);
 }
 
-/** Visible to `userId` AND switched on — what a caller may actually use. */
+/**
+ * A connector a user registered (it has an owner) runs only once a Claw admin
+ * approved it, for everyone including its author. Rows with no owner are the
+ * platform's own (seeded, OAuth and code-defined connectors).
+ */
+export function isApprovedConnector(meta: ConnectorMeta): boolean {
+  return !meta.ownerUserId || meta.publishStatus === "approved";
+}
+
+/** Visible to `userId`, switched on and approved — what a caller may actually use. */
 export function isUsableByUser(
   server: { enabled: boolean; connectorMeta: unknown },
   userId: string,
 ): boolean {
-  return server.enabled && isVisibleToUser(parseConnectorMeta(server.connectorMeta), userId);
+  const meta = parseConnectorMeta(server.connectorMeta);
+  return server.enabled && isApprovedConnector(meta) && isVisibleToUser(meta, userId);
 }

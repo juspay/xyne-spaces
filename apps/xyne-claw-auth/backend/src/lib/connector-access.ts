@@ -1,7 +1,7 @@
 import { SUBAGENT_DEFINITIONS, type AgentToolsConfig } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { parseGatewayToolSelectionKey } from "../mcpgateway/key-format.js";
-import { isVisibleToUser, parseConnectorMeta } from "./connector-visibility.js";
+import { isApprovedConnector, isVisibleToUser, parseConnectorMeta } from "./connector-visibility.js";
 
 /**
  * What a run can and cannot reach among the deployment's MCP connectors.
@@ -30,7 +30,7 @@ export interface VisibleConnector {
   description: string;
 }
 
-/** Enabled connectors this user is allowed to see (connectorMeta visibility). */
+/** Enabled, approved connectors this user is allowed to see (connectorMeta visibility). */
 export async function visibleConnectors(userId: string): Promise<VisibleConnector[]> {
   const rows = await prisma.mcpServer.findMany({
     where: { enabled: true },
@@ -39,7 +39,10 @@ export async function visibleConnectors(userId: string): Promise<VisibleConnecto
   });
   return rows
     .filter((row) => !NON_CONNECTOR_SERVER_TYPES.has(row.type))
-    .filter((row) => isVisibleToUser(parseConnectorMeta(row.connectorMeta), userId))
+    .filter((row) => {
+      const meta = parseConnectorMeta(row.connectorMeta);
+      return isApprovedConnector(meta) && isVisibleToUser(meta, userId);
+    })
     .map((row) => ({ type: row.type, name: row.name, description: row.description ?? "" }));
 }
 

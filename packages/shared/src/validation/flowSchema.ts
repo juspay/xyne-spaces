@@ -169,6 +169,8 @@ export const actionRequestSchema = z.object({
     token: z.string().optional(),
   }),
   applyToDraft: z.boolean().optional(),
+  /** The clicking browser's device signature over a write card's tool call (Claw agents verify it). */
+  deviceSignature: z.string().min(1).max(4096).optional(),
 });
 
 // ============================================================================

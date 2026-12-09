@@ -6,6 +6,8 @@ vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
       setex: async (k: string, _ttl: number, v: string) => void store.set(k, v),
+      // SET … PX ms NX: only when unset (the run-token lock).
+      set: async (k: string, v: string) => (store.has(k) ? null : (store.set(k, v), "OK")),
       get: async (k: string) => store.get(k) ?? null,
       del: async (k: string) => void store.delete(k),
       exists: async (k: string) => (store.has(k) ? 1 : 0),
@@ -22,12 +24,12 @@ vi.mock("../config.js", () => ({
 
 vi.mock("./encryption-scope-token.js", () => ({
   ENCRYPTION_SCOPE_TOKEN_HEADER: "x-claw-scope-token",
-  MAX_RUN_CREDENTIALS: 16,
+  MAX_RUN_CREDENTIALS: 64,
   runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -330,5 +332,22 @@ describe("addRunCredentials", () => {
     await addRunCredentials("sess-1", { codex: { apiKey: "codex-bearer", model: "gpt", credential: calleeKey } });
     expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(1);
     await expect(addRunCredentials("no-run", undefined)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("listRunCredential", () => {
+  it("lists an MCP connection in the run's token once, and serializes concurrent additions", async () => {
+    fakePlane();
+    const own = cred("creds/user/claude");
+    await prepareDataPlaneRun({ sessionId: "sess-2", scopeToken: "t", tokenScope: scope([own]), task: "x", context: undefined, providerConfigs: undefined });
+    const github = { org: "org-a", user: "user-1", path: "creds/mcp/user/srv-github" };
+    const grafana = { org: "org-a", user: "user-1", path: "creds/mcp/user/srv-grafana" };
+    await Promise.all([listRunCredential("sess-2", github), listRunCredential("sess-2", grafana)]);
+    expect(JSON.parse(store.get("claw:data-plane-run:sess-2")!).token.creds).toEqual(expect.arrayContaining([own, github, grafana]));
+    const swaps = calls.filter((c) => c.path === "/v1/runs/credentials").length;
+    await listRunCredential("sess-2", github);
+    expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(swaps);
+    expect(store.has("claw:data-plane-run-lock:sess-2")).toBe(false);
+    await expect(listRunCredential("no-run", github)).rejects.toMatchObject({ status: 409 });
   });
 });

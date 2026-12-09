@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { authenticateCaller } from "../lib/service-assertion.js";
 import { checkResultCallbackToken, verifySessionToken } from "../lib/session-tokens.js";
@@ -159,7 +160,7 @@ async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdenti
   // Spaces checks the session cookie; claw-auth only passes it on.
   let res: Response_;
   try {
-    res = await fetch(`${CONFIG.spacesInternalUrl}/api/auth/me`, {
+    res = await internalFetch(`${CONFIG.spacesInternalUrl}/api/auth/me`, {
       method: "GET",
       headers: { cookie, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) },
       signal: AbortSignal.timeout(SPACES_ME_TIMEOUT_MS),

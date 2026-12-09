@@ -26,7 +26,7 @@ const DEFAULT_TTL_SECONDS = 2 * 60 * 60;
 /** Matches the encryption service's MAX_SCOPE_TOKEN_LIFETIME_SECONDS default. */
 const MAX_TTL_SECONDS = 12 * 60 * 60;
 /** Matches the vault's MAX_CREDS (auth.rs). */
-export const MAX_RUN_CREDENTIALS = 16;
+export const MAX_RUN_CREDENTIALS = 64;
 
 type EncryptionOperation = "encrypt" | "decrypt";
 
@@ -38,7 +38,7 @@ interface EncryptionScope {
   conversationId?: string | undefined;
   ops: EncryptionOperation[];
   ttlSeconds?: number | undefined;
-  /** Stored provider credentials the run's model calls may use (at most MAX_RUN_CREDENTIALS). */
+  /** Stored credentials the run may use: providers for model calls, MCP connections for tool calls (at most MAX_RUN_CREDENTIALS). */
   creds?: CredentialScope[] | undefined;
   /** The run's platform model calls use the platform's automation key. */
   automation?: boolean | undefined;

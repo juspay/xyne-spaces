@@ -36,9 +36,11 @@ RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --fi
 COPY apps/backend/prisma apps/backend/prisma
 RUN pnpm --filter xyne-spaces-backend exec prisma generate
 
-# Claw transit's browser side, imported by relative path (and the citation sanitizer it uses).
+# Claw transit's browser side, imported by relative path (and the citation sanitizer and
+# canonical JSON it uses).
 COPY packages/xyne-claw-shared/browser packages/xyne-claw-shared/browser
 COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shared/src/citation-sanitizer.ts
+COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
 
 # Copy source code LAST to maximize caching
 COPY apps/dashboard apps/dashboard

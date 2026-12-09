@@ -12,11 +12,12 @@
  * already reachable through a user/agent/global source. Precedence is
  * deliberately "existing sources win": the call-time pin already routes the
  * subagent's own calls to its own credentials.
+ *
+ * Each entry names its row by handle: the data plane lists it for the run (routes/mcp.ts).
  */
 
+import { sealedMcpCredential, type SealedMcpCredential } from "./mcp-credential-vault.js";
 import { prisma } from "../db.js";
-import { decrypt } from "../crypto.js";
-import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("subagent-mcp-listing");
@@ -27,7 +28,7 @@ export interface SubagentMcpListingEntry {
   instanceSlug: string;
   subagentDefinitionId: string;
   subagentName: string;
-  credentials: Record<string, unknown>;
+  sealed: SealedMcpCredential;
 }
 
 export async function loadSubagentMcpListingEntries(params: {
@@ -63,15 +64,12 @@ export async function loadSubagentMcpListingEntries(params: {
     const server = conn.mcpServer;
     if (!server || server.enabled === false) continue;
     if (claimed.has(server.type)) continue;
-    let credentials: Record<string, unknown>;
-    try {
-      credentials = JSON.parse(
-        decrypt(conn.encryptedCreds, conn.iv, conn.authTag, CONFIG.encryptionKey),
-      ) as Record<string, unknown>;
-    } catch {
-      log.error(
-        `[mcp/tools] subagent connection ${conn.id} (${server.type}) failed to decrypt — skipping listing`,
-      );
+    const sealed = await sealedMcpCredential(
+      { kind: "subagent", subagentDefinitionId: conn.subagentDefinitionId, mcpServerId: conn.mcpServerId, slug: conn.slug },
+      conn,
+    ).catch(() => null);
+    if (!sealed) {
+      log.error(`[mcp/tools] subagent connection ${conn.id} (${server.type}) is not vault-sealed — skipping listing`);
       continue;
     }
     claimed.add(server.type);
@@ -81,7 +79,7 @@ export async function loadSubagentMcpListingEntries(params: {
       instanceSlug: conn.slug,
       subagentDefinitionId: conn.subagentDefinitionId,
       subagentName: nameById.get(conn.subagentDefinitionId) ?? "",
-      credentials,
+      sealed,
     });
   }
   return out;

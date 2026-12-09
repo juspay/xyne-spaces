@@ -40,7 +40,7 @@ const HTTP_STATUS_RE = /\bHTTP (\d{3})\b/;
 const NETWORK_RE =
   /Spaces (?:app )?API network error|timed? ?out|timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|socket hang up|unreachable/i;
 const CONNECTION_RE =
-  /invalid_grant|unauthorized_client|token (?:has )?(?:expired|been revoked)|refresh token|no connection for user|reauth|re-auth/i;
+  /invalid_grant|unauthorized_client|token (?:has )?(?:expired|been revoked)|refresh token|no connection for user|reauth|re-auth|bad credentials|invalid (?:api key|access token|credentials)|\b401 unauthorized\b/i;
 const CONVERSATION_NOT_FOUND_RE = /conversation not found/i;
 
 /** Pull a numeric HTTP status off an error, if any layer recorded one. */
