@@ -1886,12 +1886,22 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
               }}
               currentUserId={user?.id}
               onDelete={id => {
-                const deleteCanvas = (): void => {
+                const deleteCanvas = async (): Promise<void> => {
                   try {
-                    z.mutate(mutators.canvas.delete({ id }));
-                  } catch {
+                    const result = await z.mutate(mutators.canvas.delete({ id })).server;
+                    if (result.type === 'error') {
+                      throw new Error(
+                        result.error.message || 'Failed to delete canvas. Please try again.',
+                      );
+                    }
+                    setLastCanvasId(null);
+                    void navigate('/chat/canvas/', { replace: true });
+                  } catch (error) {
                     toast.error('Error', {
-                      description: 'Failed to delete canvas. Please try again.',
+                      description:
+                        error instanceof Error
+                          ? error.message
+                          : 'Failed to delete canvas. Please try again.',
                     });
                   }
                 };

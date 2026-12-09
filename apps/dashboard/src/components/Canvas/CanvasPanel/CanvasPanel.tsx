@@ -64,7 +64,7 @@ const CanvasPanel = (): ReactElement => {
   const { user } = useAuth();
   const z = useZero();
 
-  const isOnIndexRoute = usePath() === '/chat/canvas';
+  const isOnIndexRoute = usePath().replace(/\/+$/, '') === '/chat/canvas';
 
   const canvasPanelRef = useRef<PanelImperativeHandle>(null);
   const deletedCanvasIdsRef = useRef<Set<string>>(new Set());
@@ -262,25 +262,29 @@ const CanvasPanel = (): ReactElement => {
   );
 
   const handleDeleteCanvas = useCallback(
-    (id: string) => {
-      try {
-        deletedCanvasIdsRef.current.add(id);
-        z.mutate(mutators.canvas.delete({ id }));
-        toast.success('Success', {
-          description: 'Canvas deleted successfully.',
-        });
-        if (selectedCanvasId === id) {
+    (id: string): void => {
+      void (async (): Promise<void> => {
+        try {
+          deletedCanvasIdsRef.current.add(id);
+          const result = await z.mutate(mutators.canvas.delete({ id })).server;
+          if (result.type === 'error') {
+            throw new Error(result.error.message || 'Failed to delete canvas. Please try again.');
+          }
           setLastCanvasId(null);
-          void navigate('/chat/canvas', { replace: true });
+          void navigate('/chat/canvas/', { replace: true });
+          toast.success('Success', {
+            description: 'Canvas deleted successfully.',
+          });
+        } catch (error) {
+          deletedCanvasIdsRef.current.delete(id);
+          toast.error('Error', {
+            description:
+              error instanceof Error ? error.message : 'Failed to delete canvas. Please try again.',
+          });
         }
-      } catch {
-        deletedCanvasIdsRef.current.delete(id);
-        toast.error('Error', {
-          description: 'Failed to delete canvas. Please try again.',
-        });
-      }
+      })();
     },
-    [navigate, selectedCanvasId, setLastCanvasId, z],
+    [navigate, setLastCanvasId, z],
   );
 
   const handleToggleStar = useCallback(

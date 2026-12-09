@@ -133,7 +133,11 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
   const { baseRoute } = useRouteContext();
   const { isMobile } = usePlatform();
   const z = useZero();
-  const { filter: activeFilter, setFilter: setActiveFilter } = usePersistedCanvasPreferences();
+  const {
+    filter: activeFilter,
+    setFilter: setActiveFilter,
+    setLastCanvasId,
+  } = usePersistedCanvasPreferences();
   const [excludeCallGeneratedCanvases, setExcludeCallGeneratedCanvases] = useState(true);
   const [onlyRecordingGeneratedCanvases, setOnlyRecordingGeneratedCanvases] = useState(false);
   const [showStarredOnly, setShowStarredOnly] = useState(false);
@@ -1022,12 +1026,22 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
               onSelect={handleSelectCanvas}
               currentUserId={user?.id}
               onDelete={id => {
-                const deleteCanvas = (): void => {
+                const deleteCanvas = async (): Promise<void> => {
                   try {
-                    z.mutate(mutators.canvas.delete({ id }));
-                  } catch {
+                    const result = await z.mutate(mutators.canvas.delete({ id })).server;
+                    if (result.type === 'error') {
+                      throw new Error(
+                        result.error.message || 'Failed to delete canvas. Please try again.',
+                      );
+                    }
+                    setLastCanvasId(null);
+                    void navigate('/chat/canvas/', { replace: true });
+                  } catch (error) {
                     toast.error('Error', {
-                      description: 'Failed to delete canvas',
+                      description:
+                        error instanceof Error
+                          ? error.message
+                          : 'Failed to delete canvas. Please try again.',
                     });
                   }
                 };
