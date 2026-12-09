@@ -762,7 +762,7 @@ const AuthScreen = (): ReactElement | null => {
                         <button
                           disabled={isLoading}
                           onClick={handleGoogleSignIn}
-                          className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12'
+                          className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12 focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background'
                           data-track-category='Auth'
                           data-track-name='GoogleSignIn'
                         >
@@ -783,7 +783,7 @@ const AuthScreen = (): ReactElement | null => {
                           <button
                             disabled={isLoading}
                             onClick={handleMicrosoftSignIn}
-                            className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12'
+                            className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12 focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background'
                             data-track-category='Auth'
                             data-track-name='MicrosoftSignIn'
                           >
