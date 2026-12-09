@@ -3,7 +3,7 @@ import { CallStatus, CallType } from '@xyne/shared';
 import { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
-import { runWithContext } from '@/database/tenant/context';
+import { answerTranscriptionAgentInCallWorkspace, type TranscriptionAgentRequest } from '@/bypassAcl/workspace/transcriptionAgent';
 import { logger } from '@/utils/logger';
 import { transcriptService } from '@/services/transcriptService';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
@@ -63,16 +63,16 @@ class TranscriptionAgentController {
   }
 
   /**
-   * The agent's key is shared across tenants, so scope every query in `handler` to the
-   * workspace of the call named in the URL.
+   * The agent's key is shared across tenants, so answer `request` in the workspace of the call
+   * named in the URL.
    */
-  inCallWorkspace = async (callId: string, handler: () => Promise<AgentAnswer>): Promise<AgentAnswer> => {
+  inCallWorkspace = async (callId: string, request: TranscriptionAgentRequest): Promise<AgentAnswer> => {
     try {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
         return { status: 404, body: { success: false, error: 'Call not found' } };
       }
-      return await runWithContext({ userId: call.createdByUserId, workspaceId: call.workspaceId }, handler);
+      return await answerTranscriptionAgentInCallWorkspace(call, request);
     } catch (error) {
       logger.error(`[TranscriptionAgent] Failed to resolve call ${callId}:`, error);
       return { status: 500, body: { success: false, error: 'Internal error' } };

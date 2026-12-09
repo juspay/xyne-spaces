@@ -11,7 +11,7 @@ import { emailClassificationQueue } from '../queues/emailClassificationQueue.js'
 import { autoDraftQueue } from '../queues/autoDraftQueue.js';
 import { redisService } from '../services/redisService.js';
 import { logger } from '../utils/logger.js';
-import { withWorkspaceScope } from '../database/tenant/context.js';
+import { listTeamDraftConversations } from '@/bypassAcl/workspace/api';
 import { AutoDraftMode } from '@xyne/shared';
 
 const COOLDOWN_SECONDS = 10 * 60;
@@ -189,12 +189,7 @@ export class AiRetriggerController {
         // Existing team drafts (userId: null) in one query.
         const existingDraftConvIds = conversationIds.length > 0
           ? new Set(
-              (await withWorkspaceScope(() =>
-                this.prisma.emailDraft.findMany({
-                  where: { conversationId: { in: conversationIds }, userId: null },
-                  select: { conversationId: true },
-                }),
-              )).map(d => d.conversationId),
+              (await listTeamDraftConversations(conversationIds)).map(d => d.conversationId),
             )
           : new Set<string>();
 

@@ -1,5 +1,5 @@
-import { withWorkspaceScope } from '@/database/tenant/context';
-import { transaction } from '../base';
+import { currentWorkspaceScope } from '@/database/tenant/context';
+import { transaction, inWorkspace } from '../base';
 import { NoteTakerCallRepository } from '@/database/repositories/noteTakerCallRepository';
 import { type Prisma } from '@prisma/client';
 import { MessageType, CallType, CallStatus, AttachmentEntityType } from '@xyne/shared';
@@ -114,7 +114,7 @@ export function markThreadAnchorDeletedTx(self: NoteTakerCallRepository, message
     await tx.reactionCount.deleteMany({ where: { messageId } });
     // Everyone's activities, as for a user delete. Awaited here: a Prisma query runs when awaited,
     // and must run inside this scope.
-    await withWorkspaceScope(async () => {
+    await inWorkspace(['Activity'], 'delete a recording message: everyone\'s activities on it, as for a user delete', currentWorkspaceScope(), async () => {
       await tx.activity.deleteMany({
         where: {
           OR: [

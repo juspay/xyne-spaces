@@ -4,6 +4,7 @@ import { CustomEmoji } from '@prisma/client';
 import type { DbUser } from '@/database/db';
 
 export interface CreateCustomEmojiInput {
+  id?: string;
   name: string;
   url: string;
   createdBy: string;
@@ -34,6 +35,7 @@ export class CustomEmojiRepository {
 
     const emoji = await this.db.customEmoji.create({
       data: {
+        ...(data.id && { id: data.id }),
         name: data.name,
         url: data.url,
         workspaceId,

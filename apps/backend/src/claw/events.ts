@@ -14,12 +14,10 @@
 
 import { createHash, randomUUID } from 'crypto';
 import { config } from '@/config/env';
-import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findActiveAgentInstallRows } from '@/bypassAcl/workspace/claw';
 import { logger } from '@/utils/logger';
 import type { BaseAppEvent } from '@/apps/types';
 import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, SPACES_ISSUER, signSpacesJwt } from './jwt';
-import { UserStatus, UserType } from '@xyne/shared';
 import type { AgentInstall } from './agentApps';
 import { runApprovalFor } from './runApproval';
 
@@ -30,16 +28,11 @@ const DISPATCH_TIMEOUT_MS = 15_000;
 
 /**
  * Active Claw agents whose bot user is among `userIds`: a recipient fan-out, so it reads for the
- * sender's workspace (withWorkspaceScope), not as the sender.
+ * sender's workspace (findActiveAgentInstallRows), not as the sender.
  */
 export async function agentInstallsForUsers(userIds: string[]): Promise<AgentInstall[]> {
   if (userIds.length === 0) return [];
-  const rows = await withWorkspaceScope(() =>
-    db.installedApps.findMany({
-      where: { userId: { in: userIds }, user: { userType: UserType.AGENT, status: UserStatus.ACTIVE } },
-      select: { id: true, appId: true, userId: true, user: { select: { workspaceId: true } } },
-    })
-  );
+  const rows = await findActiveAgentInstallRows(userIds);
   return rows.map((r) => ({ appId: r.appId, installedAppId: r.id, botUserId: r.userId, workspaceId: r.user.workspaceId }));
 }
 

@@ -5,11 +5,9 @@ import { ContractError, controller, html, type AccessCheck } from '@/framework/a
 import { logger } from '@/utils/logger';
 import { NotionApiCollector } from '@/services/notion/notionApiCollector';
 import { notionJobStore } from '@/services/notion/notionJobStore';
-import { runWithContext } from '@/database/tenant/context';
+import { listChannelFoldersInWorkspace, listPlaceableChannelsInWorkspace } from '@/bypassAcl/workspace/notion';
 import { clearNotionImportActivity } from '@/services/notion/notionImportNotifier';
 import {
-  listChannelFolders,
-  listPlaceableChannels,
   type OAuthPlacement,
   type NotionPageItem,
 } from '@/services/notion/notionCanvasImporter';
@@ -150,14 +148,13 @@ export const notionImportJob = controller(api.notionMigration.job, async (input)
 /** Organise: channels the signed-in user can put their Notion pages into. */
 export const notionChannels = controller(api.notionMigration.channels, async (input) => {
   const { id: userId, workspaceId } = input.user!;
-  return { channels: await runWithContext({ userId, workspaceId: workspaceId! }, () => listPlaceableChannels(userId, workspaceId!)) };
+  return { channels: await listPlaceableChannelsInWorkspace(userId, workspaceId!) };
 });
 
 /** Organise's second step: folders in one of the user's channels. */
 export const notionChannelFolders = controller(api.notionMigration.channelFolders, async (input) => {
   const { id: userId, workspaceId } = input.user!;
-  const folders = await runWithContext({ userId, workspaceId: workspaceId! }, () =>
-    listChannelFolders(userId, workspaceId!, input.params.channelId));
+  const folders = await listChannelFoldersInWorkspace(userId, workspaceId!, input.params.channelId);
   if (!folders) throw new ContractError(404, { error: 'NOT_FOUND' });
   return { folders };
 });
@@ -198,12 +195,11 @@ function treeSplitBy(pages: NotionPageItem[], placements: Record<string, OAuthPl
  * (or go to My Canvases when new). Every canvas stays private to its Notion owner.
  */
 async function approveOrganised(job: ImportJob, sent: Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>) {
-  const context = { userId: job.userId, workspaceId: job.workspaceId };
-  const mine = new Set((await runWithContext(context, () => listPlaceableChannels(job.userId, job.workspaceId))).map(c => c.id));
+  const mine = new Set((await listPlaceableChannelsInWorkspace(job.userId, job.workspaceId)).map(c => c.id));
   const folderCache = new Map<string, Set<string>>();
   const foldersIn = async (channelId: string): Promise<Set<string>> => {
     if (!folderCache.has(channelId)) {
-      const list = await runWithContext(context, () => listChannelFolders(job.userId, job.workspaceId, channelId));
+      const list = await listChannelFoldersInWorkspace(job.userId, job.workspaceId, channelId);
       folderCache.set(channelId, new Set((list ?? []).map(f => f.id)));
     }
     return folderCache.get(channelId)!;

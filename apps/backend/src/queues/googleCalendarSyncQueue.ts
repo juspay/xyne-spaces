@@ -20,14 +20,16 @@ import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
-import { runWithContext } from '@/database/tenant/context';
+import {
+  reconcileAndStoreGoogleCalendarChanges,
+  reconcileGoogleCalendarCallLinks,
+  storeGoogleCalendarEventsAsCalls,
+} from '@/bypassAcl/workspace/calendarSync';
 import {
   fetchGoogleEventsInRange,
   fetchGoogleIncrementalChanges,
   fetchAllGoogleEventsForBaseline,
 } from '@/services/googleCalendarApi';
-import { storeGCalEventsAsCallsForUser } from '@/services/googleCalendarCallStore';
-import { reconcileXyneCallLinks } from '@/services/xyneCallLinkInjector';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import {
   CALENDAR_INCREMENTAL_CONTINUATION_DELAY_MS,
@@ -117,17 +119,19 @@ async function performManualSync(sourceId: string): Promise<void> {
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
-    const reconciledEvents = await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-      reconcileXyneCallLinks(events, credentials, user.email, user.workspaceId),
+    const reconciledEvents = await reconcileGoogleCalendarCallLinks(
+      userId,
+      user.workspaceId,
+      events,
+      credentials,
+      user.email,
     );
 
-    await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-      storeGCalEventsAsCallsForUser(reconciledEvents, userId, user.email, {
-        isFullSync: true,
-        timeRange: { startsAfter: now, startsBefore: future },
-        skipCancelRemoved: truncated,
-      }),
-    );
+    await storeGoogleCalendarEventsAsCalls(userId, user.workspaceId, reconciledEvents, user.email, {
+      isFullSync: true,
+      timeRange: { startsAfter: now, startsBefore: future },
+      skipCancelRemoved: truncated,
+    });
 
     await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, undefined, true);
 
@@ -179,16 +183,18 @@ async function performIncrementalSync(
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
-    const reconciledEvents = await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-      reconcileXyneCallLinks(events, credentials, user.email, user.workspaceId),
+    const reconciledEvents = await reconcileGoogleCalendarCallLinks(
+      userId,
+      user.workspaceId,
+      events,
+      credentials,
+      user.email,
     );
 
-    await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-      storeGCalEventsAsCallsForUser(reconciledEvents, userId, user.email, {
-        isFullSync: true,
-        skipCancelRemoved: truncated,
-      }),
-    );
+    await storeGoogleCalendarEventsAsCalls(userId, user.workspaceId, reconciledEvents, user.email, {
+      isFullSync: true,
+      skipCancelRemoved: truncated,
+    });
     await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, nextSyncToken, true);
 
     logger.info(`${TAG} Baseline established for user ${user.email}: ${events.length} event(s)`, {
@@ -224,16 +230,18 @@ async function performIncrementalSync(
         MAX_CALENDAR_EVENTS_PER_SYNC
       );
 
-      const reconciledEvents = await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-        reconcileXyneCallLinks(events, credentials, user.email, user.workspaceId),
+      const reconciledEvents = await reconcileGoogleCalendarCallLinks(
+        userId,
+        user.workspaceId,
+        events,
+        credentials,
+        user.email,
       );
 
-      await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-        storeGCalEventsAsCallsForUser(reconciledEvents, userId, user.email, {
-          isFullSync: true,
-          skipCancelRemoved: truncated,
-        }),
-      );
+      await storeGoogleCalendarEventsAsCalls(userId, user.workspaceId, reconciledEvents, user.email, {
+        isFullSync: true,
+        skipCancelRemoved: truncated,
+      });
       await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, nextSyncToken, true);
 
       logger.info(
@@ -249,10 +257,7 @@ async function performIncrementalSync(
       return null;
     }
 
-    await runWithContext({ userId, workspaceId: user.workspaceId }, async () => {
-      const reconciledEvents = await reconcileXyneCallLinks(result.events, credentials, user.email, user.workspaceId);
-      await storeGCalEventsAsCallsForUser(reconciledEvents, userId, user.email, { isFullSync: false });
-    });
+    await reconcileAndStoreGoogleCalendarChanges(userId, user.workspaceId, result.events, credentials, user.email);
 
     if (result.nextPageToken) {
       logger.warn(`${TAG} Incremental sync hit event cap, scheduling continuation`, {

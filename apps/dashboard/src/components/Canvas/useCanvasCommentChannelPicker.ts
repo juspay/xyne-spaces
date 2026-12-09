@@ -1,7 +1,7 @@
 import { createElement, Fragment, useMemo, useState, type ReactNode } from 'react';
 import { ChannelVisibility } from '@xyne/shared';
 
-import { searchChannels, useBrowsableChannels } from '../../hooks/useChannels';
+import { useBrowsableChannels, useChannelMentionSearch } from '../../hooks/useChannels';
 import type { InputBoxProps } from '../ui/InputBox/InputBox.types';
 
 export function useCanvasCommentChannelPicker(): Pick<
@@ -9,16 +9,16 @@ export function useCanvasCommentChannelPicker(): Pick<
   'channelItems' | 'onChannelSearch'
 > {
   const [query, setQuery] = useState('');
-  const channels = useBrowsableChannels();
+  const channelResults = useChannelMentionSearch(query, 10);
   const channelItems = useMemo(
     () =>
-      searchChannels(channels, query, channels.length).map(channel => ({
+      channelResults.map(channel => ({
         id: channel.id,
         name: channel.name,
         isPrivate: channel.visibility === ChannelVisibility.PRIVATE,
         ...(channel.description && { description: channel.description }),
       })),
-    [channels, query],
+    [channelResults],
   );
 
   return { channelItems, onChannelSearch: setQuery };

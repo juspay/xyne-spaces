@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import process from 'process';
 import { ConfluenceImportService, type ConfluenceImportConfig } from '@/services/confluence/confluenceImportService';
 import { DatabaseClient } from '@/database/client';
-import { runWithContext } from '@/database/tenant/context';
+import { importConfluenceSpaceInWorkspace } from '@/bypassAcl/workspace/migrations';
 import { logger } from '@/utils/logger';
 import { config as appConfig } from '@/config/env';
 
@@ -43,7 +43,7 @@ async function main(): Promise<void> {
     });
 
   const summary = resolvedWorkspaceId
-    ? await runWithContext({ userId: actorUserId, workspaceId: resolvedWorkspaceId }, runImport)
+    ? await importConfluenceSpaceInWorkspace(service, { userId: actorUserId, workspaceId: resolvedWorkspaceId }, { ...rawConfig, actorUserId })
     : await runImport();
 
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);

@@ -226,7 +226,7 @@ export class App {
     registerPrivateBackfillRoutes(this.app);
 
     // Ticket migration route (admin-only)
-    // No workspaceScopedRoute: the controller opens its own runAsSystem scope, since
+    // No inWorkspaceRoute: the controller opens its own runAsSystem scope, since
     // this one-off repair links summary canvases across every workspace. The
     // '-backfill' path suffix also puts it behind backfillMountGuard above.
     // Copies custom-field values written before the typed columns existed; spans every workspace
@@ -234,7 +234,7 @@ export class App {
     // Moves call routing saved on connections before per-desk settings onto the desks; caller's workspace only.
     this.app.use('/api/admin/call-routing-backfill', callRoutingBackfillRoutes);
     // Same shape: the one-off SDLC multi-repo data migration spans every workspace,
-    // so it opens its own runAsSystem scope rather than taking workspaceScopedRoute.
+    // so it opens its own runAsSystem scope rather than taking inWorkspaceRoute.
 
     this.app.use('/migrate/api/users-data-migration', authMiddleware.authenticate, userMigrationRoutes);
 

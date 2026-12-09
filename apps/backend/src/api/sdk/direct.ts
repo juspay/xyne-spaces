@@ -32,7 +32,7 @@ import { callTyped, ContractError, typedRateLimit, type TypedAnswer } from '@/fr
 import { customEmojiController } from '@/controllers/customEmojiController';
 import { CanvasController } from '@/controllers/canvasController';
 import { serveDeskReportForSdk } from '@/api/desk-report/desk-report.controller';
-import { workspaceScopedRoute } from '@/database/tenant/context';
+import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { repositories } from '@/database/repositories/index';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { authorize } from '@/middleware/authorize';
@@ -62,7 +62,7 @@ import {
   ConnectorRateLimitedError,
   ConnectorWriteToolError,
 } from '@/services/clawConnectorsService';
-import { uploadMultiple, uploadSingle } from '@/middleware/upload';
+import { uploadDraftAttachmentFiles, uploadMultiple, uploadSingle } from '@/middleware/upload';
 import { config } from '@/config/env';
 import { SdkApiError } from './errors';
 import { sessionCookie } from './claw/session';
@@ -337,7 +337,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/draft-attachments',
-    middleware: [uploadMultiple],
+    middleware: [uploadDraftAttachmentFiles],
     controller: draftAttachmentController.uploadDraftAttachment.bind(draftAttachmentController),
   },
 
@@ -358,7 +358,7 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/calls/join',
     // As on the product route: the call link is the invitation, so the handler's
     // lookups run at workspace scope and joinCall checks the workspace itself.
-    middleware: [workspaceScopedRoute],
+    middleware: [inWorkspaceRoute('SDK calls/join: the call link is the invitation, lookups at workspace scope')],
     controller: callsController.joinCall,
     unwrap: unwrapEnvelope,
   },
@@ -787,7 +787,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/emojis',
-    middleware: [uploadSingle({ maxBytes: 256 * 1024 })],
+    middleware: [uploadSingle({ maxBytes: 256 * 1024, nameAfterNewRow: true })],
     controller: customEmojiController.createCustomEmoji,
     unwrap: (body) => field(body, 'emoji'),
   },
@@ -843,7 +843,7 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/canvases/upload',
     // Fields are checked by the controller, which also cleans up the stored
     // file when it refuses; a schema here would refuse after the upload.
-    middleware: [uploadSingle()],
+    middleware: [uploadSingle({ nameAfterNewRow: true })],
     controller: canvasController.uploadFile,
   },
   {

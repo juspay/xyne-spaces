@@ -18,8 +18,7 @@ import { EmailChannelPreferenceRepository } from '@/database/repositories/emailC
 import { AttachmentConversionService } from '@/services/externalAttachmentService';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { EmailRepository } from '@/database/repositories/emailRepository';
-import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findIngestedEmailsInChannel } from '@/bypassAcl/workspace/integrations';
 import { emailMatchesDl, parseDlAliases } from '@/services/dlResolver';
 import { normalizeRfcMessageId, normalizeRfcMessageIds } from '@/utils/emailRfcMessageId';
 
@@ -147,17 +146,10 @@ export class MicrosoftRefetch extends BaseRefetch {
 
       if (allInternetMsgIds.length > 0) {
         // Dedupe has to see every already-ingested message, so it runs above the caller's own scope.
-        const existingInChannel = await withWorkspaceScope(() =>
-          db.email.findMany({
-            where: {
-              channelId: ingestChannelId,
-              OR: [
-                ...(normalizedInternetMsgIds.length > 0 ? [{ rfcMessageId: { in: normalizedInternetMsgIds } }] : []),
-                { externalMessageId: { in: allInternetMsgIds } },
-              ],
-            },
-            select: { externalMessageId: true, rfcMessageId: true, externalThreadId: true },
-          }),
+        const existingInChannel = await findIngestedEmailsInChannel(
+          ingestChannelId,
+          normalizedInternetMsgIds,
+          allInternetMsgIds,
         );
         if (existingInChannel.length > 0) {
           // Map: internetMessageId → channel's externalThreadId

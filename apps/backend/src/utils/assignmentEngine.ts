@@ -1,6 +1,6 @@
 import { repositories } from '@/database/repositories';
 import { UserResponsibility } from '@xyne/shared';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findCandidateWorkloadMappings } from '@/bypassAcl/workspace/utils';
 import { notificationService } from '@/services/notificationService';
 import { syncWorkloadForUsers } from './workloadUtils';
 import { rankCandidatesByShare, resolveShareWindowConfig, type ShareWindowConfig } from './assignmentShare';
@@ -218,11 +218,7 @@ async function loadWorkloadMappings(
       error,
     );
   }
-  return withWorkspaceScope(() =>
-    repositories.userWorkloadMapping.findMany({
-      where: { userGroupId, userId: { in: userIds } },
-    }),
-  );
+  return findCandidateWorkloadMappings(userGroupId, userIds);
 }
 
 /**

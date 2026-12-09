@@ -33,6 +33,8 @@ export class MessageAttachmentRepository {
   async create(data: CreateMessageAttachmentInput): Promise<DbMessageAttachment> {
     const attachment = await this.db.messageAttachment.create({
       data: {
+        // Keep a caller-supplied id (e.g. the upload's object name).
+        ...(data.id && { id: data.id }),
         entityId: data.entityId,
         entityType: data.entityType,
         originalFilename: data.originalFilename,

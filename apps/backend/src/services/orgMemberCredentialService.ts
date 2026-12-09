@@ -24,7 +24,7 @@ export interface SetPasswordHashInput {
  *
  * Goes through the normal ACL-wrapped client: callers keep the authorization they already had
  * (pre-auth flows run unscoped, change-password writes the caller's own row, the invite flow
- * runs under withWorkspaceScope).
+ * runs in workspace scope via bypassAcl inWorkspace).
  *
  * Pass `tx` when the caller already has an open interactive transaction; the write then joins
  * it.

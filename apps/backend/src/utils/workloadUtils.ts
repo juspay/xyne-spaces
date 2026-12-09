@@ -1,6 +1,6 @@
 import { DatabaseClient } from '@/database/client';
 import { TicketStatusV2 } from '@xyne/shared';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findWorkloadMappingsForUsers, upsertUserWorkloadMapping } from '@/bypassAcl/workspace/utils';
 import { logger } from './logger';
 
 const db = DatabaseClient.getInstance();
@@ -104,11 +104,7 @@ export async function syncWorkloadForUsers(
       where: { boardId, userGroupId, isArchived: false, assignedTo: { in: uniqueUserIds } },
       _count: { _all: true },
     }),
-    withWorkspaceScope(() =>
-      db.userWorkloadMapping.findMany({
-        where: { userGroupId, boardId, userId: { in: uniqueUserIds } },
-      }),
-    ),
+    findWorkloadMappingsForUsers(userGroupId, boardId, uniqueUserIds),
   ]);
 
   const isActiveStatus = (statusV2: string): boolean =>
@@ -189,35 +185,20 @@ export async function syncWorkloadForUsers(
 
   // One row per user, each on its own composite key, so the writes are
   // independent and go out together rather than one round trip at a time.
-  // Every withWorkspaceScope call opens its own AsyncLocalStorage scope, so
+  // Every workspace-scoped write opens its own AsyncLocalStorage scope, so
   // running them concurrently does not let one scope leak into another.
   await Promise.all(
     changed.map(({ userId, activeTasks, totalTasks }) =>
       // Writes the row of the assignee rather than the caller, so it runs above the caller's own scope.
-      withWorkspaceScope(() =>
-        db.userWorkloadMapping.upsert({
-          where: {
-            userId_userGroupId_boardId: {
-              userId,
-              userGroupId,
-              boardId,
-            },
-          },
-          create: {
-            userId,
-            userGroupId,
-            boardId,
-            workspaceId: board.workspaceId,
-            activeTasks,
-            totalTasks,
-            createdBy,
-          },
-          update: {
-            activeTasks,
-            totalTasks,
-          },
-        }),
-      ),
+      upsertUserWorkloadMapping({
+        userId,
+        userGroupId,
+        boardId,
+        workspaceId: board.workspaceId,
+        activeTasks,
+        totalTasks,
+        createdBy,
+      }),
     ),
   );
 }

@@ -42,13 +42,18 @@ export interface BrowserImportProfile {
   account: string | null;
 }
 
-/** Mirrors `SpacesMcpStatus` in apps/electron/src/services/spaces-mcp.ts. */
+/**
+ * Mirrors `SpacesMcpStatus` in apps/electron/src/services/spaces-mcp.ts. `expired` and
+ * `other_deployment` come only from desktop builds that kept the sign-in in a file.
+ */
 export type SpacesMcpStatus =
   | {
       state: 'signed_in';
       user?: { name: string; email: string };
       until: number;
       renewsAutomatically: boolean;
+      /** Where the sign-in is kept, e.g. "the macOS Keychain". Absent from builds that kept it in a file. */
+      storedIn?: string;
     }
   | { state: 'signed_out' }
   | { state: 'expired'; expiredAt: number }
@@ -250,11 +255,11 @@ export interface ElectronAPI {
     fileName: string,
     html: string,
   ) => Promise<{ saved: boolean; filePath?: string }>;
-  /** Spaces MCP sign-in status, from `~/.xyne/agent/spaces.json`. Absent before the desktop release that adds it. */
+  /** Spaces MCP sign-in status, from the OS credential store. Absent before the desktop release that adds it. */
   getSpacesMcpStatus?: () => Promise<SpacesMcpStatus>;
-  /** Sign the Spaces MCP in as the app's user, writing `~/.xyne/agent/spaces.json`. */
+  /** Sign the Spaces MCP in as the app's user, saving the sign-in to the OS credential store. */
   signInSpacesMcp?: () => Promise<SpacesMcpSignInResult>;
-  /** End the sign-in on Spaces and remove it from `~/.xyne/agent/spaces.json`. */
+  /** End the sign-in on Spaces and remove it from the OS credential store. */
   signOutSpacesMcp?: () => Promise<SpacesMcpSignOutResult>;
   onWindowModeChanged: (callback: (data: { compact: boolean }) => void) => () => void;
   onRecordingSystemSuspend: (callback: () => void) => () => void;
