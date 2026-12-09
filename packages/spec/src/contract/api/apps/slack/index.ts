@@ -300,4 +300,46 @@ export const slack = route('/slack', {
   usersConversationsPost: usersConversations.post,
   usergroupsListGet: usergroupsList.get,
   usergroupsListPost: usergroupsList.post,
+  // ─── File uploads (files.upload, and v2's three steps) ─────────────────────────
+  // Moved as they were: the controller writes every answer itself (`stream`), each HTTP 200
+  // with Slack's `{ ok, ... }` JSON, except the binary step's plain-text `OK`.
+  /**
+   * POST /apps/slack/_upload/:fileId: v2 step 2, the file's bytes (the raw body, any Content-Type,
+   * up to 50mb) for a `file_id` that files.getUploadURLExternal issued. Answers plain-text `OK`.
+   */
+  filesUploadBinary: {
+    method: 'POST',
+    path: '/_upload/:fileId',
+    params: z.object({ fileId: z.string() }),
+    response: z.never(),
+    stream: true,
+  },
+  /**
+   * POST /apps/slack/files.upload: v1, multipart (`file`, up to 10 `files`) or a text `content`
+   * snippet, posted as a bot message in `channels`' first channel. Arguments checked by the
+   * controller (`invalid_arguments`).
+   */
+  filesUpload: {
+    method: 'POST',
+    path: '/files.upload',
+    body: z.unknown(),
+    response: z.never(),
+    stream: true,
+  },
+  /** POST /apps/slack/files.getUploadURLExternal: v2 step 1, `filename` and `length`; answers `upload_url` and `file_id`. */
+  filesGetUploadURLExternal: {
+    method: 'POST',
+    path: '/files.getUploadURLExternal',
+    body: z.unknown(),
+    response: z.never(),
+    stream: true,
+  },
+  /** POST /apps/slack/files.completeUploadExternal: v2 step 3, `files` (uploaded ids), optionally shared to a channel. */
+  filesCompleteUploadExternal: {
+    method: 'POST',
+    path: '/files.completeUploadExternal',
+    body: z.unknown(),
+    response: z.never(),
+    stream: true,
+  },
 });

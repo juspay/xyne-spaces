@@ -40,6 +40,7 @@ import { getEncryptionProvider } from '@/services/encryption';
 import { encryptResponseBodyMiddleware, leaveBodyForRoute, transitCaller } from '@/middleware/decryptionMiddleware';
 import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
+import multer from 'multer';
 import { authenticateApp } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
@@ -990,12 +991,37 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
 
 /**
  * The answer to an error a typed route did not decide (anything not a ContractError). A
- * deliberate client error keeps the app's answer (errorHandler): an AppError, or a body-parser
- * error that is safe to show (bad JSON, a body over the limit). Anything else is logged in full
+ * deliberate client error keeps the app's answer (errorHandler): an AppError, an upload the client
+ * got wrong (uploadClientError), or a body-parser error that is safe to show (bad JSON, a body over
+ * the limit). Anything else is logged in full
  * and answers a fixed message, in the app's error shape: an exception's own text (a database
  * error, an internal check) never reaches the client.
  */
+/** busboy's own errors for a broken multipart body; multer passes them on unwrapped. */
+const MALFORMED_MULTIPART = new Set(['Unexpected end of form', 'Malformed part header', 'Multipart: Boundary not found']);
+
+/**
+ * An upload step's error that the caller caused, as the AppError to answer with: a multer limit or
+ * field error (413 for a file over the size limit, else 400) or a broken multipart body (400), with
+ * the error's own message. Undefined for anything else (a storage failure stays a 500).
+ */
+function uploadClientError(err: unknown): AppError | undefined {
+  if (err instanceof multer.MulterError) {
+    // The client went away mid-upload: nobody is left to answer.
+    // (multer 2 adds this code; its type definitions do not list it yet.)
+    if ((err.code as string) === 'STREAM_DESTROYED') return undefined;
+    return new AppError(err.message, err.code === 'LIMIT_FILE_SIZE' ? 413 : 400);
+  }
+  if (err instanceof Error && MALFORMED_MULTIPART.has(err.message)) return new AppError(err.message, 400);
+  return undefined;
+}
+
 function typedRouteErrors(err: unknown, req: Request, res: Response, next: NextFunction): void {
+  const uploadError = uploadClientError(err);
+  if (uploadError) {
+    errorHandler(uploadError, req, res, next);
+    return;
+  }
   const status = (err as { status?: unknown; statusCode?: unknown } | null)?.status ?? (err as { statusCode?: unknown } | null)?.statusCode;
   const clientError =
     err instanceof AppError ||

@@ -94,8 +94,6 @@ import { autoDraftQueue } from '@/queues/autoDraftQueue';
 import { initStorage } from '@/services/storage';
 
 import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
-import { appManagementRoutes, appRoutes } from '@/apps';
-import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import { createApp } from '@/framework/createApp';
 import { checkLegacyRoutes } from '@/framework/legacyRoutes';
 import { mountApi, mountInternalApi } from '@/framework/api';
@@ -271,13 +269,10 @@ export class App {
     // Calls admin panel — must be before /api/calls, whose /:callId routes would shadow it
     this.app.use('/api/calls', authMiddleware.authenticate, callRoutes); // Calling feature routes
 
-    // App routes
-    // With the ingress transit proxy deployed, every /api/apps call must come through it.
-    // (Typed /apps routes get the same check from the framework.)
-    this.app.use('/api/apps', requireTransitProxyIngress, appRoutes);
-    // The dashboard side of Xyne Apps (a user's login): kept out of /api/apps, which goes through the ingress
-    // transit proxy (bot traffic only). The typed ones are under api.appManagement.
-    this.app.use('/api/app-management', appManagementRoutes);
+    // The Xyne Apps bot API, /api/apps, is all typed (api.apps). With the ingress transit proxy
+    // deployed, every call to it must come through the proxy: the framework puts
+    // requireTransitProxyIngress in front of every /apps route (framework/api.ts behindTransitProxy).
+    // The dashboard side of Xyne Apps (a user's login), /api/app-management, is all typed (api.appManagement).
     // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
 
     // Claw agents (apps with an AGENT bot, claw/routes.ts): install, short-lived tokens and directory for claw-auth.

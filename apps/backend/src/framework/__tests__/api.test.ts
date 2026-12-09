@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
 import request from 'supertest';
 import { z } from 'zod';
 import { defineRoute, unreadableString } from '@xyne/spec';
@@ -199,6 +200,16 @@ mountRoute(
   controller(defineRoute({ method: 'GET', path: '/test/boom', response: z.object({}) }), async () => {
     throw new Error('boom');
   }),
+  'public',
+);
+
+/** An upload (in memory, files of up to 4 bytes in the `file` field): its errors are the caller's. */
+mountRoute(
+  controller(
+    defineRoute({ method: 'POST', path: '/test/upload', response: z.object({ size: z.number() }) }),
+    { upload: multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 } }).single('file') },
+    async ({ files }) => ({ size: files?.[0]?.size ?? 0 }),
+  ),
   'public',
 );
 
@@ -575,6 +586,35 @@ describe('Slack-compatible routes', () => {
   it('match a dotted Slack method name exactly', () => {
     expect(findContract('POST', '/api/test/slack/chat.thing')).toBe(slackStyle);
     expect(findContract('POST', '/api/test/slack/chatxthing')).toBeUndefined();
+  });
+});
+
+describe('upload errors', () => {
+  it('answer a file over the limit as 413 with multer\'s message', async () => {
+    const res = await request(makeApp()).post('/api/test/upload').attach('file', Buffer.from('too big'), 'a.txt');
+    expect(res.status).toBe(413);
+    expect(res.body).toMatchObject({ success: false, error: 'File too large' });
+  });
+
+  it('answer an unexpected file field as 400 with multer\'s message', async () => {
+    const res = await request(makeApp()).post('/api/test/upload').attach('other', Buffer.from('ok'), 'a.txt');
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ success: false, error: 'Unexpected file field' });
+  });
+
+  it('answer a broken multipart body as 400 with busboy\'s message', async () => {
+    const res = await request(makeApp())
+      .post('/api/test/upload')
+      .set('Content-Type', 'multipart/form-data; boundary=xyz')
+      .send('--xyz\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n\r\nab');
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ success: false, error: 'Unexpected end of form' });
+  });
+
+  it('still take a file within the limit', async () => {
+    const res = await request(makeApp()).post('/api/test/upload').attach('file', Buffer.from('ok'), 'a.txt');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ size: 2 });
   });
 });
 

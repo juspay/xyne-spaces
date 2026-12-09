@@ -89,7 +89,7 @@ export function chatMessages(messages: readonly SealedChatMessage[], viaGateway:
 
 /**
  * The JSON body of a request that leaves the backend, for senders that seal or sign it themselves
- * (app webhooks: eventSubscriptionUtils, commandController): every box as the value it holds,
+ * (app webhooks: eventSubscriptionUtils, api/app-management/channel/commands.controller): every box as the value it holds,
  * which is workspace-DEK ciphertext the egress gateway opens inside its seal when it is on, or the
  * text when nothing is encrypted. Each box must be a whole JSON value.
  */

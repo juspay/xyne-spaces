@@ -31,4 +31,24 @@ export const channel = route('/channel', {
     query: z.object({ commandType: z.nativeEnum(CommandType), commandAccessibility: z.string().optional() }),
     response: z.array(appCommand.extend({ appName: z.string().optional() })),
   },
+  /**
+   * A user's slash command or shortcut, dispatched to the app's webhook (they pressed Enter).
+   * `text` (commands) wins over `messageText` (shortcuts); `messageId` is the message a message
+   * shortcut acts on. 404 / 400 / 502 / 504 when the command is unknown, the app has no webhook,
+   * the app answered an error, or it timed out.
+   */
+  command: {
+    method: 'POST',
+    path: '/:channelId/command',
+    params: z.object({ channelId: z.string().min(1).trim() }),
+    body: z.object({
+      commandName: z.string().min(1).trim(),
+      commandType: z.nativeEnum(CommandType),
+      conversationId: z.string().nullable().optional(),
+      text: z.string().nullable().optional(),
+      messageText: z.string().optional(),
+      messageId: z.string().optional(),
+    }),
+    response: z.object({ message: z.enum(['Command dispatched', 'Shortcut dispatched']) }),
+  },
 });

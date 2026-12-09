@@ -103,6 +103,30 @@ export const appManagement = route('/app-management', {
     body: z.object({ orgIds: z.array(z.string()) }),
     response: z.object({ orgNames: z.record(z.string(), z.string()) }),
   },
+  /** Multipart, one file `picture` (JPG, PNG or WebP, at most 5MB): the picture of the app's bot in this workspace. */
+  uploadPicture: {
+    method: 'POST',
+    path: '/upload-picture/:appId',
+    params: appId,
+    response: z.object({ picture: z.string() }),
+  },
+  /**
+   * A user's click on an app's message action: answered at once, then forwarded to `actionableUrl`
+   * (a PR check runs in-process) and the message's action marked actioned. Fields of the wrong type
+   * count as missing (400), as before.
+   */
+  chatAction: {
+    method: 'POST',
+    path: '/chat/action',
+    body: z.object({
+      actionId: z.unknown().optional(),
+      actionableUrl: z.unknown().optional(),
+      context: z.unknown().optional(),
+      messageId: z.unknown().optional(),
+      conversationId: z.unknown().optional(),
+    }),
+    response: z.object({ success: z.literal(true) }),
+  },
   installed,
   incomingWebhooks,
   permissions,

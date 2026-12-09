@@ -1,4 +1,3 @@
-import { Request, Response } from 'express';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import {
   buildSlackDeskSourceName } from '../integrations/core/deskSources';
@@ -62,7 +61,7 @@ import { channelsDeskOf } from '@/channelsDesk/desk';
 import { ensureDmConversationAuthorParticipant } from '@/utils/dmConversationParticipants';
 import { groupDmParticipantService } from '@/services/groupDmParticipantService';
 import { AppError } from '@/middleware/errorHandler';
-import { ContractError, callTyped, controller } from '@/framework/api';
+import { ContractError, controller } from '@/framework/api';
 import { sendForwardedMessageTx } from '@/bypassAcl/transactions/channelController';
 import { callConnectionService } from '@/services/telephony/callConnectionService';
 import { CallConfigError } from '@/services/telephony/callProvider';
@@ -1479,24 +1478,6 @@ export class ChannelController {
       throw new ContractError(500, { error: 'Internal server error' });
     }
   });
-
-  /**
-   * POST /api/channels as an Express handler, for the callers that run a product controller
-   * (the Xyne Apps channel create): runs the typed route above and answers as it does.
-   */
-  createChannel = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const answer = await callTyped(api.channels.create, req, { params: req.params, query: req.query, body: req.body });
-      res.status(answer.status).json(answer.body);
-    } catch (error) {
-      if (error instanceof ContractError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
-      logger.error('Error creating channel:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
 
   // GET /api/users/me/dms - The caller's DM and group DM channels
   getUserDMs = controller(api.users.dms, async (input) => {

@@ -215,12 +215,23 @@ export const auth = defineAuth(api, {
     calls: 'app',
     channel: 'app',
     chat: 'app',
+    email: 'app',
     files: 'app',
     guests: 'app',
     slack: 'slack-app',
     ticket: 'app',
     user: 'app',
     usergroups: 'app',
+    // Incoming webhooks: no login, the URL's secret is checked against the app's stored webhooks.
+    webhooks: {
+      sentinel: 'public',
+      sns: 'public',
+      pingdom: 'public',
+      gcp: 'public',
+      hubspot: 'public',
+      incoming: 'public',
+    },
+    workflows: 'app',
   },
   // The dashboard side of Xyne Apps: a user's login, never through the transit proxy.
   appManagement: 'session',

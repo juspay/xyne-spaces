@@ -1,8 +1,8 @@
 // Express routes mounted from a package (@xyne/workflow-sdk's createWorkflowRouter, mounted at
-// /api/workflows-v2 by src/workflowsV2/router.ts): they have no contract, and the source scan
-// (scripts/validate-api-contracts.mjs) cannot see them, so only the startup check
-// (legacyRoutes.ts) does. `METHOD path`, the path as the package's router declares it, once per
-// registration: the startup check matches them one for one.
+// /api/workflows-v2 by src/workflowsV2/router.ts: its session routes and its public webhooks):
+// they have no contract, and the source scan (scripts/validate-api-contracts.mjs) cannot see
+// them, so only the startup check (legacyRoutes.ts) does. `METHOD path`, the path as the
+// package's router declares it, once per registration: the startup check matches them one for one.
 //
 // Kept by hand: when a package upgrade adds a route, startup outside production fails and names
 // it; add it here only once the owners agree (.github/CODEOWNERS). Remove a line when its route goes.
@@ -61,10 +61,6 @@ export const PACKAGE_ROUTES: readonly string[] = [
   'POST /conversations',
   'GET /conversations/:id',
   'POST /conversations/:id/end',
-  // The package registers the conversation routes twice.
-  'POST /conversations',
-  'GET /conversations/:id',
-  'POST /conversations/:id/end',
-  'POST /v2/workflows/:workflowId/trigger/v2',
-  'POST /executions/:execId/waits/:stepId',
+  // The bot's routes (the API trigger, a wait's answer and its own copy of the conversation
+  // routes, mounted at /api/apps/workflows) are typed routes: src/api/apps/workflows.
 ];
