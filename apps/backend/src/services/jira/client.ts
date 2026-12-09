@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage';
 import { logger } from '@/utils/logger';
@@ -579,3 +582,4 @@ export class JiraMigrationClient {
     };
   }
 }
+*/

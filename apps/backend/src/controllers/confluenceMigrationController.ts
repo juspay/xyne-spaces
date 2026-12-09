@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { randomUUID } from 'crypto';
 import { Request, Response } from 'express';
 import { DatabaseClient } from '@/database/client';
@@ -311,3 +314,4 @@ export class ConfluenceMigrationController {
       : {};
   }
 }
+*/

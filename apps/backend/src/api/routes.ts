@@ -785,6 +785,7 @@ import {
   ingestWebhook,
   ingestWebhookCheck,
   uploadAttachment,
+  emailReadFlagBackfillRun,
 } from './controllers';
 
 /**
@@ -1778,6 +1779,9 @@ export const routes = implement(api, {
     callRoutingBackfill: {
       status: callRoutingBackfillStatus,
       run: callRoutingBackfillRun,
+    },
+    emailReadFlagBackfill: {
+      run: emailReadFlagBackfillRun,
     },
   },
   auditLogs: {

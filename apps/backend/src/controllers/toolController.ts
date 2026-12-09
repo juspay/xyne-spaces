@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/tools); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { Request, Response } from 'express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { repositories } from '../database/repositories';
@@ -233,3 +236,4 @@ export class ToolController {
     }
   };
 }
+*/

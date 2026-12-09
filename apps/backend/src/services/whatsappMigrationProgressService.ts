@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { redisService } from '@/services/redisService';
 
 export type WhatsAppMigrationJobStatus = 'queued' | 'running' | 'completed' | 'failed';
@@ -132,3 +135,4 @@ class WhatsAppMigrationProgressService {
 }
 
 export const whatsAppMigrationProgressService = new WhatsAppMigrationProgressService();
+*/

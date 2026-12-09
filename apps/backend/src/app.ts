@@ -13,8 +13,6 @@ import userManagementRoutes from '@/routes/userManagement';
 // Disabled (Secrets vault) — re-enable together with the route mount below.
 // import secretsVaultRoutes from '@/routes/secretsVault';
 // Disabled (LLM)
-// import threadTypeVocabularyRoutes from '@/routes/threadTypeVocabulary';
-// Disabled (LLM)
 import invitationRoutes from '@/routes/invitations';
 import { workflowsPublicRouter, workflowsRouter } from '@/workflowsV2/router';
 import { configSyncService } from '@/services/configSyncService';
@@ -25,7 +23,9 @@ import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel'
 import googleAuthRoutes from '@/integrations/routes/google-auth';
 // Side-effect import: boots the self-serve Slack migration workers when RUN_SLACK_MIGRATION_WORKERS
 // is set (previously pulled in via the now-removed /api/migration router).
-import '@/migration/self-serve';
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// Commenting this out stops the self-serve Slack migration workers (RUN_SLACK_MIGRATION_WORKERS) from starting.
+// import '@/migration/self-serve';
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
 import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
@@ -269,8 +269,6 @@ export class App {
     // Chat routes (auth only, no ACL for now)
 
     // New chat schema routes
-    // Disabled (LLM)
-    // this.app.use('/api/thread-type-vocabulary', authMiddleware.authenticate, threadTypeVocabularyRoutes);
 
     // Vespa search routes (auth required)
     // Ahead of the general mount, so a lookup is answered here and nothing else runs.

@@ -1110,16 +1110,18 @@ function mountClawUser(contract: AnyRouteContract, impl: RouteImpl): void {
   clawUserRouter[method](path, ...build(copy, { ...impl, auth: 'claw-user' }).handlers);
 }
 
-/** A typed route's answer for another caller of the same API: status, the shaped body, headers. */
-export type TypedAnswer = { status: number; body: unknown; headers?: Record<string, string> };
+// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+// /** A typed route's answer for another caller of the same API: status, the shaped body, headers. */
+// export type TypedAnswer = { status: number; body: unknown; headers?: Record<string, string> };
 
-/**
- * A mounted typed route's rate limit, for another caller of the same route (the SDK dispatcher),
- * which runs it as Express middleware before `callTyped`. Undefined when the route has none.
- */
-export function typedRateLimit(contract: AnyRouteContract): RequestHandler | undefined {
-  return mountedImpls.get(contract)?.rateLimit;
-}
+// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+// /**
+//  * A mounted typed route's rate limit, for another caller of the same route (the SDK dispatcher),
+//  * which runs it as Express middleware before `callTyped`. Undefined when the route has none.
+//  */
+// export function typedRateLimit(contract: AnyRouteContract): RequestHandler | undefined {
+//   return mountedImpls.get(contract)?.rateLimit;
+// }
 
 /**
  * express-rate-limit's `handler` for a typed route's limiter: the limiter's own 429 answer, unless
@@ -1135,87 +1137,90 @@ export const rateLimitRefusal = (_req: Request, res: Response, next: NextFunctio
   res.status(options.statusCode).send(options.message);
 };
 
-/**
- * Runs a mounted typed route's own steps for another caller of the same API (the SDK
- * dispatcher), so the two cannot drift: the request check, the route's access checks (its
- * routers' included), its controller, and the answer check. The caller has already logged the
- * user in and passes the raw params, query and body. A ContractError is the route's refusal.
- * A workspace-scoped route is scoped here as it is when mounted.
- *
- * Not for routes with encrypted fields (their encryption pipeline is Express middleware), for
- * app-token routes (`app`, `slack-app`), or for the SAM login: those throw, so
- * they fail loudly instead of running without their steps. Nor for a route with a rate limit
- * unless the caller ran it first (`typedRateLimit`) and says so with `rateLimited`.
- */
-export function callTyped(
-  contract: AnyRouteContract,
-  req: Request,
-  raw: RequestParts,
-  options: { rateLimited?: boolean } = {},
-): Promise<TypedAnswer> {
-  return runWithRoute(contract.key, () => callTypedRoute(contract, req, raw, options));
-}
+// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+// /**
+//  * Runs a mounted typed route's own steps for another caller of the same API (the SDK
+//  * dispatcher), so the two cannot drift: the request check, the route's access checks (its
+//  * routers' included), its controller, and the answer check. The caller has already logged the
+//  * user in and passes the raw params, query and body. A ContractError is the route's refusal.
+//  * A workspace-scoped route is scoped here as it is when mounted.
+//  *
+//  * Not for routes with encrypted fields (their encryption pipeline is Express middleware), for
+//  * app-token routes (`app`, `slack-app`), or for the SAM login: those throw, so
+//  * they fail loudly instead of running without their steps. Nor for a route with a rate limit
+//  * unless the caller ran it first (`typedRateLimit`) and says so with `rateLimited`.
+//  */
+// export function callTyped(
+//   contract: AnyRouteContract,
+//   req: Request,
+//   raw: RequestParts,
+//   options: { rateLimited?: boolean } = {},
+// ): Promise<TypedAnswer> {
+//   return runWithRoute(contract.key, () => callTypedRoute(contract, req, raw, options));
+// }
 
-async function callTypedRoute(
-  contract: AnyRouteContract,
-  req: Request,
-  raw: RequestParts,
-  options: { rateLimited?: boolean },
-): Promise<TypedAnswer> {
-  const impl = mountedImpls.get(contract);
-  if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
-  if (impl.rateLimit && !options.rateLimited) {
-    throw new Error(`[api] ${contract.key} has a rate limit; run typedRateLimit(contract) before callTyped and pass rateLimited`);
-  }
-  if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
-  if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
-  if (impl.auth !== 'session' && impl.auth !== 'public') {
-    throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
-  }
-  if (impl.rawBody || impl.keepRawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
-  if (impl.workspaceScoped) inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)(req, undefined as never, () => undefined);
+// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+// async function callTypedRoute(
+//   contract: AnyRouteContract,
+//   req: Request,
+//   raw: RequestParts,
+//   options: { rateLimited?: boolean },
+// ): Promise<TypedAnswer> {
+//   const impl = mountedImpls.get(contract);
+//   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
+//   if (impl.rateLimit && !options.rateLimited) {
+//     throw new Error(`[api] ${contract.key} has a rate limit; run typedRateLimit(contract) before callTyped and pass rateLimited`);
+//   }
+//   if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
+//   if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
+//   if (impl.auth !== 'session' && impl.auth !== 'public') {
+//     throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
+//   }
+//   if (impl.rawBody || impl.keepRawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
+//   if (impl.workspaceScoped) inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)(req, undefined as never, () => undefined);
+//
+//   const parts = checkRequest(contract, raw, impl.invalidRequest);
+//   const input: CheckInput<AnyRouteContract> = {
+//     params: parts.params as never,
+//     query: parts.query as never,
+//     body: parts.body as never,
+//     user: req.user,
+//     app: appCaller(req),
+//     route: { method: req.method, path: req.originalUrl.split('?')[0] },
+//     headers: req.headers,
+//     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
+//     protocol: req.protocol,
+//     transitCaller: transitCaller(req),
+//     rawBody: undefined,
+//   };
+//   const access = impl.checks ? await runChecks(impl.checks, input) : {};
+//   const { reply, state } = newReply(contract);
+//   const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, rawBody: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
+//   // The SDK answers JSON only: a redirect, a page or a cookie would be lost, so it fails loudly.
+//   if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || result instanceof StreamAnswer || state.cookies.length > 0) {
+//     throw new Error(`[api] ${contract.key} answered a redirect, a page, a file, a stream or cookies; callTyped serves JSON answers only`);
+//   }
+//   // The answer step, as sendJson: the caller sends this body as it is.
+//   const answer = await answerForCaller(req, shapeAnswer(contract, result));
+//   if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
+//   return {
+//     status: state.status,
+//     body: answer.body,
+//     ...(Object.keys(state.headers).length > 0 ? { headers: state.headers } : {}),
+//   };
+// }
 
-  const parts = checkRequest(contract, raw, impl.invalidRequest);
-  const input: CheckInput<AnyRouteContract> = {
-    params: parts.params as never,
-    query: parts.query as never,
-    body: parts.body as never,
-    user: req.user,
-    app: appCaller(req),
-    route: { method: req.method, path: req.originalUrl.split('?')[0] },
-    headers: req.headers,
-    cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
-    protocol: req.protocol,
-    transitCaller: transitCaller(req),
-    rawBody: undefined,
-  };
-  const access = impl.checks ? await runChecks(impl.checks, input) : {};
-  const { reply, state } = newReply(contract);
-  const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, rawBody: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
-  // The SDK answers JSON only: a redirect, a page or a cookie would be lost, so it fails loudly.
-  if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || result instanceof StreamAnswer || state.cookies.length > 0) {
-    throw new Error(`[api] ${contract.key} answered a redirect, a page, a file, a stream or cookies; callTyped serves JSON answers only`);
-  }
-  // The answer step, as sendJson: the caller sends this body as it is.
-  const answer = await answerForCaller(req, shapeAnswer(contract, result));
-  if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
-  return {
-    status: state.status,
-    body: answer.body,
-    ...(Object.keys(state.headers).length > 0 ? { headers: state.headers } : {}),
-  };
-}
-
-/**
- * A typed route's answer step alone (its contract's sealed fields opened, the answer checked,
- * then re-encrypted for the caller), for an Express handler that answers with the same contract
- * where callTyped cannot run the route (the SDK's multipart upload: callTyped has no files).
- */
-export async function answerAsContract(contract: AnyRouteContract, req: Request, result: unknown): Promise<unknown> {
-  const answer = await runWithRoute(contract.key, () => answerForCaller(req, shapeAnswer(contract, result)));
-  if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
-  return answer.body;
-}
+// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+// /**
+//  * A typed route's answer step alone (its contract's sealed fields opened, the answer checked,
+//  * then re-encrypted for the caller), for an Express handler that answers with the same contract
+//  * where callTyped cannot run the route (the SDK's multipart upload: callTyped has no files).
+//  */
+// export async function answerAsContract(contract: AnyRouteContract, req: Request, result: unknown): Promise<unknown> {
+//   const answer = await runWithRoute(contract.key, () => answerForCaller(req, shapeAnswer(contract, result)));
+//   if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
+//   return answer.body;
+// }
 
 // ─── Controllers and the routes file ────────────────────────────────────────────
 

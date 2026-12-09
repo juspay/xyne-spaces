@@ -1180,42 +1180,43 @@ export class TicketController {
     return { rootTicketId, groupId, actorUserId: userId, workspaceId };
   }
 
-  /**
-     * Update a ticket
-     * PATCH /api/tickets/:ticketId
-     *
-     * Path params:
-     * - ticketId: ID of the ticket to update
-     * - workspaceID
-     *
-     * Body (at least one update field required):
-     * - assigneeId: string - New assignee user ID
-     * - stage: string - New stage name (must exist on ticket's board)
-     * - groupId: string - User group ID to assign
-     * - title: string - New title
-     * - description: string - New description
-     * - priority: string - LOW | MEDIUM | HIGH | CRITICAL
-     * - status: string - TODO | STARTED | PAUSED | CANCELLED | COMPLETED
-     * - eta: string - Due date as ISO 8601 string
-     */
-  updateTicket = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const outcome = await this.applyTicketUpdate(req.user, req.params.ticketId, req.body ?? {});
-      res.status(outcome.status).json(outcome.body);
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error('[TicketController] Error updating ticket:', {
-        error: errorMessage,
-        ticketId: req.params.ticketId,
-        userId: req.user?.id,
-      });
-      res.status(500).json({
-        error: 'Internal server error',
-        code: 'INTERNAL_ERROR',
-        message: errorMessage,
-      });
-    }
-  };
+  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+  // /**
+  //    * Update a ticket
+  //    * PATCH /api/tickets/:ticketId
+  //    *
+  //    * Path params:
+  //    * - ticketId: ID of the ticket to update
+  //    * - workspaceID
+  //    *
+  //    * Body (at least one update field required):
+  //    * - assigneeId: string - New assignee user ID
+  //    * - stage: string - New stage name (must exist on ticket's board)
+  //    * - groupId: string - User group ID to assign
+  //    * - title: string - New title
+  //    * - description: string - New description
+  //    * - priority: string - LOW | MEDIUM | HIGH | CRITICAL
+  //    * - status: string - TODO | STARTED | PAUSED | CANCELLED | COMPLETED
+  //    * - eta: string - Due date as ISO 8601 string
+  //    */
+  // updateTicket = async (req: Request, res: Response): Promise<void> => {
+  //   try {
+  //     const outcome = await this.applyTicketUpdate(req.user, req.params.ticketId, req.body ?? {});
+  //     res.status(outcome.status).json(outcome.body);
+  //   } catch (error) {
+  //     const errorMessage = error instanceof Error ? error.message : String(error);
+  //     logger.error('[TicketController] Error updating ticket:', {
+  //       error: errorMessage,
+  //       ticketId: req.params.ticketId,
+  //       userId: req.user?.id,
+  //     });
+  //     res.status(500).json({
+  //       error: 'Internal server error',
+  //       code: 'INTERNAL_ERROR',
+  //       message: errorMessage,
+  //     });
+  //   }
+  // };
 
   /**
    * A ticket's update, from the request body (POST /tickets/:ticketId, and the typed

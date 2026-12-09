@@ -110,7 +110,7 @@ export { chatWithBot, executeBot } from '@/controllers/unifiedBotController';
 export { userManagementController } from '@/controllers/userManagementController';
 export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
 export { zohoUploadController } from '@/controllers/zohoUploadController';
-export { sdlcRepoCredentialBackfillRun, sdlcRepoCredentialBackfillStatus, ysweetDocKeyBackfillRun } from '@/api/admin/admin.controller';
+export { sdlcRepoCredentialBackfillRun, sdlcRepoCredentialBackfillStatus, ysweetDocKeyBackfillRun, emailReadFlagBackfillRun } from '@/api/admin/admin.controller';
 export { backfillProvisionWorkspaces, encryptionManifest } from '@/api/sealing/sealing.controller';
 export { listMerchants } from '@/api/merchants/merchants.controller';
 export { transitConfig, transitRegister, transitServerKeys } from '@/api/transit/transit.controller';

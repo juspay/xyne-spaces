@@ -7,6 +7,7 @@ import { boardConfigCopy } from './board-config-copy/index.js';
 import { gmailWatchRenewal } from './gmail-watch-renewal/index.js';
 import { ysweetDocKeyBackfill } from './ysweet-doc-key-backfill/index.js';
 import { callRoutingBackfill } from './call-routing-backfill/index.js';
+import { emailReadFlagBackfill } from './email-read-flag-backfill/index.js';
 
 // ── Admin tools (/admin/...): one-off backfills and workspace administration. ──
 
@@ -20,4 +21,5 @@ export const admin = route('/admin', {
   gmailWatchRenewal,
   ysweetDocKeyBackfill,
   callRoutingBackfill,
+  emailReadFlagBackfill,
 });
