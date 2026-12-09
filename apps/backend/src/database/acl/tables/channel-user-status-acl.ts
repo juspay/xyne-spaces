@@ -22,6 +22,10 @@ export class ChannelUserStatusACL extends BaseQueryACL<
       OR: [
         { userId: this.ctx.userId },
         { channel: { participants: { some: { userId: this.ctx.userId, role: 'ADMIN' } } } },
+        // A workspace admin manages the workspace's guests in any of its channels.
+        ...(this.ctx.role === 'ADMIN' || this.ctx.role === 'OWNER'
+          ? [{ user: { role: 'GUEST', workspaceId: this.ctx.workspaceId } }]
+          : []),
       ],
     }
   }

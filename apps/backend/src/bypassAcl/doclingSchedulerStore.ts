@@ -28,7 +28,7 @@ import {
   type DoclingStagedParts,
   type QueueFileForSplitInput,
 } from '@/services/ingestion/docling/types';
-import { rawQuery } from './base';
+import { asSystem, rawQuery } from './base';
 import type { TableName } from './base';
 import type { DbTx } from '@/database/db';
 
@@ -237,7 +237,17 @@ export const markDoclingFileSplitComplete = async (
 
       const workspaceId = await resolveWorkspaceIdFromModel(tx, 'doclingAsyncFile', { fileId: file.fileId });
 
-      await tx.doclingAsyncPart.deleteMany({ where: { fileId: file.fileId } });
+      const ambientWorkspaceId = currentWorkspaceId();
+      if (ambientWorkspaceId && ambientWorkspaceId !== workspaceId) {
+        throw new Error(`Docling file ${file.fileId} is not in the current workspace`);
+      }
+
+      // Awaited inside: a Prisma query starts when awaited.
+      await asSystem(
+        ['DoclingAsyncPart'],
+        'replace the parts of a file just claimed in this workspace: parts from before the workspace column have no workspace to match',
+        async () => await tx.doclingAsyncPart.deleteMany({ where: { fileId: file.fileId } }),
+      );
       await tx.doclingAsyncPart.createMany({
         data: stagedParts.parts.map((part) => ({
           fileId: file.fileId,

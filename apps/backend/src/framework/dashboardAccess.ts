@@ -44,6 +44,18 @@ export function resourceAccess(resourceName: string, requiredAccess: AccessType)
   };
 }
 
+/** Workspace admin or owner; org roles do not count. `message` is what anyone else is told. */
+export function workspaceAdmin(message: string): AccessCheck<void> {
+  return async ({ user }) => {
+    if (!user) {
+      throw new ContractError(401, { error: 'Authentication required', message: 'Please authenticate to access this resource' });
+    }
+    if (user.role !== WorkspaceRole.ADMIN && user.role !== WorkspaceRole.OWNER) {
+      throw new ContractError(403, { error: 'Forbidden', message });
+    }
+  };
+}
+
 /** Workspace or organization admin or owner, as `requireAdminOrOwner`. */
 export function adminOrOwner(): AccessCheck<void> {
   return async ({ user }) => {
