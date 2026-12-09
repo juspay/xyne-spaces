@@ -193,7 +193,13 @@ export {
   clawLeaveCall,
   clawSaveWhiteboard,
 } from '@/api/calls/claw/claw.controller';
-export { transcribeCallRecording } from '@/api/tickets/emails/emails.controller';
+export { summarizeCallTranscript, transcribeCallRecording } from '@/api/tickets/emails/emails.controller';
+export { ticketAttachmentsFromConversation, ticketBoardFields, ticketBulkTags, ticketDuplicates, ticketFlowGroupBacklog, ticketFlowGroupSkip, ticketLatestEmailTags, ticketMerge, ticketMyBoardIds, ticketRecheckDuplicates, ticketSuggestBoard, ticketSuggestFields, ticketUnmerge } from '@/api/tickets/actions/actions.controller';
+export { kanbanCounts, kanbanTrackCounts } from '@/api/tickets/kanban/kanban.controller';
+export { flowRunExportPdf } from '@/api/tickets/flow-run-export/flow-run-export.controller';
+export { workflowMetrics as ticketWorkflowMetrics } from '@/api/tickets/workflow-metrics/workflow-metrics.controller';
+export { releaseReportPublish } from '@/api/tickets/release-report/release-report.controller';
+export { canvasFromThread } from '@/api/tickets/canvas/canvas.controller';
 export { cancelRecurringSeries, createRecurringSeries, updateRecurringSeries } from '@/api/calls/series/series.controller';
 export { scheduleCall } from '@/api/calls/schedule/schedule.controller';
 export { bulkDeleteRecordings, deleteRecording, getRecordingDetail, listRecordings, manageRecordingParticipants, updateRecording } from '@/api/calls/recordings/recordings.controller';

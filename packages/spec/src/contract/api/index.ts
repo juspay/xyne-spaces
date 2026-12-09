@@ -510,7 +510,7 @@ export const auth = defineAuth(api, {
   linkPreview: 'session',
   searchMetrics: 'session',
   merchants: 'session',
-  tickets: { claw: 'app', create: 'session', update: 'session', emails: 'session' },
+  tickets: { claw: 'app', kanban: 'session', flowRunExport: 'session', workflowMetrics: 'session', actions: 'session', create: 'session', update: 'session', emails: 'session', releaseReport: 'session', canvas: 'session' },
   query: { claw: 'app' },
   meet: 'sam-service',
   externalSourceSync: 'session',

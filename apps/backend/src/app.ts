@@ -9,7 +9,6 @@ import { authMiddleware } from '@/middleware/auth';
 import { backfillMountGuard } from '@/middleware/backfillAdminAuth';
 import { DatabaseClient } from '@/database/client';
 import { CommonDatabaseClient } from '@/database/commonClient';
-import ticketRoutes from '@/routes/tickets';
 // Disabled (LLM)
 // import toolRoutes from '@/routes/tools';
 // import agentToolsMappingRoutes from '@/routes/agent-tools-mappings';
@@ -242,13 +241,7 @@ export class App {
     // /api/join-requests and the legacy /api/community join request paths are typed (api/join-requests).
     this.app.use('/api/bots', unifiedBotRoutes); // Unified bot framework routes
 
-    // Protected routes (auth first, then ACL middleware)
-    this.app.use(
-      '/api/tickets',
-      authMiddleware.authenticate,
-      aclMiddleware.checkAccess,
-      ticketRoutes
-    );
+    // /api/tickets is typed (api.tickets): the route ACL is each controller's access check.
     this.app.use('/api/workflows-v2', authMiddleware.authenticate, workflowsRouter);
     // Disabled (LLM)
     // this.app.use('/api/tools', authMiddleware.authenticate, aclMiddleware.checkAccess, toolRoutes);

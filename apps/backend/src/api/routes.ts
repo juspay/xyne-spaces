@@ -753,6 +753,26 @@ import {
   enableEmailSend,
   searchTickets,
   ticketConversation,
+  summarizeCallTranscript,
+  ticketAttachmentsFromConversation,
+  ticketBoardFields,
+  ticketBulkTags,
+  ticketDuplicates,
+  ticketFlowGroupBacklog,
+  ticketFlowGroupSkip,
+  ticketLatestEmailTags,
+  ticketMerge,
+  ticketMyBoardIds,
+  ticketRecheckDuplicates,
+  ticketSuggestBoard,
+  ticketSuggestFields,
+  ticketUnmerge,
+  kanbanCounts,
+  kanbanTrackCounts,
+  flowRunExportPdf,
+  ticketWorkflowMetrics,
+  releaseReportPublish,
+  canvasFromThread,
 } from './controllers';
 
 /**
@@ -1794,13 +1814,35 @@ export const routes = implement(api, {
       canvasFromThread: clawCanvasFromThread,
       update: clawUpdateTicket,
     },
-    // The route ACL (aclMiddleware.checkAccess) is these controllers' access check.
+    // The route ACL (aclMiddleware.checkAccess, and the TICKETS write grant where authorize was) is
+    // in each of these controllers, not a group (a group and a controller cannot set the same check).
+    kanban: { counts: kanbanCounts, trackCounts: kanbanTrackCounts },
+    flowRunExport: { pdf: flowRunExportPdf },
+    workflowMetrics: { get: ticketWorkflowMetrics },
+    actions: {
+      myBoardIds: ticketMyBoardIds,
+      boardFields: ticketBoardFields,
+      bulkTags: ticketBulkTags,
+      duplicates: ticketDuplicates,
+      suggestBoard: ticketSuggestBoard,
+      suggestFields: ticketSuggestFields,
+      flowGroupBacklog: ticketFlowGroupBacklog,
+      flowGroupSkip: ticketFlowGroupSkip,
+      recheckDuplicates: ticketRecheckDuplicates,
+      latestEmailTags: ticketLatestEmailTags,
+      attachmentsFromConversation: ticketAttachmentsFromConversation,
+      merge: ticketMerge,
+      unmerge: ticketUnmerge,
+    },
     create: ticketCreate,
     update: ticketUpdate,
     // As mounted under /api/tickets: the route ACL (aclMiddleware.checkAccess) after the session.
     emails: group({ checks: { acl: routeAcl() } }, {
       transcribe: transcribeCallRecording,
+      summarize: summarizeCallTranscript,
     }),
+    releaseReport: { publish: releaseReportPublish },
+    canvas: { fromThread: canvasFromThread },
   },
   query: {
     claw: {
