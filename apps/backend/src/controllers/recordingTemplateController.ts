@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { config } from '@/config/env';
 import { repositories } from '@/database/repositories';
 import { callEncryptionService } from '@/services/callEncryptionService';
+import { callRecordingService } from '@/services/callRecordingService';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
 
@@ -13,6 +14,12 @@ const egressKeyBodySchema = z.object({
   egressId: z.string().min(1).max(128),
   /** Version of the egress's pinned key in the encryption service (PROXY_RECORDING_CLIENT_KEYS). */
   keyVersion: z.number().int().positive(),
+});
+
+const recorderEndedBodySchema = z.object({
+  token: z.string().min(1).max(8192),
+  egressId: z.string().min(1).max(128),
+  completedSuccessfully: z.boolean(),
 });
 
 /** An answer's status and JSON body (every answer is also `Cache-Control: no-store`). */
@@ -156,6 +163,46 @@ export class RecordingTemplateController {
     } catch (error) {
       logger.error(`[RecordingTemplate] egress_key_failed | egress=${egressId}`, error);
       return { status: 500, body: { success: false, error: 'Failed to load the recording key' } };
+    }
+  };
+
+  recorderEndedAnswer = async (body: unknown): Promise<RecordingTemplateAnswer> => {
+    const parsed = recorderEndedBodySchema.safeParse(body);
+    if (!parsed.success) {
+      return { status: 400, body: { success: false, error: 'token, egressId and completedSuccessfully are required' } };
+    }
+    const { token, egressId, completedSuccessfully } = parsed.data;
+
+    let room: string;
+    try {
+      const claims = await this.verifier.verify(token);
+      if (claims.video?.recorder !== true || !claims.video.room || claims.sub !== egressId) {
+        throw new Error('not this recorder');
+      }
+      room = claims.video.room;
+    } catch (error) {
+      logger.warn(
+        `[RecordingTemplate] recorder_ended_refused | reason=invalid_token, error=${(error as Error).message}`
+      );
+      return { status: 403, body: { success: false, error: 'Not this recorder' } };
+    }
+
+    try {
+      const recording = await repositories.callRecordings.findByEgressId(egressId);
+      if (!recording) {
+        logger.warn(`[RecordingTemplate] recorder_ended_ignored | recorder=${egressId}, reason=no_recording`);
+        return { status: 200, body: { success: true } };
+      }
+      const call = await repositories.calls.findById(recording.callId);
+      if (!call || call.externalId !== room) {
+        logger.warn(`[RecordingTemplate] recorder_ended_refused | recorder=${egressId}, reason=room_mismatch`);
+        return { status: 403, body: { success: false, error: 'Not this recorder' } };
+      }
+      await callRecordingService.handleEgressEnded(egressId, completedSuccessfully);
+      return { status: 200, body: { success: true } };
+    } catch (error) {
+      logger.error(`[RecordingTemplate] recorder_ended_failed | recorder=${egressId}`, error);
+      return { status: 500, body: { success: false, error: 'Failed to finish the recording' } };
     }
   };
 }
