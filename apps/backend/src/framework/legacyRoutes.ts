@@ -28,19 +28,25 @@ type Layer = {
 };
 
 /**
- * Every route mounted outside the typed routers, at any depth: `METHOD path`, and the inline
- * functions mounted on a path (`app.use('/api/v1', (req, res) => ...)`), which answer like a route.
- * Those have no path to read back (Express keeps a regexp), so they are matched with layer.match.
+ * Every route mounted outside the typed routers, at any depth, once per registration: `METHOD path`,
+ * and the inline functions mounted on a path (`app.use('/api/v1', (req, res) => ...)`), which answer
+ * like a route. Those have no path to read back (Express keeps a regexp), so they are matched with
+ * layer.match. A router mounted at two paths is one set of registrations, so it is walked once.
  */
-function mountedLegacyRoutes(stack: Layer[], out: { routes: Set<string>; uses: Layer[] }): typeof out {
+function mountedLegacyRoutes(
+  stack: Layer[],
+  out: { routes: string[]; uses: Layer[]; walked: Set<unknown> },
+): typeof out {
   for (const layer of stack) {
     if (layer.route) {
       const paths = Array.isArray(layer.route.path) ? layer.route.path : [layer.route.path];
       for (const method of Object.keys(layer.route.methods)) {
-        for (const path of paths) out.routes.add(`${method === '_all' ? 'ALL' : method.toUpperCase()} ${String(path)}`);
+        for (const path of paths) out.routes.push(`${method === '_all' ? 'ALL' : method.toUpperCase()} ${String(path)}`);
       }
     } else if (layer.name === 'router' && layer.handle?.stack) {
-      if (!isTypedRouter(layer.handle)) mountedLegacyRoutes(layer.handle.stack, out);
+      if (isTypedRouter(layer.handle) || out.walked.has(layer.handle)) continue;
+      out.walked.add(layer.handle);
+      mountedLegacyRoutes(layer.handle.stack, out);
     } else if (layer.name === '<anonymous>' && !layer.regexp?.fast_slash && !layer.regexp?.fast_star) {
       out.uses.push(layer);
     }
@@ -72,28 +78,36 @@ function listedRoutes(): { method: string; source: string; path: RegExp }[] {
   }));
 }
 
-/** Whether an inline function mounted on a path is listed as `USE <path>`; a computed path matches any. */
-function isListedUse(layer: Layer, listed: ReturnType<typeof listedRoutes>): boolean {
-  return listed.some(
-    (route) =>
-      route.method === 'USE' &&
-      (!route.source.startsWith('/') || (typeof layer.match === 'function' && layer.match(route.source))),
-  );
-}
-
-/** Fails startup (logs in production) when the app mounted an Express route LEGACY_ROUTES does not list. */
+/**
+ * Fails startup (logs in production) when the app mounted an Express route the lists do not hold.
+ * Each listed entry stands for one registration, so a new `POST /` is caught even when another
+ * file's `POST /` is listed: literal paths are matched first, then computed ones.
+ */
 export function checkLegacyRoutes(app: Application): void {
   const router = (app as unknown as { _router?: { stack?: Layer[] } })._router;
   if (!router?.stack) return;
-  const listed = listedRoutes();
-  const mounted = mountedLegacyRoutes(router.stack, { routes: new Set(), uses: [] });
-  const unlisted = [...mounted.routes].filter((route) => {
+  const entries = listedRoutes().map((entry) => ({ ...entry, used: false }));
+  const take = (matches: (entry: (typeof entries)[number]) => boolean): boolean => {
+    const entry = entries.find((candidate) => !candidate.used && matches(candidate));
+    if (entry) entry.used = true;
+    return entry !== undefined;
+  };
+  const mounted = mountedLegacyRoutes(router.stack, { routes: [], uses: [], walked: new Set() });
+  const routes = mounted.routes.map((route) => {
     const [method, ...rest] = route.split(' ');
-    const path = rest.join(' ');
-    return !listed.some((entry) => entry.method === method && entry.path.test(path));
+    return { method, path: rest.join(' ') };
   });
+  const unlisted = routes
+    .filter((route) => !take((entry) => entry.method === route.method && entry.source === route.path))
+    .filter((route) => !take((entry) => entry.method === route.method && entry.path.test(route.path)))
+    .map((route) => `${route.method} ${route.path}`);
   for (const layer of mounted.uses) {
-    if (!isListedUse(layer, listed)) unlisted.push(`USE ${String(layer.regexp)} (an inline function mounted on a path)`);
+    const listed = take(
+      (entry) =>
+        entry.method === 'USE' &&
+        (!entry.source.startsWith('/') || (typeof layer.match === 'function' && layer.match(entry.source))),
+    );
+    if (!listed) unlisted.push(`USE ${String(layer.regexp)} (an inline function mounted on a path)`);
   }
   if (unlisted.length === 0) return;
   const message =

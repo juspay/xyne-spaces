@@ -43,7 +43,8 @@ REPO_ROOT="${SCRIPT_DIR%/*}"
 EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.tsx?$'
 
 # One rule per line: scanned directory | name | kind (word: any reference, and any import of the
-# unreadable-string module; name: any reference only; member: a method of the provider) | allowed
+# unreadable-string module; name: any reference only; member: a method of the provider; new:
+# constructing the class, or aliasing or subclassing it; module: importing or requiring the module) | allowed
 # files, comma-separated, relative to the scanned directory, each with its number of uses
 # (`file:N`) | what to do instead. `name` is an
 # extended regular expression without `|` (the packages' rule `openFor[A-Z][A-Za-z]*` names every door).
@@ -68,9 +69,13 @@ apps/backend/src|textForIndex|name|vespa/indexText.ts:3,zero/vespa-injection/cor
 apps/backend/src|transformRequest|member|zero/encryptedMutation.ts:1,middleware/encryptedRoute.ts:1,services/callAi/gatewayLlm.ts:2|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
 apps/backend/src|deriveFacts|member|services/encryption/facts.ts:1|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
 apps/backend/src|compose|member|services/encryption/sealedBuilder.ts:1|Build the value with composeSafe() from services/encryption/sealedBuilder.ts.
+apps/backend/src|[A-Za-z]*PrismaClient|new|database/client.ts:2,database/commonClient.ts:2,test/setup.ts:1|A Prisma client of its own skips the ACL and the unreadable layer (sealed columns come back as plain strings). Use db / commonDb from database/.
+apps/backend/src|pg|module|zero/server.ts:1,services/dynamicDashboard/dataSource/connectors/postgres/index.ts:1|A pg connection skips Prisma, its ACL and the unreadable layer. The app database is read through db; zero-cache and dashboard data sources are the two places that connect directly.
+apps/backend/src|pg-pool|module||A pg pool skips Prisma, its ACL and the unreadable layer. Use db from database/.
+apps/backend/src|postgres|module||A postgres connection skips Prisma, its ACL and the unreadable layer. Use db from database/.
 packages/shared/src|openFor[A-Z][A-Za-z]*|name||Shared (client) code never holds an UnreadableString, so it never opens one.
 packages/transform/src|openFor[A-Z][A-Za-z]*|name||Transform gets the unreadable inputs as plain strings: the backend opens them at its doors before they arrive.
-packages/spec/src|openFor[A-Z][A-Za-z]*|name|core/unreadable-string.ts:5,index.ts:0|The doors are defined in core/unreadable-string.ts; no other spec helper may open a value on the backend's behalf.
+packages/spec/src|openFor[A-Z][A-Za-z]*|name|core/unreadable-string.ts:5,index.ts:1|The doors are defined in core/unreadable-string.ts; no other spec helper may open a value on the backend's behalf.
 packages/shared/src|reveal|name||Shared (client) code never holds an UnreadableString: UnreadableString and reveal live in @xyne/spec.
 packages/spec/src|reveal|name|core/unreadable-string.ts:6|reveal() is private to core/unreadable-string.ts: the five doors there are the only way to open a value.
 packages/transform/src|reveal|name||Transform code never reads an UnreadableString: the compose runner gets the unreadable inputs as plain strings.
@@ -93,11 +98,15 @@ scan() {
         t = line; sub(/^[ \t]+/, "", t)
         # Comment lines, including the body of a /** ... */ block.
         if (t ~ /^(\/\/|\*|\/\*)/) next
-        # Counting the uses in an allowed file: import and re-export lines are not uses.
-        if (skipimports) {
-          if (inimport) { if (t ~ /\}/) inimport = 0; next }
-          if (t ~ /^(import|export)([ \t]+type)?[ \t]*\{[^}]*$/) { inimport = 1; next }
-          if (t ~ /^(import|export)[ \t].*[ \t]from[ \t]*[\"\047]/ || t ~ /^export[ \t]*\{[^}]*\}/) next
+        # Counting the uses in an allowed file: a plain import is not a use. An import that renames
+        # the name (`name as other`) is: calls through `other` would not be counted. Export lines
+        # are uses: a re-export (`export { name as x } from`) hands the name to other files.
+        # For module, the import itself is the use.
+        if (skipimports && kind != "module") {
+          renames = (t ~ ("(^|[^A-Za-z0-9_$])" name "[ \t]+as[ \t]"))
+          if (inimport) { if (t ~ /\}/) inimport = 0; if (!renames) next }
+          else if (t ~ /^import([ \t]+type)?[ \t]*\{[^}]*$/) { inimport = 1; if (!renames) next }
+          else if (t ~ /^import[ \t]/ && !renames) next
         }
         hit = 0
         # By name in brackets, before string literals are blanked: x["name"], x[`name`].
@@ -120,6 +129,15 @@ scan() {
         sub(/\/\/.*$/, "", code)
         word = "(^|[^A-Za-z0-9_$])" name "([^A-Za-z0-9_$]|$)"
         if ((kind == "word" || kind == "name") && code ~ word) hit = 1
+        # module: an import, export, require or dynamic import of the module `name` (or a file in it).
+        if (kind == "module" && line ~ ("(from|require[ \t]*[(]|import[ \t]*[(])[ \t]*[\"\047`]" name "(/[^\"\047`]*)?[\"\047`]")) hit = 1
+        # new: constructing the class `name`, and the ways around a plain `new name(`: an alias
+        # (`name as X`, `= name`) or a subclass (`extends name`).
+        if (kind == "new") {
+          if (code ~ ("new[ \t]+([A-Za-z0-9_$]+[ \t]*\.[ \t]*)?" name "([^A-Za-z0-9_$]|$)")) hit = 1
+          if (code ~ ("(^|[^A-Za-z0-9_$])" name "[ \t]+as[ \t]")) hit = 1
+          if (code ~ ("(=|extends)[ \t]*" name "[ \t]*([;,)]|$)")) hit = 1
+        }
         if (kind == "member") {
           if (code ~ ("\\.[ \t]*" name "([^A-Za-z0-9_$]|$)")) hit = 1
           if (code ~ ("\\{[^}]*" word "[^}]*\\}[ \t]*=([^=>]|$)")) hit = 1
@@ -240,5 +258,5 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 
-echo -e "${GREEN}✅ Unreadable boundary guard: the five UnreadableString doors, transformRequest, deriveFacts and compose stay in their files (apps/backend, packages/shared, packages/spec, packages/transform).${RESET}"
+echo -e "${GREEN}✅ Unreadable boundary guard: the five UnreadableString doors, transformRequest, deriveFacts and compose stay in their files, and no new Prisma client or pg connection (apps/backend, packages/shared, packages/spec, packages/transform).${RESET}"
 exit 0

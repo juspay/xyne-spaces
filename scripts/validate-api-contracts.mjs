@@ -5,11 +5,20 @@
 // (router.get('/path', handler)) have no contract, so no new one may be added.
 //
 // The routes that exist today are listed in apps/backend/src/framework/legacyRoutes.list.ts
-// (LEGACY_ROUTES), one `<file> <METHOD> <path>` string each. The backend imports the list too:
-// at startup it checks the routes it really mounted against it (src/framework/legacyRoutes.ts). This check reads every Express route registration in apps/backend/src
-// (a .get/.post/.put/.patch/.delete/.all call with a path, on a router: a variable made by
-// Router() / express.Router() / express(), or one named router, app, *Router, also as this.<name>;
-// and a .use(path, ..., <inline function>), which answers like a route: `USE <path>`)
+// (LEGACY_ROUTES), one `<file> <METHOD> <path>` string per registration (a route registered twice
+// is listed twice). The backend imports the list too: at startup it checks the routes it really
+// mounted against it (src/framework/legacyRoutes.ts).
+//
+// This check reads every Express route registration in apps/backend/src:
+//   - a .get/.post/.put/.patch/.delete/.all/.options/.head call (also as x['get'](...)) with a
+//     path and a handler, on a router: a variable made by Router() / express.Router() / express(),
+//     a variable or parameter typed Router / Express / Application, one named router, app, r or
+//     *Router (also as this.<name>), or a chain on one (`Router().get(...)`,
+//     `router.route('/x').get(handler)`, whose path is the .route() argument);
+//   - the same call on any receiver when its handler is written inline with (req, res, ...);
+//   - a .use(path, ..., handler) whose last handler is an inline function or a function of the
+//     same file: it answers like a route, listed as `USE <path>`.
+// Literal paths start with `/`; any other path (a template, a constant) is listed by its source text.
 // and fails when:
 //   - a route is not in the list: write it as a typed route instead;
 //   - a listed route no longer exists (migrated or deleted): remove its line, so the list only
@@ -29,9 +38,14 @@ const ts = require('typescript');
 
 const SRC = join(REPO_ROOT, 'apps/backend/src');
 const LIST = join(REPO_ROOT, 'apps/backend/src/framework/legacyRoutes.list.ts');
-const METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all']);
-const ROUTER_NAME = /^(router|app|r|[A-Za-z0-9_$]*Router)$/;
+const METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all', 'options', 'head']);
 const EXCLUDED = /(^|\/)(node_modules|dist|__tests__|test)\/|\.(test|spec)\.ts$/;
+
+/** The usual names of a router or app: router, app, r, *Router. */
+const isRouterName = (name) => name === 'router' || name === 'app' || name === 'r' || name.endsWith('Router');
+/** A type annotation naming an Express router or app. */
+const ROUTER_TYPE = /\b(Router|IRouter|Express|Application)\b/;
+const isRouterFactory = (text) => text === 'Router' || text === 'express.Router' || text === 'express';
 
 function sourceFiles(dir) {
   return readdirSync(dir).flatMap((entry) => {
@@ -41,74 +55,93 @@ function sourceFiles(dir) {
   });
 }
 
-/** The variables of `file` made by Router(), express.Router() or express(). */
-function routerVariables(source) {
-  const names = new Set();
+/**
+ * What `file` declares: the names of its routers (variables made by Router(), express.Router() or
+ * express(), and variables or parameters typed Router / Express / Application) and of its
+ * functions (function declarations, and variables holding an arrow or function expression).
+ */
+function declarations(source) {
+  const routers = new Set();
+  const functions = new Set();
   const visit = (node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isCallExpression(node.initializer)) {
-      const callee = node.initializer.expression.getText(source);
-      if (/^(express\.)?Router$|^express$/.test(callee)) names.add(node.name.text);
+    if ((ts.isVariableDeclaration(node) || ts.isParameter(node)) && ts.isIdentifier(node.name)) {
+      const init = node.initializer;
+      if (init && ts.isCallExpression(init) && isRouterFactory(init.expression.getText(source))) routers.add(node.name.text);
+      if (node.type && ROUTER_TYPE.test(node.type.getText(source))) routers.add(node.name.text);
+      if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) functions.add(node.name.text);
     }
+    if (ts.isFunctionDeclaration(node) && node.name) functions.add(node.name.text);
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return names;
+  return { routers, functions };
 }
+
+/** The method name of a call: `x.get(...)` and `x['get'](...)`, with the expression it is called on. */
+function callOf(node) {
+  const callee = node.expression;
+  if (ts.isPropertyAccessExpression(callee)) return { method: callee.name.text, receiver: callee.expression };
+  if (ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)) {
+    return { method: callee.argumentExpression.text, receiver: callee.expression };
+  }
+  return undefined;
+}
+
+const isInlineFunction = (node) => node !== undefined && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
 
 function routesOf(path) {
   const text = readFileSync(path, 'utf8');
-  if (!/\.(get|post|put|patch|delete|all|use)\s*\(/.test(text)) return [];
+  if (!/\b(get|post|put|patch|delete|all|options|head|use|route)\b/.test(text)) return [];
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const routers = routerVariables(source);
+  const { routers, functions } = declarations(source);
   const file = relative(REPO_ROOT, path);
   const routes = [];
   // The router a call is made on: `router.get(...)`, `this.app.get(...)` (a router held on an
-  // object), or a chain on either or on a new one (`Router().post(...).get(...)`).
+  // object), or a chain on either or on a new one (`Router().post(...).get(...)`,
+  // `router.route('/x').get(...)`, whose path is the .route() argument).
   const routerOf = (receiver) => {
-    while (
-      ts.isCallExpression(receiver) &&
-      ts.isPropertyAccessExpression(receiver.expression) &&
-      (METHODS.has(receiver.expression.name.text) || ['use', 'route'].includes(receiver.expression.name.text))
-    ) {
-      receiver = receiver.expression.expression;
+    let routePath;
+    for (let call = ts.isCallExpression(receiver) ? callOf(receiver) : undefined; call; ) {
+      if (!METHODS.has(call.method) && call.method !== 'use' && call.method !== 'route') break;
+      if (call.method === 'route' && routePath === undefined) routePath = receiver.arguments[0];
+      receiver = call.receiver;
+      call = ts.isCallExpression(receiver) ? callOf(receiver) : undefined;
     }
-    if (ts.isCallExpression(receiver) && /^(express\.)?Router$|^express$/.test(receiver.expression.getText(source))) return 'Router()';
-    if (ts.isIdentifier(receiver)) return receiver.text;
-    if (ts.isPropertyAccessExpression(receiver) && receiver.expression.kind === ts.SyntaxKind.ThisKeyword) return receiver.name.text;
-    return undefined;
+    let name;
+    if (ts.isCallExpression(receiver) && isRouterFactory(receiver.expression.getText(source))) name = 'Router()';
+    else if (ts.isIdentifier(receiver)) name = receiver.text;
+    else if (ts.isPropertyAccessExpression(receiver) && receiver.expression.kind === ts.SyntaxKind.ThisKeyword) name = receiver.name.text;
+    const known = name !== undefined && (name === 'Router()' || routers.has(name) || isRouterName(name));
+    return { known, routePath };
+  };
+  // The path: a literal as written, anything else (a template, a constant) by its source text,
+  // so a route with a computed path is listed too. A literal must start with `/`.
+  const pathOf = (node) => {
+    if (!node) return undefined;
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text.startsWith('/') ? node.text : undefined;
+    return node.getText(source).replace(/\s+/g, ' ');
   };
   const visit = (node) => {
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      const method = node.expression.name.text;
-      const first = node.arguments[0];
-      const receiverName = routerOf(node.expression.expression);
-      // The path: a literal as written, anything else (a template, a constant) by its source text,
-      // so a route with a computed path is listed too.
-      const literal = first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first));
-      const path = !first ? undefined : literal ? first.text : first.getText(source).replace(/\s+/g, ' ');
-      // An inline function mounted on a path (`app.use('/api/v1', (req, res) => ...)`) answers
-      // requests like a route, with no contract: listed as `USE <path>`.
-      const last = node.arguments[node.arguments.length - 1];
-      if (
-        method === 'use' &&
-        receiverName !== undefined &&
-        (receiverName === 'Router()' || routers.has(receiverName) || ROUTER_NAME.test(receiverName)) &&
-        path !== undefined &&
-        (!literal || path.startsWith('/')) &&
-        node.arguments.length >= 2 &&
-        (ts.isArrowFunction(last) || ts.isFunctionExpression(last))
-      ) {
-        routes.push(`${file} USE ${path}`);
-      }
-      if (
-        METHODS.has(method) &&
-        receiverName !== undefined &&
-        (receiverName === 'Router()' || routers.has(receiverName) || ROUTER_NAME.test(receiverName)) &&
-        path !== undefined &&
-        (!literal || path.startsWith('/')) &&
-        node.arguments.length >= 2
-      ) {
-        routes.push(`${file} ${method.toUpperCase()} ${path}`);
+    const call = ts.isCallExpression(node) ? callOf(node) : undefined;
+    if (call && (METHODS.has(call.method) || call.method === 'use')) {
+      const { known, routePath } = routerOf(call.receiver);
+      const args = node.arguments;
+      const last = args[args.length - 1];
+      const onRoute = routePath !== undefined && call.method !== 'use';
+      const path = onRoute ? pathOf(routePath) : pathOf(args[0]);
+      const handlers = onRoute ? args.length >= 1 : args.length >= 2;
+      // A handler written inline with (req, res, ...): a route whatever its receiver is called.
+      const inlineHandler = isInlineFunction(last) && last.parameters.length >= 2;
+      if (path !== undefined && handlers) {
+        if (call.method === 'use') {
+          // A function mounted on a path (`app.use('/api/v1', (req, res) => ...)`, or a function of
+          // this file) answers requests like a route, with no contract: listed as `USE <path>`.
+          if ((known || inlineHandler) && (isInlineFunction(last) || (ts.isIdentifier(last) && functions.has(last.text)))) {
+            routes.push(`${file} USE ${path}`);
+          }
+        } else if (known || inlineHandler) {
+          routes.push(`${file} ${call.method.toUpperCase()} ${path}`);
+        }
       }
     }
     ts.forEachChild(node, visit);
@@ -117,7 +150,9 @@ function routesOf(path) {
   return routes;
 }
 
-const found = [...new Set(sourceFiles(SRC).filter((path) => !EXCLUDED.test(relative(SRC, path))).flatMap(routesOf))].sort();
+// Not deduplicated: a route registered twice is listed twice, so the startup check can match the
+// mounted routes one for one.
+const found = sourceFiles(SRC).filter((path) => !EXCLUDED.test(relative(SRC, path))).flatMap(routesOf).sort();
 
 const quote = (text) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 const unquote = (text) => text.slice(1, -1).replace(/\\(.)/g, '$1');
@@ -140,10 +175,18 @@ if (process.argv.includes('--write')) {
 const listed = existsSync(LIST)
   ? readFileSync(LIST, 'utf8').split('\n').map((line) => line.trim()).filter((line) => line.startsWith("'")).map((line) => unquote(line.replace(/,$/, '')))
   : [];
-const listedSet = new Set(listed);
-const foundSet = new Set(found);
-const added = found.filter((route) => !listedSet.has(route));
-const gone = listed.filter((route) => !foundSet.has(route));
+/** `a` minus `b`, counting repeats: what `a` has more of. */
+function minus(a, b) {
+  const left = new Map();
+  for (const route of b) left.set(route, (left.get(route) ?? 0) + 1);
+  return a.filter((route) => {
+    const n = left.get(route) ?? 0;
+    if (n > 0) left.set(route, n - 1);
+    return n === 0;
+  });
+}
+const added = minus(found, listed);
+const gone = minus(listed, found);
 
 if (added.length > 0 || gone.length > 0) {
   console.error(`❌ API contracts: Express routes do not match ${relative(REPO_ROOT, LIST)}`);

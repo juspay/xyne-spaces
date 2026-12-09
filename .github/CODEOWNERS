@@ -125,9 +125,36 @@
 /apps/backend/src/framework/legacyRoutes.packages.ts @juspay/xyne-spec-guardians
 /apps/backend/src/framework/legacyRoutes.ts @juspay/xyne-spec-guardians
 
+# The database clients and their layers: a client of its own, or a change to one, can skip the ACL
+# and the unreadable layer. Also the two files allowed a direct pg connection.
+/apps/backend/src/database/client.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/db.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/commonClient.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/prisma-encryption-extension.ts @juspay/xyne-spec-guardians
+/apps/backend/src/database/readFacts.ts @juspay/xyne-spec-guardians
+/apps/backend/src/zero/server.ts @juspay/xyne-spec-guardians
+/apps/backend/src/services/dynamicDashboard/dataSource/connectors/postgres/ @juspay/xyne-spec-guardians
+
+# Where routes are mounted and checked against their contracts
+/apps/backend/src/framework/api.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/createApp.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/contractGate.ts @juspay/xyne-spec-guardians
+/apps/backend/src/app.ts @juspay/xyne-spec-guardians
+
+# Files allowed to open or convert a value (their uses are pinned in the guard script)
+/apps/backend/src/services/websocketService.ts @juspay/xyne-spec-guardians
+/apps/backend/src/vespa/indexText.ts @juspay/xyne-spec-guardians
+/apps/backend/src/services/callAi/gatewayLlm.ts @juspay/xyne-spec-guardians
+
 # Where the checks above run, and this file itself: without these, a PR could drop a guard from CI
 # or remove an ownership rule with no owner's review. Either team's approval is enough.
 /.github/CODEOWNERS @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
 /.github/workflows/ci.yml @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
 /.github/actions/ci-affected/ @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
 /.husky/pre-commit @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/.github/workflows/CI-pr.yml @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/.github/workflows/schema-migration-check.yml @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/scripts/validate-no-acl-bypass.sh @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/scripts/validate-no-raw-sql.sh @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/apps/backend/.eslintrc.cjs @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/apps/backend/eslint-rules/ @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians

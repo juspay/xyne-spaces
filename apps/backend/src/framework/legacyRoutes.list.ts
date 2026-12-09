@@ -219,5 +219,6 @@ export const LEGACY_ROUTES: readonly string[] = [
   'apps/backend/src/routes/vespaSearch.ts GET /',
   'apps/backend/src/routes/vespaSearch.ts GET /intent',
   'apps/backend/src/routes/vespaSearch.ts POST /',
+  'apps/backend/src/routes/vespaSearch.ts POST /',
   'apps/backend/src/sdlc/cleanup/routes.ts POST /multirepo-backfill',
 ];
