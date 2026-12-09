@@ -64,7 +64,10 @@ pub enum Message<'a> {
         relation: u32,
         old: Vec<Cell<'a>>,
     },
-    Truncate,
+    /// A TRUNCATE of the relations with these OIDs.
+    Truncate {
+        relations: Vec<u32>,
+    },
     Other,
 }
 
@@ -229,7 +232,14 @@ pub fn parse(bytes: &[u8]) -> Result<Message<'_>, MessageError> {
                 old: reader.tuple()?,
             }
         }
-        b'T' => Message::Truncate,
+        b'T' => {
+            let count = reader.u32()?;
+            let _options = reader.byte()?;
+            let relations = (0..count)
+                .map(|_| reader.u32())
+                .collect::<Result<_, _>>()?;
+            Message::Truncate { relations }
+        }
         _ => Message::Other,
     })
 }
