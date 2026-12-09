@@ -11,6 +11,8 @@ export { GATEWAY_ANSWERS } from './contract/gateway-answers.js';
 export type { GatewayAnswerName } from './contract/gateway-answers.js';
 export type { MutatorName } from './contract/mutators.js';
 export { api, auth } from './contract/api/index.js';
+export { clientManifestRules, formatClientManifestRule } from './client-manifest.js';
+export type { ClientManifestRule, ClientManifestTag } from './client-manifest.js';
 export { internalApi, internalAuth } from './contract/internal-api/index.js';
 export type { AccessibleNode } from './contract/api/collections/index.js';
 export { appsContentFormatSchema, appsFlowInputSchema, appsChatPostMessageFields, refineAppsChatPostMessage, appsChatPostMessageBodySchema, appsChatPostEphemeralBodySchema, appsChatPostEphemeralResponseSchema, appsChatUpdateMessageBodySchema, appsChatActionResponseSchema, appsChatDeleteMessageBodySchema, appsChatAgentProgressBodySchema, appsChatAgentProgressResponseSchema } from './contract/api/apps/chat/index.js';
