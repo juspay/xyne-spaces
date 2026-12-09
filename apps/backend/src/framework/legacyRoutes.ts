@@ -22,7 +22,7 @@ import { PRIVATE_LEGACY_ROUTES } from './legacyRoutes.private';
 
 type Layer = {
   name?: string;
-  handle?: { stack?: Layer[] };
+  handle?: { stack?: Layer[]; length?: number };
   route?: { path: unknown; methods: Record<string, boolean> };
   regexp?: { fast_slash?: boolean; fast_star?: boolean };
   match?: (path: string) => boolean;
@@ -30,8 +30,8 @@ type Layer = {
 
 /**
  * Every route mounted outside the typed routers, at any depth, once per registration: `METHOD path`,
- * and the inline functions mounted on a path (`app.use('/api/v1', (req, res) => ...)`), which answer
- * like a route. Those have no path to read back (Express keeps a regexp), so they are matched with
+ * and the anonymous functions mounted on a path that answer like a route (`app.use('/api/v1', (req,
+ * res) => ...)`: fewer than three parameters; middleware takes `next`). Those have no path to read back (Express keeps a regexp), so they are matched with
  * layer.match. A router mounted at two paths is one set of registrations, so it is walked once.
  */
 function mountedLegacyRoutes(
@@ -48,7 +48,13 @@ function mountedLegacyRoutes(
       if (isTypedRouter(layer.handle) || out.walked.has(layer.handle)) continue;
       out.walked.add(layer.handle);
       mountedLegacyRoutes(layer.handle.stack, out);
-    } else if (layer.name === '<anonymous>' && !layer.regexp?.fast_slash && !layer.regexp?.fast_star) {
+    } else if (
+      layer.name === '<anonymous>' &&
+      !layer.regexp?.fast_slash &&
+      !layer.regexp?.fast_star &&
+      (layer.handle?.length ?? 0) < 3
+    ) {
+      // Only a function that answers itself, `(req, res)`: middleware takes `next` and passes on.
       out.uses.push(layer);
     }
   }

@@ -16,8 +16,9 @@
 //     *Router (also as this.<name>), or a chain on one (`Router().get(...)`,
 //     `router.route('/x').get(handler)`, whose path is the .route() argument);
 //   - the same call on any receiver when its handler is written inline with (req, res, ...);
-//   - a .use(path, ..., handler) whose last handler is an inline function or a function of the
-//     same file: it answers like a route, listed as `USE <path>`.
+//   - a .use(path, ..., handler) whose last handler is an inline function taking fewer than three
+//     parameters (middleware takes `next`), or a function of the same file: it answers like a
+//     route, listed as `USE <path>`.
 // Literal paths start with `/`; any other path (a template, a constant) is listed by its source text.
 // and fails when:
 //   - a route is not in the list: write it as a typed route instead;
@@ -138,7 +139,9 @@ function routesOf(path) {
         if (call.method === 'use') {
           // A function mounted on a path (`app.use('/api/v1', (req, res) => ...)`, or a function of
           // this file) answers requests like a route, with no contract: listed as `USE <path>`.
-          if ((known || inlineHandler) && (isInlineFunction(last) || (ts.isIdentifier(last) && functions.has(last.text)))) {
+          // Middleware (`(req, res, next)`) passes the request on; only a function that answers counts.
+          const answers = isInlineFunction(last) ? last.parameters.length < 3 : ts.isIdentifier(last) && functions.has(last.text);
+          if ((known || inlineHandler) && answers) {
             routes.push(`${file} USE ${path}`);
           }
         } else if (known || inlineHandler) {
