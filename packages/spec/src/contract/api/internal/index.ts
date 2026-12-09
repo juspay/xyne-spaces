@@ -61,6 +61,22 @@ export const internal = route('/internal', {
     body,
     response: z.object({ results: z.array(z.string()) }),
   },
+  /**
+   * The encryption service's check before it deletes registered transit keys: which of these
+   * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) and auth sessions
+   * (the JWT `sid`) are gone or expired. Only the ids answered may lose their key; the rest are
+   * live logins. `x-s2s-key` must be ENC_S2S_KEY (the controller's check).
+   */
+  deadTransitKeyOwners: {
+    method: 'POST',
+    path: '/transit-key-owners/dead',
+    body: z.object({
+      workspaceAccessIds: z.array(z.string().min(1)).max(1000).optional(),
+      // Legacy (token without wsa): remove once every access token carries it.
+      sessionIds: z.array(z.string().min(1)).max(1000).optional(),
+    }),
+    response: z.object({ workspaceAccessIds: z.array(z.string()), sessionIds: z.array(z.string()) }),
+  },
   /** The DM channel between `userId` and `targetUserId` in `workspaceId`, created when missing. */
   getOrCreateDm: {
     method: 'POST',

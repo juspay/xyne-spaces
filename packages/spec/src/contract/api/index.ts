@@ -616,5 +616,6 @@ export const auth = defineAuth(api, {
     workflowClawCallback: 'public',
     callAiClawCallback: 'public',
     clawUserProfile: 'public',
+    deadTransitKeyOwners: 'public',
   },
 });

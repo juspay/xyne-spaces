@@ -309,6 +309,7 @@ import {
   internalAutomationClawCallback,
   internalCallAiClawCallback,
   internalClawUserProfile,
+  internalDeadTransitKeyOwners,
   internalDeskCanvasCallback,
   internalDeskReportCallback,
   internalGetOrCreateDm,
@@ -1939,6 +1940,7 @@ export const routes = implement(api, {
     workflowClawCallback: internalWorkflowClawCallback,
     callAiClawCallback: internalCallAiClawCallback,
     clawUserProfile: internalClawUserProfile,
+    deadTransitKeyOwners: internalDeadTransitKeyOwners,
   },
   externalSourceSync: {
     sources: listChannelSources,
