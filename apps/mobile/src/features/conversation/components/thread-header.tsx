@@ -6,6 +6,7 @@ import {
   Mic,
   Minimize2,
   Phone,
+  X,
   Tag,
   type LucideIcon,
 } from 'lucide-react-native';
@@ -46,7 +47,8 @@ type ThreadHeaderProps = {
  * with their count (which opens the parent conversation) and, under it, "in
  * #room" saying where the thread lives however it was opened (the room, a
  * notification, Search, a bubble), then Call with its tray and "⋮": Ask AI
- * about the thread, the classic header's thread actions, and Keep as bubble.
+ * about the thread, the classic header's thread actions, and Keep as bubble
+ * (Remove bubble once it is one).
  */
 export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps): ReactElement {
   const {
@@ -75,7 +77,7 @@ export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps)
   const roomName = roomTitle(displayName, roomKind, isPrivate);
   const place = threadPlaceLabel(displayName, roomKind, { isPrivate, isSelfDm });
   const title = replyCount > 0 ? replyCountLabel(replyCount) : 'Thread';
-  const park = useParkThread({ channelId, threadId, onBack });
+  const bubble = useParkThread({ channelId, threadId, onBack });
   // The classic header's menu: the same actions, run the same way, from "⋮".
   const overflow = useThreadHeaderOverflow(channelId, threadId, canUseMemberActions);
   const [isCallTrayOpen, setIsCallTrayOpen] = useState(false);
@@ -101,7 +103,11 @@ export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps)
       },
     ],
     threadMenuItems(overflow),
-    [{ id: 'park', label: 'Keep as bubble', icon: Minimize2, onSelect: park }],
+    [
+      bubble.isParked
+        ? { id: 'unpark', label: 'Remove bubble', icon: X, onSelect: bubble.unpark }
+        : { id: 'park', label: 'Keep as bubble', icon: Minimize2, onSelect: bubble.park },
+    ],
   ];
 
   return (

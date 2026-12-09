@@ -19,6 +19,16 @@ export function useBubbles(scope: string | null): BubbleState {
 }
 
 /**
+ * Whether `scope` has `threadId` parked, re-rendering only when that flips,
+ * not on each bubble's live look and agents.
+ */
+export function useIsThreadParked(scope: string | null, threadId: string): boolean {
+  const isParked = (): boolean =>
+    bubblesFor(getBubbles(), scope).parked.some(entry => entry.threadId === threadId);
+  return useSyncExternalStore(subscribeBubbles, isParked, isParked);
+}
+
+/**
  * For the thread screen: when it was opened from a bubble, the bubbles reappear
  * as soon as it starts to leave (a swap for another screen does not count).
  */

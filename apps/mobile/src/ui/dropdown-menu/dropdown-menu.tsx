@@ -264,7 +264,8 @@ type DropdownMenuTriggerProps = {
   accessibilityLabel: string;
   /**
    * False when the trigger sits on glass of its own (a header's group of
-   * buttons): only its icon is drawn, 46 tall, and the menu grows from there.
+   * buttons): only its icon is drawn, 46 tall, and it stays in view while the
+   * menu fades in growing out of it and fades out pouring back.
    */
   glass?: boolean;
   /** The bare trigger's width; the glass one is a 46 circle. */
@@ -299,9 +300,10 @@ function DropdownMenuTrigger({
   const openAt = useCallback(
     (x: number, y: number, width: number, height: number, fromHold: boolean) => {
       if (fromHold) void haptics.longPress();
-      open({ x, y, width, height }, children);
+      // A bare trigger stays where it is, so the morph has no copy of it to draw.
+      open({ x, y, width, height }, glass ? children : null);
     },
-    [children, open],
+    [children, glass, open],
   );
 
   /** Hold, then drag onto a row and let go: the row under the finger is picked. */
@@ -335,7 +337,7 @@ function DropdownMenuTrigger({
   );
 
   const triggerAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: 1 - active.get(),
+    opacity: glass ? 1 - active.get() : 1,
     transform: [{ scale: 1 - (1 - PRESS_SCALE) * pressed.get() }],
   }));
 

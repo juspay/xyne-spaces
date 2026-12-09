@@ -155,16 +155,24 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
     );
   });
 
+  // With no trigger drawn in it (a bare one stays in view), the menu fades in
+  // as it grows out of the trigger and out as it pours back, so it never ends
+  // as a second glass over the trigger.
+  const fadesWithMorph = session.icon == null;
   const shapeAnimatedStyle = useAnimatedStyle(() => {
     const shape = shapeAt(startRect.get(), endRect.get(), width.get(), height.get());
     const squash = wobble.get();
+    const fadeSpan = opening.get() ? ICON_FADE_OPEN : ICON_FADE_CLOSE;
+    const shown = fadesWithMorph
+      ? smoothstep(0, fadeSpan, progressOf(width.get(), height.get()))
+      : 1;
     return {
       left: shape.x,
       top: shape.y,
       width: shape.width,
       height: shape.height,
       borderRadius: shapeRadius.get(),
-      opacity: active.get(),
+      opacity: active.get() * shown,
       transform: [{ scaleX: 1 + squash }, { scaleY: 1 - squash }],
     };
   });
@@ -225,20 +233,19 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
         ) : (
           <ChromeBlur variant='menu' color={colors.surface} cornerRadius={shapeRadius} />
         )}
-        <Animated.View
-          pointerEvents='none'
-          style={[
-            styles.trigger,
-            { width: trigger.width, height: trigger.height, borderRadius: trigger.height / 2 },
-            triggerAnimatedStyle,
-          ]}
-        >
-          {/* A tinted menu's trigger sits on that glass already, which the menu covers. */}
-          {tint ? null : (
+        {session.icon ? (
+          <Animated.View
+            pointerEvents='none'
+            style={[
+              styles.trigger,
+              { width: trigger.width, height: trigger.height, borderRadius: trigger.height / 2 },
+              triggerAnimatedStyle,
+            ]}
+          >
             <ChromeBlur variant='bar' color={colors.surface} cornerRadius={trigger.height / 2} />
-          )}
-          {session.icon}
-        </Animated.View>
+            {session.icon}
+          </Animated.View>
+        ) : null}
         {/*
           A screen-sized frame hung from the menu's corner. The menu lays out
           inside it at its own size, however small the morph still is, so the

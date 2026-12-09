@@ -2461,6 +2461,40 @@ function ChatThreadInner({
     </Animated.View>
   );
 
+  const composerDock = (
+    <ChatComposerDock
+      composerHeight={composerGeometry.totalHeight}
+      disabled={isComposerDisabled}
+      onComposerHeight={composerGeometry.onComposerHeight}
+      keyboardGeometry={keyboardGeometry}
+      onComposerLayout={composerGeometry.onComposerLayout}
+      intrinsicContentHeight={skin?.composer?.intrinsicHeight === true}
+      scrollToBottomSlot={
+        <ScrollToBottomButton
+          composerHeight={composerGeometry.totalHeight}
+          enabled={postPaintReady}
+          onPress={handleScrollToBottomPress}
+          visible={isScrolledUp}
+        />
+      }
+    >
+      {shouldShowJoinChannel ? (
+        <JoinChannelCard channelId={channelId ?? ''} channelTitle={channel?.name} />
+      ) : (
+        <ThreadComposerInput
+          conversationId={channelId ?? ''}
+          threadId={threadId}
+          disabled={isComposerDisabled}
+          includeBottomSafeArea={includeBottomSafeArea}
+          onSend={handleSend}
+          placeholder='Reply to thread'
+          editingMessage={editingTarget}
+          onCancelEdit={() => setEditingTarget(null)}
+        />
+      )}
+    </ChatComposerDock>
+  );
+
   return (
     <ReactionsSheetHost getConversationById={getThreadConversationById} currentUser={currentUser}>
       <View className={`flex-1 ${skin?.surfaceClassName ?? 'bg-chat-screen'}`}>
@@ -2654,40 +2688,12 @@ function ChatThreadInner({
                   />
                 </Animated.View>
               ) : null}
-              <ChatComposerDock
-                composerHeight={composerGeometry.totalHeight}
-                disabled={isComposerDisabled}
-                onComposerHeight={composerGeometry.onComposerHeight}
-                keyboardGeometry={keyboardGeometry}
-                onComposerLayout={composerGeometry.onComposerLayout}
-                intrinsicContentHeight={skin?.composer?.intrinsicHeight === true}
-                scrollToBottomSlot={
-                  <ScrollToBottomButton
-                    composerHeight={composerGeometry.totalHeight}
-                    enabled={postPaintReady}
-                    onPress={handleScrollToBottomPress}
-                    visible={isScrolledUp}
-                  />
-                }
-              >
-                {shouldShowJoinChannel ? (
-                  <JoinChannelCard channelId={channelId ?? ''} channelTitle={channel?.name} />
-                ) : (
-                  <ThreadComposerInput
-                    conversationId={channelId ?? ''}
-                    threadId={threadId}
-                    disabled={isComposerDisabled}
-                    includeBottomSafeArea={includeBottomSafeArea}
-                    onSend={handleSend}
-                    placeholder='Reply to thread'
-                    editingMessage={editingTarget}
-                    onCancelEdit={() => setEditingTarget(null)}
-                  />
-                )}
-              </ChatComposerDock>
+              {headerFloats ? null : composerDock}
             </>
           )}
         </ThreadListArea>
+        {/* Over a floating header's blur target, as the room's: inside it the dock lays out off screen. */}
+        {headerFloats && !(isTranscript && callThreadMeta) ? composerDock : null}
         <MessageActionsSheet
           ref={actionsSheetRef}
           target={actionsTarget}
