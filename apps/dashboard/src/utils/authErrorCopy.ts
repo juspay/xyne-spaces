@@ -1,9 +1,11 @@
 export const AUTH_ERROR_FALLBACK = "We couldn't sign you in. Please try again.";
+export const AUTH_NETWORK_ERROR =
+  "We couldn't reach Xyne Spaces. Check your connection and try again.";
+export const AUTH_SERVER_ERROR = 'Something went wrong on our side. Please try again in a minute.';
 
 const PROVIDER_LABELS: Record<string, string> = {
   GOOGLE: 'Google',
   MICROSOFT: 'Microsoft',
-  EMAIL: 'email and password',
 };
 
 const INTERRUPTED = 'Sign-in took too long or was interrupted. Please try again.';
@@ -24,15 +26,21 @@ const AUTH_ERROR_COPY: Record<string, string> = {
 
 export const getAuthErrorMessage = (
   code: string | null | undefined,
-  details: { existingProvider?: string | null; providerError?: string | null } = {},
+  details: {
+    existingProvider?: string | null | undefined;
+    providerError?: string | null | undefined;
+  } = {},
 ): string | undefined => {
   if (!code) return undefined;
   if (code === 'provider_mismatch') {
+    if (details.existingProvider === 'EMAIL') {
+      return 'This email signs in with a password. Use the email and password form to continue.';
+    }
     const provider = details.existingProvider
       ? PROVIDER_LABELS[details.existingProvider]
       : undefined;
     return provider
-      ? `This account signs in with ${provider}. Use that option to continue.`
+      ? `This email is set up to sign in with ${provider}. Use the same ${provider} account you signed up with.`
       : 'This account uses a different sign-in method. Use the option you signed up with.';
   }
   if (code === 'oauth_error' && details.providerError === 'access_denied') {

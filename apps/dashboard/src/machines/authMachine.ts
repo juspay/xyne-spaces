@@ -1151,6 +1151,7 @@ export const authMachine = createMachine(
         window.history.replaceState(window.history.state, document.title, window.location.pathname);
 
         if (error) {
+          logger.warn(LoggerEvent.AUTH_ERROR_OCCURRED, { error, message: errorMessage });
           return Promise.reject(
             new Error(
               getAuthErrorMessage(error, { existingProvider, providerError: errorMessage }) ??
@@ -1182,7 +1183,7 @@ export const authMachine = createMachine(
           });
         }
 
-        return Promise.reject(new Error("We couldn't finish signing you in. Please try again."));
+        return Promise.reject(new Error(AUTH_ERROR_FALLBACK));
       }),
       loginWorkspace: fromPromise(async ({ input }: { input: { workspaceId: string } }) => {
         try {

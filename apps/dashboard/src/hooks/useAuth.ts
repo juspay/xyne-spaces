@@ -11,7 +11,14 @@ import type {
 } from '../machines/authMachine';
 import { Context } from '@xyne/shared/index';
 import { apiInstance } from '../services/clients/apiClient';
-import { AUTH_ERROR_FALLBACK, getAuthErrorMessage } from '../utils/authErrorCopy';
+import {
+  AUTH_ERROR_FALLBACK,
+  AUTH_NETWORK_ERROR,
+  AUTH_SERVER_ERROR,
+  getAuthErrorMessage,
+} from '../utils/authErrorCopy';
+
+type AuthErrorBody = { error?: string; message?: string; existingProvider?: string };
 
 export interface UseAuthReturn {
   // State
@@ -80,7 +87,7 @@ export const useAuth = (): UseAuthReturn => {
         };
 
         if (!data.success) {
-          send({ type: 'AUTH_ERROR', message: 'Email login failed' });
+          send({ type: 'AUTH_ERROR', message: AUTH_ERROR_FALLBACK });
           return;
         }
 
@@ -106,23 +113,20 @@ export const useAuth = (): UseAuthReturn => {
           } as OAuthCallbackOutput,
         });
       } catch (err) {
-        type ErrorBody = { error?: string; message?: string; existingProvider?: string };
         const body =
-          (err as { responseData?: ErrorBody })?.responseData ??
-          (axios.isAxiosError(err) ? (err.response?.data as ErrorBody | undefined) : undefined);
+          (err as { responseData?: AuthErrorBody })?.responseData ??
+          (axios.isAxiosError(err) ? (err.response?.data as AuthErrorBody | undefined) : undefined);
         const status =
           (err as { status?: number })?.status ??
           (axios.isAxiosError(err) ? err.response?.status : undefined);
-        const serverError =
-          status !== undefined && status >= 500
-            ? 'Something went wrong on our side. Please try again in a minute.'
-            : undefined;
+        const statusError =
+          status === undefined ? AUTH_NETWORK_ERROR : status >= 500 ? AUTH_SERVER_ERROR : undefined;
 
         send({
           type: 'AUTH_ERROR',
           message:
             getAuthErrorMessage(body?.error, { existingProvider: body?.existingProvider }) ??
-            serverError ??
+            statusError ??
             body?.message ??
             AUTH_ERROR_FALLBACK,
         });
