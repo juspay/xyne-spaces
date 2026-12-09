@@ -1,5 +1,13 @@
-const GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
-const REQUEST_TIMEOUT_MS = 20_000;
+/**
+ * The Gmail API, for the proactive inbox worker. claw-auth never holds the person's Google
+ * token: every request goes through `send`, which the worker points at the data plane's
+ * connection proxy (ingest.ts gmailClientFor). The data plane adds the bearer token under the
+ * person's "gmail-inbox" delegation and allows only this API's URLs.
+ */
+export const GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
+
+/** One Gmail API request; answers the upstream status and body (JSON or text). */
+export type GmailTransport = (request: { method: "GET" | "POST"; url: string; body?: unknown }) => Promise<{ status: number; body: unknown }>;
 
 export class GmailApiError extends Error {
   constructor(
@@ -51,29 +59,21 @@ export const METADATA_HEADERS = [
 ] as const;
 
 export class GmailClient {
-  constructor(private readonly accessToken: string) {}
+  constructor(private readonly send: GmailTransport) {}
 
-  private async call<T>(path: string, init: { method?: string; query?: Record<string, string | string[]>; body?: unknown } = {}): Promise<T> {
+  private async call<T>(path: string, init: { method?: "GET" | "POST"; query?: Record<string, string | string[]>; body?: unknown } = {}): Promise<T> {
     const url = new URL(`${GMAIL_BASE}${path}`);
     for (const [k, v] of Object.entries(init.query ?? {})) {
       for (const item of Array.isArray(v) ? v : [v]) url.searchParams.append(k, item);
     }
-    const res = await fetch(url, {
-      method: init.method ?? "GET",
-      headers: {
-        Authorization: `Bearer ${this.accessToken}`,
-        ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
-      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new GmailApiError(res.status, `gmail ${init.method ?? "GET"} ${path} → ${res.status}: ${text.slice(0, 200)}`);
+    const method = init.method ?? "GET";
+    const res = await this.send({ method, url: url.toString(), ...(init.body !== undefined ? { body: init.body } : {}) });
+    if (res.status < 200 || res.status >= 300) {
+      const text = typeof res.body === "string" ? res.body : JSON.stringify(res.body ?? "");
+      throw new GmailApiError(res.status, `gmail ${method} ${path} → ${res.status}: ${text.slice(0, 200)}`);
     }
-    if (res.status === 204) return undefined as T;
-    const text = await res.text();
-    return (text ? JSON.parse(text) : undefined) as T;
+    if (res.status === 204 || res.body === undefined || res.body === null || res.body === "") return undefined as T;
+    return (typeof res.body === "string" ? JSON.parse(res.body) : res.body) as T;
   }
 
   profile(): Promise<{ emailAddress: string; historyId: string }> {

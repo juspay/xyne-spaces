@@ -6,7 +6,7 @@
  */
 import type { IncomingHttpHeaders } from "node:http";
 import { createLogger } from "../logger.js";
-import type { SpacesAuthContext } from "../mcp/servers/xyne-spaces-client.js";
+import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
 
 const log = createLogger("spaces-request-auth");

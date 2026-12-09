@@ -1,5 +1,6 @@
 import { DIGITAL_TWIN_BANK_ID, bankIdForAgent, getMemoryProvider } from "xyne-claw-shared";
 import { prisma } from "../db.js";
+import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { createLogger, createTraceId } from "../logger.js";
 
 const logger = createLogger("memory-retention", createTraceId());
@@ -122,7 +123,7 @@ async function invalidateMemory(bankId: string, memoryId: string): Promise<void>
   const tenant = process.env["HINDSIGHT_TENANT"] ?? "default";
   const apiKey = process.env["HINDSIGHT_API_KEY"] ?? "";
   const url = `${baseUrl}/v1/${encodeURIComponent(tenant)}/banks/${encodeURIComponent(bankId)}/memories/${encodeURIComponent(memoryId)}`;
-  const response = await fetch(url, {
+  const response = await configuredFetch(url, {
     method: "PATCH",
     headers: {
       "Content-Type": "application/json",
@@ -130,7 +131,7 @@ async function invalidateMemory(bankId: string, memoryId: string): Promise<void>
     },
     body: JSON.stringify(HINDSIGHT_INVALIDATE_BODY),
     signal: AbortSignal.timeout(10_000),
-  });
+  }, { origins: [baseUrl] });
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     throw new Error(`Hindsight invalidate ${response.status}: ${body.slice(0, 200)}`);

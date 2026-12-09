@@ -24,6 +24,7 @@
 
 import { CONFIG } from "../../config.js";
 import { errMsg } from "../../lib/errors.js";
+import { internalFetch } from "../../lib/safe-fetch.js";
 import { prisma } from "../../db.js";
 import { createLogger, createTraceId } from "../../logger.js";
 
@@ -123,7 +124,7 @@ async function assignEntityTypes(
     `${CONFIG.vespaFeedEndpoint}/document/v1/${encodeURIComponent(CONFIG.vespaNamespace)}` +
     `/${CHANNEL_SCHEMA}/docid/${encodeURIComponent(channelId)}`;
 
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

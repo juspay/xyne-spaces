@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { isAllowlistedPrivateOrigin } from "../../lib/safe-fetch.js";
+import { isAllowlistedPrivateOrigin, safeFetch } from "../../lib/safe-fetch.js";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -360,15 +360,15 @@ export async function httpRequest<T = unknown>(opts: HttpRequestOptions): Promis
       method: requestMethod,
       redirect: "manual",
     };
-    // NOTE: URL destination is validated before each fetch, but DNS may still
-    // be resolved again by the underlying runtime at connect-time.
+    // validatePublicDestination keeps this module's error shape; safeFetch re-checks and
+    // pins the checked address. maxRedirects: 0 — this loop follows (and re-validates) hops.
     if (redirectedHeaders) requestInit.headers = redirectedHeaders;
     if (requestBody !== undefined) requestInit.body = requestBody;
     if (timeoutMs) requestInit.signal = AbortSignal.timeout(timeoutMs);
 
     let response: Response;
     try {
-      response = await fetch(url, requestInit);
+      response = await safeFetch(url, requestInit, { maxRedirects: 0, allowLoopbackInDev: true });
     } catch (error) {
       if (error instanceof DOMException && error.name === "TimeoutError") {
         throw new HttpRequestError({

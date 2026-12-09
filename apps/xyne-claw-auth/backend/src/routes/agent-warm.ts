@@ -1,20 +1,13 @@
 import { Router, type Request, type Response } from "express";
 import { isAgentInvocableBy } from "xyne-claw-shared";
-import { createLogger } from "../logger.js";
-import { errMsg } from "../lib/errors.js";
 import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
-import { redisService } from "../redis.js";
 import { agentRepository } from "../repositories/index.js";
-import { warmMcpToolLists } from "./mcp.js";
-
-const log = createLogger("agent-warm");
-
-const MCP_WARM_INTERVAL_SECONDS = Number(process.env["MCP_WARM_INTERVAL_SECONDS"] ?? 300);
 
 const router = Router();
 
-// The warm-up runs here, after the 202: in this process, not a request back to claw-auth
-// (the mesh doesn't let claw-auth call itself).
+// Kept so clients that warm an agent before a run still get their 202. It no longer lists the
+// agent's MCP servers ahead of the run: claw-auth can't list a stored connection outside a run
+// (only the data plane opens it, under the run's proof), so the run's own listing does it.
 router.post("/:slug", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   const userId = getRequesterId(req);
   if (!userId) {
@@ -27,15 +20,6 @@ router.post("/:slug", async (req: Request<{ slug: string }>, res: Response): Pro
     return;
   }
   res.status(202).json({ success: true });
-  const claimed = await redisService
-    .getConnection()
-    .set(`claw:mcp-warm:${userId}:${agent.slug}`, "1", "EX", MCP_WARM_INTERVAL_SECONDS, "NX")
-    .catch(() => null);
-  if (claimed !== "OK") return;
-  const startedAt = Date.now();
-  await warmMcpToolLists(userId, agent.slug)
-    .then((servers) => log.info(`[agent-warm] warmed ${servers} MCP server(s) slug=${agent.slug} in ${Date.now() - startedAt}ms`))
-    .catch((err) => log.warn(`[agent-warm] warm failed slug=${agent.slug}: ${errMsg(err)}`));
 });
 
 export { router as agentWarmRouter };

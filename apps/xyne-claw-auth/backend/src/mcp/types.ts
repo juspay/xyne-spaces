@@ -1,3 +1,7 @@
+export type { CredentialField, HttpMcpAdapter, McpAdapter, PennyDropTool, StdioMcpAdapter } from "xyne-claw-shared/mcp/connectors/types";
+import type { CredentialField, PennyDropTool } from "xyne-claw-shared/mcp/connectors/types";
+import type { HttpTemplate } from "xyne-claw-shared/mcp/connectors/launch";
+
 export interface McpToolInfo {
   readonly name: string;
   readonly description: string;
@@ -53,22 +57,11 @@ export interface McpCallResult {
   readonly debug?: Record<string, unknown>;
 }
 
-export interface CredentialField {
-  readonly name: string;
-  readonly label: string;
-  readonly type: "text" | "password";
-  readonly placeholder: string;
-  readonly optional?: boolean;
-}
 
 export interface CredentialFormDefinition {
   readonly fields: readonly CredentialField[];
 }
 
-export interface PennyDropTool {
-  readonly name: string;
-  readonly params: Record<string, unknown>;
-}
 
 export interface WriteToolPolicy {
   readonly mode?: "allowlist" | "denylist" | "allAsk" | "allowAll";
@@ -79,6 +72,12 @@ export interface StdioLaunchConfig {
   readonly cmd: string;
   readonly args: readonly string[];
   readonly env: Record<string, string>;
+  /**
+   * Files the server needs on disk (name → content), e.g. a key file. Written
+   * 0600 into a per-session temp dir where the server runs; `{{file:<name>}}`
+   * in args or env is replaced with the file's path. Removed with the session.
+   */
+  readonly files?: Record<string, string>;
 }
 
 export interface HttpLaunchConfig {
@@ -86,46 +85,8 @@ export interface HttpLaunchConfig {
   readonly headers: Record<string, string>;
 }
 
-/**
- * Adapter that spawns a local MCP server process and communicates via stdio.
- */
-export interface StdioMcpAdapter {
-  readonly transport: "stdio";
-  readonly type: string;
-  readonly credentialFields: readonly CredentialField[];
-  readonly healthCheck: PennyDropTool;
-  /** Tool names that are write operations — always require user approval, cannot be overridden */
-  readonly writeTools?: readonly string[];
-  /**
-   * Tool names to expose in the agent-config picker even when the `tools` table
-   * has not been synced for this server yet (e.g. a bot-token server whose
-   * sync only fires at user-creation time). Independent of `writeTools` — does
-   * NOT imply HITL gating. Use for autonomous/system tools that should still
-   * be selectable in the UI without a per-user "Connect" round-trip.
-   */
-  readonly staticTools?: readonly string[];
-  readonly forwardFiles?: boolean;
-  buildCommand(credentials: Record<string, unknown>): { cmd: string; args: string[]; env: Record<string, string> };
-}
 
-/**
- * Adapter that connects to an already-running remote MCP server over Streamable HTTP.
- * The remote server exposes a single HTTP endpoint (e.g. /mcp) for JSON-RPC.
- */
-export interface HttpMcpAdapter {
-  readonly transport: "http";
-  readonly type: string;
-  readonly credentialFields: readonly CredentialField[];
-  readonly healthCheck: PennyDropTool;
-  /** Tool names that are write operations — always require user approval */
-  readonly writeTools?: readonly string[];
-  /** Picker-only fallback list; see StdioMcpAdapter.staticTools. */
-  readonly staticTools?: readonly string[];
-  readonly forwardFiles?: boolean;
-  buildHttpUrl(credentials: Record<string, unknown>): { url: string; headers: Record<string, string> };
-}
 
-export type McpAdapter = StdioMcpAdapter | HttpMcpAdapter;
 
 export interface ResolvedConnectorDefinition {
   readonly type: string;
@@ -133,6 +94,8 @@ export interface ResolvedConnectorDefinition {
   readonly credentialFields: readonly CredentialField[];
   readonly healthCheck: PennyDropTool;
   readonly writeTools: readonly string[];
+  /** Tools that run without approval (the adapter's `readTools`); anything else asks. */
+  readonly readTools: readonly string[];
   /** Parsed write-tool policy for dynamic (DB) connectors. When present it drives
    *  write-tool gating by mode (allowlist/denylist/allAsk/allowAll); static
    *  adapters leave it undefined and are gated by `writeTools`. */
@@ -144,4 +107,6 @@ export interface ResolvedConnectorDefinition {
   readonly forwardFiles: boolean;
   buildStdioCommand(credentials: Record<string, unknown>): StdioLaunchConfig;
   buildHttpConfig(credentials: Record<string, unknown>): HttpLaunchConfig;
+  /** A catalog-defined http connector's templates, for the MCP service to fill (dispatched calls). */
+  readonly httpTemplate?: HttpTemplate;
 }

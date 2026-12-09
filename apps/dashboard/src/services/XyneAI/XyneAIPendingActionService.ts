@@ -12,6 +12,8 @@ export interface PendingActionResponse {
 export function pendingActionErrorMessage(err: unknown): string {
   if (isAxiosError(err)) {
     const body = err.response?.data as { error?: unknown } | undefined;
+    const proof = clawProofErrorText(body?.error);
+    if (proof) return proof;
     if (typeof body?.error === 'string' && body.error.trim()) return body.error;
   }
   return err instanceof Error ? err.message : String(err);
@@ -28,6 +30,7 @@ import { isAxiosError } from 'axios';
 import { apiInstance } from '../clients/apiClient';
 import { getPendingActionId, storePendingActionResolution } from './XyneAIPendingActionStore';
 import { xyneAIStreamManager } from './XyneAIStreamManager';
+import { clawProofErrorText, clawToolSignature } from '../claw/clawDevice';
 
 export async function respondToPendingAction(
   message: Message,
@@ -50,6 +53,19 @@ export async function respondToPendingAction(
   if (!sessionId) throw new Error('Could not find sessionId for this message');
 
   const actionId = getPendingActionId(sessionId, message.id, action, actionIndex);
+  const subagentId = action.subagentId || undefined;
+  // Approving runs the tool: this browser signs exactly that call (asking for the passkey first,
+  // from this click, when the browser isn't approved). Declining runs nothing, so it isn't signed.
+  const deviceSignature = approved
+    ? await clawToolSignature({
+        server: action.serverType,
+        tool: action.tool,
+        params: action.params,
+        conversation: sessionId,
+        agent: agentSlug,
+        subagent: subagentId,
+      })
+    : undefined;
   const response = await apiInstance.post<unknown>('/xyne-ai/v2/action', {
     sessionId,
     agentSlug,
@@ -59,6 +75,9 @@ export async function respondToPendingAction(
     serverType: action.serverType,
     tool: action.tool,
     signature: action.signature,
+    ...(action.userId ? { userId: action.userId } : {}),
+    ...(subagentId ? { subagentId } : {}),
+    ...(deviceSignature ? { deviceSignature } : {}),
   });
 
   const resolution = approved ? 'approved' : 'declined';

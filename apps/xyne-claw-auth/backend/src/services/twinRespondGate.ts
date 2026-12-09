@@ -17,12 +17,13 @@ import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
-import { interact } from "../mcp/servers/xyne-spaces-client.js";
+import { interact } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { resolveAuthForUser } from "./userMemoryFetcher.js";
 import { recordGateEvent } from "./digitalTwinPipelineEvents.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("twin-respond-gate-client", createTraceId());
 const memory = getMemoryProvider();
@@ -293,7 +294,7 @@ export async function shouldTwinRespond(userId: string, args: RespondGateArgs): 
     const allPatterns = [...corrections, ...patterns];
 
     const shouldRespondUrl = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/user-memory/should-respond`;
-    const res = await fetch(shouldRespondUrl, {
+    const res = await internalFetch(shouldRespondUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", shouldRespondUrl) },
       body: JSON.stringify({

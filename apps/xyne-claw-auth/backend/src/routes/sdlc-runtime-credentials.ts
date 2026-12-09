@@ -4,6 +4,7 @@ import { errMsg } from "../lib/errors.js";
 import { spacesUserIdForClawUser, userIdAliasesFor } from "../lib/users-jit.js";
 import { requireRuntime, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { requireSessionToken } from "../middleware/require-session-token.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const router = Router();
 
@@ -31,7 +32,7 @@ router.post("/:sessionId/sdlc/runtime-credentials/bootstrap", async (req: Reques
   const actingUserId = await spacesUserIdForClawUser(userId, workspaceId).catch(() => userId);
   try {
     const url = `${CONFIG.spacesInternalUrl}/api/internal/sdlc/vcs/runtime-credentials/bootstrap`;
-    const response = await fetch(url, {
+    const response = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

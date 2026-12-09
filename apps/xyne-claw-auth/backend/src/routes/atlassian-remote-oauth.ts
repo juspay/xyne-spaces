@@ -1,5 +1,5 @@
 import { createMcpOAuthProvider } from "../lib/mcp-oauth-provider.js";
-import { atlassianRemoteAdapter } from "../mcp/adapters/atlassian-remote.js";
+import { atlassianRemoteAdapter } from "xyne-claw-shared/mcp/connectors/adapters/atlassian-remote";
 
 // No `scope`: Atlassian's MCP auth server advertises none; the user grants
 // access per product on Atlassian's consent screen.

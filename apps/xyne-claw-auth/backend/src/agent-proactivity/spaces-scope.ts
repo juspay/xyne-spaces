@@ -8,6 +8,7 @@ import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const log = createLogger("agent-proactivity-scope");
 
@@ -26,7 +27,7 @@ export interface BotUser {
 async function ask<T>(path: string, body: unknown, fallback: T): Promise<T> {
   try {
     const url = `${CONFIG.spacesInternalUrl}/api/internal/proactivity/${path}`;
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url) },
       body: JSON.stringify(body),

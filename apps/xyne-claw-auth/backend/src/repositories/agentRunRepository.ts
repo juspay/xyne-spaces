@@ -958,8 +958,8 @@ export const agentRunRepository = {
   },
 
   /**
-   * Mark a run as having used a user-scoped credential. Called when a tool
-   * fetches the user's OAuth/session token for a session (oauth-token-endpoint),
+   * Mark a run as having used a user-scoped credential. Called when a run's
+   * tool call uses the user's own connection (routes/mcp.ts /mcp/call),
    * so the admin "All Runs" ACL can hide it from other admins.
    */
   markUsedUserToken: (sessionId: string) =>

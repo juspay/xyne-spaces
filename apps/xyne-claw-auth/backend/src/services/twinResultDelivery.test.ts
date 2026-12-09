@@ -44,6 +44,18 @@ import {
   withTwinSuffix,
 } from "./twinResultDelivery.js";
 
+// The network is the stubbed global fetch here; the SSRF helpers hand straight to it
+// (their own policy is covered in lib/safe-fetch.test.ts).
+vi.mock("../lib/safe-fetch.js", async (importOriginal) => {
+  const passThrough = (url: string | URL, init?: RequestInit) => fetch(String(url), init);
+  return {
+    ...(await importOriginal<typeof import("../lib/safe-fetch.js")>()),
+    safeFetch: passThrough,
+    internalFetch: passThrough,
+    callbackFetch: passThrough,
+  };
+});
+
 const DRAFT_URL_SUFFIX = "/api/internal/twin-reply-draft";
 
 function makeCtx(over: Partial<SessionContext> = {}): SessionContext {

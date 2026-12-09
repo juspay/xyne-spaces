@@ -51,7 +51,8 @@ EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.
 # unreadable-string module; name: any reference only; member: a method of the provider) | allowed
 # files, comma-separated, relative to the scanned directory | what to do instead.
 # Adding a file needs a reason: it is a place where an encrypted value crosses one of these lines.
-RULES=$(cat <<'EOF'
+# Read without $(...): macOS's bash 3.2 parses a heredoc inside $(...) as code.
+IFS= read -r -d '' RULES <<'EOF' || true
 apps/backend/src|reveal|word|zero/unreadableTransaction.ts,services/encryption/sealedBuilder.ts,services/encryption/facts.ts,framework/unreadableResponse.ts,services/websocketService.ts,services/encryption/egress.ts,vespa/indexText.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
 apps/backend/src|transformRequest|member|zero/encryptedMutation.ts,middleware/encryptedRoute.ts,services/callAi/gatewayLlm.ts|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
 apps/backend/src|deriveFacts|member|services/encryption/facts.ts|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
@@ -60,7 +61,6 @@ packages/shared/src|reveal|name||Shared (client) code never holds an UnreadableS
 packages/spec/src|reveal|name|core/unreadable-string.ts,index.ts|Contracts define UnreadableString and never read one: no helper here may reveal on the backend's behalf.
 packages/transform/src|reveal|name|compose.ts|Transform code carries an UnreadableString and never reads it: no helper here may reveal on the backend's behalf. The compose template runner (runComposeTemplate) is the one user.
 EOF
-)
 
 if [ -t 1 ]; then
   RED='\033[1;31m'; GREEN='\033[1;32m'; RESET='\033[0m'

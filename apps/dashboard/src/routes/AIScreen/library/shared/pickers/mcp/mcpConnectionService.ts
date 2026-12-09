@@ -1,21 +1,11 @@
 import { clawApiRequest } from '@/services/claw/clawRequest';
 import { currentOAuthReturnTo } from './oauthReturnTo';
-import type { CredentialField, McpServer, UserConnection } from '@/services/claw/clawMcpTypes';
+import { createMcpConnection } from '@/services/claw/clawMcpService';
+import type { CredentialField, McpServer } from '@/services/claw/clawMcpTypes';
 import { openOAuthConsent } from './openOAuthConsent';
 
 export function getCredentialFields(): Promise<Record<string, CredentialField[]>> {
   return clawApiRequest<Record<string, CredentialField[]>>('/servers/credential-fields');
-}
-
-export function createMcpConnection(
-  userId: string,
-  payload: { mcpServerId: string; credentials: Record<string, string> },
-): Promise<UserConnection> {
-  return clawApiRequest<UserConnection>(`/users/${encodeURIComponent(userId)}/connections`, {
-    method: 'POST',
-    userId,
-    body: JSON.stringify(payload),
-  });
 }
 
 function startOAuth(userId: string, serverType: string): Promise<{ authUrl: string }> {
@@ -43,6 +33,6 @@ export async function connectMcpServer(
     openOAuthConsent(authUrl);
     return { redirected: true };
   }
-  await createMcpConnection(userId, { mcpServerId: server.id, credentials });
+  await createMcpConnection(userId, server.id, credentials);
   return { redirected: false };
 }
