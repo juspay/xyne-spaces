@@ -19,6 +19,7 @@ import { errMsg } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
 import type { MemoryProvider, SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("session-curator-client", createTraceId());
 
@@ -43,7 +44,7 @@ export async function classifySessionSubsystem(args: ClassifySessionSubsystemArg
     return null;
   }
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
       body: JSON.stringify({ ...args, transcript: args.transcript.slice(0, 4_000) }),
@@ -131,7 +132,7 @@ export async function distillSession(t: SessionTranscriptForCurator): Promise<Su
   }
 
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -212,7 +213,7 @@ export async function parseSessionFile(
     return null;
   }
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
       body: JSON.stringify({ ...args, parseOnly: true }),
@@ -246,7 +247,7 @@ export async function distillSessionFile(args: DistillSessionFileArgs): Promise<
   }
 
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

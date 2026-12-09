@@ -1,0 +1,320 @@
+/**
+ * End to end: the shared service client (what claw-auth uses, inline credentials only) and the
+ * data plane's dispatches → signed HTTP → this app → a real stdio MCP server
+ * (__fixtures__/echo-server.mjs).
+ */
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const PRIVATE_PEM = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const PUBLIC_PEM = publicKey.export({ type: "spki", format: "pem" }).toString();
+const planePair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const ENC_PRIVATE_PEM = planePair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const ENC_PUBLIC_PEM = planePair.publicKey.export({ type: "spki", format: "pem" }).toString();
+
+process.env["ENCRYPTION_KEY"] = "must-not-reach-children";
+process.env["DATABASE_URL"] = "postgres://must-not-reach-children";
+
+const { AssertionVerifier, callerKeysFromEnv, parsePublicKeys, SERVICE_ASSERTION_HEADER } = await import("./auth.js");
+const { createMcpServiceApp } = await import("./app.js");
+const { checkLaunch } = await import("xyne-claw-mcp-common/launch-policy");
+const { bodyHash, MCP_SERVICE_PATHS } = await import("xyne-claw-shared/mcp/protocol");
+const { poolCloseAll, poolStats } = await import("./pool.js");
+const { createMcpServiceClient, McpServiceError } = await import("xyne-claw-shared/mcp/client");
+
+const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), "__fixtures__", "echo-server.mjs");
+
+// Connectors for the echo fixture (and launches the policy must refuse), so dispatches can build them.
+const { STATIC_ADAPTERS } = await import("xyne-claw-shared/mcp/connectors/static-adapters");
+type Command = { cmd: string; args: string[]; env: Record<string, string>; files?: Record<string, string> };
+function stdioAdapter(type: string, buildCommand: (c: Record<string, unknown>) => Command): void {
+  (STATIC_ADAPTERS as Record<string, unknown>)[type] = { transport: "stdio", type, credentialFields: [], healthCheck: { name: "echo", params: {} }, buildCommand };
+}
+stdioAdapter("echo", (c) => ({ cmd: process.execPath, args: [FIXTURE], env: { FIXTURE_TOKEN: String(c["token"] ?? "") } }));
+stdioAdapter("echo-files", () => ({ cmd: process.execPath, args: [FIXTURE], env: { FIXTURE_TOKEN: "{{file:key.json}}" }, files: { "key.json": "{\"secret\":1}" } }));
+stdioAdapter("echo-missing", () => ({ cmd: process.execPath, args: [path.join(path.dirname(FIXTURE), "missing-server.mjs")], env: {} }));
+const REFUSED: Command[] = [
+  { cmd: process.execPath, args: ["-e", "process.exit(3)"], env: {} },
+  { cmd: "/bin/sh", args: ["-c", "id"], env: {} },
+  { cmd: "npx", args: ["-y", "evil-package@1.0.0"], env: {} },
+];
+REFUSED.forEach((command, i) => stdioAdapter(`refused-${i}`, () => command));
+(STATIC_ADAPTERS as Record<string, unknown>)["refused-http"] = {
+  transport: "http",
+  type: "refused-http",
+  credentialFields: [],
+  healthCheck: { name: "echo", params: {} },
+  buildHttpUrl: () => ({ url: "http://169.254.169.254/latest/meta-data", headers: {} }),
+};
+
+let server: Server;
+let baseUrl = "";
+let client: ReturnType<typeof createMcpServiceClient>;
+const mcpExecutor = () => client;
+
+beforeAll(async () => {
+  const verifier = new AssertionVerifier(
+    new Map([
+      ["xyne-claw-auth", parsePublicKeys(JSON.stringify({ "claw-1": PUBLIC_PEM }))],
+      ["xyne-claw-data-plane", parsePublicKeys(JSON.stringify({ "dp-1": ENC_PUBLIC_PEM }))],
+    ]),
+  );
+  // The fixture servers are not installed servers; everything else goes through the real policy.
+  const allowFixture = (spec: Parameters<typeof checkLaunch>[0], policy: Parameters<typeof checkLaunch>[1]) =>
+    spec.transport === "stdio" && spec.cmd === process.execPath && path.dirname(spec.args[0] ?? "") === path.dirname(FIXTURE)
+      ? null
+      : checkLaunch(spec, policy);
+  server = createMcpServiceApp(verifier, undefined, allowFixture).listen(0);
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  client = createMcpServiceClient({
+    baseUrl,
+    sign: (_method, p, claims) => assertion({ htu: p, ...claims }),
+    send: (url, init) => fetch(url, init),
+  });
+});
+
+afterAll(async () => {
+  await poolCloseAll();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+/** claw-auth's dispatch for an issued (inline) credential. */
+function req(key: string, token: string, opts: { serverType?: string; tool?: string; args?: Record<string, unknown>; meta?: Record<string, unknown> } = {}) {
+  const serverType = opts.serverType ?? "echo";
+  return {
+    session: { key, serverType, fingerprint: `tok:${token}` },
+    connector: { serverType, credentials: { inline: { token } } },
+    tool: opts.tool ?? "echo",
+    arguments: opts.args ?? {},
+    ...(opts.meta ? { meta: opts.meta } : {}),
+    flags: {},
+  };
+}
+
+function text(result: { content: string }): Record<string, unknown> {
+  return JSON.parse(result.content) as Record<string, unknown>;
+}
+
+function assertion(
+  claims: Record<string, unknown>,
+  key = PRIVATE_PEM,
+  caller: { iss: string; kid: string } = { iss: "xyne-claw-auth", kid: "claw-1" },
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  const header = { alg: "ES256", typ: "xyne-service+jwt", kid: caller.kid };
+  const payload = { iss: caller.iss, aud: "xyne-claw-mcp", iat: now, exp: now + 60, jti: randomUUID(), htm: "POST", ...claims };
+  const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+  const input = `${enc(header)}.${enc(payload)}`;
+  return `${input}.${sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
+}
+
+async function rawPost(p: string, body: string, headers: Record<string, string>): Promise<number> {
+  return (await rawPostJson(p, body, headers)).status;
+}
+
+async function rawPostJson(p: string, body: string, headers: Record<string, string>): Promise<{ status: number; json: Record<string, unknown> }> {
+  const res = await fetch(`${baseUrl}${p}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
+  return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+}
+
+function dispatchBody(key: string, token: string, args: Record<string, unknown>) {
+  return {
+    session: { key, serverType: "echo", fingerprint: `tok:${token}` },
+    connector: { serverType: "echo", credentials: { opened: { token } } },
+    tool: "echo",
+    arguments: args,
+    flags: {},
+  };
+}
+
+function signedBy(caller: { iss: string; kid: string }, key: string, p: string, body: string): Record<string, string> {
+  return { [SERVICE_ASSERTION_HEADER]: assertion({ htu: p, bh: bodyHash(body) }, key, caller) };
+}
+
+describe("xyne-claw-mcp service", () => {
+  it("starts a session once, reuses it, and keeps claw-auth secrets out of the child", async () => {
+    const executor = mcpExecutor();
+    const tools = await executor.listTools(req("u1:echo", "a"));
+    expect(tools.map((t) => t.name)).toEqual(["echo"]);
+
+    const first = text(await executor.callTool(req("u1:echo", "a", { args: { text: "hi" }, meta: { xyneSpacesAuth: { agentToken: "t1" } } })));
+    const second = text(await executor.callTool(req("u1:echo", "a", { args: { text: "again" } })));
+    expect(first).toMatchObject({ text: "hi", token: "a", meta: { xyneSpacesAuth: { agentToken: "t1" } }, leaked: [] });
+    expect(second["pid"]).toBe(first["pid"]);
+  });
+
+  it("restarts the session when the credential fingerprint changes", async () => {
+    const executor = mcpExecutor();
+    const before = text(await executor.callTool(req("u2:echo", "a")));
+    const after = text(await executor.callTool(req("u2:echo", "b")));
+    expect(after["token"]).toBe("b");
+    expect(after["pid"]).not.toBe(before["pid"]);
+  });
+
+  it("evicts scoped sessions so the next call starts fresh", async () => {
+    const executor = mcpExecutor();
+    const before = text(await executor.callTool(req("u3:echo:ws:w1", "a")));
+    const sessionsBefore = poolStats().sessions;
+    await executor.evict({ scopedKeys: ["u3:echo"] });
+    expect(poolStats().sessions).toBe(sessionsBefore - 1);
+    const after = text(await executor.callTool(req("u3:echo:ws:w1", "a")));
+    expect(after["pid"]).not.toBe(before["pid"]);
+  });
+
+  it("surfaces a tool error with the server's message", async () => {
+    const err = await mcpExecutor().callTool(req("u4:echo", "a", { tool: "nope" })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(McpServiceError);
+    expect(err).toMatchObject({ code: "tool-error", message: "Unknown tool: nope" });
+  });
+
+  it("rejects unsigned, tampered, replayed and foreign-key requests", async () => {
+    const p = MCP_SERVICE_PATHS.restart;
+    const body = JSON.stringify({ serverType: "none" });
+
+    expect(await rawPost(p, body, {})).toBe(401);
+
+    const signedForOther = assertion({ htu: p, bh: bodyHash(JSON.stringify({ serverType: "other" })) });
+    expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: signedForOther })).toBe(401);
+
+    const wrongPath = assertion({ htu: MCP_SERVICE_PATHS.evict, bh: bodyHash(body) });
+    expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: wrongPath })).toBe(401);
+
+    const other = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: assertion({ htu: p, bh: bodyHash(body) }, other) })).toBe(401);
+
+    const good = assertion({ htu: p, bh: bodyHash(body) });
+    expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: good })).toBe(200);
+    expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: good })).toBe(401);
+  });
+
+  it("refuses launches outside the allowlist, even when correctly signed", async () => {
+    const executor = mcpExecutor();
+    for (const serverType of [...REFUSED.map((_, i) => `refused-${i}`), "refused-http"]) {
+      const err = await executor.callTool(req(`u5-${serverType}`, "", { serverType })).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(McpServiceError);
+      expect((err as InstanceType<typeof McpServiceError>).code).toBe("launch-not-allowed");
+    }
+  });
+
+  it("writes launch files for the session and removes them when it closes", async () => {
+    const executor = mcpExecutor();
+    const report = text(await executor.callTool(req("u6:echo", "", { serverType: "echo-files" })));
+    const keyPath = String(report["token"]);
+    expect(keyPath).toMatch(/mcp-files-.*key\.json$/);
+    const fs = await import("node:fs");
+    expect(fs.readFileSync(keyPath, "utf8")).toBe("{\"secret\":1}");
+    expect(fs.statSync(keyPath).mode & 0o777).toBe(0o600);
+    await executor.evict({ scopedKeys: ["u6:echo"] });
+    expect(fs.existsSync(keyPath)).toBe(false);
+  });
+
+  it("lets each caller use only its own routes and refuses unknown services", async () => {
+    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+    const p = MCP_SERVICE_PATHS.restart;
+    const body = JSON.stringify({ serverType: "none" });
+    // The data plane may only dispatch.
+    expect(await rawPost(p, body, signedBy(dp, ENC_PRIVATE_PEM, p, body))).toBe(403);
+    // claw-auth may not dispatch with stored credentials (opened by the data plane).
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const dispatch = JSON.stringify(dispatchBody("u9:echo", "z", { text: "x" }));
+    expect(await rawPost(d, dispatch, signedBy({ iss: "xyne-claw-auth", kid: "claw-1" }, PRIVATE_PEM, d, dispatch))).toBe(400);
+    // Nor list or call outside a dispatch any more.
+    const list = JSON.stringify({ session: { key: "u9:echo", serverType: "echo", fingerprint: "" } });
+    expect(await rawPost("/v1/tools/list", list, signedBy({ iss: "xyne-claw-auth", kid: "claw-1" }, PRIVATE_PEM, "/v1/tools/list", list))).toBe(403);
+    // Right issuer name, wrong key (claw-auth's key used under the data plane's name).
+    expect(await rawPost(d, dispatch, signedBy({ iss: "xyne-claw-data-plane", kid: "claw-1" }, PRIVATE_PEM, d, dispatch))).toBe(401);
+    // A service that isn't configured as a caller.
+    expect(await rawPost(p, body, signedBy({ iss: "xyne-spaces", kid: "claw-1" }, PRIVATE_PEM, p, body))).toBe(401);
+  });
+
+  it("runs a dispatch from the data plane, building the launch from the connector", async () => {
+    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const base = dispatchBody("u10:echo", "d", { text: "hello" });
+    // Issued credentials win over stored ones; defaults fill only empty fields.
+    const body = JSON.stringify({ ...base, connector: { serverType: "echo", credentials: { opened: { token: "stored" }, inline: { token: "issued" }, defaults: { token: "fallback" } } } });
+    const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
+    expect(status).toBe(200);
+    const result = json["result"] as { content: string };
+    expect(JSON.parse(result.content)).toMatchObject({ text: "hello", token: "issued", leaked: [] });
+  });
+
+  it("lists a connection's tools for the data plane", async () => {
+    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const body = JSON.stringify({ ...dispatchBody("u14:echo", "l", {}), action: "list", tool: "" });
+    const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
+    expect(status).toBe(200);
+    expect((json["result"] as { tools: Array<{ name: string }> }).tools.map((t) => t.name)).toEqual(["echo"]);
+  });
+
+  it("reports a tool that failed as tool-error", async () => {
+    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const body = JSON.stringify({ ...dispatchBody("u11:echo", "e", {}), tool: "nope" });
+    const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
+    expect(status).toBe(502);
+    expect(json).toMatchObject({ ok: false, code: "tool-error", error: "Unknown tool: nope" });
+  });
+
+  it("refuses a dispatch with an unopened credential, a launch of its own, an unknown connector or bad flags", async () => {
+    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const base = dispatchBody("u12:echo", "f", {});
+    for (const bad of [
+      { ...base, connector: { serverType: "echo", credentials: { sealed: "cred-0123456789abcdef" } } },
+      { ...base, session: { ...base.session, launch: { transport: "stdio", cmd: process.execPath, args: [FIXTURE], env: {} } } },
+      { ...base, connector: { serverType: "no-such-connector", credentials: {} } },
+      { ...base, flags: { throttle: "github" } },
+      { ...base, action: "health" },
+    ]) {
+      const body = JSON.stringify(bad);
+      expect(await rawPost(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body))).toBe(400);
+    }
+  });
+
+  it("starts one of our own servers by name from the servers package", async () => {
+    const tools = await mcpExecutor().listTools(req("u8:reddit", "", { serverType: "reddit" }));
+    expect(tools.map((t) => t.name)).toContain("search_reddit");
+  }, 30_000);
+
+  it("runs Claw's own connector tools in the connector-tools server", async () => {
+    const tools = { session: { key: "u13:github::tools", serverType: "github", fingerprint: "" }, connector: { serverType: "github", connectorTools: true, credentials: { inline: { token: "ghp_test" } } }, tool: "", arguments: {}, flags: {} };
+    const listed = await mcpExecutor().listTools(tools);
+    expect(listed.map((t) => t.name)).toEqual(expect.arrayContaining(["upload-pr-attachment", "github-list-stargazers"]));
+    // A tool of another connector isn't served for this one.
+    const wrong = await mcpExecutor().callTool({ ...tools, tool: "slack_find_channel" }).catch((e: unknown) => e);
+    expect(wrong).toMatchObject({ code: "tool-error", message: "Unknown tool: slack_find_channel" });
+  }, 30_000);
+
+  it("reports a failed server start as a service error", async () => {
+    const err = await mcpExecutor().callTool(req("u7:echo", "", { serverType: "echo-missing" })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(McpServiceError);
+    expect((err as InstanceType<typeof McpServiceError>).code).toBe("tool-error");
+  });
+});
+
+describe("AssertionVerifier", () => {
+  it("refuses to run without caller keys", () => {
+    expect(new AssertionVerifier(callerKeysFromEnv({})).configured).toBe(false);
+    expect(new AssertionVerifier(callerKeysFromEnv({ CLAW_SERVICE_PUBLIC_KEYS: "not json" })).configured).toBe(false);
+  });
+
+  it("loads each caller from its own env var and can be narrowed", () => {
+    const keys = JSON.stringify({ k: PUBLIC_PEM });
+    const both = callerKeysFromEnv({ CLAW_SERVICE_PUBLIC_KEYS: keys, CLAW_DATA_PLANE_PUBLIC_KEYS: keys });
+    expect([...both.keys()].sort()).toEqual(["xyne-claw-auth", "xyne-claw-data-plane"]);
+    const planeOnly = callerKeysFromEnv({
+      CLAW_SERVICE_PUBLIC_KEYS: keys,
+      CLAW_DATA_PLANE_PUBLIC_KEYS: keys,
+      MCP_ALLOWED_CALLERS: "xyne-claw-data-plane",
+    });
+    expect([...planeOnly.keys()]).toEqual(["xyne-claw-data-plane"]);
+  });
+});

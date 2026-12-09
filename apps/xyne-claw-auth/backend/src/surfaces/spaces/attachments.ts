@@ -8,7 +8,7 @@ import JSZip from "jszip";
 import { createLogger } from "../../logger.js";
 import { renderAttachmentsToPdf } from "../../lib/result-pdf.js";
 import { renderMarkdownToHtml } from "../../lib/result-html.js";
-import { expandSpacesMentions, resolveUnboundMentions } from "../../lib/mention-transform.js";
+import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { buildSpacesMentionLookups } from "../../lib/mention-lookups.js";
 
 const log = createLogger("spaces-attachments");

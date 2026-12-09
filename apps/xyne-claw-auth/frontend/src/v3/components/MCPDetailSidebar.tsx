@@ -19,6 +19,13 @@ import type { McpServer, UserConnection, HealthResult } from "../../lib/types";
 import { SidePanel } from "./ui/SidePanel";
 import { ServerIcon } from "./ui/ServerIcon";
 import { Badge } from "./ui/Badge";
+import { Switch } from "./ui/Switch";
+import {
+  listConnectionDelegations,
+  setConnectionDelegation,
+  type ConnectionDelegation,
+  type ConnectionFeature,
+} from "../../lib/api";
 
 /* ─────────────────────────────────────────────────────────────────────
  * ExpandingAction — icon-only circle at rest, morphs into a labeled
@@ -100,7 +107,6 @@ const SERVER_AUTHOR_MAP: Record<string, string> = {
   slack:          "Slack",
   figma:          "Figma",
   notion:         "Notion",
-  salesforce:     "Salesforce",
   stripe:         "Stripe",
   bitbucket:      "Atlassian",
   "xyne-spaces":  "Xyne",
@@ -148,6 +154,74 @@ function formatRelativeCheckedAt(ts: number | undefined): string | null {
  * vocabulary: small uppercase captions for section titles, white cards
  * with divide-y between rows, icon + tertiary label + primary value.
  * ───────────────────────────────────────────────────────────────────── */
+
+const DELEGATION_TOGGLES: ReadonlyArray<{ feature: ConnectionFeature; label: string; hint: string }> = [
+  { feature: "whatsapp", label: "Allow on WhatsApp", hint: "Writes you approve from WhatsApp can use this connection." },
+  { feature: "gmail-inbox", label: "Allow for the Gmail inbox", hint: "Claw can watch and read your inbox for proactive suggestions." },
+  { feature: "app-connectors", label: "Allow in apps", hint: "Apps your agents build can call this connection." },
+  {
+    feature: "automation-approve",
+    label: "Let others approve my automations' writes",
+    hint: "People in your workspace can approve writes from automations you own.",
+  },
+];
+
+/**
+ * Where this connection may be used without a browser. Turning one on is signed by this
+ * browser's device (asks for the passkey when it isn't approved); turning it off removes it.
+ */
+function ConnectionDelegations({ userId, serverType }: { userId: string; serverType: string }) {
+  const [delegations, setDelegations] = useState<ConnectionDelegation[] | null>(null);
+  const [busy, setBusy] = useState<ConnectionFeature | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    listConnectionDelegations()
+      .then((list) => { if (!cancelled) setDelegations(list); })
+      .catch(() => { if (!cancelled) setError("Couldn't load these settings."); });
+    return () => { cancelled = true; };
+  }, [serverType]);
+
+  const allowed = (feature: ConnectionFeature) =>
+    (delegations ?? []).some((d) => d.server === serverType && d.feature === feature);
+
+  async function toggle(feature: ConnectionFeature, next: boolean) {
+    setBusy(feature);
+    setError(null);
+    try {
+      await setConnectionDelegation(userId, { server: serverType, feature }, next);
+      setDelegations(await listConnectionDelegations());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't change this setting.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div data-id="mcp-sidebar-delegations">
+      <SectionCaption>Use without this browser</SectionCaption>
+      <MetaCard>
+        {DELEGATION_TOGGLES.filter((t) => t.feature !== "gmail-inbox" || serverType === "google").map((t) => (
+          <div key={t.feature} className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0">
+              <div className="text-[13px] text-xyne-fg-primary">{t.label}</div>
+              <div className="text-[12px] text-xyne-fg-tertiary">{t.hint}</div>
+            </div>
+            <Switch
+              checked={allowed(t.feature)}
+              onChange={(next) => void toggle(t.feature, next)}
+              disabled={delegations === null || busy !== null}
+              ariaLabel={t.label}
+            />
+          </div>
+        ))}
+      </MetaCard>
+      {error && <div className="mt-2 text-[12px] text-xyne-error-fg">{error}</div>}
+    </div>
+  );
+}
 
 function SectionCaption({ children }: { children: React.ReactNode }) {
   return (
@@ -550,6 +624,8 @@ export function MCPDetailSidebar({
               generic metadata dump. Order: Endpoint → Transport →
               Connected (most informative first). Publish status row is
               dropped because the inline pill above already conveys it. */}
+        {connection && <ConnectionDelegations userId={userId} serverType={server.type} />}
+
         <div>
           <SectionCaption>Connection</SectionCaption>
           <MetaCard>

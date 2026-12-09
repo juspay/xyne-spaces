@@ -7,7 +7,7 @@ import {
   sharedProviderCredentialRepository,
   agentProviderCredentialsRepository,
 } from "../repositories/index.js";
-import { getRequesterId, isClawAdmin , requireRequester} from "../middleware/agent-acl.js";
+import { getRequesterId, isClawAdmin, isOrgAdmin, requireRequester } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { encrypt, decrypt } from "../crypto.js";
@@ -25,6 +25,7 @@ import {
 } from "../lib/provider-credential-verify.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
 import { safeFetch } from "../lib/safe-fetch.js";
+import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("settings");
@@ -38,6 +39,13 @@ const GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code";
 const GITHUB_ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
 const DEVICE_CODE_PREFIX = "gh-device-user:";
 const DEVICE_CODE_TTL = 900;
+
+/** The org a user's own provider credentials belong to (they are sealed under it). */
+async function userOrgId(userId: string): Promise<string> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
+  if (!user?.orgId) throw badRequest("No org context");
+  return user.orgId;
+}
 
 // GET /settings/provider-credentials — list user's credentials (without raw keys)
 router.get("/provider-credentials", asyncHandler(async (req: Request, res: Response) => {
@@ -97,10 +105,21 @@ router.put("/provider-credentials/:provider", asyncHandler(async (req: Request<{
     }
   }
 
-  if (apiKey && providerNeedsKey(provider)) {
+  // A custom endpoint needs an admin of the user's org to approve it: saving files the request,
+  // and the key is not sent there (no verification) until it is approved (lib/llm-endpoints.ts).
+  const orgId = await userOrgId(userId);
+  let endpointStatus: LlmEndpointStatus = "approved";
+  if (baseUrl) {
+    const prior = await userProviderCredentialsRepository.findByUserAndProvider(userId, provider);
+    endpointStatus = await requestLlmEndpoint(orgId, provider, baseUrl, authType ?? prior?.authType, userId, await isOrgAdmin(userId, orgId));
+    if (endpointStatus === "rejected") throw badRequest("An org admin rejected this LLM endpoint");
+  }
+
+  if (apiKey && providerNeedsKey(provider) && endpointStatus === "approved") {
     const existing = await userProviderCredentialsRepository.findByUserAndProvider(userId, provider);
     const verification = await verifyProviderCredential(
       {
+        orgId,
         provider,
         apiKey,
         baseUrl: baseUrl ?? existing?.baseUrl ?? null,
@@ -127,6 +146,8 @@ router.put("/provider-credentials/:provider", asyncHandler(async (req: Request<{
     authType: row.authType,
     reasoningEffort: row.reasoningEffort,
     hasApiKey: Boolean(row.encryptedKey),
+    baseUrlStatus: endpointStatus,
+    ...(endpointStatus === "pending" ? { message: "Saved. This endpoint is used once an admin of your org approves it." } : {}),
   });
 }));
 
@@ -151,7 +172,7 @@ router.post("/provider-credentials/:provider/verify", asyncHandler(async (req: R
   const stored = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
   const apiKey = bearerOf(provider, stored);
   const verification = await verifyProviderCredential(
-    { provider, apiKey, baseUrl: cred.baseUrl, authType: cred.authType },
+    { orgId: cred.vaultScope.org, provider, apiKey, baseUrl: cred.baseUrl, authType: cred.authType },
     CONFIG.litellmBaseUrl,
   );
   if (verification.ok) {
@@ -280,7 +301,7 @@ router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Re
 
 router.post("/copilot/github-login", asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
-  const ghRes = await fetch(GITHUB_DEVICE_CODE_URL, {
+  const ghRes = await safeFetch(GITHUB_DEVICE_CODE_URL, {
     method: "POST",
     headers: { Accept: "application/json" },
     body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, scope: "read:user" }),
@@ -315,7 +336,7 @@ router.post("/copilot/github-poll", asyncHandler(async (req: Request, res: Respo
   if (!raw) throw badRequest("No pending login — start again");
   const { device_code } = JSON.parse(raw) as { device_code: string };
 
-  const ghRes = await fetch(GITHUB_ACCESS_TOKEN_URL, {
+  const ghRes = await safeFetch(GITHUB_ACCESS_TOKEN_URL, {
     method: "POST",
     headers: { Accept: "application/json" },
     body: new URLSearchParams({
@@ -419,7 +440,7 @@ router.post("/codex/oauth/exchange", asyncHandler(async (req: Request, res: Resp
   if (!verifier) throw badRequest("PKCE verifier expired — start login again");
   await redis.del(key);
 
-  const tokRes = await fetch(CODEX_TOKEN_URL, {
+  const tokRes = await safeFetch(CODEX_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -474,7 +495,7 @@ router.get("/copilot/models", asyncHandler(async (req: Request, res: Response) =
   // as Bearer for api.githubcopilot.com. GitHub's edge handles session-scoped
   // token derivation server-side. No client-side /copilot_internal/v2/token
   // exchange is needed (and that endpoint 404s for our OAuth scope anyway).
-  const modelsRes = await fetch("https://api.githubcopilot.com/models", {
+  const modelsRes = await safeFetch("https://api.githubcopilot.com/models", {
     headers: {
       Authorization: `Bearer ${githubToken}`,
       "User-Agent": "opencode/0.3.118",
@@ -617,6 +638,12 @@ router.post("/provider-credentials/litellm/models", asyncHandler(async (req: Req
     if (!baseUrl) baseUrl = cred.baseUrl ?? "";
   }
 
+  try {
+    await assertLlmEndpointUsable(await userOrgId(userId), "litellm", baseUrl || null);
+  } catch (err) {
+    if (err instanceof LlmEndpointNotApprovedError) throw badRequest(err.message);
+    throw err;
+  }
   const root = (baseUrl || CONFIG.litellmBaseUrl).replace(/\/+$/, "");
   log.info(`[settings] litellm/models fetching ${root}/v1/models (keyLen=${apiKey.length}, source=${typedKey ? "typed" : "saved-cred"})`);
   const upstream = await safeFetch(
@@ -762,7 +789,7 @@ router.post("/provider-credentials/claude/oauth/exchange", oauthLimiter, async (
     }
     await redis.del(key);
 
-    const tokRes = await fetch(CLAUDE_OAUTH.tokenUrl, {
+    const tokRes = await safeFetch(CLAUDE_OAUTH.tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({

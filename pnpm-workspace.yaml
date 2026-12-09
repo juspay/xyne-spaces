@@ -15,6 +15,7 @@ packages:
   - apps/xyne-claw
   - apps/xyne-claw-auth/backend
   - apps/xyne-claw-auth/frontend
+  - apps/xyne-claw-mcp-service
 
   - packages/shared
   - packages/spec
@@ -28,6 +29,7 @@ packages:
   - packages/cache
   - packages/xyne-claw-shared
   - packages/xyne-spaces-mcp
+  - packages/xyne-claw-mcp-common
 
   - tools/xyne-automation
   - tools/xyne-automation-old

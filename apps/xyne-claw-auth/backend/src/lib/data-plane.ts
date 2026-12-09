@@ -20,6 +20,7 @@
  */
 
 import { internalFetch } from "./safe-fetch.js";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
@@ -32,7 +33,9 @@ import { serviceAuthHeaders } from "./service-assertion.js";
 import { ENCRYPTION_SCOPE_TOKEN_HEADER, MAX_RUN_CREDENTIALS, runEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { ProviderConfig } from "./agent-provider-config.js";
 import { runtimeKey } from "./providers.js";
-import { credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
+import { credentialClaim, credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
+import { mintEncryptionScopeToken } from "./encryption-scope-token.js";
+import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 
 const log = createLogger("data-plane");
 
@@ -305,19 +308,64 @@ export function handOutProviderConfigs(
  * for the same run only. Returns the callee's configs with handles.
  */
 export async function addRunCredentials(sessionId: string, configs: Record<string, ProviderConfig> | undefined): Promise<Record<string, ProviderConfig> | undefined> {
-  const run = await storedRun(sessionId);
-  if (!run?.token) throw new DataPlaneError(409, "no data-plane run for this session");
-  const known = new Set(run.token.creds.map(credentialHandle));
-  const added = credentialsOf([configs]).filter((c) => !known.has(credentialHandle(c)));
-  const creds = [...run.token.creds, ...added].slice(0, MAX_RUN_CREDENTIALS);
-  if (creds.length > run.token.creds.length) {
-    const token = { ...run.token, creds };
+  const creds = await withRunTokenLock(sessionId, async () => {
+    const run = await storedRun(sessionId);
+    if (!run?.token) throw new DataPlaneError(409, "no data-plane run for this session");
+    const known = new Set(run.token.creds.map(credentialHandle));
+    const added = credentialsOf([configs]).filter((c) => !known.has(credentialHandle(c)));
+    const listed = [...run.token.creds, ...added].slice(0, MAX_RUN_CREDENTIALS);
+    if (listed.length > run.token.creds.length) {
+      const token = { ...run.token, creds: listed };
+      const scopeToken = runEncryptionScopeToken(token);
+      if (!scopeToken) throw new DataPlaneError(503, "no scope token for the run");
+      await call("/v1/runs/credentials", { runId: run.runId }, z.unknown(), { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken });
+      await storeRun(sessionId, { ...run, token });
+    }
+    return listed;
+  });
+  return handOutProviderConfigs(configs, creds);
+}
+
+/**
+ * Let a running run's data plane open one more stored credential (an MCP connection its tool
+ * call uses): the token is minted again with it listed and swapped in, for the same run only.
+ * No-op when it is already listed. Serialized per session: two tool calls adding different
+ * credentials at once would otherwise each swap in a token without the other's.
+ */
+export async function listRunCredential(sessionId: string, credential: CredentialScope): Promise<void> {
+  const handle = credentialHandle(credential);
+  const listed = (run: StoredRun | undefined) => run?.token?.creds.some((c) => credentialHandle(c) === handle) ?? false;
+  if (listed(await storedRun(sessionId))) return;
+  await withRunTokenLock(sessionId, async () => {
+    const run = await storedRun(sessionId);
+    if (!run?.token) throw new DataPlaneError(409, "no data-plane run for this session");
+    if (listed(run)) return;
+    if (run.token.creds.length >= MAX_RUN_CREDENTIALS) throw new DataPlaneError(409, `the run already uses ${MAX_RUN_CREDENTIALS} credentials`);
+    const token = { ...run.token, creds: [...run.token.creds, credential] };
     const scopeToken = runEncryptionScopeToken(token);
     if (!scopeToken) throw new DataPlaneError(503, "no scope token for the run");
     await call("/v1/runs/credentials", { runId: run.runId }, z.unknown(), { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken });
     await storeRun(sessionId, { ...run, token });
+  });
+}
+
+const RUN_TOKEN_LOCK_MS = 10_000;
+
+/** Run `fn` holding the session's run-token lock (Redis, so across replicas). */
+async function withRunTokenLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+  const redis = redisService.getConnection();
+  const key = `claw:data-plane-run-lock:${sessionId}`;
+  const holder = randomUUID();
+  const deadline = Date.now() + RUN_TOKEN_LOCK_MS;
+  while ((await redis.set(key, holder, "PX", RUN_TOKEN_LOCK_MS, "NX")) !== "OK") {
+    if (Date.now() > deadline) throw new DataPlaneError(503, "run token busy");
+    await new Promise((r) => setTimeout(r, 50));
   }
-  return handOutProviderConfigs(configs, creds);
+  try {
+    return await fn();
+  } finally {
+    if ((await redis.get(key)) === holder) await redis.del(key);
+  }
 }
 
 interface DataPlaneRunInput {
@@ -465,4 +513,216 @@ export async function copyRefs(transferToken: string, refs: string[]): Promise<{
 /** The texts of `refs` the model wrote in `runId` (lib/reveal-answer.ts); others are left out. */
 export async function revealRefs(runId: string, refs: string[]): Promise<Record<string, string>> {
   return (await call("/v1/refs/reveal", { runId, refs }, z.object({ texts: z.record(z.string(), z.string()) }))).texts;
+}
+
+// ── MCP connections ────────────────────────────────────────────────────────────
+//
+// claw-auth never opens a person's MCP connection (lib/mcp-credential-vault.ts). Whatever it
+// still does with one, it asks the data plane to do, naming the row by its vault scope and
+// passing the person's proof through unread: their browser's device signature, or a
+// delegation they signed for a feature with no browser behind it. The data plane checks the
+// proof, opens the row, refreshes an OAuth token when it is about to expire, and answers with
+// the result only. The scope token names the acting PERSON (whose device signed), never the
+// row's pseudo-owner; for agent, subagent and org rows claw-auth's call vouches that the person
+// may use the row.
+
+/** What a person signed a standing grant for (devices.rs `delegate-connection`). */
+export const CONNECTION_FEATURES = ["whatsapp", "gmail-inbox", "app-connectors", "automation-approve"] as const;
+export type ConnectionFeature = (typeof CONNECTION_FEATURES)[number];
+
+/** The person's approval for one use of a connection. */
+export type ConnectionProof = { deviceSignature: string } | { delegation: { feature: ConnectionFeature } };
+
+/** Whose row a connection list or health check is on, as the browser signs it. */
+export type ConnectionOwner = "user" | "org" | `agent:${string}:${string}` | `subagent:${string}:${string}`;
+
+/** The person acting, and so the scope token's owner. */
+export interface ConnectionActor {
+  orgId: string;
+  userId: string;
+}
+
+const MCP_SCOPE_TOKEN_TTL_SECONDS = 120;
+/** A tool call or a cold server start can take long; the data plane has its own limits. */
+const MCP_TIMEOUT_MS = 10 * 60_000;
+
+/** A scope token for one MCP row, owned by the acting person. */
+function connectionScopeToken(actor: ConnectionActor, credential: CredentialScope): string {
+  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  return mintEncryptionScopeToken({
+    sessionId: `mcp-${randomUUID()}`,
+    orgId: actor.orgId,
+    userId: actor.userId,
+    ops: ["decrypt", "encrypt"],
+    creds: [credential],
+    ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS,
+  });
+}
+
+const McpToolResult = z.object({ content: z.string(), citations: z.array(z.unknown()).optional(), isError: z.boolean().optional() });
+export type McpToolResult = z.infer<typeof McpToolResult>;
+
+/**
+ * An approved write, an app connector's call or a Gmail tool call (POST /v1/mcp/execute).
+ * `dispatch` names the row by handle; the data plane runs `argsJson` (canonical-json.ts), whose
+ * sha256 is what a device signature covers. `conversation`, `agent` and `subagent` go in only
+ * when the person's signature names them.
+ */
+export async function executeApproved(input: {
+  actor: ConnectionActor;
+  credential: CredentialScope;
+  dispatch: DispatchRequest;
+  argsJson: string;
+  proof: ConnectionProof;
+  conversation?: string | undefined;
+  agent?: string | undefined;
+  subagent?: string | undefined;
+}): Promise<McpToolResult> {
+  const body = {
+    credential: credentialClaim(input.credential),
+    dispatch: input.dispatch,
+    argsJson: input.argsJson,
+    proof: input.proof,
+    ...(input.conversation ? { conversation: input.conversation } : {}),
+    ...(input.agent ? { agent: input.agent } : {}),
+    ...(input.subagent ? { subagent: input.subagent } : {}),
+  };
+  const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, input.credential) };
+  return (await call("/v1/mcp/execute", body, z.object({ result: McpToolResult }), headers, MCP_TIMEOUT_MS)).result;
+}
+
+const ToolDescriptorShape = z.object({
+  name: z.string(),
+  description: z.string().catch(""),
+  inputSchema: z.record(z.string(), z.unknown()).catch({}),
+});
+export type DataPlaneToolDescriptor = z.infer<typeof ToolDescriptorShape>;
+
+const ConnectionHealth = z.object({ healthy: z.boolean(), message: z.string(), latencyMs: z.number() });
+export type ConnectionHealth = z.infer<typeof ConnectionHealth>;
+
+/** A stored connection as the data plane starts it: its connector (by handle) and session. */
+export interface ConnectionTarget {
+  connector: DispatchRequest["connector"];
+  session: DispatchRequest["session"];
+}
+
+interface ConnectionInput extends ConnectionTarget {
+  actor: ConnectionActor;
+  credential: CredentialScope;
+  owner: ConnectionOwner;
+  proof: ConnectionProof;
+}
+
+/** A stored connection's tools (POST /v1/mcp/connection, action "list"). */
+export async function connectionTools(input: ConnectionInput): Promise<DataPlaneToolDescriptor[]> {
+  const reply = await connectionCall(input, "list", z.object({ tools: z.array(ToolDescriptorShape) }));
+  return reply.tools;
+}
+
+/** A stored connection's health (POST /v1/mcp/connection, action "health"); `healthTool` unset lists instead. */
+export async function connectionHealth(input: ConnectionInput & { healthTool?: { name: string; params: Record<string, unknown> } | undefined }): Promise<ConnectionHealth> {
+  return connectionCall(input, "health", ConnectionHealth, input.healthTool ? { healthTool: input.healthTool } : {});
+}
+
+async function connectionCall<S extends z.ZodType>(input: ConnectionInput, action: "list" | "health", schema: S, extra: Record<string, unknown> = {}): Promise<z.output<S>> {
+  const body = {
+    credential: credentialClaim(input.credential),
+    connector: input.connector,
+    session: input.session,
+    action,
+    ...extra,
+    proof: input.proof,
+    owner: input.owner,
+  };
+  const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, input.credential) };
+  return call("/v1/mcp/connection", body, schema, headers, MCP_TIMEOUT_MS);
+}
+
+/** One server of a run's tool listing: a stored connection by handle. */
+export interface RunToolsEntry extends ConnectionTarget {
+  key: string;
+  credential: CredentialScope;
+}
+
+const RunToolsList = z.union([
+  z.object({ key: z.string(), tools: z.array(ToolDescriptorShape) }),
+  z.object({ key: z.string(), error: z.string() }),
+]);
+
+/**
+ * A run's tool listing for its stored connections (POST /v1/runs/tools). Each credential must
+ * already be listed in the run's token (listRunCredential). Keyed by entry key; a server that
+ * failed to list comes back as an error string.
+ */
+export async function runTools(sessionId: string, entries: RunToolsEntry[]): Promise<Map<string, DataPlaneToolDescriptor[] | { error: string }>> {
+  const out = new Map<string, DataPlaneToolDescriptor[] | { error: string }>();
+  if (entries.length === 0) return out;
+  const runId = await dataPlaneRunFor(sessionId);
+  if (!runId) throw new DataPlaneError(409, "no data-plane run for this session");
+  const body = {
+    runId,
+    entries: entries.map((e) => ({ key: e.key, credential: credentialClaim(e.credential), connector: e.connector, session: e.session })),
+  };
+  const { lists } = await call("/v1/runs/tools", body, z.object({ lists: z.array(RunToolsList) }), {}, MCP_TIMEOUT_MS);
+  for (const list of lists) out.set(list.key, "tools" in list ? list.tools : { error: list.error });
+  return out;
+}
+
+/**
+ * Re-seal stored rows for another owner in the same org (an agent's self-clone): the vault
+ * opens each under the transfer token's source and seals it for its target, inside the data
+ * plane (paths under creds/mcp/ only). Returns the new ciphertext, or the vault's error, by path.
+ */
+export async function resealCredentials(
+  transferToken: string,
+  items: Array<{ path: string; ciphertext: string }>,
+): Promise<Array<{ path: string; ciphertext: string } | { path: string; error: string }>> {
+  const Item = z.union([z.object({ path: z.string(), ciphertext: z.string().min(1) }), z.object({ path: z.string(), error: z.string() })]);
+  return (await call("/v1/credentials/reseal", { items }, z.object({ items: z.array(Item) }), { "x-claw-transfer-token": transferToken })).items;
+}
+
+/**
+ * A Gmail API request with the person's Google connection (POST /v1/connections/proxy): the data
+ * plane adds the bearer token. Only the Gmail inbox worker, under the person's delegation.
+ */
+export async function proxyConnection(input: {
+  actor: ConnectionActor;
+  credential: CredentialScope;
+  method: "GET" | "POST";
+  url: string;
+  body?: unknown;
+  feature: Extract<ConnectionFeature, "gmail-inbox">;
+}): Promise<{ status: number; body: unknown }> {
+  const body = {
+    credential: credentialClaim(input.credential),
+    method: input.method,
+    url: input.url,
+    ...(input.body !== undefined ? { body: input.body } : {}),
+    proof: { delegation: { feature: input.feature } },
+  };
+  const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, input.credential) };
+  return call("/v1/connections/proxy", body, z.object({ status: z.number(), body: z.unknown() }), headers);
+}
+
+/** Store a person's signed connection delegation (devices.rs `delegate-connection`). */
+export async function delegateConnection(user: ConnectionActor, deviceSignature: string): Promise<Record<string, unknown>> {
+  return deviceCall("delegate-connection", user, { deviceSignature });
+}
+
+/** The person's connection delegations. */
+export async function listConnectionDelegations(user: ConnectionActor): Promise<Record<string, unknown>> {
+  return deviceCall("connection-delegations", user, {});
+}
+
+/** Remove one of the person's connection delegations; removing a grant needs no signature. */
+export async function revokeConnectionDelegation(
+  user: ConnectionActor,
+  grant: { server: string; feature: ConnectionFeature; deviceSignature?: string | undefined },
+): Promise<Record<string, unknown>> {
+  return deviceCall("revoke-connection-delegation", user, {
+    server: grant.server,
+    feature: grant.feature,
+    ...(grant.deviceSignature ? { deviceSignature: grant.deviceSignature } : {}),
+  });
 }

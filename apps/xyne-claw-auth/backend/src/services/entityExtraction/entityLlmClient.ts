@@ -20,6 +20,7 @@ import {
   type LlmClient,
 } from "./pipeline/index.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../../lib/internal-call.js";
+import { internalFetch } from "../../lib/safe-fetch.js";
 
 const logger = createLogger("entity-llm-client", createTraceId());
 
@@ -41,7 +42,7 @@ async function completeViaClaw(messages: ChatMessage[], purpose?: string): Promi
   }
 
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/entity-llm/complete`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
     body: JSON.stringify({ messages, ...(purpose ? { purpose } : {}) }),
