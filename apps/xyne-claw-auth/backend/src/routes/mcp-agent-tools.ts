@@ -18,11 +18,6 @@ export function normToolKey(value: string): string {
   return value.toLowerCase().replace(/_/g, "-");
 }
 
-type KeySet = {
-  exact: Set<string>;
-  norm: Set<string>;
-};
-
 export type AgentToolAllowSet = {
   serverExact: Set<string>;
   serverNorm: Set<string>;

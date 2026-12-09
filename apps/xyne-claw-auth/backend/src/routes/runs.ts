@@ -4,26 +4,21 @@ import { agentRunRepository, agentRepository } from "../repositories/index.js";
 import { getRequesterId, getOrgId, getAgentEditAccess, isClawAdmin , requireRequester} from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { userIdAliasesFor } from "../lib/users-jit.js";
-import { requireStrictS2S } from "../middleware/require-auth.js";
+import { requireAgentRun } from "../middleware/require-auth.js";
 import { renderClaudeCodeJsonl, renderMarkdown, renderClaudeProjectZip, type SessionExportRun } from "../lib/session-export.js";
 import { prisma } from "../db.js";
-import { CONFIG } from "../config.js";
-import { decrypt } from "../crypto.js";
 import { spacesAppFetch } from "../lib/spaces-api.js";
-import { getDmChannelForUserAndApp } from "../lib/spaces-db.js";
+import { getDmChannelForUserAndAgent } from "../lib/spaces-db.js";
 import { gcsService } from "../services/storageService.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
+import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 const log = createLogger("runs");
 
 const router = Router();
-
-function decryptStoredToken(stored: string): string | null {
-  const [ciphertext, iv, authTag] = stored.split(":");
-  if (!ciphertext || !iv || !authTag) return null;
-  return decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey);
-}
+/** Routes a running agent calls for its user; mounted under /internal/runs. */
+const internalRouter = Router();
 
 function truncateForShare(value: string, maxChars: number, note: string): string {
   return value.length <= maxChars ? value : `${value.slice(0, maxChars)}\n\n_${note}_`;
@@ -97,7 +92,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
 //
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
 router.get("/light", asyncHandler(async (req: Request, res: Response) => {
-  const userId = requireRequester(req);
+  requireRequester(req);
   const sinceDaysRaw = typeof req.query["sinceDays"] === "string" ? parseInt(req.query["sinceDays"], 10) : NaN;
   const sinceDays = Number.isFinite(sinceDaysRaw) ? Math.min(Math.max(sinceDaysRaw, 1), 90) : 7;
   const since = new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000);
@@ -135,7 +130,7 @@ router.get("/light", asyncHandler(async (req: Request, res: Response) => {
 //
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
 router.get("/search", asyncHandler(async (req: Request, res: Response) => {
-  const userId = requireRequester(req);
+  requireRequester(req);
   const q = typeof req.query["q"] === "string" ? req.query["q"].trim() : "";
   if (q.length < 2) throw badRequest("q (min 2 chars) is required");
   const agentSlug = typeof req.query["agentSlug"] === "string" ? req.query["agentSlug"] : undefined;
@@ -206,10 +201,8 @@ function parseRunWindowParam(raw: unknown, fallbackMs: number, name: string): Da
 // startedAt index), so it would seq-scan agent_runs. The org is always the
 // requester's server-derived org.
 //
-// The router mount supplies only requireAuth + allowReadAccessToken("runs:read")
-// — no admin gate — and that read token grants any CLI/service bearer access to
-// every GET on this router. So nothing is assumed from the mount: each
-// elevation below is re-checked here.
+// The router mount supplies only requireAuth — no admin gate. So nothing is
+// assumed from the mount: each elevation below is re-checked here.
 //
 // Must be declared BEFORE /:sessionId, or Express matches "paged" as a
 // sessionId and this route becomes unreachable.
@@ -339,20 +332,18 @@ router.get("/paged", asyncHandler(async (req: Request, res: Response) => {
   ok(res, page.rows, { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
 }));
 
-// GET /runs/by-agent/:slug — cross-user run history for one agent.
+// GET /internal/runs/by-agent/:slug — cross-user run history for one agent.
 //
-// Powers the `get-agent-runs` system tool. S2S-gated so it's only reachable
-// from inside the cluster (claw-pod custom tools call it with the shared
-// x-s2s-key), not from public clients. No per-user auth — any agent can ask
-// about any agent's run history, by design (stats are openly inspectable).
+// Powers the `get-agent-runs` system tool, so only a running agent may call it
+// (runtime assertion + run token, requireAgentRun). The agent is looked up in
+// the run's user's org. Any agent in that org may ask about any other agent's
+// run history, by design (stats are openly inspectable).
 //
 // Query params:
 //   - sinceDays: 1-365, defaults 30
 //   - limit: 1-200, defaults 50
 //   - status: optional filter (running / completed / failed / cancelled)
-//
-// Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/by-agent/:slug", requireStrictS2S, async (req: Request<{ slug: string }>, res: Response) => {
+internalRouter.get("/by-agent/:slug", requireAgentRun, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const slug = req.params.slug;
     if (!slug || typeof slug !== "string") {
@@ -366,23 +357,12 @@ router.get("/by-agent/:slug", requireStrictS2S, async (req: Request<{ slug: stri
       ? Math.min(Math.max(parseInt(req.query["limit"], 10) || 50, 1), 200)
       : 50;
     const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
+    // requireAgentRun named the run's user; the org is theirs.
     const requesterId = getRequesterId(req);
-    let orgId = getOrgId(req)
+    const orgId = getOrgId(req)
       ?? (requesterId
         ? (await prisma.user.findUnique({ where: { id: requesterId }, select: { orgId: true } }))?.orgId
         : undefined);
-    // S2S-key-only callers (the runtime's get-agent-runs tool sends no
-    // x-user-id) have no derivable org — resolve the agent by slug with the
-    // single-match-or-fail rule instead (loud 404 on cross-org ambiguity),
-    // same pattern as GET /agents/:slug.
-    if (!orgId) {
-      const matches = await prisma.agent.findMany({ where: { slug }, select: { orgId: true }, take: 2 });
-      if (matches.length === 1) {
-        orgId = matches[0]!.orgId;
-      } else if (matches.length > 1) {
-        log.error(`[runs/by-agent] ambiguous slug across orgs; refusing (slug=${slug})`);
-      }
-    }
     if (!orgId) {
       log.warn(`[runs/by-agent] orgId is required requesterId=${requesterId ?? "none"} slug=${slug}`);
       res.status(400).json({ success: false, error: "orgId is required" });
@@ -594,32 +574,25 @@ router.post("/:sessionId/share", async (req: Request<{ sessionId: string }>, res
     const agent = await prisma.agent.findUnique({
       where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
       select: {
+        id: true,
         name: true,
-        spacesAppToken: true,
-        spacesAppUserId: true,
         spacesAppId: true,
       },
     });
-    if (!agent?.spacesAppToken || !agent.spacesAppUserId || !agent.spacesAppId) {
+    // The run carries no Spaces workspace: post in the agent's only workspace.
+    const bot: BotRef | null = agent ? { clawAgentId: agent.id, workspaceId: null } : null;
+    const botAuth = bot ? await getAgentBotAuth(bot.clawAgentId, bot.workspaceId) : null;
+    if (!agent || !bot || !botAuth || !agent.spacesAppId) {
       res.status(409).json({
         success: false,
-        error: `Agent "${run.agentSlug}" has no Xyne Spaces app identity`,
-      });
-      return;
-    }
-
-    const appToken = decryptStoredToken(agent.spacesAppToken);
-    if (!appToken) {
-      res.status(409).json({
-        success: false,
-        error: `Agent "${run.agentSlug}" has an invalid Xyne Spaces app identity`,
+        error: `Agent "${run.agentSlug}" is not added to a single Xyne Spaces workspace`,
       });
       return;
     }
 
     let targetChannelId = channelId;
     if (!targetChannelId && deliverTo === "dm") {
-      targetChannelId = await getDmChannelForUserAndApp(requesterId, agent.spacesAppId) ?? undefined;
+      targetChannelId = await getDmChannelForUserAndAgent(requesterId, agent.id) ?? undefined;
       if (!targetChannelId) {
         res.status(409).json({
           success: false,
@@ -640,9 +613,9 @@ router.post("/:sessionId/share", async (req: Request<{ sessionId: string }>, res
     const postResult = (await spacesAppFetch("/chat/postMessage", {
       channelId: targetChannelId,
       markdownText,
-      userId: agent.spacesAppUserId,
+      userId: botAuth.botUserId,
       metadata: { contentFormat: "markdown" },
-    }, appToken)) as { conversationId?: string; messageId?: string };
+    }, bot)) as { conversationId?: string; messageId?: string };
     const newConversationId = postResult.conversationId;
     const messageId = postResult.messageId;
     if (!newConversationId || !messageId) {
@@ -766,3 +739,4 @@ router.post("/:sessionId/rate", async (req: Request<{ sessionId: string }>, res:
 });
 
 export const runsRouter = router;
+export const runsInternalRouter = internalRouter;

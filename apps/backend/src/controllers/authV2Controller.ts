@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { revokeClawDevices } from '@/services/clawAgentService';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { signPendingAuthToken, verifyPendingAuthToken } from '@/utils/pendingAuthToken';
 import { logger } from '../utils/logger';
@@ -1337,6 +1338,10 @@ export class AuthV2Controller {
       if (input.user && sessionId) {
         logger.info(`[${requestId}] Ending auth session for user ${input.user.email}`);
         trackLogout(input, input.user.id, sessionId, 'USER_LOGOUT');
+        // Claw device keys approved with the user's passkey stop working too.
+        await revokeClawDevices(input.user.id, input.user.workspaceId).catch((err) =>
+          logger.warn(`[${requestId}] Claw device revoke failed`, { error: err instanceof Error ? err.message : String(err) })
+        );
       }
 
       // Revoke the device's org-scoped auth session (by sid and/or member + device) and clear xs.

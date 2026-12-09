@@ -120,6 +120,7 @@ import { buddy } from '../../Assistant/buddy';
 import { ASSISTANT_PANEL_ATTR } from '../../Assistant/buddy/constants';
 import { tryBuddy } from '../../Assistant/buddy/tryBuddy';
 import { useFlowActionComplete } from '../../../hooks/useFlowActionComplete';
+import { resendFailedTurn } from './utils/resendFailedTurn';
 import {
   buildXyneAIStreamThreadId,
   getChannelIdFromStreamThreadId,
@@ -2861,6 +2862,19 @@ const XyneAISidebar = ({
                                     onRegenerate={
                                       !isLegacyConversation && isLatestBotMessage
                                         ? () => void handleRegenerate()
+                                        : undefined
+                                    }
+                                    onApproveAndResend={
+                                      message.errorInfo?.code === 'CLAW_DEVICE_REQUIRED' &&
+                                      isLatestBotMessage &&
+                                      !isActiveSessionStreaming
+                                        ? () =>
+                                            resendFailedTurn(
+                                              messages,
+                                              setMessages,
+                                              submitQuery,
+                                              message.id,
+                                            )
                                         : undefined
                                     }
                                     onEditSubmit={

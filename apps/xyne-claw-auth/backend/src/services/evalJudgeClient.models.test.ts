@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+vi.mock("../lib/internal-call.js", () => ({ serviceCallsConfigured: () => true, runtimeAuthHeaders: (method: string) => ({ "x-service-assertion": `test:xyne-claw:${method}` }) }));
 
 vi.mock("../config.js", () => ({
-  CONFIG: { xyneClawUrl: "http://claw.test", xyneClawS2sKey: "s2s-test-key" },
+  CONFIG: { xyneClawUrl: "http://claw.test" },
 }));
 
 import { listEvalModels } from "./evalJudgeClient.js";

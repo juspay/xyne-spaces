@@ -43,11 +43,9 @@ const ALLOW: readonly Rule[] = [
   ...mount('/memory'),
   ...mount('/knowledge-base'),
 
-  // Runs: history, and control of the caller's own runs. Starting a run goes
-  // through the typed `/claw/runs` and `/claw/runs/stream` routes instead.
+  // Runs: history of the caller's runs. The SDK can't start one: a run needs a
+  // passkey-approved browser (or a scheduled job's delegation).
   ...mount('/runs'),
-  rule('/run/:sessionId/cancel', ['POST']),
-  rule('/run/:sessionId/interrupt-with-reply', ['POST']),
   rule('/run/stream/cancel', ['POST']),
 
   // Chat (includes chat projects, attachments and the /live rejoin stream).

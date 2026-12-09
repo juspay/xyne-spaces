@@ -1,9 +1,12 @@
 import { ConnectionState, type Room } from 'livekit-client';
+import { isVoiceAgentIdentity } from '@xyne/shared';
+
+export { isVoiceAgentIdentity };
 
 export const AGENT_LEFT_CONFIRM_DELAY_MS = 2000;
 
 export function isTranscriptionAgentIdentity(identity: string): boolean {
-  return identity.startsWith('agent-');
+  return identity.startsWith('agent-') && !isVoiceAgentIdentity(identity);
 }
 
 /**

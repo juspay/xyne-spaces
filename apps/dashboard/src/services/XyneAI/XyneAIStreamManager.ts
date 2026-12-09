@@ -1381,6 +1381,8 @@ class XyneAIStreamManager {
       },
     };
 
+    // The worker signs the run with this browser's Claw device. Sending never asks for the
+    // passkey: without an approved device the turn fails with the card that approves it.
     this.postStartStream(message);
 
     // Note: The worker will handle the streaming and send messages back

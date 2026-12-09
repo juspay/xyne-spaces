@@ -175,7 +175,10 @@ class TranscriptionAgentController {
         return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
-      const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
+      // Xyne Colleague's dispatches get the call key on its own pinned key (role voice-agent).
+      const encryption = (await redisService.agentDispatchRole(dispatchId)) === 'voice-agent'
+        ? await callEncryptionService.credentialsForVoiceAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion)
+        : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
         return { status: 200, body: { success: true, encrypted: false } };

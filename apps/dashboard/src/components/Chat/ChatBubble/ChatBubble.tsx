@@ -19,6 +19,8 @@ import {
   type MessageHoverToolbarActions,
 } from '../HoverActionsToolbar/messageHoverActionsRegistry';
 import { useAuthContext } from '../../../providers/AuthProvider';
+import { ClawDeviceApproval } from '../../ClawDeviceApproval/ClawDeviceApproval';
+import { clawApprovalFor, startAfterApproval } from '../../../services/claw/clawAgentApproval';
 import { ChatInput } from '../ChatInput';
 import { usePin } from '../../../hooks/usePin';
 import { useMessageEdit } from '../../../providers/EditProvider';
@@ -33,6 +35,7 @@ import {
   parsePreviewMd,
   isDeskChannelType,
   resolveConversationAnchorType,
+  UserType,
   type ConversationAnchorType,
 } from '@xyne/shared';
 import { mutators } from '../../../zero/mutators';
@@ -1051,15 +1054,28 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
         conversationId={messageConversationId}
       />
     ) : null;
+  // A Claw agent's "passkey required" reply to this user's mention: set up the passkey and start
+  // it. Only from an agent (Spaces makes AGENT users only for Claw principals): another app's
+  // message can't put a Claw passkey prompt in front of the user.
+  const clawApproval =
+    sender?.userType === UserType.AGENT ? clawApprovalFor(metadata, user?.id) : undefined;
+  const clawApprovalButton = clawApproval ? (
+    <ClawDeviceApproval
+      label='Set up passkey and run'
+      doneText='Approved. The agent is picking up your message.'
+      onApproved={() => startAfterApproval(clawApproval)}
+    />
+  ) : null;
   const textTrailer =
     // Disabled (LLM)
     // afterTextContent !== undefined || messageTags || intentCallCard ? (
-    afterTextContent !== undefined || intentCallCard ? (
+    afterTextContent !== undefined || intentCallCard || clawApprovalButton ? (
       <>
         {afterTextContent}
         {/* Disabled (LLM) */}
         {/* {messageTags} */}
         {intentCallCard}
+        {clawApprovalButton}
       </>
     ) : undefined;
 

@@ -19,7 +19,7 @@
 
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { prisma } from "../db.js";
-import { encrypt, decrypt } from "../crypto.js";
+import { encrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { syncToolsForServer } from "../tool-sync.js";
 import { evictSession } from "../mcp/runner.js";

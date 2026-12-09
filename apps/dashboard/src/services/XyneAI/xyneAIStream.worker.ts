@@ -1,6 +1,16 @@
+import { z } from 'zod';
 import type { DesignSelectionPayload } from '../../components/AIScreen/Workspace/design/designStudioContext';
 import type { PageSelectionPayload } from '../../components/AIScreen/Workspace/pageSelectionContext';
 import type { ApprovedActionPayload } from '../../components/Chat/XyneAISidebar/utils/XyneAITypes';
+import { CLAW_API_BASE } from '../claw/clawRequest';
+import {
+  checkCitations,
+  ToolCard,
+  TransitAnswer,
+  TransitReader,
+  transitHeaders,
+} from '../../../../../packages/xyne-claw-shared/browser/transit';
+import { runSignatureHeaders } from '../../../../../packages/xyne-claw-shared/browser/device';
 /**
  * Web Worker for XyneAI Streaming
  * Runs API calls on a separate thread to avoid blocking the main UI thread
@@ -183,6 +193,68 @@ const reportWorkerError = (message: string, value: unknown): void => {
   self.postMessage(logMessage);
 };
 
+/** The Claw transit events the worker reads (Spaces' /xyne-ai stream). */
+const TransitMeta = z.object({
+  type: z.literal('transit_meta'),
+  agentSlug: z.string(),
+  conversationId: z.string(),
+});
+const SealedDelta = z.object({
+  type: z.enum(['delta', 'reasoning_delta']),
+  content: z.string().optional(),
+  reasoningDelta: z.string().optional(),
+  partId: z.string().optional(),
+});
+const ToolCardEvent = z.object({ type: z.literal('tool_invocation'), toolInvocation: ToolCard });
+const Complete = TransitAnswer.extend({ type: z.literal('complete') });
+
+/**
+ * One event of a Claw transit run, readable: an `ENC:s1` delta decrypted, markers in tool cards
+ * and the final answer opened, the answer's citations checked against this turn's cards and the
+ * run's tokens. On a failure the event goes on as it came.
+ */
+async function openTransitEvent(
+  reader: TransitReader,
+  conversationId: string,
+  cards: Array<{ result?: unknown }>,
+  data: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  try {
+    const delta = SealedDelta.safeParse(data).data;
+    if (delta) {
+      const field = delta.type === 'delta' ? 'content' : 'reasoningDelta';
+      const sealed = delta[field];
+      if (!sealed?.startsWith('ENC:s1|')) return data;
+      return {
+        ...data,
+        [field]: await reader.text(
+          sealed,
+          delta.partId,
+          delta.type === 'delta' ? 'text' : 'reasoning',
+        ),
+      };
+    }
+    if (!JSON.stringify(data).includes('⟦ref:')) return data;
+    const opened = await reader.openMarkers(conversationId, data);
+    const card = ToolCardEvent.safeParse(opened).data;
+    if (card) cards.push(card.toolInvocation);
+    const done = Complete.safeParse(opened).data;
+    return done
+      ? { ...opened, content: checkCitations(done.content, cards, done.citationTokens) }
+      : opened;
+  } catch (err) {
+    reportWorkerError('[XyneAIWorker] transit event not opened', err);
+    return data;
+  }
+}
+
+/**
+ * This browser has no approved Claw device (passkey cancelled, or no passkeys here). The tag at
+ * the start is what the turn card looks for (askAIErrorMapping: CLAW_DEVICE_REQUIRED) to offer
+ * approving the browser and sending again.
+ */
+const CLAW_DEVICE_REQUIRED = "claw-device-required: This browser isn't approved to use Claw yet.";
+
 /**
  * Execute a streaming request
  */
@@ -195,6 +267,20 @@ async function executeStream(
   activeStreams.set(streamId, abortController);
 
   try {
+    // Claw transit: this browser's key asks for a reply only it can read, and its device signs
+    // the run (Claw's conversation id is the session id). Events are opened below, in order.
+    const transitKeyHeader: Record<string, string> = await transitHeaders().catch(() => ({}));
+    // A new chat has no session yet: name it here (as Spaces would, clawAgentService), so the
+    // signature below is for the conversation the run actually starts in.
+    const sessionId = requestBody.sessionId?.trim() || `chat-${crypto.randomUUID()}`;
+    // Required: a browser without an approved device can't start a run. The turn then fails
+    // with the card that approves it (ClawDeviceApproval).
+    const deviceHeader = await runSignatureHeaders(
+      sessionId,
+      transitKeyHeader['x-claw-transit-key'],
+    ).catch(() => {
+      throw new Error(CLAW_DEVICE_REQUIRED);
+    });
     // eslint-disable-next-line local-rules/no-fetch-use-axios
     const response = await fetch(url, {
       method: 'POST',
@@ -202,6 +288,8 @@ async function executeStream(
         // eslint-disable-next-line @typescript-eslint/naming-convention
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
+        ...transitKeyHeader,
+        ...deviceHeader,
       },
       credentials: 'include',
       // eslint-disable-next-line @typescript-eslint/naming-convention
@@ -221,7 +309,7 @@ async function executeStream(
             attached_context: requestBody.attachedContext,
           }),
         conversation_id: requestBody.conversationId,
-        session_id: requestBody.sessionId,
+        session_id: sessionId,
         web_search_enabled: requestBody.webSearchEnabled,
         deep_research_enabled: requestBody.deepResearchEnabled ?? false,
         create_canvas_enabled: requestBody.createCanvasEnabled ?? false,
@@ -307,6 +395,8 @@ async function executeStream(
     }
 
     let buffer = '';
+    let transit: { reader: TransitReader; conversationId: string } | undefined;
+    const transitCards: Array<{ result?: unknown }> = [];
 
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, no-constant-condition
     while (true) {
@@ -329,10 +419,29 @@ async function executeStream(
             const parsed: unknown = JSON.parse(line.slice(6));
             if (typeof parsed !== 'object' || parsed === null) continue;
 
-            const data = parsed as Record<string, unknown>;
+            let data = parsed as Record<string, unknown>;
 
             // Ignore heartbeat pings sent to keep the connection alive
             if (data['type'] === 'ping') continue;
+
+            if (data['type'] === 'transit_meta') {
+              const meta = TransitMeta.safeParse(data).data;
+              if (meta) {
+                const base = `${CLAW_API_BASE}/api/v1/agent-chat/${encodeURIComponent(meta.agentSlug)}/chat`;
+                transit = {
+                  reader: new TransitReader(base, {}),
+                  conversationId: meta.conversationId,
+                };
+              }
+              continue;
+            }
+            if (transit)
+              data = await openTransitEvent(
+                transit.reader,
+                transit.conversationId,
+                transitCards,
+                data,
+              );
 
             // Send chunk to main thread
             const message: WorkerStreamChunkMessage = {

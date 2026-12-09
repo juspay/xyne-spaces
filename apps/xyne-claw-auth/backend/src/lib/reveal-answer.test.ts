@@ -1,0 +1,134 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const revealRefs = vi.fn();
+const dataPlaneRunFor = vi.fn();
+const takeUnfinished = vi.fn(async () => []);
+const isTransitRun = vi.fn(async () => false);
+vi.mock("./data-plane.js", () => ({ revealRefs, dataPlaneRunFor, isTransitRun }));
+vi.mock("./data-plane-reply.js", () => ({ takeUnfinished }));
+vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
+
+const { revealAnswer, revealAnswerBody, revealProgressBody, finishAnswer } = await import("./reveal-answer.js");
+
+const A = "r_00000000000000000000000a";
+const T = "r_00000000000000000000000b";
+const m = (id: string) => `⟦ref:${id}⟧`;
+
+beforeEach(() => {
+  revealRefs.mockReset();
+  takeUnfinished.mockClear();
+  dataPlaneRunFor.mockReset().mockResolvedValue("run_1");
+});
+
+describe("revealAnswer", () => {
+  it("fills the answer and the parts from the session's run; what isn't revealed stays a marker", async () => {
+    revealRefs.mockResolvedValue({ [A]: "The answer" });
+    const out = await revealAnswer("sess-1", {
+      sessionId: "sess-1",
+      status: "completed",
+      result: `${m(A)}\n\n— done`,
+      parts: [{ type: "text", id: "1:0", text: m(A) }, { type: "tool", id: "t1" }],
+      quoted: m(T),
+    });
+    expect(revealRefs).toHaveBeenCalledWith("run_1", [A, T]);
+    expect(out).toEqual({
+      sessionId: "sess-1",
+      status: "completed",
+      result: "The answer\n\n— done",
+      parts: [{ type: "text", id: "1:0", text: "The answer" }, { type: "tool", id: "t1" }],
+      quoted: m(T),
+    });
+  });
+
+  it("leaves a payload without markers alone and doesn't call the data plane", async () => {
+    const payload = { sessionId: "s", result: "plain" };
+    expect(await revealAnswer("s", payload)).toBe(payload);
+    expect(dataPlaneRunFor).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 on a result route when the data plane fails, so the runtime retries", async () => {
+    revealRefs.mockRejectedValue(new Error("down"));
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+    const next = vi.fn();
+    await revealAnswerBody({ body: { sessionId: "s", result: m(A) }, params: {} } as never, res as never, next);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+describe("revealProgressBody", () => {
+  it("fills the tool card's arguments and result; nothing else in the body", async () => {
+    revealRefs.mockResolvedValue({ [A]: "login bug", [T]: "PROJ-1 broken" });
+    const body = { sessionId: "s", toolLabel: m(A), toolInvocation: { toolName: "jira__search", args: { query: m(A), limit: 5 }, result: m(T) } };
+    const next = vi.fn();
+    await revealProgressBody({ body } as never, {} as never, next);
+    expect(body.toolInvocation).toEqual({ toolName: "jira__search", args: { query: "login bug", limit: 5 }, result: "PROJ-1 broken" });
+    expect(body.toolLabel).toBe(m(A));
+    expect(next).toHaveBeenCalled();
+  });
+
+  it("never holds progress up: on a data-plane failure the card keeps its markers", async () => {
+    revealRefs.mockRejectedValue(new Error("down"));
+    const card = { toolName: "x", result: m(T) };
+    const body = { sessionId: "s", toolInvocation: card };
+    const next = vi.fn();
+    await revealProgressBody({ body } as never, {} as never, next);
+    expect(body.toolInvocation).toEqual(card);
+    expect(next).toHaveBeenCalled();
+  });
+});
+
+describe("finishAnswer", () => {
+  it("checks the filled answer's citations against the filled cards and the session's tokens", async () => {
+    revealRefs.mockResolvedValue({ [A]: "Login breaks [clf-call_1#1], fixed in [clf-old#2], see [clf-made_up#9].", [T]: "[clf-call_1#1] PROJ-1 broken" });
+    const out = await finishAnswer("s", {
+      sessionId: "s",
+      result: m(A),
+      parts: [{ type: "text", id: "1:0", text: m(A) }, { type: "tool", id: "t1" }],
+      toolInvocations: [{ toolName: "jira__search", result: m(T) }],
+      citationTokens: ["[clf-old#2]"],
+    });
+    expect(out.result).toBe("Login breaks [clf-call_1#1], fixed in [clf-old#2], see.");
+    expect(out.parts[0]).toEqual({ type: "text", id: "1:0", text: out.result });
+    expect(out.parts[1]).toEqual({ type: "tool", id: "t1" });
+  });
+
+  it("leaves a result without citationTokens as the runtime sent it", async () => {
+    const payload = { sessionId: "s", result: "see [clf-made_up#9]" };
+    expect(await finishAnswer("s", payload)).toBe(payload);
+  });
+});
+
+describe("a stopped run's answer", () => {
+  it("keeps the words the user saw for the block that never finished", async () => {
+    revealRefs.mockResolvedValue({ [A]: "First paragraph.", [T]: "Half of a sen" });
+    takeUnfinished.mockResolvedValueOnce([{ kind: "reasoning", partId: "2:0", text: "thinking" }, { kind: "text", partId: "2:1", text: m(T) }] as never);
+    const out = await finishAnswer("s", { sessionId: "s", status: "cancelled", result: m(A), parts: [{ type: "text", id: "1:0", text: m(A) }] });
+    expect(out.result).toBe("First paragraph.\n\nHalf of a sen");
+    expect(out.parts).toEqual([
+      { type: "text", id: "1:0", text: "First paragraph." },
+      { type: "reasoning", id: "2:0", text: "thinking" },
+      { type: "text", id: "2:1", text: "Half of a sen" },
+    ]);
+  });
+
+  it("is untouched for a completed run", async () => {
+    const payload = { sessionId: "s", status: "completed", result: "done" };
+    expect(await finishAnswer("s", payload)).toBe(payload);
+    expect(takeUnfinished).not.toHaveBeenCalled();
+  });
+});
+
+describe("a transit run", () => {
+  it("keeps its answer and cards as markers for the browser to open", async () => {
+    isTransitRun.mockResolvedValue(true as never);
+    const payload = { sessionId: "s", status: "completed", result: m(A), citationTokens: [] };
+    expect(await finishAnswer("s", payload)).toBe(payload);
+    const card = { toolInvocation: { result: m(T) }, sessionId: "s" };
+    const next = vi.fn();
+    await revealProgressBody({ body: card } as never, {} as never, next);
+    expect(card.toolInvocation).toEqual({ result: m(T) });
+    expect(revealRefs).not.toHaveBeenCalled();
+    isTransitRun.mockResolvedValue(false as never);
+  });
+});

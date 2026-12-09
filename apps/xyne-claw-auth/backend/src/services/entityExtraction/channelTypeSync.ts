@@ -76,14 +76,6 @@ export async function channelTypeDefs(
   return live.map((t) => ({ name: t.name, rule: t.rule, examples: t.examples }));
 }
 
-/** Names only — the search-filter projection. */
-export async function channelTypeNames(
-  workspaceId: string,
-  channelId: string,
-): Promise<string[]> {
-  return (await channelTypeDefs(workspaceId, channelId)).map((t) => t.name);
-}
-
 /**
  * Recompute and push the channel's type set to Vespa. Never throws — callers
  * are mid-approval and the Postgres write has already committed.

@@ -1,9 +1,6 @@
 import { agentProviderCredentialsRepository, sharedProviderCredentialRepository, userProviderCredentialsRepository } from "../repositories/index.js";
 import { errMsg } from "./errors.js";
-import { decrypt } from "../crypto.js";
-import { CONFIG } from "../config.js";
-import { extractCodexBearer } from "./codex-creds.js";
-import { extractClaudeBearer } from "./claude-creds.js";
+import { openProviderKey, type CredentialScope } from "./provider-credential-vault.js";
 import { getValidClaudeBearer } from "./claude-oauth-refresh.js";
 import { getValidCodexBearer } from "./codex-oauth-refresh.js";
 import { createLogger } from "../logger.js";
@@ -13,6 +10,9 @@ const log = createLogger("agent-provider-config");
 export interface ProviderConfig {
   apiKey: string;
   model: string;
+  /** The stored credential's vault scope: a run lists it in its token, and claw gets its
+   *  handle in place of the key (data-plane.ts). Absent for keys not stored here. */
+  credential?: CredentialScope;
   baseUrl?: string;
   authType?: string;
   reasoningEffort?: string;
@@ -158,8 +158,7 @@ export function resolveSubagentProviderMode(config?: unknown): SubagentProviderM
 
 export type CredRow = {
   encryptedKey: string | null;
-  iv: string | null;
-  authTag: string | null;
+  vaultScope: CredentialScope;
   model: string | null;
   baseUrl: string | null;
   authType: string | null;
@@ -173,27 +172,27 @@ export type CredRow = {
  * rows keep the per-agent key/write-back. Used by every agent-cred refresh
  * site (this file, webhook.ts, agent-chat.ts) so the target logic can't drift.
  */
-type CredBundleRow = { encryptedKey: string | null; iv: string | null; authTag: string | null; authType: string | null };
+type CredBundleRow = { encryptedKey: string | null; authType: string | null; vaultScope: CredentialScope };
 
 export function agentCredRefreshTarget(
   agentId: string,
   provider: string,
   row: { sharedCredentialId?: string | null },
-): { credKey: string; persist: (enc: { encryptedKey: string; iv: string; authTag: string }) => Promise<void>; reload: () => Promise<CredBundleRow | null> } {
+): { credKey: string; persist: (bundle: string) => Promise<void>; reload: () => Promise<CredBundleRow | null> } {
   const sharedId = row.sharedCredentialId;
   if (sharedId) {
     return {
       credKey: `shared:${sharedId}:${provider}`,
-      persist: async (enc) => {
-        await sharedProviderCredentialRepository.persistBundle(sharedId, enc);
+      persist: async (bundle) => {
+        await sharedProviderCredentialRepository.persistBundle(sharedId, bundle);
       },
       reload: () => sharedProviderCredentialRepository.findById(sharedId),
     };
   }
   return {
     credKey: `agent:${agentId}:${provider}`,
-    persist: async (enc) => {
-      await agentProviderCredentialsRepository.upsert(agentId, provider, enc);
+    persist: async (bundle) => {
+      await agentProviderCredentialsRepository.upsert(agentId, provider, {}, bundle);
     },
     reload: () => agentProviderCredentialsRepository.findByAgentAndProvider(agentId, provider),
   };
@@ -208,41 +207,37 @@ export function userCredRefreshTarget(
   userId: string,
   provider: string,
   row: { sharedCredentialId?: string | null },
-): { credKey: string; persist: (enc: { encryptedKey: string; iv: string; authTag: string }) => Promise<void>; reload: () => Promise<CredBundleRow | null> } {
+): { credKey: string; persist: (bundle: string) => Promise<void>; reload: () => Promise<CredBundleRow | null> } {
   const sharedId = row.sharedCredentialId;
   if (sharedId) {
     return {
       credKey: `shared:${sharedId}:${provider}`,
-      persist: async (enc) => {
-        await sharedProviderCredentialRepository.persistBundle(sharedId, enc);
+      persist: async (bundle) => {
+        await sharedProviderCredentialRepository.persistBundle(sharedId, bundle);
       },
       reload: () => sharedProviderCredentialRepository.findById(sharedId),
     };
   }
   return {
     credKey: `user:${userId}:${provider}`,
-    persist: async (enc) => {
-      await userProviderCredentialsRepository.upsert(userId, provider, enc);
+    persist: async (bundle) => {
+      await userProviderCredentialsRepository.upsert(userId, provider, {}, bundle);
     },
     reload: () => userProviderCredentialsRepository.findByUserAndProvider(userId, provider),
   };
 }
 
 /**
- * Decrypt + shape one credential row into a ProviderConfig (null on failure).
+ * Open (vault) + shape one credential row into a ProviderConfig (null on failure).
  * SINGLE SOURCE OF TRUTH for per-provider default models + OAuth-bundle
  * extraction — imported by webhook / agent-chat / flow-action so a provider's
  * default model lives in ONE place (they previously drifted).
  */
-export function buildProviderConfig(provider: string, row: CredRow): ProviderConfig | null {
-  if (!row.encryptedKey || !row.iv || !row.authTag) return null;
+export async function buildProviderConfig(provider: string, row: CredRow): Promise<ProviderConfig | null> {
+  if (!row.encryptedKey) return null;
   try {
-    const decrypted = decrypt(row.encryptedKey, row.iv, row.authTag, CONFIG.encryptionKey);
-    // Codex & Claude OAuth-mode store a JSON bundle; pull the bare access_token.
-    const apiKey =
-      provider === "codex" ? extractCodexBearer(decrypted) :
-      provider === "claude" ? extractClaudeBearer(decrypted) :
-      decrypted;
+    // Codex & Claude OAuth-mode store a JSON bundle; this is the bare access_token.
+    const apiKey = await openProviderKey(provider, { vaultScope: row.vaultScope, encryptedKey: row.encryptedKey });
     // Keep in sync with defaultModelForProvider() in services/providerCredentials.ts,
     // which documents the measured ok-rates behind these choices. A stale id here
     // fails silently — ~300ms error, read as an empty completion, fallback to
@@ -261,13 +256,14 @@ export function buildProviderConfig(provider: string, row: CredRow): ProviderCon
       "claude-opus-4-8";
     return {
       apiKey,
+      credential: row.vaultScope,
       model: row.model ?? defaultModel,
       ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}),
       ...(row.authType ? { authType: row.authType } : {}),
       ...(row.reasoningEffort ? { reasoningEffort: row.reasoningEffort } : {}),
     };
   } catch (err) {
-    log.error(`Failed to decrypt ${provider} key for agent`, { error: errMsg(err) });
+    log.error(`Failed to open ${provider} key for agent`, { error: errMsg(err) });
     return null;
   }
 }
@@ -339,7 +335,7 @@ export async function resolveAgentProviderConfigs(
 
   const providerConfigs: Record<string, ProviderConfig> = {};
   for (const [provider, row] of agentCredsByProvider) {
-    const built = buildProviderConfig(provider, row);
+    const built = await buildProviderConfig(provider, row);
     if (built) providerConfigs[provider] = built;
   }
   applyFastModeModels(providerConfigs, agent.config, speed);

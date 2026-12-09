@@ -1,9 +1,4 @@
 {
-  "src/awakening/dispatch.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
   "src/lib/azure-tts.ts": {
     "no-restricted-globals": {
       "count": 1
@@ -31,11 +26,6 @@
   },
   "src/lib/consume-claw-stream.ts": {
     "no-restricted-globals": {
-      "count": 4
-    }
-  },
-  "src/lib/conversation-gate.ts": {
-    "no-restricted-globals": {
       "count": 1
     }
   },
@@ -44,24 +34,9 @@
       "count": 11
     }
   },
-  "src/lib/eval-run.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
-  "src/lib/experiment.ts": {
-    "no-restricted-globals": {
-      "count": 2
-    }
-  },
-  "src/lib/local-harness-approval.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
   "src/lib/local-harness.ts": {
     "no-restricted-globals": {
-      "count": 6
+      "count": 5
     }
   },
   "src/lib/mcp-oauth-provider.ts": {
@@ -79,37 +54,12 @@
       "count": 1
     }
   },
-  "src/lib/run-bridge.ts": {
-    "no-restricted-globals": {
-      "count": 3
-    }
-  },
-  "src/lib/run-turn-handoff.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
   "src/lib/spaces-api.ts": {
     "no-restricted-globals": {
       "count": 3
     }
   },
-  "src/lib/spaces-app-secret.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
-  "src/lib/spaces-db.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
   "src/lib/twin-approval-delivery.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
-  "src/lib/webhook-commands/clear.ts": {
     "no-restricted-globals": {
       "count": 1
     }
@@ -127,11 +77,6 @@
   "src/lib/write-actions.ts": {
     "no-restricted-globals": {
       "count": 2
-    }
-  },
-  "src/lib/xyne-ai-continuation.ts": {
-    "no-restricted-globals": {
-      "count": 1
     }
   },
   "src/mcp/adapters/bitbucket.ts": {
@@ -261,37 +206,17 @@
   },
   "src/queue/provider-retry-worker.ts": {
     "no-restricted-globals": {
-      "count": 3
-    }
-  },
-  "src/queue/run-recovery-worker.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
-  "src/queue/scheduled-jobs-worker.ts": {
-    "no-restricted-globals": {
-      "count": 1
+      "count": 2
     }
   },
   "src/routes/agent-chat.ts": {
     "no-restricted-globals": {
-      "count": 7
+      "count": 5
     }
   },
   "src/routes/agents.ts": {
     "no-restricted-globals": {
-      "count": 18
-    }
-  },
-  "src/routes/app-callback.ts": {
-    "no-restricted-globals": {
-      "count": 6
-    }
-  },
-  "src/routes/artifact-app-agents.ts": {
-    "no-restricted-globals": {
-      "count": 2
+      "count": 14
     }
   },
   "src/routes/attachments.ts": {
@@ -301,7 +226,7 @@
   },
   "src/routes/chain-workflows.ts": {
     "no-restricted-globals": {
-      "count": 2
+      "count": 1
     }
   },
   "src/routes/connections.ts": {
@@ -316,17 +241,12 @@
   },
   "src/routes/flow-action.ts": {
     "no-restricted-globals": {
-      "count": 9
-    }
-  },
-  "src/routes/lib/branching.ts": {
-    "no-restricted-globals": {
-      "count": 1
+      "count": 4
     }
   },
   "src/routes/mcp.ts": {
     "no-restricted-globals": {
-      "count": 2
+      "count": 1
     }
   },
   "src/routes/rapidapi-linkedin.ts": {
@@ -341,12 +261,12 @@
   },
   "src/routes/run-stream.ts": {
     "no-restricted-globals": {
-      "count": 6
+      "count": 4
     }
   },
   "src/routes/run.ts": {
     "no-restricted-globals": {
-      "count": 5
+      "count": 1
     }
   },
   "src/routes/sdlc-runtime-credentials.ts": {
@@ -366,7 +286,7 @@
   },
   "src/routes/webhook.ts": {
     "no-restricted-globals": {
-      "count": 12
+      "count": 3
     }
   },
   "src/services/bitbucket-stats.ts": {
@@ -385,11 +305,6 @@
     }
   },
   "src/services/entityExtraction/entityLlmClient.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
-  "src/services/evalGenerationReplay.ts": {
     "no-restricted-globals": {
       "count": 1
     }
@@ -447,11 +362,6 @@
   "src/surfaces/external-api/api.ts": {
     "no-restricted-globals": {
       "count": 1
-    }
-  },
-  "src/surfaces/messaging/commands.ts": {
-    "no-restricted-globals": {
-      "count": 2
     }
   },
   "src/surfaces/spaces/client.ts": {

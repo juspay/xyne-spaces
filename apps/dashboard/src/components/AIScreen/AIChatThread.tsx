@@ -141,6 +141,7 @@ import {
 } from '../Chat/XyneAISidebar/components/MessageItem';
 import { TurnTimeline } from '../Chat/XyneAISidebar/components/TurnTimeline';
 import { TurnErrorCard } from '../Chat/XyneAISidebar/components/TurnErrorCard';
+import { resendFailedTurn } from '../Chat/XyneAISidebar/utils/resendFailedTurn';
 import { isErrorOnlyContent } from '../Chat/XyneAISidebar/components/turnAnswer';
 import { turnDurationLabel, turnFinishedAt } from '../Chat/XyneAISidebar/components/activityShared';
 import { PendingActionBlock } from '../Chat/XyneAISidebar/components/PendingActionBlock';
@@ -646,6 +647,7 @@ function ChatMessageBubble({
   onOpenToolDebug,
   onEditSubmit,
   onRegenerate,
+  onApproveAndResend,
   onFollowUpSuggestionClick,
   branchInfo,
   onBranchNavigate,
@@ -684,6 +686,8 @@ function ChatMessageBubble({
   onEditSubmit?: ((newContent: string) => void) | undefined;
   /** Re-run the last user query as a new bot sibling. Set only on the latest bot. */
   onRegenerate?: (() => void) | undefined;
+  /** This browser wasn't approved for Claw: approve it, then send this turn again. */
+  onApproveAndResend?: (() => Promise<void>) | undefined;
   onFollowUpSuggestionClick?: ((suggestion: string) => void) | undefined;
   /** Sibling position for the branch switcher; absent when there's only one version. */
   branchInfo?: { index: number; total: number } | undefined;
@@ -1272,7 +1276,11 @@ function ChatMessageBubble({
           />
           {/* A failed turn says why, instead of ending at its step group. */}
           {message.errorInfo && !message.isStreaming && (
-            <TurnErrorCard errorInfo={message.errorInfo} className='mt-1 rounded-md' />
+            <TurnErrorCard
+              errorInfo={message.errorInfo}
+              className='mt-1 rounded-md'
+              onApproveAndResend={onApproveAndResend}
+            />
           )}
 
           {!isUser &&
@@ -2839,6 +2847,13 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
                         onRegenerate={
                           branchEnabled && isLatestBotMessage && !message.isStreaming
                             ? () => void handleRegenerate()
+                            : undefined
+                        }
+                        onApproveAndResend={
+                          message.errorInfo?.code === 'CLAW_DEVICE_REQUIRED' &&
+                          isLatestBotMessage &&
+                          !isActiveSessionStreaming
+                            ? () => resendFailedTurn(messages, setMessages, submitQuery, message.id)
                             : undefined
                         }
                         onFollowUpSuggestionClick={

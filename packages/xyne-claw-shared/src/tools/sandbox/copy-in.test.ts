@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sandboxCopyIn } from "./tools.js";
+import { isAttachmentName, sandboxCopyIn } from "./tools.js";
 import type { ToolExecutionContext } from "../types.js";
 
 // A run context that can carry a materialized skills root and/or a .context root.
@@ -24,14 +24,15 @@ describe("sandbox-copy-in tool definition", () => {
     expect(sandboxCopyIn.source).toBe("custom:sandbox");
   });
 
-  it("requires only sessionId (skillPath/contextPath are XOR, enforced at runtime)", () => {
+  it("requires only sessionId (skillPath/attachment are XOR, enforced at runtime)", () => {
     expect(sandboxCopyIn.inputSchema.required).toEqual(["sessionId"]);
   });
 
-  it("exposes both skillPath and contextPath inputs", () => {
+  it("exposes skillPath and attachment inputs, and no contextPath", () => {
     const props = sandboxCopyIn.inputSchema.properties ?? {};
     expect(props).toHaveProperty("skillPath");
-    expect(props).toHaveProperty("contextPath");
+    expect(props).toHaveProperty("attachment");
+    expect(props).not.toHaveProperty("contextPath");
   });
 
   it("is NOT an approval-gated write tool (server-side copy, no user data mutation)", () => {
@@ -41,17 +42,17 @@ describe("sandbox-copy-in tool definition", () => {
   });
 });
 
-describe("sandbox-copy-in source selection (skillPath XOR contextPath)", () => {
+describe("sandbox-copy-in source selection (skillPath XOR attachment)", () => {
   const ROOT = "/data/session-skills/sess-123";
 
-  it("rejects when neither skillPath nor contextPath is given", async () => {
+  it("rejects when neither skillPath nor attachment is given", async () => {
     const out = await sandboxCopyIn.execute({ sessionId: "s" }, ctx({ skillsRoot: ROOT }));
     expect(out.toLowerCase()).toContain("exactly one");
   });
 
-  it("rejects when BOTH skillPath and contextPath are given", async () => {
+  it("rejects when BOTH skillPath and attachment are given", async () => {
     const out = await sandboxCopyIn.execute(
-      { sessionId: "s", skillPath: "slug/run.sh", contextPath: "tool-results/x.json" },
+      { sessionId: "s", skillPath: "slug/run.sh", attachment: "report.xlsx" },
       ctx({ skillsRoot: ROOT, contextRoot: "/data/sessions/c1/.context" }),
     );
     expect(out.toLowerCase()).toContain("exactly one");
@@ -124,39 +125,32 @@ describe("sandbox-copy-in path confinement (skillPath)", () => {
   });
 });
 
-describe("sandbox-copy-in path confinement (contextPath)", () => {
-  const CTX_ROOT = "/data/sessions/c1/.context";
+describe("sandbox-copy-in attachment (file name only)", () => {
+  const CTX_ROOT = "/data/workspaces/w1/.context";
 
-  it("refuses when no .context root exists for the run", async () => {
-    const out = await sandboxCopyIn.execute(
-      { sessionId: "s", contextPath: "tool-results/x.json" },
-      ctx({ skillsRoot: "/data/session-skills/sess-123" }),
-    );
-    expect(out.toLowerCase()).toContain(".context root");
+  it("refuses when no attachments are saved for the run", async () => {
+    const out = await sandboxCopyIn.execute({ sessionId: "s", attachment: "report.xlsx" }, ctx({}));
+    expect(out.toLowerCase()).toContain("no attachments are saved");
   });
 
-  it("rejects '..' traversal that escapes the .context root", async () => {
-    const out = await sandboxCopyIn.execute(
-      { sessionId: "s", contextPath: "../../etc/passwd" },
-      ctx({ contextRoot: CTX_ROOT }),
-    );
-    expect(out.toLowerCase()).toContain("escapes its root");
+  it.each(["tool-results/x.json", "../../etc/passwd", "..", ".ssh", "a\\b", "/etc/passwd"])("rejects %s: a path, not a name", async (attachment) => {
+    const out = await sandboxCopyIn.execute({ sessionId: "s", attachment }, ctx({ contextRoot: CTX_ROOT }));
+    expect(out.toLowerCase()).toContain("file name only");
   });
 
-  it("refuses a credential file even inside the .context root", async () => {
+  it("accepts a saved attachment's name, then fails only on the missing session", async () => {
     const out = await sandboxCopyIn.execute(
-      { sessionId: "s", contextPath: ".ssh/id_rsa" },
-      ctx({ contextRoot: CTX_ROOT }),
-    );
-    expect(out.toLowerCase()).toContain("credential");
-  });
-
-  it("passes confinement for a normal tool-results path, then fails only on the missing session", async () => {
-    const out = await sandboxCopyIn.execute(
-      { sessionId: "no-such-session", contextPath: "tool-results/juspay_alerts-x.json" },
+      { sessionId: "no-such-session", attachment: "report.xlsx.md" },
       ctx({ contextRoot: CTX_ROOT }),
     );
     expect(out).toContain("no-such-session");
     expect(out.toLowerCase()).toContain("not found");
+  });
+
+  it("names are what attachment-write.ts produces", () => {
+    expect(isAttachmentName("Q3 report (final).xlsx")).toBe(true);
+    expect(isAttachmentName("")).toBe(false);
+    expect(isAttachmentName(".env")).toBe(false);
+    expect(isAttachmentName("a/b")).toBe(false);
   });
 });

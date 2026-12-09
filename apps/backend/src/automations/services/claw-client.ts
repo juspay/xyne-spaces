@@ -2,6 +2,7 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
+import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import crypto from 'crypto';
 
 function signWebhookPayload(payload: string, signingSecret: string): string {
@@ -35,6 +36,23 @@ export interface RunAgentRequest {
   channelId?: string;
 }
 
+/**
+ * A RUN_AGENT step's run (claw-auth POST /webhook/automation). An automation fires on events
+ * nobody triggered, so the run is the agent's own: no user is sent, and claw-auth gives it only
+ * the agent's config. What gates it is the automation itself (approved by an AUTOMATIONS admin).
+ */
+export interface RunAutomationAgentRequest {
+  sessionId: string;
+  /** claw-auth picks the agent with this slug that is added to `workspaceId`. */
+  agentSlug: string;
+  workspaceId: string;
+  task: string;
+  callbackUrl: string;
+  context?: string;
+  conversationId?: string;
+  channelId?: string;
+}
+
 export interface RunAgentResponse {
   success: boolean;
   sessionId?: string;
@@ -46,12 +64,9 @@ class ClawClient {
     return config.xyneClaw.authUrl.replace(/\/$/, '');
   }
 
-  private get s2sKey(): string {
-    return config.xyneClaw.s2sKey;
-  }
-
-  private get s2sHeaders(): Record<string, string> {
-    return this.s2sKey ? { 'x-s2s-key': this.s2sKey } : {};
+  /** Proves Spaces is calling claw-auth (signed per request, no shared key). */
+  private serviceHeaders(method: string, url: string): Record<string, string> {
+    return serviceAuthHeaders('xyne-claw-auth', method, url);
   }
 
   async listAgents(): Promise<ClawAgent[]> {
@@ -60,7 +75,7 @@ class ClawClient {
     try {
       res = await fetch(url, {
         method: 'GET',
-        headers: { 'Content-Type': 'application/json', ...this.s2sHeaders },
+        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('GET', url) },
         signal: AbortSignal.timeout(15_000),
       });
     } catch (err) {
@@ -107,7 +122,7 @@ class ClawClient {
           'Content-Type': 'application/json',
           'X-Xyne-Signature': signature,
           'X-Source': 'XyneSpaces',
-          ...this.s2sHeaders,
+          ...this.serviceHeaders('POST', url),
         },
         body,
         signal: AbortSignal.timeout(30_000),
@@ -125,6 +140,34 @@ class ClawClient {
       );
       throw new Error(
         `[claw-client] runAgent: claw rejected the run (HTTP ${res.status}, error=${json.error ?? 'unknown'})`,
+      );
+    }
+    return json;
+  }
+
+  /** Start an automation step's agent run, signed as Spaces (RunAutomationAgentRequest). */
+  async runAgentForAutomation(req: RunAutomationAgentRequest): Promise<RunAgentResponse> {
+    const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
+        body: JSON.stringify(req),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (err) {
+      throw new Error(
+        `[claw-client] runAgentForAutomation: failed to reach claw-auth at ${url}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const json = (await res.json().catch(() => ({}))) as RunAgentResponse;
+    if (!res.ok || !json.success) {
+      logger.warn(
+        `[claw-client] runAgentForAutomation rejected — sessionId=${req.sessionId} agentSlug=${req.agentSlug} status=${res.status} error=${json.error ?? '∅'}`,
+      );
+      throw new Error(
+        `[claw-client] runAgentForAutomation: claw rejected the run (HTTP ${res.status}, error=${json.error ?? 'unknown'})`,
       );
     }
     return json;

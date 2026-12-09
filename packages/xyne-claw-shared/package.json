@@ -10,7 +10,8 @@
     "./tools": "./src/tools/index.ts",
     "./tools/pgm": "./src/tools/pgm/index.ts",
     "./tools/google": "./src/tools/google/index.ts",
-    "./tools/react-artifact": "./src/tools/react-artifact/index.ts"
+    "./tools/react-artifact": "./src/tools/react-artifact/index.ts",
+    "./attachments": "./src/attachments/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -22,6 +23,9 @@
     "@modelcontextprotocol/sdk": "1.32.0",
     "@xyne/icons": "workspace:*",
     "@xyne/kata-sdk": "workspace:*",
+    "exceljs": "4.4.0",
+    "jszip": "3.10.1",
+    "mammoth": "1.12.0",
     "marked": "18.0.7",
     "mermaid": "11.16.1",
     "pdf-lib": "1.17.1",
@@ -30,6 +34,7 @@
     "playwright": "1.63.0",
     "pptxgenjs": "4.0.1",
     "sanitize-html": "2.17.7",
+    "unpdf": "1.6.2",
     "winston": "3.19.0",
     "yaml": "2.9.0"
   },

@@ -42,9 +42,6 @@ import type {
 } from "./types.js";
 import { isBlobRef, emptyLatency, emptyTokenUsage } from "./types.js";
 
-/** Total bytes of re-inlined per-event transcript we are willing to produce. */
-const DEFAULT_MAX_INLINE_BYTES = 8_000_000;
-
 /** Collects non-fatal read problems; deduped because one bad blob is referenced
  *  by every event that carries its hash. */
 type Warn = (message: string) => void;
@@ -173,14 +170,6 @@ function asBackgroundState(v: unknown): "running" | "completed" | "error" | unde
 
 function bySeq(a: DebugEventV2, b: DebugEventV2): number {
   return a.seq - b.seq;
-}
-
-function byteLength(value: unknown): number {
-  try {
-    return Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
-  } catch {
-    return 0;
-  }
 }
 
 function decodeBlobField(field: string, raw: string, ref: BlobRef, warn?: Warn): unknown {

@@ -5,15 +5,10 @@ const state = vi.hoisted(() => ({
   connected: [] as Array<Record<string, unknown>>,
   identity: null as Record<string, unknown> | null,
   identityWhere: null as Record<string, unknown> | null,
-  verifiedToken: null as { userId: string; orgId: string; scopes: string[] } | null,
 }));
 
 vi.mock("../config.js", () => ({
   CONFIG: { encryptionKey: Buffer.alloc(32, 7) },
-}));
-
-vi.mock("./cli-tokens.js", () => ({
-  verify: vi.fn(async () => state.verifiedToken),
 }));
 
 vi.mock("../db.js", () => ({
@@ -64,7 +59,6 @@ describe("surface resolver", () => {
     state.connected = [activeConnection()];
     state.identity = null;
     state.identityWhere = null;
-    state.verifiedToken = null;
   });
 
   it("resolves a known tenant to its owning organization", async () => {
@@ -130,16 +124,12 @@ describe("surface resolver", () => {
       .resolves.toMatchObject({ orgId: "org-1", userId: null, publicOnly: true });
   });
 
-  it("delegates ACCESS_TOKEN identity to the existing CLI token verifier", async () => {
+  it("refuses an ACCESS_TOKEN surface: CLI and service tokens were removed", async () => {
     const { resolveInbound } = await import("./surface-resolver.js");
     state.surface = { ...activeSurface(), key: "cli", identityMode: "ACCESS_TOKEN" };
-    state.verifiedToken = { userId: "user-cli", orgId: "org-cli", scopes: ["runs:write"] };
 
-    await expect(resolveInbound({ surfaceKey: "cli", accessToken: "xyne_cli_valid" })).resolves.toMatchObject({
-      connectedSurface: null,
-      orgId: "org-cli",
-      userId: "user-cli",
-      publicOnly: false,
+    await expect(resolveInbound({ surfaceKey: "cli", accessToken: "xyne_cli_valid" })).rejects.toMatchObject({
+      code: "INVALID_ACCESS_TOKEN",
     });
   });
 });
