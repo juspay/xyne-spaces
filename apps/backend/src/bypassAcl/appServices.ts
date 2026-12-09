@@ -39,26 +39,12 @@ import type { HubspotWebhookEvent } from '@/apps/controllers/hubspotWebhookParse
 import { CacheManager } from '@/utils/cacheManager';
 import type { WebhookContext } from '@/apps/controllers/incomingWebhookController';
 import { db } from '@/database/client';
-import { asSystem, asService, rawQuery } from './base';
+import { asService, rawQuery } from './base';
 import type { BoardMetadata } from '@xyne/shared';
 import { ticketService } from '@/services/ticketService';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { syncWorkloadForTicket } from '@/utils/workloadUtils';
-
-/**
- * Relocated from apps/controllers/appController.ts's promoteApp. Promotion is authorised by org
- * ownership (checked by the caller before this runs), not by who created the app. The app row
- * carries its creating workspace's id, which for a sibling workspace in the same org is not the
- * caller's — so neither the creator predicate nor workspace scope would match it.
- */
-export function promoteAppToGlobal(appId: string) {
-  return asSystem(
-    ['Apps'],
-    'app row carries its creating workspace\'s id, not necessarily the caller\'s — org ownership is already checked by the caller',
-    () => repositories.apps.update(appId, { scope: 'GLOBAL' }),
-  );
-}
 
 const blockKitParser = new SlackBlockKitParser();
 

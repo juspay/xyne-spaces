@@ -2,7 +2,6 @@ import { ActivityClassification, ActivityClassificationJobType } from '@xyne/sha
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { fillSdlcOwnerActivities, getWorkspaceActivityCountsQuery } from '@/bypassAcl/activityServices';
 import {
   deleteActivitiesBySourceIdsInWorkspace,
   deleteActivitiesBySourceInWorkspace,
@@ -280,17 +279,6 @@ export class ActivityService {
     } catch (error) {
       logger.error('[ActivityService] SDLC owner lookup failed', { row, error });
       return {};
-    }
-  }
-
-  /** Stamps a conversation's rows written before it had an owner. */
-  async fillSdlcOwner(conversationId: string, channelId: string): Promise<void> {
-    const { canvasId, trackId, ticketId } = await this.sdlcOwner({ channelId, conversationId });
-    if (!canvasId && !trackId && !ticketId) return;
-    try {
-      await fillSdlcOwnerActivities(conversationId, canvasId, trackId, ticketId);
-    } catch (error) {
-      logger.error('[ActivityService] SDLC owner fill failed', { conversationId, error });
     }
   }
 
@@ -649,16 +637,6 @@ export class ActivityService {
         actionSourceId: latestReplyMessageId,
       },
     });
-  }
-
-  async getWorkspaceActivityCounts(memberId: string): Promise<
-    Array<{
-      workspaceId: string;
-      userId: string;
-      count: number;
-    }>
-  > {
-    return getWorkspaceActivityCountsQuery(memberId);
   }
 }
 

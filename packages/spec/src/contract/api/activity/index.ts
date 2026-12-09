@@ -26,5 +26,4 @@ export const activityPayloadSchema = z.object({
 /** `/activity`: the activity log. Key order is the mount order. */
 export const activity = route('/activity', {
   log: { method: 'POST', path: '/log', body: activityPayloadSchema, response: z.object({ success: z.literal(true) }) },
-  workspaceCounts: { method: 'GET', path: '/workspace-counts', response: z.object({ counts: z.array(z.object({ workspaceId: z.string(), userId: z.string(), count: z.number() })) }) },
 });

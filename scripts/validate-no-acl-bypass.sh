@@ -35,6 +35,7 @@ declare -a LABELS=(
   "runAsServiceActor("
   "runInWorkspace("
   "markRequestInWorkspace("
+  "runInRequestContext( (opens a user context; each caller is listed in REQUEST_CONTEXT_ALLOWED)"
   "withWorkspaceScope( (use a named op on bypassAcl/base.ts inWorkspace)"
   "runWithContext( (use a named op on bypassAcl/base.ts inWorkspace)"
   "workspaceScopedRoute (use bypassAcl/base.ts inWorkspaceRoute)"
@@ -45,11 +46,17 @@ declare -a PATTERNS=(
   'runAsServiceActor\('
   'runInWorkspace\('
   'markRequestInWorkspace\('
+  'runInRequestContext\('
   'withWorkspaceScope\('
   'runWithContext\('
   'workspaceScopedRoute'
   '\$(query|execute)Raw(Unsafe)?'
 )
+
+# runInRequestContext opens a per-user ACL context from any request-shaped object, so outside
+# bypassAcl/ only these files may call it: each one passes a real request or an identity resolved
+# through bypassAcl (getUserIdentityData).
+REQUEST_CONTEXT_ALLOWED='apps/backend/src/(middleware/upload|queues/callCalendarPushQueue)\.ts:'
 
 violations=0
 
@@ -62,6 +69,9 @@ for i in "${!PATTERNS[@]}"; do
     | grep -vE "$EXCLUDED_RE" \
     | grep -v "$PRIMITIVES_FILE" \
     || true)
+  if [ "$pattern" = 'runInRequestContext\(' ] && [ -n "$hits" ]; then
+    hits=$(echo "$hits" | grep -vE "$REQUEST_CONTEXT_ALLOWED" || true)
+  fi
 
   [ -z "$hits" ] && continue
 

@@ -1,30 +1,14 @@
 import type { Prisma } from '@prisma/client';
-import { repositories } from '@/database/repositories';
 import { DatabaseClient } from '@/database/client';
 import type { GoogleCalendarPushState } from '@/database/repositories/callRepository';
 import { db } from '@/database/client';
 import { MessageType } from '@xyne/shared';
-import { pushCallToCalendar } from '@/services/callCalendarPushService';
+import { pushCallToCalendar, type CalendarPushCall } from '@/services/callCalendarPushService';
 import type { CallTranscriptionJobData } from '@/queues/callTranscriptionQueue';
 import type { CallTranscriptionService } from '@/services/ozonetel/callTranscriptionService';
 import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage';
-import { asSystem, asService, rawQuery } from './base';
-
-/**
- * Relocated from callCalendarPushService.ts's syncCallToGoogleCalendar: the job carries only a
- * call id, so the row's own workspaceId is read cross-workspace first — nothing to scope by
- * until this returns.
- */
-export function findCallForCalendarPush(
-  callId: string,
-): ReturnType<typeof repositories.calls.findForCalendarPush> {
-  return asSystem(
-    ['Call'],
-    'calendar push job carries only a call id — workspaceId is read cross-workspace, then everything after runs inside it',
-    () => repositories.calls.findForCalendarPush(callId),
-  );
-}
+import { asService, rawQuery } from './base';
 
 /**
  * Relocated from callCalendarPushService.ts's syncCallToGoogleCalendar. Background push job →
@@ -32,7 +16,7 @@ export function findCallForCalendarPush(
  * behalf.
  */
 export function syncCallToGoogleCalendarAsCreator(
-  call: NonNullable<Awaited<ReturnType<typeof findCallForCalendarPush>>>,
+  call: CalendarPushCall,
 ): Promise<void> {
   return asService(
     ['Call'],
@@ -94,18 +78,6 @@ export function insertMeetCallbackSummaryMessage(input: {
 
       return createdMessage;
     }),
-  );
-}
-
-/**
- * Relocated from queues/callCalendarPushQueue.ts's sync-call processor: the job carries only a
- * callId, same as findCallForCalendarPush above — resolved cross-workspace before anything else.
- */
-export function findCallCalendarPushRevision(callId: string): Promise<Date | null> {
-  return asSystem(
-    ['Call'],
-    'calendar push queue job carries only a callId, resolved cross-workspace like the sync itself',
-    () => repositories.calls.findCalendarPushRevision(callId),
   );
 }
 

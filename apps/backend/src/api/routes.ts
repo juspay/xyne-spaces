@@ -696,7 +696,6 @@ import {
   watchStatus,
   webhook,
   why,
-  workspaceActivityCounts,
   workspaceCounts,
   xAccountDisconnect,
   xAccountReconnect,
@@ -1153,7 +1152,6 @@ export const routes = implement(api, {
   },
   activity: {
     log: logActivity,
-    workspaceCounts: workspaceActivityCounts,
   },
   bots: {
     list: listBots,

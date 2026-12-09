@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { appVisibilityWhere, resolveOrgId } from './app-scope-helper'
+import { appVisibilityWhere, isXyneAppsAdmin, resolveOrgId } from './app-scope-helper'
 import type { Db } from '@/database/db';
 
 export class AppsACL extends BaseQueryACL<
@@ -23,12 +23,17 @@ export class AppsACL extends BaseQueryACL<
 
   /**
    * Writes stay with the creator, but follow them across the org: the app template is edited from
-   * wherever its creator is, not only from the workspace the row was stamped with.
+   * wherever its creator is, not only from the workspace the row was stamped with. An XYNE-APPS
+   * admin manages every app of their org (promote to GLOBAL, for one), creator or not.
    */
   async getMutateWhere(): Promise<Prisma.AppsWhereInput> {
-    const orgId = await resolveOrgId(this.prisma, this.ctx.workspaceId)
-    if (!orgId) return { workspaceId: this.ctx.workspaceId, createdBy: this.ctx.userId }
-    return { orgId, createdBy: this.ctx.userId }
+    const [orgId, isAdmin] = await Promise.all([
+      resolveOrgId(this.prisma, this.ctx.workspaceId),
+      isXyneAppsAdmin(this.prisma, this.ctx.userId),
+    ])
+    const creator = isAdmin ? {} : { createdBy: this.ctx.userId }
+    if (!orgId) return { workspaceId: this.ctx.workspaceId, ...creator }
+    return { orgId, ...creator }
   }
 
   async canCreate(_data: Prisma.AppsUncheckedCreateInput): Promise<boolean> {

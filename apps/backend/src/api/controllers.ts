@@ -8,7 +8,7 @@ import { DashboardController } from '@/controllers/dashboardController';
  */
 export { createAlias, deleteAlias, listAliases, updateAlias } from '@/api/activity-aliases/activity-aliases.controller';
 export { generateTicketTitle, rewriteEmail } from '@/api/ai/ai.controller';
-export { logActivity, workspaceActivityCounts } from '@/api/activity/activity.controller';
+export { logActivity } from '@/api/activity/activity.controller';
 export { activeChannels, activeUsers, currentActiveUsers, filesShared, messagesExchanged, messagesToday, numberOfCalls, numberOfCanvases, numberOfTickets, topUsersByMessages, totalCallsDuration, usersOnboarded } from '@/api/analytics/analytics.controller';
 export { appSigningSecret, botChannels, configureAppWebhook, createApp, dispatchChatAction, installAppHandler, orgNames, projectBoards, promoteApp, regenerateAppJwt, uploadBotPicture } from '@/api/app-management/app-management.controller';
 export { cancelAppCall, getCall, getCallSummary, getCallTranscript, getSummaryTemplate, listSummaryTemplates, scheduleAppCall, updateAppCall } from '@/api/apps/calls/calls.controller';

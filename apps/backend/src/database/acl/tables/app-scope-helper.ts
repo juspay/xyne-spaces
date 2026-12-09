@@ -42,3 +42,24 @@ export async function appVisibilityWhere(
   if (!orgId) return { workspaceId }
   return { OR: [{ orgId }, { scope: 'GLOBAL' }] }
 }
+
+/**
+ * Whether the user holds ADMIN on the XYNE-APPS resource, directly or through a group (the same
+ * grant `isAclAdmin` checks in the app-management controller). An admin manages every app of
+ * their org, not only the ones they created. Runs on the un-extended client handed to every ACL.
+ */
+export async function isXyneAppsAdmin(prisma: Db, userId: string): Promise<boolean> {
+  if (!userId) return false
+  const resource = await prisma.resource.findUnique({ where: { name: 'XYNE-APPS' }, select: { id: true } })
+  if (!resource) return false
+  const groups = await prisma.userGroupMapping.findMany({ where: { userId }, select: { userGroupId: true } })
+  const grant = await prisma.resourceAccess.findFirst({
+    where: {
+      resourceId: resource.id,
+      accessType: 'ADMIN',
+      OR: [{ userId }, ...(groups.length > 0 ? [{ groupId: { in: groups.map(g => g.userGroupId) } }] : [])],
+    },
+    select: { id: true },
+  })
+  return grant !== null
+}

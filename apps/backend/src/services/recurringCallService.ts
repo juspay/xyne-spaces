@@ -275,7 +275,7 @@ export class RecurringCallService {
    * status checks; `context` labels the calendar push for tracing.
    */
   async cancelScheduledCall(
-    call: Pick<DbCall, 'id' | 'externalId' | 'recurringSeriesId' | 'endsAt'>,
+    call: Pick<DbCall, 'id' | 'externalId' | 'recurringSeriesId' | 'endsAt' | 'workspaceId' | 'createdByUserId'>,
     context: string,
   ): Promise<void> {
     // Remove Bull jobs for this instance
@@ -289,7 +289,7 @@ export class RecurringCallService {
     await repositories.scheduledCalls.cancelCall(call.id);
 
     // Withdraw the mirrored calendar event so attendees' calendars clear too.
-    queueCallCalendarPush(call.id, call.externalId, context);
+    queueCallCalendarPush(call, context);
 
     // Trigger buffer replenishment for recurring series
     if (call.recurringSeriesId) {
