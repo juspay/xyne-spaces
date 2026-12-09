@@ -130,7 +130,7 @@ class CallEncryptionService {
    */
   canRecordEncryptedCalls(): boolean {
     return (
-      Boolean(config.callRecording.templateUrl) &&
+      this.hasEncryptedRecorder() &&
       config.livekit.e2eeKeySource === 'encryption-service' &&
       config.callRecording.segmentEncryption
     );
@@ -140,10 +140,14 @@ class CallEncryptionService {
   canRecordCall(call: Pick<DbCall, 'externalId' | 'metadata' | 'status'>): boolean {
     if (!this.isCallEncrypted(call)) return true;
     return (
-      Boolean(config.callRecording.templateUrl) &&
+      this.hasEncryptedRecorder() &&
       this.isServiceKeyed(call) &&
       config.callRecording.segmentEncryption
     );
+  }
+
+  private hasEncryptedRecorder(): boolean {
+    return config.callRecording.engine === 'recorder' || Boolean(config.callRecording.templateUrl);
   }
 
   /** An encrypted call keyed by the encryption service (the backend never holds its key). */
