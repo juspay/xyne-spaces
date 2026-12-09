@@ -26,6 +26,7 @@ module.exports = {
     // @xyne/shared ships ESM in dist/, which jest cannot parse. Point at the TS
     // source so ts-jest transforms it.
     '^@xyne/shared/(.*)$': '<rootDir>/../../packages/shared/src/$1',
+    '^@xyne/shared$': '<rootDir>/../../packages/shared/src/index.ts',
     '^@xyne/cache$': '<rootDir>/../../packages/cache/src/index.ts',
     '^@xyne/spec$': '<rootDir>/../../packages/spec/src/index.ts',
     '^@xyne/spec/(.*)$': '<rootDir>/../../packages/spec/src/$1',
