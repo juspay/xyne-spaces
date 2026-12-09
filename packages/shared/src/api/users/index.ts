@@ -67,7 +67,19 @@ export const users = route('/users', {
       forwardedMessage: z.unknown().optional(),
       silent: z.unknown().optional(),
     }),
-    response: z.record(z.string(), z.unknown()),
+    // The first message's text is sealed (sendInitialMessage / sendForwardedMessage hand it back as is).
+    response: z
+      .object({
+        initialConversation: z
+          .object({
+            initialMessage: z.object({ content: unreadableString() }).catchall(z.unknown()).optional(),
+            forwardedMessage: z.object({ content: unreadableString() }).catchall(z.unknown()).optional(),
+          })
+          .catchall(z.unknown())
+          .nullable()
+          .optional(),
+      })
+      .catchall(z.unknown()),
   },
   search: {
     method: 'GET',
