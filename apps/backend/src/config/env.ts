@@ -293,6 +293,15 @@ const envSchema = Joi.object({
   // "<version>:<base64 uncompressed P-256 point>", comma separated.
   CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
+  CALL_RECORDING_ENGINE: Joi.string().valid('egress', 'recorder').default('egress'),
+  CALL_RECORDER_REDIS_HOST: Joi.string().allow('').default('').when('CALL_RECORDING_ENGINE', {
+    is: 'recorder',
+    then: Joi.string().required(),
+  }),
+  CALL_RECORDER_REDIS_PORT: Joi.number().integer().min(1).max(65535).default(6379),
+  CALL_RECORDER_REDIS_PASSWORD: Joi.string().allow('').default(''),
+  CALL_RECORDER_REDIS_TLS: Joi.boolean().default(false),
+  CALL_RECORDER_REDIS_CA: Joi.string().allow('').default(''),
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
   FCM_SERVICE_ACCOUNT_BASE64: Joi.string().allow('').default(''),
@@ -1267,6 +1276,16 @@ export const config = {
     segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
     stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
     proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
+    engine: envVars.CALL_RECORDING_ENGINE as 'egress' | 'recorder',
+  },
+  callRecorder: {
+    redis: {
+      host: envVars.CALL_RECORDER_REDIS_HOST as string,
+      port: envVars.CALL_RECORDER_REDIS_PORT as number,
+      password: envVars.CALL_RECORDER_REDIS_PASSWORD as string,
+      tls: envVars.CALL_RECORDER_REDIS_TLS as boolean,
+      ca: envVars.CALL_RECORDER_REDIS_CA as string,
+    },
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,
