@@ -44,6 +44,7 @@
     "@opentelemetry/sdk-metrics": "2.10.0",
     "@opentelemetry/semantic-conventions": "1.43.0",
     "@types/node": "24.13.3",
+    "@xyne/spaces-sdk": "0.3.3",
     "electron-log": "5.4.4",
     "electron-store": "8.2.0",
     "form-data": "4.0.6",

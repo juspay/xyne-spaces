@@ -30,8 +30,9 @@ export const DEVELOPER_TOOLS: readonly DeveloperTool[] = [
     tagline: 'Use Spaces from Claude Code, Cursor or any MCP client: search, threads, tickets.',
     summary:
       'An MCP server that gives your coding agent tools for channels, threads, messages, tickets, ' +
-      'calls, canvases and search. It acts as you, so it reaches exactly what you can see in Spaces.',
-    badge: 'New version coming soon',
+      'calls, canvases and search. It acts as you, so it reaches exactly what you can see in Spaces, ' +
+      'and everything it reads and sends is encrypted between your computer and Spaces.',
+    badge: 'New version available',
     npmPackage: '@xyne/spaces-mcp',
   },
   {
