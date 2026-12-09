@@ -3,9 +3,6 @@
 // Migrated or deleted a route? Remove its line. Written by scripts/validate-api-contracts.mjs --write;
 // checked at commit and in CI (that script) and at startup (legacyRoutes.ts). Owned in .github/CODEOWNERS.
 export const LEGACY_ROUTES: readonly string[] = [
-  'apps/backend/src/api/sdk/claw/run-stream.ts POST /claw/runs/stream',
-  'apps/backend/src/api/sdk/claw/run-stream.ts POST /claw/runs/stream/cancel',
-  'apps/backend/src/api/sdk/claw/runs.ts POST /claw/runs',
   'apps/backend/src/api/sdk/encryption-rules.ts GET /encryption-rules',
   'apps/backend/src/api/sdk/index.ts GET /health',
   'apps/backend/src/api/sdk/index.ts GET /version',
@@ -47,6 +44,12 @@ export const LEGACY_ROUTES: readonly string[] = [
   'apps/backend/src/apps/routes/ticket.ts POST /updateFormField',
   'apps/backend/src/apps/routes/ticket.ts POST /updateTicket',
   'apps/backend/src/automations/routes/automation.routes.ts POST /attachments',
+  'apps/backend/src/claw/routes.ts GET /service/groups',
+  'apps/backend/src/claw/routes.ts GET /service/users',
+  'apps/backend/src/claw/routes.ts GET /service/users/:id',
+  'apps/backend/src/claw/routes.ts POST /claw-user-binding',
+  'apps/backend/src/claw/routes.ts POST /passkey-vouch',
+  'apps/backend/src/claw/routes.ts POST /service/app-token',
   'apps/backend/src/integrations/routes/external-source-sync.ts GET /:sourceName/ingest',
   'apps/backend/src/integrations/routes/external-source-sync.ts POST /:sourceName/ingest',
   'apps/backend/src/migration/admin.ts POST /reconstruct-stages',
