@@ -48,8 +48,11 @@ class MingVoice:
         voice: Optional[str],
         on_audio: Callable[[bytes], Awaitable[None]],
         on_done: Callable[[], None],
+        api_key: Optional[str] = None,
     ):
         self._url = f"{url.rstrip('/')}/v1/realtime?model={model}"
+        # Sent when the Ming server or a LiteLLM gateway in front of it wants a key.
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._model = model
         self._voice = voice
         self._on_audio = on_audio
@@ -148,7 +151,8 @@ class MingVoice:
         if self._http is None:
             self._http = aiohttp.ClientSession()
         try:
-            self._ws = await self._http.ws_connect(self._url, heartbeat=20, proxy=_proxy_for(self._url))
+            self._ws = await self._http.ws_connect(self._url, heartbeat=20, headers=self._headers,
+                                                   proxy=_proxy_for(self._url))
         except Exception as e:  # noqa: BLE001
             logger.warning(f"ming_connect_failed | error={e}")
             self._ws = None
