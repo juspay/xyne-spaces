@@ -8,7 +8,7 @@ import { createPRDCanvasTx } from '@/bypassAcl/transactions/callDocumentService'
 
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseClient } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { updateDetailedSummaryMessage } from '@/bypassAcl/workspace/callServices';
 import { repositories } from '@/database/repositories';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import {
@@ -2362,23 +2362,18 @@ A comprehensive detailed summary has been generated from this call.
       if (existingMessage) {
         // Update existing message instead of creating a new one.
         // The row belongs to the bot, not the caller, so it runs above the caller's own scope.
-        await withWorkspaceScope(() =>
-          prisma.message.update({
-            where: { messageId: existingMessage.messageId },
-            data: {
-              content: messageContent,
-              metadata: {
-                messageSubtype: 'call_detailed_summary',
-                callId,
-                canvasUrl,
-                isAiGenerated: true,
-                contentFormat: 'markdown',
-                version: version,
-                lastUpdatedAt: new Date().toISOString(),
-              },
-            },
-          }),
-        );
+        await updateDetailedSummaryMessage(prisma, existingMessage.messageId, {
+          content: messageContent,
+          metadata: {
+            messageSubtype: 'call_detailed_summary',
+            callId,
+            canvasUrl,
+            isAiGenerated: true,
+            contentFormat: 'markdown',
+            version: version,
+            lastUpdatedAt: new Date().toISOString(),
+          },
+        });
       } else {
         // Create new message
         const newMessage = {

@@ -1,7 +1,6 @@
 import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import { DatabaseClient } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { listWorkspaceUserIds } from '@/bypassAcl/workspace/api';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
 import { redisService } from '@/services/redisService';
@@ -46,9 +45,7 @@ function validateHeaders(headers: unknown): Record<string, string> {
 async function filterToCallerWorkspace(user: AuthenticatedUser | undefined, userIds: string[]): Promise<Set<string>> {
   const workspaceId = user?.workspaceId;
   if (!workspaceId || userIds.length === 0) return new Set();
-  const users = await withWorkspaceScope(() =>
-    DatabaseClient.getInstance().user.findMany({ where: { id: { in: userIds }, workspaceId }, select: { id: true } }),
-  );
+  const users = await listWorkspaceUserIds(userIds, workspaceId);
   return new Set(users.map((u) => u.id));
 }
 

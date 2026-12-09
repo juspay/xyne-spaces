@@ -2,9 +2,9 @@ import { db } from '@/database/client';
 import { linkedSubTicketId, WorkspaceRole, ActivityType, MessageType } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
 import { SubTicketLinkActor, withWorkspaceRole, SubTicketLinkError, TICKET_SCOPE_SELECT, canDeleteTicketMapping, hasGuestTicketAccess, canCreateTicketMapping, assertManualBoard, canReadTicket, assertNoCycle } from '@/services/subTicketLinkService';
-import { transaction } from '../base';
+import { transaction, inWorkspace } from '../base';
 import { tryAdvisoryXactLock } from '@/bypassAcl/lockServices';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { currentWorkspaceScope } from '@/database/tenant/context';
 export function linkExistingSubTicketTx(requestActor: SubTicketLinkActor, ticketId: string, subTicketId: string, mappedTicketId: string, subTicketTitle: string, now: Date, mappingId: string) {
   return transaction(['Message', 'SubTicket', 'Ticket', 'TicketActivity', 'TicketSubTicketMapping', 'User'], 'linkExistingSubTicket: cycle check, sub-ticket row, mapping row, activity and system message must commit together under the workspace-wide advisory lock; tx is not ACL-wrapped', db, 
     async tx => {
@@ -210,7 +210,7 @@ export function unlinkSubTicketTx(requestActor: SubTicketLinkActor, mappingId: s
 
       // Only drop the row once nothing points at it. Workspace scope: the row follows the linked
       // ticket, and what else points at it another parent, and the caller may see neither.
-      await withWorkspaceScope(async () => {
+      await inWorkspace(['TicketSubTicketMapping', 'SubTicket'], 'unlink a sub-ticket: what else points at it may be beyond the caller\'s view', currentWorkspaceScope(), async () => {
         const remainingMappings = await tx.ticketSubTicketMapping.count({
           where: { subTicketId: mapping.subTicketId },
         });

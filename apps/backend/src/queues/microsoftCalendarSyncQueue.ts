@@ -21,13 +21,12 @@ import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
-import { runWithContext } from '@/database/tenant/context';
 import {
   fetchMicrosoftEventsInRange,
   fetchMicrosoftDeltaChanges,
   fetchAllMicrosoftEventsForBaseline,
 } from '@/services/microsoftCalendarApi';
-import { storeMsCalEventsAsCallsForUser } from '@/services/microsoftCalendarCallStore';
+import { storeMicrosoftCalendarEventsAsCalls } from '@/bypassAcl/workspace/calendarSync';
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
 import {
   CALENDAR_INCREMENTAL_CONTINUATION_DELAY_MS,
@@ -110,13 +109,11 @@ async function performManualSync(sourceId: string): Promise<void> {
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
-    await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-      storeMsCalEventsAsCallsForUser(events, userId, user.email, {
-        isFullSync: true,
-        timeRange: { startsAfter: now, startsBefore: future },
-        skipCancelRemoved: truncated,
-      })
-    );
+    await storeMicrosoftCalendarEventsAsCalls(userId, user.workspaceId, events, user.email, {
+      isFullSync: true,
+      timeRange: { startsAfter: now, startsBefore: future },
+      skipCancelRemoved: truncated,
+    });
 
     await MicrosoftCalendarSubscriptionService.updateSyncStateBySourceId(sourceId, undefined, true);
 
@@ -173,12 +170,10 @@ async function performIncrementalSync(
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
-    await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-      storeMsCalEventsAsCallsForUser(events, userId, user.email, {
-        isFullSync: true,
-        skipCancelRemoved: truncated,
-      })
-    );
+    await storeMicrosoftCalendarEventsAsCalls(userId, user.workspaceId, events, user.email, {
+      isFullSync: true,
+      skipCancelRemoved: truncated,
+    });
     await MicrosoftCalendarSubscriptionService.updateSyncStateBySourceId(sourceId, deltaLink, true);
 
     logger.info(`${TAG} Baseline established for user ${user.email}: ${events.length} event(s)`, {
@@ -220,12 +215,10 @@ async function performIncrementalSync(
         MAX_CALENDAR_EVENTS_PER_SYNC
       );
 
-      await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-        storeMsCalEventsAsCallsForUser(events, userId, user.email, {
-          isFullSync: true,
-          skipCancelRemoved: truncated,
-        })
-      );
+      await storeMicrosoftCalendarEventsAsCalls(userId, user.workspaceId, events, user.email, {
+        isFullSync: true,
+        skipCancelRemoved: truncated,
+      });
       await MicrosoftCalendarSubscriptionService.updateSyncStateBySourceId(
         sourceId,
         newDeltaLink,
@@ -245,9 +238,7 @@ async function performIncrementalSync(
       return null;
     }
 
-    await runWithContext({ userId, workspaceId: user.workspaceId }, () =>
-      storeMsCalEventsAsCallsForUser(result.events, userId, user.email, { isFullSync: false })
-    );
+    await storeMicrosoftCalendarEventsAsCalls(userId, user.workspaceId, result.events, user.email, { isFullSync: false });
 
     if (result.nextLink) {
       logger.warn(`${TAG} Incremental sync hit event cap, scheduling continuation`, {

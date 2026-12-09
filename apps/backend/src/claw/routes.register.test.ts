@@ -4,7 +4,10 @@ jest.mock('@/middleware/auth', () => ({
 }));
 jest.mock('./serviceAuth', () => ({ authenticateClawService: jest.fn() }));
 jest.mock('@/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
-jest.mock('./agentApps', () => ({ ClawAgentError: class extends Error {}, asAgentBot: jest.fn(), mintAgentAppToken: jest.fn() }));
+jest.mock('./agentApps', () => ({ ClawAgentError: class extends Error {}, mintAgentAppToken: jest.fn() }));
+jest.mock('@/bypassAcl/workspace/claw', () => ({
+  findAgentBotInstall: jest.fn(), agentBotDirectoryUser: jest.fn(), agentBotFindUsers: jest.fn(), agentBotGroupsByAlias: jest.fn(),
+}));
 jest.mock('./passkeyVouch', () => ({}));
 jest.mock('./directory', () => ({}));
 

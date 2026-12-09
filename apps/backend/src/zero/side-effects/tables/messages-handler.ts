@@ -35,7 +35,12 @@ type MentionFacts = Pick<MessageContentFacts, 'userIds' | 'groupIds' | 'handles'
 /** No mentions: the facts of empty content. */
 const NO_MENTIONS: MentionFacts = { userIds: [], groupIds: [], handles: [], mentionsChannel: false, mentionsHere: false };
 import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import {
+  findCallForLinkPreview,
+  findMessageMobileNotificationRecipients,
+  findSenderThreadBroadcastPreference,
+  writeMessageLinkPreview,
+} from '@/bypassAcl/workspace/zero';
 import { config } from '@/config/env';
 import { activityService } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
@@ -65,7 +70,6 @@ import { Platform,
   AttachmentEntityType,
   CallType,
   ChannelScopeType,
-  NotificationDeliveryMethod,
   NotificationType,
   UserStatus,
   UserType, MessageType } from '@xyne/shared';
@@ -293,10 +297,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         select: { userId: true }
       }),
       // Keyed on the sender rather than the ambient user, so it runs above the caller's own scope.
-      withWorkspaceScope(() => db.userPreference.findUnique({
-        where: { userId: senderId },
-        select: { allowThreadBroadcastMentions: true },
-      })),
+      findSenderThreadBroadcastPreference(senderId),
     ]);
 
     const participantUserIds = channelParticipantsRaw.map(p => p.userId);
@@ -1047,10 +1048,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
 
     // The message may have been posted by a bot rather than the ambient user,
     // so the write runs above the caller's own scope.
-    await withWorkspaceScope(() => db.message.update({
-      where: { messageId },
-      data: { link_preview_md: md },
-    }));
+    await writeMessageLinkPreview(messageId, md);
 
     await this.syncConversationMessageMetadata(conversationId);
 
@@ -1119,10 +1117,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       externalId: callLink.externalId,
     });
 
-    const call = await withWorkspaceScope(() => db.call.findUnique({
-      where: { externalId: callLink.externalId },
-      select: { externalId: true, callType: true },
-    }));
+    const call = await findCallForLinkPreview(callLink.externalId);
 
     if (!call) {
       logger.info(
@@ -1138,10 +1133,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     if (!md) return true;
 
     // The message may be a bot's, so the write runs above the caller's own scope.
-    await withWorkspaceScope(() => db.message.update({
-      where: { messageId },
-      data: { link_preview_md: md },
-    }));
+    await writeMessageLinkPreview(messageId, md);
 
     await this.syncConversationMessageMetadata(conversationId);
 
@@ -1175,10 +1167,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     });
     if (!md) return;
 
-    await withWorkspaceScope(() => db.message.update({
-      where: { messageId },
-      data: { link_preview_md: md },
-    }));
+    await writeMessageLinkPreview(messageId, md);
 
     await this.syncConversationMessageMetadata(conversationId);
 
@@ -1352,10 +1341,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     if (composed.unchanged) return false;
     const md = composed.value;
 
-    await withWorkspaceScope(() => db.message.update({
-      where: { messageId },
-      data: { link_preview_md: md },
-    }));
+    await writeMessageLinkPreview(messageId, md);
 
     await this.syncConversationMessageMetadata(sourceConversationId);
 
@@ -2280,19 +2266,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       // Every recipient who was notified about this message, not just the editor, so this
       // read is elevated — notifications are otherwise scoped to their own owner and mobile
       // edit/delete sync would stop silently.
-      const recipients = await withWorkspaceScope(() =>
-        db.notification.findMany({
-          where: {
-            relatedEntityType: 'message',
-            relatedEntityId: messageId,
-            deliveryMethods: {
-              hasSome: [NotificationDeliveryMethod.IOS, NotificationDeliveryMethod.ANDROID],
-            },
-          },
-          select: { userId: true },
-          distinct: ['userId'],
-        }),
-      );
+      const recipients = await findMessageMobileNotificationRecipients(messageId);
 
       await Promise.allSettled(
         recipients.map(({ userId }) =>

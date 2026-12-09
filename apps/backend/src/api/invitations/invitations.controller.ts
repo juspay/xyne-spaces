@@ -1,4 +1,4 @@
-import { OrgRole, WorkspaceRole } from '@xyne/shared';
+import { WorkspaceRole } from '@xyne/shared';
 import { api, UnreadableString } from '@xyne/spec';
 import {
   countActiveUsersByEmail,
@@ -9,9 +9,9 @@ import {
   markInvitationEmailSentOrgWide,
 } from '@/bypassAcl/invitationApprovalServices';
 import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
+import { isOrgAdmin } from '@/bypassAcl/workspace/api';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
 import { ContractError, controller } from '@/framework/api';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
 import { CacConfigService } from '@/services/cacConfigService';
@@ -209,17 +209,6 @@ export const verifyInvitation = controller(api.invitations.verify, async (input)
     throw new ContractError(500, { error: 'Failed to verify invitation' });
   }
 });
-
-/** An active org ADMIN/OWNER of the org. */
-function isOrgAdmin(callerEmail: string, orgId: string): Promise<boolean> {
-  return withWorkspaceScope(async () => {
-    const orgMember = await DatabaseClient.getInstance().orgMember.findFirst({
-      where: { email: callerEmail.toLowerCase(), orgId, leftAt: null, role: { in: [OrgRole.ADMIN, OrgRole.OWNER] } },
-      select: { memberId: true },
-    });
-    return !!orgMember;
-  });
-}
 
 /** GET /invitations/pending-approvals?orgId= : invites waiting for an org admin. */
 export const pendingApprovals = controller(api.invitations.pendingApprovals, async (input) => {

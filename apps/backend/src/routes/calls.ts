@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { callController } from '@/controllers/callController';
-import { workspaceScopedRoute } from '@/database/tenant/context';
+import { inWorkspaceRoute } from '@/bypassAcl/base';
 // Disabled (LLM)
 // import { summaryTemplateController } from '@/controllers/summaryTemplateController';
 // Disabled (LLM)
@@ -16,7 +16,7 @@ router.post('/initiate', callController.initiateCall);
 // The call link is the invitation: anyone in the call's workspace may join, invited
 // or not. The per-user call ACL would hide an uninvited call and answer 404, so the
 // handler's lookups run at workspace scope. joinCall still checks the workspace itself.
-router.post('/join', workspaceScopedRoute, callController.joinCall);
+router.post('/join', inWorkspaceRoute('calls/join: the call link is the invitation, lookups at workspace scope'), callController.joinCall);
 
 // Recordings endpoints (HEADLESS calls)
 // Disabled (LLM)
