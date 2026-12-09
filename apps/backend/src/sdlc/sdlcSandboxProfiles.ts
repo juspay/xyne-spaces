@@ -17,9 +17,11 @@ import {
   type ClawSandboxProfile,
 } from '@/services/clawSandboxProfilesService';
 import { canonicalizeRepositoryUrl } from './canonicalizeRepositoryUrl';
+import { profileRepoAddress } from './sandboxProfileRepoAddress';
 import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
 import type { Db } from '@/database/db';
+import { sdlcVcs } from './vcs';
 
 export interface SandboxProfileRoles {
   clawAdmin: boolean;
@@ -180,9 +182,11 @@ export async function createSandboxProfile(
   if (!roles.clawAdmin && !roles.sdlcAdmin && !adminRepoIds.has(repo.id)) {
     throw new AppError('Hub admin access to this repository is required', 403);
   }
-  // The repo row decides the URL, so a profile can't be pointed at another hub's repo.
+  // The repo row decides the URL, so a profile can't be pointed at another hub's repo. A repository
+  // registered by its browse link gets its clone address here: a profile holds a clone address.
+  const repoUrl = profileRepoAddress(repo, (url) => sdlcVcs.parseRepositoryUrl(url));
   await saveClawSandboxProfile(input.key, {
-    config: { ...input.config, repoUrl: repo.url },
+    config: { ...input.config, repoUrl },
     workspaceId: actor.workspaceId,
     actorUserId: actor.userId,
     create: true,

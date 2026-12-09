@@ -8,8 +8,8 @@ import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./git-scope-signer.js";
-import { REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
-import { sandboxCreate, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
+import { SBX_GIT } from "./repo-configs.js";
+import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
 import { startFakeK8s, startFakeRouter, startFakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
 const ANNOTATION = "xyne.ai/git-scope";
@@ -90,15 +90,17 @@ function claimsSince(n: number): ClaimBody[] {
 }
 
 /**
- * Runs fn as a deployment that ships a built-in profile for the shared read-only sandbox would:
- * the public built-in list has none, so the test adds one for its own duration.
+ * Runs fn as a deployment that has a profile for the shared read-only sandbox would: the profiles
+ * the runtime gets from claw-auth hold one under that key with no workspace owner. Nothing is added
+ * to the profiles in code, so this is also the case where no profile ships in code at all.
  */
 async function withSharedSandboxBuiltIn<T>(fn: () => Promise<T>): Promise<T> {
-  REPO_CONFIGS[SHARED_SANDBOX_PROFILE_KEY] = profile("sandbox-sbx-git-setup", { template: SBX_GIT.template });
+  const { repoUrl: _none, ...shared } = profile("sandbox-sbx-git-setup", { template: SBX_GIT.template, workDir: "/workspace" });
+  setRepoConfigLoader(async () => ({ ...PROFILES, [SHARED_SANDBOX_PROFILE_KEY]: shared }));
   try {
     return await fn();
   } finally {
-    delete REPO_CONFIGS[SHARED_SANDBOX_PROFILE_KEY];
+    setRepoConfigLoader(async () => PROFILES);
   }
 }
 
@@ -320,7 +322,7 @@ describe("sandbox-repo-setup", () => {
     expect(again.log.join("\n")).toContain("Checked out feat/x on existing session.");
   }, 30_000);
 
-  it("sbx-git: with no built-in profile for it, the shared read-only sandbox is not created, even when a workspace has a profile of that name", async () => {
+  it("sbx-git: with no profile of its own (one without a workspace owner), the shared read-only sandbox is not created, even when a workspace has a profile of that name", async () => {
     // a workspace's own profile that carries the shared sandbox's key, on the shared sandbox's template
     setRepoConfigLoader(async () => ({
       ...PROFILES,
@@ -330,7 +332,7 @@ describe("sandbox-repo-setup", () => {
       const claimsBefore = k8s.claimBodies.length;
       const askedBefore = signer.requests.length;
       const out = await sandboxRepoSetup.execute({ repoName: "proj-a" }, chat({ eventType: "automation", workspaceId: "ws-a" }));
-      expect(out).toMatch(/^Error: The shared read-only sandbox has no built-in profile "sbx-git" yet/);
+      expect(out).toMatch(/^Error: The shared read-only sandbox has no profile "sbx-git" of its own yet/);
       expect(k8s.claimBodies.length).toBe(claimsBefore);
       expect(signer.requests.length).toBe(askedBefore);
     } finally {
@@ -338,7 +340,7 @@ describe("sandbox-repo-setup", () => {
     }
   });
 
-  it("sbx-git: with its built-in profile, the shared read-only sandbox gets that profile's list", async () => {
+  it("sbx-git: with its own profile (no workspace owner, and none in code), the shared read-only sandbox gets that profile's list", async () => {
     await withSharedSandboxBuiltIn(async () => {
       const before = k8s.claimBodies.length;
       const out = await sandboxRepoSetup.execute({ repoName: "proj-a" }, chat({ eventType: "automation" }));
@@ -370,4 +372,114 @@ describe("sandbox-repo-setup", () => {
       expect(router.jobs.slice(jobsBefore).filter((j) => sharedSandboxes.has(j.sandbox))).toEqual([]);
     });
   }, 60_000);
+});
+
+describe("no profile, no template choice", () => {
+  it("sandbox-create: a template named by the model with no profile is refused, and no sandbox is made", async () => {
+    // "test-tpl" is the template of profiles proj-a and proj-b; "made-up-template" is no profile's
+    for (const template of ["test-tpl", "test-aux-tpl", "made-up-template"]) {
+      const before = k8s.claimBodies.length;
+      const asked = signer.requests.length;
+      const out = await sandboxCreate.execute({ template }, chat());
+      expect(out, template).toMatch(/^Error: A sandbox with no profile can only use a template that holds no code \(kata-workspace-template, kata-workspace-docker-dev-template, agent-workspace-browser-template\)/);
+      expect(out, template).toContain(`"${template}"`);
+      expect(k8s.claimBodies.length, template).toBe(before);
+      expect(signer.requests.length, template).toBe(asked);
+    }
+  });
+
+  it("sandbox-create: with no profile the plain template still works, named or not", async () => {
+    for (const params of [{}, { template: "kata-workspace-template" }]) {
+      const before = k8s.claimBodies.length;
+      expect(JSON.parse(await sandboxCreate.execute(params, chat())).status).toBe("ready");
+      const [claim] = claimsSince(before);
+      expect(claim!.spec.sandboxTemplateRef.name).toBe("kata-workspace-template");
+      expect(claim!.metadata.annotations).toBeUndefined();
+    }
+  });
+
+  it("sandbox-create: with no profile the other templates that hold no code can be named, and the sandbox is made on that template with no list", async () => {
+    for (const template of ["kata-workspace-docker-dev-template", "agent-workspace-browser-template"]) {
+      const before = k8s.claimBodies.length;
+      const asked = signer.requests.length;
+      expect(JSON.parse(await sandboxCreate.execute({ template }, chat())).status, template).toBe("ready");
+      const [claim] = claimsSince(before);
+      expect(claim!.spec.sandboxTemplateRef.name, template).toBe(template);
+      expect(claim!.metadata.annotations, template).toBeUndefined();
+      // no profile, so claw-auth is not asked for a list
+      expect(signer.requests.length, template).toBe(asked);
+    }
+  });
+
+  it("with a profile in play the profile's own template is used, whatever name the model passes", async () => {
+    const before = k8s.claimBodies.length;
+    signer.reposFor["proj-a"] = [{ repo: "example.test/acme/app", access: "rw" }];
+    expect(JSON.parse(await sandboxCreate.execute({ template: "test-aux-tpl" }, chat({ sandboxRepo: "proj-a" }))).status).toBe("ready");
+    const [claim] = claimsSince(before);
+    expect(claim!.spec.sandboxTemplateRef.name).toBe("test-tpl");
+    expectVerifiedList(claim!, "proj-a");
+  });
+
+  it("a platform default that is not a template known to hold no code is refused for a sandbox with no profile, in both tools", async () => {
+    const onTeamTemplate = (meta: Record<string, string> = {}): ToolExecutionContext => {
+      const ctx = chat(meta);
+      return { ...ctx, config: { ...ctx.config, KATA_TEMPLATE: "test-tpl" } };
+    };
+    const before = k8s.claimBodies.length;
+    expect(await sandboxCreate.execute({}, onTeamTemplate())).toMatch(/^Error: A sandbox with no profile can only use a template that holds no code/);
+    expect(await sandboxRun.execute({ cmd: "echo hi" }, onTeamTemplate())).toMatch(/^Error: A sandbox with no profile can only use a template that holds no code/);
+    expect(k8s.claimBodies.length).toBe(before);
+    // a profile's sandbox does not depend on that default
+    expect(JSON.parse(await sandboxRun.execute({ cmd: "echo hi" }, onTeamTemplate({ sandboxRepo: "proj-a" }))).exitCode).toBe(0);
+    expect(claimsSince(before)).toHaveLength(1);
+  });
+});
+
+describe("a shared read-only sandbox's own profile is not a profile for the normal path", () => {
+  const SHARED_KEYS = [SHARED_SANDBOX_PROFILE_KEY, "sbx-git-public"];
+  /** The profiles as a deployment that has both shared lists gives them to the runtime: no workspace owner on either. */
+  async function withBothSharedProfiles<T>(fn: () => Promise<T>): Promise<T> {
+    const { repoUrl: _none, ...shared } = profile("sandbox-sbx-git-setup", { template: SBX_GIT.template, workDir: "/workspace" });
+    setRepoConfigLoader(async () => ({ ...PROFILES, "sbx-git": shared, "sbx-git-public": { ...shared, template: "sbx-git-public-template" } }));
+    try {
+      return await fn();
+    } finally {
+      setRepoConfigLoader(async () => PROFILES);
+    }
+  }
+
+  it.each(SHARED_KEYS)("%s: refused by sandbox-create, sandbox-run and sandbox-repo-setup; no sandbox, claw-auth not asked", async (key) => {
+    await withBothSharedProfiles(async () => {
+      const before = k8s.claimBodies.length;
+      const asked = signer.requests.length;
+      const refusal = new RegExp(`^Error: Sandbox profile "${key}" is the repo list of the shared read-only sandbox`);
+      expect(await sandboxCreate.execute({}, chat({ sandboxRepo: key }))).toMatch(refusal);
+      expect(await sandboxRun.execute({ cmd: "echo hi" }, chat({ sandboxRepo: key }))).toMatch(refusal);
+      expect(await sandboxRepoSetup.execute({ repoName: key, write: true, branchName: "feat/x" }, chat())).toMatch(refusal);
+      expect(await sandboxRepoSetup.execute({ repoName: key }, chat())).toMatch(refusal);
+      expect(await sandboxRepoSetup.execute({}, chat({ sandboxRepo: key }))).toMatch(refusal);
+      expect(k8s.claimBodies.length).toBe(before);
+      expect(signer.requests.length).toBe(asked);
+    });
+  });
+
+  it("sandbox-list-profiles does not offer them", async () => {
+    await withBothSharedProfiles(async () => {
+      const listed = JSON.parse(await sandboxListProfiles.execute({}, chat())) as { profiles: Array<{ key: string }> };
+      const keys = listed.profiles.map((p) => p.key);
+      expect(keys).toContain("proj-a");
+      for (const key of SHARED_KEYS) expect(keys).not.toContain(key);
+    });
+  });
+
+  it("the shared sandbox itself still gets its list, for a read-only run", async () => {
+    await withBothSharedProfiles(async () => {
+      const before = k8s.claimBodies.length;
+      const out = await sandboxRepoSetup.execute({ repoName: "proj-a" }, chat({ eventType: "automation" }));
+      expect(out).not.toMatch(/^Error/);
+      const claims = claimsSince(before);
+      expect(claims).toHaveLength(1);
+      expectVerifiedList(claims[0]!, SHARED_SANDBOX_PROFILE_KEY);
+    });
+  });
 });

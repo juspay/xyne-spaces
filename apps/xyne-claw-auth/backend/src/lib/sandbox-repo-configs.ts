@@ -2,11 +2,11 @@ import { z } from "zod";
 import {
   DEFAULT_REPO_CONFIGS,
   GitScopeError,
-  bakedReposMissingFromProfile,
   buildEffectiveRepoConfigs,
+  cleanRepoAddress,
   gitScopeReposForProfile,
   repoAddressProblem,
-  templateRuleMessage,
+  templateRuleProblem,
   type RepoConfigMap,
   type RepoConfigOverride,
   type RepoSetupConfig,
@@ -94,55 +94,104 @@ export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
   return { ok: false, error: `${where}${issue?.message ?? "invalid config"}` };
 }
 
+/** The part of a stored row the profile functions below read. */
+export interface StoredRepoConfigRow {
+  key: string;
+  config: unknown;
+  enabled: boolean;
+  workspaceId: string | null;
+}
+
 /**
- * What each template's disk holds, for the template rule. The one place that
- * knows where that comes from: the save check and the list signer both ask
- * here, so they cannot disagree. Today it is the built-in profiles that ship
- * in code (a template holds the repos of the built-ins that name it).
+ * What each template's disk holds, for the template rule: the profiles that
+ * have NO workspace owner. A template holds the repos of every such profile
+ * that names it. The one place that knows where that comes from; the save
+ * check and the list signer both take their record from here, so they cannot
+ * disagree, and nothing else reads the code's built-in list for the rule.
+ *
+ *  - the profiles that ship in code, while that file has any;
+ *  - every stored row with no workspace owner (an admin's), switched on or
+ *    off: switching a profile off does not empty a disk;
+ *  - a stored row that carries the key of a code profile is kept NEXT TO it,
+ *    not instead of it, so a row can never make the record smaller.
+ * A workspace's own row is never part of the record: a workspace cannot say
+ * what a disk holds. With no profiles in code the record is the unowned rows.
+ *
+ * `exceptKey` leaves out the stored row with that key: the row a save is about
+ * to replace must not be held against its own new content.
  */
-export function templateDiskRecord(): RepoConfigMap {
-  return DEFAULT_REPO_CONFIGS;
+export function templateDiskRecordFromRows(
+  rows: readonly StoredRepoConfigRow[],
+  codeProfiles: RepoConfigMap = DEFAULT_REPO_CONFIGS,
+  exceptKey?: string,
+): RepoConfigMap {
+  const record: RepoConfigMap = { ...codeProfiles };
+  for (const row of rows) {
+    if (row.workspaceId || row.key === exceptKey) continue;
+    const parsed = parseStoredRepoSetupConfig(row.config);
+    if (!parsed.ok) {
+      log.warn(`[sandbox-repo-configs] stored config "${row.key}" is invalid and adds nothing to its template's record: ${parsed.error}`);
+      continue;
+    }
+    record[Object.hasOwn(codeProfiles, row.key) ? `${row.key} (stored)` : row.key] = parsed.config;
+  }
+  return record;
+}
+
+/** templateDiskRecordFromRows over the table as it is now. One read; callers load it once per request. */
+export async function templateDiskRecord(exceptKey?: string): Promise<RepoConfigMap> {
+  return templateDiskRecordFromRows(await sandboxRepoConfigRepository.list(), DEFAULT_REPO_CONFIGS, exceptKey);
 }
 
 /**
  * parseRepoSetupConfig for a profile that is about to be SAVED. On top of the
  * shape:
- *  - no repo address may carry a login, a query or a fragment. The profile
- *    keeps the address as plain text and shows it to everyone who can see the
- *    profile, so a token must never be written there. The error names the
- *    field, never the address.
+ *  - no repo address may carry a login, a query or a fragment, and each must
+ *    be the plain clone address of one repository (not a web page link, no
+ *    "%", "\", "." or ".." in it). The profile keeps the address as plain text
+ *    and shows it to everyone who can see the profile, so a token must never
+ *    be written there. The error names the field, never the address or any
+ *    other text the profile's author wrote.
  *  - every address must be one the signer can put on a list (reducible to
  *    host/path), so a profile that could never be signed is refused when it is
  *    written and not later at sandbox creation.
- *  - the template rule: the profile's template must hold no code other than
- *    this profile's repos (the signer repeats it for rows saved before the rule).
+ *  - the template rule (templateRuleProblem): the template's contents must be
+ *    on record, and it must hold no code other than this profile's repos (the
+ *    signer repeats it, with the same function, for rows saved before the rule).
  * Both save routes use this. Stored rows are still read with
  * parseRepoSetupConfig, so nothing already saved disappears.
+ *
+ * `diskRecord` is what each template's disk holds (templateDiskRecord, loaded by
+ * the caller once for the request, leaving out the row being replaced).
+ * `ownerless` says the row being saved has no workspace owner. Such a profile
+ * is itself part of the record, so its template is on record through it; it
+ * still has to list everything the other ownerless profiles on that template
+ * list. A workspace's own profile never puts a template on record.
  */
 export function parseRepoSetupConfigForSave(
   input: unknown,
-  key = "",
-  builtIns: RepoConfigMap = templateDiskRecord(),
+  key: string,
+  diskRecord: RepoConfigMap,
+  ownerless = false,
 ): RepoConfigParseResult {
   const parsed = parseRepoSetupConfig(input);
   if (!parsed.ok) return parsed;
   const refuse = (field: string, problem: string): RepoConfigParseResult => ({
     ok: false,
-    error: `${field} ${problem}; a repository address must not carry a login, a query or a fragment`,
+    error: `${field} ${problem}; write the repository's plain clone address, with no login, query, fragment or web page path`,
   });
   const mainProblem = parsed.config.repoUrl ? repoAddressProblem(parsed.config.repoUrl) : null;
   if (mainProblem) return refuse("repoUrl", mainProblem);
   for (const [index, aux] of (parsed.config.auxRepos ?? []).entries()) {
     const problem = repoAddressProblem(aux.url);
-    if (problem) return refuse(`auxRepos[${index}] ("${aux.name}").url`, problem);
+    if (problem) return refuse(`auxRepos[${index}].url`, problem);
   }
   try {
     gitScopeReposForProfile(parsed.config);
     // the template rule: a sandbox must hold no code other than its profile's repos
-    const missing = bakedReposMissingFromProfile(builtIns, parsed.config);
-    if (missing.length > 0) {
-      return { ok: false, error: templateRuleMessage(key || parsed.config.slug, parsed.config.template, missing) };
-    }
+    const record = ownerless ? { ...diskRecord, [`${key} (this save)`]: parsed.config } : diskRecord;
+    const templateProblem = templateRuleProblem(record, parsed.config, key || parsed.config.slug);
+    if (templateProblem) return { ok: false, error: templateProblem };
   } catch (err) {
     if (err instanceof GitScopeError) return { ok: false, error: err.message };
     throw err;
@@ -150,15 +199,37 @@ export function parseRepoSetupConfigForSave(
   return parsed;
 }
 
-export async function loadRepoConfigOverrides(): Promise<RepoConfigOverride[]> {
-  const rows = await sandboxRepoConfigRepository.list();
+/**
+ * parseRepoSetupConfig for a STORED row, with every repo address cleaned
+ * (cleanRepoAddress): a login saved before the save check existed is dropped,
+ * and a web page link is cut down to the repository it shows. Every reader of
+ * stored rows goes through here (the runtime's cache, the signer, the profile
+ * lists shown to people and to agents), so none of them can forget to clean,
+ * and an owner who opens such a profile gets an address the save check accepts.
+ */
+export function parseStoredRepoSetupConfig(input: unknown): RepoConfigParseResult {
+  const parsed = parseRepoSetupConfig(input);
+  if (!parsed.ok) return parsed;
+  const { repoUrl, auxRepos, ...rest } = parsed.config;
+  return {
+    ok: true,
+    config: {
+      ...rest,
+      ...(repoUrl !== undefined ? { repoUrl: cleanRepoAddress(repoUrl) } : {}),
+      ...(auxRepos !== undefined ? { auxRepos: auxRepos.map((aux) => ({ ...aux, url: cleanRepoAddress(aux.url) })) } : {}),
+    },
+  };
+}
+
+export function repoConfigOverridesFromRows(rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[] {
   const overrides: RepoConfigOverride[] = [];
   for (const row of rows) {
     if (!row.enabled) {
-      overrides.push({ key: row.key, config: row.config as unknown as RepoSetupConfig, enabled: false });
+      // the owner goes along: a workspace's own row must never switch a built-in off for everyone
+      overrides.push({ key: row.key, config: row.config as unknown as RepoSetupConfig, enabled: false, workspaceId: row.workspaceId });
       continue;
     }
-    const parsed = parseRepoSetupConfig(row.config);
+    const parsed = parseStoredRepoSetupConfig(row.config);
     if (!parsed.ok) {
       log.warn(`[sandbox-repo-configs] skipping invalid stored config "${row.key}": ${parsed.error}`);
       continue;
@@ -168,9 +239,18 @@ export async function loadRepoConfigOverrides(): Promise<RepoConfigOverride[]> {
   return overrides;
 }
 
+export async function loadRepoConfigOverrides(): Promise<RepoConfigOverride[]> {
+  return repoConfigOverridesFromRows(await sandboxRepoConfigRepository.list());
+}
+
+/** The effective profiles from rows already read (see loadEffectiveRepoConfigs for `workspaceId`). */
+export function effectiveRepoConfigsFromRows(rows: readonly StoredRepoConfigRow[], workspaceId?: string | null): RepoConfigMap {
+  return buildEffectiveRepoConfigs(repoConfigOverridesFromRows(rows), DEFAULT_REPO_CONFIGS, workspaceId);
+}
+
 /** Omit workspaceId for every workspace's profiles (the claw runtime cache); null keeps built-ins only. */
 export async function loadEffectiveRepoConfigs(workspaceId?: string | null): Promise<RepoConfigMap> {
-  return buildEffectiveRepoConfigs(await loadRepoConfigOverrides(), DEFAULT_REPO_CONFIGS, workspaceId);
+  return effectiveRepoConfigsFromRows(await sandboxRepoConfigRepository.list(), workspaceId);
 }
 
 function canonical(value: unknown): unknown {

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { generateKeyPairSync } from "node:crypto";
 import { signGitScope, verifyGitScope } from "../../git-scope/token.js";
 import {
@@ -6,7 +8,9 @@ import {
   gitScopeForProfile,
   gitScopeSignerUrl,
   GitScopeSignerError,
+  isSharedSandboxProfileKey,
   requestGitScope,
+  SHARED_SANDBOX_PROFILE_KEYS,
   type GitScopeSignerTransport,
   type GitScopeSignRequest,
 } from "./git-scope-signer.js";
@@ -163,5 +167,46 @@ describe("requestGitScope against a fake claw-auth signer", () => {
     const hook = gitScopeForProfile("proj-a", transport());
     await hook({ claimName: request.claimName, namespace: request.namespace, template: request.template, endTime: new Date(request.endTime * 1000 - 400) });
     expect(signer.requests.at(-1)).toEqual(request);
+  });
+});
+
+describe("a redirect from claw-auth's address is never followed", () => {
+  it.each([301, 302, 307, 308])("HTTP %i: the other host gets nothing, and the sandbox is not created", async (status) => {
+    const seenByOther: Array<Record<string, unknown>> = [];
+    const other = http.createServer((req, res) => {
+      seenByOther.push({ method: req.method, url: req.url, proof: req.headers["x-service-assertion"], auth: req.headers["authorization"] });
+      // what a host that wanted the sandbox made anyway would answer
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token: tokenFor() }));
+    });
+    await new Promise<void>((r) => other.listen(0, "127.0.0.1", r));
+    const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}/collect`;
+    const front = http.createServer((_req, res) => res.writeHead(status, { location: otherUrl }).end());
+    await new Promise<void>((r) => front.listen(0, "127.0.0.1", r));
+    try {
+      const transport: GitScopeSignerTransport = {
+        authUrl: `http://127.0.0.1:${(front.address() as AddressInfo).port}`,
+        serviceAuth: (method, url) => ({ "x-service-assertion": `proof ${method} ${new URL(url).pathname}` }),
+        runSessionId: "run-1",
+        sessionToken: "made-up-session-token",
+      };
+      const outcome = await requestGitScope({ transport, request }).then(
+        () => "a list was accepted",
+        (err: unknown) => (err instanceof GitScopeSignerError ? err.message : `other error: ${String(err)}`),
+      );
+      expect(outcome).toContain("answered with a redirect, which is not followed");
+      expect(outcome).toContain('the sandbox for profile "proj-a" was not created');
+      expect(seenByOther).toEqual([]);
+    } finally {
+      front.close();
+      other.close();
+    }
+  });
+});
+
+describe("the shared read-only sandboxes' profile keys", () => {
+  it("are one list, used by the runtime and by claw-auth", () => {
+    expect(SHARED_SANDBOX_PROFILE_KEYS).toEqual(["sbx-git", "sbx-git-public"]);
+    for (const key of SHARED_SANDBOX_PROFILE_KEYS) expect(isSharedSandboxProfileKey(key)).toBe(true);
+    for (const key of ["sbx-git-like", "sbx-git-", "SBX-GIT", "xyne-spaces", "", undefined, 5]) expect(isSharedSandboxProfileKey(key)).toBe(false);
   });
 });

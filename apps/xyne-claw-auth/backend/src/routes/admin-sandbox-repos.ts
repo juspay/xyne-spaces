@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { Router } from "express";
-import { DEFAULT_REPO_CONFIGS } from "xyne-claw-shared";
+import { DEFAULT_REPO_CONFIGS, isSharedSandboxProfileKey } from "xyne-claw-shared";
 import { asyncHandler, badRequest, notFound, ok } from "../lib/http.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { sandboxRepoConfigRepository } from "../repositories/index.js";
@@ -8,6 +8,7 @@ import {
   SANDBOX_REPO_KEY_PATTERN,
   loadEffectiveRepoConfigs,
   parseRepoSetupConfigForSave,
+  templateDiskRecord,
 } from "../lib/sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -63,22 +64,35 @@ adminSandboxReposRouter.put(
       throw badRequest("key must be lowercase letters, digits, '.', '_' or '-' (max 64 chars)");
     }
     const body = (req.body ?? {}) as { config?: unknown; enabled?: unknown; workspaceId?: unknown };
-    const parsed = parseRepoSetupConfigForSave(body.config, key);
-    if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`);
     if (body.enabled !== undefined && typeof body.enabled !== "boolean") throw badRequest("enabled must be a boolean");
     const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
+    const builtIn = Object.hasOwn(DEFAULT_REPO_CONFIGS, key);
+    const previous = await sandboxRepoConfigRepository.find(key);
+    // the row will have no workspace owner: an override of a profile that ships in code, or a stored row that has none
+    const ownerless = builtIn || (previous ? !previous.workspaceId : !workspaceId);
+    const parsed = parseRepoSetupConfigForSave(body.config, key, await templateDiskRecord(key), ownerless);
+    if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`);
+    // a shared read-only sandbox's key is only ever a built-in, never a workspace's own profile
+    if (!builtIn && isSharedSandboxProfileKey(key)) {
+      throw badRequest(`"${key}" is kept for the shared read-only sandbox's built-in profile`);
+    }
     // A new non-built-in profile must belong to a workspace, or it shows nowhere.
-    if (!workspaceId && !(key in DEFAULT_REPO_CONFIGS) && !(await sandboxRepoConfigRepository.find(key))) {
+    if (!workspaceId && !builtIn && !previous) {
       throw badRequest("workspaceId is required for a new sandbox profile");
     }
     const requesterId = getRequesterId(req) ?? null;
-    const previous = await sandboxRepoConfigRepository.find(key);
+    // Only a row with no workspace owner overrides a built-in. An older workspace profile under this
+    // key is ignored, and so would this save be if it were written into that row.
+    if (builtIn && previous?.workspaceId) {
+      throw badRequest(`built-in "${key}" cannot be overridden while an older workspace profile holds its key; delete that stored row first`);
+    }
     const row = await sandboxRepoConfigRepository.upsert(
       key,
       parsed.config as unknown as Prisma.InputJsonValue,
       body.enabled ?? true,
       requesterId,
-      { workspaceId: workspaceId || null },
+      // a built-in's override is global: it never gets a workspace owner
+      { workspaceId: builtIn ? null : workspaceId || null },
     );
     log.info(`[admin-sandbox-repos] ${requesterId ?? "unknown"} saved "${key}" (enabled=${row.enabled})`);
     auditRepoConfig(

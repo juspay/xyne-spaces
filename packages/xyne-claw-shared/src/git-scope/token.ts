@@ -85,8 +85,8 @@ export type GitScopeKeys = Readonly<Record<string, string>> | ReadonlyMap<string
 export interface GitScopeExpected {
   readonly claim: string;
   readonly namespace: string;
-  /** Checked against `tpl` when given. */
-  readonly template?: string | undefined;
+  /** The template the claim really uses. Required: a caller that left it out would skip the check without noticing. */
+  readonly template: string;
 }
 
 export interface VerifyGitScopeOptions {
@@ -287,22 +287,19 @@ function freezeScope(payload: GitScopePayload): VerifiedGitScope {
 /**
  * Verify a list and that it was made for the claim the caller found in the
  * cluster. Returns the payload or exactly one reason; a bad token never throws.
- * A TypeError is thrown only for a caller mistake (no claim or namespace to
- * check against, a `now` that is not a number), so that a mistake cannot turn a
- * check off.
+ * A TypeError is thrown only for a caller mistake (no claim, namespace or
+ * template to check against, a `now` that is not a number), so that a mistake
+ * cannot turn a check off.
  *
  * Order: size, shape, header (alg, typ), key, signature, then the payload
  * (version, schema, claim, namespace, template, time). Nothing from the payload
  * is acted on before the signature is known to be good.
  */
 export function verifyGitScope(token: unknown, options: VerifyGitScopeOptions): GitScopeVerification {
-  // the caller must say which claim and namespace it found in the cluster; a mistake here throws, so it can never switch a check off
+  // the caller must say which claim, namespace and template it found in the cluster; a mistake here throws, so it can never switch a check off
   const { keys, expected } = options;
-  if (!isRecord(expected) || !isName(expected.claim) || !isName(expected.namespace)) {
-    throw new TypeError("verifyGitScope: expected.claim and expected.namespace are required");
-  }
-  if (expected.template !== undefined && typeof expected.template !== "string") {
-    throw new TypeError("verifyGitScope: expected.template must be a string when given");
+  if (!isRecord(expected) || !isName(expected.claim) || !isName(expected.namespace) || !isName(expected.template)) {
+    throw new TypeError("verifyGitScope: expected.claim, expected.namespace and expected.template are required");
   }
   // current time in unix seconds (tests can pass their own)
   const now = options.now ?? Math.floor(Date.now() / 1000);
@@ -359,7 +356,7 @@ export function verifyGitScope(token: unknown, options: VerifyGitScopeOptions): 
   // the list must be for THIS sandbox: same claim, same namespace, same template
   if (scope.claim !== expected.claim) return reject("not-for-this-claim");
   if (scope.ns !== expected.namespace) return reject("wrong-namespace");
-  if (expected.template !== undefined && scope.tpl !== expected.template) return reject("wrong-template");
+  if (scope.tpl !== expected.template) return reject("wrong-template");
   // past its end time = refuse; issued more than 60s in the future = refuse
   if (now >= scope.exp || scope.iat > now + GIT_SCOPE_CLOCK_SKEW_SECONDS) return reject("expired");
 

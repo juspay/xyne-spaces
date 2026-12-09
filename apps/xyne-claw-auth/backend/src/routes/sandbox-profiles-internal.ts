@@ -1,15 +1,16 @@
 import { Prisma } from "@prisma/client";
 import { Router } from "express";
-import { DEFAULT_REPO_CONFIGS, type RepoSetupConfig } from "xyne-claw-shared";
+import { DEFAULT_REPO_CONFIGS, isSharedSandboxProfileKey, type RepoSetupConfig } from "xyne-claw-shared";
 import { asyncHandler, badRequest, conflict, notFound, ok } from "../lib/http.js";
 import { isClawAdmin } from "../middleware/agent-acl.js";
 import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import {
   SANDBOX_REPO_KEY_PATTERN,
   loadEffectiveRepoConfigs,
-  parseRepoSetupConfig,
   parseRepoSetupConfigForSave,
+  parseStoredRepoSetupConfig,
   sameRepoConfig,
+  templateDiskRecord,
 } from "../lib/sandbox-repo-configs.js";
 import { listSandboxTemplates } from "../lib/sandbox-templates.js";
 import { createLogger } from "../logger.js";
@@ -48,8 +49,10 @@ sandboxProfilesInternalRouter.get(
     const rows = new Map((await sandboxRepoConfigRepository.list()).map((row) => [row.key, row]));
     const profiles: SandboxProfileRow[] = [];
     for (const [key, builtIn] of Object.entries(DEFAULT_REPO_CONFIGS)) {
-      const row = rows.get(key);
-      const parsed = row ? parseRepoSetupConfig(row.config) : undefined;
+      // only a row with no workspace owner overrides a built-in; a workspace's own row under that key is ignored
+      const stored = rows.get(key);
+      const row = stored && !stored.workspaceId ? stored : undefined;
+      const parsed = row ? parseStoredRepoSetupConfig(row.config) : undefined;
       const config = parsed?.ok ? parsed.config : builtIn;
       profiles.push({
         key,
@@ -63,7 +66,8 @@ sandboxProfilesInternalRouter.get(
     }
     for (const row of rows.values()) {
       if (isBuiltIn(row.key) || row.workspaceId !== workspaceId) continue;
-      const parsed = parseRepoSetupConfig(row.config);
+      // addresses cleaned as everywhere stored rows are read, so what Spaces shows and sends back on an edit is clean
+      const parsed = parseStoredRepoSetupConfig(row.config);
       if (!parsed.ok) continue;
       profiles.push({
         key: row.key,
@@ -101,6 +105,14 @@ async function ownedRow(key: string, workspaceId: string) {
   if (!isBuiltIn(key) && (!row || row.workspaceId !== workspaceId)) {
     throw notFound(`no sandbox profile "${key}"`, "sandbox_profile_not_found");
   }
+  // A workspace's own row saved under this key before it became a built-in. It is ignored everywhere,
+  // and writing the built-in's override into it would be ignored too, so say so instead.
+  if (isBuiltIn(key) && row?.workspaceId) {
+    throw conflict(
+      `built-in sandbox profile "${key}" cannot be changed while an older workspace profile holds its key; reset the built-in first (that removes the old row)`,
+      "sandbox_profile_key_held",
+    );
+  }
   return row;
 }
 
@@ -112,7 +124,9 @@ sandboxProfilesInternalRouter.put(
     const workspaceId = str(body["workspaceId"]);
     const actorUserId = str(body["actorUserId"]);
     if (!workspaceId || !actorUserId) throw badRequest("workspaceId and actorUserId are required");
-    const parsed = parseRepoSetupConfigForSave(body["config"], key);
+    // an edit of a profile that ships in code is stored as a row with no workspace owner; a new profile is the workspace's own
+    const ownerless = body["create"] !== true && isBuiltIn(key);
+    const parsed = parseRepoSetupConfigForSave(body["config"], key, await templateDiskRecord(key), ownerless);
     if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`, "invalid_config");
     const config = parsed.config as unknown as Prisma.InputJsonValue;
 
@@ -122,7 +136,8 @@ sandboxProfilesInternalRouter.put(
       }
       // Keys are global, so the key may belong to another workspace.
       const taken = conflict(`sandbox profile key "${key}" is already taken`, "sandbox_profile_exists");
-      if (isBuiltIn(key)) throw taken;
+      // a shared read-only sandbox's key is never a workspace's own profile, built-in yet or not
+      if (isBuiltIn(key) || isSharedSandboxProfileKey(key)) throw taken;
       const row = await sandboxRepoConfigRepository.create(key, config, workspaceId, actorUserId).catch((err) => {
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw taken;
         throw err;

@@ -29,16 +29,14 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import {
   GitScopeError,
-  SHARED_SANDBOX_PROFILE_KEY,
-  bakedReposMissingFromProfile,
+  isSharedSandboxProfileKey,
   gitScopeReposForProfile,
   isSameTemplateFamily,
   signGitScope,
-  templateRuleMessage,
+  templateRuleProblem,
   type RepoConfigMap,
 } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
-import { SANDBOX_REPO_KEY_PATTERN, templateDiskRecord } from "./sandbox-repo-configs.js";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
 
 
@@ -60,6 +58,13 @@ const DNS_LABEL_RE = new RegExp(`^${DNS_LABEL}$`);
 const isSubdomain = (v: unknown): v is string => typeof v === "string" && v.length <= 253 && DNS_SUBDOMAIN_RE.test(v);
 const isLabel = (v: unknown): v is string => typeof v === "string" && v.length <= 63 && DNS_LABEL_RE.test(v);
 
+/**
+ * A profile key as one can exist: a stored row's key (lower case only, see sandbox-repo-configs.ts)
+ * or a built-in profile's key from code, which may hold capitals (paymentPage). This only keeps odd
+ * input out; whether the key IS a profile the run may use is decided by the lookup (404 if not).
+ */
+const PROFILE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
 export type GitScopeParse = { ok: true; request: GitScopeSignRequest } | { ok: false; error: string };
 
 /** Exactly the five members, each strictly typed. `now` in unix seconds. */
@@ -74,7 +79,7 @@ export function parseGitScopeRequest(body: unknown, now: number): GitScopeParse 
   }
   const { profile, claimName, namespace, template, endTime } = record;
   // each field valid: a profile key, Kubernetes names for claim / namespace / template
-  if (typeof profile !== "string" || !SANDBOX_REPO_KEY_PATTERN.test(profile)) return bad("profile is not a profile key");
+  if (typeof profile !== "string" || !PROFILE_KEY_RE.test(profile)) return bad("profile is not a profile key");
   if (!isSubdomain(claimName)) return bad("claimName is not a Kubernetes object name");
   if (!isLabel(namespace)) return bad("namespace is not a Kubernetes namespace name");
   if (!isSubdomain(template)) return bad("template is not a Kubernetes object name");
@@ -148,32 +153,36 @@ export function decideGitScope(input: {
   configs: RepoConfigMap;
   key: GitScopeSigningKey;
   now: number;
-  /** What each template's disk holds. Defaults to templateDiskRecord(); tests pass their own. */
-  builtIns?: RepoConfigMap;
+  /** What each template's disk holds: templateDiskRecord(), loaded by the caller once for the request. */
+  diskRecord: RepoConfigMap;
 }): GitScopeDecision {
   const { request, configs, key, now } = input;
   // is the profile in this run's list (built-ins + its workspace's own, without switched-off ones)?
   const config = Object.hasOwn(configs, request.profile) ? configs[request.profile] : undefined;
   if (!config) return { ok: false, status: 404, error: `sandbox profile "${request.profile}" is unknown or disabled` };
+  // a shared read-only sandbox's list is only ever a profile with no workspace owner, never a workspace's own
+  if (isSharedSandboxProfileKey(request.profile) && config.workspaceId) {
+    return { ok: false, status: 404, error: `sandbox profile "${request.profile}" is unknown or disabled` };
+  }
   // the claim's template must be the profile's template or one of its rotation copies (-a ... -f)
   if (!isSameTemplateFamily(request.template, config.template)) {
     return { ok: false, status: 400, error: `template is not the template of profile "${request.profile}"` };
   }
   // the profile's repos in standard form; a repo that cannot be read fails the profile
   let repos: string[];
-  let missing: string[];
+  let templateProblem: string | null;
   try {
+    // the list is the profile's repos and nothing else
     repos = gitScopeReposForProfile({ ...config, slug: request.profile });
-    // every repo baked into the profile's template must be on the profile's own list
-    missing = bakedReposMissingFromProfile(input.builtIns ?? templateDiskRecord(), { ...config, slug: request.profile });
+    // the template rule, the same function the save check uses: the template's contents are on
+    // record, and every repo on its disk is on the profile's own list
+    templateProblem = templateRuleProblem(input.diskRecord, { ...config, slug: request.profile }, request.profile);
   } catch (err) {
     if (err instanceof GitScopeError) return { ok: false, status: 500, error: err.message };
     throw err;
   }
-  if (missing.length > 0) {
-    return { ok: false, status: 403, error: templateRuleMessage(request.profile, config.template, missing) };
-  }
-  const access = request.profile === SHARED_SANDBOX_PROFILE_KEY ? ("r" as const) : ("rw" as const);
+  if (templateProblem) return { ok: false, status: 403, error: templateProblem };
+  const access = isSharedSandboxProfileKey(request.profile) ? ("r" as const) : ("rw" as const);
   // sign: this claim, namespace, template, profile, now, end time, and every repo with that access
   const token = signGitScope(
     {
@@ -184,7 +193,7 @@ export function decideGitScope(input: {
       profile: request.profile,
       iat: now,
       exp: request.endTime,
-      // The shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push.
+      // A shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push.
       repos: repos.map((repo) => ({ repo, access })),
     },
     key.privateKeyPem,

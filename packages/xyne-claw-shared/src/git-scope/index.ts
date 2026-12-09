@@ -88,7 +88,7 @@
  *   invalid-payload      anything else in the payload that breaks the rules above
  *   not-for-this-claim   claim is not the claim the verifier is asking about
  *   wrong-namespace      ns is not that claim's namespace
- *   wrong-template       tpl is not that claim's template (when the verifier checks it)
+ *   wrong-template       tpl is not that claim's template
  *   expired              now >= exp, or iat is more than 60 seconds in the future
  * When several apply, the first check to fail decides. The checks run in this
  * order: size, three parts, header JSON, alg, typ, header members, strict B64
