@@ -2,6 +2,7 @@
 
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
+@import "@xyne/ui/source.css";
 
 @source './**/*.{ts,tsx}';
 @source '../index.html';

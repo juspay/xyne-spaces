@@ -144,6 +144,7 @@
     "@xyne/icons": "workspace:*",
     "@xyne/shared": "workspace:*",
     "@xyne/workflow-sdk": "4.0.3",
+    "@xyne/ui": "workspace:*",
     "@xyne/workflow-ui": "1.3.73",
     "@y-sweet/client": "0.9.1",
     "ag-grid-community": "35.3.1",

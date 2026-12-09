@@ -10,6 +10,7 @@ COPY packages/shared/package.json           packages/shared/
 COPY packages/spec/package.json        packages/spec/
 COPY packages/transform/package.json        packages/transform/
 COPY packages/icons/package.json            packages/icons/
+COPY packages/xyne-ui/package.json          packages/xyne-ui/
 COPY apps/dashboard/package.json            apps/dashboard/
 COPY apps/backend/package.json              apps/backend/
 COPY apps/backend/eslint-rules/package.json apps/backend/eslint-rules/
@@ -27,6 +28,7 @@ COPY packages/shared packages/shared
 COPY packages/spec packages/spec
 COPY packages/transform packages/transform
 COPY packages/icons  packages/icons
+COPY packages/xyne-ui packages/xyne-ui
 
 # dashboard consumes both from their built dist/
 RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/icons run build
