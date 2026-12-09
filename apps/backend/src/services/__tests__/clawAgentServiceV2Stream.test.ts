@@ -70,18 +70,42 @@ function sseBody(frames: string[]): ReadableStream<Uint8Array> {
   });
 }
 
+/** Like sseBody, but the stream NEVER closes on its own; `fail()` rejects the
+ *  pending read the way a real fetch does when its signal aborts. */
+function openEndedSseBody(frames: string[]): { stream: ReadableStream<Uint8Array>; fail: (err: unknown) => void } {
+  const enc = new TextEncoder();
+  let ctrl!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      ctrl = controller;
+      for (const f of frames) controller.enqueue(enc.encode(f));
+      // no close(): the next read stays pending until fail()
+    },
+  });
+  return { stream, fail: (err) => { try { ctrl.error(err); } catch { /* already ended */ } } };
+}
+
 const frame = (event: string, data: Record<string, unknown>, id?: number) =>
   `${id !== undefined ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
 function scriptFetch(args: {
   accepted?: Record<string, unknown>;
   events: string[];
+  /** Keep the events stream open after the frames (the real stream's shape). */
+  openEnded?: boolean;
 }): Scripted {
   const calls: Scripted['calls'] = [];
   global.fetch = jest.fn(async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
     calls.push({ url: u, init: init ?? {} });
     if (u.includes('/claw/api/v2/conversations/')) {
+      if (args.openEnded) {
+        // A real fetch rejects the pending read when its signal aborts; error
+        // the controller to reproduce that, since the stream never closes.
+        const open = openEndedSseBody(args.events);
+        init?.signal?.addEventListener('abort', () => open.fail(new DOMException('aborted', 'AbortError')), { once: true });
+        return new Response(open.stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
       return new Response(sseBody(args.events), {
         status: 200,
         headers: { 'content-type': 'text/event-stream' },
@@ -274,6 +298,36 @@ describe('runClawAgentStream on the canonical v2 contract', () => {
     const { res, frames } = collectorRes();
     await runClawAgentStream({ headers: {} }, res as never, REQUEST, { includeDebug: false });
     expect(frames.find((f) => f['type'] === 'error')).toEqual({ type: 'error', error: 'denied mid-run' });
+  });
+
+  it('the follow-ups hold expiring is a clean end, not a thrown error', async () => {
+    // followUpsPending with no late frame: the internal deadline aborts OUR OWN
+    // stream — the function must still resolve success (the user already has
+    // their answer), never surface its own teardown as a failure.
+    scriptFetch({
+      openEnded: true,
+      events: [frame('done', { status: 'completed', messageId: 'amsg-1', content: 'ans', followUpsPending: true }, 4)],
+    });
+    const { res, frames } = collectorRes();
+    const result = await runClawAgentStream({ headers: {} }, res as never, REQUEST, {
+      includeDebug: false,
+      followUpsWaitMs: 60,
+    });
+    expect(result).toEqual({ success: true, sessionId: 'chat-c1' });
+    expect(frames.map((f) => f['type'])).toEqual(['start', 'complete']);
+  });
+
+  it('a caller abort mid-read returns the legacy aborted result, not a throw', async () => {
+    scriptFetch({ openEnded: true, events: [] });
+    const abort = new AbortController();
+    const { res } = collectorRes();
+    const pending = runClawAgentStream({ headers: {} }, res as never, REQUEST, {
+      includeDebug: false,
+      signal: abort.signal,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    abort.abort();
+    await expect(pending).resolves.toEqual({ success: false, sessionId: 'chat-c1', error: 'aborted' });
   });
 
   it('a non-202 start throws, exactly as the legacy POST did', async () => {

@@ -64,7 +64,7 @@ export const CHAT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"] 
  * The value is the legacy behavior it must reproduce before acceptance.
  */
 export const CHAT_TRANSFORM_PENDING: Readonly<Record<string, string>> = Object.freeze({
-  instant: "instant-mode agentConfig scalar (run-stream.ts agentConfig enrichment)",
+  instant: "obsolete — the legacy route never read it; instant answers key off answerContext",
 });
 
 export const ACCEPTED_BODY_FIELDS: readonly string[] = [

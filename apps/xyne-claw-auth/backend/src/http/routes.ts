@@ -330,7 +330,7 @@ function mountRunAndWebhooks(app: Express): void {
   app.use(BASE, agentProactivityRouter);
   // No mount-level auth on /webhook by design: it mixes auth schemes per route.
   // /result and /progress are runtime callbacks (service assertion + run token);
-  // /pr-event comes from Spaces; POST /agent/:principalId is hit directly by
+  // /pr-event comes from Spaces; POST /app/:appId is hit directly by
   // Spaces and self-protects with its signed event token. Any new route added to
   // webhookRouter MUST carry its own auth middleware explicitly.
   app.use(`${BASE}/webhook`, webhookRouter);

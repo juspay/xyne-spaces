@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   agentVisible: true,
   invocable: true,
   attachmentsOwned: true,
+  linkFails: false,
 }));
 
 const probes = vi.hoisted(() => ({
@@ -36,6 +37,10 @@ vi.mock("../repositories/index.js", () => ({
   },
   chatAttachmentRepository: {
     findManyByIdsForUser: vi.fn(async (ids: string[]) => (state.attachmentsOwned ? ids.map((id) => ({ id })) : [])),
+    linkToMessage: vi.fn(async () => {
+      if (state.linkFails) throw new Error("link write lost");
+      return {};
+    }),
   },
 }));
 vi.mock("./fast-mode.js", () => ({
@@ -46,6 +51,15 @@ vi.mock("./chat-run-record.js", () => ({
   beginChatRun: vi.fn(async (input: Record<string, unknown>) => {
     probes.runRows.push(input);
   }),
+  persistChatTurn: vi.fn(async () => ({
+    ok: true,
+    userMessageId: "umsg-1",
+    assistantMessageId: "amsg-1",
+    piSessionConversationId: undefined,
+    isRegenerate: false,
+    followUpConversationHistory: [],
+  })),
+  failChatRun: vi.fn(async () => undefined),
 }));
 
 const { prepareCanonicalRun } = await import("./canonical-run-start.js");
@@ -86,6 +100,7 @@ beforeEach(() => {
   state.agentVisible = true;
   state.invocable = true;
   state.attachmentsOwned = true;
+  state.linkFails = false;
 });
 
 describe("a source's own rules are not optional", () => {
@@ -159,6 +174,24 @@ describe("a source's own rules are not optional", () => {
     const notInvocable = await prepareCanonicalRun({ body: { ...APP_BODY }, identity: IDENTITY, source: appSource() });
     expect(notInvocable).toMatchObject({ ok: false, status: 403 });
     expect(probes.runRows).toHaveLength(0);
+  });
+});
+
+describe("attachment linking is best-effort", () => {
+  it("a failed linkToMessage loses chips, never the turn", async () => {
+    // Hydration already put the CONTENT in the dispatch; the link only powers
+    // the chips. Legacy warned-and-continued here too (run-stream.ts:1127).
+    state.linkFails = true;
+    const r = await prepareCanonicalRun({
+      body: { agent: "helper", input: { text: "hi", attachmentIds: ["att-1"] }, conversation: { id: "conv-1" } },
+      identity: IDENTITY,
+      persistMessages: true,
+    });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.start.userMessageId).toBe("umsg-1");
+      expect(r.start.assistantMessageId).toBe("amsg-1");
+    }
   });
 });
 

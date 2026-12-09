@@ -309,7 +309,7 @@ const agentRow = {
 
 let convSeq = 0;
 
-/** Drive the real handleWebhook the way POST /agent/:principalId does, then let its async tail settle. */
+/** Drive the real handleWebhook the way POST /app/:appId does, then let its async tail settle. */
 async function deliver(event: Record<string, unknown>) {
   const { req, res } = fakeReqRes(event, { clawAgentRow: agentRow, spacesEvent: { workspaceId: "ws-1" } });
   await handleWebhook(req as never, res as never);

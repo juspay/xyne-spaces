@@ -215,7 +215,11 @@ export async function prepareCanonicalRun(args: {
       turn = persisted;
       if (attachmentIds.length > 0 && turn.userMessageId) {
         // Ownership was proven in step 4; this binds the files to the turn.
-        await chatAttachmentRepository.linkToMessage(attachmentIds, turn.userMessageId, userId);
+        // Best-effort, as legacy was (run-stream.ts:1127): hydration already put
+        // the CONTENT in the dispatch, so a failed link loses chips, not files.
+        await chatAttachmentRepository
+          .linkToMessage(attachmentIds, turn.userMessageId, userId)
+          .catch((err) => log.warn(`[canonical-run] could not link attachments to the turn:`, err));
       }
       // Inline uploads become durable chatAttachment rows (run-stream.ts:1092) so
       // chips survive reloads and later turns rehydrate them. Best-effort per

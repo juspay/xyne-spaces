@@ -106,11 +106,11 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
   const runAsTwin = eventType === "USER_MENTIONED" && mentionedUserIds.length > 0;
 
   const principalAgentRow = res.locals?.["clawAgentRow"] as Awaited<ReturnType<typeof agentRepository.findBySpacesAppId>> | undefined;
-  // Verified event from POST /agent/:principalId: its workspace scopes the
+  // Verified event from POST /app/:appId: its workspace scopes the
   // agent's on-behalf-of Spaces token for this run.
   const spacesEventWorkspaceId = (res.locals?.["spacesEvent"] as SpacesEvent | undefined)?.workspaceId;
   if (principalAgentRow) {
-    // Event from an agent principal (POST /agent/:principalId, verified there).
+    // Event for a Claw agent app (POST /app/:appId, verified there).
     if (eventType === "USER_MENTIONED" && principalAgentRow.slug !== "digital-twin") {
       res.json({ success: true });
       return;
@@ -447,7 +447,7 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
     });
 
     // The run's agent acting for the sender (on-behalf-of token, primed from
-    // the event on POST /agent/:principalId). null → no user-token source.
+    // demand via its app token (spaces-agent-client.ts). null → no Spaces auth.
     const userSpacesAuth = await resolveUserSpacesAuth(payload.userId, "webhook", {
       clawAgentId: agent.id,
       workspaceId: spacesEventWorkspaceId ?? payload.workspaceId ?? null,
@@ -835,7 +835,7 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
       } else {
         // The actor the ingress sealed from the event token, re-checked here
         // rather than trusted from locals. Absent on an unattributed event, and
-        // absent for every caller that is not POST /agent/:principalId — both
+        // absent for every caller that is not POST /app/:appId — both
         // keep LEAST_PRIVILEGE, which is what this path had before.
         //
         // It must also BE this run's actor. This closure runs once per dispatch

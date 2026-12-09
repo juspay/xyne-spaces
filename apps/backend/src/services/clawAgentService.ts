@@ -686,6 +686,9 @@ export async function runClawAgentStream(
     /** Forward debugger frames (`debug_event`, `debug_artifacts_ready`). The
      *  dashboard draws them; SDK callers have no debugger, so it passes false. */
     includeDebug?: boolean;
+    /** How long to hold for late follow-ups after a followUpsPending done.
+     *  Tests shrink it; production keeps the default. */
+    followUpsWaitMs?: number;
   } = {}
 ): Promise<ClawRunStreamResult> {
   const includeDebug = opts.includeDebug !== false;
@@ -1017,7 +1020,7 @@ export async function runClawAgentStream(
               completed = true;
               if (d['followUpsPending'] === true && !followUpSuggestions?.length) {
                 awaitingFollowUps = true;
-                followUpsDeadline = setTimeout(() => eventsAbort.abort(), 90_000);
+                followUpsDeadline = setTimeout(() => eventsAbort.abort(), opts.followUpsWaitMs ?? 90_000);
                 continue;
               }
               break readLoop;
@@ -1033,6 +1036,11 @@ export async function runClawAgentStream(
           }
           if (reauth) break;
         }
+      } catch (err) {
+        // Our own teardown (the follow-ups deadline, or the caller's abort
+        // propagated onto eventsAbort) rejects the pending read — that is a
+        // clean end, not a stream failure. Anything else still throws.
+        if (!eventsAbort.signal.aborted) throw err;
       } finally {
         try {
           reader.releaseLock();
