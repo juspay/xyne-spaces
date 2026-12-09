@@ -40,7 +40,7 @@
     "unpdf": "1.6.2",
     "winston": "3.19.0",
     "yaml": "2.9.0",
-    "zod": "4.3.6"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "22.20.1",
