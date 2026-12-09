@@ -7,6 +7,7 @@
 
 import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
+import { agentInWorkspace, handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -6002,24 +6003,21 @@ router.post("/automation", requireSpacesService, async (req: Request, res: Respo
     res.status(400).json({ success: false, error: "agentSlug and workspaceId are required" });
     return;
   }
-  const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
-  const inWorkspace = [];
-  for (const candidate of candidates) {
-    if (await findAgentInstall(candidate.id, workspaceId).catch(() => null)) inWorkspace.push(candidate);
-  }
-  const agent = inWorkspace[0];
-  if (!agent) {
-    res.status(403).json({ success: false, error: `agent "${agentSlug}" is not added to this workspace` });
+  const found = await agentInWorkspace(agentSlug, workspaceId);
+  if (!found.ok) {
+    res.status(found.status).json({ success: false, error: found.error });
     return;
   }
-  if (inWorkspace.length > 1) {
-    res.status(409).json({ success: false, error: `more than one agent "${agentSlug}" is added to this workspace` });
-    return;
-  }
+  const { agent } = found;
   const { userId: _ignored, userName: _n, userEmail: _e, ...rest } = body;
   req.body = { ...rest, agentSlug: agent.slug, workspaceId, runAs: "agent" };
   await handleAutomationWebhook(req, res, agent.slug, agent.orgId);
 });
+
+// The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
+router.post("/agent-conversation", requireSpacesService, handleAgentConversationTurn);
+router.post("/agent-conversation/cancel", requireSpacesService, handleAgentConversationCancel);
+router.post("/agent-conversation/:sessionId/progress", requireRuntime, handleAgentConversationProgress);
 
 router.post("/pr-event", requireSpacesService, async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).

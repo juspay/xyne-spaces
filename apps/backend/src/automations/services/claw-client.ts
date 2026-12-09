@@ -172,6 +172,44 @@ class ClawClient {
     }
     return json;
   }
+
+  /**
+   * One turn of an agent-owned conversation (claw-auth POST /webhook/agent-conversation), with
+   * `context` as background for the run (e.g. the call transcript so far): the raw response, an SSE
+   * stream on 2xx. No timeout: the turn lasts as long as the run; `signal` ends it.
+   */
+  async streamAgentConversation(req: AgentConversationRef & { message: string; context?: string }, signal: AbortSignal): Promise<Response> {
+    const url = `${this.authUrl}/claw/api/v1/webhook/agent-conversation`;
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...this.serviceHeaders('POST', url) },
+      body: JSON.stringify(req),
+      signal,
+    });
+  }
+
+  /** Cancels the conversation's active run(s); answers how many were cancelled. */
+  async cancelAgentConversation(req: AgentConversationRef): Promise<number> {
+    const url = `${this.authUrl}/claw/api/v1/webhook/agent-conversation/cancel`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
+      body: JSON.stringify(req),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const json = (await res.json().catch(() => ({}))) as { cancelled?: number; error?: string };
+    if (!res.ok) {
+      throw new Error(`[claw-client] cancelAgentConversation: HTTP ${res.status} (error=${json.error ?? 'unknown'})`);
+    }
+    return typeof json.cancelled === 'number' ? json.cancelled : 0;
+  }
+}
+
+/** An agent-owned conversation in claw-auth: the agent added to `workspaceId`, keyed by the caller. */
+export interface AgentConversationRef {
+  agentSlug: string;
+  workspaceId: string;
+  conversationKey: string;
 }
 
 async function resolveAppSigningSecret(spacesAppId: string, agentSlug: string): Promise<string> {
