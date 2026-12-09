@@ -2,7 +2,7 @@ import { ActivityClassification, ActivityClassificationJobType } from '@xyne/sha
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { currentWorkspaceId, withWorkspaceScope } from '@/database/tenant/context';
-import { fillSdlcOwnerActivities, getWorkspaceActivityCountsQuery } from '@/bypassAcl/activityServices';
+import { getWorkspaceActivityCountsQuery } from '@/bypassAcl/activityServices';
 import { logger } from '@/utils/logger';
 import {
   isSdlcChannel,
@@ -283,7 +283,14 @@ export class ActivityService {
     const { canvasId, trackId, ticketId } = await this.sdlcOwner({ channelId, conversationId });
     if (!canvasId && !trackId && !ticketId) return;
     try {
-      await fillSdlcOwnerActivities(conversationId, canvasId, trackId, ticketId);
+      // The conversation's rows were written by many users; the Activity write rule is own
+      // rows only, so the stamp runs at workspace scope.
+      await withWorkspaceScope(async () =>
+        await db.activity.updateMany({
+          where: { conversationId, canvasId: null, trackId: null, ticketId: null },
+          data: { canvasId, trackId, ticketId },
+        }),
+      );
     } catch (error) {
       logger.error('[ActivityService] SDLC owner fill failed', { conversationId, error });
     }

@@ -26,7 +26,8 @@ import '../types/express';
 import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
 import { logger } from '@/utils/logger';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, type ControllerFn } from '@/framework/api';
+import { emailLoginAsSystem, emailResetCodeRequestAsSystem, emailPasswordResetAsSystem } from '@/bypassAcl/preAuthServices';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 const workspaceOutcome = (count: number): string =>
@@ -90,7 +91,10 @@ export class EmailAuthController {
    * Verifies against the member's stored password hash. On success creates a session,
    * issues JWT + cookies, and returns workspace info identical to OAuth flow.
    */
-  login = controller(api.authV2.emailLogin, async (input, reply) => {
+  login = controller(api.authV2.emailLogin, (input, reply) => emailLoginAsSystem(this, input, reply));
+
+  /** login's handler. It runs before any session exists, so emailLoginAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runLogin: ControllerFn<typeof api.authV2.emailLogin, Record<never, never>> = async (input, reply) => {
     const flowId = crypto.randomUUID();
     const tag = (): string => authTag(flowId);
 
@@ -372,7 +376,7 @@ export class EmailAuthController {
         message: `An unexpected error occurred during login. Error: ${'Internal server error'}`,
       });
     }
-  });
+  };
 
   /**
    * Change password
@@ -450,7 +454,10 @@ export class EmailAuthController {
    * POST /v2/auth/email/forgot-password
    * Public endpoint — sends 6-digit code to email
    */
-  requestResetCode = controller(api.authV2.emailForgotPassword, async (input) => {
+  requestResetCode = controller(api.authV2.emailForgotPassword, (input, reply) => emailResetCodeRequestAsSystem(this, input, reply));
+
+  /** requestResetCode's handler. It runs before any session exists, so emailResetCodeRequestAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runRequestResetCode: ControllerFn<typeof api.authV2.emailForgotPassword, Record<never, never>> = async (input) => {
     try {
       const { email } = input.body;
       if (!email || typeof email !== 'string') {
@@ -537,14 +544,17 @@ export class EmailAuthController {
       if (error instanceof ContractError) throw error;
       throw new ContractError(500, { error: 'An unexpected error occurred' });
     }
-  });
+  };
 
   /**
    * Reset password with code
    * POST /v2/auth/email/reset-password
    * Public endpoint — verifies code and updates password
    */
-  resetPassword = controller(api.authV2.emailResetPassword, async (input) => {
+  resetPassword = controller(api.authV2.emailResetPassword, (input, reply) => emailPasswordResetAsSystem(this, input, reply));
+
+  /** resetPassword's handler. It runs before any session exists, so emailPasswordResetAsSystem (bypassAcl/preAuthServices.ts) runs it as system. */
+  runResetPassword: ControllerFn<typeof api.authV2.emailResetPassword, Record<never, never>> = async (input) => {
     try {
       const { email, code, newPassword } = input.body;
 
@@ -638,7 +648,7 @@ export class EmailAuthController {
       if (error instanceof ContractError) throw error;
       throw new ContractError(500, { error: 'An unexpected error occurred' });
     }
-  });
+  };
 }
 
 export const emailAuthController = new EmailAuthController();

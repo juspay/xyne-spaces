@@ -8,6 +8,7 @@
  */
 import type { SchedulerAdapter } from '@xyne/workflow-sdk';
 import { logger } from '@/utils/logger';
+import { currentWorkflowTenant } from '@/workflowsV2/tenant';
 import {
   WORKFLOWS_CRON_JOB_NAME,
   workflowsCronQueue,
@@ -28,7 +29,10 @@ export class BullSchedulerAdapter implements SchedulerAdapter {
     await this.unschedule(workflowId);
 
     const queue = workflowsCronQueue.getQueue();
-    const data: WorkflowsCronJobData = { workflowId };
+    // Ticks run in the scheduler's tenant; without a stamp the worker falls back to reading it.
+    const tenant = currentWorkflowTenant();
+    if (!tenant) logger.warn(`[WORKFLOWS-CRON] schedule with no tenant context for ${workflowId}`);
+    const data: WorkflowsCronJobData = { workflowId, ...tenant };
 
     await queue.add(WORKFLOWS_CRON_JOB_NAME, data, {
       repeat: {

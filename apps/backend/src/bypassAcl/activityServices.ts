@@ -4,27 +4,6 @@ import { ActivityClassification, ActivityClassificationJobType, UserStatus } fro
 import { asSystem, rawQuery } from './base';
 
 /**
- * Relocated from services/activity/activityService.ts's fillSdlcOwner. Stamps a conversation's
- * activity rows written before it had an owner.
- */
-export function fillSdlcOwnerActivities(
-  conversationId: string,
-  canvasId: string | undefined,
-  trackId: string | undefined,
-  ticketId: string | undefined,
-): Promise<{ count: number }> {
-  return asSystem(
-    ['Activity'],
-    'stamps activity rows written before their conversation had an owner',
-    () =>
-      db.activity.updateMany({
-        where: { conversationId, canvasId: null, trackId: null, ticketId: null },
-        data: { canvasId, trackId, ticketId },
-      }),
-  );
-}
-
-/**
  * Relocated from services/activity/activityService.ts's getWorkspaceActivityCounts. Spans the
  * caller's own identities across workspaces.
  */

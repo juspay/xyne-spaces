@@ -590,3 +590,23 @@ export async function countFormEntityValuesToBackfill(
     where: { ...toBackfillWhere, ...(afterId ? { id: { gt: afterId } } : {}) },
   });
 }
+
+/** Ids per `IN (...)` read, so a long list never builds one huge statement. */
+const TEXT_READ_CHUNK = 1000;
+
+/**
+ * Text of the given rows, read through Prisma on the primary, whose client decrypts it. Runs
+ * under the caller's scope, so rows of another workspace are left out. A row missing here is
+ * left out by the caller, never replaced by a raw column, which may be ciphertext.
+ */
+export async function readFormEntityTextValues(client: Pick<Client, 'formEntityValues'>, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += TEXT_READ_CHUNK) {
+    const rows = await client.formEntityValues.findMany({
+      where: { id: { in: ids.slice(i, i + TEXT_READ_CHUNK) } },
+      select: { id: true, textValue: true },
+    });
+    for (const r of rows) if (r.textValue !== null) out.set(r.id, r.textValue);
+  }
+  return out;
+}

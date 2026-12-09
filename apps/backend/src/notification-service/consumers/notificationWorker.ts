@@ -16,6 +16,8 @@ import {
   getCallJobs
 } from '@/services/otel';
 import { repositories } from '@/database/repositories';
+import { legacyPushRecipientWorkspace } from '@/bypassAcl/notificationServices';
+import { runWithContext } from '@/database/tenant/context';
 import { config } from '@/config/env';
 
 const STALE_CALL_PUSH_MS = 45_000;
@@ -86,12 +88,12 @@ export class NotificationWorker {
   private setupPushWorkers(): void {
     // Mobile push queue processor  
     this.queue.process('mobile_push', 10, async (job) => {
-      return this.processMobilePushJob(job);
+      return this.inRecipientWorkspace(job, () => this.processMobilePushJob(job));
     });
 
     // Incoming call queue processor (High Priority)
     this.incomingCallQueue.process('incoming_call', 20, async (job) => {
-      return this.processMobilePushJob(job);
+      return this.inRecipientWorkspace(job, () => this.processMobilePushJob(job));
     });
 
     this.bindQueueListeners(this.queue, this.dlq, 'mobile_push');
@@ -123,6 +125,17 @@ export class NotificationWorker {
   }
 
   // Refactored processor logic to be shared
+  /** Runs a push job in the recipient's workspace, as the recipient. */
+  private async inRecipientWorkspace<T>(job: Bull.Job<NotificationJobData>, fn: () => Promise<T>): Promise<T | undefined> {
+    const data = job.data as MobilePushJobData;
+    const workspaceId = data.workspaceId ?? (await legacyPushRecipientWorkspace(data.userId));
+    if (!workspaceId) {
+      this.logger.warn(`${job.queue.name} job recipient not found — dropping`, { jobId: job.id, userId: data.userId });
+      return undefined;
+    }
+    return runWithContext({ userId: data.userId, workspaceId }, fn);
+  }
+
   private async processMobilePushJob(job: Bull.Job<NotificationJobData>) {
       const data = job.data as MobilePushJobData;
       const notificationId = data.payload?.notificationId;

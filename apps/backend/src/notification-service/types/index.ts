@@ -53,6 +53,8 @@ export interface MobilePushPayload {
 export interface MobilePushJobData {
   channel: DeliveryChannel.MOBILE_PUSH;
   userId: string;
+  /** The recipient's workspace, so the worker runs in it. Absent on jobs queued before stamping. */
+  workspaceId?: string;
   sessionId: string;
   /** Unused by the consumer, which reads the token from the session row; kept optional for jobs already queued. */
   token?: string;

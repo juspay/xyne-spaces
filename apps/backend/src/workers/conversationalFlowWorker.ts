@@ -16,14 +16,14 @@
 import type Bull from 'bull';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { workspaceForExecution } from '@/bypassAcl/workflowServices';
-import { runExecutionUnderServiceActor } from '@/bypassAcl/workflowOperations';
+import { legacyExecutionTenant } from '@/bypassAcl/workflowServices';
 import {
   CONVERSATIONAL_FLOW_JOB_NAME,
   conversationalFlowQueue,
   type ConversationalFlowJobData,
 } from '@/queues/conversationalFlowQueue';
-import { initWorkflows } from '@/workflowsV2/runtime';
+import { initWorkflows, workflowRuntime } from '@/workflowsV2/runtime';
+import { runAsWorkflowTenant, stampedTenant } from '@/workflowsV2/tenant';
 
 const CONCURRENCY = config.workflows.conversationalFlow.workerConcurrency;
 
@@ -38,7 +38,7 @@ class ConversationalFlowWorker {
     conversationalFlowQueue
       .getQueue()
       .process(CONVERSATIONAL_FLOW_JOB_NAME, CONCURRENCY, (job: Bull.Job<ConversationalFlowJobData>) =>
-        this.runExecution(job.data.executionId),
+        this.runExecution(job.data),
       );
 
     this.isStarted = true;
@@ -46,20 +46,20 @@ class ConversationalFlowWorker {
   }
 
   /**
-   * One pass over a conversation — the same call the execution worker makes, in
-   * the same service-actor context. Nothing about running a pass differs; only
-   * where and how many.
+   * One pass over a conversation — the same call the execution worker makes, in the run's
+   * tenant stamped on the job. Nothing about running a pass differs; only where and how many.
    */
-  private async runExecution(executionId: string): Promise<void> {
-    const workspaceId = await workspaceForExecution(executionId);
-    if (!workspaceId) {
+  private async runExecution(data: ConversationalFlowJobData): Promise<void> {
+    const { executionId } = data;
+    const tenant = stampedTenant(data) ?? (await legacyExecutionTenant(executionId));
+    if (!tenant) {
       logger.info(
         `[CONVERSATIONAL-FLOW-WORKER] execution ${executionId} not found or not an SDK run — skipping`,
       );
       return;
     }
 
-    const result = await runExecutionUnderServiceActor(executionId, workspaceId);
+    const result = await runAsWorkflowTenant(tenant, () => workflowRuntime.processJob(executionId));
     logger.info(
       `[CONVERSATIONAL-FLOW-WORKER] execution ${executionId} → ${result.status}` +
         ('reason' in result && result.reason ? ` (${result.reason})` : ''),

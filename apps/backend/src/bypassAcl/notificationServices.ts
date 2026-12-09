@@ -8,16 +8,16 @@ const prisma = DatabaseClient.getInstance();
  * Relocated from services/notificationService.ts's getWorkspaceNotificationCounts. Spans the
  * caller's own identities across workspaces.
  */
-/** orgMemberId for a workspace user id. Push tokens live on the org-scoped auth session, which is
- *  keyed by orgMemberId, so the recipient's workspace is not known (or needed) at send time. */
-export function getOrgMemberIdForUserQuery(userId: string): Promise<string | null> {
+/**
+ * Read fallback for a push job queued before it carried the recipient's workspace: such a job
+ * holds only the recipient's user id, so their workspace is read as system. New jobs are stamped
+ * at enqueue (notificationProducer.queueMobilePush). Delete once those old jobs have drained.
+ */
+export function legacyPushRecipientWorkspace(userId: string): Promise<string | null> {
   return asSystem(
     ['User'],
-    'push delivery: resolving the recipient\'s orgMemberId to find their org-scoped auth sessions; workspace is unknown at send time',
-    async () => {
-      const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgMemberId: true } });
-      return user?.orgMemberId ?? null;
-    },
+    'legacy push job carries only the recipient user id; their workspace read before any scope opens',
+    async () => (await prisma.user.findUnique({ where: { id: userId }, select: { workspaceId: true } }))?.workspaceId ?? null,
   );
 }
 

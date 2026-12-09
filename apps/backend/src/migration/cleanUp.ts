@@ -2,12 +2,12 @@ import { Router } from 'express';
 import { AccessType } from '@xyne/shared';
 import { authMiddleware } from '@/middleware/auth';
 import { authorize } from '@/middleware/authorize';
-import { MigrationCleanupController } from '@/controllers/migrationCleanupController';
+// import { MigrationCleanupController } from '@/controllers/migrationCleanupController';  (cleanup done; endpoints removed)
 import { UnknownGroupBackfillController } from '@/controllers/unknownGroupBackfillController';
 import { WorkspaceIdBackfillController } from '@/controllers/workspaceIdBackfillController';
 
 const router = Router();
-const controller = new MigrationCleanupController();
+// const controller = new MigrationCleanupController();
 const migrationAdminAuth = authorize('TICKET-MIGRATION', AccessType.ADMIN);
 
 /**
@@ -16,7 +16,8 @@ const migrationAdminAuth = authorize('TICKET-MIGRATION', AccessType.ADMIN);
  * Deletes conversations with initialMessageId = 'temp' (orphaned from failed migrations).
  * Omit channelId to delete across ALL channels (use with caution).
  */
-router.delete('/orphan-conversations', authMiddleware.authenticate, migrationAdminAuth, controller.cleanupOrphanConversations);
+// Cleanup done; endpoint removed.
+// router.delete('/orphan-conversations', authMiddleware.authenticate, migrationAdminAuth, controller.cleanupOrphanConversations);
 
 /**
  * POST /api/migration/cleanup/unknown-group-backfill
@@ -45,7 +46,8 @@ router.post('/unknown-group-backfill', authMiddleware.authenticate, migrationAdm
  * dryRun (default true) only reports per-workspace counts; omit workspaceId to
  * run across ALL workspaces.
  */
-router.post('/deactivated-user-group-memberships', authMiddleware.authenticate, migrationAdminAuth, controller.cleanupDeactivatedUserGroupMemberships);
+// Cleanup done; endpoint removed.
+// router.post('/deactivated-user-group-memberships', authMiddleware.authenticate, migrationAdminAuth, controller.cleanupDeactivatedUserGroupMemberships);
 
 export default router;
 

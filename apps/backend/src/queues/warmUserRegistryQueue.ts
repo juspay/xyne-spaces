@@ -17,6 +17,8 @@ import { redisService } from '@/services/redisService';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
+import { listActiveWorkspaces } from '@/bypassAcl/workspaceServices';
+import { runWithContext } from '@/database/tenant/context';
 
 const TAG = '[WarmUserRegistry]';
 const WARM_USER_REGISTRY_CRON = config.cron.warmUserRegistry;
@@ -36,24 +38,34 @@ const STT_HINT_NAMES_TTL_SECONDS = 26 * 60 * 60;
 export async function computeSttHintNames(): Promise<string[]> {
   const db = DatabaseClient.getInstance();
 
-  const [botUsers, activeJuspayUsers] = await Promise.all([
-    db.user.findMany({
-      where: { userType: UserType.BOT },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-    db.user.findMany({
-      where: {
-        status: UserStatus.ACTIVE,
-        userType: { not: UserType.BOT },
-        ...(config.orgEmailDomain
-          ? { email: { endsWith: `@${config.orgEmailDomain}`, mode: 'insensitive' as const } }
-          : {}),
-      },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-  ]);
+  // One workspace at a time, each in its own scope; sorted across all of them below.
+  const botUsers: Array<{ name: string | null }> = [];
+  const activeJuspayUsers: Array<{ name: string | null }> = [];
+  for (const ws of await listActiveWorkspaces()) {
+    await runWithContext({ userId: ws.createdBy, workspaceId: ws.id }, async () => {
+      const [bots, people] = await Promise.all([
+        db.user.findMany({
+          where: { userType: UserType.BOT },
+          select: { name: true },
+        }),
+        db.user.findMany({
+          where: {
+            status: UserStatus.ACTIVE,
+            userType: { not: UserType.BOT },
+            ...(config.orgEmailDomain
+              ? { email: { endsWith: `@${config.orgEmailDomain}`, mode: 'insensitive' as const } }
+              : {}),
+          },
+          select: { name: true },
+        }),
+      ]);
+      botUsers.push(...bots);
+      activeJuspayUsers.push(...people);
+    });
+  }
+  const byName = (a: { name: string | null }, b: { name: string | null }) => (a.name ?? '').localeCompare(b.name ?? '');
+  botUsers.sort(byName);
+  activeJuspayUsers.sort(byName);
 
   const seen = new Set<string>();
   const names: string[] = [];

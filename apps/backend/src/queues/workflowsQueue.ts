@@ -20,6 +20,9 @@ export const WORKFLOWS_JOB_NAME = 'run-execution';
 
 export interface WorkflowsJobData {
   executionId: string;
+  /** The tenant that queued it (workflowsV2/tenant.ts). Absent on jobs queued before stamping. */
+  workspaceId?: string;
+  userId?: string;
 }
 
 /**

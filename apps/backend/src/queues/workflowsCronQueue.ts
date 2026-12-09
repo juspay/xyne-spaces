@@ -20,6 +20,9 @@ export const WORKFLOWS_CRON_JOB_NAME = 'cron-tick';
 
 export interface WorkflowsCronJobData {
   workflowId: string;
+  /** The tenant that scheduled it (workflowsV2/tenant.ts). Absent on repeatables scheduled before stamping. */
+  workspaceId?: string;
+  userId?: string;
 }
 
 class WorkflowsCronQueue {

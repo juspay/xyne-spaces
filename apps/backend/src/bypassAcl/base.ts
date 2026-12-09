@@ -20,9 +20,11 @@ function recordBypass(meta: BypassMeta): void {
   logger.warn('[bypassAcl]', meta);
 }
 
+// A Prisma query runs when it is awaited, not when it is built. `fn` is awaited inside the scope,
+// so a callback that returns a query without awaiting it still runs in that scope.
 export function asSystem<T>(tables: TableName[], reason: string, fn: () => Promise<T>): Promise<T> {
   recordBypass({ kind: 'system', tables, reason });
-  return runAsSystem(fn);
+  return runAsSystem(async () => await fn());
 }
 
 export function asService<T>(
@@ -33,7 +35,7 @@ export function asService<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   recordBypass({ kind: 'service', tables, reason });
-  return runAsServiceActor(userId, workspaceId, fn);
+  return runAsServiceActor(userId, workspaceId, async () => await fn());
 }
 
 export type TxOptions = { maxWait?: number; timeout?: number; isolationLevel?: Prisma.TransactionIsolationLevel };

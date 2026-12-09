@@ -3,20 +3,17 @@ jest.mock('@/utils/logger', () => ({
 }));
 jest.mock('@xyne/shared', () => ({ AuthProvider: { GOOGLE: 'GOOGLE' } }));
 jest.mock('@/config/env', () => ({ config: { meetTranscripts: { enabled: true } } }));
-jest.mock('@/bypassAcl/meetTranscriptServices', () => ({
+jest.mock('@/services/meetTranscriptQueries', () => ({
   findCalendarMeetCallsStarting: jest.fn(),
   findCalendarMeetCallsEnded: jest.fn(),
   findCalendarMeetCallsLive: jest.fn(),
   findMeetTranscriptUserIds: jest.fn(),
   findGoogleCalendarSourceId: jest.fn(),
   findMeetTranscriptCall: jest.fn(),
-  // As the real ones: run the operation (here the mocked services) as the call's owner.
-  storeMeetTranscriptAsOwner: jest.fn((call: { externalId: string }, entries: unknown) =>
-    jest.requireMock('@/services/transcriptService').transcriptService.storeRawTranscript(call.externalId, entries),
-  ),
-  processMeetTranscriptAsOwner: jest.fn((call: unknown) =>
-    jest.requireMock('@/services/noteTakerTranscriptService').noteTakerTranscriptService.processTranscript(call, true),
-  ),
+}));
+// One workspace, so discovery runs once per pass as before.
+jest.mock('@/bypassAcl/workspaceServices', () => ({
+  listActiveWorkspaces: jest.fn(async () => [{ id: 'ws-1', createdBy: 'ws-owner' }]),
 }));
 jest.mock('@/services/calendarTokenRefresh', () => ({ getCalendarCredentialsBySourceId: jest.fn() }));
 jest.mock('@/services/googleMeetApi', () => ({
@@ -45,7 +42,7 @@ import {
   findGoogleCalendarSourceId,
   findMeetTranscriptCall,
   findMeetTranscriptUserIds,
-} from '@/bypassAcl/meetTranscriptServices';
+} from '@/services/meetTranscriptQueries';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
 import {
   GoogleMeetApiError,
