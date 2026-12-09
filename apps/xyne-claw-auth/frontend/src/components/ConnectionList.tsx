@@ -20,6 +20,7 @@ import {
   connectCustomerio,
   connectLinkedInRapidApi,
   requestServerPublish,
+  syncConnectionToolsAfterOAuthReturn,
 } from "../lib/api";
 import { withAdminRequestAlert } from "../lib/admin-request-notice";
 
@@ -423,6 +424,8 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
   // Read the OAuth callback result out of the URL once on mount. Each provider
   // emits ?<type>_connected=true on success or ?<type>_error=<reason>.
   useEffect(() => {
+    // Before the params are cleared: the new connection's tools, into the catalog.
+    void syncConnectionToolsAfterOAuthReturn(userId);
     const params = new URLSearchParams(window.location.search);
     let touched = false;
 
@@ -444,7 +447,7 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
       onUpdate();
       window.history.replaceState({}, "", window.location.pathname);
     }
-  }, [onUpdate, setProvider]);
+  }, [onUpdate, setProvider, userId]);
 
   const handleAutoConnect = useCallback(async () => {
     setConnectingSpaces(true);
@@ -503,10 +506,10 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
   );
 
   const runHealthCheck = useCallback(
-    async (connectionId: string) => {
+    async (connectionId: string, serverType: string) => {
       setHealthStatus((prev) => ({ ...prev, [connectionId]: "loading" }));
       try {
-        const result = await checkConnectionHealth(userId, connectionId);
+        const result = await checkConnectionHealth(userId, connectionId, serverType, { approve: true });
         setHealthStatus((prev) => ({ ...prev, [connectionId]: result }));
       } catch {
         setHealthStatus((prev) => ({
@@ -702,7 +705,7 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
                         );
                       })()}
                       <button
-                        onClick={() => runHealthCheck(conn.id)}
+                        onClick={() => runHealthCheck(conn.id, conn.mcpServer.type)}
                         disabled={health === 'loading'}
                         className="rounded-md px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
                       >

@@ -7,6 +7,7 @@ import type { CredentialField } from "../mcp/types.js";
 import { getCredentialFieldsByServerType } from "../mcp/connector-definitions.js";
 import { getRequesterId, isClawAdmin, requireClawAdmin } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
+import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
 import { type ConnectorMeta, isVisibleToUser, parseConnectorMeta } from "../lib/connector-visibility.js";
 
@@ -288,7 +289,8 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   // includes CLAW_ADMIN edits — the queue is the single audit-able
   // surface for global mutations, no exceptions. (Post-ppi-grafana-v2
   // incident: 2026-05-22.)
-  if (existingMeta.scope === "global") {
+  // A row with no scope is global too (isVisibleToUser): the platform's own connectors.
+  if ((existingMeta.scope ?? "global") === "global") {
     const proposedFields: Record<string, unknown> = {
       name: data.name,
       url: data.url,
@@ -366,6 +368,13 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
     ownerType: existingMeta.ownerType ?? "user",
     ownerUserId: existingMeta.ownerUserId ?? requesterId,
     scope: existingMeta.scope ?? "personal",
+    // Publish status is the review flow's, never the body's. An edit while a
+    // request is pending, or after a rejection, goes back to draft: an admin
+    // approves what they reviewed, so a changed URL or template needs a new request.
+    publishStatus:
+      existingMeta.publishStatus === "pending" || existingMeta.publishStatus === "rejected"
+        ? "draft"
+        : existingMeta.publishStatus ?? "draft",
     mode: "self-serve",
   };
 
@@ -460,6 +469,19 @@ router.post("/publish-requests/:id/approve", requireClawAdmin, asyncHandler(asyn
   const meta = parseConnectorMeta(server.connectorMeta);
   if (meta.publishStatus !== "pending") {
     throw badRequest("No pending publish request for this connector");
+  }
+  // The URLs it will reach must be public https (templated ones are checked by
+  // the MCP service when it connects).
+  const httpTemplate = isRecord(server.httpConfigTemplate) ? server.httpConfigTemplate : {};
+  const urls = [server.url, httpTemplate["url"]].filter(
+    (u): u is string => typeof u === "string" && u.trim() !== "" && !u.includes("{{"),
+  );
+  for (const url of urls) {
+    try {
+      await assertSafeOutboundUrl(url);
+    } catch {
+      throw badRequest(`Connector URL ${url} is not a public https endpoint`);
+    }
   }
   const updated = await mcpServerAny.update({
     where: { id: server.id },

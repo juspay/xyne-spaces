@@ -1,8 +1,9 @@
 import type { InboxSource, Prisma, TrackedThread } from "@prisma/client";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
-import { resolveFreshOAuthCreds } from "../lib/oauth-token-endpoint.js";
-import { getOAuthProvider } from "../routes/oauth-token.js";
+import { proxyConnection } from "../lib/data-plane.js";
+import { connectionActor } from "../lib/mcp-connection-relay.js";
+import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { createLogger } from "../logger.js";
 import { enqueueInboxIngest } from "../queue/proactive-queue.js";
 import { extractViaClaw, triageViaClaw, type TriageScores } from "./claw-client.js";
@@ -22,11 +23,18 @@ const RESYNC_MAX = 50;
 const THREAD_CONTEXT_MESSAGES = 8;
 const OPEN_STATUSES = ["open", "nudged"];
 
+/**
+ * The person's Gmail, through the data plane's connection proxy: it opens their Google
+ * connection (refreshing the token) under the "gmail-inbox" delegation they signed, so
+ * claw-auth never holds the token. Null when they have no usable Google connection.
+ */
 export async function gmailClientFor(userId: string): Promise<GmailClient | null> {
-  const provider = getOAuthProvider("google");
-  if (!provider) return null;
-  const creds = await resolveFreshOAuthCreds(provider, userId);
-  return creds?.accessToken ? new GmailClient(creds.accessToken) : null;
+  const connection = await prisma.userMcpConnection.findFirst({ where: { userId, mcpServer: { type: "google" } } });
+  if (!connection) return null;
+  const sealed = await sealedMcpCredential({ kind: "user", userId, mcpServerId: connection.mcpServerId }, connection);
+  if (!sealed) return null;
+  const actor = await connectionActor(userId);
+  return new GmailClient((request) => proxyConnection({ actor, credential: sealed.scope, ...request, feature: "gmail-inbox" }));
 }
 
 interface CollectedIds {

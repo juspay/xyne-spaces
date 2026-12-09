@@ -28,6 +28,7 @@ import {
 } from "./digitalTwinPipelineEvents.js";
 import { listUserTwinMemories, subsystemOfTags } from "./twinMemoryBank.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("twin-soul-synthesizer", createTraceId());
 
@@ -62,7 +63,7 @@ async function synthesizeViaClaw(
   if (!serviceCallsConfigured()) return { content: null, error: "no-service-key" };
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/user-memory/synthesize-file`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
       body: JSON.stringify(req),

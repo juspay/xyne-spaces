@@ -2,10 +2,13 @@
  * Connectors for Spaces artifact apps.
  *
  * An app running in the dashboard can only reach Spaces (`/api/sdk/*`); the
- * Spaces backend relays here with its service assertion and the viewer's user id.
- * We resolve the VIEWER's own connection, run the MCP tool server-side, and
- * hand back text. The credential never leaves this process — that is the whole
- * point versus shipping a secret inside the app bundle.
+ * Spaces backend relays here with its service assertion and the viewer's Spaces user id
+ * and workspace, which we resolve to their Claw user (the same identity ladder requireAuth
+ * uses for a Spaces session). We resolve the VIEWER's own connection and the data plane runs the MCP tool
+ * (lib/mcp-connection-relay.ts) under the viewer's "app-connectors" delegation
+ * for that connector, a standing grant they signed in their browser; without
+ * it the data plane refuses (409 not_allowed here). We hand back text. The
+ * credential never reaches the app, nor claw-auth.
  *
  * v1 is deliberately narrow:
  *  - Read-only. A tool in the definition's writeTools is refused (403), even
@@ -20,6 +23,7 @@
  * Every failure is `{ success:false, code, error }` so Spaces can map `code`
  * onto its SDK error envelope without parsing prose.
  */
+import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { createHash } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
@@ -30,9 +34,12 @@ import { errMsg } from "../lib/errors.js";
 import { availabilityForServerIds } from "../lib/connector-availability.js";
 import { isUsableByUser } from "../lib/connector-visibility.js";
 import { loadEffectiveCredentials, type EffectiveCredentials } from "../lib/credentials-loader.js";
-import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
+import { isWriteTool, resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { callTool, listToolsForUser } from "../mcp/runner.js";
+import { DataPlaneError } from "../lib/data-plane.js";
+import { NoConnectionError, runApprovedMcpWrite, storedConnectionTools } from "../lib/mcp-connection-relay.js";
 import { getOAuthProvider, isOAuthConnector } from "./oauth-token.js";
+import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("app-connectors-internal");
@@ -44,24 +51,27 @@ const log = createLogger("app-connectors-internal");
  *    session — exposing them would give an app a second, ungated route into
  *    Spaces that bypasses the /api/sdk gateway;
  *  - xyne-spaces-app-tools: an agent's bot app token;
- *  - heisenberg / research-agent-mcp: claw-auth's own environment keys.
+ *  - the platform-internal types in mcp/extra-connectors.ts.
  */
 const PLATFORM_INTERNAL_TYPES = new Set<string>([
   "xyne-spaces",
   "xyne-dashboard",
   "xyne-spaces-app-tools",
-  "heisenberg",
-  "research-agent-mcp",
+  ...EXTRA_CONNECTORS.platformInternalTypes,
 ]);
 
 const serverType = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
-const userId = z.string().min(1).max(200);
+/** The viewer as Spaces knows them: its workspace-scoped user id and that workspace. */
+const viewer = {
+  spacesUserId: z.string().min(1).max(200),
+  workspaceId: z.string().min(1).max(200).optional(),
+};
 
-const listBody = z.object({ userId }).strict();
-const toolsBody = z.object({ userId, serverType }).strict();
+const listBody = z.object(viewer).strict();
+const toolsBody = z.object({ ...viewer, serverType }).strict();
 const callBody = z
   .object({
-    userId,
+    ...viewer,
     serverType,
     tool: z.string().min(1).max(200),
     params: z.record(z.string(), z.unknown()).optional(),
@@ -69,7 +79,7 @@ const callBody = z
   .strict();
 const connectBody = z
   .object({
-    userId,
+    ...viewer,
     serverType,
     returnTo: z.string().max(2048).optional(),
   })
@@ -105,6 +115,23 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   return parsed.data;
 }
 
+/**
+ * The viewer's Claw user: the Spaces id resolved through its workspace identity, as requireAuth
+ * does for a Spaces session, provisioning it (like a first sign-in) when there is none yet.
+ */
+async function clawUserFor(body: { spacesUserId: string; workspaceId?: string | undefined }): Promise<string> {
+  const resolve = () => resolveClawUserIdForSpacesIdentity(body.spacesUserId, body.workspaceId ?? null);
+  let id = await resolve();
+  if (!id) {
+    await ensureUserExists(body.spacesUserId, "artifact-apps").catch((err: unknown) => {
+      log.warn(`[app-connectors] ensureUserExists(${body.spacesUserId}) failed: ${errMsg(err)}`);
+    });
+    id = await resolve();
+  }
+  if (!id) throw new HttpError(409, "No Claw account for this user", "not_connected");
+  return id;
+}
+
 /** Not found, not visible, disabled and internal all read the same — 404. */
 function connectorNotFound(type: string): HttpError {
   return new HttpError(404, `Connector "${type}" not found`, "not_found");
@@ -135,7 +162,30 @@ async function resolveForCall(type: string, uid: string) {
   if (!effective) {
     throw new HttpError(409, `No usable ${row.name} connection for this user`, "not_connected");
   }
-  return { row, definition, credentials: effective.credentials };
+  return { row, definition, effective };
+}
+
+const APP_PROOF = { delegation: { feature: "app-connectors" as const } };
+
+/** The viewer's connection's tools: a stored row through the data plane, an issued one here. */
+async function listConnectorTools(uid: string, row: ConnectorRow, effective: EffectiveCredentials): Promise<Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>> {
+  if (!effective.sealed) return (await listToolsForUser(uid, row.type, row.name, effective.credentials, undefined, { lane: "app" })).tools;
+  return storedConnectionTools(
+    uid,
+    { sessionUserId: uid, serverType: row.type, sealed: effective.sealed, owner: effective.source === "global" ? "org" : "user", instance: effective.instance },
+    APP_PROOF,
+  );
+}
+
+/** Turn the data plane's refusal for lack of the viewer's delegation into the SDK's error. */
+function delegationRefusal(err: unknown, row: ConnectorRow): HttpError | null {
+  if (!(err instanceof DataPlaneError) || !err.reason || !/^(delegation-|device-|signature-)/.test(err.reason)) return null;
+  return new HttpError(409, `Allow apps to use ${row.name} in its connector settings first`, "not_allowed");
+}
+
+/** A fingerprint of the credential the cache keys on: the sealed row's ciphertext, or the issued values. */
+function credentialMark(effective: EffectiveCredentials): Record<string, unknown> {
+  return effective.sealed ? { sealed: effective.sealed.ciphertext } : effective.credentials;
 }
 
 /**
@@ -189,7 +239,7 @@ const connectLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 10,
   keyGenerator: (req) => {
-    const uid = (req.body as { userId?: unknown } | undefined)?.userId;
+    const uid = (req.body as { spacesUserId?: unknown } | undefined)?.spacesUserId;
     return typeof uid === "string" && uid ? `app-connect:${uid}` : "app-connect:anonymous";
   },
   handler: (_req, res) => {
@@ -205,9 +255,9 @@ const connectLimiter = rateLimit({
 
 export const appConnectorsInternalRouter = Router();
 
-// POST /list { userId } → { connectors: Connector[] }
+// POST /list { spacesUserId, workspaceId? } → { connectors: Connector[] }
 appConnectorsInternalRouter.post("/list", asyncHandler(async (req: Request, res: Response) => {
-  const { userId: uid } = parse(listBody, req.body);
+  const uid = await clawUserFor(parse(listBody, req.body));
 
   const rows = await prisma.mcpServer.findMany({ select: connectorSelect, orderBy: { name: "asc" } });
   const visible = rows.filter((r) => !PLATFORM_INTERNAL_TYPES.has(r.type) && isUsableByUser(r, uid));
@@ -231,39 +281,43 @@ appConnectorsInternalRouter.post("/list", asyncHandler(async (req: Request, res:
   ok(res, { connectors });
 }));
 
-// POST /tools { userId, serverType } → { tools: ConnectorTool[] }
+// POST /tools { spacesUserId, workspaceId?, serverType } → { tools: ConnectorTool[] }
 appConnectorsInternalRouter.post("/tools", asyncHandler(async (req: Request, res: Response) => {
-  const body = parse(toolsBody, req.body);
-  const { row, credentials } = await resolveForCall(body.serverType, body.userId);
+  const parsed = parse(toolsBody, req.body);
+  const body = { ...parsed, userId: await clawUserFor(parsed) };
+  const { row, definition, effective } = await resolveForCall(body.serverType, body.userId);
 
-  let listed;
+  let tools;
   try {
-    listed = await listToolsForUser(body.userId, body.serverType, row.name, credentials, undefined, { lane: "app" });
+    tools = await listConnectorTools(body.userId, row, effective);
   } catch (err) {
+    const refusal = delegationRefusal(err, row);
+    if (refusal) throw refusal;
     log.error(`[app-connectors] list tools failed type=${body.serverType} user=${body.userId}: ${errMsg(err)}`);
     throw new HttpError(502, `${row.name} did not respond`, "upstream_failed");
   }
 
-  rememberToolNames(toolNamesKey(body.userId, body.serverType, credentials), listed.tools);
+  rememberToolNames(toolNamesKey(body.userId, body.serverType, credentialMark(effective)), tools);
 
   ok(res, {
-    tools: listed.tools.map((t) => ({
+    tools: tools.map((t) => ({
       name: t.name,
       description: t.description || null,
       inputSchema: t.inputSchema ?? {},
-      write: listed.writeTools.includes(t.name),
+      write: isWriteTool(definition, t.name),
     })),
   });
 }));
 
-// POST /call { userId, serverType, tool, params? } → { content }
+// POST /call { spacesUserId, workspaceId?, serverType, tool, params? } → { content }
 appConnectorsInternalRouter.post("/call", asyncHandler(async (req: Request, res: Response) => {
-  const body = parse(callBody, req.body);
-  const { row, definition, credentials } = await resolveForCall(body.serverType, body.userId);
+  const parsed = parse(callBody, req.body);
+  const body = { ...parsed, userId: await clawUserFor(parsed) };
+  const { row, definition, effective } = await resolveForCall(body.serverType, body.userId);
 
   // Mirrors the write-tool check in routes/mcp.ts (/mcp/call); callTool does
   // not enforce it, and an app has no approval card to route the write to.
-  if (definition.writeTools.includes(body.tool)) {
+  if (isWriteTool(definition, body.tool)) {
     throw new HttpError(403, `"${body.tool}" is a write tool; apps can only call read tools`, "write_tool");
   }
 
@@ -271,21 +325,33 @@ appConnectorsInternalRouter.post("/call", asyncHandler(async (req: Request, res:
     // Only a tool the server actually advertises may be invoked, so an app
     // cannot probe for unlisted/hidden names. Cached (see toolNamesCache); a
     // miss refetches once so a newly added tool isn't refused for a minute.
-    const namesKey = toolNamesKey(body.userId, body.serverType, credentials);
+    const namesKey = toolNamesKey(body.userId, body.serverType, credentialMark(effective));
     let names = cachedToolNames(namesKey);
     if (!names?.has(body.tool)) {
-      const listed = await listToolsForUser(body.userId, body.serverType, row.name, credentials, undefined, { lane: "app" });
-      names = rememberToolNames(namesKey, listed.tools);
+      names = rememberToolNames(namesKey, await listConnectorTools(body.userId, row, effective));
     }
     if (!names.has(body.tool)) {
       throw new HttpError(400, `${row.name} has no tool "${body.tool}"`, "validation_failed");
     }
 
-    const result = await callTool(body.userId, body.serverType, credentials, body.tool, body.params ?? {}, undefined, "app");
+    // A stored row runs at the data plane under the viewer's delegation (as the viewer, no agent).
+    const result = effective.sealed
+      ? (await runApprovedMcpWrite({
+          ownerUserId: body.userId,
+          actorUserId: body.userId,
+          serverType: body.serverType,
+          tool: body.tool,
+          params: body.params ?? {},
+          proof: APP_PROOF,
+        })).result
+      : await callTool(body.userId, body.serverType, effective.credentials, body.tool, body.params ?? {}, undefined, "app");
     log.info(`[app-connectors] called type=${body.serverType} tool=${body.tool} user=${body.userId}`);
     ok(res, { content: result.content });
   } catch (err) {
     if (err instanceof HttpError) throw err;
+    if (err instanceof NoConnectionError) throw new HttpError(409, `No usable ${row.name} connection for this user`, "not_connected");
+    const refusal = delegationRefusal(err, row);
+    if (refusal) throw refusal;
     // The raw error can carry connector internals; keep it in the log only
     // (same stance as lib/approved-write.ts).
     log.error(`[app-connectors] call failed type=${body.serverType} tool=${body.tool} user=${body.userId}: ${errMsg(err)}`);
@@ -293,9 +359,10 @@ appConnectorsInternalRouter.post("/call", asyncHandler(async (req: Request, res:
   }
 }));
 
-// POST /connect { userId, serverType, returnTo? } → ConnectResult
+// POST /connect { spacesUserId, workspaceId?, serverType, returnTo? } → ConnectResult
 appConnectorsInternalRouter.post("/connect", connectLimiter, asyncHandler(async (req: Request, res: Response) => {
-  const body = parse(connectBody, req.body);
+  const parsed = parse(connectBody, req.body);
+  const body = { ...parsed, userId: await clawUserFor(parsed) };
   const row = await loadVisibleConnector(body.serverType, body.userId);
 
   // Same function the connector's POST /users/:userId/oauth/<type>/authorize

@@ -16,6 +16,7 @@ import { CONFIG } from "../config.js";
 import { streamDispatcher } from "../lib/consume-claw-stream.js";
 import { createLogger } from "../logger.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const log = createLogger("workflow-sandbox");
 
@@ -58,7 +59,7 @@ workflowSandboxInternalRouter.post("/run", exactPathOnly, async (req: Request, r
 
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/internal/workflow-sandbox/run`;
-    const clawRes = await fetch(clawUrl, {
+    const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

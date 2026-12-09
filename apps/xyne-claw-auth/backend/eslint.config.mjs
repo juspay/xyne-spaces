@@ -5,9 +5,49 @@ const slackFiles = ["src/surfaces/slack/**/*.ts"];
 const SSRF_SAFE_FETCH_MESSAGE =
   "Raw fetch is not SSRF-safe: use safeFetch() for any URL a user, agent or stored config can influence, or internalFetch() for configured internal origins (lib/safe-fetch.ts)";
 
+// claw-auth never opens a person's MCP connection (lib/mcp-credential-vault.ts): only the data
+// plane does, on the person's proof. No opener may come back, and no MCP row may be decrypted
+// with claw-auth's own key.
+const NO_MCP_OPEN = [
+  {
+    selector: "Identifier[name='openMcpCredentials']",
+    message: "claw-auth never opens an MCP connection: name it by handle and let the data plane open it (lib/mcp-connection-relay.ts)",
+  },
+  {
+    selector: "CallExpression[callee.name='decrypt'] > MemberExpression.arguments[property.name='encryptedCreds']",
+    message: "claw-auth never decrypts an MCP connection with its own key",
+  },
+];
+
 export default [
   {
     ignores: ["dist/**", "**/*.test.ts", "**/*.spec.ts", "**/__tests__/**"],
+  },
+  {
+    // xyne-claw-mcp-common is the MCP service's own code (launch policy, connector tool
+    // handlers that call vendor APIs). What claw-auth shares with it lives in
+    // xyne-claw-shared/mcp/*.
+    files: ["src/**/*.ts", "scripts/**/*.ts"],
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: {
+        ecmaVersion: "latest",
+        sourceType: "module",
+      },
+    },
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["xyne-claw-mcp-common", "xyne-claw-mcp-common/*"],
+              message: "claw-auth does not depend on xyne-claw-mcp-common: use xyne-claw-shared/mcp/*",
+            },
+          ],
+        },
+      ],
+    },
   },
   {
     files: ["src/**/*.ts"],
@@ -31,6 +71,20 @@ export default [
         "error",
         { object: "globalThis", property: "fetch", message: SSRF_SAFE_FETCH_MESSAGE },
       ],
+      "no-restricted-syntax": ["error", ...NO_MCP_OPEN],
+    },
+  },
+  {
+    files: ["scripts/**/*.ts"],
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: {
+        ecmaVersion: "latest",
+        sourceType: "module",
+      },
+    },
+    rules: {
+      "no-restricted-syntax": ["error", ...NO_MCP_OPEN],
     },
   },
   {
@@ -80,6 +134,7 @@ export default [
       // values and typed SlackApiError codes keep branches refactor-safe.
       "no-restricted-syntax": [
         "error",
+        ...NO_MCP_OPEN,
         {
           selector: "Property[key.name='surfaceTenantId'][value.value='']",
           message:
@@ -114,14 +169,6 @@ export default [
       // STANDARD HYGIENE — prefer-const: immutable bindings make state changes
       // within asynchronous Slack request flows easier to audit.
       "prefer-const": "error",
-    },
-  },
-  {
-    files: ["src/surfaces/slack/api.ts"],
-    rules: {
-      // ONE-DOOR HTTP: api.ts is the implementation boundary that owns the
-      // global transport after every caller has entered through slackApi().
-      "no-restricted-globals": "off",
     },
   },
 ];

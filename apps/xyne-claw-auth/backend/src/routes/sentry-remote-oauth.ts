@@ -1,5 +1,5 @@
 import { createMcpOAuthProvider } from "../lib/mcp-oauth-provider.js";
-import { sentryRemoteAdapter } from "../mcp/adapters/sentry-remote.js";
+import { sentryRemoteAdapter } from "xyne-claw-shared/mcp/connectors/adapters/sentry-remote";
 
 // No `scope`: Sentry ignores it and asks the user for permissions on its own
 // consent screen (see adapters/sentry-remote.ts).

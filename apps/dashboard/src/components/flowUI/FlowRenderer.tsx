@@ -17,7 +17,12 @@ import type {
   ValidationRule,
 } from '@xyne/shared';
 import { validateFlowDefinition, formatValidationErrors } from '@xyne/shared';
-import { flowActionService } from '@/services/flowActionService';
+import { flowActionService, signedWriteAction } from '@/services/flowActionService';
+import {
+  clawProofErrorText,
+  clawToolSignature,
+  ClawDeviceSigningError,
+} from '@/services/claw/clawDevice';
 import { toast } from 'sonner';
 import {
   presentFlowActionError,
@@ -296,7 +301,28 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             ? draftScope?.valuesForSubmit?.(validatedFlow, action.actionId)
             : null;
 
+        // A Claw write card's approve/retry runs the tool: this browser signs exactly that call
+        // (approving the browser with the passkey first, from this click, when it has to).
+        const writeCall =
+          action.type === 'submit'
+            ? signedWriteAction(validatedFlow, action.actionId, conversationId)
+            : null;
+        let deviceSignature: string | undefined;
+        if (writeCall) {
+          try {
+            deviceSignature = await clawToolSignature(writeCall);
+          } catch (signError) {
+            toast.error(
+              signError instanceof ClawDeviceSigningError
+                ? signError.message
+                : "Couldn't approve this from this browser. Try again.",
+            );
+            return false;
+          }
+        }
+
         const response = await flowActionService.execute({
+          ...(deviceSignature ? { deviceSignature } : {}),
           actionId: action.actionId,
           type: action.type,
           values: draftValues
@@ -315,7 +341,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         });
 
         if (response.type === 'error') {
-          showFlowActionError(presentFlowActionError(response), action);
+          showFlowActionError(withProofCopy(presentFlowActionError(response), response), action);
           return false;
         }
         if (draftClaimsFlow && action.type === 'submit') {
@@ -335,7 +361,13 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             action.type === 'submit'
               ? (action as { errorMessage?: string }).errorMessage
               : undefined;
-          showFlowActionError(presentThrownFlowActionError(error, authorMessage), action);
+          showFlowActionError(
+            withProofCopy(
+              presentThrownFlowActionError(error, authorMessage),
+              (error as { responseData?: unknown } | null)?.responseData,
+            ),
+            action,
+          );
         }
         return false;
       } finally {
@@ -537,6 +569,20 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+/**
+ * Claw's refusal of a write that needed this browser's signature (or a connection delegation)
+ * comes back as its reason code; show what to do instead of the code.
+ */
+function withProofCopy(
+  presented: PresentedFlowActionError,
+  body: unknown,
+): PresentedFlowActionError {
+  const fields =
+    body && typeof body === 'object' ? (body as { message?: unknown; error?: unknown }) : {};
+  const text = clawProofErrorText(fields.message) ?? clawProofErrorText(fields.error);
+  return text ? { ...presented, text, retryable: false } : presented;
+}
 
 function findFieldInComponents(components: FlowComponent[], name: string): FlowComponent | null {
   for (const c of components) {

@@ -8,6 +8,7 @@
  */
 import { WebClient, type WebClientOptions } from "@slack/web-api";
 import { createLogger } from "../../logger.js";
+import { safeFetch } from "../../lib/safe-fetch.js";
 import { RESPONSE_URL_RETRY_DELAY_MS, SLACK_API_MAX_RETRIES, SLACK_API_TIMEOUT_MS } from "./const.js";
 
 const log = createLogger("slack-api");
@@ -59,8 +60,8 @@ export async function postResponseUrl(
 
   for (let attempt = 1; attempt <= SLACK_API_MAX_RETRIES; attempt += 1) {
     try {
-      // eslint-disable-next-line no-restricted-globals -- documented response_url exemption
-      const response = await fetch(responseUrl, {
+      // Slack's response_url arrives in the request payload: SSRF-checked like any other URL.
+      const response = await safeFetch(responseUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,

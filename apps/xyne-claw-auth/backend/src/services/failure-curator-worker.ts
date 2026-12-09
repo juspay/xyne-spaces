@@ -23,6 +23,8 @@ import { selectNegativeSessions, type NegativeSession } from "./failure-curator-
 
 import { createLogger } from "../logger.js";
 import { runtimeAuthHeaders } from "../lib/internal-call.js";
+import { internalFetch } from "../lib/safe-fetch.js";
+import { CONFIG } from "../config.js";
 const log = createLogger("failure-curator-worker");
 
 const TICK_MS = Number(process.env["FAILURE_CURATOR_TICK_MS"] ?? 60 * 60 * 1000); // 1h
@@ -31,7 +33,7 @@ const TICK_MS = Number(process.env["FAILURE_CURATOR_TICK_MS"] ?? 60 * 60 * 1000)
 // silently skips everyone. The LLM curator itself enforces ≥2 evidence
 // sessionIds per candidate, so we don't lose statistical rigor.
 const MIN_BATCH = Number(process.env["FAILURE_CURATOR_MIN_BATCH"] ?? 2);
-const CLAW_URL = (process.env["XYNE_CLAW_URL"] ?? process.env["CLAW_URL"] ?? "http://xyne-claw:3001").replace(/\/+$/, "");
+const CLAW_URL = CONFIG.xyneClawUrl.replace(/\/+$/, "");
 const MAX_CONTEXT_WINDOW_DAYS = 7;
 const MAX_CONTEXT_SESSIONS = 15;
 
@@ -188,11 +190,16 @@ export async function processAgentRange(
 
   let candidates: CuratorCandidate[] = [];
   try {
-    const res = await fetch(`${CLAW_URL}/internal/failure-curator/distill`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}/internal/failure-curator/distill`) },
-      body: JSON.stringify(payload),
-    });
+    const res = await internalFetch(
+      `${CLAW_URL}/internal/failure-curator/distill`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}/internal/failure-curator/distill`) },
+        body: JSON.stringify(payload),
+      },
+      // An LLM distill on claw (its own FAILURE_CURATOR_TIMEOUT_MS is 90 s): above the 15 s default.
+      { timeoutMs: 120_000 },
+    );
     if (!res.ok) {
       log.warn(`[failure-curator-worker] claw responded ${res.status} for orgId=${orgId} agent=${agentSlug}`);
       return { emitted: -1, advanceTo: null }; // don't advance — try again next tick

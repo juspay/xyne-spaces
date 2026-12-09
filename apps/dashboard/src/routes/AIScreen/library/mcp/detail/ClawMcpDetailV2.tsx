@@ -19,6 +19,12 @@ import {
   startMcpOAuth,
 } from '@/services/claw/clawMcpService';
 import { useMcpHealth } from '@/hooks/useClawMcp';
+import {
+  approveClawDevice,
+  isClawDeviceNotApproved,
+  signedInPasskeyUser,
+} from '@/services/claw/clawDevice';
+import { McpConnectionDelegations } from './McpConnectionDelegations';
 import { useClawUserId, useIsClawAdmin } from '@/hooks/useIsClawAdmin';
 import Tooltip from '@/components/ui/Tooltip';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
@@ -105,7 +111,22 @@ const ClawMcpDetailV2 = (): ReactElement => {
   // Only connectors with fields have anything to re-enter; an OAuth connector
   // is re-authorised by connecting again, not by editing a form.
   const canEditCredentials = credentialFields.length > 0;
-  const health = useMcpHealth(connected ? connection?.id : undefined);
+  const health = useMcpHealth(connected ? connection?.id : undefined, {
+    serverType: server?.type,
+  });
+  // The live check is signed by this browser's device; an unapproved browser is approved from
+  // the Re-check click (the passkey prompt needs one), then checked again.
+  const healthNeedsApproval = health.isError && isClawDeviceNotApproved(health.error);
+  const recheckHealth = async (): Promise<void> => {
+    if (healthNeedsApproval) {
+      const failed = await approveClawDevice(signedInPasskeyUser());
+      if (failed) {
+        toast.error("Couldn't approve this browser, so the connection wasn't checked.");
+        return;
+      }
+    }
+    void health.refetch();
+  };
   const canEditDefinition = server ? canEditMcpDefinition(server, clawUserId, isClawAdmin) : false;
 
   const meta = server ? mcpConnectorMeta(server) : {};
@@ -375,6 +396,8 @@ const ClawMcpDetailV2 = (): ReactElement => {
               <div className='flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground'>
                 {health.isFetching ? (
                   <span>Checking connection…</span>
+                ) : healthNeedsApproval ? (
+                  <span>Approve this browser to check this connection.</span>
                 ) : health.isError ? (
                   <span className='text-destructive'>Couldn&apos;t check this connection.</span>
                 ) : health.data ? (
@@ -389,13 +412,13 @@ const ClawMcpDetailV2 = (): ReactElement => {
                 <Button
                   size='sm'
                   variant='ghost'
-                  onClick={(): void => void health.refetch()}
+                  onClick={(): void => void recheckHealth()}
                   disabled={health.isFetching}
                   data-track-category='Claw MCP'
                   data-track-name='RecheckMcpHealth'
                 >
                   <Refresh className='size-3.5' aria-hidden />
-                  Re-check
+                  {healthNeedsApproval ? 'Approve and check' : 'Re-check'}
                 </Button>
                 {health.data?.healthy === false && canEditCredentials && (
                   <Button
@@ -410,6 +433,8 @@ const ClawMcpDetailV2 = (): ReactElement => {
                 )}
               </div>
             )}
+
+            {connected && server && <McpConnectionDelegations serverType={server.type} />}
 
             {server && (
               <div className='flex w-full items-start gap-3'>
