@@ -11,7 +11,8 @@
     "./tools/pgm": "./src/tools/pgm/index.ts",
     "./tools/google": "./src/tools/google/index.ts",
     "./tools/react-artifact": "./src/tools/react-artifact/index.ts",
-    "./attachments": "./src/attachments/index.ts"
+    "./attachments": "./src/attachments/index.ts",
+    "./git-scope": "./src/git-scope/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
