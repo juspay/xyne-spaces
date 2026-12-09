@@ -20,6 +20,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { UnreadableString } from '@xyne/spec';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
+import { openForPrismaWrite } from '@xyne/spec';
 import { recordApiReadWrapped } from '@/services/otel/apiMetrics';
 import { SEALED_COLUMNS, SEALED_ON_ROW, type SealedColumn, type SealedModel, boxableColumnsOf } from './sealedColumns';
 
@@ -127,7 +128,7 @@ function unwrapRecord(modelName: string, data: unknown): unknown {
     }
   }
   const columns = boxableColumnsOf(modelName);
-  return unwrapColumns(modelName, columns, withoutSet(columns, record));
+  return unwrapColumns(modelName, columns, withoutSet(columns, record), openForPrismaWrite);
 }
 
 /** A nested relation write: `{ create, createMany, connectOrCreate, update, updateMany, upsert, ... }`. */

@@ -1,7 +1,8 @@
 // UnreadableString: the box a sealed value travels in through the backend. It prints and serializes
-// as "<redacted>" and only reveal() opens it; reveal() is allowed in a few backend files
-// (scripts/validate-unreadable-boundaries.sh, backend ESLint). unreadableString() marks a schema field
-// as one.
+// as "<redacted>", and only this file can read what it holds: reveal() is not exported. A value is
+// opened only through one of the five doors below, each right before it leaves the backend's
+// hands; scripts/validate-unreadable-boundaries.sh lists which files may use each door.
+// unreadableString() marks a schema field as one.
 import { z } from 'zod';
 
 const REDACTED = '<redacted>';
@@ -22,12 +23,11 @@ export class UnreadableStringMisuse extends TypeError {
 
 /**
  * A string code may carry but not read. It has none of a string's members, so reading it
- * without `reveal()` is a compile error, and turning it into text throws: a template or `+`
+ * other than through a door is a compile error, and turning it into text throws: a template or `+`
  * (toPrimitive), `String()` (toString) and `JSON.stringify` (toJSON, so `res.json`, axios bodies,
  * cache writes). The lint rule `no-unreadable-as-text` finds those at compile time. Only
  * inspecting it (console.log, util.inspect) and the logger (redactUnreadable) show it, as
- * `<redacted>`. This guards against accidental exposure; it is not a boundary against code that
- * calls `reveal()`.
+ * `<redacted>`. Only the doors below open it.
  */
 export class UnreadableString {
   /** Makes the type nominal; never set. */
@@ -92,11 +92,54 @@ export function redactUnreadable<T>(value: T, seen: WeakSet<object> = new WeakSe
   return (out ?? value) as T;
 }
 
-/** The wrapped string. The one way to read an `UnreadableString`; each call site is a place the value is exposed. */
-export function reveal(wrapper: UnreadableString): string {
-  if (!values.has(wrapper)) throw new TypeError('reveal() needs an UnreadableString');
+/** The wrapped string. Not exported: outside this file a value is opened only through a door below. */
+function reveal(wrapper: UnreadableString): string {
+  if (!values.has(wrapper)) throw new TypeError('an UnreadableString door needs an UnreadableString');
   return values.get(wrapper) as string;
 }
+
+/**
+ * The five doors: the only ways to read an UnreadableString, each right before the value leaves
+ * the backend's hands. Which backend files may use each one is fixed in
+ * scripts/validate-unreadable-boundaries.sh (owned in .github/CODEOWNERS).
+ */
+
+/** Door 1: the value a Zero mutator writes to an unreadable column (zero/unreadableTransaction.ts, tx.mutate). */
+export function openForZeroWrite(value: UnreadableString): string {
+  return reveal(value);
+}
+
+/** Door 2: the value a Prisma write stores in a sealed column (database/unreadableLayer.ts). */
+export function openForPrismaWrite(value: UnreadableString): string {
+  return reveal(value);
+}
+
+/**
+ * Door 3: the value an answer or a socket event carries to the client, re-encrypted for it on the
+ * way (framework/unreadableResponse.ts, services/websocketService.ts).
+ */
+export function openForClient(value: UnreadableString): string {
+  return reveal(value);
+}
+
+/**
+ * Door 4: the value sent to the encryption service for compose or facts, or to in-process
+ * @xyne/transform while client encryption is off (services/encryption/sealedBuilder.ts, facts.ts).
+ */
+export function openForEncryptionService(value: UnreadableString): string {
+  return reveal(value);
+}
+
+/**
+ * Door 5: the value a request to another service carries, sealed by the egress gateway when it is
+ * on (services/encryption/egress.ts), and a search document field (vespa/indexText.ts).
+ */
+export function openForEgress(value: UnreadableString): string {
+  return reveal(value);
+}
+
+/** A door, for code shared by two of them (the backend's unwrapColumns serves both database writes). */
+export type Door = (value: UnreadableString) => string;
 
 /**
  * Whether an optional text field carries any characters, for a contract's "one of these is

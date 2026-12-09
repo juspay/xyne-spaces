@@ -2351,6 +2351,27 @@ export const mutatorContracts = {
     }),
   }),
 
+  /** A comment on a hub item. Its body is plaintext: sdlc_item_comments has no sealed column. */
+  'sdlcItemComment.add': defineRequestContract({
+    schema: z.object({
+      id: z.string(),
+      entityType: z.string().min(1),
+      entityId: z.string().min(1),
+      body: z.string().min(1),
+      anchorQuote: z.string().optional(),
+      anchorSelector: z.string().optional(),
+      timestamp: z.number(),
+    }),
+  }),
+
+  'sdlcItemComment.setResolved': defineRequestContract({
+    schema: z.object({
+      commentId: z.string(),
+      resolved: z.boolean(),
+      timestamp: z.number(),
+    }),
+  }),
+
   /** `description` lists one fact so that "no facts" means it was empty (`description || null`). */
   'subTicket.create': defineRequestContract({
     sourceToDerived: {
