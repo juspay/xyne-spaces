@@ -16,6 +16,7 @@ import {
   type BlurEvent,
   type FocusEvent,
   type NativeSyntheticEvent,
+  type ViewStyle,
 } from 'react-native';
 import type { OnChangeTextEvent } from 'react-native-enriched-html';
 import Animated, { Easing, FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
@@ -41,13 +42,13 @@ import { useEditComposerSession } from '@/src/components/input-composer/hooks/us
 import { getConversationInputComposerKey } from '@/src/components/input-composer/utils/conversation-input.utils';
 import { getChatComposerBottomPadding } from '@/src/features/chat/v2/chatKeyboardConfig';
 import { getEditComposerInitialContent } from '@/src/utils/prepareEditComposerContent';
+import { useIsDark } from '@/src/design-system';
 
 import {
   TYPING_BAR_CARD_BORDER,
   TYPING_BAR_CARD_MORPH_MS,
   TYPING_BAR_CARD_PADDING_BOTTOM,
   TYPING_BAR_CARD_RADIUS,
-  TYPING_BAR_CARD_SHADOW,
   TYPING_BAR_FIELD_PADDING_LEFT,
   TYPING_BAR_FIELD_PADDING_RIGHT,
   TYPING_BAR_FIELD_PADDING_Y,
@@ -61,6 +62,7 @@ import {
   TYPING_BAR_TOOLS_SWAP_MS,
   TYPING_BAR_TRAILING_GUTTER,
 } from '../../constants/composer';
+import { ROOM_CHROME_COLOR, ROOM_HEADER_RIM } from '../../constants/room';
 import { useBarAnchor } from '../../hooks/use-bar-anchor';
 import {
   RoomDictationProvider,
@@ -70,6 +72,7 @@ import {
 import { openPlusTray, PLUS_TRAY_CLOSED, type PlusTrayState } from '../../model/plus-tray';
 import { colorOf } from '../../model/token-color';
 import { fieldTrailingInset, typingBarAction, typingBarPlaceholder } from '../../model/typing-bar';
+import { ChromeFade } from '../conversation-header';
 import { IconButton } from '../icon-button';
 import { LinkTray } from '../trays/link-tray';
 import { PlusTray } from '../trays/plus-tray';
@@ -108,14 +111,32 @@ const PILL_CLASS = 'shadow-none';
  * The field is filled with the card's own colour, not left clear: the same
  * class backs the blurred draft's one-line preview, which has to hide the
  * native text under it or both show, a pixel apart, and the draft reads bold.
+ * The dark one is `ROOM_CHROME_COLOR.dark`, spelt out as a class must be.
  */
-const FIELD_SURFACE_CLASS = 'bg-spaces-background dark:bg-spaces-surface';
+const FIELD_SURFACE_CLASS = 'bg-spaces-background dark:bg-[#2a2a2b]';
 const FIELD_HOST_CLASS = 'bg-transparent shadow-none';
-const CARD_CLASS = 'border border-spaces-outline bg-spaces-background dark:bg-spaces-surface';
-const CARD_SHAPE_STYLE = [
-  { borderRadius: TYPING_BAR_CARD_RADIUS, borderWidth: TYPING_BAR_CARD_BORDER },
-  TYPING_BAR_CARD_SHADOW,
-];
+/**
+ * The card is the header glass in the typing bar: the room's chrome colour,
+ * the glass's rim along the top and bottom only (the sides clear, so it thins
+ * away round the ends), and its shadow.
+ */
+const CARD_STYLE_BY_SCHEME = {
+  light: cardStyle('light'),
+  dark: cardStyle('dark'),
+} as const;
+function cardStyle(scheme: 'light' | 'dark'): ViewStyle {
+  const rim = ROOM_HEADER_RIM[scheme];
+  return {
+    backgroundColor: ROOM_CHROME_COLOR[scheme],
+    borderRadius: TYPING_BAR_CARD_RADIUS,
+    borderWidth: TYPING_BAR_CARD_BORDER,
+    borderTopColor: rim.top,
+    borderBottomColor: rim.bottom,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+    boxShadow: rim.shadow,
+  };
+}
 /** "+" (a tool, larger than mic / Send) on the card's single line, centred on the text as mic / Send is. */
 const PLUS_SLOT_STYLE = {
   paddingLeft: TYPING_BAR_PLUS_INSET,
@@ -359,6 +380,7 @@ function RoomBarCard({ disabled, onFocus, onBlur, editCaretEnd }: RoomFieldProps
   const { isEditing } = useChatInputConversation();
   const { isInputFocused: hasFocus } = useChatInputPanelState();
   const { tray, open, handleClosed } = usePlusTray();
+  const isDark = useIsDark();
   const isOpen = hasFocus && !tray.open;
   const plus = useMemo(
     () => (isEditing ? null : <PlusButton expanded={tray.open} onPress={open} />),
@@ -382,7 +404,10 @@ function RoomBarCard({ disabled, onFocus, onBlur, editCaretEnd }: RoomFieldProps
           SchedulePicker={ScheduleTray}
           ScheduledBannerView={ScheduledPill}
         >
-          <Animated.View layout={CARD_LAYOUT} className={CARD_CLASS} style={CARD_SHAPE_STYLE}>
+          <Animated.View
+            layout={CARD_LAYOUT}
+            style={CARD_STYLE_BY_SCHEME[isDark ? 'dark' : 'light']}
+          >
             <View className='w-full flex-row items-end'>
               {plus && !isOpen ? (
                 <Animated.View entering={PLUS_IN} exiting={PLUS_OUT} style={PLUS_SLOT_STYLE}>
@@ -454,12 +479,13 @@ function RoomTypingBarComponent({
       paintDraftOnMount
     >
       <View
-        className='shrink-0 bg-spaces-background'
+        className='shrink-0'
         style={{
           paddingBottom: getChatComposerBottomPadding(insets.bottom, includeBottomSafeArea),
           paddingTop: TYPING_BAR_PADDING_TOP,
         }}
       >
+        <ChromeFade edge='bottom' />
         <ChatInput.KeyboardLifecycle />
 
         <RoomAlsoSendRow />

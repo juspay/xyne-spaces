@@ -8,8 +8,9 @@ export const CONTINUATION_WINDOW_MS = 5 * 60_000;
 
 export type ContinuationOptions = {
   /**
-   * A thread strip ends a block, so a message with replies is never followed by
-   * a continuation. The thread screen draws no strips, so it turns this off.
+   * A message with a thread strip is a block of its own: it starts one, so the
+   * strip's hook runs down from its avatar, and it ends it, so nothing follows
+   * it as a continuation. The thread screen draws no strips, so it turns this off.
    */
   stripEndsBlock?: boolean;
   /** The row above is a flow card, which keeps the classic row. */
@@ -21,10 +22,14 @@ export type ContinuationOptions = {
   showsSendStatus?: boolean;
 };
 
+const hasThreadStrip = (row: ChatPaintRow): boolean =>
+  (row.replyPreview?.count ?? row.replyCount) > 0;
+
 /**
  * Whether `current` joins the block `previous` ends: same sender, same
  * calendar day, within five minutes, with nothing in between that closes the
- * block (a deletion, a thread strip, a row the flat layout does not restyle).
+ * block (a deletion, a thread strip, a row the flat layout does not restyle),
+ * and no thread strip of its own.
  *
  * `previous` is the row directly above, or undefined when that is a divider
  * or there is none.
@@ -43,7 +48,7 @@ export function isContinuationRow(
     return false;
   }
   if (previous.isDeleted) return false;
-  if (stripEndsBlock && (previous.replyPreview?.count ?? previous.replyCount) > 0) return false;
+  if (stripEndsBlock && (hasThreadStrip(previous) || hasThreadStrip(current))) return false;
 
   const senderId = current.senderPaintModel.senderId;
   if (!senderId || senderId !== previous.senderPaintModel.senderId) return false;

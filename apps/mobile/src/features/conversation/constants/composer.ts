@@ -1,5 +1,7 @@
 /** Typing bar and what opens from it: the "+" tray, schedule tray and pill, mentions card. */
 
+import { ROOM_HEADER_RIM } from './room';
+
 /**
  * Typing bar: one card 16 from the sides, so its edges line up with the
  * messages', with 8 above (a thread's reply bar has 16 above and below).
@@ -15,18 +17,13 @@ export const TYPING_BAR_FIELD_PADDING_LEFT = 16;
 export const TYPING_BAR_FIELD_PADDING_RIGHT = 6;
 const TYPING_BAR_FIELD_HEIGHT = TYPING_BAR_FIELD_PADDING_Y * 2 + TYPING_BAR_LINE_HEIGHT;
 export const TYPING_BAR_ICON_SIZE = 20;
-/** The card's hairline edge, drawn inside its frame: the card is the field plus this on each side. */
-export const TYPING_BAR_CARD_BORDER = 1;
+/**
+ * The card's hairline edge, the header glass's rim, drawn inside its frame:
+ * the card is the field plus this on each side.
+ */
+export const TYPING_BAR_CARD_BORDER = ROOM_HEADER_RIM.width;
 export const TYPING_BAR_CARD_HEIGHT = TYPING_BAR_FIELD_HEIGHT + TYPING_BAR_CARD_BORDER * 2;
 export const TYPING_BAR_CARD_RADIUS = 20;
-/** A soft lift off the room: barely there in light, the edge carries it in dark. */
-export const TYPING_BAR_CARD_SHADOW = {
-  shadowColor: '#12141c',
-  shadowOpacity: 0.08,
-  shadowRadius: 8,
-  shadowOffset: { width: 0, height: 2 },
-  elevation: 2,
-} as const;
 /** The card opens and closes on focus with a linear layout transition. */
 export const TYPING_BAR_CARD_MORPH_MS = 180;
 /** Unfocused, "+" is a 36 tool sitting 6 inside the card's left edge, as mic / Send on the right. */

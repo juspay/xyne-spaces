@@ -96,7 +96,6 @@ const THREAD_HOOK_STYLE = {
   width: MESSAGE_AVATAR_SIZE / 2 + MESSAGE_GAP,
   borderBottomLeftRadius: THREAD_HOOK_RADIUS,
 } as const;
-const CONTINUATION_THREAD_HOOK_STYLE = { ...THREAD_HOOK_STYLE, marginTop: 0 } as const;
 
 // A continuation has no header, so its marks sit level with the first line beside the words.
 const MARKS_STYLE = { columnGap: MESSAGE_HEADER_GAP } as const;
@@ -433,12 +432,12 @@ function FlatMessageLayout({
       <View style={MESSAGE_AVATAR_COLUMN_STYLE}>
         {isContinuation ? null : <MessageAvatar paintRow={paintRow} />}
         {showThread ? (
-          // Starts under the avatar (or at the top of a continuation, which has
-          // none) and ends level with the strip's centre, so it reads as the
-          // author's thread. The strip is a fixed height for this.
+          // Starts under the avatar (a row with a strip always has one: see
+          // `isContinuationRow`) and ends level with the strip's centre, so it
+          // reads as the author's thread. The strip is a fixed height for this.
           <View
             className='flex-1 border-b border-l border-spaces-outline'
-            style={isContinuation ? CONTINUATION_THREAD_HOOK_STYLE : THREAD_HOOK_STYLE}
+            style={THREAD_HOOK_STYLE}
           />
         ) : null}
       </View>

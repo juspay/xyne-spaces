@@ -19,6 +19,8 @@ import {
   ScrollToBottomButtonController,
 } from '@/src/features/chat/v2/screens/chat-channel-controllers';
 import { useChatChannelController } from '@/src/features/chat/v2/screens/useChatChannelController';
+import { BlurTarget } from '@/src/ui/chrome-blur';
+import { useGlassHeaderHeight } from '@/src/ui/glass-header';
 
 import { composerPlaceholder, roomKindOf, roomTitle } from '../model/room-title';
 import { ChannelFindProvider } from '../hooks/use-channel-find';
@@ -111,6 +113,9 @@ export const ConversationChannelScreen = (): ReactElement => {
     screenOpenIdentityKey,
   );
 
+  // The header floats over the messages; they start below it.
+  const contentTopInset = useGlassHeaderHeight();
+
   const roomKind = isDM ? 'dm' : roomKindOf(channelType);
   const isPrivateRoom =
     roomKind === 'channel' && activeChannel?.visibility === ChannelVisibility.PRIVATE;
@@ -123,12 +128,6 @@ export const ConversationChannelScreen = (): ReactElement => {
         channelId={channelId ?? ''}
         channelLabel={roomTitle(displayName, roomKind, isPrivateRoom)}
       >
-        <RoomHeader
-          channelId={channelId ?? ''}
-          postPaintReady={postPaintReady}
-          onBack={handleBackNavigation}
-        />
-
         <ChatUserProfileActionsSheetProvider>
           <ConversationPaletteProvider canReact={!shouldShowJoinChannel}>
             <SwipeActionRunnerProvider
@@ -142,68 +141,79 @@ export const ConversationChannelScreen = (): ReactElement => {
                 offset={CHAT_KEYBOARD_GESTURE_OFFSET}
                 style={FLEX_STYLE}
               >
-                {isResolvingLinkUnavailable ? (
-                  <View className='flex-1 items-center justify-center gap-3 px-6'>
-                    <Text className='text-center text-spaces-foreground'>
-                      This message is unavailable.
-                    </Text>
-                    <Pressable
-                      accessibilityRole='button'
-                      onPress={() => router.setParams({ resolving: '1' })}
-                    >
-                      <Text className='text-spaces-accent'>Try again</Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <ChatList
-                    // Reset message state for a channel switch or a late-resolved
-                    // notification cursor. The shared hook reads its initial window
-                    // once, so the cursor must be present when this list mounts.
-                    key={`${channelId}:${createdAt ?? ''}`}
-                    ref={chatListRef}
-                    channelId={channelId ?? ''}
-                    conversationId={conversationId}
-                    messageId={messageId}
-                    createdAt={createdAt}
-                    currentUser={chatListCurrentUser}
-                    channelType={channelType}
-                    liveHydrationEnabled={postPaintReady}
-                    richHydrationEnabled={richHydrationReady}
-                    isNotificationOpen={isNotificationOpen}
-                    isLinkResolving={isLinkResolving}
-                    openStartedAtMs={openStartedAtMs}
-                    notificationOpenKind={telemetryNotificationOpenKind}
-                    entryPoint={chatOpenEntryPoint}
-                    isUnreadOpen={isUnreadOpen}
-                    unreadBoundaryLastViewedAt={frozenUnreadBoundaryLastViewedAt}
-                    unreadBoundaryLastViewedConversationId={
-                      frozenUnreadBoundaryLastViewedConversationId
-                    }
-                    unreadLastActivityAt={frozenUnreadLastActivityAt}
-                    unreadCount={frozenUnreadCount}
-                    composerGeometry={composerGeometry}
-                    freeze={freeze}
-                    keyboardOffset={keyboardGeometry.listOffset}
-                    onMessagePress={handleMessagePress}
-                    onMessageLongPress={handleMessageLongPress}
-                    onScrolledUpChange={handleScrolledUpChange}
-                    onDragPastNewestChange={handleDragPastNewestChange}
-                    onFirstLayout={handleChatListFirstLayout}
-                    onInitialLoadComplete={handleChatListInitialLoadComplete}
-                    onInitialLoadStateChange={handleChatListInitialLoadStateChange}
-                    onOpenPlaceholderChange={handleOpenPlaceholderChange}
-                    renderers={CONVERSATION_ROOM_SKIN.rows}
+                {/* On Android the header's backdrop blurs only what sits in a target. */}
+                <BlurTarget style={FLEX_STYLE}>
+                  {isResolvingLinkUnavailable ? (
+                    <View className='flex-1 items-center justify-center gap-3 px-6'>
+                      <Text className='text-center text-spaces-foreground'>
+                        This message is unavailable.
+                      </Text>
+                      <Pressable
+                        accessibilityRole='button'
+                        onPress={() => router.setParams({ resolving: '1' })}
+                      >
+                        <Text className='text-spaces-accent'>Try again</Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <ChatList
+                      // Reset message state for a channel switch or a late-resolved
+                      // notification cursor. The shared hook reads its initial window
+                      // once, so the cursor must be present when this list mounts.
+                      key={`${channelId}:${createdAt ?? ''}`}
+                      ref={chatListRef}
+                      channelId={channelId ?? ''}
+                      conversationId={conversationId}
+                      messageId={messageId}
+                      createdAt={createdAt}
+                      currentUser={chatListCurrentUser}
+                      channelType={channelType}
+                      liveHydrationEnabled={postPaintReady}
+                      richHydrationEnabled={richHydrationReady}
+                      isNotificationOpen={isNotificationOpen}
+                      isLinkResolving={isLinkResolving}
+                      openStartedAtMs={openStartedAtMs}
+                      notificationOpenKind={telemetryNotificationOpenKind}
+                      entryPoint={chatOpenEntryPoint}
+                      isUnreadOpen={isUnreadOpen}
+                      unreadBoundaryLastViewedAt={frozenUnreadBoundaryLastViewedAt}
+                      unreadBoundaryLastViewedConversationId={
+                        frozenUnreadBoundaryLastViewedConversationId
+                      }
+                      unreadLastActivityAt={frozenUnreadLastActivityAt}
+                      unreadCount={frozenUnreadCount}
+                      composerGeometry={composerGeometry}
+                      freeze={freeze}
+                      keyboardOffset={keyboardGeometry.listOffset}
+                      onMessagePress={handleMessagePress}
+                      onMessageLongPress={handleMessageLongPress}
+                      onScrolledUpChange={handleScrolledUpChange}
+                      onDragPastNewestChange={handleDragPastNewestChange}
+                      onFirstLayout={handleChatListFirstLayout}
+                      onInitialLoadComplete={handleChatListInitialLoadComplete}
+                      onInitialLoadStateChange={handleChatListInitialLoadStateChange}
+                      onOpenPlaceholderChange={handleOpenPlaceholderChange}
+                      renderers={CONVERSATION_ROOM_SKIN.rows}
+                      contentTopInset={contentTopInset}
+                    />
+                  )}
+                  <FindResults
+                    currentUserId={currentUser?.id}
+                    composerHeight={composerGeometry.totalHeight}
+                    keyboardListOffset={keyboardGeometry.listOffset}
+                    topInset={contentTopInset}
                   />
-                )}
-                <FindResults
-                  currentUserId={currentUser?.id}
-                  composerHeight={composerGeometry.totalHeight}
-                  keyboardListOffset={keyboardGeometry.listOffset}
-                />
+                </BlurTarget>
               </KeyboardGestureArea>
             </SwipeActionRunnerProvider>
           </ConversationPaletteProvider>
         </ChatUserProfileActionsSheetProvider>
+
+        <RoomHeader
+          channelId={channelId ?? ''}
+          postPaintReady={postPaintReady}
+          onBack={handleBackNavigation}
+        />
       </ChannelFindProvider>
 
       <ChatComposerDock

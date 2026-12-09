@@ -57,10 +57,11 @@ type FlatTextLayout = { bodyWidth: number; charsPerLine: number };
  * `previous` has no name line and pulls up under it.
  *
  * Grouping is judged from the paint rows alone, with the channel list's own
- * rule (a thread strip ends a block). Two facts the row knows are not in a
- * paint row: whether `previous` is a classic flow card and whether this row
- * shows a send status. Both only ever break a block, so the guess may call a
- * row a continuation that draws its header; the list measures it and corrects.
+ * rule (a thread strip starts and ends a block). Two facts the row knows are
+ * not in a paint row: whether `previous` is a classic flow card and whether
+ * this row shows a send status. Both only ever break a block, so the guess may
+ * call a row a continuation that draws its header; the list measures it and
+ * corrects.
  */
 export function estimateFlatMessageHeight(
   row: ChatPaintRow,

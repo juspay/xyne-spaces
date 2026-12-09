@@ -296,6 +296,11 @@ type ChatListProps = {
   composerGeometry: ChatComposerGeometry;
   freeze?: SharedValue<boolean> | undefined;
   keyboardOffset?: number | undefined;
+  /**
+   * Room above the first message for a header floating over the list: the
+   * messages start below it and scroll under it, and an anchored row lands below it.
+   */
+  contentTopInset?: number | undefined;
   /** Optional replacements for the message, date and unread-divider rows. */
   renderers?: ChatRowRenderers | undefined;
   onMessagePress: (conversation: ConversationItem, paintRow: ChatPaintRow) => void;
@@ -384,6 +389,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     composerGeometry,
     freeze,
     keyboardOffset,
+    contentTopInset = 0,
     renderers,
     onMessagePress,
     onMessageLongPress,
@@ -1289,10 +1295,16 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     setLocalSendOwnsTail(false);
     void listRef.current?.scrollToIndex({
       index: unreadDividerRowIndex,
-      viewOffset: UNREAD_DIVIDER_TOP_OFFSET,
+      viewOffset: UNREAD_DIVIDER_TOP_OFFSET + contentTopInset,
       animated: false,
     });
-  }, [didListInitialLoadComplete, lateUnreadPlacement, openCycleState, unreadDividerRowIndex]);
+  }, [
+    contentTopInset,
+    didListInitialLoadComplete,
+    lateUnreadPlacement,
+    openCycleState,
+    unreadDividerRowIndex,
+  ]);
   const initialScrollIndex = useMemo(() => {
     if (displayRows.length === 0) return undefined;
     if (listInstanceLoadedRef.current) return undefined;
@@ -1303,10 +1315,14 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       };
     }
     if (hasUnreadInitialScrollTarget && initialScrollMode === 'unread') {
-      return { index: unreadDividerRowIndex, viewOffset: UNREAD_DIVIDER_TOP_OFFSET };
+      return {
+        index: unreadDividerRowIndex,
+        viewOffset: UNREAD_DIVIDER_TOP_OFFSET + contentTopInset,
+      };
     }
     return undefined;
   }, [
+    contentTopInset,
     displayRows,
     hasRequestedAnchor,
     hasUnreadInitialScrollTarget,
@@ -1402,8 +1418,8 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   // The resting composer is reserved as real content padding (see
   // ChatComposerGeometry); only growth beyond it arrives as a content inset.
   const listContentContainerStyle = useMemo<ViewStyle>(
-    () => ({ paddingBottom: composerMinimumHeight }),
-    [composerMinimumHeight],
+    () => ({ paddingTop: contentTopInset, paddingBottom: composerMinimumHeight }),
+    [composerMinimumHeight, contentTopInset],
   );
   // Overlays sit on top of the list rather than inside its content, so they
   // clear the reserved composer slot. Shimmer uses this too: skeletons stay in
@@ -1451,7 +1467,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
           state,
           key: dividerRow.id,
           index: unreadDividerRowIndex,
-          readableTop: 0,
+          readableTop: contentTopInset,
           readableBottom: state.scrollLength - composerTotalHeight.value,
         });
       if (!wasDividerSeen && (trigger === 'scroll' || trigger === 'reveal')) return;
@@ -2947,7 +2963,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
                 position: 'absolute',
                 left: 0,
                 right: 0,
-                top: 0,
+                top: contentTopInset,
                 zIndex: 10,
               },
               pillAnimatedStyle,

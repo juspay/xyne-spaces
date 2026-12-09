@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type RefObject } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Search } from 'lucide-react-native';
+import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { CircleX, Search } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
 import {
@@ -9,18 +9,19 @@ import {
   SEARCH_COMMIT_WAIT_MS,
 } from '@/src/features/global-search/utils/debounced-commit';
 import { cn } from '@/src/utils/cn';
-import { haptics } from '@/src/utils/haptics';
 
 import { MESSAGE_BODY_LINE_HEIGHT } from '../../constants/message-rows';
+import { HeaderGlass } from '../conversation-header';
 import {
   FIND_ANDROID_FOCUS_DELAY_MS,
-  FIND_CANCEL_PADDING_X,
   FIND_FIELD_FONT_SIZE,
   FIND_FIELD_GAP,
   FIND_FIELD_HEIGHT,
   FIND_FIELD_ICON_SIZE,
   FIND_FIELD_LETTER_SPACING,
   FIND_FIELD_PADDING_X,
+  FIND_HEADER_ICON_SIZE,
+  ROOM_HEADER_CAPSULE_PADDING_X,
 } from '../../constants/room';
 import { FIXED_ROW_MAX_FONT_SCALE } from '../../constants/interaction';
 import { colorOf } from '../../model/token-color';
@@ -86,15 +87,20 @@ type FindFieldProps = {
   placeholder: string;
   /** Read once, when the field mounts: the debounce holds on to it. */
   onQueryCommit: (query: string) => void;
-  onCancel: () => void;
 };
 
 /**
- * The header's find field and its Cancel. What is being typed stays here, and
- * reaches the room only through the global search's debounce (a quiet period
- * with a ceiling), so a keystroke never re-renders the room and its list.
+ * The header's find field, on the title's capsule of glass; the header's back
+ * closes it. What is being typed stays here, and reaches the room only
+ * through the global search's debounce (a quiet period with a ceiling), so a
+ * keystroke never re-renders the room and its list.
  */
-export function FindField({ placeholder, onQueryCommit, onCancel }: FindFieldProps): ReactElement {
+export function FindField({ placeholder, onQueryCommit }: FindFieldProps): ReactElement {
+  const [foreground, subtle, accent] = useCSSVariable([
+    '--color-spaces-foreground',
+    '--color-spaces-subtle',
+    '--color-spaces-accent',
+  ]);
   const inputRef = useRef<TextInput>(null);
   const [text, setText] = useState('');
   const [committer] = useState(() =>
@@ -131,37 +137,46 @@ export function FindField({ placeholder, onQueryCommit, onCancel }: FindFieldPro
   );
 
   return (
-    <>
-      <SearchPill
-        inputRef={inputRef}
+    <HeaderGlass width='100%' style={styles.capsule}>
+      {/* As Telegram's: the glass hint's grey, the clear button the header's white. */}
+      <Search size={FIND_HEADER_ICON_SIZE} color={colorOf(subtle)} />
+      <TextInput
+        ref={inputRef}
         value={text}
         onChangeText={handleChangeText}
         onSubmitEditing={committer.flush}
+        accessibilityLabel={placeholder}
         placeholder={placeholder}
-        className='min-w-0 flex-1'
+        placeholderTextColor={colorOf(subtle)}
+        selectionColor={colorOf(accent)}
+        returnKeyType='search'
+        autoCorrect={false}
+        autoCapitalize='none'
+        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+        style={[styles.input, { color: colorOf(foreground) }]}
       />
-      <Pressable
-        accessibilityRole='button'
-        accessibilityLabel='Cancel find'
-        onPress={() => {
-          void haptics.buttonTap();
-          onCancel();
-        }}
-        className='justify-center active:opacity-60'
-        style={{ height: FIND_FIELD_HEIGHT, paddingHorizontal: FIND_CANCEL_PADDING_X }}
-      >
-        <Text
-          maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
-          className='text-[16px] leading-[22px] tracking-[-0.176px] text-spaces-read-more'
+      {text.length > 0 ? (
+        <Pressable
+          accessibilityRole='button'
+          accessibilityLabel='Clear'
+          onPress={() => handleChangeText('')}
+          hitSlop={10}
+          className='active:opacity-60'
         >
-          Cancel
-        </Text>
-      </Pressable>
-    </>
+          <CircleX size={FIND_HEADER_ICON_SIZE} color={colorOf(foreground)} />
+        </Pressable>
+      ) : null}
+    </HeaderGlass>
   );
 }
 
 const styles = StyleSheet.create({
+  // On the header's glass, as the title's capsule.
+  capsule: {
+    justifyContent: 'flex-start',
+    paddingHorizontal: ROOM_HEADER_CAPSULE_PADDING_X,
+    columnGap: FIND_FIELD_GAP,
+  },
   pill: {
     height: FIND_FIELD_HEIGHT,
     paddingHorizontal: FIND_FIELD_PADDING_X,

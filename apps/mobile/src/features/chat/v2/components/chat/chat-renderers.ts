@@ -152,6 +152,11 @@ type ChatSurfaceHeader = {
   Header: ComponentType<{ channelId: string; threadId: string; onBack: () => void }>;
   /** The height the list leaves clear for it, given the top safe-area inset. */
   height: (insetTop: number) => number;
+  /**
+   * The messages scroll under it rather than starting below it, inside a
+   * `BlurTarget` its backdrop can blur.
+   */
+  floats?: boolean | undefined;
 };
 
 /** A composer in place of the classic input, with the room it takes. */

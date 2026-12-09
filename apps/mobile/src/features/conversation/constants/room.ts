@@ -1,54 +1,86 @@
 /** Room chrome: header, find in channel, thread strip and header, dividers, jump arrow, notices, offline banner. */
 
 import { FILE_CARD_SHADOW } from './message-rows';
-import { MIN_TOUCH_TARGET } from './interaction';
 
 /**
- * Room header below the safe area: a 36 button with 14 above and 15 below, 65
- * tall. The "Room / Header" component reads 44 (4 / 4), but every room screen
- * in Figma (channel, DM, threads, find, info) places it at 14 / 15 under the
- * status bar, and the screens are what ships.
+ * Room and thread headers, on Settings' glass header (`GlassHeader`, a 56 bar
+ * under the status bar), as Telegram's chat header (`ActionBar`): a 46 glass
+ * back button, then 6 apart a capsule of glass as tall holding the title,
+ * and 6 apart a capsule of Call and "⋮". Finding, the title's capsule becomes
+ * the field and widens into the actions' place.
  */
-export const ROOM_HEADER_PADDING_TOP = 14;
-export const ROOM_HEADER_PADDING_BOTTOM = 15;
-export const ROOM_HEADER_BUTTON_SIZE = 36;
-/** Up and down to 44 for the header's 36 tall buttons that are wider already (title, call). */
-export const ROOM_HEADER_HIT_SLOP = {
-  top: (MIN_TOUCH_TARGET - ROOM_HEADER_BUTTON_SIZE) / 2,
-  bottom: (MIN_TOUCH_TARGET - ROOM_HEADER_BUTTON_SIZE) / 2,
+export const ROOM_HEADER_GAP = 6;
+/** Each action's slot: Telegram's 48 items, drawn 5 into each other on either side. */
+export const ROOM_HEADER_ACTION_WIDTH = 38;
+/** Inside the find field's capsule, before its icon. */
+export const ROOM_HEADER_CAPSULE_PADDING_X = 14;
+/**
+ * Inside the title's capsule (`ChatAvatarContainer` in glass mode): a face
+ * sits 4 in, 9 before the words, and the words end 17 short of the far end;
+ * with an icon or nothing, the words sit 16 in and end 18 short.
+ */
+export const ROOM_HEADER_TITLE_INSET = {
+  avatar: { start: 4, gap: 9, end: 17 },
+  plain: { start: 16, gap: 8, end: 18 },
 } as const;
+/** The title's face, 3 inside the capsule's height. */
+export const ROOM_HEADER_AVATAR_SIZE = 40;
+/**
+ * The room's chrome colour, one for the header's glass, the typing bar's card
+ * and the "⋮" menu's glass, as Telegram's header and input are one: a step
+ * above the dark screen, the screen's white in light. The typing bar's field
+ * spells the dark one out in a class (`dark:bg-[#2a2a2b]`), as a class must
+ * be written whole.
+ */
+export const ROOM_CHROME_COLOR = { light: '#FFFFFF', dark: '#2A2A2B' } as const;
+/**
+ * The chrome colour laid again over the header's glass, on top of the glass's
+ * own tint (85%), so the header reads nearly solid (about 94%), as the card is.
+ */
+export const ROOM_HEADER_GLASS_FILL = 0.6;
+/**
+ * The header glass's rim and shadow, Telegram's chat header's
+ * (`BlurredBackgroundProviderImpl.topPanelChatActivity`): a 0.55 stroke along
+ * the top and bottom, white in light, and in dark white at 12.5% on top and 8%
+ * below; a 12.5% black shadow in light only (1 blur, 1/3 down).
+ */
+export const ROOM_HEADER_RIM = {
+  width: 0.55,
+  light: { top: '#FFFFFF', bottom: '#FFFFFF', shadow: '0px 0.33px 2px 0px rgba(0, 0, 0, 0.125)' },
+  dark: {
+    top: 'rgba(255, 255, 255, 0.125)',
+    bottom: 'rgba(255, 255, 255, 0.08)',
+    shadow: '0px 0px 0px 0px transparent',
+  },
+} as const;
+/**
+ * Telegram's chat top fade (`ChatActivityFadeView`): its zone ends 1 past the
+ * bar, and it builds over 48 up from there.
+ */
+export const ROOM_HEADER_FADE_PAST_BAR = 1;
+export const ROOM_HEADER_FADE_HEIGHT = 48;
+/** The title widening into the find field, the actions fading. */
+export const ROOM_HEADER_MORPH_MS = 220;
+/** The Call and "⋮" glyphs. */
+export const ROOM_HEADER_GLYPH_SIZE = 22;
+/** Telegram's back arrow, about 15 across. */
+export const ROOM_HEADER_BACK_SIZE = 26;
+/** The ticket page's bar still uses the room's old 36 buttons with 20 glyphs. */
+export const ROOM_HEADER_BUTTON_SIZE = 36;
 export const ROOM_HEADER_BUTTON_ICON_SIZE = 20;
-export const ROOM_HEADER_PADDING_LEFT = 10;
-export const ROOM_HEADER_PADDING_RIGHT = 12;
-export const ROOM_HEADER_CHEVRON_SIZE = 12;
-export const ROOM_HEADER_AVATAR_SIZE = 32;
-/** A channel's title sits 14 from the back button; a DM leads with its avatar at 4, then the name at 2 past the 8 gap. */
-export const ROOM_HEADER_CHANNEL_TITLE_PADDING_LEFT = 14;
-export const ROOM_HEADER_DM_AVATAR_PADDING_LEFT = 4;
-export const ROOM_HEADER_DM_TITLE_PADDING_LEFT = 2;
-/** Between the title's avatar, lock icon and words. */
-export const ROOM_HEADER_TITLE_GAP = 8;
-/** Between a channel's name and the chevron after it. */
-export const ROOM_HEADER_TITLE_CHEVRON_GAP = 3;
-/** Between the title line and the subtitle under it. */
-export const ROOM_HEADER_SUBTITLE_GAP = 1;
-/** The call button's chevron tucks this far into the button's right edge. */
-export const ROOM_HEADER_CALL_CHEVRON_MARGIN_LEFT = -7;
 
 /**
- * Find in this channel (Figma "Room / Header", Kind=Search): the title and
- * actions give way to a 36 field (radius 18, 12 at the sides, 8 between a 16
- * search icon and the words) and a Cancel with 8 either side, the header
- * ending 8 in so "Cancel" sits 16 from the edge.
+ * Find in this channel: the header's title capsule turns into the field (an
+ * 18 search icon, 8 before the words) and back closes it.
  */
 /** Android's wait before focusing the find field; global search measured 300 as the first reliable delay. */
 export const FIND_ANDROID_FOCUS_DELAY_MS = 300;
-export const FIND_HEADER_PADDING_RIGHT = 8;
+export const FIND_HEADER_ICON_SIZE = 18;
+/** The tool trays' search pill (`SearchPill`): 36 tall, 12 at the sides, a 16 icon 8 before the words. */
 export const FIND_FIELD_HEIGHT = 36;
 export const FIND_FIELD_PADDING_X = 12;
 export const FIND_FIELD_GAP = 8;
 export const FIND_FIELD_ICON_SIZE = 16;
-export const FIND_CANCEL_PADDING_X = 8;
 /** The "4 messages" row over the results: 16 at the sides, 12 above and below. */
 export const FIND_COUNT_PADDING_X = 16;
 export const FIND_COUNT_PADDING_Y = 12;
@@ -121,18 +153,10 @@ export const FLOATING_DATE_PADDING_X = 12;
 export const FLOATING_DATE_PADDING_Y = 6;
 export const FLOATING_DATE_INSET_TOP = 8;
 
-/**
- * Thread screen header: the room header's bar (back on the left, park on the
- * right), with the repliers' faces (20, each starting 14 past the last) and
- * the reply count between them. Its height below the status bar.
- */
-export const THREAD_HEADER_HEIGHT =
-  ROOM_HEADER_PADDING_TOP + ROOM_HEADER_BUTTON_SIZE + ROOM_HEADER_PADDING_BOTTOM;
+/** Thread screen header: the repliers' faces (20, each starting 14 past the last) before the count. */
 export const THREAD_HEADER_AVATAR_SIZE = 20;
 export const THREAD_HEADER_AVATAR_OVERLAP = 6;
 export const THREAD_HEADER_MAX_AVATARS = 3;
-/** Between the faces and the title. */
-export const THREAD_HEADER_GAP = 8;
 /** Keeps the header above the thread list that scrolls under it. */
 export const THREAD_HEADER_Z_INDEX = 40;
 

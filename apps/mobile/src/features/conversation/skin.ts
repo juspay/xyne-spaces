@@ -6,6 +6,7 @@ import type {
   ChatSurfaceSkin,
 } from '@/src/features/chat/v2/components/chat/chat-renderers';
 import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
+import { GLASS_HEADER_BAR_HEIGHT } from '@/src/ui/glass-header/constants';
 
 import { ThreadTypingBar } from './components/composer/room-typing-bar';
 import { HoldMenu, ThreadHoldMenu } from './components/hold-menu';
@@ -20,7 +21,6 @@ import { ThreadMessageRow } from './components/thread-message-row';
 import {
   CONVERSATION_LIST_DRAW_DISTANCE,
   DIVIDER_HEIGHT,
-  THREAD_HEADER_HEIGHT,
   THREAD_START_AT_TOP_MAX_ROWS,
 } from './constants/room';
 import { clearHoldSource } from './model/hold-source-store';
@@ -95,7 +95,8 @@ export const CONVERSATION_THREAD_SKIN: ChatSurfaceSkin = {
   ...CONVERSATION_TICKET_SKIN,
   header: {
     Header: ThreadHeader,
-    height: insetTop => insetTop + THREAD_HEADER_HEIGHT,
+    height: insetTop => insetTop + GLASS_HEADER_BAR_HEIGHT,
+    floats: true,
   },
   composer: { ...TYPING_BAR, Input: ThreadTypingBar, holdWhileOpening: false },
   startShortThreadsAtTop: THREAD_START_AT_TOP_MAX_ROWS,

@@ -1,17 +1,16 @@
 /** Channel info screen. */
 
 /**
- * Channel info (Figma "9 · Channel info"): a back-only bar (8 / 4 padding, a
- * 36 button), then the details 16 from the sides: a 60 tile (radius 20) and
+ * Channel info (Figma "9 · Channel info"): a back-only bar (the glass header
+ * here), then the details 16 from the sides: a 60 tile (radius 20) and
  * the name block 4 apart with 8 more under the tile, a row of action plates
  * (radius 16, 12 / 4 padding, 6 between a 20 icon and the 12 label, 8 apart),
  * then titled cards inset 4 more (radius 12, 48 rows padded 12, 12 between a
  * 20 icon, the label and a 16 chevron, hairlines between rows).
  */
-export const CHANNEL_INFO_BAR_PADDING_X = 8;
-export const CHANNEL_INFO_BAR_PADDING_Y = 4;
 export const CHANNEL_INFO_PADDING_X = 16;
-export const CHANNEL_INFO_PADDING_TOP = 33;
+/** Under the glass header's 56 bar: where Figma's 44 bar and 33 gap put the details. */
+export const CHANNEL_INFO_PADDING_TOP = 21;
 export const CHANNEL_INFO_PADDING_BOTTOM = 24;
 export const CHANNEL_INFO_TILE_SIZE = 60;
 export const CHANNEL_INFO_TILE_RADIUS = 20;

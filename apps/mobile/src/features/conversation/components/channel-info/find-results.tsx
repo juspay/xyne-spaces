@@ -36,6 +36,8 @@ type FindResultsProps = {
   composerHeight: SharedValue<number>;
   /** The bottom inset the dock already stands on, so the keyboard lift is not counted twice. */
   keyboardListOffset: number;
+  /** The header floating over them; they start below it. */
+  topInset: number;
 };
 
 /**
@@ -60,6 +62,7 @@ function FindResultsPanel({
   currentUserId,
   composerHeight,
   keyboardListOffset,
+  topInset,
   query,
   label,
   results,
@@ -101,7 +104,10 @@ function FindResultsPanel({
   );
 
   return (
-    <Animated.View className='bg-spaces-background' style={[StyleSheet.absoluteFill, bottomStyle]}>
+    <Animated.View
+      className='bg-spaces-background'
+      style={[StyleSheet.absoluteFill, { paddingTop: topInset }, bottomStyle]}
+    >
       {view === 'results' ? (
         <LegendList
           // A new query starts at the top, not where the last one's rows were scrolled to.

@@ -187,6 +187,7 @@ import {
   type DateSeparatorObservationRecorder,
   type DateSeparatorSurface,
 } from '@/src/observability/logging/chat/emitChatDateSeparatorObserved';
+import { BlurTarget } from '@/src/ui/chrome-blur';
 import { HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
 
 const ANCHOR_TOP_GAP = 12;
@@ -206,6 +207,13 @@ const THREAD_OPEN_PLACEHOLDER_ROW_KEYS = Array.from(
   (_, index) => `thread-open-placeholder-${index}`,
 );
 const EMPTY_THREAD_MESSAGES: MessageItem[] = [];
+const THREAD_LIST_AREA_STYLE = {
+  flex: 1,
+  overflow: 'hidden',
+  borderTopLeftRadius: 10,
+  borderTopRightRadius: 10,
+} as const;
+const FLEX_FILL_STYLE = { flex: 1 } as const;
 const THREAD_MAINTAIN_VISIBLE_CONTENT_POSITION = { data: true, size: true } as const;
 const THREAD_LIST_DRAW_DISTANCE = 250;
 const MAX_REASONABLE_ROUTE_OPEN_LATENCY_MS = 30_000;
@@ -392,6 +400,11 @@ function ChatThreadInner({
   const threadHeaderHeight = hideHeader
     ? 0
     : (skin?.header?.height ?? getThreadHeaderCollapsedHeight)(insets.top);
+  // A floating header lies over the messages: they start below it and scroll under it.
+  const headerFloats = !hideHeader && skin?.header?.floats === true;
+  const listTopInset = hideHeader ? 12 : headerFloats ? threadHeaderHeight : 0;
+  // Its backdrop blurs only what sits in a `BlurTarget` on Android, so the list sits in one.
+  const ThreadListArea = headerFloats ? BlurTarget : View;
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const estimatedCharsPerLine = useMemo(
     () => estimateCharsPerLine(Math.max(120, windowWidth * 0.78 - 12)),
@@ -954,11 +967,11 @@ function ChatThreadInner({
         state,
         key: messageId,
         index: targetIndex,
-        readableTop: (hideHeader ? 12 : 0) + ANCHOR_TOP_GAP,
+        readableTop: listTopInset + ANCHOR_TOP_GAP,
         readableBottom: state.scrollLength - composerGeometry.totalHeight.value,
       }),
     };
-  }, [composerGeometry.totalHeight, hideHeader, messageId, targetIndex]);
+  }, [composerGeometry.totalHeight, listTopInset, messageId, targetIndex]);
   const reportOpenMessageHighlighted = useCallback((): void => {
     reportNotificationMessageHighlighted({
       channelId,
@@ -1077,14 +1090,14 @@ function ChatThreadInner({
       return {
         index: targetIndex,
         viewPosition: 0,
-        viewOffset: (hideHeader ? 12 : 0) + ANCHOR_TOP_GAP,
+        viewOffset: listTopInset + ANCHOR_TOP_GAP,
       };
     }
     return undefined;
   }, [
     data.length,
     canPositionThreadTarget,
-    hideHeader,
+    listTopInset,
     messageId,
     shouldUseThreadInitialScrollAtEnd,
     targetIndex,
@@ -1481,7 +1494,7 @@ function ChatThreadInner({
           index: targetIndex,
           animated: false,
           viewPosition: 0,
-          viewOffset: (hideHeader ? 12 : 0) + ANCHOR_TOP_GAP,
+          viewOffset: listTopInset + ANCHOR_TOP_GAP,
         });
         const snapshot = getThreadLandingSnapshot();
         if (!markThreadLandingObserved(snapshot)) {
@@ -1503,7 +1516,7 @@ function ChatThreadInner({
     channelId,
     data.length,
     getThreadLandingSnapshot,
-    hideHeader,
+    listTopInset,
     markThreadLandingObserved,
     messageId,
     reportOpenMessageHighlighted,
@@ -2408,10 +2421,10 @@ function ChatThreadInner({
   // ChatComposerGeometry); only growth beyond it arrives as a content inset.
   const threadListContentContainerStyle = useMemo<ViewStyle>(
     () => ({
-      paddingTop: hideHeader ? 12 : 0,
+      paddingTop: listTopInset,
       paddingBottom: composerGeometry.minimumHeight,
     }),
-    [composerGeometry.minimumHeight, hideHeader],
+    [composerGeometry.minimumHeight, listTopInset],
   );
   // Keep shimmer in the message viewport. The composer slot stays empty while
   // the painted input is held off-screen.
@@ -2430,7 +2443,7 @@ function ChatThreadInner({
         {
           bottom: 0,
           left: 0,
-          paddingTop: hideHeader ? 12 : 0,
+          paddingTop: listTopInset,
           paddingHorizontal: 16,
           position: 'absolute',
           right: 0,
@@ -2458,14 +2471,17 @@ function ChatThreadInner({
             onBack={handleBackNavigation}
           />
         )}
-        {!hideHeader ? <View pointerEvents='none' style={{ height: threadHeaderHeight }} /> : null}
+        {!hideHeader && !headerFloats ? (
+          <View pointerEvents='none' style={{ height: threadHeaderHeight }} />
+        ) : null}
 
-        <View className='flex-1 overflow-hidden rounded-t-[10px]'>
+        {/* A floating header's messages run up under it, so they keep square corners. */}
+        <ThreadListArea style={headerFloats ? FLEX_FILL_STYLE : THREAD_LIST_AREA_STYLE}>
           {isTranscript && callThreadMeta ? (
             <View
               style={{
                 flex: 1,
-                paddingTop: hideHeader ? 12 : 0,
+                paddingTop: listTopInset,
               }}
             >
               <CallTranscriptCard
@@ -2617,7 +2633,7 @@ function ChatThreadInner({
                       left: 0,
                       position: 'absolute',
                       right: 0,
-                      top: 1,
+                      top: 1 + (headerFloats ? threadHeaderHeight : 0),
                       zIndex: 1,
                     },
                     datePillAnimatedStyle,
@@ -2671,7 +2687,7 @@ function ChatThreadInner({
               </ChatComposerDock>
             </>
           )}
-        </View>
+        </ThreadListArea>
         <MessageActionsSheet
           ref={actionsSheetRef}
           target={actionsTarget}
