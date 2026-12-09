@@ -21,6 +21,7 @@ from transcription import (
 )
 from infra import WebhookNotifier, GCSBucketProvider, S3BucketProvider
 from infra.call_session import CallSessionError, fetch_call_session
+from infra.e2ee_trace import trace_call_e2ee
 from infra.agent_transit import check_config as check_agent_transit_config
 from transcription.sealed import AVAILABLE as TRANSCRIPT_SEALING_AVAILABLE
 from history import ConversationStore
@@ -155,6 +156,7 @@ async def entrypoint(ctx: JobContext):
         )
     except CallSessionError as e:
         logger.error(f"call_session_unavailable | error={e}, action=not_joining")
+        trace_call_e2ee(call_id, "agent.key_opened", "failed", reason=str(e), action="not_joining")
         ctx.shutdown(reason="call_session_unavailable")
         return
     transcript_key = call_session.transcript_key
@@ -456,6 +458,9 @@ async def entrypoint(ctx: JobContext):
     # Connect to room with auto-subscribe to audio only
     await ctx.connect(encryption=call_session.encryption_options(), auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     logger.info(f"room_connected | auto_subscribe=AUDIO_ONLY, encrypted={call_session.call_key is not None}")
+    # From here the agent holds decrypted audio: a trusted endpoint of the call.
+    trace_call_e2ee(call_id, "agent.room_joined", encrypted=call_session.call_key is not None,
+                    boundary="plaintext_in_agent")
     # Set the participant name to "Xyne Automatic"
     await ctx.room.local_participant.set_name("Xyne Automatic")
 
@@ -489,6 +494,10 @@ async def entrypoint(ctx: JobContext):
             # STT run in parallel for evaluation only (backend CAC `call_stt_eval_enabled`)
             if stt_shadow_model:
                 multi_user_transcriber.set_stt_shadow_model(stt_shadow_model)
+
+            # Decrypted call audio is streamed to this provider: a plaintext boundary of the call.
+            trace_call_e2ee(call_id, "stt.audio_sent", provider=multi_user_transcriber.effective_stt_model(),
+                            shadow_provider=stt_shadow_model, boundary="plaintext_to_stt_provider")
 
             if config.diarization_enabled:
                 # Fetch voiceprints at runtime from backend (avoids 64 KB LiveKit metadata limit

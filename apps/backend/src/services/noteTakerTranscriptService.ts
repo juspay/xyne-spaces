@@ -18,6 +18,7 @@ import {
 import type { SummaryModelType } from '@/services/callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { runWithDekPassthrough } from '@/services/encryption';
+import { ciphertextPrefix, traceCallE2ee } from '@/utils/callE2eeTrace';
 import {
   callDocumentService,
   INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
@@ -186,6 +187,11 @@ class NoteTakerTranscriptService {
       // backend calls LiteLLM directly.
       const engine = isGatewayLlmEnabled() ? 'gateway' : 'direct';
       logger.info(`[${callId}] call_ai_engine_selected`, { engine, path: 'note_taker' });
+      traceCallE2ee(callId, 'summary.engine_selected', 'ok', {
+        engine,
+        path: 'note_taker',
+        boundary: engine === 'gateway' ? 'sealed_to_egress_proxy' : 'plaintext_in_backend',
+      });
       if (engine === 'gateway') {
         await this.generateSealedAiOutputs(call, formattedTranscript, entries.length);
       } else {
@@ -354,6 +360,13 @@ class NoteTakerTranscriptService {
     } else {
       try {
         await runWithDekPassthrough(() => repositories.calls.update(call.id, data));
+        const storedPrefixes = Object.fromEntries(Object.entries(data).map(([field, value]) => [field, ciphertextPrefix(value)]));
+        traceCallE2ee(callId, 'summary.stored', 'ok', {
+          engine: 'gateway',
+          path: 'note_taker',
+          locked: Object.values(storedPrefixes).every((prefix) => prefix.startsWith('ENC:') && !prefix.includes('|tk-')),
+          ...storedPrefixes,
+        });
         logger.info(`[${callId}] call_record_updated`, {
           fields_updated: Object.keys(data).join(','),
           path: 'note_taker',
@@ -365,6 +378,7 @@ class NoteTakerTranscriptService {
         });
       } catch (error) {
         logger.error(`[${callId}] call_record_update_failed`, { stage: 'sealed_summary_save', path: 'note_taker', error });
+        traceCallE2ee(callId, 'summary.stored', 'failed', { engine: 'gateway', path: 'note_taker' });
       }
     }
 

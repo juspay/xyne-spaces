@@ -9,6 +9,7 @@ import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
 import { logger } from '@/utils/logger';
+import { traceCallE2ee, withCallE2eeTrace } from '@/utils/callE2eeTrace';
 
 /**
  * Call AI through the egress transit proxy (TRANSIT_PROXY_ENABLED), so the reply is never plaintext here: the
@@ -192,6 +193,13 @@ export async function runLlmOnGatewayForPlaintext(task: GatewayLlmTask): Promise
   return plain;
 }
 
+/** Gateway events that are checkpoints of the call's encryption trace (callE2eeTrace). */
+const TRACED_EVENTS: Record<string, { step: string; fields: Record<string, string | boolean> }> = {
+  call_ai_gateway_request_sealed: { step: 'llm.request_sealed', fields: { locked: true } },
+  call_ai_gateway_reply_sealed: { step: 'llm.reply_stored_as_dek', fields: { locked: true } },
+  call_ai_gateway_reply_decrypted: { step: 'llm.reply_decrypted', fields: { locked: false, boundary: 'plaintext_in_backend' } },
+};
+
 function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts' | 'canvas'): GatewayRun {
   const id = `${task.callId}:${task.operation}:${randomUUID().slice(0, 8)}`;
   const base = { gatewayCallId: id, operation: task.operation, workspaceId: task.workspaceId, replyAs };
@@ -199,8 +207,15 @@ function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts' | 'c
   return {
     id,
     started,
-    log: (event, fields = {}) => logger.info(`[${task.callId}] ${event}`, { ...base, ...fields }),
+    log: (event, fields = {}) => {
+      logger.info(`[${task.callId}] ${event}`, { ...base, ...fields });
+      const traced = TRACED_EVENTS[event];
+      if (traced) {
+        traceCallE2ee(task.callId, traced.step, 'ok', { operation: task.operation, replyAs, gatewayCallId: id, ...traced.fields });
+      }
+    },
     fail: (step, message, fields = {}) => {
+      traceCallE2ee(task.callId, `llm.${step}`, 'failed', { operation: task.operation, replyAs, gatewayCallId: id });
       logger.error(`[${task.callId}] call_ai_gateway_failed`, {
         ...base,
         step,
@@ -272,7 +287,7 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
   let stepStarted = Date.now();
   let sealed: string;
   try {
-    ({ sealed } = await getEncryptionProvider().sealEvent({
+    ({ sealed } = await withCallE2eeTrace(task.callId, () => getEncryptionProvider().sealEvent({
       proxyClient: proxyClient(),
       body: externalBody({ model: task.model, stream: false, messages }),
       target: { type: 'ai-call', path: LLM_PATH },
@@ -281,7 +296,7 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
       ...(task.transcript ? { transcript: task.transcript } : {}),
       ...(task.canvasRefs ? { canvasRefs: task.canvasRefs.refs, canvasRefNonce: task.canvasRefs.nonce } : {}),
       ...(task.replyCanvas ? { replyCanvas: task.replyCanvas } : {}),
-    }));
+    })));
   } catch (error) {
     throw run.fail('seal_request', errorMessage(error), {
       hint: 'is LITELLM_TARGET set in the encryption service?',
@@ -296,7 +311,8 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
   try {
     response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // The call id only labels the proxy's trace lines (call_e2ee_trace); it is not part of the seal.
+      headers: { 'Content-Type': 'application/json', 'x-xyne-trace-call-id': task.callId },
       body: JSON.stringify({ sealed }),
       redirect: 'manual',
       signal: task.abortSignal ? AbortSignal.any([task.abortSignal, timeout]) : timeout,

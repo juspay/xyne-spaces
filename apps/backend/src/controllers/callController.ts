@@ -27,6 +27,7 @@ import type { Readable } from 'node:stream';
 import { uploadSingle } from '@/middleware/upload';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callEncryptionService } from '@/services/callEncryptionService';
+import { traceCallE2ee } from '@/utils/callE2eeTrace';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { isRecording, isRecordingType } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
@@ -334,6 +335,12 @@ export class CallController {
             clientSupportsEncryption: supportsEncryption === true,
           }),
         );
+        traceCallE2ee(callExternalId, 'call.created', 'ok', {
+          callType: CallType.HEADLESS,
+          encrypted: headlessE2ee?.enabled === true,
+          keyVersion: headlessE2ee?.keyVersion,
+          clientSupportsEncryption: supportsEncryption === true,
+        });
 
         // The Call row is the webhook's only source of truth for this recording.
         // Written PENDING here; noteTakerWebhookController activates it on first join.
@@ -399,6 +406,11 @@ export class CallController {
           headlessE2ee,
           input.authToken,
         );
+        traceCallE2ee(callExternalId, 'participant.key_delivered', headlessEncryption ? 'ok' : 'skipped', {
+          path: 'initiate_headless',
+          userId,
+          encrypted: Boolean(headlessEncryption),
+        });
         if (headlessEncryption) setHeader('Cache-Control', 'no-store');
         return {
             success: true,
@@ -547,6 +559,11 @@ export class CallController {
 
           // Return credentials for existing call
           const existingEncryption = await callEncryptionService.credentialsForJoin(existingCall, pinCallEncryptionKeyVersion, input.authToken);
+          traceCallE2ee(existingCall.externalId, 'participant.key_delivered', existingEncryption ? 'ok' : 'skipped', {
+            path: 'initiate_existing',
+            userId,
+            encrypted: Boolean(existingEncryption),
+          });
           if (existingEncryption) setHeader('Cache-Control', 'no-store');
           return {
               success: true,
@@ -649,6 +666,11 @@ export class CallController {
       const e2eeState = callEncryptionService.stateAtActivation(
         callEncryptionService.stateForNewCall({ callType: callType as CallType }),
       );
+      traceCallE2ee(callExternalId, 'call.created', 'ok', {
+        callType,
+        encrypted: e2eeState?.enabled === true,
+        keyVersion: e2eeState?.keyVersion,
+      });
       pendingCallId = uuidv4();
       await repositories.calls.createPendingCall({
         id: pendingCallId,
@@ -761,6 +783,11 @@ export class CallController {
         e2eeState,
         input.authToken,
       );
+      traceCallE2ee(callExternalId, 'participant.key_delivered', newCallEncryption ? 'ok' : 'skipped', {
+        path: 'initiate',
+        userId,
+        encrypted: Boolean(newCallEncryption),
+      });
       if (newCallEncryption) setHeader('Cache-Control', 'no-store');
       return {
           success: true,
@@ -1029,6 +1056,11 @@ export class CallController {
 
       // Return credentials - participant record will be handled by webhook
       const encryption = await callEncryptionService.credentialsForJoin(call, pinCallEncryptionKeyVersion, input.authToken);
+      traceCallE2ee(callId, 'participant.key_delivered', encryption ? 'ok' : 'skipped', {
+        path: 'join',
+        userId: user.id,
+        encrypted: Boolean(encryption),
+      });
       if (encryption) setHeader('Cache-Control', 'no-store');
       return {
           success: true,

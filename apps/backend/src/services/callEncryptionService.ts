@@ -5,6 +5,7 @@ import type { CallEncryptionState } from '@/database/repositories/callRepository
 import { getEncryptionProvider } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
+import { isTransitCiphertext, traceCallE2ee, withCallE2eeTrace } from '@/utils/callE2eeTrace';
 import type { DbCall } from '@/database/db';
 
 /**
@@ -262,14 +263,20 @@ class CallEncryptionService {
     const roomName = call.externalId;
     try {
       const provider = getEncryptionProvider();
-      const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
-      const { body } = await provider.transformResponse(
-        { encryptedKey: wrappedKey },
-        { proxyClient: { role: 'recording', version: clientVersion } },
-      );
+      const { body } = await withCallE2eeTrace(roomName, async () => {
+        const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
+        return provider.transformResponse({ encryptedKey: wrappedKey }, { proxyClient: { role: 'recording', version: clientVersion } });
+      });
       if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recording client');
+      traceCallE2ee(roomName, 'key.issued', 'ok', {
+        recipient: 'recording',
+        keySource: 'service',
+        locked: isTransitCiphertext(body.encryptedKey),
+        clientVersion,
+      });
       return body.encryptedKey;
     } catch (error) {
+      traceCallE2ee(roomName, 'key.issued', 'failed', { recipient: 'recording', keySource: 'service', clientVersion });
       logger.error(`[${roomName}] e2ee_key_unavailable | recipient=recording, client_version=${clientVersion}`, error);
       throw error;
     }
@@ -335,20 +342,45 @@ class CallEncryptionService {
     recipient: KeyRecipient,
   ): Promise<CallEncryptionCredentials> {
     const roomName = call.externalId;
+    const recipientName = 'agentKeyVersion' in recipient ? 'agent' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : recipient.authToken ? 'user' : 'none';
     try {
       if (keyVersion !== SERVICE_KEY_VERSION) {
-        return { key: this.deriveKey(roomName, keyVersion).toString('base64') };
+        const key = this.deriveKey(roomName, keyVersion).toString('base64');
+        // A derived key leaves the backend in clear (over HTTPS; the agent's copy is sealed by
+        // the controller), so the backend can read it: not end-to-end from the backend's view.
+        traceCallE2ee(roomName, 'key.issued', 'ok', {
+          recipient: recipientName,
+          keySource: 'derived',
+          keyVersion,
+          locked: false,
+          backendHoldsKey: true,
+        });
+        return { key };
       }
       const caller = transitCallerOf(recipient);
       const provider = getEncryptionProvider();
-      const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
-      const { body } = await provider.transformResponse({ encryptedKey: wrappedKey }, caller);
+      const { body } = await withCallE2eeTrace(roomName, async () => {
+        const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
+        return provider.transformResponse({ encryptedKey: wrappedKey }, caller);
+      });
       // transformResponse is a no-op with API client encryption off; DEK ciphertext would leave the client silent.
       if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recipient');
+      traceCallE2ee(roomName, 'key.issued', 'ok', {
+        recipient: recipientName,
+        keySource: 'service',
+        keyVersion,
+        locked: isTransitCiphertext(body.encryptedKey),
+        backendHoldsKey: false,
+      });
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
+      traceCallE2ee(roomName, 'key.issued', 'failed', {
+        recipient: recipientName,
+        keySource: keyVersion === SERVICE_KEY_VERSION ? 'service' : 'derived',
+        keyVersion,
+      });
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : recipient.authToken ? 'user' : 'none'}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${recipientName}`, error);
       throw error;
     }
   }

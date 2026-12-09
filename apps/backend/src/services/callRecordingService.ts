@@ -7,6 +7,7 @@ import { config } from '@/config/env';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { getEncryptionProvider } from '@/services/encryption';
 import { openEgressObject, openRecordingGrant, parseClientKey } from '@/services/recordingSegmentCrypto';
+import { traceCallE2ee, traceStoredObject, withCallE2eeTrace } from '@/utils/callE2eeTrace';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
@@ -190,6 +191,14 @@ class CallRecordingService {
     await repositories.callRecordings.setSegmentPrefix(recording.id, paths.segmentPrefix);
 
     try {
+      const encryptedCall = callEncryptionService.isCallEncrypted(call);
+      traceCallE2ee(call.externalId, 'recording.started', 'ok', {
+        recordingId: recording.id,
+        engine: config.callRecording.engine,
+        encryptedCall,
+        viaTemplate: encryptedCall && Boolean(config.callRecording.templateUrl),
+        segmentEncryption: config.callRecording.segmentEncryption,
+      });
       let egressId: string;
       if (config.callRecording.engine === 'recorder') {
         egressId = newRecorderId();
@@ -409,6 +418,13 @@ class CallRecordingService {
       await this.downloadSegments(recording.segmentPrefix, workDir);
       if (config.callRecording.segmentEncryption && callEncryptionService.isCallEncrypted(call)) {
         await this.decryptEgressSegments(call, recording, workDir);
+      } else {
+        // Segments of this call were uploaded without egress segment encryption.
+        traceCallE2ee(call.externalId, 'recording.segments_opened', 'skipped', {
+          recordingId,
+          segmentsLocked: false,
+          encryptedCall: callEncryptionService.isCallEncrypted(call),
+        });
       }
       const localOut = path.join(workDir, 'out.mp4');
       const localPlaylist = path.join(workDir, path.basename(paths.playlistPath));
@@ -428,6 +444,7 @@ class CallRecordingService {
       if (!(await this.waitForFileExists(paths.mp4Path))) {
         throw new Error(`stitched MP4 not found at ${paths.mp4Path}`);
       }
+      await traceStoredObject(call.externalId, 'recording.stored', this.storageService, paths.mp4Path, { recordingId });
 
       // Before markUploaded, so a recording is never reported playable without its attachment.
       if (isRecording(call)) {
@@ -512,11 +529,11 @@ class CallRecordingService {
     if (!stitchClientKey || !proxyServerKeys) {
       throw new Error('CALL_RECORDING_STITCH_CLIENT_KEY and CALL_RECORDING_PROXY_SERVER_KEYS are required to stitch encrypted segments');
     }
-    const sealed = await getEncryptionProvider().sealRecordingStorageKey({
+    const sealed = await withCallE2eeTrace(call.externalId, () => getEncryptionProvider().sealRecordingStorageKey({
       workspaceId: call.workspaceId,
       recordingId: recording.id,
       proxyClient: { role: 'stitch', version: parseClientKey(stitchClientKey).version },
-    });
+    }));
     const key = openRecordingGrant({
       clientKey: stitchClientKey,
       serverKeys: proxyServerKeys,
@@ -530,6 +547,12 @@ class CallRecordingService {
       await fs.writeFile(file, openEgressObject(key, recording.id, name, await fs.readFile(file)), { mode: 0o600 });
     }
     logger.info(`[CallRecording] decrypted ${names.length} egress objects for recording ${recording.id}`);
+    traceCallE2ee(call.externalId, 'recording.segments_opened', 'ok', {
+      recordingId: recording.id,
+      segmentsLocked: true,
+      objects: names.length,
+      boundary: 'plaintext_in_stitch_worker',
+    });
   }
 
   /** Remove all HLS segments + playlist once the MP4 is safely stored. */
