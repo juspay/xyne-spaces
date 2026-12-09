@@ -6,7 +6,7 @@
  */
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -129,9 +129,18 @@ export interface RouterJob {
   stderr: string;
 }
 
+/** One thing the runtime sent into a sandbox: a command it ran, or a file it wrote (content decoded). */
+export type SentToSandbox =
+  | { kind: "command"; sandbox: string; command: string }
+  | { kind: "file"; sandbox: string; path: string; content: string };
+
 export interface FakeRouter {
   url: string;
   jobs: RouterJob[];
+  /** Every command run and every file written, in order. */
+  sent: SentToSandbox[];
+  /** stdout for a command; undefined keeps the default answer. */
+  stdoutFor: ((command: string) => string | undefined) | null;
   /** When set, every detached job running `git fetch` (and containing `match`, if given) ends with this exit code and stderr. */
   refuseFetch: { exitCode: number; stderr: string; match?: string } | null;
   /**
@@ -150,7 +159,8 @@ export interface FakeRouter {
 
 export async function startFakeRouter(): Promise<FakeRouter> {
   const jobs: RouterJob[] = [];
-  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, close: async () => undefined };
+  const sent: SentToSandbox[] = [];
+  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, sent, stdoutFor: null, close: async () => undefined };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -160,8 +170,15 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       res.end(JSON.stringify(body));
     };
     if (req.method === "GET" && path === "/") return send({ ok: true });
+    if (req.method === "POST" && path === "/write") {
+      const file = JSON.parse(raw) as { path: string; content: string; encoding?: string };
+      const content = file.encoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") : file.content;
+      sent.push({ kind: "file", sandbox, path: file.path, content });
+      return send({ ok: true });
+    }
     if (req.method === "POST" && path === "/execute") {
       const { command } = JSON.parse(raw) as { command: string };
+      sent.push({ kind: "command", sandbox, command });
       const real = router.execute?.(sandbox, command);
       if (real) return send(real);
       // "is this repository cloned yet" in a shared read-only sandbox
@@ -171,12 +188,15 @@ export async function startFakeRouter(): Promise<FakeRouter> {
         // "failed" is followed by the last line of the repository's failed mark, as the real look prints it
         return send({ stdout: state === "failed" ? `failed\n${router.sharedRepoFailReason}\n` : `${state}\n`, stderr: "", exit_code: 0 });
       }
+      const stdout = router.stdoutFor?.(command);
+      if (stdout !== undefined) return send({ stdout, stderr: "", exit_code: 0 });
       if (command.includes("test -d") && command.includes("echo present")) return send({ stdout: "present\n", stderr: "", exit_code: 0 });
       if (command.includes("echo current || echo stale")) return send({ stdout: "stale\n", stderr: "", exit_code: 0 });
       return send({ stdout: "", stderr: "", exit_code: 0 });
     }
     if (req.method === "POST" && path === "/execute/detached") {
       const { command } = JSON.parse(raw) as { command: string };
+      sent.push({ kind: "command", sandbox, command });
       const rule = router.refuseFetch;
       const refused = rule && command.includes("git fetch") && (!rule.match || command.includes(rule.match)) ? rule : null;
       jobs.push({ sandbox, command, exitCode: refused?.exitCode ?? 0, stderr: refused?.stderr ?? "" });
@@ -215,6 +235,8 @@ export interface FakeSigner {
   calls: { sessionId: string; authorization: string | undefined; serviceAssertion: string | undefined }[];
   /** "sign" signs the request; "other-claim" signs a list for a different claim; a number answers with that HTTP status. */
   mode: "sign" | "other-claim" | number;
+  /** claw-auth serves more than the signer on this address: any other request goes here. Return true when answered. */
+  otherRoute: ((req: IncomingMessage, body: string, res: ServerResponse) => boolean) | null;
   reposFor: Record<string, GitScopeRepo[]>;
   close(): Promise<void>;
 }
@@ -229,6 +251,7 @@ export async function startFakeSigner(): Promise<FakeSigner> {
     requests: [],
     calls: [],
     mode: "sign",
+    otherRoute: null,
     reposFor: {},
     close: async () => undefined,
   };
@@ -237,6 +260,7 @@ export async function startFakeSigner(): Promise<FakeSigner> {
     // The claw-auth route: POST /claw/api/v1/sessions/<runSessionId>/git-scope.
     const match = /^\/claw\/api\/v1\/sessions\/([^/]+)\/git-scope$/.exec(req.url ?? "");
     if (req.method !== "POST" || !match) {
+      if (signer.otherRoute?.(req, raw, res)) return;
       res.writeHead(404);
       return res.end();
     }

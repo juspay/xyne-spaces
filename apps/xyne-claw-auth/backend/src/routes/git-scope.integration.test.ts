@@ -85,7 +85,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     const shared = await import("xyne-claw-shared");
     verifyGitScope = shared.verifyGitScope;
     builtInTemplate = shared.DEFAULT_REPO_CONFIGS["xyne-spaces"]!.template;
-    const { sdlcRuntimeCredentialsRouter } = await import("./sdlc-runtime-credentials.js");
+    const { sdlcRepositoryAccessRouter } = await import("./sdlc-repository-access.js");
     const { gitScopeRouter } = await import("./git-scope.js");
 
     await prisma.organization.create({ data: { id: orgA, name: `Org A ${tag}`, createdBy: "test" } });
@@ -114,7 +114,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     const app = express();
     app.use(express.json());
     // Same mounts, same order as http/routes.ts.
-    app.use(`${BASE}/sessions`, sdlcRuntimeCredentialsRouter);
+    app.use(`${BASE}/sessions`, sdlcRepositoryAccessRouter);
     app.use(`${BASE}/sessions`, gitScopeRouter);
     server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
