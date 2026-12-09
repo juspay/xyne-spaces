@@ -1,8 +1,8 @@
 import { ChannelScopeType } from '@xyne/shared';
 
-export type RoomKind = 'channel' | 'dm' | 'group';
+export type ConversationKind = 'channel' | 'dm' | 'group';
 
-export function roomKindOf(scopeType: string | null | undefined): RoomKind {
+export function conversationKindOf(scopeType: string | null | undefined): ConversationKind {
   if (scopeType === ChannelScopeType.DM) return 'dm';
   if (scopeType === ChannelScopeType.GROUP_DM) return 'group';
   return 'channel';
@@ -12,7 +12,7 @@ export function roomKindOf(scopeType: string | null | undefined): RoomKind {
  * A channel reads "#name", or just "name" when it is private (its lock stands
  * in for the "#"); people and group chats read as their own name.
  */
-export function roomTitle(name: string, kind: RoomKind, isPrivate = false): string {
+export function conversationTitle(name: string, kind: ConversationKind, isPrivate = false): string {
   return kind === 'channel' && !isPrivate ? `#${name}` : name;
 }
 
@@ -27,11 +27,12 @@ export function firstNameOf(name: string): string {
  */
 export function composerPlaceholder(
   name: string,
-  kind: RoomKind,
+  kind: ConversationKind,
   options: { isPrivate?: boolean; isSelfDm?: boolean } = {},
 ): string {
   if (kind === 'dm' && options.isSelfDm) return 'Jot something down';
-  const target = kind === 'dm' ? firstNameOf(name) : roomTitle(name, kind, options.isPrivate);
+  const target =
+    kind === 'dm' ? firstNameOf(name) : conversationTitle(name, kind, options.isPrivate);
   return `Message ${target}`;
 }
 
@@ -42,11 +43,11 @@ export function composerPlaceholder(
  */
 export function threadPlaceLabel(
   name: string,
-  kind: RoomKind,
+  kind: ConversationKind,
   options: { isPrivate?: boolean; isSelfDm?: boolean } = {},
 ): string {
   if (kind === 'dm' && options.isSelfDm) return 'in your notes';
-  if (kind === 'channel') return `in ${roomTitle(name, kind, options.isPrivate)}`;
+  if (kind === 'channel') return `in ${conversationTitle(name, kind, options.isPrivate)}`;
   return `with ${name}`;
 }
 
@@ -54,7 +55,7 @@ export function threadPlaceLabel(
  * The thread reply's "Also send to …" choice: the channel by name once it is
  * known, and a person or group chat as the conversation it belongs to.
  */
-export function alsoSendLabel(name: string, kind: RoomKind): string {
+export function alsoSendLabel(name: string, kind: ConversationKind): string {
   if (kind !== 'channel') return 'Also send to conversation';
   const trimmed = name.trim();
   return trimmed ? `Also send to #${trimmed}` : 'Also send to channel';

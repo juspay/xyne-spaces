@@ -2,7 +2,7 @@ import { memo, type ReactElement } from 'react';
 import { Text } from 'react-native';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 
-import { CAUGHT_UP_GAP } from '../constants/room';
+import { CAUGHT_UP_GAP } from '../constants/conversation';
 
 type CaughtUpMarkerProps = {
   visible: SharedValue<boolean>;

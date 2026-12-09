@@ -1,50 +1,53 @@
-/** Room chrome: header, find in channel, thread strip and header, dividers, jump arrow, notices, offline banner. */
+/**
+ * Conversation chrome: header, find in channel, thread strip and header, dividers, jump arrow,
+ * notices, offline banner.
+ */
 
 import { FILE_CARD_SHADOW } from './message-rows';
 
 /**
- * Room and thread headers, on Settings' glass header (`GlassHeader`, a 56 bar
+ * Conversation and thread headers, on Settings' glass header (`GlassHeader`, a 56 bar
  * under the status bar), as Telegram's chat header (`ActionBar`): a 46 glass
  * back button, then 6 apart a capsule of glass as tall holding the title,
  * and 6 apart a capsule of Call and "⋮". Finding, the title's capsule becomes
  * the field and widens into the actions' place.
  */
-export const ROOM_HEADER_GAP = 6;
+export const CONVERSATION_HEADER_GAP = 6;
 /** Each action's slot: Telegram's 48 items, drawn 5 into each other on either side. */
-export const ROOM_HEADER_ACTION_WIDTH = 38;
+export const CONVERSATION_HEADER_ACTION_WIDTH = 38;
 /** Inside the find field's capsule, before its icon. */
-export const ROOM_HEADER_CAPSULE_PADDING_X = 14;
+export const CONVERSATION_HEADER_CAPSULE_PADDING_X = 14;
 /**
  * Inside the title's capsule (`ChatAvatarContainer` in glass mode): a face
  * sits 4 in, 9 before the words, and the words end 17 short of the far end;
  * with an icon or nothing, the words sit 16 in and end 18 short.
  */
-export const ROOM_HEADER_TITLE_INSET = {
+export const CONVERSATION_HEADER_TITLE_INSET = {
   avatar: { start: 4, gap: 9, end: 17 },
   plain: { start: 16, gap: 8, end: 18 },
 } as const;
 /** The title's face, 3 inside the capsule's height. */
-export const ROOM_HEADER_AVATAR_SIZE = 40;
+export const CONVERSATION_HEADER_AVATAR_SIZE = 40;
 /**
- * The room's chrome colour, one for the header's glass, the typing bar's card
+ * The conversation's chrome colour, one for the header's glass, the typing bar's card
  * and the "⋮" menu's glass, as Telegram's header and input are one: a step
  * above the dark screen, the screen's white in light. The typing bar's field
  * spells the dark one out in a class (`dark:bg-[#2a2a2b]`), as a class must
  * be written whole.
  */
-export const ROOM_CHROME_COLOR = { light: '#FFFFFF', dark: '#2A2A2B' } as const;
+export const CONVERSATION_CHROME_COLOR = { light: '#FFFFFF', dark: '#2A2A2B' } as const;
 /**
  * The chrome colour laid again over the header's glass, on top of the glass's
  * own tint (85%), so the header reads nearly solid (about 94%), as the card is.
  */
-export const ROOM_HEADER_GLASS_FILL = 0.6;
+export const CONVERSATION_HEADER_GLASS_FILL = 0.6;
 /**
  * The header glass's rim and shadow, Telegram's chat header's
  * (`BlurredBackgroundProviderImpl.topPanelChatActivity`): a 0.55 stroke along
  * the top and bottom, white in light, and in dark white at 12.5% on top and 8%
  * below; a 12.5% black shadow in light only (1 blur, 1/3 down).
  */
-export const ROOM_HEADER_RIM = {
+export const CONVERSATION_HEADER_RIM = {
   width: 0.55,
   light: { top: '#FFFFFF', bottom: '#FFFFFF', shadow: '0px 0.33px 2px 0px rgba(0, 0, 0, 0.125)' },
   dark: {
@@ -57,17 +60,17 @@ export const ROOM_HEADER_RIM = {
  * Telegram's chat top fade (`ChatActivityFadeView`): its zone ends 1 past the
  * bar, and it builds over 48 up from there.
  */
-export const ROOM_HEADER_FADE_PAST_BAR = 1;
-export const ROOM_HEADER_FADE_HEIGHT = 48;
+export const CONVERSATION_HEADER_FADE_PAST_BAR = 1;
+export const CONVERSATION_HEADER_FADE_HEIGHT = 48;
 /** The title widening into the find field, the actions fading. */
-export const ROOM_HEADER_MORPH_MS = 220;
+export const CONVERSATION_HEADER_MORPH_MS = 220;
 /** The Call and "⋮" glyphs. */
-export const ROOM_HEADER_GLYPH_SIZE = 22;
+export const CONVERSATION_HEADER_GLYPH_SIZE = 22;
 /** Telegram's back arrow, about 15 across. */
-export const ROOM_HEADER_BACK_SIZE = 26;
-/** The ticket page's bar still uses the room's old 36 buttons with 20 glyphs. */
-export const ROOM_HEADER_BUTTON_SIZE = 36;
-export const ROOM_HEADER_BUTTON_ICON_SIZE = 20;
+export const CONVERSATION_HEADER_BACK_SIZE = 26;
+/** The ticket page's bar still uses the conversation's old 36 buttons with 20 glyphs. */
+export const CONVERSATION_HEADER_BUTTON_SIZE = 36;
+export const CONVERSATION_HEADER_BUTTON_ICON_SIZE = 20;
 
 /**
  * Find in this channel: the header's title capsule turns into the field (an
@@ -120,7 +123,7 @@ export const CAUGHT_UP_GAP = 8;
 
 /**
  * Jump arrow (Figma "Room / Jump arrow"): a 40 raised circle with a 20
- * chevron, centred across the room and 12 above the typing bar. It fades in
+ * chevron, centred across the conversation and 12 above the typing bar. It fades in
  * from 90% and goes quicker than it came.
  */
 export const JUMP_ARROW_SIZE = 40;
@@ -160,8 +163,8 @@ export const THREAD_HEADER_MAX_AVATARS = 3;
 /** Keeps the header above the thread list that scrolls under it. */
 export const THREAD_HEADER_Z_INDEX = 40;
 
-/** The room goes to its end once more after a screen over it (a thread) has popped off. */
-export const ROOM_RETURN_SETTLE_MS = 380;
+/** The conversation goes to its end once more after a screen over it (a thread) has popped off. */
+export const CONVERSATION_RETURN_SETTLE_MS = 380;
 
 /**
  * A thread of at most this many rows (parent, divider, replies, date rows)
@@ -173,7 +176,7 @@ export const THREAD_START_AT_TOP_MAX_ROWS = 8;
 /** The horizontal inset the thread list puts around every row. */
 export const THREAD_LIST_INSET = 12;
 /**
- * How far past each edge the room and thread lists keep rows drawn. Every
+ * How far past each edge the conversation and thread lists keep rows drawn. Every
  * point past the screen is rows mounted and laid out before they are seen
  * (the classic lists keep 50 and 250); too little shows blank space on a
  * hard fling. About half a screen covers a fling now that a flat row costs
@@ -182,20 +185,20 @@ export const THREAD_LIST_INSET = 12;
 export const CONVERSATION_LIST_DRAW_DISTANCE = 400;
 
 /**
- * Room states Figma does not draw (nothing yet, loading, failed), set in the
- * room's type: a Title line, Body/Small 4 under it, and a 36 surface pill 16
+ * Conversation states Figma does not draw (nothing yet, loading, failed), set in the
+ * conversation's type: a Title line, Body/Small 4 under it, and a 36 surface pill 16
  * below for a retry, centred in the list's own overlay. Skeleton rows are
  * message rows (32 face, 12 to the body) of 12 bars, each centred on a 22
  * body line, pulsing to 55% unless motion is reduced.
  */
-export const ROOM_NOTICE_GAP = 4;
-export const ROOM_NOTICE_ACTION_GAP = 16;
-export const ROOM_NOTICE_ACTION_HEIGHT = 36;
-export const ROOM_NOTICE_ACTION_PADDING_X = 16;
-export const ROOM_SKELETON_BAR_HEIGHT = 12;
-export const ROOM_SKELETON_NAME_WIDTH = 96;
-export const ROOM_SKELETON_PULSE_MS = 800;
-export const ROOM_SKELETON_PULSE_OPACITY = 0.55;
+export const CONVERSATION_NOTICE_GAP = 4;
+export const CONVERSATION_NOTICE_ACTION_GAP = 16;
+export const CONVERSATION_NOTICE_ACTION_HEIGHT = 36;
+export const CONVERSATION_NOTICE_ACTION_PADDING_X = 16;
+export const CONVERSATION_SKELETON_BAR_HEIGHT = 12;
+export const CONVERSATION_SKELETON_NAME_WIDTH = 96;
+export const CONVERSATION_SKELETON_PULSE_MS = 800;
+export const CONVERSATION_SKELETON_PULSE_OPACITY = 0.55;
 
 /**
  * Offline banner over the typing bar: the bar's 16 sides, radius 12, 12 / 8

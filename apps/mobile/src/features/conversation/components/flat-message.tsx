@@ -48,7 +48,11 @@ import {
   MESSAGE_SELF_NAME_TEXT_CLASS,
   READ_MORE_TEXT_STYLE,
 } from '../constants/message-rows';
-import { THREAD_HOOK_RADIUS, THREAD_HOOK_TOP_GAP, THREAD_STRIP_HEIGHT } from '../constants/room';
+import {
+  THREAD_HOOK_RADIUS,
+  THREAD_HOOK_TOP_GAP,
+  THREAD_STRIP_HEIGHT,
+} from '../constants/conversation';
 import { LONG_PRESS_DELAY_MS, PRESSED_OPACITY } from '../constants/interaction';
 import { useOpenSenderProfile } from '../hooks/use-open-sender-profile';
 import { useSenderIsAgent } from '../hooks/use-sender-is-agent';
@@ -236,7 +240,7 @@ function FlatMessageLayout({
     () => flowHtml.includes('data-flow-json') && isFlowJsonHtml(flowHtml),
     [flowHtml],
   );
-  // Chips are drawn only through the room's body (not a Flow card's) and only
+  // Chips are drawn only through the conversation's body (not a Flow card's) and only
   // from the paint body (a forward's words are its note), as `ConversationMarkdownBody` reads it.
   const drawsChips = !hasFlowJson && !isForward;
   const bodyParts = bodyPartsOf(paintRow, drawsChips);
@@ -260,7 +264,7 @@ function FlatMessageLayout({
   const hasReactions = (paintRow.reactionPreview?.reactions.length ?? 0) > 0;
   const bodyWidth = useConversationBodyWidth();
   const { readMore, rowBackground, surface, codeBlock } = useConversationPalette();
-  // Figma Widgets "Code / Block" for the code the room does not frame itself
+  // Figma Widgets "Code / Block" for the code the conversation does not frame itself
   // (a Flow card's, a block in a list or quote): the shared block's border as the frame.
   const framedCodeBlock = useMemo<typeof codeBlock>(
     () => ({

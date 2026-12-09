@@ -117,7 +117,7 @@ export function clearParked(): void {
   commit({ ...EMPTY, scope: state.scope });
 }
 
-/** A parked thread's look, read live: its title, faces or room changed. */
+/** A parked thread's look, read live: its title, faces or conversation changed. */
 export function reportBubbleLook(threadId: string, look: BubbleLook): void {
   if (!state.parked.some(entry => entry.threadId === threadId)) return;
   const previous = state.looks[threadId];

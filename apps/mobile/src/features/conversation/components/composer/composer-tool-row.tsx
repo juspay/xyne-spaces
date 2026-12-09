@@ -12,12 +12,12 @@ import {
   TYPING_BAR_TOOLS_SWAP_SCALE,
   TYPING_BAR_TRAILING_GUTTER,
 } from '../../constants/composer';
-import { useRoomDictationStatus } from '../../hooks/use-room-dictation';
+import { useComposerDictationStatus } from '../../hooks/use-composer-dictation';
 import { fadeScaleTransition } from '../fade-scale-transition';
 import { toolRowLeading } from '../../model/typing-bar';
-import { RoomFormatStrip } from './room-format-strip';
-import { RoomTools } from './room-tools';
-import { RoomTrailing } from './room-trailing';
+import { ComposerFormatStrip } from './composer-format-strip';
+import { ComposerTools } from './composer-tools';
+import { ComposerTrailing } from './composer-trailing';
 
 const { entering: swapIn, exiting: swapOut } = fadeScaleTransition({
   enterMs: TYPING_BAR_TOOLS_SWAP_MS,
@@ -58,7 +58,7 @@ const styles = StyleSheet.create({
  * the tools leave without fading, so they never sit under its controls.
  * `leadingTool` ("+") stays first, beside the tools and the strip alike.
  */
-function RoomToolRowComponent({
+function ComposerToolRowComponent({
   disabled,
   leadingTool,
 }: {
@@ -66,7 +66,7 @@ function RoomToolRowComponent({
   leadingTool?: ReactNode;
 }): ReactElement {
   const { isFormattingVisible } = useChatInputPanelState();
-  const status = useRoomDictationStatus();
+  const status = useComposerDictationStatus();
   const leading = toolRowLeading({
     formatting: isFormattingVisible,
     dictating: status === 'listening',
@@ -86,18 +86,18 @@ function RoomToolRowComponent({
           {leading === 'none' ? null : (
             <Animated.View key={leading} entering={swapIn} exiting={swapOut} style={styles.swap}>
               {leading === 'formatting' ? (
-                <RoomFormatStrip disabled={disabled} />
+                <ComposerFormatStrip disabled={disabled} />
               ) : (
-                <RoomTools disabled={disabled} focusFormatting={backFromFormatting} />
+                <ComposerTools disabled={disabled} focusFormatting={backFromFormatting} />
               )}
             </Animated.View>
           )}
         </LayoutAnimationConfig>
       </View>
-      <RoomTrailing disabled={disabled} hang={false} />
+      <ComposerTrailing disabled={disabled} hang={false} />
     </Animated.View>
   );
 }
 
-export const RoomToolRow = memo(RoomToolRowComponent);
-RoomToolRow.displayName = 'RoomToolRow';
+export const ComposerToolRow = memo(ComposerToolRowComponent);
+ComposerToolRow.displayName = 'ComposerToolRow';

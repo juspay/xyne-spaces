@@ -152,7 +152,7 @@ function MediaPreview({ attachment, kind, phase }: PreviewProps): ReactElement {
   );
 }
 
-/** A file's chip: the room file card's icon and "PDF · 1.2 MB" under the name. */
+/** A file's chip: the conversation file card's icon and "PDF · 1.2 MB" under the name. */
 function FilePreview({ attachment }: { attachment: ComposerAttachment }): ReactElement {
   const muted = colorOf(useCSSVariable('--color-spaces-muted'));
   const typeLabel = getFileTypeConfig(attachment.mimetype, attachment.originalFilename).label;
@@ -184,7 +184,7 @@ function FilePreview({ attachment }: { attachment: ComposerAttachment }): ReactE
   );
 }
 
-type RoomAttachmentTileProps = {
+type ComposerAttachmentTileProps = {
   attachment: ComposerAttachment;
   /** Called with `attachmentId`: the composer's stable action, shared by every tile. */
   onRemove: (attachmentId: string) => void;
@@ -197,11 +197,11 @@ type RoomAttachmentTileProps = {
  * failed, a retry button sits over it. Remove hides while it uploads, as the
  * classic chip's does, so a half-sent file is never dropped mid-flight.
  */
-function RoomAttachmentTileComponent({
+function ComposerAttachmentTileComponent({
   attachment,
   onRemove,
   onRetry,
-}: RoomAttachmentTileProps): ReactElement {
+}: ComposerAttachmentTileProps): ReactElement {
   const [backgroundToken, subtleToken, accentForegroundToken] = useCSSVariable([
     '--color-spaces-background',
     '--color-spaces-subtle',
@@ -274,5 +274,5 @@ function RoomAttachmentTileComponent({
   );
 }
 
-export const RoomAttachmentTile = memo(RoomAttachmentTileComponent);
-RoomAttachmentTile.displayName = 'RoomAttachmentTile';
+export const ComposerAttachmentTile = memo(ComposerAttachmentTileComponent);
+ComposerAttachmentTile.displayName = 'ComposerAttachmentTile';

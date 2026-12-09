@@ -8,23 +8,23 @@ import type {
 import { haptics } from '@/src/utils/haptics';
 
 import {
-  ROOM_NOTICE_ACTION_GAP,
-  ROOM_NOTICE_ACTION_HEIGHT,
-  ROOM_NOTICE_ACTION_PADDING_X,
-  ROOM_NOTICE_GAP,
-} from '../constants/room';
+  CONVERSATION_NOTICE_ACTION_GAP,
+  CONVERSATION_NOTICE_ACTION_HEIGHT,
+  CONVERSATION_NOTICE_ACTION_PADDING_X,
+  CONVERSATION_NOTICE_GAP,
+} from '../constants/conversation';
 import { FIXED_ROW_MAX_FONT_SCALE, MIN_TOUCH_TARGET } from '../constants/interaction';
 
 /** Up and down to 44; the pill is already wider than that. */
-const RETRY_SLOP_Y = (MIN_TOUCH_TARGET - ROOM_NOTICE_ACTION_HEIGHT) / 2;
+const RETRY_SLOP_Y = (MIN_TOUCH_TARGET - CONVERSATION_NOTICE_ACTION_HEIGHT) / 2;
 const RETRY_HIT_SLOP = { top: RETRY_SLOP_Y, bottom: RETRY_SLOP_Y } as const;
 
 /**
- * A room-wide notice in the room's type: a Title line, a
+ * A conversation-wide notice in the conversation's type: a Title line, a
  * Body/Small line under it, and a surface "Try again" pill when the list can
  * retry. The list's overlay centres it and keeps it off the sides.
  */
-export const RoomNotice = memo(function RoomNotice({
+export const ConversationNotice = memo(function ConversationNotice({
   title,
   detail,
   onRetry,
@@ -32,7 +32,7 @@ export const RoomNotice = memo(function RoomNotice({
   return (
     <View
       className='items-center'
-      style={{ rowGap: ROOM_NOTICE_GAP }}
+      style={{ rowGap: CONVERSATION_NOTICE_GAP }}
       accessibilityLiveRegion='polite'
     >
       <Text
@@ -54,9 +54,9 @@ export const RoomNotice = memo(function RoomNotice({
           onPress={onRetry}
           className='items-center justify-center rounded-full bg-spaces-surface active:opacity-60'
           style={{
-            marginTop: ROOM_NOTICE_ACTION_GAP - ROOM_NOTICE_GAP,
-            height: ROOM_NOTICE_ACTION_HEIGHT,
-            paddingHorizontal: ROOM_NOTICE_ACTION_PADDING_X,
+            marginTop: CONVERSATION_NOTICE_ACTION_GAP - CONVERSATION_NOTICE_GAP,
+            height: CONVERSATION_NOTICE_ACTION_HEIGHT,
+            paddingHorizontal: CONVERSATION_NOTICE_ACTION_PADDING_X,
           }}
         >
           <Text
@@ -72,12 +72,14 @@ export const RoomNotice = memo(function RoomNotice({
 });
 
 /**
- * A room or thread with no messages yet, as a room notice. The channel adds
+ * A conversation or thread with no messages yet, as a conversation notice. The channel adds
  * the nudge the newer chat list uses; a thread's typing bar already says "Reply".
  */
-export const RoomEmpty = memo(function RoomEmpty({ surface }: ChatListEmptyProps): ReactElement {
+export const ConversationEmpty = memo(function ConversationEmpty({
+  surface,
+}: ChatListEmptyProps): ReactElement {
   return (
-    <RoomNotice
+    <ConversationNotice
       title='No messages yet'
       detail={surface === 'channel' ? 'Send the first one to start the conversation.' : undefined}
     />

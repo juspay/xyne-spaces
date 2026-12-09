@@ -16,7 +16,7 @@ import {
   TYPING_BAR_STRIP_HEIGHT,
   TYPING_BAR_STRIP_HIT_SLOP,
 } from '../../constants/composer';
-import { alsoSendLabel, roomKindOf } from '../../model/room-title';
+import { alsoSendLabel, conversationKindOf } from '../../model/conversation-title';
 
 const ROW_STYLE = { minHeight: TYPING_BAR_STRIP_HEIGHT, gap: TYPING_BAR_STRIP_GAP } as const;
 const HIT_SLOP = { top: TYPING_BAR_STRIP_HIT_SLOP, bottom: TYPING_BAR_STRIP_HIT_SLOP } as const;
@@ -26,7 +26,7 @@ const HIT_SLOP = { top: TYPING_BAR_STRIP_HIT_SLOP, bottom: TYPING_BAR_STRIP_HIT_
  * classic one shows (a reply with something to send, outside an edit). The
  * channel's name comes from the visible channels the app already holds.
  */
-function RoomAlsoSendRowComponent(): ReactElement | null {
+function ComposerAlsoSendRowComponent(): ReactElement | null {
   const { conversationId, threadId, isEditing, isTwinEditing } = useChatInputConversation();
   const { alsoSendToChannel: checked } = useChatInputComposerState();
   const { hasComposerContent } = useChatInputText();
@@ -37,7 +37,7 @@ function RoomAlsoSendRowComponent(): ReactElement | null {
     [checked, setAlsoSendToChannelState],
   );
   const channel = useVisibleChannelById(conversationId);
-  const label = alsoSendLabel(channel?.name ?? '', roomKindOf(channel?.scopeType));
+  const label = alsoSendLabel(channel?.name ?? '', conversationKindOf(channel?.scopeType));
 
   const handlePress = useCallback((): void => {
     void haptics.selection();
@@ -66,5 +66,5 @@ function RoomAlsoSendRowComponent(): ReactElement | null {
   );
 }
 
-export const RoomAlsoSendRow = memo(RoomAlsoSendRowComponent);
-RoomAlsoSendRow.displayName = 'RoomAlsoSendRow';
+export const ComposerAlsoSendRow = memo(ComposerAlsoSendRowComponent);
+ComposerAlsoSendRow.displayName = 'ComposerAlsoSendRow';

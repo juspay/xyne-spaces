@@ -49,7 +49,7 @@ import {
 import { useChannelInfo } from '../../hooks/use-channel-info';
 import { useSelfFace } from '../../hooks/use-self-face';
 import type { ChannelInfoActionId, ChannelInfoContentRowId } from '../../model/channel-info';
-import { roomTitle } from '../../model/room-title';
+import { conversationTitle } from '../../model/conversation-title';
 import { colorOf } from '../../model/token-color';
 import { CallTray } from '../trays/call-tray';
 import { ChannelInfoAction } from './channel-info-action';
@@ -73,7 +73,7 @@ type OpenSheet = 'add' | 'promote' | 'section' | 'call' | null;
 
 /**
  * The redesigned conversation info (Figma "9 · Channel info"), opened from the
- * room title. Every destination and action of the classic screen is here:
+ * conversation title. Every destination and action of the classic screen is here:
  * Star and Section under "In your list", the classic About / Settings /
  * Promote rows with Leave in the last card. Figma draws a channel; a group
  * chat and a one-to-one chat use the same layout with what applies to them.
@@ -308,9 +308,9 @@ export function ChannelInfoScreen(): ReactElement {
 
       {openSheet === 'call' ? (
         <CallTray
-          roomName={roomTitle(info.name, info.kind, info.isPrivateChannel)}
+          conversationName={conversationTitle(info.name, info.kind, info.isPrivateChannel)}
           isDm={isDm}
-          onRoomCall={info.onCall}
+          onConversationCall={info.onCall}
           onClosed={() => setOpenSheet(null)}
         />
       ) : null}

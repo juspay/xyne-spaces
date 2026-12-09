@@ -23,7 +23,7 @@ const PERMISSION_MESSAGE =
   'Allow microphone and speech recognition access in Settings to dictate messages.';
 
 /** Stable for the bar's lifetime, so holding them never re-renders anything. */
-type RoomDictationControls = {
+type ComposerDictationControls = {
   /** Reports every native text change (typed, pasted or echoed) to the echo guard. */
   onNativeText: (text: string) => void;
   /** Stops dictation, keeping the text (used when another entry point opens). */
@@ -37,9 +37,9 @@ type RoomDictationControls = {
  * Dictation for the typing bar. It runs only on an empty field, so it starts
  * from nothing and writes through the editor like a restored draft does.
  * Typing while it listens stops it; the editor echoing its own writes does not.
- * It stops, keeping the words, once the room is covered or the app goes to the background.
+ * It stops, keeping the words, once the conversation is covered or the app goes to the background.
  */
-function useRoomDictation(): { status: DictationStatus; controls: RoomDictationControls } {
+function useComposerDictation(): { status: DictationStatus; controls: ComposerDictationControls } {
   const { inputRef } = useChatInputHandlers();
   const [text, setTextState] = useState('');
   // Every value written but not yet echoed back, oldest first.
@@ -84,7 +84,7 @@ function useRoomDictation(): { status: DictationStatus; controls: RoomDictationC
     return (): void => subscription.remove();
   }, [latest]);
 
-  const controls = useMemo<RoomDictationControls>(
+  const controls = useMemo<ComposerDictationControls>(
     () => ({
       onNativeText,
       interrupt: (): void => latest.current.interrupt(),
@@ -113,15 +113,16 @@ function useRoomDictation(): { status: DictationStatus; controls: RoomDictationC
  * Split so the field and "+" (which only hold controls) never re-render while
  * dictation runs; only what shows the status does.
  */
-const RoomDictationStatusContext = createContext<DictationStatus>('idle');
-const RoomDictationControlsContext = createContext<RoomDictationControls | null>(null);
+const ComposerDictationStatusContext = createContext<DictationStatus>('idle');
+const ComposerDictationControlsContext = createContext<ComposerDictationControls | null>(null);
 
-export const useRoomDictationStatus = (): DictationStatus => useContext(RoomDictationStatusContext);
+export const useComposerDictationStatus = (): DictationStatus =>
+  useContext(ComposerDictationStatusContext);
 
-export function useRoomDictationControls(): RoomDictationControls {
-  const controls = useContext(RoomDictationControlsContext);
+export function useComposerDictationControls(): ComposerDictationControls {
+  const controls = useContext(ComposerDictationControlsContext);
   if (!controls) {
-    throw new Error('useRoomDictationControls must be used within <RoomDictationProvider>');
+    throw new Error('useComposerDictationControls must be used within <ComposerDictationProvider>');
   }
   return controls;
 }
@@ -130,13 +131,13 @@ export function useRoomDictationControls(): RoomDictationControls {
  * Owns the bar's dictation. Transcript updates re-render only this provider;
  * `children` keeps its identity, so only status readers update.
  */
-export function RoomDictationProvider({ children }: { children: ReactNode }): ReactElement {
-  const { status, controls } = useRoomDictation();
+export function ComposerDictationProvider({ children }: { children: ReactNode }): ReactElement {
+  const { status, controls } = useComposerDictation();
   return (
-    <RoomDictationControlsContext.Provider value={controls}>
-      <RoomDictationStatusContext.Provider value={status}>
+    <ComposerDictationControlsContext.Provider value={controls}>
+      <ComposerDictationStatusContext.Provider value={status}>
         {children}
-      </RoomDictationStatusContext.Provider>
-    </RoomDictationControlsContext.Provider>
+      </ComposerDictationStatusContext.Provider>
+    </ComposerDictationControlsContext.Provider>
   );
 }

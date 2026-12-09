@@ -33,10 +33,10 @@ type ChannelFindControls = {
 export type ChannelFindMatches = {
   /** The committed (debounced) text; the field keeps what is being typed. */
   query: string;
-  /** The room as its title reads ("#design", "Priya"), for the nothing-found line. */
+  /** The conversation as its title reads ("#design", "Priya"), for the nothing-found line. */
   label: string;
   results: SearchResults;
-  /** Lands on the message in this room, or opens its thread. */
+  /** Lands on the message in this conversation, or opens its thread. */
   openResult: (result: DisplaySearchResult) => void;
 };
 
@@ -44,7 +44,7 @@ export type ChannelFindMatches = {
  * "Find in this channel". The request, fetching and paging are the global
  * search's, locked to this channel, and a result opens through the same
  * navigation the search screen uses: for a message here that re-anchors this
- * room's list on it in place, as tapping a notification for it would.
+ * conversation's list on it in place, as tapping a notification for it would.
  */
 function useChannelFind(
   channelId: string,
@@ -67,16 +67,16 @@ function useChannelFind(
     setQuery('');
   }, []);
 
-  // Closed before the jump, so the room it lands on is not hidden under results.
+  // Closed before the jump, so the conversation it lands on is not hidden under results.
   const leave = useCallback((): void => {
     setIsOpen(false);
     setQuery('');
   }, []);
   const { openResult } = useSearchNavigation(leave);
 
-  // Android back closes find before it leaves the room. Only while the room is
+  // Android back closes find before it leaves the conversation. Only while the conversation is
   // in front: a thread over it takes back for itself, and the listener is
-  // added again (so it is the newest) when the room comes back to the front.
+  // added again (so it is the newest) when the conversation comes back to the front.
   const isFocused = useIsFocused();
   useEffect(() => {
     if (!isOpen || !isFocused) return undefined;
@@ -87,7 +87,7 @@ function useChannelFind(
     return (): void => subscription.remove();
   }, [close, isFocused, isOpen]);
 
-  // A channel switch keeps the screen mounted; find belongs to the room it was opened in.
+  // A channel switch keeps the screen mounted; find belongs to the conversation it was opened in.
   useEffect(() => leave, [channelId, leave]);
 
   const controls = useMemo(
@@ -103,7 +103,7 @@ function useChannelFind(
 
 /**
  * Split so the header re-renders only as find opens and closes, and only the
- * results follow each query, page and status; the room and its list read neither.
+ * results follow each query, page and status; the conversation and its list read neither.
  */
 const ChannelFindControlsContext = createContext<ChannelFindControls | null>(null);
 const ChannelFindMatchesContext = createContext<ChannelFindMatches | null>(null);
@@ -126,7 +126,7 @@ export function useChannelFindMatches(): ChannelFindMatches {
 
 type ChannelFindProviderProps = {
   channelId: string;
-  /** The room's name, for the search scope. */
+  /** The conversation's name, for the search scope. */
   channelLabel: string;
   children: ReactNode;
 };

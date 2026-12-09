@@ -22,7 +22,10 @@ import {
   TYPING_BAR_STOP_ICON_SIZE,
   TYPING_BAR_TRAILING_DROP,
 } from '../../constants/composer';
-import { useRoomDictationControls, useRoomDictationStatus } from '../../hooks/use-room-dictation';
+import {
+  useComposerDictationControls,
+  useComposerDictationStatus,
+} from '../../hooks/use-composer-dictation';
 import { fadeScaleTransition } from '../fade-scale-transition';
 import { colorOf } from '../../model/token-color';
 import { typingBarAction } from '../../model/typing-bar';
@@ -53,7 +56,7 @@ const { entering: morphIn, exiting: morphOut } = fadeScaleTransition({
   scale: TYPING_BAR_MORPH_SCALE,
 });
 
-type RoomTrailingProps = {
+type ComposerTrailingProps = {
   disabled: boolean;
   /**
    * In the pill it hangs below the text's last line; in the focused card's
@@ -67,11 +70,11 @@ type RoomTrailingProps = {
  * grows the incoming control in on the UI thread while the outgoing one
  * shrinks away; the first paint and the bar's unmount do not animate.
  */
-function RoomTrailingComponent({ disabled, hang = true }: RoomTrailingProps): ReactElement {
+function ComposerTrailingComponent({ disabled, hang = true }: ComposerTrailingProps): ReactElement {
   const { isEditing, isTwinEditing } = useChatInputConversation();
   const { hasComposerContent } = useChatInputText();
-  const status = useRoomDictationStatus();
-  const { start, stop, cancel } = useRoomDictationControls();
+  const status = useComposerDictationStatus();
+  const { start, stop, cancel } = useComposerDictationControls();
   const [foregroundToken, mutedToken, accentToken, accentForegroundToken] = useCSSVariable([
     '--color-spaces-foreground',
     '--color-spaces-muted',
@@ -150,5 +153,5 @@ function RoomTrailingComponent({ disabled, hang = true }: RoomTrailingProps): Re
   );
 }
 
-export const RoomTrailing = memo(RoomTrailingComponent);
-RoomTrailing.displayName = 'RoomTrailing';
+export const ComposerTrailing = memo(ComposerTrailingComponent);
+ComposerTrailing.displayName = 'ComposerTrailing';

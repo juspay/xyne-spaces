@@ -8,7 +8,7 @@ import {
 } from '@/src/components/input-composer';
 import { normalizeHref } from '@/src/components/input-composer/input-composer-link-modal';
 
-import { FIND_ANDROID_FOCUS_DELAY_MS } from '../../constants/room';
+import { FIND_ANDROID_FOCUS_DELAY_MS } from '../../constants/conversation';
 import { TrayActionButton } from './tray-action-button';
 import { TrayCard, TrayCardSection, useTrayClose } from './tray-card';
 import { TrayTextField } from './tray-row';

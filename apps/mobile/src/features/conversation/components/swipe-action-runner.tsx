@@ -24,7 +24,7 @@ type RunSwipeAction = (conversation: ConversationItem, action: SwipeActionId) =>
 
 const RunSwipeActionContext = createContext<RunSwipeAction | null>(null);
 
-/** Runs a swiped row's action; null where rows may not be swiped (outside the room). */
+/** Runs a swiped row's action; null where rows may not be swiped (outside the conversation). */
 export function useRunSwipeAction(): RunSwipeAction | null {
   return useContext(RunSwipeActionContext);
 }
@@ -39,7 +39,7 @@ type ActionScope = {
 type SwipeRequest = { key: number; conversation: ConversationItem; action: SwipeActionId };
 
 /**
- * Lets the room's rows run "Reply in thread" and "Ask Xyne about this" from a
+ * Lets the conversation's rows run "Reply in thread" and "Ask Xyne about this" from a
  * swipe. Those handlers live in the hold menu's `useMessageActions`, keyed on
  * one message, so each swipe mounts a one-off run of that hook for its
  * message, runs the action it names (only when the hold menu would show it)

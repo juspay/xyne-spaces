@@ -187,7 +187,7 @@ type TrayCardProps = TrayCardHeader & {
 };
 
 /**
- * The room's floating tray (Figma "Plus tray"): a card over the screen and the
+ * The conversation's floating tray (Figma "Plus tray"): a card over the screen and the
  * typing bar on a scrim, with a header over a scrolling body. It slides up as
  * the scrim fades in, then moves screen readers to its title (or `focusRef`);
  * dismissing is left to the owner, which hides `motion` first.

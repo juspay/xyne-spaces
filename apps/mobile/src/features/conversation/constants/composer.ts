@@ -1,6 +1,6 @@
 /** Typing bar and what opens from it: the "+" tray, schedule tray and pill, mentions card. */
 
-import { ROOM_HEADER_RIM } from './room';
+import { CONVERSATION_HEADER_RIM } from './conversation';
 
 /**
  * Typing bar: one card 16 from the sides, so its edges line up with the
@@ -21,7 +21,7 @@ export const TYPING_BAR_ICON_SIZE = 20;
  * The card's hairline edge, the header glass's rim, drawn inside its frame:
  * the card is the field plus this on each side.
  */
-export const TYPING_BAR_CARD_BORDER = ROOM_HEADER_RIM.width;
+export const TYPING_BAR_CARD_BORDER = CONVERSATION_HEADER_RIM.width;
 export const TYPING_BAR_CARD_HEIGHT = TYPING_BAR_FIELD_HEIGHT + TYPING_BAR_CARD_BORDER * 2;
 export const TYPING_BAR_CARD_RADIUS = 20;
 /** The card opens and closes on focus with a linear layout transition. */
@@ -88,7 +88,7 @@ export const TYPING_BAR_TOOLS_SWAP_SCALE = 0.96;
 export const TYPING_BAR_SETTLE_MS = 220;
 
 /*
- * Typing bar: edit / also send / attachments, in the room's own language:
+ * Typing bar: edit / also send / attachments, in the conversation's own language:
  * 32 rows over the field, 16 in from the sides like the bar, and 56 tiles
  * inside the field.
  */

@@ -24,7 +24,7 @@ import {
   SYSTEM_EVENT_PADDING_Y,
 } from '../constants/message-rows';
 import { REACTION_CHIP_HEIGHT } from '../constants/reactions';
-import { THREAD_STRIP_HEIGHT } from '../constants/room';
+import { THREAD_STRIP_HEIGHT } from '../constants/conversation';
 import { callCardHeight } from './call-card';
 import { bodyPartsOf, chipsLink, estimateCodeBodyHeight, type BodyPart } from './code-block';
 import { collapseOf } from './collapse';
@@ -112,7 +112,7 @@ const EVENT_CHAR_WIDTH = (MESSAGE_BODY_CHAR_WIDTH * 12) / 16;
  * row does not carry the message's metadata, so a call is told by the taller
  * height the paint builder already gives a call (or a "not in this channel"
  * notice, which is a card of about the same size); a call is taken as ended
- * under its starter's header, the common case once the room is read and the
+ * under its starter's header, the common case once the conversation is read and the
  * tallest of its cards. Rows `systemRowKind` leaves classic
  * (that notice, a flow card) get the same guess; the list measures each row
  * and corrects it.

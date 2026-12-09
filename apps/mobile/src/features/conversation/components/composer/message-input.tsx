@@ -62,27 +62,27 @@ import {
   TYPING_BAR_TOOLS_SWAP_MS,
   TYPING_BAR_TRAILING_GUTTER,
 } from '../../constants/composer';
-import { ROOM_CHROME_COLOR, ROOM_HEADER_RIM } from '../../constants/room';
+import { CONVERSATION_CHROME_COLOR, CONVERSATION_HEADER_RIM } from '../../constants/conversation';
 import { useBarAnchor } from '../../hooks/use-bar-anchor';
 import {
-  RoomDictationProvider,
-  useRoomDictationControls,
-  useRoomDictationStatus,
-} from '../../hooks/use-room-dictation';
+  ComposerDictationProvider,
+  useComposerDictationControls,
+  useComposerDictationStatus,
+} from '../../hooks/use-composer-dictation';
 import { openPlusTray, PLUS_TRAY_CLOSED, type PlusTrayState } from '../../model/plus-tray';
 import { colorOf } from '../../model/token-color';
 import { fieldTrailingInset, typingBarAction, typingBarPlaceholder } from '../../model/typing-bar';
-import { ChromeFade } from '../conversation-header';
+import { ChromeFade, ChromeGlass } from '../conversation-header';
 import { IconButton } from '../icon-button';
 import { LinkTray } from '../trays/link-tray';
 import { PlusTray } from '../trays/plus-tray';
-import { RoomAlsoSendRow } from './room-also-send-row';
-import { RoomAttachmentStrip } from './room-attachment-strip';
-import { RoomEditStrip } from './room-edit-strip';
-import { RoomMentions } from './room-mentions';
-import { RoomOfflineBanner } from '../room-offline-banner';
-import { RoomToolRow } from './room-tool-row';
-import { RoomTrailing } from './room-trailing';
+import { ComposerAlsoSendRow } from './composer-also-send-row';
+import { ComposerAttachmentStrip } from './composer-attachment-strip';
+import { ComposerEditStrip } from './composer-edit-strip';
+import { ComposerMentions } from './composer-mentions';
+import { ConversationOfflineBanner } from '../conversation-offline-banner';
+import { ComposerToolRow } from './composer-tool-row';
+import { ComposerTrailing } from './composer-trailing';
 import { ScheduledPill } from '../scheduled-pill';
 import { ScheduleTray } from '../trays/schedule-tray';
 
@@ -105,36 +105,47 @@ const FIELD_METRICS: ComposerFieldMetrics = {
   lineHeight: TYPING_BAR_LINE_HEIGHT,
   maxLines: TYPING_BAR_MAX_LINES,
 };
-/** The card draws the edge and shadow; the field inside it and the schedule host around it are bare. */
-const PILL_CLASS = 'shadow-none';
+/**
+ * On iOS the card is the header's glass (Liquid Glass where the device draws
+ * it). Android's glass blurs only what sits in a `BlurTarget`, so there the
+ * card keeps the glass's colour, solid.
+ */
+const CARD_IS_GLASS = Platform.OS === 'ios';
+/**
+ * The card draws the edge and shadow; the field inside it and the schedule
+ * host around it are bare. Over glass the field is clear too.
+ */
+const PILL_CLASS = CARD_IS_GLASS ? 'shadow-none bg-transparent dark:bg-transparent' : 'shadow-none';
 /**
  * The field is filled with the card's own colour, not left clear: the same
  * class backs the blurred draft's one-line preview, which has to hide the
  * native text under it or both show, a pixel apart, and the draft reads bold.
- * The dark one is `ROOM_CHROME_COLOR.dark`, spelt out as a class must be.
+ * The dark one is `CONVERSATION_CHROME_COLOR.dark`, spelt out as a class must be.
  */
 const FIELD_SURFACE_CLASS = 'bg-spaces-background dark:bg-[#2a2a2b]';
 const FIELD_HOST_CLASS = 'bg-transparent shadow-none';
 /**
- * The card is the header glass in the typing bar: the room's chrome colour,
+ * The card is the header glass in the typing bar: the conversation's chrome colour,
  * the glass's rim along the top and bottom only (the sides clear, so it thins
- * away round the ends), and its shadow.
+ * away round the ends), and its shadow. Over glass, `ChromeGlass` draws the
+ * colour and rim, and the card keeps the rim's room.
  */
 const CARD_STYLE_BY_SCHEME = {
   light: cardStyle('light'),
   dark: cardStyle('dark'),
 } as const;
 function cardStyle(scheme: 'light' | 'dark'): ViewStyle {
-  const rim = ROOM_HEADER_RIM[scheme];
+  const rim = CONVERSATION_HEADER_RIM[scheme];
+  const shape = { borderRadius: TYPING_BAR_CARD_RADIUS, boxShadow: rim.shadow };
+  if (CARD_IS_GLASS) return { ...shape, padding: TYPING_BAR_CARD_BORDER };
   return {
-    backgroundColor: ROOM_CHROME_COLOR[scheme],
-    borderRadius: TYPING_BAR_CARD_RADIUS,
+    ...shape,
+    backgroundColor: CONVERSATION_CHROME_COLOR[scheme],
     borderWidth: TYPING_BAR_CARD_BORDER,
     borderTopColor: rim.top,
     borderBottomColor: rim.bottom,
     borderLeftColor: 'transparent',
     borderRightColor: 'transparent',
-    boxShadow: rim.shadow,
   };
 }
 /** "+" (a tool, larger than mic / Send) on the card's single line, centred on the text as mic / Send is. */
@@ -146,9 +157,9 @@ const CARD_LAYOUT = LinearTransition.duration(TYPING_BAR_CARD_MORPH_MS).easing(E
 const PLUS_IN = FadeIn.duration(TYPING_BAR_TOOLS_SWAP_MS);
 const PLUS_OUT = FadeOut.duration(TYPING_BAR_TOOLS_SWAP_MS);
 /** The draft's attachments, as tiles inside the field. */
-const ATTACHMENTS = <RoomAttachmentStrip />;
+const ATTACHMENTS = <ComposerAttachmentStrip />;
 
-type RoomTypingBarProps = ComponentProps<typeof ConversationInput>;
+type MessageInputProps = ComponentProps<typeof ConversationInput>;
 
 /**
  * Whether the field keeps its focus while the tray holds the keyboard. Only
@@ -171,7 +182,7 @@ type PlusTrayControls = {
  * button, since "+" moves between the card's line and its tool row.
  */
 function usePlusTray(): PlusTrayControls {
-  const { interrupt } = useRoomDictationControls();
+  const { interrupt } = useComposerDictationControls();
   const { setIsMentionOpenState, setIsFormattingVisibleState } = useChatInputActions();
   const [tray, setTray] = useState<PlusTrayState>(PLUS_TRAY_CLOSED);
   // Set at the tap, before the render: a second quick tap must not reopen it
@@ -220,7 +231,7 @@ function PlusButton({
   );
 }
 
-type RoomFieldProps = {
+type ComposerFieldProps = {
   disabled: boolean;
   onFocus: ((e: FocusEvent) => void) | undefined;
   onBlur: ((e: BlurEvent) => void) | undefined;
@@ -228,7 +239,7 @@ type RoomFieldProps = {
   editCaretEnd: number | null;
 };
 
-type RoomFieldOwnProps = RoomFieldProps & {
+type ComposerFieldOwnProps = ComposerFieldProps & {
   /** The field reads as unfocused (the "+" tray is up, or it has no focus). */
   isOpen: boolean;
   /** "+", or null while editing: on the card's line it sits before the text, open it leads the tool row. */
@@ -283,21 +294,21 @@ function useEditOpenFocus(editCaretEnd: number | null): {
  * strip and mic / Send. Re-renders when focus, content, the edit mode or the
  * dictation status changes, since each can move the trailing control or its inset.
  */
-function RoomField({
+function ComposerField({
   disabled,
   onFocus,
   onBlur,
   editCaretEnd,
   isOpen,
   plus,
-}: RoomFieldOwnProps): ReactElement {
+}: ComposerFieldOwnProps): ReactElement {
   const { onFocus: onEditFocus, onBlur: onEditBlur } = useEditOpenFocus(editCaretEnd);
   const { isEditing, isTwinEditing } = useChatInputConversation();
   const { hasComposerContent } = useChatInputText();
   const { isLinkModalOpen } = useChatInputPanelState();
   const { setIsFormattingVisibleState } = useChatInputActions();
-  const status = useRoomDictationStatus();
-  const { onNativeText } = useRoomDictationControls();
+  const status = useComposerDictationStatus();
+  const { onNativeText } = useComposerDictationControls();
   const placeholderColor = colorOf(useCSSVariable('--color-spaces-subtle'));
 
   const action = typingBarAction({
@@ -306,9 +317,9 @@ function RoomField({
     listening: status === 'listening',
   });
 
-  const trailing = useMemo(() => <RoomTrailing disabled={disabled} />, [disabled]);
+  const trailing = useMemo(() => <ComposerTrailing disabled={disabled} />, [disabled]);
   const toolRow = useMemo(
-    () => <RoomToolRow disabled={disabled} leadingTool={plus} />,
+    () => <ComposerToolRow disabled={disabled} leadingTool={plus} />,
     [disabled, plus],
   );
 
@@ -367,15 +378,20 @@ function RoomField({
  * The mentions card floats above, drawn in its own layer from the row's window
  * rect, so the dock keeps the bar's height.
  */
-function RoomBarRow(props: RoomFieldProps): ReactElement {
+function ComposerRow(props: ComposerFieldProps): ReactElement {
   return (
-    <RoomDictationProvider>
-      <RoomBarCard {...props} />
-    </RoomDictationProvider>
+    <ComposerDictationProvider>
+      <ComposerCard {...props} />
+    </ComposerDictationProvider>
   );
 }
 
-function RoomBarCard({ disabled, onFocus, onBlur, editCaretEnd }: RoomFieldProps): ReactElement {
+function ComposerCard({
+  disabled,
+  onFocus,
+  onBlur,
+  editCaretEnd,
+}: ComposerFieldProps): ReactElement {
   const mentionsAnchor = useBarAnchor();
   const { isEditing } = useChatInputConversation();
   const { isInputFocused: hasFocus } = useChatInputPanelState();
@@ -389,14 +405,14 @@ function RoomBarCard({ disabled, onFocus, onBlur, editCaretEnd }: RoomFieldProps
 
   return (
     <>
-      <RoomMentions anchor={mentionsAnchor} />
+      <ComposerMentions anchor={mentionsAnchor} />
       <View
         ref={mentionsAnchor.ref}
         collapsable={false}
         onLayout={mentionsAnchor.measure}
         className='w-full flex-col gap-2 px-4'
       >
-        <RoomEditStrip />
+        <ComposerEditStrip />
         {/* The host draws the scheduled pill before its children, so it sits above the card
             and leaves the card's top corner and border clear. */}
         <ComposerScheduleHost
@@ -408,6 +424,7 @@ function RoomBarCard({ disabled, onFocus, onBlur, editCaretEnd }: RoomFieldProps
             layout={CARD_LAYOUT}
             style={CARD_STYLE_BY_SCHEME[isDark ? 'dark' : 'light']}
           >
+            {CARD_IS_GLASS ? <ChromeGlass radius={TYPING_BAR_CARD_RADIUS} /> : null}
             <View className='w-full flex-row items-end'>
               {plus && !isOpen ? (
                 <Animated.View entering={PLUS_IN} exiting={PLUS_OUT} style={PLUS_SLOT_STYLE}>
@@ -416,7 +433,7 @@ function RoomBarCard({ disabled, onFocus, onBlur, editCaretEnd }: RoomFieldProps
               ) : null}
               <View className='min-w-0 flex-1'>
                 <ComposerTwinAssistHost>
-                  <RoomField
+                  <ComposerField
                     disabled={disabled}
                     onFocus={onFocus}
                     onBlur={onBlur}
@@ -442,7 +459,7 @@ function RoomBarCard({ disabled, onFocus, onBlur, editCaretEnd }: RoomFieldProps
  * restyled. Attachments and scheduling open from the "+" tray; formatting,
  * emoji, mentions and links from the focused card's tool row.
  */
-function RoomTypingBarComponent({
+function MessageInputComponent({
   conversationId,
   threadId,
   onSend,
@@ -453,7 +470,7 @@ function RoomTypingBarComponent({
   onFocus,
   onBlur,
   includeBottomSafeArea = true,
-}: RoomTypingBarProps): ReactElement {
+}: MessageInputProps): ReactElement {
   const insets = useSafeAreaInsets();
   const isEditing = editingMessage !== null;
   const editSession = useEditComposerSession(editingMessage);
@@ -488,7 +505,7 @@ function RoomTypingBarComponent({
         <ChromeFade edge='bottom' />
         <ChatInput.KeyboardLifecycle />
 
-        <RoomAlsoSendRow />
+        <ComposerAlsoSendRow />
         <ChatInput.EmojiPicker />
         <LinkTray />
         {agentSessionId ? (
@@ -498,9 +515,9 @@ function RoomTypingBarComponent({
             channelId={conversationId}
           />
         ) : null}
-        <OfflineComposerBanner isEditing={isEditing} View={RoomOfflineBanner} />
+        <OfflineComposerBanner isEditing={isEditing} View={ConversationOfflineBanner} />
 
-        <RoomBarRow
+        <ComposerRow
           disabled={disabled}
           onFocus={onFocus}
           onBlur={onBlur}
@@ -511,16 +528,16 @@ function RoomTypingBarComponent({
   );
 }
 
-export const RoomTypingBar = memo(RoomTypingBarComponent);
-RoomTypingBar.displayName = 'RoomTypingBar';
+export const MessageInput = memo(MessageInputComponent);
+MessageInput.displayName = 'MessageInput';
 
 /**
- * A thread's reply bar: the room bar with the thread placeholder ("Reply…"),
- * clear of the home indicator like the room's.
+ * A thread's reply bar: the conversation bar with the thread placeholder ("Reply…"),
+ * clear of the home indicator like the conversation's.
  */
-export function ThreadTypingBar({
+export function ThreadMessageInput({
   placeholder: _classicPlaceholder,
   ...props
-}: RoomTypingBarProps): ReactElement {
-  return <RoomTypingBar {...props} />;
+}: MessageInputProps): ReactElement {
+  return <MessageInput {...props} />;
 }

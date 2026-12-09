@@ -1,7 +1,7 @@
 import { ChannelScopeType, NotificationLevel } from '@xyne/shared';
 
 import { dayMonthYearOf } from './message-time';
-import { firstNameOf, type RoomKind } from './room-title';
+import { firstNameOf, type ConversationKind } from './conversation-title';
 
 /** The quick actions under the name, in Figma's order. */
 export type ChannelInfoActionId = 'search' | 'call' | 'mute' | 'add';
@@ -9,7 +9,7 @@ export type ChannelInfoActionId = 'search' | 'call' | 'mute' | 'add';
 /** The rows of "In this channel", in Figma's order (Threads has no screen yet). */
 export type ChannelInfoContentRowId = 'files' | 'tickets' | 'pinned' | 'canvas' | 'links';
 
-/** Same wording as the room header: "1 member", "34 members". */
+/** Same wording as the channel header: "1 member", "34 members". */
 export function memberCountLabel(count: number): string {
   return `${count} ${count === 1 ? 'member' : 'members'}`;
 }
@@ -19,7 +19,7 @@ export function memberCountLabel(count: number): string {
  * member count to give, so it just says what it is.
  */
 export function channelInfoSubtitle(
-  kind: RoomKind,
+  kind: ConversationKind,
   isPrivate: boolean,
   memberCount: number,
 ): string {

@@ -12,12 +12,12 @@ import { mentionsCardAnnouncement } from '../../model/mentions-card';
 import { MentionsCard } from './mentions-card';
 import { MentionsCardLayer } from './mentions-card-layer';
 
-type RoomMentionsProps = {
+type ComposerMentionsProps = {
   anchor: BarAnchor;
 };
 
 /** Mounted only while open, as the classic list is, so its searches run only then. */
-function OpenRoomMentions({ anchor }: RoomMentionsProps): ReactElement {
+function OpenComposerMentions({ anchor }: ComposerMentionsProps): ReactElement {
   const { isChannelMode, items, onSelectItem } = useInputComposerMentions();
   const { mentionQuery } = useChatInputMentionState();
 
@@ -59,9 +59,9 @@ function OpenRoomMentions({ anchor }: RoomMentionsProps): ReactElement {
  * shown as the redesign's floating card. It closes with the mention (a pick,
  * a space, the trigger deleted) and when the field lets go of focus.
  */
-export function RoomMentions({ anchor }: RoomMentionsProps): ReactElement | null {
+export function ComposerMentions({ anchor }: ComposerMentionsProps): ReactElement | null {
   const { isMentionOpen } = useChatInputMentionState();
   const { isInputFocused } = useChatInputPanelState();
   if (!isMentionOpen || !isInputFocused) return null;
-  return <OpenRoomMentions anchor={anchor} />;
+  return <OpenComposerMentions anchor={anchor} />;
 }

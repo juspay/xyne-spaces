@@ -22,7 +22,7 @@ const HIT_SLOP_Y = (MIN_TOUCH_TARGET - SCHEDULED_PILL_HEIGHT) / 2;
 const HIT_SLOP = { top: HIT_SLOP_Y, bottom: HIT_SLOP_Y } as const;
 
 /**
- * The room's scheduled-message notice: a quiet pill above the card, in line
+ * The conversation's scheduled-message notice: a quiet pill above the card, in line
  * with it and 4 above it, saying when the next one sends.
  * A tap opens the scheduled list, as the classic strip does.
  */

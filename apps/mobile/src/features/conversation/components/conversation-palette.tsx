@@ -63,7 +63,7 @@ export function ConversationPaletteProvider({
    */
   widthInset?: number;
   /**
-   * Whether the user may react here (a joined room); false hides the rows'
+   * Whether the user may react here (a joined conversation); false hides the rows'
    * add-reaction pill. Omitted, a nested provider keeps its parent's, else true.
    */
   canReact?: boolean;

@@ -3,7 +3,7 @@ import { format } from 'date-fns';
 import { clockLabel, dayMonthOf, MS_PER_DAY } from './message-time';
 
 /**
- * How the room writes a scheduled message's send time: the tray's choices
+ * How the conversation writes a scheduled message's send time: the tray's choices
  * ("Wed 25 Nov, 9:00 am"), its confirm line and the pill above the field
  * ("Scheduled for tomorrow, 9:00 am"), in the device's zone.
  */

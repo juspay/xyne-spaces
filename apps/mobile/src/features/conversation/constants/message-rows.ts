@@ -170,7 +170,7 @@ export const CODE_BLOCK_LINE_HEIGHT = 20;
 export const CODE_FRAME_RADIUS = 16;
 export const CODE_FRAME_FONT_SIZE = 14;
 /**
- * A fenced block in the words, drawn by the room (Figma "Long code: download,
+ * A fenced block in the words, drawn by the conversation (Figma "Long code: download,
  * upload, Show more over the cut"). 4 under the words, a grey
  * frame (radius 16, 4 at the sides and bottom) holds a 40 tall header and the
  * white panel. The header: 8 in, the name (14 / 18 medium) taking the room,
@@ -441,8 +441,8 @@ export const PLAN_FOLD_ICON_SIZE = 16;
 export const SELF_FACE_INITIALS_SHARE = 12 / MESSAGE_AVATAR_SIZE;
 
 /**
- * How the room lays out and writes a message, for every row drawn as one (the
- * room's own rows and find results), so they cannot drift apart.
+ * How the conversation lays out and writes a message, for every row drawn as one (the
+ * conversation's own rows and find results), so they cannot drift apart.
  */
 export const MESSAGE_ROW_STYLE = {
   paddingHorizontal: MESSAGE_PADDING_X,

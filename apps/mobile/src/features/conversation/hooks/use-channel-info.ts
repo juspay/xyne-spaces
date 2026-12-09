@@ -35,7 +35,7 @@ import {
   type ChannelInfoActionId,
   type ChannelInfoContentRowId,
 } from '../model/channel-info';
-import { roomKindOf, type RoomKind } from '../model/room-title';
+import { conversationKindOf, type ConversationKind } from '../model/conversation-title';
 
 /** The classic info screen's sub-routes, all keyed by the channel id. */
 type ChannelSubRoute =
@@ -57,7 +57,7 @@ const CONTENT_ROUTES: Readonly<Record<ChannelInfoContentRowId, ChannelSubRoute>>
 };
 
 type ChannelInfoModel = {
-  kind: RoomKind;
+  kind: ConversationKind;
   /** The bare name: the tile already says it is a channel. */
   name: string;
   subtitle: string;
@@ -118,7 +118,7 @@ export function useChannelInfo(channelId: string): ChannelInfoModel {
     canUseMemberActions,
     handleCallPress,
   } = header;
-  const kind = roomKindOf(channel?.scopeType);
+  const kind = conversationKindOf(channel?.scopeType);
 
   const status = useGetChannelUserStatus(channelId);
   const isMember = status !== undefined;

@@ -14,7 +14,7 @@ import {
   JUMP_ARROW_ICON_SIZE,
   JUMP_ARROW_SHADOW,
   JUMP_ARROW_SIZE,
-} from '../constants/room';
+} from '../constants/conversation';
 import { fadeScaleTransition } from './fade-scale-transition';
 import { colorOf } from '../model/token-color';
 import { IconButton } from './icon-button';
@@ -28,7 +28,7 @@ const { entering, exiting } = fadeScaleTransition({
 });
 
 /**
- * Figma "Room / Jump arrow": shown while the room is scrolled up from the
+ * Figma "Room / Jump arrow": shown while the conversation is scrolled up from the
  * newest message, centred and riding 12 above the typing bar whatever it holds. It stands
  * in for the classic scroll-to-bottom button, so visibility stays the
  * controller's.

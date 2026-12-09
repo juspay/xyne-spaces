@@ -15,7 +15,7 @@ const GUARD_TAIL = '\n​';
  * native text measures the last line in full. That line is empty but still
  * takes a line of height, which reads as a gap under the words.
  *
- * The room draws fenced code blocks itself and hands the renderer only the
+ * The conversation draws fenced code blocks itself and hands the renderer only the
  * words between them, so the test is on the last run of words, and a body
  * that ends in a fenced block ends on its frame, with no guard line.
  */

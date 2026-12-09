@@ -4,7 +4,7 @@
  * The "+" tray (Figma "Plus tray"): a card floating over the screen and the
  * typing bar, radius 36, 8 inside its bottom edge. Figma's tray is 8 wider
  * than the bar on each side, so it hides the "+" and the send button
- * whatever the bottom inset; the room's bar sits 16 in, the tray 8. A 72
+ * whatever the bottom inset; the conversation's bar sits 16 in, the tray 8. A 72
  * header (20 above, 16 below, 24 left, 16 right) holds the title and a 36
  * close plate with a 16 icon; under it, cards of rows 10 apart, 10 below the
  * header and 8 from the sides, radius 16 (the last one's bottom corners are

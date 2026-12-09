@@ -5,14 +5,14 @@ import type { TrayRow } from '../../model/tray-row';
 import { TrayCard, TrayCardSection, useTrayClose } from './tray-card';
 import { TrayRowButton } from './tray-row';
 
-type CallRowId = 'thread-call' | 'room-call';
+type CallRowId = 'thread-call' | 'conversation-call';
 
 type CallTrayProps = {
   /** "#payments-core", or the person or group's name. */
-  roomName: string;
-  /** A DM's call rings the person; the room's call is open to everyone in it. */
+  conversationName: string;
+  /** A DM's call rings the person; the conversation's call is open to everyone in it. */
   isDm: boolean;
-  onRoomCall: () => void;
+  onConversationCall: () => void;
   /** In a thread: a call with the people in it, picked first. */
   onThreadCall?: (() => void) | undefined;
   /**
@@ -25,14 +25,14 @@ type CallTrayProps = {
 };
 
 /**
- * The call button's tray, the same in the room and in a thread: call the
- * room, and in a thread first a call with the thread's people. A choice runs
+ * The call button's tray, the same in the conversation and in a thread: call the
+ * conversation, and in a thread first a call with the thread's people. A choice runs
  * once the tray has gone, so its sheet or call screen does not rise under it.
  */
 export function CallTray({
-  roomName,
+  conversationName,
   isDm,
-  onRoomCall,
+  onConversationCall,
   onThreadCall,
   threadCallDisabled = false,
   onClosed,
@@ -42,12 +42,12 @@ export function CallTray({
   const run = (id: CallRowId): void => {
     // Rows stay on screen while the tray slides away; only the first choice counts.
     if (motion.isHiding()) return;
-    void close().then(() => (id === 'thread-call' ? onThreadCall?.() : onRoomCall()));
+    void close().then(() => (id === 'thread-call' ? onThreadCall?.() : onConversationCall()));
   };
 
-  const roomRow: TrayRow<CallRowId> = {
-    id: 'room-call',
-    title: `Call ${roomName}`,
+  const conversationRow: TrayRow<CallRowId> = {
+    id: 'conversation-call',
+    title: `Call ${conversationName}`,
     subtitle: isDm ? null : 'Everyone here can join',
     disabled: false,
   };
@@ -65,7 +65,7 @@ export function CallTray({
     <TrayCard motion={motion} title='Call' onDismiss={dismiss}>
       <TrayCardSection last>
         {onThreadCall ? <TrayRowButton row={threadRow} icon={Users} onPress={run} /> : null}
-        <TrayRowButton row={roomRow} icon={Phone} onPress={run} />
+        <TrayRowButton row={conversationRow} icon={Phone} onPress={run} />
       </TrayCardSection>
     </TrayCard>
   );

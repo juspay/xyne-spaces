@@ -23,10 +23,10 @@ type FindResultRowProps = {
 };
 
 /**
- * One match, drawn as the room draws a message (Figma "Room / Message"): the
+ * One match, drawn as the conversation draws a message (Figma "Room / Message"): the
  * 32 face, name and time, then the words. The words are the search index's
  * plain text, so mentions, files and reactions are not drawn here; the
- * message itself shows them once the room lands on it.
+ * message itself shows them once the conversation lands on it.
  */
 export const FindResultRow = memo(function FindResultRow({
   result,

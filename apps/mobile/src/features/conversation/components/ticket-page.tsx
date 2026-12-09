@@ -34,7 +34,10 @@ import { formatCountLabel } from '@/src/utils/countLabel';
 import { haptics } from '@/src/utils/haptics';
 import { showMessageToast } from '@/src/utils/toast';
 
-import { ROOM_HEADER_BUTTON_ICON_SIZE, ROOM_HEADER_BUTTON_SIZE } from '../constants/room';
+import {
+  CONVERSATION_HEADER_BUTTON_ICON_SIZE,
+  CONVERSATION_HEADER_BUTTON_SIZE,
+} from '../constants/conversation';
 import { PRESSED_OPACITY } from '../constants/interaction';
 import {
   TICKET_PAGE_BAR_HEIGHT,
@@ -152,7 +155,11 @@ function TicketPage({ ticket, onOpenChannel, thread }: TicketPageProps): ReactEl
     <View className='flex-1 bg-spaces-background'>
       <SafeAreaView style={styles.fill} edges={['top']}>
         <View className='flex-row items-center' style={styles.bar}>
-          <IconButton label='Back' size={ROOM_HEADER_BUTTON_SIZE} onPress={ticket.handleBack}>
+          <IconButton
+            label='Back'
+            size={CONVERSATION_HEADER_BUTTON_SIZE}
+            onPress={ticket.handleBack}
+          >
             <ChevronLeft size={TICKET_PAGE_BUTTON_ICON_SIZE} color={foreground} />
           </IconButton>
           {/* As wide as the right pair, so the number stays centred. */}
@@ -175,19 +182,19 @@ function TicketPage({ ticket, onOpenChannel, thread }: TicketPageProps): ReactEl
           </Pressable>
           <IconButton
             label='Ask AI'
-            size={ROOM_HEADER_BUTTON_SIZE}
+            size={CONVERSATION_HEADER_BUTTON_SIZE}
             disabled={!ticket.conversationId}
             onPress={ticket.handleAskAI}
           >
-            <XyneAIStarIcon size={ROOM_HEADER_BUTTON_ICON_SIZE} />
+            <XyneAIStarIcon size={CONVERSATION_HEADER_BUTTON_ICON_SIZE} />
           </IconButton>
           <IconButton
             label='Copy ticket link'
-            size={ROOM_HEADER_BUTTON_SIZE}
+            size={CONVERSATION_HEADER_BUTTON_SIZE}
             disabled={!ticket.ticketShareLink}
             onPress={ticket.handleCopyTicketLink}
           >
-            <Link size={ROOM_HEADER_BUTTON_ICON_SIZE} color={foreground} />
+            <Link size={CONVERSATION_HEADER_BUTTON_ICON_SIZE} color={foreground} />
           </IconButton>
         </View>
         <View className='items-center' style={styles.tabs}>
@@ -923,7 +930,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: TICKET_PAGE_BAR_PADDING_X,
     columnGap: 4,
   },
-  button: { width: ROOM_HEADER_BUTTON_SIZE, height: ROOM_HEADER_BUTTON_SIZE },
+  button: { width: CONVERSATION_HEADER_BUTTON_SIZE, height: CONVERSATION_HEADER_BUTTON_SIZE },
   number: { fontFamily: MONO_FONT },
   tabs: { paddingBottom: TICKET_PAGE_TABS_PADDING_BOTTOM },
   tabsTrack: { width: TICKET_PAGE_TABS_WIDTH },

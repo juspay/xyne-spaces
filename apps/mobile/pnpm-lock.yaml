@@ -95,7 +95,7 @@ patchedDependencies:
     hash: 76fe8d8b855a4584dda13e194720845db75d9afa849137dc3b5890aaf6d18832
     path: patches/react-native-callkeep+4.3.16.patch
   react-native-enriched-html@1.3.0:
-    hash: 3769a8655e75a355e8f8529f94075b0daeca816a70d3abeafc7efd8ca6d8c64b
+    hash: 69c1e4218b3d9794a221675384b7cfb436d949962daa9c94d9800aa8d0040dcc
     path: patches/react-native-enriched-html+1.3.0.patch
   react-native-enriched-markdown@0.7.4:
     hash: 7262363fb59fc93d3b7c4f28160cd92388197c3b7a4950c9c761d443a4a7f236
@@ -350,7 +350,7 @@ importers:
         version: 4.2.10(0f0e3cd6d63dc6939f453b1c3784f685)
       react-native-enriched-html:
         specifier: 1.3.0
-        version: 1.3.0(patch_hash=3769a8655e75a355e8f8529f94075b0daeca816a70d3abeafc7efd8ca6d8c64b)(@floating-ui/dom@1.8.0)(@types/react-dom@19.2.3(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.3(react@19.2.3))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
+        version: 1.3.0(patch_hash=69c1e4218b3d9794a221675384b7cfb436d949962daa9c94d9800aa8d0040dcc)(@floating-ui/dom@1.8.0)(@types/react-dom@19.2.3(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.3(react@19.2.3))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
       react-native-enriched-markdown:
         specifier: 0.7.4
         version: 0.7.4(patch_hash=7262363fb59fc93d3b7c4f28160cd92388197c3b7a4950c9c761d443a4a7f236)(@expo/config-plugins@57.0.7(typescript@6.0.3))(katex@0.16.47)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
@@ -18296,7 +18296,7 @@ snapshots:
       react-native-reanimated: 4.5.3(react-native-worklets@0.11.1(@babel/core@7.29.7)(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
       use-latest-callback: 0.2.6(react@19.2.3)
 
-  react-native-enriched-html@1.3.0(patch_hash=3769a8655e75a355e8f8529f94075b0daeca816a70d3abeafc7efd8ca6d8c64b)(@floating-ui/dom@1.8.0)(@types/react-dom@19.2.3(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.3(react@19.2.3))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3):
+  react-native-enriched-html@1.3.0(patch_hash=69c1e4218b3d9794a221675384b7cfb436d949962daa9c94d9800aa8d0040dcc)(@floating-ui/dom@1.8.0)(@types/react-dom@19.2.3(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.3(react@19.2.3))(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3):
     dependencies:
       '@tiptap/core': 3.30.6(@tiptap/pm@3.30.6)
       '@tiptap/extension-blockquote': 3.31.3(@tiptap/core@3.30.6(@tiptap/pm@3.30.6))(@tiptap/pm@3.30.6)

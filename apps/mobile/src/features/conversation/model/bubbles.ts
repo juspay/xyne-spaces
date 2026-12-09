@@ -22,12 +22,15 @@ import type { WindowRect } from './window-rect';
 export type ParkedThread = Readonly<{
   channelId: string;
   threadId: string;
-  /** The route params the room opened it with, so it reopens the same way. */
+  /** The route params the conversation opened it with, so it reopens the same way. */
   surface?: string | undefined;
   scopeType?: string | undefined;
 }>;
 
-/** What a parked thread's bubble, list row and toast draw, read live from its conversation and room. */
+/**
+ * What a parked thread's bubble, list row and toast draw, read live from the thread and its
+ * parent conversation.
+ */
 export type BubbleLook = Readonly<{
   /** The message the thread hangs off, on one line (threads have no names). */
   title: string;
@@ -97,23 +100,23 @@ export function withoutParked(
 type ParkedThreadPresence = Readonly<{
   /** Its conversation: still loading, there, or gone (deleted, or no longer readable). */
   conversation: 'loading' | 'present' | 'missing';
-  /** Your rooms: still loading, or whether its room is among them. */
-  room: 'loading' | 'member' | 'not-member';
+  /** Your conversations: still loading, or whether its parent conversation is among them. */
+  membership: 'loading' | 'member' | 'not-member';
   /**
-   * Whether its room was among yours at some point while it was parked. A
-   * thread in a public room you never joined is readable without being a
-   * member, so only a room you were in and are no longer counts as left.
+   * Whether its parent conversation was among yours at some point while it was parked. A
+   * thread in a public channel you never joined is readable without being a
+   * member, so only a conversation you were in and are no longer counts as left.
    */
   wasMember: boolean;
 }>;
 
 /**
  * Whether a parked thread lets itself go: its conversation is gone, or you
- * have left (or been removed from) its room since it was parked.
+ * have left (or been removed from) its parent conversation since it was parked.
  */
 export function parkedThreadGone(presence: ParkedThreadPresence): boolean {
   if (presence.conversation === 'missing') return true;
-  return presence.room === 'not-member' && presence.wasMember;
+  return presence.membership === 'not-member' && presence.wasMember;
 }
 
 /**

@@ -1,4 +1,5 @@
 import { useCallback, useState, type ReactElement } from 'react';
+import { useRouter } from 'expo-router';
 import { View } from 'react-native';
 import { Search } from 'lucide-react-native';
 
@@ -6,30 +7,117 @@ import { ConversationHeaderIcon } from '@/src/components/chat/conversation-heade
 import { ConversationHeaderTitleSkeleton } from '@/src/components/chat/conversation-header-title-skeleton';
 import { XyneAIStarIcon } from '@/src/components/icons';
 import { cn } from '@/src/utils/cn';
+import { chatOpenProfiler } from '@/src/features/chat/chatOpenProfiler';
+import { channelScopeParams } from '@/src/features/xyne-ai/model/askAIParams';
+import { useConversationHeaderData } from '@/src/hooks/useConversationHeaderData';
 
-import { ROOM_HEADER_AVATAR_SIZE } from '../constants/room';
+import { CONVERSATION_HEADER_AVATAR_SIZE } from '../constants/conversation';
 import { useChannelFindControls } from '../hooks/use-channel-find';
-import { useRoomHeader } from '../hooks/use-room-header';
+import { memberCountLabel } from '../model/channel-info';
+import {
+  conversationKindOf,
+  conversationTitle,
+  type ConversationKind,
+} from '../model/conversation-title';
 import { FindField } from './channel-info/find-field';
 import { ConversationHeader, type ConversationHeaderMenuItem } from './conversation-header';
 import { CallTray } from './trays/call-tray';
 import { PersonFace } from './person-face';
 
-type RoomHeaderProps = {
+type ChannelHeaderModel = {
+  isTitlePending: boolean;
+  kind: ConversationKind;
+  title: string;
+  /** "24 members" for a channel or group chat; none for a one-to-one chat. */
+  subtitle: string | null;
+  /** The other person in a one-to-one chat, for the small avatar. */
+  dmUserId: string | null;
+  isOnline: boolean;
+  isPrivateChannel: boolean;
+  onOpenInfo: () => void;
+  onAskAI: () => void;
+  /** Starts the conversation's call; the call tray has already asked. */
+  onCall: () => void;
+};
+
+/**
+ * What the channel header shows and does. The data, call handler and the
+ * info and Ask AI routes are the classic header's; search is find in this
+ * channel, which `ChannelFindProvider` owns.
+ */
+function useChannelHeader(channelId: string, enabled: boolean): ChannelHeaderModel {
+  chatOpenProfiler.count('conversation_room_header_render');
+  const {
+    channel,
+    displayName,
+    isTitlePending,
+    isDM,
+    isPrivateChannel,
+    dmProfileUserId,
+    isOnline,
+    memberCount,
+    handleCallPress,
+  } = useConversationHeaderData(channelId, { enabled });
+
+  if (enabled) {
+    chatOpenProfiler.count('conversation_room_header_participants_query_render');
+  }
+
+  const kind = conversationKindOf(channel?.scopeType);
+  const router = useRouter();
+  const onOpenInfo = useCallback((): void => {
+    // Singular per channel, so a quick second tap on the title never stacks a second Info.
+    router.push(
+      { pathname: '/(protected)/chat/[channelId]/info', params: { channelId } },
+      { dangerouslySingular: (name, params) => `${name}:${String(params['channelId'])}` },
+    );
+  }, [channelId, router]);
+  const onAskAI = useCallback((): void => {
+    router.push({ pathname: '/xyne-ai', params: channelScopeParams(channel) });
+  }, [channel, router]);
+
+  // Chosen from the call tray, which is the confirmation, so it starts at once.
+  const onCall = useCallback((): void => {
+    void handleCallPress({ confirmed: true });
+  }, [handleCallPress]);
+
+  // Group chats are private by nature; only a private channel shows the lock.
+  const isPrivate = kind === 'channel' && isPrivateChannel;
+
+  return {
+    isTitlePending,
+    kind,
+    // A thin space after the "#": at the title's size the two otherwise touch.
+    title: conversationTitle(displayName, kind, isPrivate).replace(/^#/, '#\u2009'),
+    subtitle: !isDM && memberCount > 0 ? memberCountLabel(memberCount) : null,
+    dmUserId: isDM ? dmProfileUserId : null,
+    isOnline,
+    isPrivateChannel: isPrivate,
+    onOpenInfo,
+    onAskAI,
+    onCall,
+  };
+}
+
+type ChannelHeaderProps = {
   channelId: string;
   postPaintReady: boolean;
   onBack: () => void;
 };
 
 /**
- * The room's glass header: back, the room's name and who is in it (which open
- * its info), then Call and "⋮" with Ask AI and, in a channel or group, Find
- * in this channel. While finding, the field takes the title's capsule and
+ * The channel screen's glass header, for channels, DMs and group chats: back,
+ * the conversation's name and who is in it (which open its info), then Call
+ * and "⋮" with Ask AI and, in a channel or group, Find in this channel. While finding, the field takes the title's capsule and
  * widens into the actions' place, and back (the button or Android's) closes
  * it. It floats over the messages; lay it after the list's `BlurTarget`.
  */
-export function RoomHeader({ channelId, postPaintReady, onBack }: RoomHeaderProps): ReactElement {
-  const header = useRoomHeader(channelId, postPaintReady);
+export function ChannelHeader({
+  channelId,
+  postPaintReady,
+  onBack,
+}: ChannelHeaderProps): ReactElement {
+  const header = useChannelHeader(channelId, postPaintReady);
   // Find in this channel: "⋮" opens it, and while open the field replaces the title.
   const find = useChannelFindControls();
   const isDm = header.kind === 'dm';
@@ -69,7 +157,7 @@ export function RoomHeader({ channelId, postPaintReady, onBack }: RoomHeaderProp
           <ConversationHeader.Title
             title={header.title}
             subtitle={header.subtitle}
-            // The button covers the title, so its label names the room.
+            // The button covers the title, so its label names the conversation.
             accessibilityLabel={
               header.isTitlePending ? 'Conversation info' : `${header.title}, conversation info`
             }
@@ -81,8 +169,8 @@ export function RoomHeader({ channelId, postPaintReady, onBack }: RoomHeaderProp
                   {/* Round, inside the capsule's round end, as Telegram's. */}
                   <PersonFace
                     userId={header.dmUserId}
-                    size={ROOM_HEADER_AVATAR_SIZE}
-                    radius={ROOM_HEADER_AVATAR_SIZE / 2}
+                    size={CONVERSATION_HEADER_AVATAR_SIZE}
+                    radius={CONVERSATION_HEADER_AVATAR_SIZE / 2}
                   />
                   {/* The classic header's presence dot, on the round face's edge. */}
                   <View
@@ -110,9 +198,9 @@ export function RoomHeader({ channelId, postPaintReady, onBack }: RoomHeaderProp
       </ConversationHeader>
       {isCallTrayOpen ? (
         <CallTray
-          roomName={header.title}
+          conversationName={header.title}
           isDm={isDm}
-          onRoomCall={header.onCall}
+          onConversationCall={header.onCall}
           onClosed={closeCallTray}
         />
       ) : null}

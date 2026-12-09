@@ -39,7 +39,7 @@ export const MessageAttachments = memo(function MessageAttachments(): ReactEleme
   if (attachments.length === 0) return null;
 
   const senderName = paintRow?.senderPaintModel.displayName ?? '';
-  // On the room's shared minute clock, so the label moves on while the row stays memoised.
+  // On the conversation's shared minute clock, so the label moves on while the row stays memoised.
   const timeLabel = paintRow ? formatShortRelative(paintRow.createdAt, now) : '';
 
   return (

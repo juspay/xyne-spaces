@@ -26,10 +26,14 @@ import {
   THREAD_HEADER_AVATAR_SIZE,
   THREAD_HEADER_MAX_AVATARS,
   THREAD_HEADER_Z_INDEX,
-} from '../constants/room';
+} from '../constants/conversation';
 import { useParkThread } from '../hooks/use-park-thread';
 import { useSelfFace } from '../hooks/use-self-face';
-import { roomKindOf, roomTitle, threadPlaceLabel } from '../model/room-title';
+import {
+  conversationKindOf,
+  conversationTitle,
+  threadPlaceLabel,
+} from '../model/conversation-title';
 import { replyCountLabel, stripRepliers } from '../model/thread-strip';
 import { ConversationHeader, type ConversationHeaderMenuItem } from './conversation-header';
 import { CallTray } from './trays/call-tray';
@@ -43,9 +47,9 @@ type ThreadHeaderProps = {
 };
 
 /**
- * The thread screen's glass header, built as the room's: back, the repliers
+ * The thread screen's glass header, built as the conversation's: back, the repliers
  * with their count (which opens the parent conversation) and, under it, "in
- * #room" saying where the thread lives however it was opened (the room, a
+ * #channel" saying where the thread lives however it was opened (the conversation, a
  * notification, Search, a bubble), then Call with its tray and "⋮": Ask AI
  * about the thread, the classic header's thread actions, and Keep as bubble
  * (Remove bubble once it is one).
@@ -72,10 +76,10 @@ export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps)
     [repliesMd],
   );
   const self = useSelfFace();
-  const roomKind = roomKindOf(channel?.scopeType);
-  const isPrivate = roomKind === 'channel' && isPrivateChannel;
-  const roomName = roomTitle(displayName, roomKind, isPrivate);
-  const place = threadPlaceLabel(displayName, roomKind, { isPrivate, isSelfDm });
+  const conversationKind = conversationKindOf(channel?.scopeType);
+  const isPrivate = conversationKind === 'channel' && isPrivateChannel;
+  const conversationName = conversationTitle(displayName, conversationKind, isPrivate);
+  const place = threadPlaceLabel(displayName, conversationKind, { isPrivate, isSelfDm });
   const title = replyCount > 0 ? replyCountLabel(replyCount) : 'Thread';
   const bubble = useParkThread({ channelId, threadId, onBack });
   // The classic header's menu: the same actions, run the same way, from "⋮".
@@ -83,8 +87,8 @@ export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps)
   const [isCallTrayOpen, setIsCallTrayOpen] = useState(false);
   const openCallTray = useCallback((): void => setIsCallTrayOpen(true), []);
   const closeCallTray = useCallback((): void => setIsCallTrayOpen(false), []);
-  // The call tray has asked already, so the room's call starts at once.
-  const callRoom = useCallback(
+  // The call tray has asked already, so the conversation's call starts at once.
+  const callConversation = useCallback(
     (): void => void handleCallPress({ confirmed: true }),
     [handleCallPress],
   );
@@ -127,7 +131,7 @@ export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps)
           title={title}
           subtitle={displayName ? place : null}
           // The button covers the count, so its label says it too.
-          accessibilityLabel={`${title}, open conversation ${roomName}`}
+          accessibilityLabel={`${title}, open conversation ${conversationName}`}
           onPress={handleOpenParentConversation}
           leading={
             <OverlappingAvatars
@@ -141,9 +145,9 @@ export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps)
       </ConversationHeader>
       {isCallTrayOpen ? (
         <CallTray
-          roomName={roomName}
-          isDm={roomKind === 'dm'}
-          onRoomCall={callRoom}
+          conversationName={conversationName}
+          isDm={conversationKind === 'dm'}
+          onConversationCall={callConversation}
           onThreadCall={callThread}
           threadCallDisabled={threadCallDisabled}
           onClosed={closeCallTray}

@@ -14,7 +14,7 @@ import {
   OFFLINE_BANNER_PADDING_X,
   OFFLINE_BANNER_PADDING_Y,
   OFFLINE_BANNER_RADIUS,
-} from '../constants/room';
+} from '../constants/conversation';
 import { colorOf } from '../model/token-color';
 
 const BANNER_STYLE = {
@@ -27,11 +27,11 @@ const BANNER_STYLE = {
 } as const;
 
 /**
- * The offline banner over the room's typing bar: a quiet
+ * The offline banner over the conversation's typing bar: a quiet
  * surface card on the bar's sides, the classic copy in Body/Small, and a
  * "Reconnect" text button; once back, a short "Connected" in the positive colour.
  */
-export const RoomOfflineBanner = memo(function RoomOfflineBanner({
+export const ConversationOfflineBanner = memo(function ConversationOfflineBanner({
   status,
   message,
   isReconnecting,

@@ -18,8 +18,8 @@ import {
 import { useMountAccessibilityFocus } from '../../hooks/use-mount-accessibility-focus';
 import { colorOf } from '../../model/token-color';
 import { IconButton } from '../icon-button';
-import { RoomFormatButton } from './room-format-button';
-import { RoomFormatFade } from './room-format-fade';
+import { ComposerFormatButton } from './composer-format-button';
+import { ComposerFormatFade } from './composer-format-fade';
 
 const styles = StyleSheet.create({
   content: {
@@ -38,7 +38,7 @@ const styles = StyleSheet.create({
  * fading out at its right edge. It opens from Aa, so a screen reader moves
  * to its close, where Aa was.
  */
-export function RoomFormatStrip({ disabled }: { disabled: boolean }): ReactElement {
+export function ComposerFormatStrip({ disabled }: { disabled: boolean }): ReactElement {
   const { setIsFormattingVisibleState } = useChatInputActions();
   const [activeToken, mutedToken] = useCSSVariable([
     '--color-spaces-accent',
@@ -76,7 +76,7 @@ export function RoomFormatStrip({ disabled }: { disabled: boolean }): ReactEleme
           contentContainerStyle={styles.content}
         >
           {FORMAT_BUTTONS.map(config => (
-            <RoomFormatButton
+            <ComposerFormatButton
               key={config.id}
               config={config}
               activeColor={active}
@@ -85,7 +85,7 @@ export function RoomFormatStrip({ disabled }: { disabled: boolean }): ReactEleme
             />
           ))}
         </ScrollView>
-        <RoomFormatFade />
+        <ComposerFormatFade />
       </View>
     </View>
   );

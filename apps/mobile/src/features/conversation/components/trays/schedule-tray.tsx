@@ -46,7 +46,7 @@ const STEP = fadeScaleTransition({
 });
 
 /**
- * The room's schedule picker: the classic sheet's steps
+ * The conversation's schedule picker: the classic sheet's steps
  * and state in the "+" tray's card. Its props are the sheet's, so the shared
  * schedule host can draw it in the sheet's place.
  */

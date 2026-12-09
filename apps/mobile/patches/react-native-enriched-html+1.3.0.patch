@@ -175,3 +175,34 @@ index 1d7fb4a..5abe2a9 100644
      dispatcher?.dispatchEvent(
        OnChangeStateEvent(
          surfaceId,
+diff --git a/ios/EnrichedTextInputView.mm b/ios/EnrichedTextInputView.mm
+--- a/ios/EnrichedTextInputView.mm
++++ b/ios/EnrichedTextInputView.mm
+@@ -667,6 +667,9 @@
+         [[NSMutableParagraphStyle alloc] init];
+     defaultPStyle.minimumLineHeight = [config scaledPrimaryLineHeight];
+     defaultTypingAttributes[NSParagraphStyleAttributeName] = defaultPStyle;
++    // The placeholder takes these attributes too, so it centres with the text.
++    defaultTypingAttributes[NSBaselineOffsetAttributeName] =
++        @([self lineCenteringLift]);
+ 
+     // no emitting during styles reload
+     blockEmitting = YES;
+@@ -938,6 +941,17 @@
+                                              value:pStyle
+                                              range:range];
+               }];
++  [textView.textStorage
++      addAttribute:NSBaselineOffsetAttributeName
++             value:@([self lineCenteringLift])
++             range:NSMakeRange(0, textView.textStorage.string.length)];
++}
++
++// A line box taller than the font keeps its extra space above the glyphs on
++// iOS; Android and React Native's Text split it. This lifts the glyphs by half
++// of it, as React Native's own text input does, so they sit centred.
++- (CGFloat)lineCenteringLift {
++  return MAX(0, [config scaledPrimaryLineHeight] - [config primaryFont].lineHeight) / 2;
+ }
+ 
+ // MARK: - Measuring and states

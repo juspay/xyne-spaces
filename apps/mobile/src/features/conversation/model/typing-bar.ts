@@ -57,7 +57,7 @@ export function fieldTrailingInset(action: TypingBarAction, focused: boolean): n
 }
 
 /** The least height the bar occupies, so the list reserves what the bar really needs. */
-export function getRoomTypingBarMinimumHeight(
+export function getMessageInputMinimumHeight(
   safeAreaBottom: number,
   includeBottomSafeArea = true,
 ): number {

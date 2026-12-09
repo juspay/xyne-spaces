@@ -35,7 +35,7 @@ type SystemEventRowProps = {
 };
 
 /**
- * A system notice in the room (Figma Widgets "System messages"): one centred
+ * A system notice in the conversation (Figma Widgets "System messages"): one centred
  * quiet line between messages, the people in it a step stronger, the time
  * after a dot. It is not a message, so it has no avatar, header or actions.
  */

@@ -16,11 +16,11 @@ import {
   CHANNEL_INFO_TILE_RADIUS,
   CHANNEL_INFO_TILE_SIZE,
 } from '../../constants/channel-info';
-import type { RoomKind } from '../../model/room-title';
+import type { ConversationKind } from '../../model/conversation-title';
 import { PersonFace } from '../person-face';
 
 type ChannelInfoIdentityProps = {
-  kind: RoomKind;
+  kind: ConversationKind;
   name: string;
   subtitle: string;
   description: string | null;

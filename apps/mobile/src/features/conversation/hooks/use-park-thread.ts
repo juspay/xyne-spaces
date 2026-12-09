@@ -26,7 +26,7 @@ type ParkThread = {
  * is parked from it, never from how the thread was opened.
  *
  * Parking keeps who the thread is and how it reopens (what it shows is read
- * live), then leaves it. Opening a thread from the room lets its bubble go;
+ * live), then leaves it. Opening a thread from the conversation lets its bubble go;
  * one opened from its bubble keeps it (hidden while the thread is open), so
  * leaving the thread puts it back in its bubble, as a chat head does. Remove
  * bubble, or dropping the bubble on Close, puts it down.

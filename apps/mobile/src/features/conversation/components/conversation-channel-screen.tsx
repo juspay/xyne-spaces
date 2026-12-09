@@ -22,15 +22,19 @@ import { useChatChannelController } from '@/src/features/chat/v2/screens/useChat
 import { BlurTarget } from '@/src/ui/chrome-blur';
 import { useGlassHeaderHeight } from '@/src/ui/glass-header';
 
-import { composerPlaceholder, roomKindOf, roomTitle } from '../model/room-title';
+import {
+  composerPlaceholder,
+  conversationKindOf,
+  conversationTitle,
+} from '../model/conversation-title';
 import { ChannelFindProvider } from '../hooks/use-channel-find';
-import { useRoomKeepsTail } from '../hooks/use-room-keeps-tail';
-import { CONVERSATION_ROOM_SKIN } from '../skin';
+import { useConversationKeepsTail } from '../hooks/use-conversation-keeps-tail';
+import { CONVERSATION_CHANNEL_SKIN } from '../skin';
 import { CaughtUpMarker } from './caught-up-marker';
 import { FindResults } from './channel-info/find-results';
 import { ConversationPaletteProvider } from './conversation-palette';
-import { RoomHeader } from './room-header';
-import { RoomTypingBar } from './composer/room-typing-bar';
+import { ChannelHeader } from './channel-header';
+import { MessageInput } from './composer/message-input';
 import { SwipeActionRunnerProvider } from './swipe-action-runner';
 
 const FLEX_STYLE = { flex: 1 } as const;
@@ -96,7 +100,7 @@ export const ConversationChannelScreen = (): ReactElement => {
     handleMarkUnreadFailure,
     handleActionsSheetOpenChange,
     handleActionsSheetDismiss,
-  } = useChatChannelController(CONVERSATION_ROOM_SKIN);
+  } = useChatChannelController(CONVERSATION_CHANNEL_SKIN);
 
   // A shared value, so the caption flips without re-rendering the screen and its list.
   const isDraggingPastNewest = useSharedValue(false);
@@ -107,7 +111,7 @@ export const ConversationChannelScreen = (): ReactElement => {
     [isDraggingPastNewest],
   );
 
-  const handleComposerLayout = useRoomKeepsTail(
+  const handleComposerLayout = useConversationKeepsTail(
     chatListRef,
     composerGeometry.onComposerLayout,
     screenOpenIdentityKey,
@@ -116,17 +120,17 @@ export const ConversationChannelScreen = (): ReactElement => {
   // The header floats over the messages; they start below it.
   const contentTopInset = useGlassHeaderHeight();
 
-  const roomKind = isDM ? 'dm' : roomKindOf(channelType);
-  const isPrivateRoom =
-    roomKind === 'channel' && activeChannel?.visibility === ChannelVisibility.PRIVATE;
+  const conversationKind = isDM ? 'dm' : conversationKindOf(channelType);
+  const isPrivateConversation =
+    conversationKind === 'channel' && activeChannel?.visibility === ChannelVisibility.PRIVATE;
   const isSelfDm =
-    roomKind === 'dm' && activeChannel != null && isSelfDmChannel(activeChannel, userID);
+    conversationKind === 'dm' && activeChannel != null && isSelfDmChannel(activeChannel, userID);
 
   return (
     <View className='flex-1 bg-spaces-background'>
       <ChannelFindProvider
         channelId={channelId ?? ''}
-        channelLabel={roomTitle(displayName, roomKind, isPrivateRoom)}
+        channelLabel={conversationTitle(displayName, conversationKind, isPrivateConversation)}
       >
         <ChatUserProfileActionsSheetProvider>
           <ConversationPaletteProvider canReact={!shouldShowJoinChannel}>
@@ -193,7 +197,7 @@ export const ConversationChannelScreen = (): ReactElement => {
                       onInitialLoadComplete={handleChatListInitialLoadComplete}
                       onInitialLoadStateChange={handleChatListInitialLoadStateChange}
                       onOpenPlaceholderChange={handleOpenPlaceholderChange}
-                      renderers={CONVERSATION_ROOM_SKIN.rows}
+                      renderers={CONVERSATION_CHANNEL_SKIN.rows}
                       contentTopInset={contentTopInset}
                     />
                   )}
@@ -209,7 +213,7 @@ export const ConversationChannelScreen = (): ReactElement => {
           </ConversationPaletteProvider>
         </ChatUserProfileActionsSheetProvider>
 
-        <RoomHeader
+        <ChannelHeader
           channelId={channelId ?? ''}
           postPaintReady={postPaintReady}
           onBack={handleBackNavigation}
@@ -222,7 +226,7 @@ export const ConversationChannelScreen = (): ReactElement => {
         onComposerHeight={composerGeometry.onComposerHeight}
         keyboardGeometry={keyboardGeometry}
         onComposerLayout={handleComposerLayout}
-        intrinsicContentHeight={CONVERSATION_ROOM_SKIN.composer?.intrinsicHeight === true}
+        intrinsicContentHeight={CONVERSATION_CHANNEL_SKIN.composer?.intrinsicHeight === true}
         onShellReady={handleComposerShellReady}
         shellReadyKey={screenOpenIdentityKey}
         scrollToBottomSlot={
@@ -237,7 +241,7 @@ export const ConversationChannelScreen = (): ReactElement => {
               composerHeight={composerGeometry.totalHeight}
               enabled={postPaintReady}
               onPress={handleScrollToBottomPress}
-              skin={CONVERSATION_ROOM_SKIN}
+              skin={CONVERSATION_CHANNEL_SKIN}
             />
           </>
         }
@@ -245,7 +249,7 @@ export const ConversationChannelScreen = (): ReactElement => {
         {shouldShowJoinChannel ? (
           <JoinChannelCard channelId={channelId ?? ''} channelTitle={activeChannel?.name} />
         ) : (
-          <RoomTypingBar
+          <MessageInput
             // Remount the composer on a channel switch so no draft, attachment,
             // or in-flight compose state from a previous channel (e.g. a DM) can
             // be sent into the newly opened channel. Mirrors the ChatList key above.
@@ -256,8 +260,8 @@ export const ConversationChannelScreen = (): ReactElement => {
             onSend={handleSend}
             editingMessage={editingTarget}
             onCancelEdit={handleCancelEdit}
-            placeholder={composerPlaceholder(displayName, roomKind, {
-              isPrivate: isPrivateRoom,
+            placeholder={composerPlaceholder(displayName, conversationKind, {
+              isPrivate: isPrivateConversation,
               isSelfDm,
             })}
           />
@@ -277,7 +281,7 @@ export const ConversationChannelScreen = (): ReactElement => {
         onMarkUnreadFailure={handleMarkUnreadFailure}
         onActionsOpenChange={handleActionsSheetOpenChange}
         onActionsDismiss={handleActionsSheetDismiss}
-        skin={CONVERSATION_ROOM_SKIN}
+        skin={CONVERSATION_CHANNEL_SKIN}
       />
     </View>
   );

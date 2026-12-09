@@ -14,7 +14,7 @@ type BubbleFacesProps = {
 
 /**
  * A parked thread's faces: one, two on a diagonal, or three, the last turning
- * "+N" past that. You are drawn as the room draws you.
+ * "+N" past that. You are drawn as the conversation draws you.
  */
 export const BubbleFaces = memo(function BubbleFaces({
   faceIds,

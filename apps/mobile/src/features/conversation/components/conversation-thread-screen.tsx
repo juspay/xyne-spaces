@@ -11,7 +11,7 @@ import { ConversationPaletteProvider } from './conversation-palette';
 /**
  * The redesigned thread: the classic thread screen (its route gate and
  * `ChatThread`, so back, notifications and links work as there) with the
- * room's header, flat message rows, hold menu, jump arrow and typing bar.
+ * conversation's header, flat message rows, hold menu, jump arrow and typing bar.
  */
 export const ConversationThreadScreen = (): ReactElement => {
   const {

@@ -16,7 +16,7 @@ import { IconButton } from '../icon-button';
  * Emoji in the focused card's tool row: puts the keyboard away and opens the
  * composer's emoji sheet, inserting where the caret was.
  */
-export function RoomEmojiTool({
+export function ComposerEmojiTool({
   color,
   disabled,
 }: {

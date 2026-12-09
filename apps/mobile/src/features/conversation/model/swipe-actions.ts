@@ -22,17 +22,20 @@ export type SwipeActionId = 'reply-in-thread' | 'ask-ai';
 export type SwipeDirections = Readonly<{ reply: boolean; askAI: boolean }>;
 
 export type SwipeRowFacts = Readonly<{
-  /** The room lets the user act on messages (joined, not a channel preview). */
+  /** The conversation lets the user act on messages (joined, not a channel preview). */
   canAct: boolean;
   /** Not yet sent, or failed: no thread or message to ask about exists. */
   isPending: boolean;
   isDeleted: boolean;
-  /** A thread reply also sent to the room: the hold menu offers no reply on it, as its thread is the parent's. */
+  /**
+   * A thread reply also sent to the conversation: the hold menu offers no reply on it, as its
+   * thread is the parent's.
+   */
   isShownInChannel: boolean;
 }>;
 
 /**
- * Which ways a row may be swiped, following the hold menu: nothing on a room
+ * Which ways a row may be swiped, following the hold menu: nothing in a conversation
  * the user cannot act in or an unsent message, no reply on a thread reply, no
  * Ask AI on a deleted message.
  */

@@ -41,7 +41,7 @@ const { entering, exiting } = fadeScaleTransition({
  * Cancel that leaves the edit the way the classic banner's cross does, so
  * the draft from before the edit comes back.
  */
-function RoomEditStripComponent(): ReactElement | null {
+function ComposerEditStripComponent(): ReactElement | null {
   const { isEditing } = useChatInputConversation();
   const { onCancelEdit } = useChatInputHandlers();
   const muted = colorOf(useCSSVariable('--color-spaces-muted'));
@@ -79,5 +79,5 @@ function RoomEditStripComponent(): ReactElement | null {
   );
 }
 
-export const RoomEditStrip = memo(RoomEditStripComponent);
-RoomEditStrip.displayName = 'RoomEditStrip';
+export const ComposerEditStrip = memo(ComposerEditStripComponent);
+ComposerEditStrip.displayName = 'ComposerEditStrip';

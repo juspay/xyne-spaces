@@ -129,7 +129,7 @@ export function ReactionsSheet({
     pendingRemoval.current = null;
     if (emojiName !== null) removeRef.current?.(emojiName);
   }, [removeRef]);
-  // Unmounted some other way mid-close (the room left): the removal still happens.
+  // Unmounted some other way mid-close (the conversation left): the removal still happens.
   useEffect(() => flushRemoval, [flushRemoval]);
 
   const onDismissRef = useLatestRef(onDismiss);

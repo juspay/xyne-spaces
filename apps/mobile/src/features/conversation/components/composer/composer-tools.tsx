@@ -15,7 +15,7 @@ import {
 import { useMountAccessibilityFocus } from '../../hooks/use-mount-accessibility-focus';
 import { colorOf } from '../../model/token-color';
 import { IconButton } from '../icon-button';
-import { RoomEmojiTool } from './room-emoji-tool';
+import { ComposerEmojiTool } from './composer-emoji-tool';
 
 const ROW_STYLE = { gap: TYPING_BAR_TOOL_GAP } as const;
 
@@ -23,7 +23,7 @@ const ROW_STYLE = { gap: TYPING_BAR_TOOL_GAP } as const;
  * The focused card's tools: Aa (the formatting strip), emoji, a mention and a
  * link. Back from the strip, a screen reader returns to Aa (`focusFormatting`).
  */
-export function RoomTools({
+export function ComposerTools({
   disabled,
   focusFormatting = false,
 }: {
@@ -64,7 +64,7 @@ export function RoomTools({
       >
         <CaseSensitive size={TYPING_BAR_ICON_SIZE} color={color} />
       </IconButton>
-      <RoomEmojiTool color={color} disabled={disabled} />
+      <ComposerEmojiTool color={color} disabled={disabled} />
       <IconButton
         label='Mention someone'
         size={TYPING_BAR_TOOL_SIZE}

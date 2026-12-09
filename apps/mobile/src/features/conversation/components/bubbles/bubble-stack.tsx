@@ -111,12 +111,15 @@ function foldedTrail(x: number, y: number, direction: 1 | -1): number[] {
 
 type BubbleStackProps = {
   bubbles: BubbleState;
-  /** False while the room is covered (a thread, another screen): it hides but keeps its place. */
+  /**
+   * False while the conversation is covered (a thread, another screen): it hides but keeps its
+   * place.
+   */
   visible: boolean;
 };
 
 /**
- * The parked threads floating over the room (Figma "Bubbles · park a
+ * The parked threads floating over the conversation (Figma "Bubbles · park a
  * thread"): the newest thread's bubble with the rest behind it, dragged on
  * the UI thread with the rest trailing; let go it snaps to a side, past an
  * edge it tucks into a tab, and dropped on Close it puts everything down.
@@ -414,7 +417,7 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
     [putAllDown, tapBubble],
   );
 
-  // The list folds when the room is covered, and Android's back folds it first.
+  // The list folds when the conversation is covered, and Android's back folds it first.
   const listShown = list !== null && visible;
   useEffect(() => {
     if (!visible) setList(null);

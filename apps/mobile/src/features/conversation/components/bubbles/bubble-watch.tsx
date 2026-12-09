@@ -19,7 +19,7 @@ import { queries } from '@/src/zero/queries';
 import { agentIdsOf } from '../../hooks/use-sender-is-agent';
 import { reportBubbleAgents, reportBubbleLook, unparkThread } from '../../model/bubble-store';
 import { bubbleFaceIds, parkedThreadGone } from '../../model/bubbles';
-import { roomKindOf, roomTitle } from '../../model/room-title';
+import { conversationKindOf, conversationTitle } from '../../model/conversation-title';
 
 type BubbleWatchProps = {
   channelId: string;
@@ -29,9 +29,9 @@ type BubbleWatchProps = {
 /**
  * Follows one parked thread while it is parked, and draws nothing. Its
  * conversation, from the query the thread header reads (one per bubble),
- * gives the title and faces; its room's name comes from the rooms the app
+ * gives the title and faces; its parent conversation's name comes from the conversations the app
  * already holds, as the header names it. Once the conversation is gone, or
- * you have left its room, it lets the bubble go. Its agents come through the
+ * you have left its parent conversation, it lets the bubble go. Its agents come through the
  * progress feed the thread's typing bar reads: working while any runs,
  * answered when they finish.
  */
@@ -56,12 +56,13 @@ function useBubbleLook(channelId: string, threadId: string): void {
   const agentIds = useSelector(stateMachineActor, state => agentIdsOf(state.context.users));
 
   const rootMessage = conversation?.initialMessage;
-  const roomKind = roomKindOf(channel?.scopeType);
-  const isPrivate = roomKind === 'channel' && channel?.visibility === ChannelVisibility.PRIVATE;
+  const conversationKind = conversationKindOf(channel?.scopeType);
+  const isPrivate =
+    conversationKind === 'channel' && channel?.visibility === ChannelVisibility.PRIVATE;
   const title = rootMessage
     ? messageScopeParams(rootMessage, composerHtmlToPlainText).previewText
     : 'Thread';
-  const channelName = channel ? roomTitle(displayName, roomKind, isPrivate) : '';
+  const channelName = channel ? conversationTitle(displayName, conversationKind, isPrivate) : '';
   const rootSenderId = rootMessage?.senderId;
   const repliesMd = conversation?.replies_md;
   const loaded = conversation !== undefined;
@@ -77,20 +78,24 @@ function useBubbleLook(channelId: string, threadId: string): void {
     });
   }, [agentIds, channelName, loaded, repliesMd, rootSenderId, threadId, title]);
 
-  // Whether its room was ever yours while parked: only leaving one counts.
+  // Whether its parent conversation was ever yours while parked: only leaving one counts.
   const wasMemberRef = useRef(false);
   const conversationState =
     details.type !== 'complete' ? 'loading' : loaded ? 'present' : 'missing';
-  const roomState = !isVisibleChannelsReady ? 'loading' : isMember ? 'member' : 'not-member';
+  const conversationMembership = !isVisibleChannelsReady
+    ? 'loading'
+    : isMember
+      ? 'member'
+      : 'not-member';
   useEffect(() => {
-    if (roomState === 'member') wasMemberRef.current = true;
+    if (conversationMembership === 'member') wasMemberRef.current = true;
     const gone = parkedThreadGone({
       conversation: conversationState,
-      room: roomState,
+      membership: conversationMembership,
       wasMember: wasMemberRef.current,
     });
     if (gone) unparkThread(threadId);
-  }, [conversationState, roomState, threadId]);
+  }, [conversationState, conversationMembership, threadId]);
 }
 
 function useBubbleAgents(channelId: string, threadId: string): void {

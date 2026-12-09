@@ -128,7 +128,10 @@ type FlatRowProps = Omit<ChatMessageListRowProps, 'conversation'> & {
   previousPaint: ChatMessageRowRendererProps['previousPaint'];
   previousConversation: ChatMessageRowRendererProps['previousConversation'];
   plan: AgentPlan | null;
-  /** A thread reply also sent to the room: it offers no reply swipe, as its thread is the parent's. */
+  /**
+   * A thread reply also sent to the conversation: it offers no reply swipe, as its thread is
+   * the parent's.
+   */
   isShownInChannel: boolean;
 };
 

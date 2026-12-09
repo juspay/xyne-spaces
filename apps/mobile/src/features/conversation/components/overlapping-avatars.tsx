@@ -16,7 +16,10 @@ type OverlappingAvatarsProps = {
   userIds: readonly string[];
   size: number;
   overlap: number;
-  /** When given, this user is drawn as the room draws you (initials on the identity colour). */
+  /**
+   * When given, this user is drawn as the conversation draws you (initials on the identity
+   * colour).
+   */
   self?: SelfFace | null | undefined;
   /** Corner radius; the avatar squircle's by default. */
   radius?: number | undefined;

@@ -14,7 +14,7 @@ export type AgentPlanStepState = 'done' | 'running' | 'queued' | 'failed';
 
 export type AgentPlanStep = {
   id: string;
-  /** Plain words: the room draws a step as one line of Body/Small, not as markdown. */
+  /** Plain words: the conversation draws a step as one line of Body/Small, not as markdown. */
   text: string;
   state: AgentPlanStepState;
 };
@@ -23,7 +23,10 @@ export type AgentPlan = {
   title: string;
   description: string;
   state: AgentPlanState;
-  /** The flow's own word for a failed plan ("Rejected", "Failed"); the other states have the room's. */
+  /**
+   * The flow's own word for a failed plan ("Rejected", "Failed"); the other states have the
+   * conversation's.
+   */
   failedLabel: string;
   steps: AgentPlanStep[];
   doneCount: number;
@@ -38,7 +41,7 @@ const TAG_LABEL: Readonly<Record<Exclude<AgentPlanState, 'failed'>, string>> = {
   pending: 'Pending',
 };
 
-/** The room's plan state for the flow's status tone. */
+/** The conversation's plan state for the flow's status tone. */
 function stateOfTone(tone: FlowPlanStatusTone): AgentPlanState {
   switch (tone) {
     case 'completed':
@@ -82,7 +85,7 @@ export function isClassicFlowContent(html: string | null | undefined): boolean {
   return !!html && isFlowJsonHtml(html) && !isAgentPlanContent(html);
 }
 
-/** The plan as the room shows it, from the shared plan view model. */
+/** The plan as the conversation shows it, from the shared plan view model. */
 export function agentPlanFrom(
   component: FlowComponentLike,
   options: FlowTextNormalizationOptions,

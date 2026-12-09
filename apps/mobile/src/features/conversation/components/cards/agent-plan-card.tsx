@@ -107,7 +107,7 @@ type AgentPlanCardProps = {
 };
 
 /**
- * An agent's plan in the room: a grey rim round a panel holding the title,
+ * An agent's plan in the conversation: a grey rim round a panel holding the title,
  * its state tag and the steps, with a note under the panel. The note folds
  * the steps away; long finished plans open folded (see `planStartsFolded`).
  * The row that holds it keys it by message, so a recycled row starts fresh.

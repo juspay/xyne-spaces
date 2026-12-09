@@ -21,8 +21,8 @@ import {
   FIND_FIELD_LETTER_SPACING,
   FIND_FIELD_PADDING_X,
   FIND_HEADER_ICON_SIZE,
-  ROOM_HEADER_CAPSULE_PADDING_X,
-} from '../../constants/room';
+  CONVERSATION_HEADER_CAPSULE_PADDING_X,
+} from '../../constants/conversation';
 import { FIXED_ROW_MAX_FONT_SCALE } from '../../constants/interaction';
 import { colorOf } from '../../model/token-color';
 
@@ -91,9 +91,9 @@ type FindFieldProps = {
 
 /**
  * The header's find field, on the title's capsule of glass; the header's back
- * closes it. What is being typed stays here, and reaches the room only
+ * closes it. What is being typed stays here, and reaches the conversation only
  * through the global search's debounce (a quiet period with a ceiling), so a
- * keystroke never re-renders the room and its list.
+ * keystroke never re-renders the conversation and its list.
  */
 export function FindField({ placeholder, onQueryCommit }: FindFieldProps): ReactElement {
   const [foreground, subtle, accent] = useCSSVariable([
@@ -174,7 +174,7 @@ const styles = StyleSheet.create({
   // On the header's glass, as the title's capsule.
   capsule: {
     justifyContent: 'flex-start',
-    paddingHorizontal: ROOM_HEADER_CAPSULE_PADDING_X,
+    paddingHorizontal: CONVERSATION_HEADER_CAPSULE_PADDING_X,
     columnGap: FIND_FIELD_GAP,
   },
   pill: {

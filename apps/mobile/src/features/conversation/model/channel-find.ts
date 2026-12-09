@@ -30,7 +30,7 @@ export function channelFindRequest(query: string, scope: SearchScope): SearchReq
 export type FindView = 'hidden' | 'loading' | 'error' | 'empty' | 'results';
 
 /**
- * Nothing until the first committed query, so the room stays readable while
+ * Nothing until the first committed query, so the conversation stays readable while
  * the field is empty. A new query keeps the last one's rows on screen while it
  * loads, as the global search does, rather than flashing a spinner per word.
  */
@@ -46,8 +46,8 @@ export function findViewOf(
 }
 
 /** Figma "Find / Nothing found": `No message in #design says “launch”.` */
-export function findEmptyLabel(roomLabel: string, query: string): string {
-  return `No message in ${roomLabel} says “${query.trim()}”.`;
+export function findEmptyLabel(conversationLabel: string, query: string): string {
+  return `No message in ${conversationLabel} says “${query.trim()}”.`;
 }
 
 /** "1 message", "4 messages"; "25+ messages" while more pages are left to load. */

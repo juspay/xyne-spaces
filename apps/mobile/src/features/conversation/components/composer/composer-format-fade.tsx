@@ -24,7 +24,7 @@ const styles = StyleSheet.create({
  * The formatting strip's right edge, fading into the card, so styles scrolled
  * under it read as more to come rather than cut off.
  */
-export function RoomFormatFade(): ReactElement | null {
+export function ComposerFormatFade(): ReactElement | null {
   const surface = useCSSVariable('--color-spaces-surface');
   // The card's own colour at no opacity: plain `transparent` would fade through grey on iOS.
   const colors = useMemo(

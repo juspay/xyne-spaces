@@ -144,7 +144,7 @@ type CallMessageProps = {
 };
 
 /**
- * A call in the room (Figma Widgets "Calls"), drawn as a message from whoever
+ * A call in the conversation (Figma Widgets "Calls"), drawn as a message from whoever
  * started it: their face, the name and time header, then the call's card.
  * While the call loads, the starter is unknown, so the row keeps the header's
  * room empty and stands at its final height from the start. Only a call that
@@ -355,7 +355,7 @@ function LiveCall({ view }: { view: CallCardView }): ReactElement {
 
 const LINE_CLASS = 'text-[12px] leading-4 text-spaces-muted';
 
-/** "12 min · 4 people", moved on by the room's shared minute clock. */
+/** "12 min · 4 people", moved on by the conversation's shared minute clock. */
 function LiveLine({
   startedAt,
   peopleCount,

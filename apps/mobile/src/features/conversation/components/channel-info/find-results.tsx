@@ -16,7 +16,7 @@ import {
   FIND_NOTE_PADDING_TOP,
   FIND_NOTE_PADDING_X,
   FIND_RESULT_ESTIMATED_HEIGHT,
-} from '../../constants/room';
+} from '../../constants/conversation';
 import { useChannelFindMatches, type ChannelFindMatches } from '../../hooks/use-channel-find';
 import {
   findCountLabel,
@@ -26,7 +26,7 @@ import {
 } from '../../model/channel-find';
 import { colorOf } from '../../model/token-color';
 import { FindResultRow } from './find-result-row';
-import { RoomNotice } from '../room-notice';
+import { ConversationNotice } from '../conversation-notice';
 
 const keyOf = (result: DisplaySearchResult): string => result.id;
 
@@ -41,9 +41,9 @@ type FindResultsProps = {
 };
 
 /**
- * "Find in this channel" results, over the room's messages and under the
+ * "Find in this channel" results, over the conversation's messages and under the
  * header and typing bar (Figma screen 8): a count row, then each match as a
- * message. The room's list stays mounted beneath, so Cancel shows it as it
+ * message. The conversation's list stays mounted beneath, so Cancel shows it as it
  * was. Nothing draws until there is a query.
  */
 export function FindResults(props: FindResultsProps): ReactElement | null {
@@ -137,7 +137,7 @@ function FindResultsPanel({
         </Text>
       ) : (
         <View style={styles.note}>
-          <RoomNotice
+          <ConversationNotice
             title='Couldn’t search this channel'
             detail={results.error?.message ?? 'Something went wrong while searching.'}
             onRetry={results.error?.retryable ? results.retry : undefined}

@@ -25,7 +25,7 @@ import { smartLinkLineHeight, splitSmartLinks, type SmartLinkPart } from './smar
 
 /**
  * A body's runs of words, its lines with smart links (see `splitSmartLinks`),
- * and fenced code blocks, which the room draws as frames.
+ * and fenced code blocks, which the conversation draws as frames.
  */
 export type BodyPart = SmartLinkPart | { kind: 'code'; code: string; language: string | null };
 
@@ -39,7 +39,7 @@ const LIST_ITEM = /^\s*(?:[-+*]|\d+[.)])\s/;
 type CodeFencePart = Exclude<BodyPart, { kind: 'links' }>;
 
 /**
- * The body as the room draws it: code blocks, and the words between them
+ * The body as the conversation draws it: code blocks, and the words between them
  * with their smart link lines. A link alone is left to its card under the
  * words, so a message that is only a link keeps its plain link.
  */

@@ -8,7 +8,7 @@ import { useInitialMessageFacts } from '@/src/features/chat/v2/components/chat/c
 
 import { useIsContinuation, useRowFlow } from '../hooks/use-row-flow';
 import { useFlatHoldCopy } from '../hooks/use-flat-hold-copy';
-import { THREAD_LIST_INSET } from '../constants/room';
+import { THREAD_LIST_INSET } from '../constants/conversation';
 import { isRestyledRow, isUnreadableMessage } from '../model/row-policy';
 import { FlatMessage, type FlatMessageContentProps } from './flat-message';
 

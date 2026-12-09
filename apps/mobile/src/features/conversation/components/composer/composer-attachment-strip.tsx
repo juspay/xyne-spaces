@@ -12,7 +12,7 @@ import {
   TYPING_BAR_FIELD_PADDING_Y,
 } from '../../constants/composer';
 import { useComposerAttachmentActions } from '../../hooks/use-composer-attachment-actions';
-import { RoomAttachmentTile } from './room-attachment-tile';
+import { ComposerAttachmentTile } from './composer-attachment-tile';
 
 /** Reaches the field's edges, so the tiles scroll out under its rounded sides. */
 const STRIP_STYLE = {
@@ -33,7 +33,7 @@ const CONTENT_STYLE = {
  * words. Removing and retrying go through the composer's own attachment
  * actions; adding (and its limit) stays with the "+" tray's pickers.
  */
-function RoomAttachmentStripComponent(): ReactElement | null {
+function ComposerAttachmentStripComponent(): ReactElement | null {
   const { attachments } = useChatInputComposerState();
   const { remove, retry } = useComposerAttachmentActions();
   const scrollRef = useRef<ScrollView>(null);
@@ -58,7 +58,7 @@ function RoomAttachmentStripComponent(): ReactElement | null {
       onContentSizeChange={handleContentSizeChange}
     >
       {attachments.map(attachment => (
-        <RoomAttachmentTile
+        <ComposerAttachmentTile
           key={attachment.attachmentId}
           attachment={attachment}
           onRemove={remove}
@@ -69,5 +69,5 @@ function RoomAttachmentStripComponent(): ReactElement | null {
   );
 }
 
-export const RoomAttachmentStrip = memo(RoomAttachmentStripComponent);
-RoomAttachmentStrip.displayName = 'RoomAttachmentStrip';
+export const ComposerAttachmentStrip = memo(ComposerAttachmentStripComponent);
+ComposerAttachmentStrip.displayName = 'ComposerAttachmentStrip';

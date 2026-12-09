@@ -14,7 +14,7 @@ import {
 } from '../../constants/composer';
 import { IconButton } from '../icon-button';
 
-type RoomFormatButtonProps = {
+type ComposerFormatButtonProps = {
   config: (typeof FORMAT_BUTTONS)[number];
   activeColor: string;
   inactiveColor: string;
@@ -22,12 +22,12 @@ type RoomFormatButtonProps = {
 };
 
 /** One style in the formatting strip, in the active colour while the caret is inside it. */
-function RoomFormatButtonComponent({
+function ComposerFormatButtonComponent({
   config,
   activeColor,
   inactiveColor,
   disabled,
-}: RoomFormatButtonProps): ReactElement {
+}: ComposerFormatButtonProps): ReactElement {
   const { styleState } = useChatInputRichState();
   const { inputRef, getSelection } = useChatInputHandlers();
   const { openLinkModal } = useChatInputActions();
@@ -56,5 +56,5 @@ function RoomFormatButtonComponent({
   );
 }
 
-export const RoomFormatButton = memo(RoomFormatButtonComponent);
-RoomFormatButton.displayName = 'RoomFormatButton';
+export const ComposerFormatButton = memo(ComposerFormatButtonComponent);
+ComposerFormatButton.displayName = 'ComposerFormatButton';
