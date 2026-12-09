@@ -15,6 +15,7 @@ import {
   type FlowRunTicket,
 } from '../../components/Board/FlowRun/flowRun.utils';
 import { VIRTUAL_ROOT_ID as FLOW_VIRTUAL_ROOT_ID } from '../../components/Board/FlowPlanEditor/FlowPlanEditor.utils';
+import { readStorage, removeStorage, writeStorage } from '../../utils/safeStorage';
 
 interface StoredFlowUiState {
   selection?: string | null;
@@ -25,32 +26,6 @@ interface StoredFlowUiState {
 
 const openRunKey = (boardId: string): string => `flow-open-run-${boardId}`;
 const runUiKey = (runId: string): string => `flow-ui-${runId}`;
-
-// sessionStorage throws in private-mode/quota situations; degrade to
-// "nothing remembered".
-const readStorage = (key: string): string | null => {
-  try {
-    return sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
-};
-
-const writeStorage = (key: string, value: string): void => {
-  try {
-    sessionStorage.setItem(key, value);
-  } catch {
-    /* storage unavailable */
-  }
-};
-
-const removeStorage = (key: string): void => {
-  try {
-    sessionStorage.removeItem(key);
-  } catch {
-    /* storage unavailable */
-  }
-};
 
 interface UseFlowRunPersistenceArgs {
   isFlowBoard: boolean;
@@ -146,7 +121,7 @@ export function useFlowRunPersistence({
     if (!isFlowBoard || !filteredSingleBoardId || !selectedGraphRootTicketId) return;
     if (!runExists(selectedGraphRootTicketId)) return;
     openRunBoardIdRef.current = filteredSingleBoardId;
-    writeStorage(openRunKey(filteredSingleBoardId), selectedGraphRootTicketId);
+    writeStorage('sessionStorage', openRunKey(filteredSingleBoardId), selectedGraphRootTicketId);
   }, [isFlowBoard, filteredSingleBoardId, selectedGraphRootTicketId, runExists]);
 
   // A deliberate exit (back button / browser Back) drops `?run=` in place;
@@ -165,7 +140,7 @@ export function useFlowRunPersistence({
     if (flowTickets.length > 0 && !runExists(previousRunId)) return;
     const boardId = openRunBoardIdRef.current ?? filteredSingleBoardId ?? null;
     if (!boardId) return;
-    removeStorage(openRunKey(boardId));
+    removeStorage('sessionStorage', openRunKey(boardId));
     openRunBoardIdRef.current = null;
   }, [selectedGraphRootTicketId, flowTickets, runExists, filteredSingleBoardId]);
 
@@ -177,7 +152,7 @@ export function useFlowRunPersistence({
   useEffect(() => {
     if (!isFlowBoard || layoutView !== 'flow' || !filteredSingleBoardId) return;
     if (selectedGraphRootTicketId || runSeenThisMountRef.current) return;
-    const stored = readStorage(openRunKey(filteredSingleBoardId));
+    const stored = readStorage('sessionStorage', openRunKey(filteredSingleBoardId));
     if (!stored || !runExists(stored)) return;
     setSelectedGraphRootTicketId(stored, { replace: true });
   }, [
@@ -203,7 +178,7 @@ export function useFlowRunPersistence({
     // state the next render persists.
     setUiSaveArmedRunId(selectedGraphRootTicketId);
 
-    const raw = readStorage(runUiKey(selectedGraphRootTicketId));
+    const raw = readStorage('sessionStorage', runUiKey(selectedGraphRootTicketId));
     let stored: StoredFlowUiState | null = null;
     try {
       stored = raw ? (JSON.parse(raw) as StoredFlowUiState) : null;
@@ -281,7 +256,7 @@ export function useFlowRunPersistence({
       search: flowRunSearchQuery,
       threadTicketId: flowThreadTicket?.id ?? null,
     };
-    writeStorage(runUiKey(runId), JSON.stringify(uiState));
+    writeStorage('sessionStorage', runUiKey(runId), JSON.stringify(uiState));
   }, [
     collapsedFlowGroups,
     flowRunSearchQuery,
@@ -293,7 +268,7 @@ export function useFlowRunPersistence({
 
   const forgetRunUiState = useCallback(
     (runId: string): void => {
-      removeStorage(runUiKey(runId));
+      removeStorage('sessionStorage', runUiKey(runId));
       // Clearing storage alone would leave the in-memory guards claimed, so a
       // same-mount re-open would keep the previous visit's groups.
       if (collapseInitRunRef.current === runId) collapseInitRunRef.current = null;
