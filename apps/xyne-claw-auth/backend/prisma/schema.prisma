@@ -1856,7 +1856,7 @@ enum AgentAuditEvent {
   LLM_PRICE_UPDATED
   LLM_PRICE_DELETED
   // Messaging number links (WhatsApp). Added by migration
-  // 20261023100100_channel_number_audit_events (ALTER TYPE ADD VALUE) — kept
+  // 20261209120000_channel_number_audit_events (ALTER TYPE ADD VALUE) — kept
   // here so a fresh `prisma generate` accepts them.
   CHANNEL_NUMBER_LINKED
   CHANNEL_NUMBER_UNLINKED

@@ -20,7 +20,7 @@ import { errMsg } from "../../lib/errors.js";
 import type { ChannelPlugin, InboundAttachment, InteractiveCard, OutboundFile, AuthStateStore } from "../messaging/plugin.js";
 import { formatForWhatsApp, WHATSAPP_RESULT_SECTIONS } from "../whatsapp-shared/format.js";
 import { publishQuestionForm } from "./forms.js";
-import { parseCloudWebhook, type CloudMediaRef } from "./messages.js";
+import { parseCloudStatuses, parseCloudWebhook, type CloudMediaRef } from "./messages.js";
 import {
   GRAPH_ORIGIN,
   GRAPH_VERSION,
@@ -423,6 +423,34 @@ export const whatsappCloudPlugin: ChannelPlugin<CloudHandle, WhatsAppCloudConfig
       },
     });
     return { chatId, messageId };
+  },
+
+  /**
+   * A copy-code authentication template. Meta's send format puts the code in
+   * twice — the body parameter and the button parameter — and addresses the
+   * button as `url` at index 0 because that is what an OTP button becomes once
+   * the template is created.
+   */
+  async sendAuthCode(handle, chatId, template, code) {
+    const { messageId } = await graphPost(handle, {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: chatId,
+      type: "template",
+      template: {
+        name: template.name,
+        language: { code: template.language },
+        components: [
+          { type: "body", parameters: [{ type: "text", text: code }] },
+          { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: code }] },
+        ],
+      },
+    });
+    return { chatId, messageId };
+  },
+
+  parseStatuses(payload) {
+    return parseCloudStatuses(payload);
   },
 
   async publishForm(handle, businessAccountId) {

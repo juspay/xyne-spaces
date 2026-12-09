@@ -143,6 +143,17 @@ export interface FormMessage {
   cta: string;
 }
 
+/** What the messenger later reported about a message we sent. Accepting a
+ *  send is not delivering it: WhatsApp Cloud answers 200 and only says in a
+ *  webhook, minutes later, that the message never arrived. */
+export interface DeliveryStatus {
+  messageId: string;
+  status: "sent" | "delivered" | "read" | "failed";
+  /** The messenger's own error code and text, when it failed. */
+  errorCode?: number;
+  errorTitle?: string;
+}
+
 /** Opaque reference to a message on the messenger (for quoting / reacting). */
 export interface MessageRef {
   chatId: string;
@@ -325,6 +336,9 @@ export interface ChannelPlugin<Handle = unknown, ChannelConfig = unknown> {
    *  id, not by URL: fetching the bytes needs the account's own credentials,
    *  and the webhook can land on any pod, including one holding no handle. */
   parseInbound?(payload: unknown, account: ChannelAccount, authState: AuthStateStore): InboundMessage[];
+  /** Delivery receipts in the same verified payload: what became of messages
+   *  we sent. Optional; only number verification reads them (number-verification.ts). */
+  parseStatuses?(payload: unknown): DeliveryStatus[];
   /** Provider handshake that proves we own the endpoint (Meta's GET with
    *  hub.verify_token). Return true to echo the challenge back. */
   verifyChallenge?(account: ChannelAccount, authState: AuthStateStore, token: string): Promise<boolean>;
@@ -358,6 +372,10 @@ export interface ChannelPlugin<Handle = unknown, ChannelConfig = unknown> {
    *  it: WhatsApp Cloud refuses free-form text 24 hours after the person's
    *  last message, and a template is the one thing that still goes through. */
   sendTemplate?(handle: Handle, chatId: string, template: MessageTemplate, bodyParams: string[]): Promise<MessageRef>;
+  /** Send a one-time code through an approved authentication template (one
+   *  with a copy-code button). WhatsApp requires codes to go out this way, and
+   *  a template is delivered whether or not the person has written recently. */
+  sendAuthCode?(handle: Handle, chatId: string, template: MessageTemplate, code: string): Promise<MessageRef>;
   /** True when a send failed only because the reply window is closed, so a
    *  template is the fix rather than a retry. */
   isReplyWindowClosed?(err: unknown): boolean;

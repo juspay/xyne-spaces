@@ -3,9 +3,9 @@
  * the mapping is testable without a Meta app.
  *
  * Shape (trimmed): entry[].changes[].value.{ metadata, contacts[], messages[] }
- * Delivery receipts arrive as value.statuses[] and are ignored here.
+ * Delivery receipts arrive as value.statuses[]; parseCloudStatuses reads them.
  */
-import type { InboundMessage } from "../messaging/plugin.js";
+import type { DeliveryStatus, InboundMessage } from "../messaging/plugin.js";
 
 interface CloudContact {
   wa_id?: string;
@@ -188,6 +188,42 @@ export function parseCloudWebhook(payload: unknown): CloudInbound[] {
           ...(cardReplyId ? { cardReplyId } : {}),
           ...(formReply ? { formReply } : {}),
           ...(Number.isFinite(timestamp) ? { timestamp } : {}),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+const STATUSES = new Set<DeliveryStatus["status"]>(["sent", "delivered", "read", "failed"]);
+
+/**
+ * value.statuses[] → what became of messages we sent. Shape (trimmed):
+ * { id, status: "sent" | "delivered" | "read" | "failed", errors?: [{ code, title }] }.
+ * Anything else (unknown statuses, missing ids) is skipped, never thrown on.
+ */
+export function parseCloudStatuses(payload: unknown): DeliveryStatus[] {
+  const root = asObject(payload);
+  if (!root || root["object"] !== "whatsapp_business_account") return [];
+  const out: DeliveryStatus[] = [];
+  for (const entryRaw of asArray(root["entry"])) {
+    for (const changeRaw of asArray(asObject(entryRaw)?.["changes"])) {
+      const change = asObject(changeRaw);
+      if (change?.["field"] !== "messages") continue;
+      for (const statusRaw of asArray(asObject(change["value"])?.["statuses"])) {
+        const status = asObject(statusRaw);
+        const messageId = status?.["id"];
+        const state = status?.["status"];
+        if (typeof messageId !== "string" || !messageId || typeof state !== "string") continue;
+        if (!STATUSES.has(state as DeliveryStatus["status"])) continue;
+        const error = asObject(asArray(status?.["errors"])[0]);
+        const code = error?.["code"];
+        const title = error?.["title"] ?? error?.["message"];
+        out.push({
+          messageId,
+          status: state as DeliveryStatus["status"],
+          ...(typeof code === "number" ? { errorCode: code } : {}),
+          ...(typeof title === "string" && title ? { errorTitle: title } : {}),
         });
       }
     }

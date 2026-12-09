@@ -17,7 +17,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { getOrgId, getRequesterId } from "../../../middleware/agent-acl.js";
-import { auditNumberLink, confirmNumber, LinkError, requestNumberCode } from "../identity.js";
+import { auditNumberLink, confirmNumber, LinkError, numberCodeStatus, requestNumberCode } from "../identity.js";
 import { confirmNumberBodySchema, linkNumberBodySchema } from "../schema.js";
 import { channelOf } from "./context.js";
 import { getSurface, listIdentitiesForUser, unlinkOwnIdentity } from "../store.js";
@@ -98,6 +98,37 @@ router.post("/my-numbers", async (req: Request, res: Response) => {
       userId: caller.userId,
     });
     res.status(202).json({ success: true, verification: { expiresAt: pending.expiresAt.toISOString() } });
+  } catch (err) {
+    sendLinkError(res, err);
+  }
+});
+
+/**
+ * Where the caller's code for `phone` is: accepted, delivered, read, or failed
+ * with a reason. `waitWhile=<state>` holds the request (up to 25s) until the
+ * state moves on, so the page hears about the delivery receipt as it lands.
+ */
+router.get("/my-numbers/verification", async (req: Request, res: Response) => {
+  const caller = callerOf(req, res);
+  if (!caller) return;
+  const phone = typeof req.query["phone"] === "string" ? req.query["phone"] : "";
+  const waitWhile = typeof req.query["waitWhile"] === "string" ? req.query["waitWhile"] : undefined;
+  try {
+    const status = await numberCodeStatus({
+      plugin: channelOf(req)!,
+      orgId: caller.orgId,
+      phone,
+      userId: caller.userId,
+      ...(waitWhile ? { waitWhile } : {}),
+    });
+    res.json({
+      success: true,
+      verification: {
+        state: status.state,
+        ...(status.error ? { error: status.error } : {}),
+        ...(status.expiresAt ? { expiresAt: status.expiresAt.toISOString() } : {}),
+      },
+    });
   } catch (err) {
     sendLinkError(res, err);
   }

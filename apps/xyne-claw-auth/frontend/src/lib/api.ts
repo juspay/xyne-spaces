@@ -8662,6 +8662,32 @@ export async function requestChannelNumberCode(channel: MessagingChannelKey, pho
   return data.verification;
 }
 
+/** Where a sent code is. "accepted" means WhatsApp took it, not that it arrived;
+ *  "delivered"/"read" come from WhatsApp's receipt; "failed" carries why. */
+export type NumberCodeState = "none" | "sending" | "accepted" | "sent" | "delivered" | "read" | "failed";
+
+export interface NumberCodeStatus {
+  state: NumberCodeState;
+  error?: string;
+  expiresAt?: string;
+}
+
+/** The code's delivery status. With `waitWhile`, the server holds the request
+ *  until the state moves off that value (or ~25s pass), so no polling timer. */
+export async function getChannelNumberCodeStatus(
+  channel: MessagingChannelKey,
+  phone: string,
+  waitWhile?: NumberCodeState,
+  signal?: AbortSignal,
+): Promise<NumberCodeStatus> {
+  const query = new URLSearchParams({ phone, ...(waitWhile ? { waitWhile } : {}) });
+  const data = await request<{ success: boolean; verification: NumberCodeStatus }>(
+    `${channelBase(channel)}/my-numbers/verification?${query.toString()}`,
+    signal ? { signal } : undefined,
+  );
+  return data.verification;
+}
+
 /** Step two: the code typed back. Links the number on every channel that can see it. */
 export async function confirmChannelNumber(
   channel: MessagingChannelKey,

@@ -164,6 +164,16 @@ export const CONFIG = {
    * user gives it a stored delegation. Empty disables Spaces eval imports.
    */
   evalImportAgentId: (process.env["CLAW_EVAL_IMPORT_AGENT_ID"] ?? "").trim(),
+  /**
+   * The one WhatsApp AUTHENTICATION template (copy-code button) that number
+   * linking sends its one-time code through (number-verification.ts). Created
+   * once in WhatsApp Manager under this name and language; the env vars only
+   * exist for a deployment that had to pick another name.
+   */
+  whatsappVerificationTemplate: {
+    name: process.env["WHATSAPP_VERIFICATION_TEMPLATE_NAME"]?.trim() || "xyne_verify_code",
+    language: process.env["WHATSAPP_VERIFICATION_TEMPLATE_LANGUAGE"]?.trim() || "en_US",
+  },
   azureTtsEndpoint: (process.env["AZURE_TTS_ENDPOINT"] ?? "").replace(/\/+$/, ""),
   azureTtsApiKey: process.env["AZURE_TTS_API_KEY"] ?? "",
   azureTtsApiVersion: process.env["AZURE_TTS_API_VERSION"] ?? "",
