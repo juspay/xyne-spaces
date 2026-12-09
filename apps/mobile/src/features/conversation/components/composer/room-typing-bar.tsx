@@ -2,6 +2,7 @@ import { Plus } from 'lucide-react-native';
 import {
   memo,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
   type ReactElement,
 } from 'react';
 import {
+  AppState,
   Platform,
   View,
   type BlurEvent,
@@ -17,7 +19,7 @@ import {
 } from 'react-native';
 import type { OnChangeTextEvent } from 'react-native-enriched-html';
 import Animated, { Easing, FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
-import { KeyboardController } from 'react-native-keyboard-controller';
+import { KeyboardController, KeyboardEvents } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
@@ -213,6 +215,47 @@ type RoomFieldOwnProps = RoomFieldProps & {
 };
 
 /**
+ * The focus that opening an edit gives the field. The caret goes to the end:
+ * Android puts it back at the start once the field attaches, which also
+ * cancels the shared composer's move to the end. On Android, while no keyboard
+ * is up yet, it is asked for again once the window has focus back: a thread's
+ * hold menu is a modal still holding the window as the field takes focus, so
+ * no keyboard shows then. The retry ends when a keyboard shows or the field
+ * lets go. The bar mounts afresh for each edit, so this runs once per edit.
+ */
+function useEditOpenFocus(editCaretEnd: number | null): {
+  onFocus: () => void;
+  onBlur: () => void;
+} {
+  const { inputRef } = useChatInputHandlers();
+  const handled = useRef(false);
+  const keyboardRetry = useRef<(() => void) | null>(null);
+  const stopKeyboardRetry = useCallback((): void => {
+    keyboardRetry.current?.();
+    keyboardRetry.current = null;
+  }, []);
+  useEffect(() => stopKeyboardRetry, [stopKeyboardRetry]);
+
+  const onFocus = useCallback((): void => {
+    if (editCaretEnd === null || handled.current) return;
+    handled.current = true;
+    inputRef.current?.setSelection(editCaretEnd, editCaretEnd);
+    if (Platform.OS !== 'android' || KeyboardController.isVisible()) return;
+    const windowBack = AppState.addEventListener('focus', () => {
+      stopKeyboardRetry();
+      inputRef.current?.focus();
+    });
+    const shown = KeyboardEvents.addListener('keyboardDidShow', stopKeyboardRetry);
+    keyboardRetry.current = (): void => {
+      windowBack.remove();
+      shown.remove();
+    };
+  }, [editCaretEnd, inputRef, stopKeyboardRetry]);
+
+  return { onFocus, onBlur: stopKeyboardRetry };
+}
+
+/**
  * The field: the classic input restyled through its seams, bare inside the
  * card. Unfocused it is one line with mic / Send at its end; focused its text
  * spans the width, over a tool row that holds "+", the tools, the formatting
@@ -227,7 +270,7 @@ function RoomField({
   isOpen,
   plus,
 }: RoomFieldOwnProps): ReactElement {
-  const { inputRef } = useChatInputHandlers();
+  const { onFocus: onEditFocus, onBlur: onEditBlur } = useEditOpenFocus(editCaretEnd);
   const { isEditing, isTwinEditing } = useChatInputConversation();
   const { hasComposerContent } = useChatInputText();
   const { isLinkModalOpen } = useChatInputPanelState();
@@ -252,26 +295,19 @@ function RoomField({
   // the link tray only borrows the focus, so the strip waits for its return.
   const handleBlur = useCallback(
     (e: BlurEvent): void => {
+      onEditBlur();
       if (!isLinkModalOpen) setIsFormattingVisibleState(false);
       onBlur?.(e);
     },
-    [isLinkModalOpen, onBlur, setIsFormattingVisibleState],
+    [isLinkModalOpen, onBlur, onEditBlur, setIsFormattingVisibleState],
   );
 
-  // Android puts the caret back at the start once the field attaches, which also
-  // cancels the shared composer's move to the end, so an edit would open with
-  // the caret before its first letter. The bar mounts afresh for each edit, so
-  // this runs once per edit, on the focus that opening the edit gives the field.
-  const caretPlaced = useRef(false);
   const handleFocus = useCallback(
     (e: FocusEvent): void => {
-      if (editCaretEnd !== null && !caretPlaced.current) {
-        caretPlaced.current = true;
-        inputRef.current?.setSelection(editCaretEnd, editCaretEnd);
-      }
+      onEditFocus();
       onFocus?.(e);
     },
-    [editCaretEnd, inputRef, onFocus],
+    [onEditFocus, onFocus],
   );
 
   const handleChangeText = useCallback(
