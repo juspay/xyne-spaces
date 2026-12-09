@@ -7,16 +7,20 @@
 import { config } from '@/config/env';
 import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
+import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { spacesCanSign } from '@/claw/jwt';
+import { clawDelegationHeaders } from '@/services/clawDelegationToken';
 import { db } from '@/database/client';
 import type { Response } from 'express';
 import { randomUUID } from 'crypto';
-import { sendWebhookNotification, signWebhookPayload } from '@/apps/core/eventSubscriptionUtils';
+import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { BaseAppEvent, AppEventType } from '@/apps/types';
 import { decrypt } from '@/services/encryptionService';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { Agent } from 'undici';
+import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
 import type { CmdkAnswerContext } from '@/services/cmdkAnswer/context';
 import { externalBody, isEgressGatewayOn, sendExternal, type SealedText } from '@/services/encryption/egress';
@@ -380,20 +384,24 @@ export function getClawBaseUrl(): string {
   return config.xyneClaw.authUrl;
 }
 
-function getS2SWebhookUrl(spacesAppId: string): string {
+/**
+ * claw-auth's route for a run Spaces starts on its own (POST /webhook/automation): signed as
+ * Spaces, the run is the agent's own. Built from the same base as the automation callback URL.
+ */
+function getS2SAutomationUrl(): string {
   const url = new URL(config.xyneClaw.clawAuthCallbackUrlAutomation);
   const pathname = url.pathname.replace(/\/+$/, '');
   const webhookMarker = '/webhook';
   const webhookIndex = pathname.indexOf(webhookMarker);
   const webhookRoot =
     webhookIndex >= 0 ? pathname.slice(0, webhookIndex + webhookMarker.length) : pathname;
-  url.pathname = `${webhookRoot}/app/${encodeURIComponent(spacesAppId)}`;
+  url.pathname = `${webhookRoot}/automation`;
   return url.toString();
 }
 
-function getS2SHeaders(): Record<string, string> {
-  const s2sKey = config.xyneClaw.s2sKey;
-  return s2sKey ? { 'x-s2s-key': s2sKey } : {};
+/** Proves Spaces is calling claw-auth (signed service assertion, no shared key). */
+function clawServiceHeaders(method: string, url: string): Record<string, string> {
+  return serviceAuthHeaders('xyne-claw-auth', method, url);
 }
 
 export interface SynthesizedSpeechResult {
@@ -406,9 +414,9 @@ export async function synthesizeSpeech(payload: {
   voice?: string;
 }): Promise<SynthesizedSpeechResult> {
   const url = `${getClawBaseUrl()}/claw/api/v1/internal/tts`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getS2SHeaders() },
+    headers: { 'Content-Type': 'application/json', ...clawServiceHeaders('POST', url) },
     body: JSON.stringify({ text: payload.text, ...(payload.voice ? { voice: payload.voice } : {}) }),
   });
   if (!response.ok) {
@@ -491,11 +499,45 @@ function extractUserIdHeader(userId: string, workspaceId?: string): Record<strin
   // identity for Claw versions that canonicalize it at the auth boundary.
   // The workspace completes the compound Spaces surface identity and prevents
   // a canonicalizer from guessing a membership for a multi-workspace person.
+  // Only the signed delegation token names the user to claw-auth (it strips any
+  // inbound x-user-id); the plain headers are informational.
   return {
     'x-user-id': userId,
     'x-spaces-user-id': userId,
     ...(workspaceId ? { 'x-spaces-workspace-id': workspaceId } : {}),
+    // The delegation token is bound to the request it rides on, so clawFetch mints it.
+    [DELEGATION_FOR]: JSON.stringify({ userId, workspaceId }),
   };
+}
+
+/** Marks headers whose delegation token clawFetch mints; never sent. */
+const DELEGATION_FOR = 'x-claw-delegation-for';
+/** The DELEGATION_FOR value extractUserIdHeader writes. */
+const DelegationFor = z.object({ userId: z.string(), workspaceId: z.string().optional() });
+
+/**
+ * fetch for claw-auth calls: headers from extractUserIdHeader get a delegation
+ * token for this exact request (method, path, body), which claw-auth accepts once.
+ * Without Spaces' signing key Claw isn't called at all (fail closed).
+ */
+function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Response> {
+  if (!spacesCanSign()) {
+    return Promise.reject(new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call xyne-claw-auth'));
+  }
+  const headers = { ...((init.headers ?? {}) as Record<string, string>) };
+  const pending = headers[DELEGATION_FOR];
+  if (pending === undefined) return fetch(url, init);
+  delete headers[DELEGATION_FOR];
+  const { userId, workspaceId } = DelegationFor.parse(JSON.parse(pending));
+  const body = init.body;
+  if (body != null && typeof body !== 'string' && !(body instanceof Uint8Array)) {
+    throw new Error('[ClawAgentService] a claw-auth call with a user carries a string or byte body');
+  }
+  Object.assign(
+    headers,
+    clawDelegationHeaders(userId, { method: init.method ?? 'GET', url, body }, workspaceId)
+  );
+  return fetch(url, { ...init, headers });
 }
 
 // ============================================================================
@@ -597,6 +639,19 @@ async function runTextValue(text: string | SealedText, workspaceId: string | und
   return sealedTextValue(text, { workspaceId });
 }
 
+/** Forwarded from the browser to claw-auth: its transit key, and its device's signature approving the run. */
+const CLAW_TRANSIT_KEY_HEADER = 'x-claw-transit-key';
+const CLAW_DEVICE_SIGNATURE_HEADER = 'x-claw-device-signature';
+/** The browser's transit headers: each forwarded when it is one non-empty value. */
+const TransitRequestHeaders = z.object({
+  [CLAW_TRANSIT_KEY_HEADER]: z.string().min(1).optional().catch(undefined),
+  [CLAW_DEVICE_SIGNATURE_HEADER]: z.string().min(1).optional().catch(undefined),
+});
+/** claw-auth's `meta` event, as a transit browser needs it to open history. */
+const ClawMetaEvent = z.object({ agentSlug: z.string(), conversationId: z.string() });
+/** A transit run's citation tokens on claw-auth's `done` event. */
+const ClawCitationTokens = z.object({ citationTokens: z.array(z.string()) });
+
 /**
  * Stream a claw agent run to the provided Express Response (SSE).
  *
@@ -607,7 +662,7 @@ async function runTextValue(text: string | SealedText, workspaceId: string | und
  * un-persisted because the `done` callback never reaches us.
  */
 export async function runClawAgentStream(
-  req: { headers?: { cookie?: string }; user?: { id: string; workspaceId: string; memberId: string } },
+  req: { headers?: { cookie?: string } & Record<string, string | string[] | undefined>; user?: { id: string; workspaceId: string; memberId: string } },
   res: Response,
   request: ClawRunRequest,
   opts: {
@@ -731,19 +786,24 @@ export async function runClawAgentStream(
     if (typeof (res as any).flush === 'function') (res as any).flush();
   }
 
-  const streamHeaders = {
-    'Content-Type': 'application/json',
-    Accept: 'text/event-stream',
-    ...cookieHeader,
-    ...extractUserIdHeader(request.userId, request.spacesWorkspaceId),
-    // The token Claw calls /internal/claw/user/... with, as this user, for this run.
-    ...clawUserTokenHeader(req.user),
-  };
-  // Claw is one of our in-cluster services: called direct (never through the egress gateway, which
-  // only delivers to public https hosts), streaming as before.
-  const response = await fetch(clawAuthUrl, {
+  // Transit: deltas and tool cards then pass through here as ciphertext and markers.
+  const transitHeader = Object.fromEntries(
+    Object.entries(TransitRequestHeaders.parse(req.headers ?? {})).filter(
+      (e): e is [string, string] => e[1] !== undefined
+    )
+  );
+  const transitKey = transitHeader[CLAW_TRANSIT_KEY_HEADER];
+  const response = await clawFetch(clawAuthUrl, {
     method: 'POST',
-    headers: streamHeaders,
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...cookieHeader,
+      ...extractUserIdHeader(request.userId, request.spacesWorkspaceId),
+      ...transitHeader,
+      // The token Claw calls /internal/claw/user/... with, as this user, for this run.
+      ...clawUserTokenHeader(req.user),
+    },
     // Any sealed value goes as the value it holds (the text, while nothing is encrypted).
     body: externalBody(payload),
     ...(opts.signal ? { signal: opts.signal } : {}),
@@ -796,6 +856,11 @@ export async function runClawAgentStream(
             const eventType = currentEventType;
             if (eventType === 'meta') {
               logger.debug('[ClawAgentService] SSE meta:', parsed);
+              // A transit browser opens the conversation's history by agent and conversation.
+              const meta = transitKey ? ClawMetaEvent.safeParse(parsed).data : undefined;
+              if (meta) {
+                res.write(`data: ${JSON.stringify({ type: 'transit_meta', ...meta })}\n\n`);
+              }
             } else if (eventType === 'run') {
               res.write(
                 `data: ${JSON.stringify({
@@ -907,6 +972,8 @@ export async function runClawAgentStream(
                   ...(parsed.followUpsPending === true && { followUpsPending: true }),
                   // The turn as ordered thinking / text / tool parts.
                   ...(Array.isArray(parsed.parts) && { parts: parsed.parts }),
+                  // A transit run: the browser checks the opened answer's citations.
+                  ...ClawCitationTokens.safeParse(parsed).data,
                 })}\n\n`
               );
               if (typeof (res as any).flush === 'function') (res as any).flush();
@@ -973,7 +1040,7 @@ export async function cancelClawAgentRun(
 ): Promise<{ success: boolean; status: string; error?: string }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/run/stream/cancel`;
   try {
-    const response = await fetch(url, {
+    const response = await clawFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1067,7 +1134,7 @@ export async function listAccessibleClawAgents(req: {
   workspaceId?: string;
 }): Promise<{ success: boolean; data: AccessibleClawAgent[] }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/agents?userId=${encodeURIComponent(req.userId)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
@@ -1180,10 +1247,10 @@ export async function warmClawAgent(
   agentSlug: string
 ): Promise<void> {
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-warm/${encodeURIComponent(agentSlug)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'POST',
     headers: {
-      ...getS2SHeaders(),
+      ...clawServiceHeaders('POST', url),
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
     },
@@ -1210,9 +1277,9 @@ export async function listClawAgentModels(
   const slug = agentSlug || 'ask-ai';
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(slug)}/litellm-models`;
   try {
-    const response = await fetch(url, {
+    const response = await clawFetch(url, {
       headers: {
-        ...getS2SHeaders(),
+        ...clawServiceHeaders('GET', url),
         ...extractUserIdHeader(req.userId),
         ...extractCookieHeader(req),
       },
@@ -1344,7 +1411,7 @@ export async function listClawConversations(
       if (value) params.set(key, value);
     }
   }
-  const response = await fetch(`${getClawBaseUrl()}${path}?${params.toString()}`, {
+  const response = await clawFetch(`${getClawBaseUrl()}${path}?${params.toString()}`, {
     headers: {
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
@@ -1374,7 +1441,7 @@ export async function getClawConversationMessages(
 ): Promise<ClawMessagesResponse> {
   const slug = agentSlug || 'ask-ai';
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(slug)}/chat/${encodeURIComponent(convId)}/messages${scopeQuery(scope)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
@@ -1395,7 +1462,7 @@ export async function listClawConversationArtifacts(
   convId: string
 ): Promise<{ success: boolean; artifacts: unknown[] }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/conversation-artifacts?conversationId=${encodeURIComponent(convId)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
@@ -1416,7 +1483,7 @@ export async function getClawConversationArtifact(
   artifactId: string
 ): Promise<{ success: boolean; artifact: unknown }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/conversation-artifacts/${encodeURIComponent(artifactId)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
@@ -1437,7 +1504,7 @@ export async function clawArtifactComments(
   artifactId: string,
 ): Promise<unknown> {
   const url = `${getClawBaseUrl()}/claw/api/v1/conversation-artifacts/${encodeURIComponent(artifactId)}/comments`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     headers: { ...extractUserIdHeader(req.userId), ...extractCookieHeader(req) },
   });
   if (!response.ok) {
@@ -1454,7 +1521,7 @@ export async function addClawArtifactComment(
   payload: { body: string; anchor?: unknown },
 ): Promise<unknown> {
   const url = `${getClawBaseUrl()}/claw/api/v1/conversation-artifacts/${encodeURIComponent(artifactId)}/comments`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1478,7 +1545,7 @@ export async function resolveClawArtifactComment(
   resolved: boolean,
 ): Promise<unknown> {
   const url = `${getClawBaseUrl()}/claw/api/v1/conversation-artifacts/${encodeURIComponent(artifactId)}/comments/${encodeURIComponent(commentId)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -1501,7 +1568,7 @@ export async function updateClawConversationArtifact(
   patch: { title?: string; pinned?: boolean; status?: string }
 ): Promise<{ success: boolean; artifact: unknown }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/conversation-artifacts/${encodeURIComponent(artifactId)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -1535,7 +1602,7 @@ export async function rateClawRun(
   comment?: string | null
 ): Promise<{ success: boolean }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/runs/by-message/${encodeURIComponent(chatMessageId)}/rate`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'POST',
     headers: {
       // eslint-disable-next-line @typescript-eslint/naming-convention
@@ -1571,7 +1638,7 @@ export async function streamClawConversationLive(
   opts: { signal?: AbortSignal; scope?: ClawConversationScope } = {}
 ): Promise<void> {
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat/${encodeURIComponent(convId)}/live${scopeQuery(opts.scope)}`;
-  const upstream = await fetch(url, {
+  const upstream = await clawFetch(url, {
     headers: {
       Accept: 'text/event-stream',
       ...extractUserIdHeader(req.userId),
@@ -1613,7 +1680,7 @@ export async function deleteClawConversation(
 ): Promise<{ success: boolean; data: { deleted: number } }> {
   const slug = agentSlug || 'ask-ai';
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(slug)}/chat/${encodeURIComponent(convId)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'DELETE',
     headers: {
       ...extractUserIdHeader(req.userId),
@@ -1648,7 +1715,7 @@ export async function saveClawConversationNotes(
 }> {
   const slug = agentSlug || 'ask-ai';
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(slug)}/chat/${encodeURIComponent(convId)}/notes`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1692,7 +1759,7 @@ export async function patchClawConversation(
 }> {
   const slug = agentSlug || 'ask-ai';
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(slug)}/chat/${encodeURIComponent(convId)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -1769,7 +1836,7 @@ async function clawProjectRequest<T>(
   init: { method: string; body?: unknown },
   failure: string
 ): Promise<T> {
-  const response = await fetch(`${getClawBaseUrl()}${path}`, {
+  const response = await clawFetch(`${getClawBaseUrl()}${path}`, {
     method: init.method,
     headers: {
       ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -1945,9 +2012,9 @@ export async function getClawDebugArtifacts(
   // Qualified: bare `Response` resolves to express's in this module.
   let response: globalThis.Response;
   try {
-    response = await fetch(url, {
+    response = await clawFetch(url, {
       headers: {
-        ...getS2SHeaders(),
+        ...clawServiceHeaders('GET', url),
         ...extractUserIdHeader(req.userId),
         ...extractCookieHeader(req),
       },
@@ -2003,7 +2070,7 @@ export async function approveClawAction(
     signature: payload.signature || '',
   };
 
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -2047,7 +2114,7 @@ export async function downloadClawAttachment(
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/attachments/${attachmentId}/download`;
   logger.info(`[ClawAgentService] Downloading attachment: ${attachmentId}`);
 
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
@@ -2092,9 +2159,9 @@ export async function listS2SClawAgents(): Promise<S2SClawAgent[]> {
   const url = `${getClawBaseUrl()}/claw/api/v1/agents`;
   let res: globalThis.Response;
   try {
-    res = await fetch(url, {
+    res = await clawFetch(url, {
       method: 'GET',
-      headers: { 'Content-Type': 'application/json', ...getS2SHeaders() },
+      headers: { 'Content-Type': 'application/json', ...clawServiceHeaders('GET', url) },
       signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
@@ -2123,11 +2190,11 @@ export async function listS2SClawSkills(
   workspaceId?: string
 ): Promise<Array<{ id: string; scope: string; ownerUserId: string | null }>> {
   const url = `${getClawBaseUrl()}/claw/api/v1/skills?userId=${encodeURIComponent(userId)}`;
-  const res = await fetch(url, {
+  const res = await clawFetch(url, {
     // The pinned user scopes the list to their org.
     headers: {
       'Content-Type': 'application/json',
-      ...getS2SHeaders(),
+      ...clawServiceHeaders('GET', url),
       ...extractUserIdHeader(userId, workspaceId),
     },
     signal: AbortSignal.timeout(15_000),
@@ -2157,21 +2224,24 @@ export class ClawAgentLookupError extends Error {
  * Whether a Claw agent is published as this Spaces app. Asks claw-auth, which
  * owns the agent↔app link, via its internal by-spaces-app lookup — unfiltered by
  * visibility/org/enabled, unlike listS2SClawAgents (which would miss personal and
- * disabled agents). Authenticated with INTERNAL_S2S_KEY, the key the backend
- * shares with claw-auth (the backend is not given XYNE_CLAW_S2S_KEY).
+ * disabled agents). Authenticated with Spaces' signed service assertion.
  * Returns true/false only on a well-formed answer; every other outcome throws
  * ClawAgentLookupError. With Claw off (XYNE_CLAW_ENABLED=false: a stack with no
  * claw-auth) no app can be a Claw agent, so the answer is false without asking.
  */
 export async function isSpacesAppClawAgent(spacesAppId: string): Promise<boolean> {
   if (!config.xyneClaw.enabled) return false;
-  const key = config.internalS2sKey;
-  if (!key) throw new ClawAgentLookupError('INTERNAL_S2S_KEY is not configured');
   const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/by-spaces-app/${encodeURIComponent(spacesAppId)}`;
+  let headers: Record<string, string>;
+  try {
+    headers = clawServiceHeaders('GET', url);
+  } catch (err) {
+    throw new ClawAgentLookupError(err instanceof Error ? err.message : String(err));
+  }
   let res: globalThis.Response;
   try {
     // Above claw-auth's own DB retry budget, so a slow-but-healthy answer isn't cut off.
-    res = await fetch(url, { method: 'GET', headers: { 'x-s2s-key': key }, signal: AbortSignal.timeout(15_000) });
+    res = await clawFetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(15_000) });
   } catch (err) {
     throw new ClawAgentLookupError(`claw-auth unreachable (${err instanceof Error ? err.message : String(err)})`);
   }
@@ -2247,9 +2317,9 @@ export async function listScopedClawAgents(
   identity: ScopedClawIdentity,
 ): Promise<S2SClawAgent[]> {
   const url = `${getClawBaseUrl()}/claw/api/v1/agents?userId=${encodeURIComponent(identity.userId)}`;
-  const res = await fetch(url, {
+  const res = await clawFetch(url, {
     headers: {
-      ...getS2SHeaders(),
+      ...clawServiceHeaders('GET', url),
       ...extractUserIdHeader(identity.userId, identity.workspaceId),
       ...(identity.orgId ? { 'x-org-id': identity.orgId } : {}),
       ...(identity.cookie ? { Cookie: identity.cookie } : {}),
@@ -2312,37 +2382,28 @@ export async function runS2SClawAgent(req: S2SRunAgentRequest): Promise<S2SRunAg
 }
 
 /**
- * Sign and post one run to claw-auth's webhook.
+ * Post one run to claw-auth's /webhook/automation, signed with Spaces' service assertion.
  *
  * The half of a dispatch that does not depend on how the agent was found, so
  * the scoped and unscoped entry points share it byte for byte and can only
  * differ in which agent they resolve. `caller` only names the function in error
- * messages, so a failure says which path produced it.
+ * messages, so a failure says which path produced it. claw-auth runs it as the
+ * agent's own run (lib/agent-owned-run.ts): the agent must be added to the
+ * workspace, and no person's identity rides along.
  */
 async function dispatchClawAgent(
   req: S2SRunAgentRequest,
-  spacesAppId: string,
+  _spacesAppId: string,
   caller: string,
 ): Promise<S2SRunAgentResponse> {
-  const agent = { spacesAppId };
-  const app = await db.apps.findFirst({
-    where: {
-      id: agent.spacesAppId,
-      ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
-    },
-    select: { signingSecret: true },
-  });
-  if (!app?.signingSecret) {
-    throw new Error(
-      `[ClawAgentService] ${caller}: no app signing secret for agent "${req.agentSlug}"`
-    );
+  const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
+  if (!workspaceId) {
+    throw new Error(`[ClawAgentService] ${caller}: a workspace is required to run agent "${req.agentSlug}"`);
   }
-
-  const url = getS2SWebhookUrl(agent.spacesAppId);
+  const url = getS2SAutomationUrl();
   const sessionId = req.sessionId ?? randomUUID();
-  const task = await runTextValue(req.task, req.workspaceId ?? req.spacesWorkspaceId, 'task');
+  const task = await runTextValue(req.task, workspaceId, 'task');
   const payload = {
-    s2sKey: config.xyneClaw.s2sKey,
     sessionId,
     agentSlug: req.agentSlug,
     task,
@@ -2357,23 +2418,21 @@ async function dispatchClawAgent(
     ...(req.conversationId ? { conversationId: req.conversationId } : {}),
     ...(req.channelId ? { channelId: req.channelId } : {}),
     ...(req.context ? { context: req.context } : {}),
-    ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
+    workspaceId,
     ...(req.executionProfile ? { executionProfile: req.executionProfile } : {}),
     ...(req.sdlcContext ? { sdlcContext: req.sdlcContext } : {}),
     ...(req.allowWriteInReadOnlyJob ? { allowWriteInReadOnlyJob: true } : {}),
   };
-  const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
   if (isEgressGatewayOn() && typeof task !== 'string') {
-    // A sealed task is opened only by the egress gateway (claw-spaces target). It cannot sign
-    // the body it opens, so this run carries the S2S key alone (no X-Xyne-Signature).
+    // A sealed task is opened only by the egress gateway (claw-spaces target).
     let delivered: Awaited<ReturnType<typeof sendExternal>>;
     try {
       delivered = await sendExternal({
         operation: `claw:${caller}`,
         inCluster: true,
-        direct: { url, headers: { 'X-Source': 'XyneSpaces', ...getS2SHeaders() } },
+        direct: { url, headers: { 'X-Source': 'XyneSpaces', ...clawServiceHeaders('POST', url) } },
         body: payload,
-        ...(workspaceId ? { workspaceId } : {}),
+        workspaceId,
         timeoutMs: 30_000,
       });
     } catch (err) {
@@ -2389,18 +2448,16 @@ async function dispatchClawAgent(
     }
     return { success: true, sessionId: delivery.sessionId ?? sessionId };
   }
-  // Signed over the body as sent: a sealed value is the value it holds (the text, while nothing is encrypted).
+  // A sealed value goes as the value it holds (the text, while nothing is encrypted).
   const body = externalBody(payload);
-  const signature = signWebhookPayload(body, decrypt(app.signingSecret));
   let res: globalThis.Response;
   try {
-    res = await fetch(url, {
+    res = await clawFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Xyne-Signature': signature,
         'X-Source': 'XyneSpaces',
-        ...getS2SHeaders(),
+        ...clawServiceHeaders('POST', url),
       },
       body,
       signal: AbortSignal.timeout(30_000),
@@ -2420,6 +2477,21 @@ async function dispatchClawAgent(
   return { success: true, sessionId: json.sessionId ?? sessionId };
 }
 
+/**
+ * Revoke every Claw device and delegation of the user (logout, deactivation): their browsers'
+ * device keys stop starting runs and opening history at once (Claw's data plane, devices.rs).
+ */
+export async function revokeClawDevices(userId: string, workspaceId?: string): Promise<void> {
+  const url = `${getClawBaseUrl()}/claw/api/v1/devices/revoke`;
+  const response = await clawFetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...extractUserIdHeader(userId, workspaceId) },
+    body: JSON.stringify({ all: true }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`claw-auth devices/revoke: HTTP ${response.status}`);
+}
+
 /** Cancel a callback-driven S2S run as its durable owner. */
 export async function cancelS2SClawRun(
   sessionId: string,
@@ -2427,11 +2499,11 @@ export async function cancelS2SClawRun(
 ): Promise<{ success: boolean; status: string; error?: string }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/cancel`;
   try {
-    const response = await fetch(url, {
+    const response = await clawFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getS2SHeaders(),
+        ...clawServiceHeaders('POST', url),
         ...extractUserIdHeader(userId),
       },
       signal: AbortSignal.timeout(15_000),
@@ -2461,10 +2533,10 @@ export async function getS2SClawRunStatus(
   userId: string
 ): Promise<S2SClawRunStatus | null> {
   const url = `${getClawBaseUrl()}/claw/api/v1/runs/${encodeURIComponent(sessionId)}`;
-  const response = await fetch(url, {
+  const response = await clawFetch(url, {
     headers: {
-      ...getS2SHeaders(),
-      'x-user-id': userId,
+      ...clawServiceHeaders('GET', url),
+      ...extractUserIdHeader(userId),
     },
     signal: AbortSignal.timeout(15_000),
   });
@@ -2628,12 +2700,12 @@ async function fetchClawChatMessages(params: {
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat/${encodeURIComponent(conversationId)}/messages`;
   let res: globalThis.Response;
   try {
-    res = await fetch(url, {
+    res = await clawFetch(url, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
         ...extractUserIdHeader(userId, spacesWorkspaceId),
-        ...getS2SHeaders(),
+        ...clawServiceHeaders('GET', url),
       },
       signal: AbortSignal.timeout(15_000),
     });
@@ -2678,12 +2750,12 @@ export async function forkClawConversation(params: {
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat/${encodeURIComponent(sourceConversationId)}/fork`;
   let res: globalThis.Response;
   try {
-    res = await fetch(url, {
+    res = await clawFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...extractUserIdHeader(userId, spacesWorkspaceId),
-        ...getS2SHeaders(),
+        ...clawServiceHeaders('POST', url),
       },
       body: JSON.stringify({ targetConversationId }),
       signal: AbortSignal.timeout(30_000),
@@ -2720,7 +2792,7 @@ export async function getDailyBriefConfig(
   req: { headers?: { cookie?: string } },
   userId: string
 ): Promise<unknown> {
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/config`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/config`, {
     method: 'GET',
     headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
@@ -2738,7 +2810,7 @@ export async function saveDailyBriefConfig(
   userId: string,
   body: { enabled?: boolean; instructions?: string | null; instructionsEnabled?: boolean }
 ): Promise<unknown> {
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/config`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/config`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -2760,7 +2832,7 @@ export async function getDailyBriefSettings(
   req: { headers?: { cookie?: string } },
   userId: string
 ): Promise<unknown> {
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/settings`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/settings`, {
     method: 'GET',
     headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
@@ -2778,7 +2850,7 @@ export async function saveDailyBriefSettings(
   userId: string,
   body: { agentSlug?: string | null }
 ): Promise<{ status: number; json: unknown }> {
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/settings`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/settings`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -2796,7 +2868,7 @@ export async function getLatestDailyBrief(
   req: { headers?: { cookie?: string } },
   userId: string
 ): Promise<unknown> {
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/latest`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/latest`, {
     method: 'GET',
     headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
@@ -2818,7 +2890,7 @@ export async function getDailyBriefHistory(
     typeof limit === 'number' && Number.isFinite(limit)
       ? `?limit=${encodeURIComponent(limit)}`
       : '';
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/history${qs}`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/history${qs}`, {
     method: 'GET',
     headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
@@ -2837,7 +2909,7 @@ export async function getDailyBriefDates(
   limit?: number
 ): Promise<unknown> {
   const qs = typeof limit === 'number' && Number.isFinite(limit) ? `?limit=${encodeURIComponent(limit)}` : '';
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/dates${qs}`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/dates${qs}`, {
     method: 'GET',
     headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
@@ -2853,7 +2925,7 @@ export async function getDailyBriefByDate(
   userId: string,
   date: string
 ): Promise<{ status: number; json: unknown }> {
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/by-date/${encodeURIComponent(date)}`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/by-date/${encodeURIComponent(date)}`, {
     method: 'GET',
     headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
@@ -2866,7 +2938,7 @@ export async function postDailyBriefSwitched(
   userId: string,
   source: string
 ): Promise<number> {
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/switched`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/switched`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
     body: JSON.stringify({ source }),
@@ -2892,7 +2964,7 @@ export async function regenerateDailyBriefStream(
     'X-Accel-Buffering': 'no',
   });
 
-  const response = await fetch(`${DAILY_BRIEF_BASE()}/regenerate`, {
+  const response = await clawFetch(`${DAILY_BRIEF_BASE()}/regenerate`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

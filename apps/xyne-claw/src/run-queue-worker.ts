@@ -8,7 +8,6 @@ import {
   currentOwnerPod,
   fenceSession,
   inspectOwner,
-  refreshOwnership,
   releaseOwnership,
   registerOwnedSession,
   unregisterOwnedSession,
@@ -19,7 +18,7 @@ import { startRunControlSubscriber } from "./run-control.js";
 import { RUN_TIMED_OUT, maxRunMs, raceRunDeadline } from "./run-deadline.js";
 import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
-import { SERVER, isAllowedCallbackUrl } from "./config.js";
+import { isAllowedCallbackUrl } from "./config.js";
 import {
   activeAutomationRuns,
   automationConcurrencyLimit,
@@ -35,6 +34,7 @@ import {
   overHighWater,
   underLowWater,
 } from "./pressure.js";
+import { clawAuthHeaders } from "./run-credentials.js";
 
 const clog = createLogger("run-queue-worker");
 
@@ -75,7 +75,7 @@ export async function postProgressLabel(payload: InternalRunPayload, toolLabel: 
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+      ...clawAuthHeaders("POST", dest, payload.sessionToken),
     },
     body: JSON.stringify({
       sessionId,

@@ -6,6 +6,7 @@ WORKDIR /repo
 
 # Manifests + lockfile first so the install layer caches independently of source.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches ./patches
 COPY packages/shared/package.json           packages/shared/
 COPY packages/spec/package.json        packages/spec/
 COPY packages/transform/package.json        packages/transform/
@@ -34,6 +35,10 @@ RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --fi
 # Prisma client (schema only — cheap layer, changes rarely)
 COPY apps/backend/prisma apps/backend/prisma
 RUN pnpm --filter xyne-spaces-backend exec prisma generate
+
+# Claw transit's browser side, imported by relative path (and the citation sanitizer it uses).
+COPY packages/xyne-claw-shared/browser packages/xyne-claw-shared/browser
+COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shared/src/citation-sanitizer.ts
 
 # Copy source code LAST to maximize caching
 COPY apps/dashboard apps/dashboard

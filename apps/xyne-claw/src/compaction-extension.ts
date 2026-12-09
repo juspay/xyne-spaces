@@ -24,6 +24,7 @@
 
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { compact, estimateTokens } from "@earendil-works/pi-coding-agent";
+import { refTokenAdjustment } from "./data-plane.js";
 import { buildJevCompaction } from "./xor-compaction.js";
 import { recordJudgeOutcome } from "./judge-trace.js";
 import { optEnabled } from "./optimizations.js";
@@ -73,7 +74,7 @@ function keptTail(branchEntries: Entry[], firstKeptEntryId: string | undefined):
   for (let i = idx; i < branchEntries.length; i++) {
     const e = branchEntries[i];
     if (e?.type === "message" && e.message) {
-      tokens += estimateTokens(e.message as Parameters<typeof estimateTokens>[0]);
+      tokens += estimateTokens(e.message as Parameters<typeof estimateTokens>[0]) + refTokenAdjustment(e.message);
       messages.push(e.message);
     }
   }

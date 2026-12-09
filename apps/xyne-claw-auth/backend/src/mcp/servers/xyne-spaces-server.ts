@@ -2,7 +2,9 @@
  * Xyne Spaces MCP server — standalone process spawned by the xyne-spaces adapter.
  *
  * Communicates with the parent (xyne-claw-auth runner) via stdio using the MCP protocol.
- * Reads XYNE_SPACES_URL and XYNE_SPACES_TOKEN from environment variables.
+ * Reads XYNE_SPACES_URL and its credential from environment variables: XYNE_SPACES_TOKEN (a
+ * user's session or an app token), or XYNE_SPACES_AGENT_TOKEN (the run's agent acting for its
+ * user, adapters/xyne-spaces.ts; then the only credential, xyne-spaces-client.ts).
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -13,14 +15,15 @@ import { applySpacesCallAuth } from "../spaces-call-auth.js";
 
 const url = process.env["XYNE_SPACES_URL"];
 const token = process.env["XYNE_SPACES_TOKEN"];
+const agentToken = process.env["XYNE_SPACES_AGENT_TOKEN"];
 const userId = process.env["XYNE_USER_ID"] ?? "";
 // "app" → run is an agent's app user (token is the app token; tools use the
 // /api/apps/* routes). "user" → real user session (token is the session JWT;
 // tools use /api/query). Default "user" preserves existing behaviour.
 const authMode: "user" | "app" = process.env["XYNE_SPACES_AUTH_MODE"] === "app" ? "app" : "user";
 
-if (!url || !token) {
-  process.stderr.write("xyne-spaces-server: XYNE_SPACES_URL and XYNE_SPACES_TOKEN must be set\n");
+if (!url || (!token && !agentToken)) {
+  process.stderr.write("xyne-spaces-server: XYNE_SPACES_URL and XYNE_SPACES_TOKEN (or XYNE_SPACES_AGENT_TOKEN) must be set\n");
   process.exit(1);
 }
 

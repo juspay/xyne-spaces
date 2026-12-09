@@ -1165,6 +1165,8 @@ export const mutatorContracts = {
       type: z.nativeEnum(MessageType),
       attachmentIds: z.array(z.string()).optional(),
       entityLinkContext: entityLinkContextSchema.optional(),
+      /** Server-only: the sender's Claw run approval (claw/runApproval.ts); not stored with the message. */
+      clawRunApproval: z.string().max(4096).optional(),
     }),
   }),
 
@@ -1778,6 +1780,8 @@ export const mutatorContracts = {
       messageId: z.string(),
       childConversationId: z.string().optional(),
       attachmentIds: z.array(z.string()).optional(),
+      /** Server-only: the sender's Claw run approval (claw/runApproval.ts); not stored with the message. */
+      clawRunApproval: z.string().max(4096).optional(),
     }),
   }),
 
@@ -2343,6 +2347,27 @@ export const mutatorContracts = {
       description: unreadableString(z.string().trim()).nullable().optional(),
       status: sdlcTrackStatusSchema.optional(),
       icon: sdlcIconNameSchema.nullable().optional(),
+      timestamp: z.number(),
+    }),
+  }),
+
+  /** A comment on a hub item. Its body is plaintext: sdlc_item_comments has no sealed column. */
+  'sdlcItemComment.add': defineRequestContract({
+    schema: z.object({
+      id: z.string(),
+      entityType: z.string().min(1),
+      entityId: z.string().min(1),
+      body: z.string().min(1),
+      anchorQuote: z.string().optional(),
+      anchorSelector: z.string().optional(),
+      timestamp: z.number(),
+    }),
+  }),
+
+  'sdlcItemComment.setResolved': defineRequestContract({
+    schema: z.object({
+      commentId: z.string(),
+      resolved: z.boolean(),
       timestamp: z.number(),
     }),
   }),

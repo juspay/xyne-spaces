@@ -1,5 +1,6 @@
 // TODO(claw-enc): move to the claw encryption service
 // Interim canvas routes. No /decrypt route: hub knowledge and the twin decrypt in-process.
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { asyncHandler, badRequest, HttpError } from "../lib/http.js";
 import { createLogger } from "../logger.js";
@@ -18,13 +19,23 @@ const log = createLogger("canvas-internal");
 const SECTION_ACTIONS: ReadonlySet<string> = new Set(["replace_section", "insert_section", "remove_section"]);
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
+/** A secret only this process and the xyne-spaces MCP children it spawns know (adapters/xyne-spaces.ts). */
+const LOOPBACK_SECRET = randomBytes(32).toString("base64url");
+export function canvasLoopbackSecret(): string {
+  return LOOPBACK_SECRET;
+}
+
 /**
- * Only the MCP child this pod spawns may call. The Istio sidecar forwards inbound traffic from
- * 127.0.0.6, so an exact loopback match also refuses other pods and the edge.
+ * Only the xyne-spaces MCP child this pod spawns may call: from loopback (the Istio sidecar
+ * forwards inbound traffic from 127.0.0.6, so an exact match also refuses other pods and the
+ * edge), carrying this process's loopback secret, which other MCP children never get.
  */
 export function requireLoopback(req: Request, res: Response, next: NextFunction): void {
   const addr = req.socket.remoteAddress;
-  if (addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1") {
+  const loopback = addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+  const given = Buffer.from(String(req.headers["x-claw-canvas-secret"] ?? ""));
+  const want = Buffer.from(LOOPBACK_SECRET);
+  if (loopback && given.length === want.length && timingSafeEqual(given, want)) {
     next();
     return;
   }

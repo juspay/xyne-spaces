@@ -5,6 +5,7 @@
  * usage-unknown, never estimated.
  */
 
+import { serviceAuthHeaders, serviceSigningConfigured } from "./service-assertion.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { streamSimple, type Api, type AssistantMessage, type Context, type Model, type SimpleStreamOptions } from "@earendil-works/pi-ai";
@@ -235,9 +236,10 @@ let overflowed = 0;
 type Sender = (events: LlmCallEvent[]) => Promise<void>;
 
 const postToAuth: Sender = async (events) => {
-  const res = await fetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/llm-usage`, {
+  const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/llm-usage`;
+  const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}) },
+    headers: { "Content-Type": "application/json", ...(serviceSigningConfigured() ? serviceAuthHeaders("POST", url) : {}) },
     body: JSON.stringify({ events }),
     signal: AbortSignal.timeout(10_000),
   });

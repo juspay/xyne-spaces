@@ -213,7 +213,7 @@ export async function deleteConversationMessage(
       select: { url: true, thumbnailUrl: true },
     });
 
-    const deleteResult = await deleteConversationMessageTx(messageId);
+    const deleteResult = await deleteConversationMessageTx(messageId, actorUserId);
 
     if (deleteResult.mutated) {
       for (const attachment of attachments) {

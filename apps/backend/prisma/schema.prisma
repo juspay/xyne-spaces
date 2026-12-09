@@ -5609,3 +5609,19 @@ model AgentProactivityXorQuestion {
   @@map("agent_proactivity_xor_questions")
   @@schema("non_zero")
 }
+
+// A Claw user id (claw-auth's users.id) and the person (org member) it belongs to, so
+// Spaces' first-passkey vouch can name it (claw/passkeyVouch.ts). Bound once, by claw-auth
+// on that person's own fresh session; never moved. Person-level, not workspace-scoped.
+// Server-only (non_zero).
+model ClawUserBinding {
+  clawUserId   String   @id
+  orgMemberId  String
+  orgId        String
+  spacesUserId String // the Spaces user the binding was made as
+  createdAt    DateTime @default(now())
+
+  @@index([orgMemberId])
+  @@map("claw_user_bindings")
+  @@schema("non_zero")
+}

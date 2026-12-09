@@ -1880,9 +1880,8 @@ MANDATORY OUTPUT CONTRACT:
       // call creator) is a trusted system sequence, not the acting requester
       // adding arbitrary participants — that requester may just be someone the
       // recording was shared with, who isn't yet a participant on this
-      // brand-new canvas. Run it as an interactive transaction so it bypasses
-      // the per-request tenant ACL (CanvasParticipantsACL.canCreate would
-      // otherwise deny the second insert since the requester isn't a
+      // brand-new canvas. It runs as a service actor (CanvasParticipantsACL.canCreate
+      // would otherwise deny the second insert since the requester isn't a
       // participant yet); regular canvas access after this stays ACL-gated.
       let accessMode = 'private access';
       ({ accessMode } = await createDetailedSummaryCanvasTx(prisma, canvasId, title, channelId, workspaceId, createdByUserId, now, callId, conversationId, mentionedUserIds, options, accessMode, callCreatorUserId));

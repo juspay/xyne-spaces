@@ -12,6 +12,7 @@ import type {
   GenerateKeyInput,
   GenerateStorageKeyInput,
   OpenFileChunksInput,
+  OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
   ProvisionEntityResult,
   SealEventInput,
@@ -165,6 +166,10 @@ const provider: EncryptionProvider = {
 
   async openFileChunksForTransit(_input: OpenFileChunksInput): Promise<FileChunksResult> {
     return unsupported('openFileChunksForTransit');
+  },
+
+  async decryptFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
+    return unsupported('decryptFileChunks');
   },
 
 

@@ -60,7 +60,9 @@ export async function resolveWorkspaceIdFromModel(
   const row = await asSystem(
     [model as TableName],
     'foreign-key-only resolution: row may legitimately belong to a workspace other than the ambient one',
-    () => delegate.findUnique({ where, select: { workspaceId: true } }),
+    // Awaited inside: a Prisma query starts when awaited, so returning it unawaited runs it outside
+    // the system scope.
+    async () => await delegate.findUnique({ where, select: { workspaceId: true } }),
   );
   if (!row?.workspaceId) {
     // Signal an un-backfilled/missing parent before throwing, so it's visible even if a

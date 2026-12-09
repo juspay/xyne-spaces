@@ -1,9 +1,12 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
+import { platformProviderConfig, holdDataPlaneRun, requireRun, withDataPlaneRun } from "../data-plane.js";
+import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Router, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { advertiseRunOwner, currentOwnerPod, isFencedSession, withdrawRunOwner } from "../run-ownership.js";
 import {
   decideRunControl,
@@ -11,13 +14,11 @@ import {
   registerRunControlApplier,
   type RunControlMessage,
 } from "../run-control.js";
-import { buildPublishReviewRoomTool } from "../pr-review-room.js";
 import {
   runTask,
   pushAttachment,
   pushInvocation,
   pushDebugProgress,
-  applyCopilotProxyIfNeeded,
   ProviderStallError,
   ProviderRefusalError,
   RunHandoffError,
@@ -56,9 +57,8 @@ import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
 import { isSafeId } from "../safe-id.js";
-import { sanitizeCitations } from "../citation-sanitizer.js";
 import { TurnParts } from "../turn-parts.js";
-import { validateS2SKey } from "../middleware/auth.js";
+import { requireClawAuthService } from "../middleware/auth.js";
 import { transientProviderCallback } from "../transient-provider-callback.js";
 import { loadMcpToolsForUser,
   searchDeploymentTools,
@@ -72,7 +72,6 @@ import {
   trustedSdlcToolBindings,
 } from "xyne-claw-shared";
 import { loadCustomTools } from "../custom-tools.js";
-import { buildCopilotTool } from "../copilot.js";
 import { beginJudgeRun, judgeRunSummary } from "../judge-trace.js";
 
 function judgeCallbackFields(): { judge?: { backend: string; calls: number; failed: number; compactionCalls: number } } {
@@ -96,6 +95,28 @@ import {
   type InternalRunPayload,
   type RunExecutionState,
 } from "../run-execution.js";
+import { reportUndeclaredBodyKeys, validate } from "./schema/common.js";
+import {
+  chainJudgeSchema,
+  clearSessionSchema,
+  cloneSessionSchema,
+  generateOutputFormatSchema,
+  generatePromptSchema,
+  generateRoutingCardSchema,
+  internalRunPayloadSchema,
+  providerProbeSchema,
+  runSessionParamsSchema,
+  suggestToolsSchema,
+  type ChainJudgeBody,
+  type ClearSessionBody,
+  type CloneSessionBody,
+  type GenerateOutputFormatBody,
+  type GeneratePromptBody,
+  type GenerateRoutingCardBody,
+  type ProviderProbeBody,
+  type RunSessionParams,
+  type SuggestToolsBody,
+} from "./schema/run.js";
 import {
   buildVerifiedResponseTool,
   SUBMIT_RESPONSE_SYSTEM_INSTRUCTION,
@@ -110,7 +131,7 @@ import {
   type StructuredOutputRef,
 } from "../agent-model-settings.js";
 import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
-import { generateRoutingCard, type RoutingCardInput } from "../routing-card.js";
+import { generateRoutingCard } from "../routing-card.js";
 import {
   asFollowUpPendingQuestion,
   buildFollowUpGenerationEndEvent,
@@ -125,8 +146,6 @@ import {
 import {
   buildSubagentTools,
   withoutBuiltinSubagents,
-  loadContext7Tools,
-  type SkillTrigger,
 } from "../subagent-tools.js";
 import { createChildTaskRegistry } from "../child-tasks.js";
 import { childRunIdFor } from "../debug/index.js";
@@ -159,7 +178,6 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   parseToolsConfig,
   resolveAgentToolsConfig,
-  COPILOT_SYSTEM_INSTRUCTION,
   getRepoConfigsFor,
   getSandboxSession,
   probeSession,
@@ -172,8 +190,9 @@ import {
   isReadOnlyJob as isScheduledOrAutomationRun,
   type SetupStep,
 } from "xyne-claw-shared";
-import { SERVER, PATHS, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
-import { judgeChainContinuation } from "../chain-judge.js";
+import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
+import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
+import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
 import { buildMemorySearchTool } from "../memory-search.js";
 import { buildMemoryWriteTool } from "../memory-write.js";
@@ -196,35 +215,27 @@ import {
   createWorkspace,
   deleteWorkspace,
   isAllowedCwd,
-  writeWorkspaceTextFiles,
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
-import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExistsAnywhere } from "../session-store.js";
+import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
 import { gcsUploadResultMarker, gcsDownloadResultMarker } from "../storage.js";
 import { takeLlmCitations } from "xyne-claw-shared";
 import { ingestAttachments } from "../attachment-ingest.js";
-import { restoreConversationAttachments, saveConversationAttachments } from "../attachment-carry.js";
 import { metric } from "../metrics.js";
-import { decidePlanTracking, isShortFollowUp, readPreviousAgentReply } from "../plan-gate.js";
+import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
 import { producedNothingVisible, runWithProviderFallback } from "../provider-fallback.js";
 import { isDraining } from "../drain.js";
 import {
   buildDesignSystemPromptInjection,
-  parseTaskCommand,
+  taskCommandNamed,
   resolveTaskCommandMode,
 } from "../task-commands.js";
 import { createLogger } from "../logger.js";
 import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
-import { buildXorPrReviewTool } from "../xor-pr-review.js";
-import { xorEnabled } from "../xor.js";
-import {
-  buildPrefetchBlock,
-  prefetchEnabled,
-  startPrefetchExtraction,
-  type ExecutableTool,
-} from "../prefetch.js";
-import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, renderProvidedAnswerContext } from "../answer-context.js";
+import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
+import { clawAuthHeaders } from "../run-credentials.js";
+import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
 
 const clog = createLogger("run");
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -290,6 +301,7 @@ export function finishActiveRun(sessionId: string, activeRun: ActiveRunControl):
   if (activeRun.handoffCapTimer) clearTimeout(activeRun.handoffCapTimer);
   if (activeRun.gracefulInterruptSummaryTimer) clearTimeout(activeRun.gracefulInterruptSummaryTimer);
   activeRuns.delete(sessionId);
+  releaseRunScopeToken(sessionId);
 }
 const configuredSseReconnectGraceMs = Number(process.env["SSE_RECONNECT_GRACE_MS"] ?? 180_000);
 const SSE_RECONNECT_GRACE_MS = Number.isFinite(configuredSseReconnectGraceMs) && configuredSseReconnectGraceMs >= 0
@@ -552,11 +564,40 @@ function toWorkspaceContextPath(input: string): string {
   return cleaned.join("/");
 }
 
-router.post("/run", validateS2SKey, async (req, res: Response) => {
+/**
+ * What internalRunPayloadSchema guarantees once validate() has run: the same
+ * payload, with the four fields the schema requires narrowed to present. Kept
+ * in InternalRunPayload's dialect rather than z.infer's, because zod renders
+ * optionals as `T | undefined` which exactOptionalPropertyTypes rejects.
+ */
+type ValidatedRunPayload = InternalRunPayload &
+  Required<Pick<InternalRunPayload, "userId" | "task" | "sessionId" | "sessionToken">>;
+
+/**
+ * 503 before any parsing, so a draining pod stays retryable rather than
+ * answering 400 to a body it was never going to run.
+ */
+function refuseWhileDraining(_req: Request, res: Response, next: NextFunction): void {
   if (isDraining()) {
     res.status(503).json({ success: false, error: "xyne-claw is draining" });
     return;
   }
+  next();
+}
+
+/**
+ * POST /run — claw-auth starts a run here.
+ *
+ * The two middlewares before the handler do the shape checking that used to be
+ * written by hand at the top of this function: reportUndeclaredBodyKeys logs
+ * body keys the schema has not declared yet, then validate rejects a malformed
+ * body with a 400 naming the field. The shapes live in schema/run.ts.
+ *
+ * What deliberately stayed here: the cwd check below. isAllowedCwd reads
+ * XYNE_CLAW_ALLOWED_CWD_ROOTS when the request arrives, so it cannot be
+ * expressed as a static schema rule.
+ */
+router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclaredBodyKeys(internalRunPayloadSchema, "run"), validate({ body: internalRunPayloadSchema }), async (req, res: Response) => {
 
   const {
     userId,
@@ -585,7 +626,7 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
     progressUrl,
     attachments,
     recordingRefs,
-    contextFiles,
+    savedFiles,
     additionalInstructions,
     researchContext,
     customSubagents,
@@ -593,6 +634,7 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
     delegationMode,
     sessionId: providedSessionId,
     sessionToken,
+    encryptionScopeToken,
     ticketIds,
     canvasIds,
     callIds,
@@ -612,7 +654,7 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
     awakening,
     generateFollowUpSuggestions: shouldGenerateFollowUpSuggestions,
     agentHandoff,
-  } = req.body as InternalRunPayload;
+  } = req.body as ValidatedRunPayload;
 
   const experiment = normalizeExperimentContext(rawExperiment);
   beginJudgeRun();
@@ -623,93 +665,16 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
   // (claw-auth mints a fresh UUID, so this won't be the `<exec>:step_0` id).
   clog.info(`[run] AUTODBG /run received: eventType=${eventType} sessionId=${providedSessionId} agent=${agentSlug} hasCallbackUrl=${!!callbackUrl} hasProviderConfigs=${!!providerConfigs} conv=${conversationId ?? ""}`);
 
-  if (!userId || typeof userId !== "string" || userId.trim().length === 0) {
-    res.status(400).json({ success: false, error: "userId is required" });
-    return;
-  }
-
-  if (!task || typeof task !== "string" || task.trim().length === 0) {
-    res
-      .status(400)
-      .json({
-        success: false,
-        error: "task is required and must be a non-empty string",
-      });
-    return;
-  }
-
   // A task command is already an explicit execution contract. Do not route it
   // through the generic plan-mode approval turn, which would replace the
   // original `/command ...` task with an "Execute this approved plan" prompt.
-  const effectiveMode = resolveTaskCommandMode(task, mode);
+  const effectiveMode = resolveTaskCommandMode(RunEncryption.parse(req.body).dataPlane?.task?.command, mode);
 
-  if (
-    !providedSessionId ||
-    typeof providedSessionId !== "string" ||
-    providedSessionId.trim().length === 0
-  ) {
-    res
-      .status(400)
-      .json({
-        success: false,
-        error: "sessionId is required (must be minted by claw-auth)",
-      });
-    return;
-  }
-  if (
-    !sessionToken ||
-    typeof sessionToken !== "string" ||
-    sessionToken.trim().length === 0
-  ) {
-    res
-      .status(400)
-      .json({
-        success: false,
-        error: "sessionToken is required (must be minted by claw-auth)",
-      });
-    return;
-  }
+  // sessionId, conversationId, agentSlug and idempotencyKey are charset-guarded
+  // by `safeId` in internalRunPayloadSchema, which delegates to the same
+  // isSafeId used here before.
+  const sessionId = providedSessionId;
 
-  const sessionId = providedSessionId.trim();
-
-  // These three flow into path.join(...) for workspaces/sessions (and rm -rf
-  // on cleanup) plus the result-callback URL path — reject anything that
-  // isn't a plain opaque id before any of that machinery sees it.
-  if (!isSafeId(sessionId)) {
-    res
-      .status(400)
-      .json({ success: false, error: "sessionId has invalid format" });
-    return;
-  }
-  if (
-    conversationId !== undefined &&
-    (typeof conversationId !== "string" || !isSafeId(conversationId))
-  ) {
-    res
-      .status(400)
-      .json({ success: false, error: "conversationId has invalid format" });
-    return;
-  }
-  if (
-    agentSlug !== undefined &&
-    (typeof agentSlug !== "string" || !isSafeId(agentSlug))
-  ) {
-    res
-      .status(400)
-      .json({ success: false, error: "agentSlug has invalid format" });
-    return;
-  }
-  // idempotencyKey becomes a GCS object name (claw-results/<key>.json) — same
-  // charset guard as the other ids.
-  if (
-    idempotencyKey !== undefined &&
-    (typeof idempotencyKey !== "string" || !isSafeId(idempotencyKey))
-  ) {
-    res
-      .status(400)
-      .json({ success: false, error: "idempotencyKey has invalid format" });
-    return;
-  }
   // cwd becomes the agent working dir and the attachment write root — never
   // accept a path outside the workspaces root / configured allowlist
   // (XYNE_CLAW_ALLOWED_CWD_ROOTS). See isAllowedCwd in workspace.ts.
@@ -738,6 +703,15 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
         success: false,
         error: "sessionToken does not match userId/sessionId",
       });
+    return;
+  }
+  // The encryption scope claw-auth signed for this run must name this run and user too,
+  // so one run can never carry (and use) another's.
+  if (
+    encryptionScopeToken !== undefined &&
+    !holdRunScopeToken(sessionId, userId.trim(), RunEncryption.parse(req.body).encryptionScopeToken ?? "")
+  ) {
+    res.status(400).json({ success: false, error: "encryptionScopeToken does not match userId/sessionId" });
     return;
   }
 
@@ -846,7 +820,7 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
       progressUrl,
       attachments,
       recordingRefs,
-      contextFiles,
+      savedFiles,
       additionalInstructions,
       researchContext,
       customSubagents,
@@ -872,10 +846,13 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
       typeof callbackUrl === "string" ? callbackUrl : undefined,
       awakening,
       agentHandoff,
-    ).finally(() => {
+    ).catch((err) => {
+      clog.error(`[run] detached run failed to start (sessionId=${sessionId}): ${err instanceof Error ? err.message : String(err)}`);
+    }).finally(() => {
       if (activeRun.handoffCapTimer) clearTimeout(activeRun.handoffCapTimer);
       if (activeRun.gracefulInterruptSummaryTimer) clearTimeout(activeRun.gracefulInterruptSummaryTimer);
       activeRuns.delete(sessionId);
+      releaseRunScopeToken(sessionId);
       void withdrawRunOwner(sessionId, runOwnerToken);
     });
     return;
@@ -971,7 +948,7 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
         emitter,
         attachments,
         recordingRefs,
-        contextFiles,
+        savedFiles,
         additionalInstructions,
         researchContext,
         customSubagents,
@@ -1011,6 +988,7 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
       if (activeRun.handoffCapTimer) clearTimeout(activeRun.handoffCapTimer);
       if (activeRun.gracefulInterruptSummaryTimer) clearTimeout(activeRun.gracefulInterruptSummaryTimer);
       activeRuns.delete(sessionId);
+      releaseRunScopeToken(sessionId);
       void withdrawRunOwner(sessionId, runOwnerToken);
       // Backstop: processTask has several silent-return paths (most notably
       // SessionLockedError — another pod owns this run and suppresses the
@@ -1179,15 +1157,6 @@ function makeSseProgressEmitter(initialRes: Response, sessionId: string): SsePro
     plan: (sid, todos: Todo[]) => write({ event: "plan", seq: next(), sessionId: sid, todos }),
     pr: (sid, pr: Record<string, unknown>) => write({ event: "pr", seq: next(), sessionId: sid, pr }),
     uiWidget: (sid, widget: UiWidget) => write({ event: "ui-widget", seq: next(), sessionId: sid, widget }),
-    streamChunk: (sid, payload) => {
-      const partId = payload.partId ? { partId: payload.partId } : {};
-      if (payload.reasoningDelta !== undefined) {
-        write({ event: "reasoning", seq: next(), sessionId: sid, reasoningDelta: payload.reasoningDelta, ...partId });
-      }
-      if (payload.textDelta !== undefined) {
-        write({ event: "delta", seq: next(), sessionId: sid, textDelta: payload.textDelta, ...partId });
-      }
-    },
     debugProgress: (sid, event) => write({ event: "debug", seq: next(), sessionId: sid, debugEvent: event }),
     progressLabel: (sid, toolLabel, meta?: ClawStreamMeta) => write({
       event: "progress-label",
@@ -1221,17 +1190,15 @@ function makeSseProgressEmitter(initialRes: Response, sessionId: string): SsePro
 // resume: `buildSandboxStoreKey(userId, conversationId, agentSlug)` →
 // `<conversationId>_<agentSlug>`. S2S-only; claw-auth calls this when a user
 // types `/clear`. Idempotent — deleting a non-existent session is a no-op.
-router.post("/clear-session", validateS2SKey, async (req, res: Response) => {
-  const { userId, conversationId, agentSlug } = (req.body ?? {}) as {
-    userId?: string;
-    conversationId?: string;
-    agentSlug?: string;
-  };
-  if (!conversationId || typeof conversationId !== "string") {
-    res.status(400).json({ success: false, error: "conversationId is required" });
-    return;
-  }
+router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(clearSessionSchema, "clear-session"), validate({ body: clearSessionSchema }), async (req, res: Response) => {
+  const { userId, conversationId, agentSlug } = req.body as ClearSessionBody;
   const sessionKey = buildSandboxStoreKey(userId, conversationId, agentSlug) ?? conversationId;
+  // NOT redundant with clearSessionSchema, and must not be removed: this guards
+  // the DERIVED key, which is what reaches path.join and then a recursive rm in
+  // deleteSession. The schema cannot stand in for it — isSafeId's 128-char cap
+  // applies to the composite, and buildSandboxStoreKey trims and sanitizes its
+  // inputs, so checking the fields would be both looser and stricter than this
+  // in ways that break callers. See routes/schema/run.ts.
   if (!isSafeId(sessionKey)) {
     res.status(400).json({ success: false, error: "resolved session key has invalid format" });
     return;
@@ -1246,12 +1213,8 @@ router.post("/clear-session", validateS2SKey, async (req, res: Response) => {
   }
 });
 
-router.post("/run/:sessionId/interrupt-with-reply", validateS2SKey, async (req, res: Response) => {
-  const { sessionId } = req.params as { sessionId?: string };
-  if (!sessionId) {
-    res.status(400).json({ success: false, error: "sessionId is required" });
-    return;
-  }
+router.post("/run/:sessionId/interrupt-with-reply", requireClawAuthService, validate({ params: runSessionParamsSchema }), async (req, res: Response) => {
+  const { sessionId } = req.params as RunSessionParams;
 
   const callerUserId = req.headers["x-user-id"];
   const active = activeRuns.get(sessionId);
@@ -1317,12 +1280,8 @@ function applyGracefulInterrupt(sessionId: string, active: ActiveRunControl): vo
   });
 }
 
-router.post("/run/:sessionId/cancel", validateS2SKey, async (req, res: Response) => {
-  const { sessionId } = req.params as { sessionId?: string };
-  if (!sessionId) {
-    res.status(400).json({ success: false, error: "sessionId is required" });
-    return;
-  }
+router.post("/run/:sessionId/cancel", requireClawAuthService, validate({ params: runSessionParamsSchema }), async (req, res: Response) => {
+  const { sessionId } = req.params as RunSessionParams;
 
   const active = activeRuns.get(sessionId);
   if (!active) {
@@ -1399,38 +1358,32 @@ registerRunControlApplier((msg: RunControlMessage): boolean => {
 // branched session BEFORE /run dispatches so the regenerate / edit-user turn
 // runs on a sibling subtree rather than appending to the original history.
 //
-// Body: { sourceConversationId, targetConversationId, branchMode? }
+/** The encryption fields of a run payload, which claw-auth adds. */
+const RunEncryption = z.object({
+  encryptionScopeToken: z.string().min(1).optional(),
+  dataPlane: z.object({ task: z.object({ command: z.string().optional() }).optional() }).optional(),
+}).catch({});
+
+// Body: { sourceConversationId, targetConversationId, branchMode?, encryptionTransferToken? }
 //   branchMode = "lastUser"       → regenerate (default)
 //   branchMode = "beforeLastUser" → edit-user
-router.post("/clone-session", validateS2SKey, async (req, res: Response) => {
-  const { sourceConversationId, targetConversationId } = req.body as {
-    sourceConversationId?: string;
-    targetConversationId?: string;
-    branchMode?: "lastUser" | "beforeLastUser" | "full";
-  };
-  const branchMode = (req.body as { branchMode?: "lastUser" | "beforeLastUser" | "full" }).branchMode ?? "lastUser";
-
-  if (!sourceConversationId || typeof sourceConversationId !== "string") {
-    res.status(400).json({ success: false, error: "sourceConversationId is required" });
-    return;
-  }
-  if (!targetConversationId || typeof targetConversationId !== "string") {
-    res.status(400).json({ success: false, error: "targetConversationId is required" });
-    return;
-  }
-  if (!isSafeId(sourceConversationId)) {
-    res.status(400).json({ success: false, error: "sourceConversationId has invalid format" });
-    return;
-  }
-  if (!isSafeId(targetConversationId)) {
-    res.status(400).json({ success: false, error: "targetConversationId has invalid format" });
-    return;
-  }
+// Both ids go straight into sessionDir() → path.join(sessionsRoot(), id), and
+// from there into cp(sourceDir, targetDir, { recursive: true }) and
+// rename(). branchSession has no containment check of its own (unlike
+// sessionExistsAnywhere), so `safeId` in cloneSessionSchema — no dots, no
+// separators — is what keeps both paths inside the sessions root.
+router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(cloneSessionSchema, "clone-session"), validate({ body: cloneSessionSchema }), async (req, res: Response) => {
+  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken } =
+    req.body as CloneSessionBody;
+  const branchMode = requestedBranchMode ?? "lastUser";
 
   try {
     const targetExisted = branchMode === "full" && (await sessionExistsAnywhere(targetConversationId));
-    const success = await branchSession(sourceConversationId, targetConversationId, branchMode);
-    res.json({ success, targetExisted });
+    const success = await branchSession(sourceConversationId, targetConversationId, branchMode, encryptionTransferToken);
+    // With a transfer token claw-auth copies the references the history points at (refs/copy).
+    // `refs` (even none) tells claw-auth to copy: the history's references, and the saved results with their names.
+    const copy = success && encryptionTransferToken && !targetExisted;
+    res.json({ success, targetExisted, ...(copy ? { refs: await sessionRefIds(targetConversationId) } : {}) });
   } catch (err) {
     clog.error(
       `[clone-session] ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
@@ -1493,7 +1446,17 @@ export function abortTelemetry(
   };
 }
 
-export async function processTask(
+/**
+ * Run a task bound to its data-plane run (data-plane.ts): claimed by this pod first, ended
+ * after. Throws when the run can't be claimed (another pod holds it, or the data plane is
+ * down), before any of the task runs.
+ */
+export async function processTask(...args: Parameters<typeof processBoundTask>): Promise<void> {
+  const [sessionId, sessionToken] = args;
+  return withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args));
+}
+
+async function processBoundTask(
   sessionId: string,
   sessionToken: string,
   userId: string,
@@ -1539,7 +1502,8 @@ export async function processTask(
   recordingRefs:
     | Array<{ attachmentId: string; fileName: string; mimeType: string; fileSize: number }>
     | undefined,
-  contextFiles: Array<{ path: string; content: string }> | undefined,
+  /** What the user attached, as saved-result names at the data plane (claw-auth saved them). */
+  savedFiles: string[] | undefined,
   additionalInstructions: string | undefined,
   researchContext:
     | {
@@ -1587,13 +1551,8 @@ export async function processTask(
   execution?: RunExecutionState,
 ): Promise<void> {
   // Answer from Context: retrieve once before the only turn, then answer with no
-  // tools (see answer-context.ts). It replaces prefetch, whose id hints it makes moot.
+  // tools (see answer-context.ts).
   const answerFromContext = answerFromContextEnabled(agentConfig);
-  // Started here so the extractor overlaps session restore + MCP listing;
-  // awaited once the tool palette exists. Never rejects (see prefetch.ts).
-  const prefetchSpecPromise = prefetchEnabled(agentConfig) && !answerFromContext
-    ? withUsageScope({ runId: sessionId, userId, agentSlug, conversationId, ticketId: ticketIds?.[0] }, () => startPrefetchExtraction(task))
-    : null;
   let mcpCleanup: (() => Promise<void>) | undefined;
   // Absolute paths of raw recordings staged into a CALLER-OWNED cwd. Ephemeral
   // workspaces are deleted whole in the finally, but a persistent cwd survives
@@ -1768,18 +1727,19 @@ export async function processTask(
       !isDailyBrief &&
       !isProactivity;
     const planGatePreviousReply =
-      planGateEligible && isShortFollowUp(task)
-        ? readPreviousAgentReply(
+      planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
+        ? previousAgentReply(
             sessionDir(
               buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ??
                 piSessionConversationId ??
                 conversationId ??
                 "",
             ),
+            sessionId,
           )
-        : undefined;
+        : Promise.resolve(undefined);
     const planGateDecision = planGateEligible
-      ? decidePlanTracking(task, agentConfig, {}, planGatePreviousReply).catch(() => null)
+      ? planGatePreviousReply.then((previous) => decidePlanTracking(task, agentConfig, {}, previous)).catch(() => null)
       : Promise.resolve(null);
 
     // Key the workspace by the CONVERSATION, not the run.
@@ -1843,77 +1803,21 @@ export async function processTask(
     // Parse command contracts before attachment ingestion. /record-skill keeps
     // the raw recording for a fixed-command sandbox analyzer rather than
     // spending ffmpeg CPU in the long-lived claw pod.
-    const taskCommand = parseTaskCommand(task);
+    const taskCommand = taskCommandNamed(requireRun().task?.command);
     const recordSkillCommand = taskCommand?.command === "/record-skill";
+    // Only images and videos come as attachments: images for the model, a video for
+    // /record-skill's sandbox. Everything else the user attached was converted and sealed by
+    // claw-auth and is at the data plane by name (savedFiles); nothing of it is written here.
     const {
       derivedContextFiles,
-      pdfBuffers: pdfBuffersByName,
-      xlsxBuffers: xlsxBuffersByName,
       videoKeyframes,
       videoBuffers: videoBuffersByName,
       imageAttachments,
-      textAttachments,
-      xlsxAttachments,
-      pdfAttachments,
-      docxAttachments,
-      pptxAttachments,
-      htmlAttachments,
       videoAttachments,
     } = await ingestAttachments(attachments, log, { deferVideoProcessing: recordSkillCommand });
+    const dropped = derivedContextFiles.filter((f) => !f.path.endsWith(".video.md")).length;
+    if (dropped > 0) log(`Attachments other than images and videos dropped: ${dropped} (claw-auth converts them)`);
 
-    const mergedContextFiles = [
-      ...(contextFiles ?? []),
-      ...derivedContextFiles,
-      ...(recordSkillCommand
-        ? (recordingRefs ?? []).map((recording) => ({
-            path: `${recording.fileName}.video.md`,
-            content:
-              `# Recording: ${recording.fileName}\n\n` +
-              `This ${recording.fileSize}-byte recording is registered for the sandbox-backed ` +
-              `\`analyze-skill-recording\` tool.\n`,
-          }))
-        : []),
-    ];
-
-    const carryKey = !requestCwd ? workspaceStoreKey : undefined;
-    const earlierAttachments = carryKey
-      ? await restoreConversationAttachments(carryKey, workspaceDir, log)
-      : { available: [], restored: [] };
-
-    if (mergedContextFiles.length > 0) {
-      const written = await writeWorkspaceTextFiles(
-        workspaceDir,
-        mergedContextFiles,
-      );
-      log(`Attached context files written: ${written.length}`);
-    }
-    // Drop the raw PDF bytes next to the extracted markdown — keeps
-    // fill-pdf-form / inspect-pdf-form able to open the actual PDF off disk.
-    // Path mirrors the markdown: `.context/<originalFileName>` (no extra suffix).
-    if (pdfBuffersByName.length > 0) {
-      const writtenBin = await writeWorkspaceBinaryFiles(
-        workspaceDir,
-        pdfBuffersByName.map((p) => ({ path: p.fileName, data: p.buf })),
-      );
-      log(`Raw PDF originals kept: ${writtenBin.length}`);
-    }
-    if (xlsxBuffersByName.length > 0) {
-      const writtenXlsx = await writeWorkspaceBinaryFiles(
-        workspaceDir,
-        xlsxBuffersByName.map((x) => ({ path: x.fileName, data: x.buf })),
-      );
-      log(`Raw XLSX originals kept: ${writtenXlsx.length}`);
-    }
-    const thisTurnAttachmentPaths = [
-      ...derivedContextFiles.map((f) => toWorkspaceContextPath(f.path)),
-      ...pdfBuffersByName.map((p) => toWorkspaceContextPath(p.fileName)),
-      ...xlsxBuffersByName.map((x) => toWorkspaceContextPath(x.fileName)),
-    ];
-    if (carryKey && thisTurnAttachmentPaths.length > 0) {
-      void saveConversationAttachments(carryKey, workspaceDir, thisTurnAttachmentPaths, log)
-        .then((saved) => log(`Attachments kept for later turns: ${saved}/${thisTurnAttachmentPaths.length}`))
-        .catch((err: unknown) => logErr("Saving attachments for later turns failed", err));
-    }
     // /record-skill only: retain the raw recording in the ephemeral run
     // workspace until analyze-skill-recording copies it into this
     // conversation's sandbox. The workspace is deleted by normal run cleanup.
@@ -1949,7 +1853,7 @@ export async function processTask(
     } = mcpLoaded.value;
     mcpGetAttachments = getMcpAttachments;
     // Expose the MCP-layer pendingActions getter to the catch handler so
-    // copilot-mode respond-to-user terminations can still recover signed
+    // terminal-tool (submit-response) terminations can still recover signed
     // write-tool actions. See the hoisted `mcpGetPendingActions` declaration
     // near the top of this function for the full bug context.
     mcpGetPendingActions = getPendingActions;
@@ -1969,8 +1873,8 @@ export async function processTask(
     if (channelId) meta["channelId"] = channelId;
     if (conversationId) meta["conversationId"] = conversationId;
     else meta["sandboxConversationId"] = sessionId;
-    // Root of this run's spilled tool-result / attachment files, so sandbox-copy-in can forward a whole MCP result file into a sandbox (contextPath).
-    meta["contextRoot"] = join(mcpOutputDir, ".context");
+    // Where spaces-fetch-attachment saves its files (persistAttachmentFile → workspaceDir/.context), so sandbox-copy-in can copy one in by name (attachment).
+    meta["contextRoot"] = join(workspaceDir, ".context");
     if (taskCommand) meta["taskCommand"] = taskCommand.command;
     if (recordingFiles.length > 0) {
       // Server-authored metadata consumed only by analyze-skill-recording. The
@@ -2079,39 +1983,10 @@ export async function processTask(
       }
     }
 
-    // Parent agent's provider config — looked up from user's provider credentials.
-    // We also reuse it to drive custom:create-ppt so PPT generation uses the
-    // same user credential/model instead of shared env keys.
-    const parentProviderConfig =
-      provider === "copilot" || provider === "claude" || provider === "codex" || provider === "litellm"
-        ? providerConfigs?.[provider]
-        : undefined;
 
-    // Resolve the run's provider ONCE (copilot proxy + base-URL defaulting) so
-    // tools that make their own LLM call (create-ppt's slide-JSON generation)
-    // inherit the agent's configured model via context.providerConfig instead
-    // of a hardcoded fallback. Passed to loadCustomTools below.
-    let runtimeProviderConfig:
-      | { provider: string; baseUrl?: string; apiKey: string; model: string; authType?: string }
-      | undefined;
-    if (provider && parentProviderConfig?.apiKey) {
-      const resolved =
-        provider === "copilot"
-          ? await applyCopilotProxyIfNeeded(provider, parentProviderConfig)
-          : parentProviderConfig;
-      runtimeProviderConfig = {
-        provider,
-        baseUrl:
-          resolved?.baseUrl ??
-          (provider === "claude" ? "https://api.anthropic.com" : "https://api.openai.com/v1"),
-        apiKey: resolved?.apiKey ?? parentProviderConfig.apiKey,
-        model: resolved?.model ?? parentProviderConfig.model,
-        ...(provider === "claude"
-          ? { authType: resolved?.authType ?? parentProviderConfig.authType ?? "api_key" }
-          : {}),
-      };
-      log(`Tool provider resolved: provider=${provider} model=${runtimeProviderConfig.model}`);
-    }
+    // The run's provider config (its apiKey is a credential handle for the data plane).
+    const parentProviderConfig =
+      provider === "claude" || provider === "codex" || provider === "litellm" ? providerConfigs?.[provider] : undefined;
 
     // NOTE: Google + Microsoft no longer fetch/inject an OAuth token here. They
     // run as claw-auth-hosted stdio MCP connectors (type "google"/"microsoft"),
@@ -2130,20 +2005,16 @@ export async function processTask(
       progressEmitter
         ? async (widget: UiWidget) => progressEmitter.uiWidget(sessionId, widget)
         : undefined;
-    customToolsResult = loadCustomTools(
-      effectiveConfig,
-      meta,
-      (att) => pushAttachment(progressUrl, sessionId, att),
+    customToolsResult = loadCustomTools(effectiveConfig, meta, {
+      onAttachment: (att) => pushAttachment(progressUrl, sessionId, att),
       researchContext,
-      progressUrlForCustom,
+      progressUrl: progressUrlForCustom,
       sessionId,
-      SERVER.s2sKey,
       sessionToken,
-      undefined,
-      runtimeProviderConfig,
-      emitUiWidgetForCustom,
-      [...forcedTaskCommandTools],
-    );
+      providerConfig: platformProviderConfig(),
+      emitUiWidget: emitUiWidgetForCustom,
+      forcedCustomSlugs: [...forcedTaskCommandTools],
+    });
     const {
       tools: customToolDefs,
       getAttachments,
@@ -2151,13 +2022,6 @@ export async function processTask(
       getPendingActions: getCustomPendingActions,
       getPendingResponses,
     } = customToolsResult;
-
-    // Load context7/playwright MCP tool groups (stdio transport, cached).
-    // Playwright doesn't get its own subagent — its tools are spliced into the
-    // sandbox subagent's palette via bonusToolsBySubagent below.
-    // Answer from Context mounts no tools, so it never waits on Context7: a pod whose last load
-    // failed retries it on the next run, and a load that times out holds that run for a minute.
-    const context7Group = answerFromContext ? null : await loadContext7Tools();
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
     const rawTriggers =
@@ -2292,14 +2156,11 @@ export async function processTask(
     const kbHoistedTools = kbGroup ? kbGroup.tools : [];
 
     // Combine all MCP groups and build subagent wrappers (also wraps matching custom tools like sandbox)
-    const allGroups = [
-      ...mcpGroupsWithoutKb,
-      ...(context7Group ? [context7Group] : []),
-    ];
+    const allGroups = mcpGroupsWithoutKb;
     // Parent agent's provider — used as default for subagents that don't have an override
     const subagentsFollowParent = subagentProviderMode === "parent";
     const parentProvider =
-      subagentsFollowParent && provider && (["copilot", "claude", "codex"] as readonly string[]).includes(provider)
+      subagentsFollowParent && provider && (["claude", "codex"] as readonly string[]).includes(provider)
         ? provider
         : "spaces";
     // NOTE: the "sandbox" subagent was removed (2026-06-14). Sandbox tools now
@@ -2441,11 +2302,6 @@ export async function processTask(
       ? withoutBuiltinSubagents(builtSubagentTools)
       : builtSubagentTools;
 
-    directTools.push(buildPublishReviewRoomTool(sessionId));
-    // Rule-by-rule review of the branch's changes against a review skill, with the
-    // classifier; every rule check is a judge trace in the debug panel.
-    if (xorEnabled()) directTools.push(buildXorPrReviewTool(meta, skills ?? []));
-
     let fastMetaTools: ToolDefinition[] = [];
 
     // Parent-direct mount for ALL sandbox tools (source = "custom:sandbox",
@@ -2477,7 +2333,7 @@ export async function processTask(
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+          ...clawAuthHeaders("POST", progressUrl),
         },
         body: JSON.stringify({
           sessionId,
@@ -2545,23 +2401,11 @@ export async function processTask(
       if (userName) calleeMeta["userName"] = userName;
       if (userEmail) calleeMeta["userEmail"] = userEmail;
       calleeMeta["agentSlug"] = spec.slug;
-      calleeMeta["contextRoot"] = join(mcpOutputDir, ".context");
+      calleeMeta["contextRoot"] = join(workspaceDir, ".context");
       if (channelId) calleeMeta["channelId"] = channelId;
       if (conversationId) calleeMeta["conversationId"] = conversationId;
       if (eventType) calleeMeta["eventType"] = eventType;
       if (scheduledJobId) calleeMeta["scheduledJobId"] = scheduledJobId;
-      const calleeToolProvider = spec.provider;
-      const calleeToolProviderConfig = calleeToolProvider ? spec.providerConfigs?.[calleeToolProvider] : undefined;
-      const calleeProviderConfigForTools =
-        calleeToolProvider && calleeToolProviderConfig
-          ? {
-              provider: calleeToolProvider,
-              apiKey: calleeToolProviderConfig.apiKey,
-              model: calleeToolProviderConfig.model,
-              ...(calleeToolProviderConfig.baseUrl ? { baseUrl: calleeToolProviderConfig.baseUrl } : {}),
-              ...(calleeToolProviderConfig.authType ? { authType: calleeToolProviderConfig.authType } : {}),
-            }
-          : runtimeProviderConfig;
 
       const calleeMcp = await loadMcpToolsForUser(
         sessionId,
@@ -2579,27 +2423,20 @@ export async function processTask(
         userId,
       );
       try {
-        const calleeCustom = loadCustomTools(
-          calleeConfig,
-          calleeMeta,
-          (att) => pushAttachment(progressUrl, sessionId, att),
+        const calleeCustom = loadCustomTools(calleeConfig, calleeMeta, {
+          onAttachment: (att) => pushAttachment(progressUrl, sessionId, att),
           researchContext,
-          progressUrlForCustom,
+          progressUrl: progressUrlForCustom,
           sessionId,
-          SERVER.s2sKey,
-          calleeSessionToken,
-          undefined,
-          calleeProviderConfigForTools,
-          emitUiWidgetForCustom,
-        );
+          sessionToken: calleeSessionToken,
+          providerConfig: platformProviderConfig(),
+          emitUiWidget: emitUiWidgetForCustom,
+        });
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
-        const calleeGroups = [
-          ...calleeGroupsWithoutKb,
-          ...(context7Group ? [context7Group] : []),
-        ];
+        const calleeGroups = calleeGroupsWithoutKb;
         const calleeProvider =
-          spec.provider && (["copilot", "claude", "codex"] as readonly string[]).includes(spec.provider)
+          spec.provider && (["claude", "codex"] as readonly string[]).includes(spec.provider)
             ? spec.provider
             : "spaces";
         const calleeDirectPickSuffixes = calleeToolsConfig?.direct ?? [];
@@ -2852,16 +2689,15 @@ export async function processTask(
     const hydrateOrchestratorCallee = async (calleeSlug: string): Promise<CallableAgentSpec> => {
       const caller = agentSlug?.trim();
       if (!caller) throw new Error("caller agent slug is required for orchestrator delegation");
+      // The user and run come from this run's token, which clawAuthHeaders sends.
       const qs = new URLSearchParams({
         caller,
         callee: calleeSlug,
-        userId,
-        sessionId,
       });
       const res = await fetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, {
         method: "GET",
         headers: {
-          ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+          ...clawAuthHeaders("GET", `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, sessionToken),
         },
         signal: AbortSignal.timeout(30_000),
       });
@@ -2913,7 +2749,7 @@ export async function processTask(
     ].map((tool) => tool.name));
 
     let allTools = [
-      ...subagentTools, // spaces, bitbucket, grafana, deepwiki, context7
+      ...subagentTools, // spaces, bitbucket, grafana, deepwiki
       ...fastMetaTools, // search-tools/load-tools in fast mode only
       ...fastCatalogCandidateItems.map((item) => item.tool), // narrowed after all standard filters, dormant until load-tools activates them
       ...callableAgentTools, // A2A governed full-agent delegation tools
@@ -3165,27 +3001,9 @@ export async function processTask(
     }
 
 
-    // Inject copilot respond-to-user tool if provider is copilot.
-    // Defence-in-depth: also require an actual copilot config. Without this
-    // guard, a caller dispatching `provider="copilot"` without copilot creds
-    // (the historical webhook resolver bug — see claw-auth/routes/webhook.ts)
-    // would land in copilot mode while the LLM actually fell through to
-    // LiteLLM. That mismatch forced thinking on a Claude Sonnet that
-    // doesn't separate thinking blocks, leaking visible reasoning to users.
-    // `&& !isPlanMode`: plan mode owns turn termination via propose-plan, so it
-    // is mutually exclusive with the other terminal-delivery channels. Gating at
-    // the definition keeps tools, prompt notes, and callbacks all consistent.
-    // When auto (isPlanMode false) this is a no-op — behavior is unchanged.
-    const isCopilot = provider === "copilot" && !!parentProviderConfig?.apiKey && !isPlanMode && !isDailyBrief;
+
     const effectiveModel = parentProviderConfig?.model ?? LITELLM.model;
-    log(
-      `provider=${provider ?? "spaces"} isCopilot=${isCopilot} model=${effectiveModel}`,
-    );
-    if (isCopilot) {
-      const copilotTool = buildCopilotTool(getPendingResponses, abortRun);
-      allTools.push(copilotTool);
-      log("Copilot mode — injected respond-to-user tool");
-    }
+    log(`provider=${provider ?? "spaces"} model=${effectiveModel}`);
 
     if (agentSlug && memoryEnabled) {
       allTools.push(buildMemorySearchTool(agentSlug, userId, sessionId, memoryBankId));
@@ -3202,15 +3020,10 @@ export async function processTask(
     // verifyResponses: opt-in per agent. The agent delivers its final answer
     // via the submit-response tool, which verifies the draft against gathered
     // evidence before posting (single-run equivalent of the /goal audit pass).
-    // Scoped to non-copilot: copilot already owns delivery via respond-to-user,
-    // and stacking two terminal delivery tools would confuse the model.
     // `evidenceRef.getDigest` is wired by agent.ts once the session exists.
     // Per-agent model settings + structured output (agentConfig.modelSettings /
     // agentConfig.outputFormat). Structured output is mutually exclusive with
-    // the other terminal delivery channels: copilot owns delivery via
-    // respond-to-user, and verifyResponses owns it via submit-response — when
-    // outputFormat is set it wins over verifyResponses and is skipped in
-    // copilot mode.
+    // verifyResponses' submit-response delivery: when outputFormat is set it wins.
     const modelSettings = parseModelSettings(agentConfig);
     if (modelSettings) {
       log(`Per-agent modelSettings: ${JSON.stringify(modelSettings)}`);
@@ -3222,13 +3035,8 @@ export async function processTask(
         : agentConfig,
     );
     const structuredOutputRef: StructuredOutputRef = {};
-    const structuredOutputActive = !!outputFormat && !isCopilot && !isPlanMode && !isDailyBrief;
+    const structuredOutputActive = !!outputFormat && !isPlanMode && !isDailyBrief;
     requiresStructuredDelivery = structuredOutputActive;
-    if (outputFormat && isCopilot) {
-      log(
-        "outputFormat configured but provider is copilot — structured output skipped (respond-to-user owns delivery)",
-      );
-    }
     if (structuredOutputActive && outputFormat) {
       allTools.push(buildSubmitResultTool(outputFormat, structuredOutputRef));
       log(
@@ -3274,7 +3082,7 @@ export async function processTask(
       !isPlanMode &&
       !isDailyBrief;
     const evidenceRef: EvidenceRef = {};
-    if (verifyResponses && !isCopilot) {
+    if (verifyResponses) {
       const rawCriteria = agentConfig?.["verifyResponseCriteria"];
       const verifyResponseCriteria =
         typeof rawCriteria === "string" && rawCriteria.trim() ? rawCriteria.trim() : undefined;
@@ -3315,13 +3123,15 @@ export async function processTask(
       // prose can cite them, regardless of which agent executes it.
       isDailyBrief;
     if (autoToolCitations) log("autoToolCitations enabled — generic [clf-…] tokens on all tool results");
+    // MCP results are tokenized at the data plane, which holds them (mcp.ts).
+    requireRun().autoCite = autoToolCitations;
 
     // suggest-goal tool: opt-in per agent. When the agent's config has
     // `suggestGoal: true`, the worker can call this tool to propose a /goal
     // loop. The suggestion is surfaced as a one-click button in the Spaces
     // thread (rendered by claw-auth webhook.ts based on pendingGoalSuggestion
     // on the result payload). Only the latest call wins. The collector
-    // variable is hoisted at the top of the handler so the copilot-mode
+    // variable is hoisted at the top of the handler so the terminal-tool
     // catch branch can also forward it.
     const suggestGoalEnabled = agentConfig?.["suggestGoal"] === true;
     if (suggestGoalEnabled) {
@@ -3944,94 +3754,33 @@ export async function processTask(
         : sandboxPrimer;
     }
 
-    // Surface every derived context file to the agent — without this, files
-    // written under .context/ (xlsx/pdf/docx/pptx → <name>.md, html in place)
-    // are invisible: the LLM sees only the user's free-text turn and replies
-    // "I don't see any attachment". Each entry shows the ORIGINAL filename
-    // plus the path the agent's read tool should use. EVERY type that
-    // ingestAttachments converts must be listed below — docx/pptx/html were
-    // converted and written but never advertised here, which is how a working
-    // .docx conversion still produced "I don't see any attachment".
-    // Advertise the SAME sanitized path that writeWorkspaceTextFiles actually
-    // wrote. sanitizeRelativePath replaces every char outside [a-zA-Z0-9._-]
-    // with "_", so "Juspay ecomm Issues Log.xlsx" lands at
-    // ".context/Juspay_ecomm_Issues_Log.xlsx.md". Previously we showed the agent
-    // the RAW filename (spaces/specials intact), so its first read hit a
-    // nonexistent path and it had to guess the sanitization — which fails
-    // outright for names with parens/&/commas/etc. Run the same sanitizer here
-    // (toWorkspaceContextPath, which also prepends ".context/") so the path the
-    // agent is told matches the file on disk exactly.
-    const attachmentEntries: Array<{ label: string; path: string }> = [
-      ...textAttachments.map((a) => ({
-        label: `${a.fileName} (${a.mimeType || "application/octet-stream"})`,
-        path: toWorkspaceContextPath(a.fileName),
-      })),
-      ...xlsxAttachments.map((a) => ({
-        label: `${a.fileName} (xlsx, extracted to markdown; original workbook at \`${toWorkspaceContextPath(a.fileName)}\`)`,
-        path: toWorkspaceContextPath(`${a.fileName}.md`),
-      })),
-      ...pdfAttachments.map((a) => ({
-        label: `${a.fileName} (pdf, text-extracted to markdown; original PDF at \`${toWorkspaceContextPath(a.fileName)}\`)`,
-        path: toWorkspaceContextPath(`${a.fileName}.md`),
-      })),
-      ...docxAttachments.map((a) => ({
-        label: `${a.fileName} (docx, extracted to markdown)`,
-        path: toWorkspaceContextPath(`${a.fileName}.md`),
-      })),
-      ...pptxAttachments.map((a) => ({
-        label: `${a.fileName} (pptx, extracted to markdown)`,
-        path: toWorkspaceContextPath(`${a.fileName}.md`),
-      })),
-      // html converts in place — its MD_CONVERTERS suffix is "", so the derived
-      // file keeps the original filename rather than gaining a ".md".
-      ...htmlAttachments.map((a) => ({
-        label: `${a.fileName} (html, converted to markdown)`,
-        path: toWorkspaceContextPath(a.fileName),
-      })),
-      ...videoAttachments.map((a) => ({
-        label: recordSkillCommand
-          ? `${a.fileName} (screen recording; analyze with analyze-skill-recording)`
-          : `${a.fileName} (video, sampled to a visual narrative)`,
-        path: toWorkspaceContextPath(`${a.fileName}.video.md`),
-      })),
-      ...(recordSkillCommand ? (recordingRefs ?? []).map((recording) => ({
-        label: `${recording.fileName} (screen recording, ${Math.ceil(recording.fileSize / 1024 / 1024)} MB; analyze with analyze-skill-recording)`,
-        path: toWorkspaceContextPath(`${recording.fileName}.video.md`),
-      })) : []),
+    // What the user attached: saved results at the data plane (claw-auth saved them by name),
+    // read and searched with the saved-result tools. Without this list the model sees only the
+    // user's text and replies "I don't see any attachment".
+    const videoEntries = [
+      ...videoAttachments.map((a) =>
+        recordSkillCommand ? `${a.fileName} (screen recording; analyze with analyze-skill-recording)` : `${a.fileName} (video; not supported)`,
+      ),
+      ...(recordSkillCommand
+        ? (recordingRefs ?? []).map(
+            (recording) => `${recording.fileName} (screen recording, ${Math.ceil(recording.fileSize / 1024 / 1024)} MB; analyze with analyze-skill-recording)`,
+          )
+        : []),
     ];
-    const thisTurnPaths = new Set(attachmentEntries.map((e) => e.path));
-    const earlierFiles = earlierAttachments.available
-      .filter((p) => !thisTurnPaths.has(p) && !thisTurnAttachmentPaths.includes(p))
-      .slice(0, 50);
-    if (earlierFiles.length > 0) {
-      const earlierContext = [
-        "## Files From Earlier In This Conversation",
-        ...earlierFiles.map((p) => `- \`${p}\``),
-        "These were attached in earlier turns and are still on disk at these paths.",
-      ].join("\n");
-      fullContext = fullContext ? `${fullContext}\n\n${earlierContext}` : earlierContext;
-    }
-    if (attachmentEntries.length > 0) {
+    if ((savedFiles?.length ?? 0) > 0 || videoEntries.length > 0) {
       const attachmentContext = [
         "## Attached Files",
-        // e.path already includes the ".context/" prefix — show it verbatim.
-        ...attachmentEntries.map((e) => `- ${e.label} → \`${e.path}\``),
-        "These files were uploaded with the user's message. Read them at the EXACT path shown (do not alter it) before responding.",
+        ...(savedFiles ?? []).map((name) => `- \`${name}\``),
+        ...videoEntries.map((v) => `- ${v}`),
+        `The files above were attached with the user's message and are saved results: read them with ${SAVED_RESULT_READ} (by the exact name shown) or search them with ${SAVED_RESULT_GREP} before responding.`,
+        `Files attached earlier in this conversation are saved results too: ${SAVED_RESULT_GREP} with no names searches them all.`,
       ].join("\n");
-      fullContext = fullContext
-        ? `${fullContext}\n\n${attachmentContext}`
-        : attachmentContext;
+      fullContext = fullContext ? `${fullContext}\n\n${attachmentContext}` : attachmentContext;
     }
 
-    // Inject copilot system instructions
-    if (isCopilot) {
-      // COPILOT_SYSTEM_INSTRUCTION imported at top
-      const copilotNote = `\n\n${COPILOT_SYSTEM_INSTRUCTION}`;
-      fullContext = fullContext ? `${fullContext}${copilotNote}` : copilotNote;
-    }
     // Tell verifyResponses agents to deliver via submit-response (the tool was
-    // injected above). Mutually exclusive with copilot mode by construction.
-    if (verifyResponses && !isCopilot) {
+    // injected above).
+    if (verifyResponses) {
       const note = `\n\n${SUBMIT_RESPONSE_SYSTEM_INSTRUCTION}`;
       fullContext = fullContext ? `${fullContext}${note}` : note;
     }
@@ -4086,33 +3835,6 @@ export async function processTask(
       log(`[answer-context] scope=${scope} sources=${sections.length} chars=${block.length} in ${Date.now() - retrieveStartedAt}ms`);
     }
 
-    // Resolve the prefetch spec now that the tool palette is final: the
-    // resolvers ARE the agent's own Spaces tools, invoked through the same
-    // `execute` closure the model would use, so ACL and permissions come along
-    // for free and there is no second auth path to keep in sync.
-    if (prefetchSpecPromise) {
-      const prefetchStartedAt = Date.now();
-      try {
-        const block = await buildPrefetchBlock({
-          spec: await prefetchSpecPromise,
-          tools: allTools as unknown as ExecutableTool[],
-          identity: {
-            userId,
-            ...(userName ? { userName } : {}),
-            ...(userEmail ? { userEmail } : {}),
-          },
-        });
-        if (block) {
-          fullContext = fullContext ? `${fullContext}\n\n${block}` : block;
-          log(`[prefetch] attached ${block.length} chars in ${Date.now() - prefetchStartedAt}ms`);
-        }
-      } catch (err) {
-        // Belt-and-braces: prefetch.ts already swallows everything, but a
-        // prefetch failure must never be the reason a run does not happen.
-        log(`[prefetch] skipped: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-
     // Key sessions by user + conversationId + agentSlug so each caller gets an isolated sandbox per thread.
     // Branching: when claw-auth has cloned the source session to a sibling
     // `piSessionConversationId`, use THAT as the storage key — the DB
@@ -4139,12 +3861,6 @@ export async function processTask(
         mimeType: f.mimeType,
       })),
     ];
-
-    const fileAttachments = textAttachments.map((a) => ({
-      fileName: a.fileName,
-      mimeType: a.mimeType,
-      path: toWorkspaceContextPath(a.fileName),
-    }));
 
     // Mention handling: tell the agent ONLY the trigger (write plain `@Name`),
     // never IDs/brackets/lookups. The result-delivery path in claw-auth resolves
@@ -4364,8 +4080,6 @@ export async function processTask(
         progressUrl,
         sessionId,
         images: imageContents?.length ? imageContents : undefined,
-        fileAttachments:
-          fileAttachments.length > 0 ? fileAttachments : undefined,
         skills: effectiveSkills,
         // Built-in skill bundles: task commands name their own, and an
         // understanding run always loads the explanation bundle — its
@@ -4393,9 +4107,7 @@ export async function processTask(
         forceCompactBeforeRun,
         // submit-response verification: agent.ts wires the evidence accessor on
         // this ref so the tool can check drafts against gathered tool results.
-        ...(verifyResponses && !isCopilot
-          ? { verifyResponsesRef: evidenceRef }
-          : {}),
+        ...(verifyResponses ? { verifyResponsesRef: evidenceRef } : {}),
         citationReflection: answerFromContext ? false : citationReflection,
         replyFormat,
         autoToolCitations,
@@ -4444,7 +4156,6 @@ export async function processTask(
     const {
       result: fbResult,
       completedAttempt,
-      fellBackProvider,
     } = await runWithProviderFallback<
       Attempt,
       Awaited<ReturnType<typeof runTask>>
@@ -4586,8 +4297,10 @@ export async function processTask(
       if (lateFollowUpDeliveryUrl) {
         // The run's abort signal is deliberately NOT passed: the answer has
         // already been produced, and tearing down the run must not cancel
-        // suggestions for it. The generator enforces its own timeout.
+        // suggestions for it. The generator enforces its own timeout. The
+        // data-plane run stays open until it's done: the call goes through it.
         followUpPromise = startFollowUpGeneration(undefined);
+        holdDataPlaneRun(followUpPromise);
       } else {
         inlineFollowUps = await startFollowUpGeneration(abortSignal);
       }
@@ -4823,17 +4536,6 @@ export async function processTask(
     // field verbatim, so a stringified `{"result":"…\n…"}` showed up in threads
     // as raw escaped JSON instead of the rendered answer. The executor still
     // gets the structured form via `automationResult`.
-    // Sanitize citation tokens against the run's REAL tool citations before this
-    // text is persisted / emitted (DB body, GCS marker, done frame all read this
-    // one variable): drop hallucinated [clf-…] tokens the model invented, and
-    // rewrite its malformed forms — legacy [n](cite:clf-…), ranges [clf-id#a-#b],
-    // and label/ordinal [Image #1] — to valid [clf-…] tokens when a matching
-    // citation actually exists. Skipped for structured JSON output (that text IS
-    // the machine payload, not chat markdown).
-    const rawCallbackText =
-      structuredOutputPayload !== undefined
-        ? finalResultText
-        : sanitizeCitations(finalResultText, result.toolInvocations, result.sessionClfTokens);
     // Digital Twin mention flow: the ONLY user-visible reply is the structured
     // twin_deliver message (clean, first-person) — the raw assistant transcript
     // (with any process narration) never travels as `result`. A react-only or a
@@ -4841,7 +4543,7 @@ export async function processTask(
     // claw-auth posts only the reaction / stays silent. The full structured
     // delivery (action, emoji, destination) rides on the `twinDelivery` field.
     const twinDelivery = isTwinMentionFlow ? result.twinDelivery : undefined;
-    const defaultCallbackResultText = isTwinMentionFlow ? (twinDelivery?.message ?? "") : rawCallbackText;
+    const defaultCallbackResultText = isTwinMentionFlow ? (twinDelivery?.message ?? "") : finalResultText;
     // `/explainer` is an artifact-only command: once the MP4 exists, send the
     // attachment without the model's storyboard/process narration or a generic
     // "rendered" caption. If rendering failed, retain the text error/fallback.
@@ -5008,6 +4710,11 @@ export async function processTask(
       // Digital Twin mention flow: the structured delivery claw-auth executes
       // (react and/or reply, and where) on approve. Absent ⇒ fail-closed silence.
       ...(twinDelivery !== undefined ? { twinDelivery } : {}),
+      // The answer is markers: claw-auth sanitizes citations once it has filled it, against
+      // these (the session's real tokens, kept readable in the history) and the filled tool cards.
+      ...(structuredOutputPayload === undefined && twinDelivery === undefined
+        ? { citationTokens: result.sessionClfTokens ?? [] }
+        : {}),
       toolsUsed: combinedToolsUsed,
       tokenUsage: result.tokenUsage,
       ...judgeCallbackFields(),
@@ -5015,13 +4722,9 @@ export async function processTask(
         ? { reasoning: result.reasoning }
         : {}),
       // The turn as ordered thinking / text / tool parts, ending in exactly the
-      // answer delivered as `result` (same citation sanitizing).
+      // answer delivered as `result`.
       ...(result.parts?.length && structuredOutputPayload === undefined
-        ? {
-            parts: TurnParts.alignFinalAnswer(result.parts, callbackResultText, (text) =>
-              sanitizeCitations(text, result.toolInvocations, result.sessionClfTokens),
-            ),
-          }
+        ? { parts: TurnParts.alignFinalAnswer(result.parts, callbackResultText) }
         : {}),
       ...(result.latency ? { latency: result.latency } : {}),
       ...(result.citationReflection ? { citationReflection: result.citationReflection } : {}),
@@ -5607,10 +5310,10 @@ export async function sendCallback(
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(SERVER.s2sKey ? { "x-s2s-key": SERVER.s2sKey } : {}),
+          ...clawAuthHeaders("POST", url, sessionToken),
           // Per-run proof bound to {sid, uid} so claw-auth can verify this
-          // result actually belongs to this run, not just that it came from a
-          // holder of the shared S2S key. Verified at the /result endpoints.
+          // result actually belongs to this run, not just that it came from
+          // the runtime. Verified at the /result endpoints.
           ...(sessionToken ? { "x-session-token": sessionToken } : {}),
         },
         body,
@@ -5652,7 +5355,7 @@ export async function sendCallback(
 
 // ── Chain judge endpoint (called by xyne-claw-auth webhook) ──────────────
 
-router.post("/chain-judge", validateS2SKey, async (req, res: Response) => {
+router.post("/chain-judge", requireClawAuthService, reportUndeclaredBodyKeys(chainJudgeSchema, "chain-judge"), validate({ body: chainJudgeSchema }), async (req, res: Response) => {
   const {
     agentResult,
     sourceAgent,
@@ -5661,25 +5364,7 @@ router.post("/chain-judge", validateS2SKey, async (req, res: Response) => {
     userQuery,
     judgeContext,
     toolInvocations,
-  } = req.body as {
-    agentResult?: string;
-    sourceAgent?: string;
-    targetAgent?: string;
-    taskTemplate?: string;
-    userQuery?: string;
-    judgeContext?: string;
-    toolInvocations?: Array<{ toolName?: string; command?: string; isError?: boolean }>;
-  };
-
-  if (!agentResult || !sourceAgent || !targetAgent) {
-    res
-      .status(400)
-      .json({
-        success: false,
-        error: "agentResult, sourceAgent, targetAgent required",
-      });
-    return;
-  }
+  } = req.body as ChainJudgeBody;
 
   const decision = await judgeChainContinuation(
     agentResult,
@@ -5688,7 +5373,9 @@ router.post("/chain-judge", validateS2SKey, async (req, res: Response) => {
     taskTemplate,
     userQuery,
     judgeContext,
-    Array.isArray(toolInvocations) ? toolInvocations : undefined,
+    // Same values, two dialects: zod renders optionals as `T | undefined`,
+    // which exactOptionalPropertyTypes refuses against ChainJudgeToolInvocation.
+    toolInvocations as ChainJudgeToolInvocation[] | undefined,
   );
   res.json({ success: true, data: decision });
 });
@@ -5700,22 +5387,16 @@ router.post("/chain-judge", validateS2SKey, async (req, res: Response) => {
 // body), so the probe must run claw-side. Returns state=available|capacity|
 // permanent; claw-auth re-dispatches on available, backs off on capacity, and
 // stops on permanent.
-router.post("/internal/provider-probe", validateS2SKey, async (req, res: Response) => {
-  const { provider, model, providerConfig, automation } = req.body as {
-    provider?: string;
-    model?: string;
-    providerConfig?: { apiKey: string; model: string; baseUrl?: string; authType?: string };
-    automation?: boolean;
-  };
-  if (!provider || typeof provider !== "string") {
-    res.status(400).json({ success: false, error: "provider is required" });
-    return;
-  }
+router.post("/internal/provider-probe", requireClawAuthService, reportUndeclaredBodyKeys(providerProbeSchema, "provider-probe"), validate({ body: providerProbeSchema }), async (req, res: Response) => {
+  const { provider, model, providerConfig, automation } = req.body as ProviderProbeBody;
   const { probeProvider } = await import("../provider-probe.js");
   const result = await probeProvider({
     provider,
     ...(typeof model === "string" ? { model } : {}),
-    ...(providerConfig ? { providerConfig } : {}),
+    // ProbeProviderConfig declares `model` required, but resolveTarget's gate
+    // is `baseUrl || model`, so the schema leaves it optional to keep an
+    // {apiKey, baseUrl} config working. Same validated value, two dialects.
+    ...(providerConfig ? { providerConfig: providerConfig as ProbeProviderConfig } : {}),
     ...(automation === true ? { automation: true } : {}),
   });
   res.json({ success: true, data: result });
@@ -5723,17 +5404,8 @@ router.post("/internal/provider-probe", validateS2SKey, async (req, res: Respons
 
 // ── Generate agent prompt (called by xyne-claw-auth) ──────────────────────
 
-router.post("/generate-prompt", validateS2SKey, async (req, res: Response) => {
-  const { intent, agentName, existingPrompt } = req.body as {
-    intent?: string;
-    agentName?: string;
-    existingPrompt?: string;
-  };
-
-  if (!intent || typeof intent !== "string") {
-    res.status(400).json({ success: false, error: "intent is required" });
-    return;
-  }
+router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys(generatePromptSchema, "generate-prompt"), validate({ body: generatePromptSchema }), async (req, res: Response) => {
+  const { intent, agentName, existingPrompt } = req.body as GeneratePromptBody;
 
   const isUpdate =
     existingPrompt &&
@@ -5795,12 +5467,8 @@ router.post("/generate-prompt", validateS2SKey, async (req, res: Response) => {
 
 // ── Routing card for agent proactivity (called by xyne-claw-auth) ────────
 
-router.post("/generate-routing-card", validateS2SKey, async (req, res: Response) => {
-  const { name, description, systemPrompt, tools, skills, asked } = req.body as Partial<RoutingCardInput>;
-  if (typeof name !== "string" || typeof systemPrompt !== "string" || !systemPrompt.trim()) {
-    res.status(400).json({ success: false, error: "name and systemPrompt are required" });
-    return;
-  }
+router.post("/generate-routing-card", requireClawAuthService, reportUndeclaredBodyKeys(generateRoutingCardSchema, "generate-routing-card"), validate({ body: generateRoutingCardSchema }), async (req, res: Response) => {
+  const { name, description, systemPrompt, tools, skills, asked } = req.body as GenerateRoutingCardBody;
   try {
     const card = await generateRoutingCard({
       name,
@@ -5917,27 +5585,13 @@ function templatePlaceholders(template: string): string[] {
 
 router.post(
   "/generate-output-format",
-  validateS2SKey,
+  requireClawAuthService,
+  reportUndeclaredBodyKeys(generateOutputFormatSchema, "generate-output-format"),
+  validate({ body: generateOutputFormatSchema }),
   async (req, res: Response) => {
     const { description, format, existingSchema, existingTemplate, agentName } =
-      req.body as {
-        description?: string;
-        format?: "json" | "markdown";
-        existingSchema?: string;
-        existingTemplate?: string;
-        agentName?: string;
-      };
+      req.body as GenerateOutputFormatBody;
 
-    if (
-      !description ||
-      typeof description !== "string" ||
-      !description.trim()
-    ) {
-      res
-        .status(400)
-        .json({ success: false, error: "description is required" });
-      return;
-    }
     const wantMarkdownOnly = format === "markdown";
 
     const refining = Boolean(
@@ -6090,41 +5744,18 @@ router.post(
 // set. The endpoint is intentionally side-effect-free: it just returns a
 // proposal and the UI renders it as a diff for the user to accept.
 
-router.post("/suggest-tools", validateS2SKey, async (req, res: Response) => {
-  const { intent, catalog } = req.body as {
-    intent?: string;
-    catalog?: {
-      subagents: Array<{ name: string; description: string }>;
-      integrations: Array<{
-        slug: string;
-        label: string;
-        readTools: Array<{
-          name: string;
-          description: string;
-          riskLevel: string;
-        }>;
-        writeTools: Array<{
-          name: string;
-          description: string;
-          riskLevel: string;
-        }>;
-      }>;
-    };
-  };
-
-  if (!intent || typeof intent !== "string" || intent.trim().length === 0) {
-    res.status(400).json({ success: false, error: "intent is required" });
-    return;
-  }
-  if (!catalog || typeof catalog !== "object") {
-    res.status(400).json({ success: false, error: "catalog is required" });
-    return;
-  }
+router.post("/suggest-tools", requireClawAuthService, reportUndeclaredBodyKeys(suggestToolsSchema, "suggest-tools"), validate({ body: suggestToolsSchema }), async (req, res: Response) => {
+  const { intent, catalog } = req.body as SuggestToolsBody;
 
   // Compress the catalog into a token-cheap form. Tool descriptions are
   // truncated; an LLM doesn't need 500 chars per tool to recognise intent.
-  const truncate = (s: string, n: number) => {
-    const trimmed = (s ?? "").trim();
+  // `unknown` + String(): the schema leaves catalog scalars untyped, and the
+  // `?? ""` guard only covered null/undefined — a numeric description reached
+  // `.trim()` and threw here, in a block that runs OUTSIDE the try below, so
+  // the request hung instead of failing. Coercing matches what the surrounding
+  // `${t.name}` / `${t.riskLevel}` interpolations already do.
+  const truncate = (s: unknown, n: number) => {
+    const trimmed = String(s ?? "").trim();
     return trimmed.length <= n ? trimmed : trimmed.slice(0, n - 1) + "…";
   };
 

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { canvasBlobSchema } from '../../../mutators.js';
 
-// ─── Internal canvas read/update (/internal/canvas/...): S2S key (Claw's MCP tools), acting ─────
+// ─── Internal canvas read/update (/internal/canvas/...): claw-auth's service assertion, acting ──
 // ─── for the user named by `x-user-id`. ─────
 
 const canvasId = z.object({ canvasId: z.string() });

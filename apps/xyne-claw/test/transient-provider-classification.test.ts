@@ -17,6 +17,17 @@ test("ProviderTerminalError is transient (falls back)", () => {
   expect(isTransientProviderError(new ProviderTerminalError("codex", "server_error"))).toBe(true);
 });
 
+test("a model call the provider refused for good is not transient (no capacity retry)", () => {
+  // What the data plane hands back (data-plane.ts providerShapedError), after the SDK's retries.
+  for (const status of [400, 401, 402, 403, 404, 413, 422]) {
+    expect(isTransientProviderError(new ProviderTerminalError("spaces", `${status} provider error ${status} (error)`)), String(status)).toBe(false);
+  }
+  expect(isTransientProviderError(new ProviderTerminalError("spaces", "422 data plane: ref-unavailable"))).toBe(false);
+  // Rate limits and 5xx still wait and retry.
+  expect(isTransientProviderError(new ProviderTerminalError("spaces", "429 provider error 429 (rate_limit)"))).toBe(true);
+  expect(isTransientProviderError(new ProviderTerminalError("spaces", "502 provider error 502 (error)"))).toBe(true);
+});
+
 test("ProviderStallError stays transient", () => {
   expect(isTransientProviderError(new ProviderStallError("spaces", 120000))).toBe(true);
 });

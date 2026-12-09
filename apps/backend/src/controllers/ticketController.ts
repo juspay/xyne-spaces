@@ -50,7 +50,6 @@ import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
 import { superpositionClient } from '@/services/superpositionClient';
 import { randomUUID } from 'crypto';
 import { createFormEntityValues } from '@/database/repositories/formEntityValueRepository';
-import { activityService } from '@/services/activity/activityService';
 import { entityLinkOwnerSchema, type EntityLinkOwner } from '@xyne/shared';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ticketSchema, fileSchema, SubApp } from '@/vespa/src/types';
@@ -535,10 +534,8 @@ export class TicketController {
         metadata,
         closedAt,
         closedBy,
-        sourceConversationId,
         sourceMessageId,
         channelId,
-        excludedChatAttachmentIds,
         draftAttachmentIds,
         tags,
         parentTicketId,
@@ -549,11 +546,6 @@ export class TicketController {
       let projectId = clientProjectId;
 
       const fromTicketsTab = body.fromTicketsTab === true || body.fromTicketsTab === 'true';
-
-      // Validate excludedChatAttachmentIds if provided
-      if (excludedChatAttachmentIds && !Array.isArray(excludedChatAttachmentIds)) {
-        return { status: 400, body: { error: 'Invalid format for excludedChatAttachmentIds. Must be an array of strings.' } };
-      }
 
       // Validate draftAttachmentIds if provided
       if (draftAttachmentIds && !Array.isArray(draftAttachmentIds)) {
@@ -604,8 +596,17 @@ export class TicketController {
       if (!description) return { status: 400, body: { error: 'Description is required' } };
       if (!projectId) return { status: 400, body: { error: 'ProjectId is required' } };
 
-      if (!channelId && !sourceConversationId) {
-        return { status: 400, body: { error: 'Either channelId or sourceConversationId is required' } };
+      // Creating a ticket from a message or thread was removed. Refuse rather than ignore the field,
+      // so an old client does not silently get an unrelated ticket.
+      if (body.sourceConversationId) {
+        return { status: 400, body: {
+          error: 'Creating a ticket from a message is no longer supported',
+          code: 'TICKET_FROM_MESSAGE_UNSUPPORTED',
+        } };
+      }
+
+      if (!channelId) {
+        return { status: 400, body: { error: 'channelId is required' } };
       }
 
       // Validate multi-repo release config before the ticket exists (and the 201
@@ -684,27 +685,12 @@ export class TicketController {
         }
       }
 
-      // Determine the actual channel to check its type
-      let actualChannelId = channelId;
-      if (sourceConversationId) {
-        const sourceConv = await this.conversationRepository.findById(sourceConversationId);
-        if (sourceConv) {
-          if (channelId && channelId !== sourceConv.channelId) {
-            return { status: 400, body: {
-              error: 'channelId does not match the channel of sourceConversationId',
-              code: 'CHANNEL_CONVERSATION_MISMATCH',
-            } };
-          }
-          actualChannelId = sourceConv.channelId;
-        }
-      }
-
       // Validate boardId based on channel type
       let boardId = body.boardId as string | undefined;
       if (!boardId) {
         let isSupportChannel = false;
-        if (actualChannelId) {
-          const channel = await this.channelRepository.findById(actualChannelId);
+        if (channelId) {
+          const channel = await this.channelRepository.findById(channelId);
           isSupportChannel = channel?.type === ChannelType.SUPPORT;
         }
 
@@ -726,7 +712,7 @@ export class TicketController {
         const otherChannelConfig = await db.application.findFirst({
           where: {
             mainReleaseBoardId: { in: releaseBoardIds },
-            NOT: { channelId: actualChannelId ?? '' },
+            NOT: { channelId: channelId ?? '' },
           },
           select: { id: true },
         });
@@ -795,33 +781,6 @@ export class TicketController {
         uploadedFiles = await uploadFiles(files, undefined, fileMetadata);
       }
 
-      // Validate conversation access before transaction
-      let validatedConversation: any = null;
-      if (sourceConversationId) {
-        validatedConversation = await this.conversationRepository.findById(sourceConversationId);
-
-        if (!validatedConversation) {
-          return { status: 400, body: { error: 'Source conversation not found' } };
-        }
-
-        // 🔒 SECURITY FIX: ENFORCE CONVERSATION ACCESS CONTROL
-        // Check if user has access to the conversation via channel participation
-        const channel = await this.channelRepository.findById(validatedConversation.channelId);
-
-        if (channel && channel.visibility === 'PRIVATE') {
-          const isParticipant = await this.channelParticipantRepository.isParticipant(
-            validatedConversation.channelId,
-            userId
-          );
-          if (!isParticipant) {
-            return { status: 403, body: {
-              error: 'Access denied - you do not have permission to access this conversation',
-              code: 'NOT_CONVERSATION_PARTICIPANT',
-            } };
-          }
-        }
-      }
-
       if (sourceMessageId) {
         const sourceMessage = await this.messageRepository.findById(sourceMessageId);
         if (!sourceMessage || sourceMessage.workspaceId !== input.user.workspaceId) {
@@ -854,9 +813,7 @@ export class TicketController {
             // Full role assignment will be done after ticket creation
             pendingFullRoleAssignment = true;
           } else {
-            // The ticket lands in the source conversation's channel when one is given, else in channelId.
-            const ticketChannelId: string | null = (sourceConversationId ? validatedConversation?.channelId : channelId) ?? null;
-            const assignmentResult = await evaluateAssignmentRule(userGroupId, boardId, undefined, undefined, projectId, ticketChannelId);
+            const assignmentResult = await evaluateAssignmentRule(userGroupId, boardId, undefined, undefined, projectId, channelId);
             if (assignmentResult.assignedUserId) {
               finalAssignedTo = assignmentResult.assignedUserId;
             }
@@ -898,16 +855,12 @@ export class TicketController {
         }
       }
 
-      // The one channel this ticket is created in. Everything below (the access check and the
-      // attachment rows written inside the transaction) uses this, never the raw request channelId.
-      const effectiveChannelId = sourceConversationId ? validatedConversation?.channelId : channelId;
-
       // Wrap all database operations in a transaction for data integrity
       let ticket: Awaited<ReturnType<typeof createTicketTx>>['ticket'];
       try {
-        ({ ticket } = await createTicketTx(projectId, sourceConversationId, validatedConversation, this, requestedTicketId, title, description, userId, finalAssignedTo, userGroupId, boardId, effectiveStatusV2, priority, eta, metadata, closedAt, closedBy, sourceMessageId, effectiveTicketType, effectiveStageName, dynamicFields, formFieldChangesForEmit, effectiveChannelId, excludedChatAttachmentIds, entityLinkOwner, fromTicketsTab, initialMessageId, board, uploadedFiles, draftAttachmentIds, {
+        ({ ticket } = await createTicketTx(projectId, this, requestedTicketId, title, description, userId, finalAssignedTo, userGroupId, boardId, effectiveStatusV2, priority, eta, metadata, closedAt, closedBy, sourceMessageId, effectiveTicketType, effectiveStageName, dynamicFields, formFieldChangesForEmit, channelId, entityLinkOwner, fromTicketsTab, initialMessageId, board, uploadedFiles, draftAttachmentIds, {
           workspaceId: input.user.workspaceId,
-          channelId: effectiveChannelId,
+          channelId,
           boardId,
           isGuest: input.user.role === 'GUEST',
           trustedChannelId: supportChannelId,
@@ -930,11 +883,7 @@ export class TicketController {
       // not be published before the transaction above commits.
       void emitTicketCreated(ticket, formFieldChangesForEmit, ticket.createdBy);
 
-      if (sourceConversationId) {
-        void activityService.fillSdlcOwner(sourceConversationId, validatedConversation.channelId);
-      }
-
-      const ticketChannelId = sourceConversationId ? validatedConversation.channelId : channelId;
+      const ticketChannelId = channelId;
       if (ticketChannelId) {
         try {
           await this.channelRepository.updateLastActivity(ticketChannelId);

@@ -3,7 +3,6 @@ import { findCommand } from "@xyne/shared/commands";
 import {
   LOOP_COMMANDS,
   LOOP_SKILL_BUNDLE_IDS,
-  SUBAGENT_DEFINITIONS,
   buildCustomLoopDef,
   getLoopTemplate,
   MAX_SEQUENCE_STEPS,
@@ -221,8 +220,4 @@ export async function loopDefForRun(run: Pick<ExperimentRun, "kind" | "commandId
   const def = toLoopDef(row);
   defCache.set(row.id, { at: row.updatedAt, def });
   return def;
-}
-
-export function knownSubagentNames(customNames: string[]): Set<string> {
-  return new Set([...SUBAGENT_DEFINITIONS.map((d) => d.name), ...customNames]);
 }

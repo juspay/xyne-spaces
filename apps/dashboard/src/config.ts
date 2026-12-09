@@ -10,6 +10,14 @@ export const isTestEnv =
 export const isSandBox = hostname.includes('sandbox');
 export const isProd = !isLocalhost && !isSandBox && !isSandboxLocal;
 
+// Derive the deep link protocol for the running flavor based on hostname,
+// matching the DEEP_LINK_PROTOCOL values in the electron config.
+export const DEEP_LINK_PROTOCOL = isProd
+  ? 'xyne-spaces'
+  : isSandBox
+    ? 'xyne-spaces-sandbox'
+    : 'xyne-spaces-dev';
+
 /** The guest call app (apps/dashboard-external) reuses dashboard code but has no session. */
 export const isExternalApp = __APP_VERSION__ === 'external';
 

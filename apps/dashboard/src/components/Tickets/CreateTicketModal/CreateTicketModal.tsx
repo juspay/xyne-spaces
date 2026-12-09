@@ -10,7 +10,6 @@ import { useStore } from '@tanstack/react-store';
 import { useZero } from '../../../hooks/useZero';
 import { isTestEnv } from '../../../config';
 import {
-  AttachmentEntityType,
   BaseTicketType,
   BoardType,
   ChannelScopeType,
@@ -83,7 +82,6 @@ import {
 import { AttachmentPreview } from '../../ui/files/AttachmentPreview';
 import type { UploadedFile } from '../../ui/files/Files.types';
 import Input from '../../ui/Input';
-import { ConversationWithTicket } from '../../ui/MessageBubble/MessageBubble.types';
 import Textarea from '../../ui/Textarea';
 import { getFilesDimensions } from '../../ui/utils/files';
 import {
@@ -125,7 +123,6 @@ interface CreateTicketModalProps {
   standalone?: boolean;
   standaloneSeed?: {
     workflowType?: string;
-    excludedChatAttachmentIds?: string[];
   };
   enableUrlSync?: boolean;
   channelId: string;
@@ -147,7 +144,6 @@ interface CreateTicketModalProps {
   initialTicketKind?: 'task' | 'release';
   releaseOnly?: boolean;
   releaseChannelIds?: string[];
-  sourceConversation?: ConversationWithTicket | undefined;
   sourceMessageId?: string | undefined;
   entityLinkContext?: EntityLinkScope | undefined;
   isFromSubTicket?: boolean;
@@ -263,7 +259,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   focusDescriptionOnOpen = false,
   ticketSequence,
   parentTicketId,
-  sourceConversation,
   sourceMessageId,
   entityLinkContext: entityLinkContextProp,
   onBeforeCreate,
@@ -297,32 +292,9 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
   const tab = searchParams.get('tab');
 
-  const displayConversation = useMemo(
-    () => (sourceConversation && isOpen ? sourceConversation : undefined),
-    [sourceConversation, isOpen],
-  );
-
-  // Determine if we're creating from conversation or tickets tab
-  const isFromTicketsTab = tab === 'tickets' && !sourceConversation;
+  const isFromTicketsTab = tab === 'tickets';
   const canSelectChannel = isFromSubTicket || isFromAI || releaseOnly || allowChannelSelection;
   const usesLocalAttachments = isFromTicketsTab || useLocalAttachments;
-  // Fetch existing CHAT attachments from INITIAL MESSAGE ONLY using Zero
-
-  const messageIdForQuery =
-    sourceConversation && isOpen && displayConversation?.initialMessageId
-      ? displayConversation.initialMessageId
-      : undefined;
-
-  const [chatAttachments] = useCachedQuery(
-    queries.attachmentsByInitialMessage({ initialMessageId: messageIdForQuery || 'nonexistent' }),
-    { enabled: !!messageIdForQuery },
-  );
-
-  // Track which chat attachments to exclude from the ticket
-  const [excludedChatAttachmentIds, setExcludedChatAttachmentIds] = useState<Set<string>>(
-    () => new Set(standaloneSeed?.excludedChatAttachmentIds ?? []),
-  );
-
   // Track assignee search
   const [assigneeSearchValue, setAssigneeSearchValue] = useState('');
   // Persist the selected option so the pill stays visible after search resets on close
@@ -394,10 +366,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       if (!usesLocalAttachments) {
         // Load from DraftProvider (DB-backed)
         try {
-          const map = getDroppedFilesForEntity(
-            channelId,
-            sourceConversation?.conversationId ?? null,
-          );
+          const map = getDroppedFilesForEntity(channelId, null);
           setAttachmentsMap(map);
           if (baselineAttachmentCountRef.current === null) {
             baselineAttachmentCountRef.current = map.size;
@@ -419,20 +388,20 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     };
 
     void loadAttachments();
-  }, [isOpen, usesLocalAttachments, sourceConversation, channelId, getDroppedFilesForEntity]);
+  }, [isOpen, usesLocalAttachments, channelId, getDroppedFilesForEntity]);
 
   // Unified add file handler
   const addFile = useCallback(
     async (file: File): Promise<void> => {
       if (!usesLocalAttachments) {
         // Use DraftProvider (DB-backed)
-        await providerAddDroppedFiles(file, channelId, sourceConversation?.conversationId);
+        await providerAddDroppedFiles(file, channelId);
       } else {
         // Use local state (memory only)
         setTicketLocalFiles(prev => [...prev, { id: newLocalFileId(), file }]);
       }
     },
-    [usesLocalAttachments, providerAddDroppedFiles, channelId, sourceConversation],
+    [usesLocalAttachments, providerAddDroppedFiles, channelId],
   );
 
   // Unified remove file handler
@@ -452,11 +421,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   // Clear all files handler
   const clearFiles = useCallback(async () => {
     if (!usesLocalAttachments) {
-      await providerClearDroppedFiles(channelId, sourceConversation?.conversationId ?? null);
+      await providerClearDroppedFiles(channelId, null);
     } else {
       setTicketLocalFiles([]);
     }
-  }, [usesLocalAttachments, providerClearDroppedFiles, channelId, sourceConversation]);
+  }, [usesLocalAttachments, providerClearDroppedFiles, channelId]);
 
   // Not filtered by whether the channel has boards: that lives in
   // channel_board_mappings and cannot be evaluated cheaply for every channel.
@@ -920,28 +889,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       size?: number;
       url?: string;
       thumbnailUrl?: string | undefined;
-      isFromChat?: boolean;
       file?: File | UploadedFile;
     }> = [];
-
-    // Add chat attachments only if creating from a conversation (draft)
-    // Exclude any that the user has chosen to remove
-    if (sourceConversation && chatAttachments) {
-      const chatAtts = chatAttachments
-        .filter(
-          a => a.entityType === AttachmentEntityType.CHAT && !excludedChatAttachmentIds.has(a.id),
-        )
-        .map(a => ({
-          id: a.id,
-          originalFilename: a.originalFilename,
-          mimetype: a.mimetype,
-          size: a.size,
-          url: a.url,
-          thumbnailUrl: a.thumbnailUrl ?? undefined,
-          isFromChat: true,
-        }));
-      result.push(...chatAtts);
-    }
 
     // Add newly uploaded files (from DraftProvider or local state)
     if (!usesLocalAttachments) {
@@ -955,7 +904,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           id: attachmentId,
           name: file instanceof File ? file.name : file.originalName,
           file,
-          isFromChat: false,
         });
       });
     } else {
@@ -965,20 +913,12 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           id,
           name: file.name,
           file,
-          isFromChat: false,
         });
       });
     }
 
     return result;
-  }, [
-    chatAttachments,
-    attachmentsMap,
-    sourceConversation,
-    excludedChatAttachmentIds,
-    usesLocalAttachments,
-    ticketLocalFiles,
-  ]);
+  }, [attachmentsMap, usesLocalAttachments, ticketLocalFiles]);
 
   // Reset form when modal opens/closes, and set initial values
   useEffect(() => {
@@ -1395,7 +1335,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         source: trackSource,
         aiOriginated: isAiOriginatedSource(trackSource) || isFromAI,
         fromSourceMessage: !!sourceMessageId,
-        fromSourceConversation: !!sourceConversation,
         prefilledFromShareLink: enableUrlSync && hasCreateTicketFlag(searchParamsRef.current),
         isSubTicket: !!parentTicketId,
         isRelease: formData.workflowType === 'release' || releaseOnly,
@@ -1626,15 +1565,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           formDataPayload.append('entityLinkContext', JSON.stringify(entityLinkScope));
         }
 
-        if (sourceConversation) {
-          formDataPayload.append('sourceConversationId', sourceConversation.conversationId);
-          if (excludedChatAttachmentIds.size > 0) {
-            excludedChatAttachmentIds.forEach(id => {
-              formDataPayload.append('excludedChatAttachmentIds', id);
-            });
-          }
-        }
-
         // Extract dimensions for all files (images/videos only)
         const dimensionsMap = await getFilesDimensions(draftFiles);
 
@@ -1689,16 +1619,10 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           ...(selectedBoard?.projectId && { projectId: selectedBoard.projectId }),
           ticketType: formData.ticketType,
           ...(draftAttachmentIds.length > 0 && { draftAttachmentIds }),
-          ...(sourceConversation && { eta: formData.eta?.toISOString() }),
           ...(formData.tags && formData.tags.length > 0 && { tags: formData.tags }),
-          ...(sourceConversation && { sourceConversationId: sourceConversation.conversationId }),
           ...(sourceMessageId && { sourceMessageId }),
           ...(entityLinkScope && { entityLinkContext: entityLinkScope }),
           ...(formData.workflowType && { workflowType: formData.workflowType }),
-          ...(sourceConversation &&
-            excludedChatAttachmentIds.size > 0 && {
-              excludedChatAttachmentIds: Array.from(excludedChatAttachmentIds),
-            }),
           ...(parentTicketId && { parentTicketId }),
           // Include dynamic fields (pruned of any now-inactive branch field's stale value)
           dynamicFields: submitDynamicFields,
@@ -1779,7 +1703,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     if (usesLocalAttachments) {
       void clearFiles();
     }
-    setExcludedChatAttachmentIds(new Set());
     setEditingSubTicketIndex(null);
     setEditingSubTicketTitle('');
     setEditingSubTicketDescription('');
@@ -1816,8 +1739,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     } else if (attachmentsMap.size > (baselineAttachmentCountRef.current ?? 0)) {
       return true;
     }
-    const seededExclusions = standaloneSeed?.excludedChatAttachmentIds?.length ?? 0;
-    if (excludedChatAttachmentIds.size !== seededExclusions) return true;
 
     return false;
   };
@@ -1851,17 +1772,13 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       channelId,
       ...(projectId ? { projectId } : {}),
       tab: tab || undefined,
-      sourceConversationId: sourceConversation?.conversationId,
       sourceMessageId,
       entityLinkContext: entityLinkScope ?? undefined,
-      initialMessageId: sourceConversation?.initialMessageId,
       parentTicketId,
       isFromSubTicket,
       isFromAI,
       trackSource,
       subTickets: subTickets.length > 0 ? subTickets : undefined,
-      excludedChatAttachmentIds:
-        excludedChatAttachmentIds.size > 0 ? Array.from(excludedChatAttachmentIds) : undefined,
       form: {
         title: values.title || undefined,
         description: descriptionTextareaRef.current?.value || values.description || undefined,
@@ -2941,32 +2858,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
             )}
           >
             {allAttachments.map(attachment => {
-              if (attachment.isFromChat) {
-                if (!attachment.id) return null;
-                const attachmentId = attachment.id;
-                return (
-                  <AttachmentPreview
-                    key={`chat-${attachmentId}`}
-                    file={{
-                      id: attachmentId,
-                      originalName: attachment.originalFilename || 'Unknown',
-                      fileName: attachment.originalFilename || 'Unknown',
-                      fileSize: attachment.size || 0,
-                      mimeType: attachment.mimetype || 'application/octet-stream',
-                      fileUrl: attachment.url || '',
-                      thumbnailUrl: attachment.thumbnailUrl ?? '',
-                    }}
-                    onRemove={() => {
-                      // Exclude this chat attachment from the ticket
-                      setExcludedChatAttachmentIds(prev => new Set([...prev, attachmentId]));
-                    }}
-                    onPreview={() => undefined}
-                    isUploading={form.state.isSubmitting}
-                    variant='detailed'
-                  />
-                );
-              }
-
               // Handle new uploaded files (removable)
               if (attachment.file) {
                 const isFileObject = attachment.file instanceof File;

@@ -2048,6 +2048,8 @@ export const mutators = defineMutators({
         type: z.nativeEnum(MessageType),
         attachmentIds: z.array(z.string()).optional(),
         entityLinkContext: entityLinkContextSchema.optional(),
+        /** Server-only: the sender's Claw run approval (messages/send.ts); not stored with the message. */
+        clawRunApproval: z.string().max(4096).optional(),
       }),
       async ({
         tx,
@@ -2237,21 +2239,6 @@ export const mutators = defineMutators({
             updatedAt: now,
           });
         }
-      },
-    ),
-    update: defineMutator(
-      z.object({ messageId: z.string(), content: z.string() }),
-      async ({ tx, args: { messageId, content } }) => {
-        if (content === '') {
-          throw new Error('Message content or files are required to start a conversation');
-        }
-
-        await tx.mutate.messages.update({
-          messageId,
-          content: content,
-          edited: true,
-        });
-        await updateInitialMessageMdField(tx, { messageId }, { content, edited: true });
       },
     ),
     togglePin: defineMutator(
@@ -2640,6 +2627,8 @@ export const mutators = defineMutators({
         messageId: z.string(),
         childConversationId: z.string().optional(),
         attachmentIds: z.array(z.string()).optional(),
+        /** Server-only: the sender's Claw run approval (messages/send.ts); not stored with the message. */
+        clawRunApproval: z.string().max(4096).optional(),
       }),
       async ({
         tx,

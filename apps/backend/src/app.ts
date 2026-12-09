@@ -97,6 +97,7 @@ import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegist
 import { appManagementRoutes, appRoutes } from '@/apps';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import { createApp } from '@/framework/createApp';
+import { checkLegacyRoutes } from '@/framework/legacyRoutes';
 import { mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
@@ -111,6 +112,7 @@ import { authenticateSdk } from '@/middleware/sdkAuth';
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
 // import { decodeDraftContext, type DraftResult } from '@/services/proactivity/dispatch';
+import { clawAgentRoutes } from '@/claw/routes';
 
 
 export class App {
@@ -127,6 +129,8 @@ export class App {
     mountInternalApi(internalRoutes);
     this.httpServer = createServer(this.app);
     this.initializeRoutes();
+    // Every route is mounted now: an Express route with no contract must be one LEGACY_ROUTES lists.
+    checkLegacyRoutes(this.app);
     this.initializeErrorHandling();
   }
 
@@ -276,12 +280,14 @@ export class App {
     this.app.use('/api/app-management', appManagementRoutes);
     // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
 
-    // Internal S2S endpoints (trusted service-to-service calls): INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY.
+    // Claw agents (apps with an AGENT bot, claw/routes.ts): install, short-lived tokens and directory for claw-auth.
+    this.app.use('/api/claw-agents', clawAgentRoutes);
+
     // /api/internal/{postAsUser,reactAsUser,content/*,getOrCreateDm,twin-reply-draft,conversation-access}
     // and the email auto-draft, desk report and desk canvas callbacks are typed (api/internal/s2s.controller.ts).
 
     // The Claw callbacks (automations, workflows-v2, call AI) and /api/internal/claw/user-profile
-    // are typed too (api/internal/s2s.controller.ts).
+    // are typed too (api/internal/s2s.controller.ts), behind claw-auth's service assertion.
     // /api/internal/sdlc/{vcs,agent,wiki,artifact-versions} are typed (api/internal/sdlc.controller.ts).
 
     // Internal canvas read/update (S2S-only, used by MCP tools) is typed (api/internal/canvas.controller.ts).

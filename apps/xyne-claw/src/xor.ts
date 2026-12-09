@@ -3,6 +3,7 @@ import { metric } from "./metrics.js";
 import { recordJudgeExchange } from "./judge-trace.js";
 import { llmJudgeConfig, llmJudgePost } from "./judge-llm.js";
 import { recordChatCompletion } from "./llm-usage.js";
+import { currentDataPlaneRun, decideClassifier } from "./data-plane.js";
 
 const log = createLogger("xor");
 
@@ -51,6 +52,10 @@ function env(...names: string[]): string {
 export const XOR_TIMEOUT_MS = Math.max(200, Number(env("XOR_TIMEOUT_MS", "JEV_TIMEOUT_MS") || 10_000));
 const DEFAULT_BATCH = Math.min(Math.max(Number(env("XOR_BATCH", "JEV_BATCH") || 50), 1), 100);
 
+function xorModel(): string {
+  return env("XOR_MODEL", "OUR_NORMAL_JEV_MODEL") || "xor-latest";
+}
+
 export function xorConfig(): { backend: "xor" | "llm"; url: string; key: string; model: string; timeoutMs: number } {
   if (env("XOR_BACKEND", "JUDGE_BACKEND").toLowerCase() === "llm") {
     const llm = llmJudgeConfig();
@@ -58,7 +63,7 @@ export function xorConfig(): { backend: "xor" | "llm"; url: string; key: string;
   }
   const litellm = env("LITELLM_URL").replace(/\/$/, "").replace(/\/v1$/, "");
   const url = (env("XOR_URL", "OUR_NORMAL_JEV_URL", "OUR_JEV_URL") || (litellm ? `${litellm}/v1/decisions` : "")).replace(/\/v1\/systemone\/?$/, "/v1/decisions");
-  const model = env("XOR_MODEL", "OUR_NORMAL_JEV_MODEL") || "xor-latest";
+  const model = xorModel();
   return {
     backend: "xor",
     url,
@@ -77,7 +82,10 @@ export function xorVisionConfig(): { url: string; model: string } {
   };
 }
 
+/** Under the data plane the classifier runs there, with the run's sealed key (data-plane.ts). */
 export function xorEnabled(): boolean {
+  const run = currentDataPlaneRun();
+  if (run) return Boolean(run.classifierCredentialRef);
   const cfg = xorConfig();
   return Boolean(cfg.url && cfg.key && cfg.model);
 }
@@ -120,6 +128,12 @@ async function post(
   images: string[],
   modelOverride?: string,
 ): Promise<Record<string, XorAnswer>> {
+  const run = currentDataPlaneRun();
+  if (run) {
+    if (images.length > 0) throw new Error("images are not sent through the data plane");
+    const answers = await decideClassifier<XorAnswer>(run, { state, questions, model: modelOverride || xorModel() }, signal);
+    return normaliseScores(answers, questions);
+  }
   if (cfg.backend === "llm") {
     if (images.length > 0) throw new Error("llm backend cannot read images");
     return llmJudgePost(state, questions, signal);
@@ -224,7 +238,7 @@ export async function xor(req: XorRequest): Promise<Record<string, XorAnswer> | 
   const { state, questions, purpose, signal } = req;
   const images = req.images ?? [];
   const cfg = xorConfig();
-  if (!cfg.url || !cfg.key || !cfg.model || !state.trim() || Object.keys(questions).length === 0) return null;
+  if (!xorEnabled() || !state.trim() || Object.keys(questions).length === 0) return null;
   if (images.some((img) => !isImageDataUrl(img))) {
     log.warn(`[xor] ${purpose} refused: images must be base64 image data URLs`);
     return null;

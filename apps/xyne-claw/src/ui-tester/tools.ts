@@ -22,7 +22,6 @@ import {
 const log = createLogger("ui-tester");
 
 export const UI_TESTER_SOURCE = "custom:ui-tester";
-export const UI_TESTER_TOOL_NAMES = ["ui-test-variations", "visual-check"] as const;
 export const UI_TESTER_SANDBOX_TOOL_NAMES = new Set([
   "sandbox-create",
   "sandbox-run",

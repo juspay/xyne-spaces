@@ -47,7 +47,6 @@ import { schemaHandler } from '@/services/vespaSearch/schemaHandler';
 import {
   getS2SClawRunStatus,
   listScopedClawAgents,
-  runScopedClawAgent,
   ClawAgentNotAvailableError,
   ClawAgentNotInstalledError,
   type ScopedClawIdentity,
@@ -232,20 +231,6 @@ const deskMetricsQuery = z.object({
     .optional(),
 });
 
-/**
- * A Claw run request.
- *
- * `channelId` is the one real bridge between the two services: supplying one
- * makes the agent post its reply into that Spaces thread as well as returning it.
- */
-const clawRunBody = z.object({
-  agent: z.string().min(1),
-  task: z.string().min(1),
-  conversationId: z.string().min(1).optional(),
-  channelId: z.string().min(1).optional(),
-  context: z.string().optional(),
-});
-
 /** A connector's `McpServer.type`, as it appears in `/connectors/:type/...`. */
 const CONNECTOR_TYPE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -427,50 +412,16 @@ const ROUTES: readonly DirectRoute[] = [
   },
 
   /*
-   * Claw runs through Spaces rather than being reached directly.
-   *
-   * `clawAgentService` already speaks to claw-auth with the deployment's own
-   * service credential, so a caller needs no second login and Claw never
-   * sees the caller's session. The S2S variants are the ones that take an explicit
-   * identity — `userId`, `userName`, `userEmail`, and the three `spaces*` fields
-   * map one-to-one onto `AuthData` — and return a session id that can be polled.
-   * The non-S2S `runClawAgent` is the app-mention path: it requires a channel and
-   * conversation to post into and returns only whether it dispatched, so a result
-   * cannot be read back.
+   * Claw through Spaces rather than reached directly: `clawAgentService` speaks
+   * to claw-auth with the deployment's own service credential, so a caller needs
+   * no second login. Read-only: the SDK can't start a run, which needs a
+   * passkey-approved browser (or a scheduled job's delegation).
    */
   {
     method: 'get',
     path: '/claw/agents',
     // Scoped to the acting user; see clawIdentity.
     service: async (req, authData) => listScopedClawAgents(clawIdentity(req, authData)),
-  },
-  {
-    method: 'post',
-    path: '/claw/runs',
-    body: clawRunBody,
-    service: async (req, authData) => {
-      const input = clawRunBody.parse(req.body);
-      const result = await runScopedClawAgent({
-        identity: clawIdentity(req, authData),
-        agentSlug: input.agent,
-        task: input.task,
-        userId: authData.sub,
-        userName: authData.displayName || authData.name || authData.email,
-        userEmail: authData.email,
-        spacesWorkspaceId: authData.workspaceId,
-        spacesOrgId: authData.orgId,
-        spacesOrgMemberId: authData.memberId,
-        workspaceId: authData.workspaceId,
-        // Required by the webhook contract. The run is polled through
-        // `/claw/runs/:sessionId` rather than delivered here, but claw-auth
-        // rejects a run without somewhere to call back to.
-        callbackUrl: config.xyneClaw.callbackUrl,
-        ...(input.conversationId ? { conversationId: input.conversationId } : {}),
-        ...(input.channelId ? { channelId: input.channelId } : {}),
-        ...(input.context ? { context: input.context } : {}),
-      });
-      return { sessionId: result.sessionId };
-    },
   },
   {
     method: 'get',

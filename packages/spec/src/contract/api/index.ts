@@ -290,7 +290,6 @@ export const auth = defineAuth(api, {
     approve: 'session',
     create: 'session',
     pendingApprovals: 'session',
-    provisionOrg: 'session',
     reject: 'session',
     verify: 'public',
     accept: 'public',
@@ -571,7 +570,7 @@ export const auth = defineAuth(api, {
   officeConversion: 'session',
   flow: 'session',
   internal: {
-    // The S2S key check app.ts used (INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY) is the controllers' access check.
+    // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
     sdlc: {
       agent: {
         repositoryContext: 'public',
@@ -593,14 +592,15 @@ export const auth = defineAuth(api, {
         pagesWrite: 'public',
       },
     },
-    canvas: 's2s',
+    // claw-auth's service assertion: the controllers' access check (clawService).
+    canvas: { read: 'public', update: 'public', content: 'public', write: 'public' },
     transitProxy: {
       verifyToken: 'app',
       // Checks the proxy header itself; infra lets only the proxies reach it.
       clientManifest: 'public',
     },
-    // The S2S key check app.ts used (INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY) is the controllers'
-    // access check: the `s2s` login accepts INTERNAL_S2S_KEY only.
+    // The controllers' access checks: INTERNAL_S2S_KEY (s2sKey) for the other services,
+    // claw-auth's service assertion (clawService) for the Claw callbacks and user profile.
     postAsUser: 'public',
     reactAsUser: 'public',
     contentExtract: 'public',
@@ -615,7 +615,6 @@ export const auth = defineAuth(api, {
     automationClawCallback: 'public',
     workflowClawCallback: 'public',
     callAiClawCallback: 'public',
-    // XYNE_CLAW_S2S_KEY only: the controller's access check (clawS2sKey).
     clawUserProfile: 'public',
   },
 });

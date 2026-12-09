@@ -4,6 +4,8 @@ import { logger } from '@/utils/logger';
 import { decrypt } from '@/services/encryptionService';
 import { repositories } from '@/database/repositories';
 import jwt from 'jsonwebtoken';
+import { UserType } from '@xyne/shared';
+import { clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
 
 const TokenPayloadSchema = z.object({
   appId: z.string().min(1, 'appId is required').trim(),
@@ -42,56 +44,75 @@ export async function authenticateApp(
       return;
     }
 
-    // 2. Decode WITHOUT verification — only to extract appId/userId for DB lookup.
-    // We don't trust this data yet. It's only used to find the signing secret.
-    const decoded = jwt.decode(jwtToken);
-    const tokenResult = TokenPayloadSchema.safeParse(decoded);
-    if (!tokenResult.success) {
-      logger.warn('[APP-AUTH] Token payload structure invalid');
+    // A Claw agent's 10-minute token (claw/agentApps.ts): signed by Spaces, no app secret involved.
+    const agent = isAgentAppToken(jwtToken) ? await verifyAgentAppToken(jwtToken) : undefined;
+    if (agent === null) {
+      logger.warn('[APP-AUTH] Agent app token rejected');
       sendError(res, 401);
       return;
     }
 
-    const { appId, userId } = tokenResult.data;
+    let appId: string;
+    let tokenUserId: string;
+    let installedApp: { id: string };
+    if (agent) {
+      appId = agent.appId;
+      tokenUserId = agent.botUserId;
+      installedApp = { id: agent.installedAppId };
+    } else {
+      // 2. Decode WITHOUT verification — only to extract appId/userId for DB lookup.
+      // We don't trust this data yet. It's only used to find the signing secret.
+      const decoded = jwt.decode(jwtToken);
+      const tokenResult = TokenPayloadSchema.safeParse(decoded);
+      if (!tokenResult.success) {
+        logger.warn('[APP-AUTH] Token payload structure invalid');
+        sendError(res, 401);
+        return;
+      }
 
-    // 3. Look up installed app to get signing secret
-    const installedApp = await repositories.installedApps.findFirst({
-      where: { appId, userId },
-    });
-
-    if (!installedApp) {
-      // Don't log appId/userId — attacker could be probing
-      logger.warn('[APP-AUTH] Installed app not found');
-      sendError(res, 401);
-      return;
-    }
-
-    // 4. Decrypt the APP-LEVEL signing secret and VERIFY the JWT — this is the actual auth check
-    const app = await repositories.apps.findById(appId);
-    if (!app?.signingSecret) {
-      logger.warn('[APP-AUTH] App signing secret missing');
-      sendError(res, 401);
-      return;
-    }
-    const signingSecret = decrypt(app.signingSecret);
-
-    let verified: unknown;
-    try {
-      verified = jwt.verify(jwtToken, signingSecret, {
-        algorithms: ['HS256'],  // Restrict to expected algorithm — prevents algorithm confusion attacks
+      // 3. Look up installed app to get signing secret
+      const found = await repositories.installedApps.findFirst({
+        where: { appId: tokenResult.data.appId, userId: tokenResult.data.userId },
       });
-    } catch (error) {
-      logger.warn('[APP-AUTH] JWT verification failed');
-      sendError(res, 401);
-      return;
-    }
 
-    // 5. Validate the VERIFIED payload — now we trust this data
-    const verifiedResult = TokenPayloadSchema.safeParse(verified);
-    if (!verifiedResult.success) {
-      logger.warn('[APP-AUTH] Verified token payload invalid');
-      sendError(res, 401);
-      return;
+      if (!found) {
+        // Don't log appId/userId — attacker could be probing
+        logger.warn('[APP-AUTH] Installed app not found');
+        sendError(res, 401);
+        return;
+      }
+
+      // 4. Decrypt the APP-LEVEL signing secret and VERIFY the JWT — this is the actual auth check
+      const app = await repositories.apps.findById(tokenResult.data.appId);
+      if (!app?.signingSecret) {
+        logger.warn('[APP-AUTH] App signing secret missing');
+        sendError(res, 401);
+        return;
+      }
+      const signingSecret = decrypt(app.signingSecret);
+
+      let verified: unknown;
+      try {
+        verified = jwt.verify(jwtToken, signingSecret, {
+          algorithms: ['HS256'],  // Restrict to expected algorithm — prevents algorithm confusion attacks
+        });
+      } catch (error) {
+        logger.warn('[APP-AUTH] JWT verification failed');
+        sendError(res, 401);
+        return;
+      }
+
+      // 5. Validate the VERIFIED payload — now we trust this data
+      const verifiedResult = TokenPayloadSchema.safeParse(verified);
+      if (!verifiedResult.success) {
+        logger.warn('[APP-AUTH] Verified token payload invalid');
+        sendError(res, 401);
+        return;
+      }
+
+      appId = verifiedResult.data.appId;
+      tokenUserId = verifiedResult.data.userId;
+      installedApp = found;
     }
 
     // Load permissions by status.
@@ -108,7 +129,7 @@ export async function authenticateApp(
     }
 
     (req as any).auth = {
-      appId: verifiedResult.data.appId,
+      appId,
       permissions: effectiveNames,
       installedAppId: installedApp.id,
       permissionsStale: hasPendingChanges,
@@ -116,9 +137,15 @@ export async function authenticateApp(
 
     // Fetch user to get workspaceId for downstream controllers that expect req.user.
     // Use the userId from the verified token, not the unverified decode.
-    const user = await repositories.users.findById(verifiedResult.data.userId);
+    const user = await repositories.users.findById(tokenUserId);
     if (!user) {
       logger.warn('[APP-AUTH] User not found for app token');
+      sendError(res, 401);
+      return;
+    }
+    // A Claw agent never uses the app's long-lived JWT: only its short-lived Spaces token.
+    if (!agent && user.userType === UserType.AGENT) {
+      logger.warn('[APP-AUTH] Long-lived app token refused for a Claw agent');
       sendError(res, 401);
       return;
     }
@@ -140,7 +167,8 @@ export async function authenticateApp(
 
     // Only after the JWT verified: which Xyne transit proxy relayed the request. Infra lets only
     // the proxies reach /api/apps, and the proxies drop this header from bot requests.
-    const proxyClient = parseTransitProxyHeader(req.headers[TRANSIT_PROXY_HEADER]);
+    // A Claw agent may ask for its data plane's lane instead (claw/agentApps.ts).
+    const proxyClient = (agent ? clawTransitLane(req) : undefined) ?? parseTransitProxyHeader(req.headers[TRANSIT_PROXY_HEADER]);
     if (proxyClient) {
       req.proxyClient = proxyClient;
     }

@@ -31,8 +31,6 @@ const DEFAULT_PROFILE_MS = 8_000;
 
 export const MAX_CAPTURES = 10;
 
-export const CAPTURE_SUFFIXES = ["cpuprofile", "report.json", "meta.json"] as const;
-
 export function captureBaseName(at: Date): string {
   return `${at.toISOString().replace(/[:.]/g, "-")}-stall`;
 }

@@ -1,4 +1,5 @@
 import { WorkspaceRole, AuthProvider, UserStatus } from '@xyne/shared';
+import { withWorkspaceScope } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 import { InvitationService } from '@/services/invitationService';
 import { transaction } from '../base';
@@ -119,11 +120,15 @@ export async function acceptInvitationTx4(invitationId: string, userData: { id: 
 }
 
 export function approveInvitationTx(self: InvitationService, invitationId: string, invitation: any) {
-  return transaction(['Invitation', 'OrgMember'], 'approveInvitation: org-member creation and approval flag must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
-    const existingOrgMember = await tx.orgMember.findUnique({
-      where: { email: invitation.email.toLowerCase() },
-      select: { memberId: true },
-    });
+  return transaction(['Invitation', 'OrgMember'], 'approveInvitation: org-member creation and approval flag must commit atomically', self.prisma, async (tx) => {
+    // Emails are unique across orgs, so this looks beyond the approver's own: an email already in
+    // another org (a community member, say) is upgraded when they accept, not added again here.
+    const existingOrgMember = await withWorkspaceScope(async () =>
+      await tx.orgMember.findUnique({
+        where: { email: invitation.email.toLowerCase() },
+        select: { memberId: true },
+      }),
+    );
 
     if (!existingOrgMember) {
       await tx.orgMember.create({

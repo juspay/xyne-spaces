@@ -258,7 +258,6 @@ export async function sendOutbound(
   item: OutboxItem,
   resume?: OutboxProgress,
 ): Promise<OutboxReply> {
-  const caps = plugin.capabilities;
   // Mutated as parts land, so a failure can say how far it got.
   const sent: OutboxProgress = { chunks: resume?.chunks ?? 0, attachments: resume?.attachments ?? 0 };
   try {

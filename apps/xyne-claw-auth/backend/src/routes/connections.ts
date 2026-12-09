@@ -317,10 +317,6 @@ router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req:
   const sessionId = readCookie("user_session_id");
   const spacesToken = bodyToken || cookieToken;
 
-  // TEMP [sid-debug] — remove after verifying sessionId flows end-to-end
-  const cookieNames = cookie.split(";").map((c) => c.trim().split("=")[0]).filter(Boolean);
-  const tokenSource = bodyToken ? "body" : workspaceToken ? "workspace-cookie" : legacyJwt ? "legacy-jwt" : "NONE";
-
   if (!spacesToken || typeof spacesToken !== "string") {
     throw badRequest("spacesToken is required (via body or cookie)");
   }

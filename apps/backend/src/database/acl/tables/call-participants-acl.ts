@@ -55,14 +55,36 @@ export class CallParticipantsACL extends BaseQueryACL<
     if (data.workspaceId !== this.ctx.workspaceId) return false
     const call = await this.prisma.call.findFirst({
       where: { id: data.callId },
-      select: { channelId: true },
+      select: { channelId: true, workspaceId: true, createdByUserId: true },
     })
-    if (!call || !call.channelId) return false
-    const channel = await this.prisma.channel.findFirst({
-      where: { id: call.channelId, workspaceId: this.ctx.workspaceId, isArchived: false },
-      select: { id: true },
-    })
-    if (!channel) return false
+    if (!call) return false
+    if (call.channelId) {
+      const channel = await this.prisma.channel.findFirst({
+        where: { id: call.channelId, workspaceId: this.ctx.workspaceId, isArchived: false },
+        select: { id: true },
+      })
+      if (!channel) return false
+    }
+
+    const isCreator = call.createdByUserId === this.ctx.userId
+    const isSelf = data.userId === this.ctx.userId
+    if (isGuestContext(this.ctx)) {
+      // A guest joins calls, and rings people when starting one, but does not invite to others' calls.
+      if (!isSelf && !isCreator) return false
+    } else if (call.workspaceId === this.ctx.workspaceId) {
+      // Anyone on the call may invite others, as in the Zero ACL. Channel membership is not needed:
+      // they may have joined by link or invite.
+      if (isCreator) return true
+      if (!isSelf) {
+        const onCall = await this.prisma.callParticipant.findFirst({
+          where: { callId: data.callId, userId: this.ctx.userId },
+          select: { id: true },
+        })
+        if (onCall) return true
+      }
+    }
+
+    if (!call.channelId) return false
     const participant = await this.prisma.channelParticipant.findFirst({
       where: { channelId: call.channelId, userId: this.ctx.userId },
       select: { id: true },

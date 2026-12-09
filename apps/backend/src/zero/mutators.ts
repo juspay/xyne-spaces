@@ -166,7 +166,7 @@ import {
   toFormEntityText,
 } from './formsMutatorHelpers';
 import { v4 as uuidv4 } from 'uuid';
-import { defineContractMutator } from './encryptedMutation';
+import { contractMutators, defineContractMutator } from './encryptedMutation';
 import type { AnyTransaction, UnreadableTransaction } from './unreadableTransaction';
 import { composeSubTicketAnchorMd } from './mutation-sync/conversationMd';
 import { detectVcsProvider } from '@/utils/repoUrlParser';
@@ -180,6 +180,7 @@ import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
 import { userAssignmentStateService } from '@/services/userAssignmentStateService';
 import { notificationService } from '@/services/notificationService';
 import { sendAddAndRemoveParticipantsSystemMessage, sendCallSystemMessage, updateCallSystemMessageOnEnd } from '@/zero/utils/systemMessagesUtils';
+import { keepRunApproval } from '@/claw/runApproval';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
@@ -1242,7 +1243,7 @@ export function createMutators(
     });
   };
 
-  return defineMutators({
+  return defineMutators(contractMutators({
     notificationSettings: {
        setChannelNotificationLevel: defineContractMutator('notificationSettings.setChannelNotificationLevel',
          async ({ tx, args: { channelId, desktopNotificationLevel, mobileNotificationLevel, threadReplyNotificationsEnabled, channelWideMentionsEnabled, timestamp } }) => {
@@ -2688,6 +2689,7 @@ export function createMutators(
             timestamp,
             attachmentIds,
             entityLinkContext,
+            clawRunApproval,
           },
         }) => {
           // `content` is opaque here: workspace-DEK ciphertext under its manifest rule, or plaintext
@@ -2698,6 +2700,8 @@ export function createMutators(
             throw new Error('Message content or files are required to start a conversation');
           }
           await assertGuestMentionsWithin(tx, authData.role, channelId, facts);
+          // The sender's approval for the agent runs this message starts (claw/runApproval.ts).
+          if (clawRunApproval) await keepRunApproval(messageId, authData.sub, clawRunApproval);
 
           const user = await tx.run(zql.users.where('id', authData.sub).one());
           const now = timestamp;
@@ -3524,12 +3528,14 @@ export function createMutators(
     messages: {
       send: defineContractMutator(
         'messages.send',
-        async ({ tx, args: { conversationId, content, type, showInChannel = false, timestamp, messageId, childConversationId, attachmentIds }, facts: { content: facts } }) => {
+        async ({ tx, args: { conversationId, content, type, showInChannel = false, timestamp, messageId, childConversationId, attachmentIds, clawRunApproval }, facts: { content: facts } }) => {
           // `content` is unreadable: decisions come from the contract's facts. No facts means the
           // content was empty.
           if (!facts) {
             throw new Error('Message content or files are required to start a conversation');
           }
+          // The sender's approval for the agent runs this message starts (claw/runApproval.ts).
+          if (clawRunApproval) await keepRunApproval(messageId, authData.sub, clawRunApproval);
 
           const conversation = await tx.run(zql.conversations
             .where('conversationId', conversationId)
@@ -5264,6 +5270,9 @@ export function createMutators(
       ),
       invite: defineContractMutator('calls.invite',
         async ({ tx, args: { callId, userIds, timestamp, participantIds = {} } }) => {
+          if (authData.role === 'GUEST') {
+            throw new Error('Guests cannot invite people to a call');
+          }
           const call = await tx.run(zql.calls.where('externalId', callId).one());
           if (!call || call.status !== CallStatus.ACTIVE) {
             throw new Error('Call not found');
@@ -12058,6 +12067,39 @@ export function createMutators(
         },
       ),
     },
+    // Hub membership, authorship and workspace are checked by SdlcItemCommentsACL on each write.
+    sdlcItemComment: {
+      add: defineContractMutator('sdlcItemComment.add',
+        async ({ tx, args }) => {
+          await tx.mutate.sdlc_item_comments.insert({
+            id: args.id,
+            workspaceId: authData.workspaceId,
+            entityType: args.entityType,
+            entityId: args.entityId,
+            body: args.body,
+            anchorQuote: args.anchorQuote ?? null,
+            anchorSelector: args.anchorSelector ?? null,
+            resolved: false,
+            resolvedBy: null,
+            resolvedAt: null,
+            createdBy: authData.sub,
+            createdAt: args.timestamp,
+            updatedAt: args.timestamp,
+          });
+        },
+      ),
+      setResolved: defineContractMutator('sdlcItemComment.setResolved',
+        async ({ tx, args: { commentId, resolved, timestamp } }) => {
+          await tx.mutate.sdlc_item_comments.update({
+            id: commentId,
+            resolved,
+            resolvedBy: resolved ? authData.sub : null,
+            resolvedAt: resolved ? timestamp : null,
+            updatedAt: timestamp,
+          });
+        },
+      ),
+    },
     form: {
       update: defineContractMutator('form.update',
         async ({
@@ -17703,5 +17745,5 @@ export function createMutators(
         },
       ),
     },
-  });
+  }));
 }

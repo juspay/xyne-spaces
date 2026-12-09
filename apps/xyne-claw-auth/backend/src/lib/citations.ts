@@ -707,9 +707,6 @@ export function appendCitations(
   const keyPointEntries: KeyPointEntry[] = [];
   if (Array.isArray(llmCitations)) {
     for (const kp of llmCitations as unknown[]) {
-      const r =
-        kp && typeof kp === "object" ? (kp as Record<string, unknown>) : {};
-      const citation = r["citation"];
       if (isLlmKeyPoint(kp)) {
         const resolved = resolveLlmCitation(baseUrl, kp.citation);
         if (resolved) {

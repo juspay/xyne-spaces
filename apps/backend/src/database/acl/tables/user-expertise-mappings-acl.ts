@@ -28,12 +28,19 @@ export class UserExpertiseMappingsACL extends BaseQueryACL<
     if (await hasResourceAdminAccess(this.prisma, this.ctx.userId, 'USER-GROUPS')) {
       return { workspaceId, userGroup: { workspaceId } }
     }
+    // A workspace admin clears the group rows of a user who has been deactivated.
+    const isWorkspaceAdmin = this.ctx.role === 'ADMIN' || this.ctx.role === 'OWNER'
     return {
       workspaceId,
-      userGroup: {
-        workspaceId,
-        userGroupMappings: { some: { userId: this.ctx.userId } },
-      },
+      OR: [
+        {
+          userGroup: {
+            workspaceId,
+            userGroupMappings: { some: { userId: this.ctx.userId } },
+          },
+        },
+        ...(isWorkspaceAdmin ? [{ user: { status: 'INACTIVE', workspaceId } }] : []),
+      ],
     }
   }
 

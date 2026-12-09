@@ -96,10 +96,3 @@ export function evaluateGate(ctx: GateContext): GateOutcome {
     ? { decision: "run", rule: "forced_after_skips" }
     : { decision: "skip", rule: "no_actionable_signal" };
 }
-
-/** Rule ids, exported so tests and the admin UI can enumerate them. */
-export const GATE_RULE_IDS = [
-  "empty_window",
-  ...RULES.map((r) => r.id),
-  "forced_after_skips",
-] as const;

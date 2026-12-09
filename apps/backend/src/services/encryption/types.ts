@@ -196,11 +196,13 @@ export type SealedCanvasReply = {
 export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
-   * a call (PROXY_RECORDING_CLIENT_KEYS), or the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS).
+   * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
+   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), or Claw's data plane for a
+   * Claw agent's token that asks (claw/agentApps.ts).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'claw'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'claw'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -305,6 +307,13 @@ export type OpenFileChunksInput = TransitCaller & {
   header: string;
   /** The transit header (base64) from the file's first call; omitted on the first call. */
   transitHeader?: string;
+  chunks: FileChunk[];
+};
+
+export type OpenPlaintextFileChunksInput = {
+  workspaceId: string;
+  /** The stored file's header (base64). */
+  header: string;
   chunks: FileChunk[];
 };
 
@@ -445,6 +454,11 @@ export interface EncryptionProvider {
   sealFileChunks(input: SealFileChunksInput): Promise<FileChunksResult>;
   /** Chunks of a stored file re-encrypted for the caller's transit key. */
   openFileChunksForTransit(input: OpenFileChunksInput): Promise<FileChunksResult>;
+  /**
+   * Chunks of a stored file as plaintext, for reads while API client encryption is off (clients
+   * then send and receive files as plaintext). The encryption service refuses it otherwise.
+   */
+  decryptFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
   /**
    * The manifest for a client, encrypted with its transit key, as a string to send as is.
    * `null` when there is no manifest (404).
