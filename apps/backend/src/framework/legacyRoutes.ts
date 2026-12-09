@@ -18,25 +18,24 @@ import { logger } from '@/utils/logger';
 import { isTypedRouter } from './api';
 import { LEGACY_ROUTES } from './legacyRoutes.list';
 import { PACKAGE_ROUTES } from './legacyRoutes.packages';
+import { PRIVATE_LEGACY_ROUTES } from './legacyRoutes.private';
 
 type Layer = {
   name?: string;
   handle?: { stack?: Layer[] };
   route?: { path: unknown; methods: Record<string, boolean> };
-  regexp?: { fast_slash?: boolean; fast_star?: boolean };
-  match?: (path: string) => boolean;
 };
 
 /**
- * Every route mounted outside the typed routers, at any depth, once per registration: `METHOD path`,
- * and the inline functions mounted on a path (`app.use('/api/v1', (req, res) => ...)`), which answer
- * like a route. Those have no path to read back (Express keeps a regexp), so they are matched with
- * layer.match. A router mounted at two paths is one set of registrations, so it is walked once.
+ * Every route mounted outside the typed routers, at any depth, once per registration: `METHOD path`.
+ * A router mounted at two paths is one set of registrations, so it is walked once.
+ *
+ * A function mounted with `use(path, fn)` that answers instead of passing on (`app.use('/api/v1',
+ * (req, res) => ...)`) is not checked here: at runtime it cannot be told from middleware (its name
+ * depends on how it was compiled, and what it does with `next` is in its body). The source scan
+ * (scripts/validate-api-contracts.mjs) reads the body and lists it as `USE <path>`.
  */
-function mountedLegacyRoutes(
-  stack: Layer[],
-  out: { routes: string[]; uses: Layer[]; walked: Set<unknown> },
-): typeof out {
+function mountedLegacyRoutes(stack: Layer[], out: { routes: string[]; walked: Set<unknown> }): typeof out {
   for (const layer of stack) {
     if (layer.route) {
       const paths = Array.isArray(layer.route.path) ? layer.route.path : [layer.route.path];
@@ -47,8 +46,6 @@ function mountedLegacyRoutes(
       if (isTypedRouter(layer.handle) || out.walked.has(layer.handle)) continue;
       out.walked.add(layer.handle);
       mountedLegacyRoutes(layer.handle.stack, out);
-    } else if (layer.name === '<anonymous>' && !layer.regexp?.fast_slash && !layer.regexp?.fast_star) {
-      out.uses.push(layer);
     }
   }
   return out;
@@ -69,9 +66,11 @@ function pathPattern(source: string): RegExp {
 
 /** The listed routes, as method and path: `<file> <METHOD> <path>` (LEGACY_ROUTES), `<METHOD> <path>` (PACKAGE_ROUTES). */
 function listedRoutes(): { method: string; source: string; path: RegExp }[] {
-  const fromSource = LEGACY_ROUTES.map((line) => line.split(' ').slice(1));
+  const fromSource = [...LEGACY_ROUTES, ...PRIVATE_LEGACY_ROUTES].map((line) => line.split(' ').slice(1));
   const fromPackages = PACKAGE_ROUTES.map((line) => line.split(' '));
-  return [...fromSource, ...fromPackages].map(([method, ...rest]) => ({
+  return [...fromSource, ...fromPackages]
+    .filter(([method]) => method !== 'USE')
+    .map(([method, ...rest]) => ({
     method,
     source: rest.join(' '),
     path: pathPattern(rest.join(' ')),
@@ -92,7 +91,7 @@ export function checkLegacyRoutes(app: Application): void {
     if (entry) entry.used = true;
     return entry !== undefined;
   };
-  const mounted = mountedLegacyRoutes(router.stack, { routes: [], uses: [], walked: new Set() });
+  const mounted = mountedLegacyRoutes(router.stack, { routes: [], walked: new Set() });
   const routes = mounted.routes.map((route) => {
     const [method, ...rest] = route.split(' ');
     return { method, path: rest.join(' ') };
@@ -101,14 +100,6 @@ export function checkLegacyRoutes(app: Application): void {
     .filter((route) => !take((entry) => entry.method === route.method && entry.source === route.path))
     .filter((route) => !take((entry) => entry.method === route.method && entry.path.test(route.path)))
     .map((route) => `${route.method} ${route.path}`);
-  for (const layer of mounted.uses) {
-    const listed = take(
-      (entry) =>
-        entry.method === 'USE' &&
-        (!entry.source.startsWith('/') || (typeof layer.match === 'function' && layer.match(entry.source))),
-    );
-    if (!listed) unlisted.push(`USE ${String(layer.regexp)} (an inline function mounted on a path)`);
-  }
   if (unlisted.length === 0) return;
   const message =
     `[api] Express routes with no contract, not in LEGACY_ROUTES or PACKAGE_ROUTES (src/framework/legacyRoutes.*.ts): ${unlisted.join(', ')}. ` +

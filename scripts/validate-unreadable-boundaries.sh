@@ -46,7 +46,8 @@ EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.
 # unreadable-string module; name: any reference only; member: a method of the provider; new:
 # constructing the class, or aliasing or subclassing it; module: importing or requiring the module) | allowed
 # files, comma-separated, relative to the scanned directory, each with its number of uses
-# (`file:N`) | what to do instead. `name` is an
+# (`file:N`; `file:N/M` when the private overlay replaces the file and the combined build counts
+# differently: the public count first) | what to do instead. `name` is an
 # extended regular expression without `|` (the packages' rule `openFor[A-Z][A-Za-z]*` names every door).
 # Adding a file needs a reason: it is a place where an encrypted value crosses one of these lines.
 # The number pins how many lines of that file use the name (import and re-export lines not
@@ -69,7 +70,7 @@ apps/backend/src|textForIndex|name|vespa/indexText.ts:3,zero/vespa-injection/cor
 apps/backend/src|transformRequest|member|zero/encryptedMutation.ts:1,middleware/encryptedRoute.ts:1,services/callAi/gatewayLlm.ts:2|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
 apps/backend/src|deriveFacts|member|services/encryption/facts.ts:1|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
 apps/backend/src|compose|member|services/encryption/sealedBuilder.ts:1|Build the value with composeSafe() from services/encryption/sealedBuilder.ts.
-apps/backend/src|[A-Za-z]*PrismaClient|new|database/client.ts:2,database/commonClient.ts:2,test/setup.ts:1|A Prisma client of its own skips the ACL and the unreadable layer (sealed columns come back as plain strings). Use db / commonDb from database/.
+apps/backend/src|[A-Za-z]*PrismaClient|new|database/client.ts:2,database/commonClient.ts:2,test/setup.ts:1,database/prisma-encryption-extension.ts:0/1|A Prisma client of its own skips the ACL and the unreadable layer (sealed columns come back as plain strings). Use db / commonDb from database/.
 apps/backend/src|pg|module|zero/server.ts:1,services/dynamicDashboard/dataSource/connectors/postgres/index.ts:1|A pg connection skips Prisma, its ACL and the unreadable layer. The app database is read through db; zero-cache and dashboard data sources are the two places that connect directly.
 apps/backend/src|pg-pool|module||A pg pool skips Prisma, its ACL and the unreadable layer. Use db from database/.
 apps/backend/src|postgres|module||A postgres connection skips Prisma, its ACL and the unreadable layer. Use db from database/.
@@ -169,8 +170,13 @@ while IFS='|' read -r dir name kind allowed hint; do
         pinned="${pinned%%,*}"
         seen="${seen}${short},"
         count=$(scan "$file" "$rel" "$name" "$kind" 1 | grep -c . || true)
-        [ "$count" = "$pinned" ] || miscounts="${miscounts}${rel}: ${count} uses, pinned ${pinned}"$'\n'
-        [ "$count" = "$pinned" ] || miscounts="${miscounts}$(scan "$file" "$rel" "$name" "$kind" 1 | sed 's/^/    /')"$'\n'
+        case "/$pinned/" in
+          *"/$count/"*) ;;
+          *)
+            miscounts="${miscounts}${rel}: ${count} uses, pinned ${pinned}"$'\n'
+            miscounts="${miscounts}$(scan "$file" "$rel" "$name" "$kind" 1 | sed 's/^/    /')"$'\n'
+            ;;
+        esac
         continue
         ;;
     esac
@@ -180,7 +186,8 @@ while IFS='|' read -r dir name kind allowed hint; do
   # An allowed file that no longer names it at all.
   for entry in $(printf '%s' "$allowed" | tr ',' ' '); do
     case "$seen" in *",${entry%:*},"*) continue ;; esac
-    [ "${entry##*:}" = 0 ] || miscounts="${miscounts}${dir}/${entry%:*}: 0 uses, pinned ${entry##*:}"$'\n'
+    case "/${entry##*:}/" in */0/*) continue ;; esac
+    miscounts="${miscounts}${dir}/${entry%:*}: 0 uses, pinned ${entry##*:}"$'\n'
   done
 
   if [ -n "$miscounts" ]; then
