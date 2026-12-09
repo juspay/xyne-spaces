@@ -49,6 +49,18 @@ import { isCanonicalGitScopeRepo } from "../../git-scope/repos.js";
  */
 export const SHARED_SANDBOX_PROFILE_KEY = "sbx-git";
 
+/**
+ * Every profile key that is the list of a shared read-only sandbox: the one above, and the one
+ * for the public repositories' shared sandbox. These profiles are lists only. They are signed
+ * fetch-only, are never a sandbox of their own on the normal path (sandbox-create, sandbox-run,
+ * sandbox-repo-setup refuse them), and a workspace cannot save a profile under one of these keys.
+ */
+export const SHARED_SANDBOX_PROFILE_KEYS: readonly string[] = [SHARED_SANDBOX_PROFILE_KEY, "sbx-git-public"];
+
+export function isSharedSandboxProfileKey(key: unknown): boolean {
+  return typeof key === "string" && SHARED_SANDBOX_PROFILE_KEYS.includes(key);
+}
+
 /** The claw-auth route, for one run session. */
 
 export function gitScopeSignerUrl(authUrl: string, runSessionId: string): string {
@@ -209,6 +221,9 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
         Authorization: `Bearer ${transport.sessionToken}`,
       },
       body: JSON.stringify(request),
+      // never followed: a redirect would carry the service proof and the session token to whatever
+      // address it names. the redirect answer itself comes back here and is refused below
+      redirect: "manual",
       signal: AbortSignal.timeout(options.timeoutMs ?? SIGNER_TIMEOUT_MS),
     });
   } catch (err) {
@@ -216,6 +231,11 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
     // read as a dead sandbox by the setup fallback and hide this failure.
     const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
     throw fail(`could not be reached (${timedOut ? "timed out" : "network error"})`);
+  }
+
+  // a redirect is never followed and never read (status 3xx, or the "opaqueredirect" some runtimes give)
+  if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") {
+    throw fail("answered with a redirect, which is not followed");
   }
 
   // read the body as json; a body that is not json is kept as undefined

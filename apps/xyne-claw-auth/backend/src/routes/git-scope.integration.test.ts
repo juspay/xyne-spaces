@@ -102,7 +102,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
           key,
           workspaceId,
           enabled,
-          config: { slug: key, name: key, description: "", repoUrl: repo, defaultBranch: "main", workDir: "/workspace/r", template: "ws-template", steps: [] },
+          config: { slug: key, name: key, description: "", repoUrl: repo, defaultBranch: "main", workDir: "/workspace/r", template: "kata-workspace-template", steps: [] },
         },
       });
     await row(keyA, "ws-a", "https://github.com/acme/alpha.git");
@@ -136,7 +136,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     profile: keyA,
     claimName: `claim-${tag}`,
     namespace: NS,
-    template: "ws-template",
+    template: "kata-workspace-template",
     endTime: now() + 3600,
     ...over,
   });
@@ -174,7 +174,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     expect(Object.keys(res.json)).toEqual(["token"]);
     const verified = verifyGitScope(res.json["token"], {
       keys: { "git-scope-1": keys.scopePublicPem },
-      expected: { claim: b.claimName, namespace: NS, template: "ws-template" },
+      expected: { claim: b.claimName, namespace: NS, template: "kata-workspace-template" },
     });
     if (!verified.ok) throw new Error(verified.reason);
     expect(verified.scope).toMatchObject({ profile: keyA, exp: b.endTime, repos: [{ repo: "github.com/acme/alpha", access: "rw" }] });
@@ -211,15 +211,71 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     expect((await call({ body: body({ claimName: "Bad_Name" }) })).status).toBe(400);
     // No upper limit on endTime: it is the claim's own end time.
     expect((await call({ body: body({ endTime: now() + 8 * 24 * 3600 }) })).status).toBe(200);
-    expect((await call({ body: body({ template: "kata-workspace-template" }) })).status).toBe(400);
+    expect((await call({ body: body({ template: "some-other-template" }) })).status).toBe(400);
   });
 
-  it("sbx-git is signed once a profile with that key exists in the run's effective profiles", async () => {
+  it("a workspace's own row under the shared sandbox's key is never signed as that sandbox's list", async () => {
     await prisma.sandboxRepoConfig.create({
-      data: { key: "sbx-git", workspaceId: "ws-a", enabled: true, config: { slug: "sbx-git", name: "sbx", description: "", repoUrl: "https://github.com/acme/alpha.git", defaultBranch: "main", workDir: "/w", template: "ws-template", steps: [] } },
+      data: { key: "sbx-git", workspaceId: "ws-a", enabled: true, config: { slug: "sbx-git", name: "sbx", description: "", repoUrl: "https://github.com/acme/alpha.git", defaultBranch: "main", workDir: "/w", template: "kata-workspace-template", steps: [] } },
     });
-    expect((await call({ body: body({ profile: "sbx-git" }) })).status).toBe(200);
+    expect((await call({ body: body({ profile: "sbx-git" }) })).status).toBe(404);
     expect((await call({ user: userB, body: body({ profile: "sbx-git" }) })).status).toBe(404);
+  });
+
+  describe("the template rule reads its record from the table: the rows that have no workspace owner", () => {
+    const teamTemplate = `team-${tag}-template`;
+    const teamKey = `team-${tag}`;
+    const mineKey = `mine-${tag}`;
+    const lostKey = `lost-${tag}`;
+    const config = (key: string, template: string, repos: string[]) => ({
+      slug: key,
+      name: key,
+      description: "",
+      repoUrl: repos[0],
+      defaultBranch: "main",
+      workDir: "/workspace/r",
+      template,
+      steps: [],
+      ...(repos.length > 1 ? { auxRepos: repos.slice(1).map((url, i) => ({ name: `aux${i}`, url, defaultBranch: "main", workDir: `/workspace/a${i}` })) } : {}),
+    });
+    const TEAM_REPO = "https://github.com/acme/team-code.git";
+    const MY_REPO = "https://github.com/acme/mine.git";
+
+    beforeAll(async () => {
+      // a profile with no workspace owner, switched OFF: it still says what is on its template's disk
+      await prisma.sandboxRepoConfig.create({ data: { key: teamKey, workspaceId: null, enabled: false, config: config(teamKey, teamTemplate, [TEAM_REPO]) } });
+      await prisma.sandboxRepoConfig.create({ data: { key: mineKey, workspaceId: "ws-a", enabled: true, config: config(mineKey, teamTemplate, [MY_REPO]) } });
+      await prisma.sandboxRepoConfig.create({ data: { key: lostKey, workspaceId: "ws-a", enabled: true, config: config(lostKey, `nobody-${tag}-template`, [MY_REPO]) } });
+    });
+    afterAll(async () => {
+      await prisma.sandboxRepoConfig.deleteMany({ where: { key: { in: [teamKey, mineKey, lostKey] } } });
+    });
+
+    it("a workspace profile on that template without the team's repo gets no list, and the repo is named", async () => {
+      const res = await call({ body: body({ profile: mineKey, template: teamTemplate }) });
+      expect(res.status).toBe(403);
+      expect(String(res.json["error"])).toContain("github.com/acme/team-code");
+    });
+
+    it("once it lists the team's repo it is signed, with its own repo on top", async () => {
+      await prisma.sandboxRepoConfig.update({ where: { key: mineKey }, data: { config: config(mineKey, teamTemplate, [MY_REPO, TEAM_REPO]) } });
+      const res = await call({ body: body({ profile: mineKey, template: teamTemplate }) });
+      expect(res.status).toBe(200);
+      const verified = verifyGitScope(res.json["token"], { keys: { "git-scope-1": keys.scopePublicPem }, expected: { claim: body().claimName, namespace: NS, template: teamTemplate } });
+      if (!verified.ok) throw new Error(verified.reason);
+      expect(verified.scope.repos.map((r) => r.repo)).toEqual(["github.com/acme/mine", "github.com/acme/team-code"]);
+    });
+
+    it("a workspace profile on a template no row without an owner and no profile in code names gets no list", async () => {
+      const res = await call({ body: body({ profile: lostKey, template: `nobody-${tag}-template` }) });
+      expect(res.status).toBe(403);
+      expect(String(res.json["error"])).toContain("are not on record");
+    });
+
+    it("a workspace's own row never puts a template on record, even its own", async () => {
+      // the only row naming this template belongs to workspace A itself
+      expect((await call({ body: body({ profile: lostKey, template: `nobody-${tag}-template` }) })).status).toBe(403);
+    });
   });
 
   it("guards: no service proof, a stranger's proof, a replayed proof, no session token, another session's token", async () => {

@@ -1,4 +1,6 @@
+import { isSharedSandboxProfileKey } from "../tools/sandbox/git-scope-signer.js";
 import { getCachedRepoConfigs, repoConfigsForWorkspace } from "../tools/sandbox/repo-config-source.js";
+import { cleanRepoAddress } from "../tools/sandbox/repo-url.js";
 import { SDLC_TOOL_NAMES as T } from "./registry.js";
 
 export const SDLC_AGENT_PROMPT = `You are **SDLC Assistant** — the focused engineering agent for repository-backed software delivery in Xyne Spaces. How SDLC hubs, repositories, artifacts and code access work is in the SDLC Run Context section.
@@ -35,7 +37,10 @@ A write that returns "queued for approval" is pending: tell the user to approve 
 
 function sandboxProfileLines(workspaceId: string | undefined): string {
   return Object.entries(repoConfigsForWorkspace(getCachedRepoConfigs(), workspaceId))
-    .map(([key, config]) => `- ${key}: ${config.name}${config.repoUrl ? ` (${config.repoUrl})` : ""}`)
+    // the shared read-only sandbox's own lists are not profiles to choose
+    .filter(([key]) => !isSharedSandboxProfileKey(key))
+    // the address without any login: this text is the agent's prompt
+    .map(([key, config]) => `- ${key}: ${config.name}${config.repoUrl ? ` (${cleanRepoAddress(config.repoUrl)})` : ""}`)
     .join("\n");
 }
 

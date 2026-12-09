@@ -3,7 +3,7 @@ import type { Session } from "@xyne/kata-sdk";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { SDLC_META_KEYS } from "../../sdlc/meta.js";
 import { redactSecrets, redactAndStringify } from "./redact.js";
-import { rotateTemplate, isSameTemplateFamily, rotatedTemplateNames } from "./template-rotation.js";
+import { rotateTemplate, isSameTemplateFamily } from "./template-rotation.js";
 import { formatSandboxUnavailable, isSandboxUnavailableDeferEnabled } from "./unavailable-signal.js";
 import { createLogger } from "../../logger.js";
 import { createReadStream } from "node:fs";
@@ -11,7 +11,8 @@ import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, findSandboxKeys, resolveSandboxProfile } from "./repo-url.js";
 // asks claw-auth for a sandbox's signed repo list
-import { gitScopeForProfile, SHARED_SANDBOX_PROFILE_KEY } from "./git-scope-signer.js";
+import { gitScopeForProfile, isSharedSandboxProfileKey, SHARED_SANDBOX_PROFILE_KEY } from "./git-scope-signer.js";
+import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-rule.js";
 import {
   cleanupSdlcGitCredentialMaterial,
   installSdlcRepositoryAccess,
@@ -806,13 +807,17 @@ export function buildRepoCloneCommand(
     throw new Error("Repository URL is required for clone");
   }
 
+  // every value in single quotes, so nothing a profile holds is read by the sandbox's shell as a
+  // command, and "--" before the address, so git never reads the address as one of its options
+  const quoted = (value: string | number): string => `'${String(value).replace(/'/g, "'\\''")}'`;
   return [
     "git clone",
-    config.cloneDepth ? `--depth ${config.cloneDepth}` : "",
-    `--branch ${baseBranch}`,
+    config.cloneDepth ? `--depth ${quoted(config.cloneDepth)}` : "",
+    `--branch ${quoted(baseBranch)}`,
+    "--",
     // without any login: a profile's address is plain text, a credential in it must not reach the sandbox
-    cleanRepoAddress(config.repoUrl),
-    config.workDir,
+    quoted(cleanRepoAddress(config.repoUrl)),
+    quoted(config.workDir),
   ]
     .filter(Boolean)
     .join(" ");
@@ -889,17 +894,28 @@ async function runRepoConfigs(context: ToolExecutionContext | undefined) {
   return getRepoConfigsFor(workspaceId || undefined);
 }
 
-/** An unknown template name from the LLM falls back to the agent's or default template instead of failing the claim. */
-async function knownTemplate(value: unknown): Promise<string | undefined> {
-  if (typeof value !== "string" || !value.trim()) return undefined;
-  const { getRepoConfigs } = await import("./repo-config-source.js");
-  const repoConfigs = await getRepoConfigs();
-  const known = new Set([
-    "kata-workspace-template",
-    ...Object.values(repoConfigs).map((config) => config.template),
-    ...rotatedTemplateNames(),
-  ]);
-  return known.has(value.trim()) ? value.trim() : undefined;
+/**
+ * No profile, no template choice. A sandbox that is not for a profile gets no signed repo list and
+ * nobody checks which disk it starts on, so it may only start on a template known to hold no code
+ * (NO_CODE_TEMPLATES, the same list the template rule uses). That goes for a template the model
+ * names and for the platform's default (KATA_TEMPLATE, which an agent's own config cannot set:
+ * platform-config-keys.ts). A template that holds a profile's code is reached through that
+ * profile. Returns the refusal, or null when the sandbox may be made.
+ */
+function templateWithoutProfileError(named: unknown, config: Record<string, string>): string | null {
+  const asked = typeof named === "string" ? named.trim() : "";
+  const template = asked || config["KATA_TEMPLATE"] || "kata-workspace-template";
+  if (isNoCodeTemplate(template)) return null;
+  return (
+    `Error: A sandbox with no profile can only use a template that holds no code (${NO_CODE_TEMPLATES.join(", ")}), not "${template}". ` +
+    `A template is chosen through a sandbox profile: to work on a repository pass repoUrl (and profile when it has several, see sandbox-list-profiles); ` +
+    `for a no-repo profile such as the browser one, the agent must be pinned to it.`
+  );
+}
+
+/** The refusal for a shared read-only sandbox's own profile used as the profile of a sandbox on the normal path. */
+function sharedSandboxProfileError(profileKey: string): string {
+  return `Error: Sandbox profile "${profileKey}" is the repo list of the shared read-only sandbox. It cannot be used for a sandbox of its own; use the profile of the repository you are working on.`;
 }
 
 const REPO_URL_INPUT = {
@@ -947,7 +963,8 @@ export const sandboxListProfiles: ToolDefinition = {
     const param = typeof params["repoUrl"] === "string" ? params["repoUrl"].trim() : "";
     const repoUrl = param || context?.meta?.[SDLC_META_KEYS.repositoryUrl]?.trim();
     const configs = await runRepoConfigs(context);
-    const keys = repoUrl ? findSandboxKeys(configs, repoUrl) : Object.keys(configs).sort();
+    // the shared read-only sandbox's own lists are not profiles to choose
+    const keys = (repoUrl ? findSandboxKeys(configs, repoUrl) : Object.keys(configs).sort()).filter((key) => !isSharedSandboxProfileKey(key));
     const profiles = keys.flatMap((key) => {
       const config = configs[key];
       return config
@@ -985,7 +1002,7 @@ export const sandboxCreate: ToolDefinition = {
       },
       template: {
         type: "string",
-        description: "Sandbox template name to use (default: kata-workspace-template). For browser automation pin the agent to 'Browser (no repo)'; for repo work pin to a repo. Only override here for special cases.",
+        description: "Leave this out. Only the plain template (default: kata-workspace-template) is accepted here; any other name is refused. A repository's sandbox is chosen with repoUrl / profile; for browser automation pin the agent to 'Browser (no repo)'.",
       },
       repoUrl: REPO_URL_INPUT,
       profile: PROFILE_INPUT,
@@ -1011,7 +1028,13 @@ export const sandboxCreate: ToolDefinition = {
     // The profile this sandbox is for (repo match, else the pin). None → a plain
     // sandbox with no git scope.
     const profileKey = await profileKeyForSandbox(byRepo, context);
-    const requestedTemplate = pinnedTemplate ?? (await knownTemplate(params["template"]));
+    if (profileKey !== undefined && isSharedSandboxProfileKey(profileKey)) return sharedSandboxProfileError(profileKey);
+    // no profile: only a template that holds no code. The model may name one of those (the
+    // docker-dev or the browser one) and gets it; any other name is refused.
+    const noProfileTemplate = profileKey === undefined ? templateWithoutProfileError(params["template"], context.config) : null;
+    if (noProfileTemplate) return noProfileTemplate;
+    const namedTemplate = typeof params["template"] === "string" ? params["template"].trim() : "";
+    const requestedTemplate = pinnedTemplate ?? (profileKey === undefined && namedTemplate ? namedTemplate : undefined);
     // ROTATE, exactly as the repo-setup path does. Without this, every
     // sandbox-create on a pinned agent clones the BASE template's single
     // snapshot: pinnedTemplateForContext returns REPO_CONFIGS[repo].template,
@@ -1204,6 +1227,10 @@ export const sandboxRun: ToolDefinition = {
       const pinnedTemplate = byRepo?.config.template ?? (await pinnedTemplateForContext(context));
       // the profile the one-shot sandbox is for, as in sandbox-create
       const profileKey = await profileKeyForSandbox(byRepo, context);
+      if (profileKey !== undefined && isSharedSandboxProfileKey(profileKey)) return sharedSandboxProfileError(profileKey);
+      // no profile: the one-shot sandbox starts on a template that holds no code, or not at all
+      const noProfileTemplate = profileKey === undefined ? templateWithoutProfileError(undefined, context.config) : null;
+      if (noProfileTemplate) return noProfileTemplate;
       // Rotate here too — a one-shot exec still provisions a VM from the
       // template's snapshot, so an un-rotated base name concentrates clones
       // the same way sandbox-create did.
@@ -2768,14 +2795,19 @@ export const gitRead: ToolDefinition = {
  * mutating tools are stripped from the palette for these runs (see SBX_GIT.disabledTools).
  */
 async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContext, reason?: string): Promise<string> {
-  const { SBX_GIT, sbxGitResultMessage, REPO_CONFIGS } = await import("./repo-configs.js");
+  const { SBX_GIT, sbxGitResultMessage } = await import("./repo-configs.js");
   const key = SBX_GIT.sharedSessionKey;
 
-  // Every workspace shares this sandbox, so its list may only be a built-in profile's, never a
-  // workspace's own profile that carries the same key. Until that built-in exists the shared
+  // Every workspace shares this sandbox, so its list may only come from a profile with NO workspace
+  // owner (one that ships in code, or an admin's row), never from a workspace's own profile that
+  // carries the same key. The profiles the runtime gets from claw-auth carry workspaceId on a
+  // workspace's own profile and nothing on the others. Until such a profile exists the shared
   // sandbox is not used: none is created and claw-auth is not asked.
-  if (!Object.hasOwn(REPO_CONFIGS, SHARED_SANDBOX_PROFILE_KEY)) {
-    return `Error: The shared read-only sandbox has no built-in profile "${SHARED_SANDBOX_PROFILE_KEY}" yet, so it is not available.`;
+  const { getRepoConfigs } = await import("./repo-config-source.js");
+  const sharedConfigs = await getRepoConfigs();
+  const sharedProfile = Object.hasOwn(sharedConfigs, SHARED_SANDBOX_PROFILE_KEY) ? sharedConfigs[SHARED_SANDBOX_PROFILE_KEY] : undefined;
+  if (!sharedProfile || sharedProfile.workspaceId) {
+    return `Error: The shared read-only sandbox has no profile "${SHARED_SANDBOX_PROFILE_KEY}" of its own yet (one with no workspace owner), so it is not available.`;
   }
 
   // Operator-selected repo context (agent.config.sbxGitRepos → meta.sbxGitRepos,
@@ -2894,6 +2926,8 @@ export const sandboxRepoSetup: ToolDefinition = {
     // deterministic — the operator picks the repo in the agent UI, not the model.
     const pinnedRepo = context.meta?.["sandboxRepo"]?.trim();
     const repoName = byRepo?.key ?? (pinnedRepo || (params["repoName"] as string));
+    // the shared read-only sandbox's own list is never set up as a sandbox of its own
+    if (isSharedSandboxProfileKey(repoName)) return sharedSandboxProfileError(repoName);
     const wantWrite = params["write"] === true;
     const requestedBranchName = params["branchName"] as string;
     const sessionDurationMs = params["sessionDurationMs"] as number | undefined;
@@ -2947,7 +2981,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     // 3. Provision a writable dev sandbox (golden clone). Reached when a
     //    read-first repo asked write:true, OR a non-read-first (legacy) repo.
     if (!config) {
-      const availableRepos = Object.keys(repoConfigs).join(", ");
+      const availableRepos = Object.keys(repoConfigs).filter((key) => !isSharedSandboxProfileKey(key)).join(", ");
       return `Error: Repository '${repoName}' not found. Available repos: ${availableRepos}`;
     }
     // branchName is now optional in the schema (read-first calls don't pass it).
