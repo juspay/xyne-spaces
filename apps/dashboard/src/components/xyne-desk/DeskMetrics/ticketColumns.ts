@@ -67,12 +67,55 @@ export const movedIntoStages = (
   ];
 };
 
-/** "IN_PROGRESS By", "IN_PROGRESS At", "IN_PROGRESS Duration", … (Duration: time in the stage before). */
+// Date and time get a column each, in the table and its CSV export alike. Fixed locales, so
+// every viewer gets the same "22/11/2026" and "7:58 PM" (in their own time zone).
+
+/** "22/11/2026" */
+export const formatTicketDate = (epochMs: number): string =>
+  new Date(epochMs).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+
+/** "7:58 PM" */
+export const formatTicketTime = (epochMs: number): string =>
+  new Date(epochMs).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+/** "IN_PROGRESS Date", "IN_PROGRESS Timestamp", "IN_PROGRESS Duration", … (Duration: time in the stage before). */
 export const stageMoveHeaders = (stages: readonly string[]): string[] =>
-  stages.flatMap(stage => [`${stage} By`, `${stage} At`, `${stage} Duration`]);
+  stages.flatMap(stage => [`${stage} Date`, `${stage} Timestamp`, `${stage} Duration`]);
+
+/** One stage's cells (date, time, duration) from the move into it; dashes if the ticket never entered it. */
+export const stageMoveCells = (move: DeskMetricsStageMove | undefined): string[] =>
+  move
+    ? [formatTicketDate(move.at), formatTicketTime(move.at), formatHms(move.seconds)]
+    : ['—', '—', '—'];
+
+/** Who moved the ticket into its current stage, that stage, and when. */
+export const DISPOSED_HEADERS = [
+  'Disposed Name',
+  'Disposed',
+  'Disposed Date',
+  'Disposed Timestamp',
+] as const;
 
 /** The latest move into `stage`: a reopened ticket can enter the same stage again. */
 export const lastMoveInto = (
   moves: readonly DeskMetricsStageMove[] | null,
   stage: string,
 ): DeskMetricsStageMove | undefined => [...(moves ?? [])].reverse().find(move => move.to === stage);
+
+/**
+ * The DISPOSED_HEADERS cells, from the latest move into the ticket's current stage. A ticket
+ * still in the stage it was created in has no such move, so only its stage is filled.
+ */
+export const disposedCells = (ticket: DeskMetricsTicketRow): string[] => {
+  const move = ticket.stageName ? lastMoveInto(ticket.stageMoves, ticket.stageName) : undefined;
+  return [
+    move?.by ?? '—',
+    ticket.stageName ?? '—',
+    move ? formatTicketDate(move.at) : '—',
+    move ? formatTicketTime(move.at) : '—',
+  ];
+};
