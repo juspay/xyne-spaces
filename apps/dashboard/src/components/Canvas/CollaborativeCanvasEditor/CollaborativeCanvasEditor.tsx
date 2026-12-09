@@ -232,6 +232,7 @@ export const CollaborativeCanvasEditor = forwardRef<
       isReadOnly,
       connectionFailed,
       isReconnecting,
+      isEncrypting,
       reconnect,
     } = useCanvasYjsProvider({
       canvasId,
@@ -855,7 +856,13 @@ export const CollaborativeCanvasEditor = forwardRef<
         data-testid='canvas-editor'
       >
         <div className='relative flex min-h-0 flex-1 overflow-hidden'>
-          {(connectionFailed || isReconnecting) && (
+          {isEncrypting && connectionStatus !== 'connected' && (
+            <div className='absolute right-3 top-3 z-20 flex items-center gap-2 rounded-md border bg-muted px-2 py-1 text-xs text-muted-foreground shadow-xs'>
+              <Loader2 size={12} className='animate-spin' />
+              Encrypting canvas…
+            </div>
+          )}
+          {!isEncrypting && (connectionFailed || isReconnecting) && (
             <div
               className='absolute right-3 top-3 z-20 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1 text-xs text-destructive shadow-xs'
               title={

@@ -83,6 +83,8 @@ export interface CanvasYjsProviderState {
   isReadOnly: boolean;
   connectionFailed: boolean;
   isReconnecting: boolean;
+  /** A legacy canvas is being encrypted: socket errors are expected until the key arrives. */
+  isEncrypting: boolean;
   reconnect: () => void;
 }
 
@@ -344,6 +346,10 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
             logger.info(Event.CANVAS_CONNECTION_ESTABLISHED, { canvasId, fromPrefetch: true });
           }
         } else if (status === 'error') {
+          if (isCanvasMigrating(rowContentRef.current)) {
+            setIsReadOnly(true);
+            return;
+          }
           errorCountRef.current += 1;
           setIsReadOnly(true);
           logger.error(Event.CANVAS_CONNECTION_ERROR, {
@@ -454,6 +460,11 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
           logger.info(Event.CANVAS_CONNECTION_ESTABLISHED, { canvasId, fromPrefetch: false });
         }
       } else if (status === 'error') {
+        // The migration closes every socket of the doc on purpose; the reconnect brings the key.
+        if (isCanvasMigrating(rowContentRef.current)) {
+          setIsReadOnly(true);
+          return;
+        }
         errorCountRef.current += 1;
         setIsReadOnly(true);
         logger.error(Event.CANVAS_CONNECTION_ERROR, {
@@ -568,6 +579,7 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
     isReadOnly,
     connectionFailed,
     isReconnecting,
+    isEncrypting: isCanvasMigrating(rowContent),
     reconnect,
   };
 }
