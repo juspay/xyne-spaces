@@ -269,7 +269,7 @@
       "count": 1
     }
   },
-  "src/routes/sdlc-runtime-credentials.ts": {
+  "src/routes/sdlc-repository-access.ts": {
     "no-restricted-globals": {
       "count": 1
     }

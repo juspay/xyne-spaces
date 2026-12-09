@@ -3,17 +3,30 @@ import type { Session } from "@xyne/kata-sdk";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { SDLC_META_KEYS } from "../../sdlc/meta.js";
 import { redactSecrets, redactAndStringify } from "./redact.js";
-import { rotateTemplate, isSameTemplateFamily, rotatedTemplateNames } from "./template-rotation.js";
+import { rotateTemplate, isSameTemplateFamily } from "./template-rotation.js";
 import { formatSandboxUnavailable, isSandboxUnavailableDeferEnabled } from "./unavailable-signal.js";
 import { createLogger } from "../../logger.js";
 import { createReadStream } from "node:fs";
 import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
-import { findSandboxKeys, resolveSandboxProfile } from "./repo-url.js";
+import { cleanRepoAddress, findSandboxKeys, normalizeRepoUrl, resolveSandboxProfile } from "./repo-url.js";
+// asks claw-auth for a sandbox's signed repo list
+import { gitScopeForProfile, isSharedSandboxProfileKey } from "./git-scope-signer.js";
+import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-rule.js";
+import {
+  ensureSharedRepoReady,
+  forgetSharedSandboxSession,
+  gitReadArgProblem,
+  pickSharedSandbox,
+  sharedSandboxes,
+  sharedSandboxResultMessage,
+} from "./shared-sandbox.js";
+import { gitScopeReposForProfile } from "../../git-scope/repos.js";
 import {
   cleanupSdlcGitCredentialMaterial,
-  installSdlcRepositoryAccess,
-} from "./sdlc-credential-bootstrap.js";
+  requestSdlcRepositoryAccess,
+  setSdlcCommitIdentity,
+} from "./sdlc-repository-access.js";
 
 const sandboxLog = createLogger("sandbox-tools");
 
@@ -48,13 +61,17 @@ const SESSION_STORE = new Map<string, Session>();
 // instead of claiming more pods.
 const REPO_SETUP_INFLIGHT = new Map<string, Promise<string>>();
 
-function withRepoSetupSingleFlight(tool: ToolDefinition): ToolDefinition {
+// Keyed by profile too: a setup for another profile must not be handed this
+// profile's sandbox (each sandbox's git scope is signed for one profile).
+function withRepoSetupSingleFlight(tool: ToolDefinition, profileKey: string): ToolDefinition {
   const run = tool.execute.bind(tool);
   return {
     ...tool,
     async execute(params, context) {
-      const key = context ? storeKeyFromContext(context) : undefined;
-      if (!key) return run(params, context);
+      const chatKey = context ? storeKeyFromContext(context) : undefined;
+      if (!chatKey) return run(params, context);
+      // one key per chat AND profile (\u0000 is only a separator between the two)
+      const key = `${chatKey}\u0000${profileKey}`;
       const inflight = REPO_SETUP_INFLIGHT.get(key);
       if (inflight) return inflight;
       const started = (async () => run(params, context))();
@@ -93,6 +110,11 @@ const SESSION_CREATED_AT = new Map<string, number>();
 // encode the template name, so the check evicts perfectly good sessions
 // and spawns duplicate claims.
 const SESSION_TEMPLATE = new Map<string, string>();
+// Profile key the session was created for, by sandbox id. A sandbox's
+// signed git scope is made for ONE profile, so a cached sandbox is reused for a
+// profile only when it was created for that same profile. Absent = no profile
+// (and no git scope).
+const SESSION_PROFILE = new Map<string, string>();
 // Sessions younger than this are considered "still warming up" — probe
 // failures during this window get retried/ignored instead of triggering
 // eviction. Matches the SandboxTemplate's prebake budget (~8 min).
@@ -374,7 +396,13 @@ async function reportExperimentDelivery(
   await postToExperiment(context, "/delivered", { filenames }, { filenames: filenames.length });
 }
 
-function rememberSession(storeKey: string | undefined, session: Session, template?: string, owner?: SessionOwner): void {
+function rememberSession(
+  storeKey: string | undefined,
+  session: Session,
+  template?: string,
+  owner?: SessionOwner,
+  profile?: string,
+): void {
   if (storeKey) SESSION_STORE.set(storeKey, session);
   SESSION_STORE.set(session.id, session);
   const now = Date.now();
@@ -388,6 +416,38 @@ function rememberSession(storeKey: string | undefined, session: Session, templat
     if (storeKey) SESSION_TEMPLATE.set(storeKey, template);
     SESSION_TEMPLATE.set(session.id, template);
   }
+  // remember which profile this sandbox was made for. By sandbox id only: the profile belongs
+  // to the sandbox, not to the chat, and a chat can later be pointed at another sandbox
+  if (profile) SESSION_PROFILE.set(session.id, profile);
+}
+
+/** The profile key a cached session was created for; undefined when it has none. */
+function sessionProfile(session: Session): string | undefined {
+  return SESSION_PROFILE.get(session.id);
+}
+
+/**
+ * createSession options that request and attach the signed git scope for `profile`.
+ * claw-auth signs it; the call goes the way the SDLC repository access call does
+ * (runtime service proof + this run's session token).
+ */
+function gitScopeOptions(context: ToolExecutionContext, profile: string, use: { sharedSandbox?: true } = {}) {
+  // A shared read-only sandbox's list (every repo of that sandbox) is asked for only by the code
+  // that claims the shared sandbox itself (resolveSbxGit). Any other path that ends up here with
+  // that profile is refused, whatever led it here.
+  if (isSharedSandboxProfileKey(profile) && !use.sharedSandbox) throw new Error(sharedSandboxProfileError(profile).replace(/^Error: /, ""));
+  // kata-sdk calls this hook right before it creates the claim
+  return {
+    gitScope: gitScopeForProfile(profile, {
+      // where claw-auth lives: run config, then env, then the in-cluster default
+      authUrl: context.config["XYNE_CLAW_AUTH_URL"] ?? process.env["XYNE_CLAW_AUTH_URL"] ?? AUTH_URL_DEFAULT,
+      // signs the call as the runtime
+      serviceAuth: context.serviceAuth,
+      // this run's session id and token, so claw-auth can look up what this run may use
+      runSessionId: context.sessionId,
+      sessionToken: context.sessionToken,
+    }),
+  };
 }
 
 function isSessionOwnedByContext(session: Session, lookupKey: string | undefined, context: { meta?: Record<string, string> } | undefined): boolean {
@@ -438,6 +498,8 @@ function evictSession(session: Session, storeKey?: string): void {
   SESSION_CREATED_AT.delete(session.id);
   SESSION_OWNER.delete(session.id);
   SESSION_TEMPLATE.delete(session.id);
+  SESSION_PROFILE.delete(session.id);
+  forgetSharedSandboxSession(session.id);
   for (const [k, v] of SESSION_STORE.entries()) {
     if (v === session) {
       SESSION_STORE.delete(k);
@@ -474,7 +536,10 @@ export function getSandboxSession(storeKey: string): Session | undefined {
   return SESSION_STORE.get(storeKey);
 }
 
-/** Remove run-bound Git credential material without destroying reusable sandboxes. */
+/**
+ * Remove the commit identities a run set, without destroying reusable sandboxes. Also removes
+ * any git login an older version left in a sandbox (the current one never writes one).
+ */
 export async function cleanupSdlcSandboxCredentialsForContext(
   context: ToolExecutionContext,
 ): Promise<void> {
@@ -737,7 +802,8 @@ export interface RepoSetupConfig {
    *  writable golden dev sandbox on explicit write:true. Opt-in per repo — set
    *  it on hot repos (e.g. xyne-spaces) to eliminate default snapshot clones.
    *  Repos WITHOUT this keep legacy behavior (setup provisions a writable clone
-   *  directly). Requires the repo to exist in SBX_GIT.repoPaths for reads. */
+   *  directly). For reads the repo has to be on the list of a shared read-only
+   *  sandbox's profile ("sbx-git" or "sbx-git-public"); otherwise the read is refused. */
   readFirst?: boolean;
   steps: SetupStep[];
   ports?: Record<string, number>;
@@ -760,12 +826,17 @@ export function buildRepoCloneCommand(
     throw new Error("Repository URL is required for clone");
   }
 
+  // every value in single quotes, so nothing a profile holds is read by the sandbox's shell as a
+  // command, and "--" before the address, so git never reads the address as one of its options
+  const quoted = (value: string | number): string => `'${String(value).replace(/'/g, "'\\''")}'`;
   return [
     "git clone",
-    config.cloneDepth ? `--depth ${config.cloneDepth}` : "",
-    `--branch ${baseBranch}`,
-    config.repoUrl,
-    config.workDir,
+    config.cloneDepth ? `--depth ${quoted(config.cloneDepth)}` : "",
+    `--branch ${quoted(baseBranch)}`,
+    "--",
+    // without any login: a profile's address is plain text, a credential in it must not reach the sandbox
+    quoted(cleanRepoAddress(config.repoUrl)),
+    quoted(config.workDir),
   ]
     .filter(Boolean)
     .join(" ");
@@ -822,6 +893,19 @@ async function pinnedTemplateForContext(context: ToolExecutionContext): Promise<
   return (await runRepoConfigs(context))[pinnedRepo]?.template;
 }
 
+/**
+ * The profile a sandbox is being created for, which is the profile its signed repo list is
+ * asked for: the repo-matched profile, else the pinned one when it is a known profile.
+ * Undefined means no profile (a plain sandbox, no list). This only reads the pin; how the
+ * template is chosen (pinnedTemplateForContext, above) is not touched.
+ */
+async function profileKeyForSandbox(byRepo: { key: string } | undefined, context: ToolExecutionContext): Promise<string | undefined> {
+  if (byRepo) return byRepo.key;
+  const pinnedRepo = context.meta?.["sandboxRepo"]?.trim();
+  if (!pinnedRepo) return undefined;
+  return (await runRepoConfigs(context))[pinnedRepo]?.template ? pinnedRepo : undefined;
+}
+
 /** The profiles this run may use: built-ins plus its workspace's own. */
 async function runRepoConfigs(context: ToolExecutionContext | undefined) {
   const workspaceId = context?.meta?.[SDLC_META_KEYS.workspaceId]?.trim() || context?.meta?.["workspaceId"]?.trim();
@@ -829,17 +913,28 @@ async function runRepoConfigs(context: ToolExecutionContext | undefined) {
   return getRepoConfigsFor(workspaceId || undefined);
 }
 
-/** An unknown template name from the LLM falls back to the agent's or default template instead of failing the claim. */
-async function knownTemplate(value: unknown): Promise<string | undefined> {
-  if (typeof value !== "string" || !value.trim()) return undefined;
-  const { getRepoConfigs } = await import("./repo-config-source.js");
-  const repoConfigs = await getRepoConfigs();
-  const known = new Set([
-    "kata-workspace-template",
-    ...Object.values(repoConfigs).map((config) => config.template),
-    ...rotatedTemplateNames(),
-  ]);
-  return known.has(value.trim()) ? value.trim() : undefined;
+/**
+ * No profile, no template choice. A sandbox that is not for a profile gets no signed repo list and
+ * nobody checks which disk it starts on, so it may only start on a template known to hold no code
+ * (NO_CODE_TEMPLATES, the same list the template rule uses). That goes for a template the model
+ * names and for the platform's default (KATA_TEMPLATE, which an agent's own config cannot set:
+ * platform-config-keys.ts). A template that holds a profile's code is reached through that
+ * profile. Returns the refusal, or null when the sandbox may be made.
+ */
+function templateWithoutProfileError(named: unknown, config: Record<string, string>): string | null {
+  const asked = typeof named === "string" ? named.trim() : "";
+  const template = asked || config["KATA_TEMPLATE"] || "kata-workspace-template";
+  if (isNoCodeTemplate(template)) return null;
+  return (
+    `Error: A sandbox with no profile can only use a template that holds no code (${NO_CODE_TEMPLATES.join(", ")}), not "${template}". ` +
+    `A template is chosen through a sandbox profile: to work on a repository pass repoUrl (and profile when it has several, see sandbox-list-profiles); ` +
+    `for a no-repo profile such as the browser one, the agent must be pinned to it.`
+  );
+}
+
+/** The refusal for a shared read-only sandbox's own profile used as the profile of a sandbox on the normal path. */
+function sharedSandboxProfileError(profileKey: string): string {
+  return `Error: Sandbox profile "${profileKey}" is the repo list of the shared read-only sandbox. It cannot be used for a sandbox of its own; use the profile of the repository you are working on.`;
 }
 
 const REPO_URL_INPUT = {
@@ -887,7 +982,8 @@ export const sandboxListProfiles: ToolDefinition = {
     const param = typeof params["repoUrl"] === "string" ? params["repoUrl"].trim() : "";
     const repoUrl = param || context?.meta?.[SDLC_META_KEYS.repositoryUrl]?.trim();
     const configs = await runRepoConfigs(context);
-    const keys = repoUrl ? findSandboxKeys(configs, repoUrl) : Object.keys(configs).sort();
+    // the shared read-only sandbox's own lists are not profiles to choose
+    const keys = (repoUrl ? findSandboxKeys(configs, repoUrl) : Object.keys(configs).sort()).filter((key) => !isSharedSandboxProfileKey(key));
     const profiles = keys.flatMap((key) => {
       const config = configs[key];
       return config
@@ -925,7 +1021,7 @@ export const sandboxCreate: ToolDefinition = {
       },
       template: {
         type: "string",
-        description: "Sandbox template name to use (default: kata-workspace-template). For browser automation pin the agent to 'Browser (no repo)'; for repo work pin to a repo. Only override here for special cases.",
+        description: "Leave this out. Only the plain template (default: kata-workspace-template) is accepted here; any other name is refused. A repository's sandbox is chosen with repoUrl / profile; for browser automation pin the agent to 'Browser (no repo)'.",
       },
       repoUrl: REPO_URL_INPUT,
       profile: PROFILE_INPUT,
@@ -948,7 +1044,16 @@ export const sandboxCreate: ToolDefinition = {
     // A repo-matched profile, then a UI-pinned sandbox repo, win over whatever template the LLM passed —
     // a pinned agent must always get its own sandbox, never the legacy kata one.
     const pinnedTemplate = byRepo?.config.template ?? (await pinnedTemplateForContext(context));
-    const requestedTemplate = pinnedTemplate ?? (await knownTemplate(params["template"]));
+    // The profile this sandbox is for (repo match, else the pin). None → a plain
+    // sandbox with no git scope.
+    const profileKey = await profileKeyForSandbox(byRepo, context);
+    if (profileKey !== undefined && isSharedSandboxProfileKey(profileKey)) return sharedSandboxProfileError(profileKey);
+    // no profile: only a template that holds no code. The model may name one of those (the
+    // docker-dev or the browser one) and gets it; any other name is refused.
+    const noProfileTemplate = profileKey === undefined ? templateWithoutProfileError(params["template"], context.config) : null;
+    if (noProfileTemplate) return noProfileTemplate;
+    const namedTemplate = typeof params["template"] === "string" ? params["template"].trim() : "";
+    const requestedTemplate = pinnedTemplate ?? (profileKey === undefined && namedTemplate ? namedTemplate : undefined);
     // ROTATE, exactly as the repo-setup path does. Without this, every
     // sandbox-create on a pinned agent clones the BASE template's single
     // snapshot: pinnedTemplateForContext returns REPO_CONFIGS[repo].template,
@@ -966,8 +1071,10 @@ export const sandboxCreate: ToolDefinition = {
       if (!isSessionOwnedByContext(existing, storeKey, context)) {
         return "Error: Existing sandbox session is not authorized for this user/conversation.";
       }
-      const alive = await probeSession(existing, storeKey);
-      if (alive) {
+      // A sandbox for a profile is reused only by that same profile: its git
+      // scope was signed for it. Calls without a profile reuse as before.
+      const otherProfile = profileKey !== undefined && sessionProfile(existing) !== profileKey;
+      if (!otherProfile && await probeSession(existing, storeKey)) {
         return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true });
       }
       evictSession(existing, storeKey);
@@ -975,8 +1082,16 @@ export const sandboxCreate: ToolDefinition = {
 
     try {
       const client = makeClient(context.config, template);
-      const session = await client.createSession({ timeoutMs, idleTimeoutMs, ...(template ? { template } : {}) });
-      rememberSession(storeKey, session, template, ownerFromContext(context));
+      const session = await client.createSession({
+        timeoutMs,
+        idleTimeoutMs,
+        ...(template ? { template } : {}),
+        // a sandbox for a profile asks claw-auth for the signed list and puts it on the claim.
+        // no profile = no list. if claw-auth cannot sign, createSession throws and no sandbox is made.
+        ...(profileKey ? gitScopeOptions(context, profileKey) : {}),
+      });
+      // remember the profile next to the template, so a different profile later gets a new sandbox
+      rememberSession(storeKey, session, template, ownerFromContext(context), profileKey);
       await reportExperimentSandboxCreated(
         context,
         session,
@@ -1129,12 +1244,22 @@ export const sandboxRun: ToolDefinition = {
       const byRepo = await repoProfileFor(params, context);
       if (byRepo && "error" in byRepo) return byRepo.error;
       const pinnedTemplate = byRepo?.config.template ?? (await pinnedTemplateForContext(context));
+      // the profile the one-shot sandbox is for, as in sandbox-create
+      const profileKey = await profileKeyForSandbox(byRepo, context);
+      if (profileKey !== undefined && isSharedSandboxProfileKey(profileKey)) return sharedSandboxProfileError(profileKey);
+      // no profile: the one-shot sandbox starts on a template that holds no code, or not at all
+      const noProfileTemplate = profileKey === undefined ? templateWithoutProfileError(undefined, context.config) : null;
+      if (noProfileTemplate) return noProfileTemplate;
       // Rotate here too — a one-shot exec still provisions a VM from the
       // template's snapshot, so an un-rotated base name concentrates clones
       // the same way sandbox-create did.
       const oneShotTemplate = pinnedTemplate ? rotateTemplate(pinnedTemplate) : pinnedTemplate;
       const client = makeClient(context.config, oneShotTemplate);
-      const result = await client.exec(cmd, { timeoutMs });
+      const result = await client.exec(cmd, {
+        timeoutMs,
+        // the one-shot sandbox gets its profile's signed list too
+        ...(profileKey ? gitScopeOptions(context, profileKey) : {}),
+      });
       return redactAndStringify({
         stdout: result.stdout,
         stderr: result.stderr,
@@ -1952,7 +2077,12 @@ async function configureGitIdentity(
   }
 }
 
-export function makeRepoSetupTool(config: RepoSetupConfig): ToolDefinition {
+/**
+ * `profileKey` is the key of `config` in the run's profile map. Every sandbox
+ * this tool creates gets the signed git scope for that profile, and a cached
+ * sandbox is reused only when it was created for the same profile.
+ */
+export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): ToolDefinition {
   // Build input schema. When the config has auxRepos, add an optional
   // auxBranches field so the agent can override branches on the bundled
   // repos independently of the primary branchName.
@@ -2012,7 +2142,9 @@ export function makeRepoSetupTool(config: RepoSetupConfig): ToolDefinition {
           if (!isSessionOwnedByContext(existing, storeKey, context)) {
             return unauthorizedSessionMessage(existing.id);
           }
-          if (await probeSession(existing, storeKey)) {
+          // Reuse only a sandbox made for this profile; another profile's
+          // sandbox carries another profile's git scope.
+          if (sessionProfile(existing) === profileKey && await probeSession(existing, storeKey)) {
             return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true });
           }
           evictSession(existing, storeKey);
@@ -2023,8 +2155,11 @@ export function makeRepoSetupTool(config: RepoSetupConfig): ToolDefinition {
           timeoutMs: noRepoDuration,
           idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
           template: config.template,
+          // this sandbox gets the signed list for this tool's profile
+          ...gitScopeOptions(context, profileKey),
         });
-        rememberSession(storeKey, session, config.template, ownerFromContext(context));
+        // remember the profile so only this profile reuses the sandbox
+        rememberSession(storeKey, session, config.template, ownerFromContext(context), profileKey);
         await reportExperimentSandboxCreated(context, session, config.template);
         return JSON.stringify({ sessionId: session.id, status: "ready", template: config.template, ports: config.ports || {} });
       }
@@ -2104,7 +2239,10 @@ export function makeRepoSetupTool(config: RepoSetupConfig): ToolDefinition {
           const isRepoTemplate = cachedTemplate
             ? isSameTemplateFamily(cachedTemplate, config.template)
             : cached.id.includes("agent-workspace") || cached.id.includes("docker-dev");
-          if (isRepoTemplate && await probeSession(cached, storeKey)) {
+          // Same template is not enough: the sandbox's git scope was signed for
+          // one profile, so another profile (even on this template) gets a new claim.
+          const isSameProfile = sessionProfile(cached) === profileKey;
+          if (isRepoTemplate && isSameProfile && await probeSession(cached, storeKey)) {
             log.push(`Reusing existing sandbox session ${cached.id}`);
             try {
               // The pod prebakes a shallow clone of the default branch.
@@ -2150,6 +2288,9 @@ export function makeRepoSetupTool(config: RepoSetupConfig): ToolDefinition {
           }
           if (!isRepoTemplate) {
             log.push(`Cached session ${cached.id} is on the wrong template — discarding and creating a fresh repo-template VM.`);
+          } else if (!isSameProfile) {
+            // the cached sandbox's list was signed for another profile, so it cannot be used here
+            log.push(`Cached session ${cached.id} was created for another profile — creating a new sandbox for ${profileKey}.`);
           } else {
             log.push(`Cached session ${cached.id} is dead — recreating.`);
           }
@@ -2170,8 +2311,11 @@ export function makeRepoSetupTool(config: RepoSetupConfig): ToolDefinition {
         idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
         template: claimTemplate,
         readyTimeoutMs: config.readyTimeoutMs || 10 * 60 * 1000,
+        // the new sandbox gets the signed list for this tool's profile
+        ...gitScopeOptions(context, profileKey),
       });
-      rememberSession(storeKey, session, claimTemplate, ownerFromContext(context));
+      // remember the profile so only this profile reuses the sandbox
+      rememberSession(storeKey, session, claimTemplate, ownerFromContext(context), profileKey);
       await reportExperimentSandboxCreated(context, session, claimTemplate);
       log.push(`Session created: ${session.id}`);
 
@@ -2401,7 +2545,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig): ToolDefinition {
         // prebakes the clone), but kept as a safety net for older / bare
         // sandbox templates that haven't been migrated.
         const cloneCmd = buildRepoCloneCommand(config, baseBranch);
-        log.push(`No baked clone — cloning ${config.repoUrl} (${baseBranch})...`);
+        log.push(`No baked clone — cloning ${cleanRepoAddress(config.repoUrl ?? "")} (${baseBranch})...`);
         const cloneJobId = await session.commands.runDetached(cloneCmd);
         await pollUntilDone(cloneJobId, "git clone", config.cloneTimeoutMs ?? 5 * 60_000);
         log.push("Cutting branch: " + branchName);
@@ -2566,7 +2710,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig): ToolDefinition {
       });
     },
   };
-  return withRepoSetupSingleFlight(tool);
+  // only one setup at a time per chat and profile
+  return withRepoSetupSingleFlight(tool, profileKey);
 }
 
 // Read-only git for the shared sbx-git sandbox: read ANY branch by ref without
@@ -2628,15 +2773,17 @@ export const gitRead: ToolDefinition = {
     if (!GIT_READ_SUBCMDS.has(sub)) {
       return `Error: '${sub}' is not a read-only git subcommand. Allowed: ${[...GIT_READ_SUBCMDS].join(", ")}.`;
     }
-    for (const a of args) {
+    let afterSeparator = false;
+    for (const [index, a] of args.entries()) {
       if (typeof a !== "string") return "Error: all args must be strings.";
       if (GIT_READ_SHELL_META.test(a)) return "Error: shell metacharacters are not allowed in args.";
       if (GIT_READ_DENY_FLAGS.has(a)) return `Error: flag '${a}' can mutate state and is not allowed in git-read.`;
+      if (index === 0) continue;
+      // nothing that makes git run a program, read config or programs from somewhere else, or write a file
+      const problem = gitReadArgProblem(sub, a, afterSeparator);
+      if (problem) return `Error: ${problem}, so it is not allowed in git-read.`;
+      if (a === "--") afterSeparator = true;
     }
-    const { SBX_GIT } = await import("./repo-configs.js");
-    const repoPath = SBX_GIT.repoPaths[repo] ?? `/workspace/${repo}`;
-    const quoted = args.map((a) => `'${a.replace(/'/g, "'\\''")}'`).join(" ");
-    const cmd = `git -C '${repoPath}' ${quoted}`;
 
     const explicit = params["sessionId"] as string | undefined;
     const storeKey = storeKeyFromContext(context);
@@ -2647,6 +2794,13 @@ export const gitRead: ToolDefinition = {
     if (!isSessionOwnedByContext(session, explicit ?? storeKey, context)) {
       return unauthorizedSessionMessage(session.id);
     }
+    // The folder comes from the profile of the shared sandbox this session is: its extra repos
+    // are name -> folder. /workspace/<repo> is where every other sandbox keeps a repo.
+    const sharedKey = sessionProfile(session);
+    const shared = sharedKey ? sharedSandboxes(await runRepoConfigs(context)).find((sandbox) => sandbox.profileKey === sharedKey) : undefined;
+    const repoPath = shared?.repos.find((entry) => entry.name === repo)?.workDir ?? `/workspace/${repo}`;
+    const quoted = args.map((a) => `'${a.replace(/'/g, "'\\''")}'`).join(" ");
+    const cmd = `git -C '${repoPath.replace(/'/g, "'\\''")}' ${quoted}`;
     try {
       const result = await session.commands.run(cmd, timeoutMs);
       return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode });
@@ -2660,17 +2814,40 @@ export const gitRead: ToolDefinition = {
   },
 };
 
+// Creations of a shared sandbox that are under way, by its session key. Two runs that both find
+// no shared sandbox share ONE creation, so one sandbox is made and its clone pass is started once.
+const SHARED_SANDBOX_CREATING = new Map<string, Promise<Session>>();
+
 /**
- * Resolve (create-or-reuse) the SINGLE shared read-only sbx-git session and
- * return the read-only result message for the agent. All scheduled/automation
- * runs share one session keyed by SBX_GIT.sharedSessionKey, so there is no
- * per-claim snapshot clone (the cause of the rate-limit storm). The session is
- * marked SHARED so the per-conversation ownership check lets any caller use it;
- * mutating tools are stripped from the palette for these runs (see SBX_GIT.disabledTools).
+ * Resolve (create-or-reuse) the shared read-only sandbox that holds what the run asked for, and
+ * return the read-only result message for the agent.
+ *
+ * There are two shared sandboxes, one for private repositories and one for public ones (a signed
+ * repo list is all private or all public). Each is described by its own profile: the list it is
+ * claimed with, the template it starts from and the folders it holds (shared-sandbox.ts). The run
+ * gets the one whose list has the repository it asked for; a repository on neither list is not
+ * available in a shared sandbox and the run is told so.
+ *
+ * All runs share one session per shared sandbox, so there is no per-claim snapshot clone (the
+ * cause of the rate-limit storm). The session is marked SHARED so the per-conversation ownership
+ * check lets any caller use it, and READ-ONLY so nothing can be written or run in it.
+ *
+ * A shared sandbox starts empty: it has no key, and git-gateway serves it only once it is claimed.
+ * So the clone is started HERE, right after the claim, and the run waits for the one repository
+ * it asked for.
  */
 async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContext, reason?: string): Promise<string> {
-  const { SBX_GIT, sbxGitResultMessage } = await import("./repo-configs.js");
-  const key = SBX_GIT.sharedSessionKey;
+  const { SBX_GIT } = await import("./repo-configs.js");
+
+  // Every workspace shares these sandboxes, so a shared sandbox's list may only come from a profile
+  // with NO workspace owner (one that ships in code, or an admin's row), never from a workspace's
+  // own profile that carries the same key. The profiles the runtime gets from claw-auth carry
+  // workspaceId on a workspace's own profile and nothing on the others. Until such a profile exists
+  // no shared sandbox is used: none is created and claw-auth is not asked.
+  const picked = pickSharedSandbox(requestedRepo, await runRepoConfigs(context));
+  if (!picked.ok) return picked.error;
+  const { sandbox, repo } = picked;
+  const key = sandbox.sessionKey;
 
   // Operator-selected repo context (agent.config.sbxGitRepos → meta.sbxGitRepos,
   // JSON string array). Advisory scope surfaced to the agent in the result text.
@@ -2685,10 +2862,18 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
 
   // Bind this conversation's storeKey to the shared session too, so the
   // read/grep/find/ls tools (which default to the conversation's session)
-  // operate on sbx-git without the agent having to pass the id explicitly.
+  // operate on the shared sandbox without the agent having to pass the id explicitly.
   const callerKey = storeKeyFromContext(context);
   const bindCaller = (session: Session): void => {
     if (callerKey && callerKey !== key) SESSION_STORE.set(callerKey, session);
+  };
+
+  // The repository the run asked for has to be cloned before the agent is told it is there. The
+  // first run in a new sandbox starts the clone pass; later ones wait for their repository's mark.
+  const answer = async (session: Session): Promise<string> => {
+    const ready = await ensureSharedRepoReady(session, repo, { timeoutMs: sandbox.cloneTimeoutMs });
+    if (!ready.ok) return ready.error;
+    return sharedSandboxResultMessage({ sandbox, repo, requested: requestedRepo, sessionId: session.id, focusRepos, reason });
   };
 
   // Reuse the live shared session if present + healthy.
@@ -2697,27 +2882,49 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
     const alive = await probeSession(existing, key).catch(() => false);
     if (alive) {
       bindCaller(existing);
-      return sbxGitResultMessage(requestedRepo, existing.id, focusRepos, reason);
+      try {
+        return await answer(existing);
+      } catch (err) {
+        return sandboxErr(err);
+      }
     }
     evictSession(existing, key);
     SHARED_SESSIONS.delete(existing.id);
   }
 
-  // Boot the one shared read-only sandbox (repos are cloned in its prebake).
+  // Claim the one shared read-only sandbox of this kind (it starts empty; see above).
   try {
-    const client = makeClient(context.config, SBX_GIT.template);
-    const session = await client.createSession({
-      timeoutMs: SBX_GIT.sessionTimeoutMs,
-      idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, 10 * 60 * 1000),
-      template: SBX_GIT.template,
-    });
-    // No owner → shared across conversations; mark it so ownership checks pass.
-    rememberSession(key, session, SBX_GIT.template);
+    let creating = SHARED_SANDBOX_CREATING.get(key);
+    if (!creating) {
+      const started = (async (): Promise<Session> => {
+        const client = makeClient(context.config, sandbox.template);
+        const session = await client.createSession({
+          timeoutMs: SBX_GIT.sessionTimeoutMs,
+          idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, 10 * 60 * 1000),
+          template: sandbox.template,
+          // Each shared sandbox has its own profile key and list (one list for the one
+          // sandbox, whichever of its repos the caller asked about).
+          ...gitScopeOptions(context, sandbox.profileKey, { sharedSandbox: true }),
+        });
+        // No owner → shared across conversations; mark it so ownership checks pass.
+        // remember its profile, so it is reused only for that profile
+        rememberSession(key, session, sandbox.template, undefined, sandbox.profileKey);
+        SHARED_SESSIONS.add(session.id);
+        READONLY_SESSIONS.add(session.id);
+        await reportExperimentSandboxCreated(context, session, sandbox.template);
+        return session;
+      })();
+      creating = started;
+      SHARED_SANDBOX_CREATING.set(key, started);
+      void started
+        .catch(() => undefined)
+        .finally(() => {
+          if (SHARED_SANDBOX_CREATING.get(key) === started) SHARED_SANDBOX_CREATING.delete(key);
+        });
+    }
+    const session = await creating;
     bindCaller(session);
-    SHARED_SESSIONS.add(session.id);
-    READONLY_SESSIONS.add(session.id);
-    await reportExperimentSandboxCreated(context, session, SBX_GIT.template);
-    return sbxGitResultMessage(requestedRepo, session.id, focusRepos, reason);
+    return await answer(session);
   } catch (err) {
     return sandboxErr(err);
   }
@@ -2784,6 +2991,11 @@ export const sandboxRepoSetup: ToolDefinition = {
     // deterministic — the operator picks the repo in the agent UI, not the model.
     const pinnedRepo = context.meta?.["sandboxRepo"]?.trim();
     const repoName = byRepo?.key ?? (pinnedRepo || (params["repoName"] as string));
+    // the shared read-only sandbox's own list is never set up as a sandbox of its own: not by name,
+    // and not through an agent pinned to it (the pin decides the profile further down, even when a
+    // repoUrl names another profile here)
+    if (isSharedSandboxProfileKey(repoName)) return sharedSandboxProfileError(repoName);
+    if (isSharedSandboxProfileKey(pinnedRepo)) return sharedSandboxProfileError(pinnedRepo!);
     const wantWrite = params["write"] === true;
     const requestedBranchName = params["branchName"] as string;
     const sessionDurationMs = params["sessionDurationMs"] as number | undefined;
@@ -2807,7 +3019,8 @@ export const sandboxRepoSetup: ToolDefinition = {
     const profile = pinnedRepo ? repoConfigs[pinnedRepo] : undefined;
     if (profile && !profile.repoUrl && context.meta?.["forceReadOnlySandbox"] !== "true") {
       try {
-        return await makeRepoSetupTool(profile).execute(
+        // the pinned repo name is the profile key the signed list is asked for
+        return await makeRepoSetupTool(profile, pinnedRepo!).execute(
           sessionDurationMs ? { sessionDurationMs } : {},
           context,
         );
@@ -2836,7 +3049,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     // 3. Provision a writable dev sandbox (golden clone). Reached when a
     //    read-first repo asked write:true, OR a non-read-first (legacy) repo.
     if (!config) {
-      const availableRepos = Object.keys(repoConfigs).join(", ");
+      const availableRepos = Object.keys(repoConfigs).filter((key) => !isSharedSandboxProfileKey(key)).join(", ");
       return `Error: Repository '${repoName}' not found. Available repos: ${availableRepos}`;
     }
     // branchName is now optional in the schema (read-first calls don't pass it).
@@ -2871,7 +3084,8 @@ export const sandboxRepoSetup: ToolDefinition = {
     };
 
     // Create a temporary tool using the factory and execute it
-    const repoTool = makeRepoSetupTool(writeConfig);
+    // repoName is this profile's key, so the sandbox gets that profile's signed list
+    const repoTool = makeRepoSetupTool(writeConfig, repoName);
     let result: string;
     try {
       result = await repoTool.execute(
@@ -2919,15 +3133,47 @@ function isSafeGitRef(value: string): boolean {
     !value.includes("..") && !value.includes("//") && !value.endsWith(".") && !value.endsWith("/");
 }
 
+/**
+ * Why git for `repository` will not work from this sandbox, or undefined when it is on the
+ * sandbox's list. The list is the profile the sandbox was created for (its signed git scope
+ * was made from that profile); a sandbox created for no profile has no list at all.
+ * The gateway enforces the signed list itself: this only gives the agent the reason up front.
+ */
+async function notOnSandboxList(
+  session: Session,
+  repository: { name: string; cloneUrl: string },
+  context: ToolExecutionContext,
+): Promise<string | undefined> {
+  const howTo = `Create a sandbox for this repository with sandbox-create and repoUrl ${repository.cloneUrl} (sandbox-list-profiles shows its profiles), then call this tool with that sessionId.`;
+  const profileKey = sessionProfile(session);
+  const profile = profileKey ? (await runRepoConfigs(context))[profileKey] : undefined;
+  if (!profileKey || !profile) {
+    return `Error: This sandbox was not created for a repository profile, so it has no git access to "${repository.name}". ${howTo}`;
+  }
+  let listed: string[];
+  try {
+    listed = gitScopeReposForProfile({ ...profile, slug: profileKey });
+  } catch (err) {
+    return `Error: The repository list of this sandbox's profile "${profileKey}" could not be read (${err instanceof Error ? err.message : "unknown error"}).`;
+  }
+  const wanted = normalizeRepoUrl(repository.cloneUrl);
+  if (!wanted || !listed.includes(wanted)) {
+    return `Error: "${repository.name}" is not on this sandbox's repository list (profile "${profileKey}"), so git for it would be refused. ${howTo}`;
+  }
+  return undefined;
+}
+
 export const sdlcRepositoryAccess: ToolDefinition = {
   slug: "sdlc-repository-access",
   name: "SDLC Repository Access",
   description:
-    "Give a sandbox git access to one SDLC repository. Installs that repository's credential and commit identity, " +
-    "then returns its clone URL and base branch. Afterwards use plain git in the sandbox: " +
-    "`git clone <cloneUrl>`, commit, push. Clone with the exact cloneUrl returned, or commits lose their identity. " +
-    "Call it once per repository per run; access is removed when the run ends. Get repoId from " +
-    "spaces-sdlc-list-repositories and sessionId from sandbox-create.",
+    "Prepare a sandbox to work on one SDLC repository. Checks that you may use the repository and that it is on " +
+    "this sandbox's repository list, sets the commit name and email, and returns the clone URL and base branch. " +
+    "No login is put in the sandbox: fetch and push go through the git gateway, which only serves the repositories " +
+    "on the sandbox's list. Afterwards use plain git: `git clone <cloneUrl>`, commit, push. Clone with the exact " +
+    "cloneUrl returned, or commits lose their identity. Call it once per repository per run; the commit identity is " +
+    "removed when the run ends. The sandbox must have been created for this repository (sandbox-create with its " +
+    "repoUrl). Get repoId from spaces-sdlc-list-repositories and sessionId from sandbox-create.",
   source: "custom:sandbox",
   configSchema: SANDBOX_CONFIG_SCHEMA,
   inputSchema: {
@@ -2953,7 +3199,7 @@ export const sdlcRepositoryAccess: ToolDefinition = {
     // meta.userId (canonical Claw id) live in different id namespaces, so no
     // equality check is possible here. The authoritative binding — actorUserId
     // must be one of the session-token user's own ids — is enforced by
-    // claw-auth's runtime-credentials bootstrap route, which this call hits.
+    // claw-auth's sdlc/repository-access route, which this call hits.
     // The tool's sessionId is the sandbox. claw-auth checks the run session the token was minted for.
     const runSessionId = context.sessionId;
     const sessionToken = context.sessionToken;
@@ -2964,11 +3210,11 @@ export const sdlcRepositoryAccess: ToolDefinition = {
       return unauthorizedSessionMessage(sessionId);
     }
     if (READONLY_SESSIONS.has(session.id) || SHARED_SESSIONS.has(session.id)) {
-      return "Error: A shared read-only sandbox cannot hold repository credentials. Call sandbox-create for your own sandbox.";
+      return "Error: A shared read-only sandbox cannot be set up for a repository of your own. Call sandbox-create for your own sandbox.";
     }
     try {
-      const { mode, repository } = await installSdlcRepositoryAccess(
-        session,
+      // Spaces checks the run's user may use the repository, and says where it lives. No login comes back.
+      const access = await requestSdlcRepositoryAccess(
         { repoId, workspaceId, actorUserId },
         {
           authUrl: context.config["XYNE_CLAW_AUTH_URL"] ?? process.env["XYNE_CLAW_AUTH_URL"] ?? AUTH_URL_DEFAULT,
@@ -2977,10 +3223,16 @@ export const sdlcRepositoryAccess: ToolDefinition = {
           sessionToken,
         },
       );
+      const { repository } = access;
+      // git-gateway serves a sandbox only the repositories on the list signed for its profile.
+      // Say so here, with the reason, instead of letting the agent find out from a refused clone.
+      const refusal = await notOnSandboxList(session, repository, context);
+      if (refusal) return refusal;
+      await setSdlcCommitIdentity(session, access);
       return JSON.stringify({
         sessionId,
         repoId,
-        access: mode === "credential" ? "read-write" : "anonymous read-only (public repository, no credential)",
+        access: "fetch and push through the git gateway; no login is stored in the sandbox",
         name: repository.name,
         cloneUrl: repository.cloneUrl,
         baseBranch: repository.baseBranch,
