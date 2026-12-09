@@ -60,26 +60,3 @@ export interface ConnectedSurface {
     readonly status: 'ACTIVE' | 'INACTIVE';
   };
 }
-
-export interface ServiceAccessToken {
-  readonly id: string;
-  readonly name: string | null;
-  readonly prefix: string;
-  readonly userId: string;
-  readonly scopes?: readonly string[];
-  readonly lastUsedAt: string | null;
-  readonly expiresAt: string | null;
-  readonly revokedAt: string | null;
-  readonly createdAt: string;
-}
-
-export interface MintedServiceAccessToken extends ServiceAccessToken {
-  readonly token: string;
-}
-
-export interface MintServiceAccessTokenInput {
-  readonly name: string;
-  readonly userId: string;
-  readonly allowedAgentSlugs: readonly string[];
-  readonly expiresAt?: string | null;
-}

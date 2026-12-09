@@ -1,4 +1,4 @@
-import { Prisma, type Call } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
 import { noteTakerCallRepository } from '@/database/repositories/noteTakerCallRepository';
@@ -10,7 +10,7 @@ import { transcriptService, type TranscriptEntry } from '@/services/transcriptSe
 import type { SummaryModelType } from '@/services/callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { runWithDekPassthrough } from '@/services/encryption';
-import { callDocumentService, numberTranscriptSegments, type CitationContext } from '@/services/callDocumentService';
+import { callDocumentService, INITIAL_DETAILED_SUMMARY_CANVAS_VERSION, numberTranscriptSegments, type CitationContext, type SummaryMarkedItem } from '@/services/callDocumentService';
 import { findExistingDetailedSummaryCanvas } from '@/services/canvasService';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { canvasAuthService } from '@/services/canvasAuthService';
@@ -28,11 +28,10 @@ import { callSubject, isRecording } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { notificationService } from '@/services/notificationService';
 import { activityService } from '@/services/activity/activityService';
-import {
-  mergeRecordingSummaryMarkedItems,
-  type RecordingSummaryMarkedItem,
-} from '@/services/recordingSummaryMarkedItems';
+import { mergeRecordingSummaryMarkedItems } from '@xyne/transform';
+import type { CanvasBlobEnvelope } from '@/services/encryption';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
+import type { DbCall } from '@/database/db';
 
 // Activity.actorAction for "the AI summary for this recording is ready".
 // Rendered by the dashboard's RecordingSummaryActivity.
@@ -41,9 +40,9 @@ const RECORDING_SUMMARY_READY_ACTION = 'recording_summary_ready';
 interface DetailedSummaryCanvasResult {
   canvasId: string;
   summaryTemplateId: string;
-  markedItems: RecordingSummaryMarkedItem[];
-  // The untouched model output of a bot-created call's template summary.
-  rawSummary?: string;
+  markedItems: SummaryMarkedItem[];
+  // The untouched model output of a bot-created call's template summary; a blob when sealed.
+  rawSummary?: string | CanvasBlobEnvelope;
 }
 
 /**
@@ -77,7 +76,7 @@ interface DetailedSummaryCanvasResult {
  * processTranscript — a second run with no new entries is a cheap no-op.
  */
 class NoteTakerTranscriptService {
-  async processTranscript(call: Call, hasTranscript: boolean): Promise<void> {
+  async processTranscript(call: DbCall, hasTranscript: boolean): Promise<void> {
     const callId = call.externalId;
 
     // Serialize processing per call — the room_finished reconcile fallback can
@@ -179,7 +178,7 @@ class NoteTakerTranscriptService {
    * processed transcript, then the single Call write that records them.
    */
   private async generateAiOutputs(
-    call: Call,
+    call: DbCall,
     formattedTranscript: string,
     entryCount: number,
   ): Promise<void> {
@@ -238,7 +237,7 @@ class NoteTakerTranscriptService {
    * detailed-summary canvas runs as on the direct engine; its reply is decrypted here (executeStreamingLlmRequest).
    * Labels and title syncs are skipped.
    */
-  private async generateSealedAiOutputs(call: Call, formattedTranscript: string, entryCount: number): Promise<void> {
+  private async generateSealedAiOutputs(call: DbCall, formattedTranscript: string, entryCount: number): Promise<void> {
     const callId = call.externalId;
     const sealed = { workspaceId: call.workspaceId };
     const modelType = await this.getSummaryModelPreference(call);
@@ -320,7 +319,7 @@ class NoteTakerTranscriptService {
    * Call.aiSummary remains untouched.
    */
   async regenerateSummary(
-    call: Call,
+    call: DbCall,
     templateId: string | undefined,
     modelType?: SummaryModelType,
   ): Promise<{
@@ -407,21 +406,18 @@ class NoteTakerTranscriptService {
    * Best-effort: neither may fail the generation flow, so each is wrapped
    * independently and its errors are logged and swallowed.
    */
-  private async notifySummaryReady(call: Call, rawSummary?: string): Promise<void> {
+  private async notifySummaryReady(call: DbCall, rawSummary?: string | CanvasBlobEnvelope): Promise<void> {
     const actionUrl = isRecording(call)
       ? `/recordings/${call.externalId}`
       : `/calls/${call.externalId}/detail`;
     try {
       if (!call.workspaceId) return;
-      // The AI title may have landed after our `call` snapshot was taken —
-      // re-read so the notification names the recording the way the UI does.
-      const currentTitle =
-        (await repositories.calls.findByExternalId(call.externalId))?.title ?? call.title;
-      const recordingName = currentTitle || (isRecording(call) ? 'your recording' : 'your call');
+      // The call title is sealed, so the notification does not name it.
+      const recordingName = isRecording(call) ? 'your recording' : 'your call';
       await notificationService.createNotification(call.createdByUserId, {
         type: NotificationType.RECORDING_SUMMARY_READY,
         title: 'Summary ready',
-        message: `The summary for "${recordingName}" is ready to view`,
+        message: `The summary for ${recordingName} is ready to view`,
         relatedEntityType: 'call',
         relatedEntityId: call.externalId,
         actionUrl,
@@ -452,7 +448,7 @@ class NoteTakerTranscriptService {
    * KB ingestion activity). Regenerating a summary bumps the existing row back
    * to unread instead of stacking a second entry for the same recording.
    */
-  private async recordSummaryReadyActivity(call: Call): Promise<void> {
+  private async recordSummaryReadyActivity(call: DbCall): Promise<void> {
     try {
       if (!call.workspaceId) return;
       // 'recording' vs 'call' — drives the dashboard's Recordings sidebar dot.
@@ -502,7 +498,7 @@ class NoteTakerTranscriptService {
    * On-demand label generation for a headless recording that has none yet
    * (list-view "Generate labels" action).
    */
-  async regenerateLabels(call: Call): Promise<string[] | null> {
+  async regenerateLabels(call: DbCall): Promise<string[] | null> {
     if (isTranscriptUnlinked(call)) return null;
     const formattedTranscript = await transcriptService.getTranscriptContent(call.externalId);
     if (!formattedTranscript) return null;
@@ -528,7 +524,7 @@ class NoteTakerTranscriptService {
    * unreachable from this headless call-end path. Defaults to 'fast' when the
    * canvas is missing, predates this feature, or the lookup fails.
    */
-  private async getSummaryModelPreference(call: Call): Promise<SummaryModelType> {
+  private async getSummaryModelPreference(call: DbCall): Promise<SummaryModelType> {
     const metadata =
       call.metadata && typeof call.metadata === 'object' && !Array.isArray(call.metadata)
         ? (call.metadata as Record<string, unknown>)
@@ -576,7 +572,7 @@ class NoteTakerTranscriptService {
     }
   }
 
-  private getStoredEntryCount(call: Call): number {
+  private getStoredEntryCount(call: DbCall): number {
     const metadata =
       call.metadata && typeof call.metadata === 'object' && !Array.isArray(call.metadata)
         ? (call.metadata as Record<string, unknown>)
@@ -598,7 +594,7 @@ class NoteTakerTranscriptService {
    * already exist by then via eager creation, so there's no reason to wait
    * for the detailed-summary pipeline anymore.
    */
-  async shareThreadRecordingIfLinked(call: Call): Promise<void> {
+  async shareThreadRecordingIfLinked(call: DbCall): Promise<void> {
     const metadata =
       call.metadata && typeof call.metadata === 'object' && !Array.isArray(call.metadata)
         ? (call.metadata as Record<string, unknown>)
@@ -644,11 +640,11 @@ class NoteTakerTranscriptService {
    * from `call`, which is the one field where the snapshot is not good enough.
    */
   private async finalizeCallUpdates(
-    call: Call,
+    call: DbCall,
     updates: {
       metadata?: Record<string, unknown>;
       labels?: string[];
-      markedItems?: RecordingSummaryMarkedItem[];
+      markedItems?: SummaryMarkedItem[];
       summaryTemplateId?: string | null;
     },
   ): Promise<void> {
@@ -718,7 +714,7 @@ class NoteTakerTranscriptService {
    * remain the source of truth for readers on older recordings.
    */
   async markDetailedSummaryStatus(
-    call: Pick<Call, 'id' | 'externalId'>,
+    call: Pick<DbCall, 'id' | 'externalId'>,
     status: 'pending' | 'ready' | 'failed',
   ): Promise<void> {
     try {
@@ -744,7 +740,7 @@ class NoteTakerTranscriptService {
    * `entries` is passed in from processTranscript (which already fetched/parsed
    * it for the dedup check) so this doesn't refetch/reparse from GCS.
    */
-  private async attachTranscript(call: Call, entries: TranscriptEntry[]): Promise<void> {
+  private async attachTranscript(call: DbCall, entries: TranscriptEntry[]): Promise<void> {
     const callId = call.externalId;
 
     const formattedTranscript = transcriptService.formatTranscript(entries, callId);
@@ -772,7 +768,7 @@ class NoteTakerTranscriptService {
   }
 
   private async generateAndSaveSummary(
-    call: Call,
+    call: DbCall,
     formattedTranscript: string,
     modelType?: SummaryModelType,
   ): Promise<void> {
@@ -877,7 +873,7 @@ class NoteTakerTranscriptService {
    * channel or message is created — workspaceId comes from the Call record.
    */
   private async generateDetailedSummaryCanvas(
-    call: Call,
+    call: DbCall,
     formattedTranscript: string,
     templateId?: string,
     modelType?: SummaryModelType,
@@ -916,6 +912,84 @@ class NoteTakerTranscriptService {
       // Regeneration deliberately keeps the last good canvas visible until the
       // replacement is complete. Only a brand-new recording summary streams.
       const existingCanvas = await findExistingDetailedSummaryCanvas(callId);
+
+      // Enc builds and seals the canvas from the reply; the id reaches the call (and the
+      // recording screen) only once the blob is stored, so the editor opens on the summary.
+      const sealed = await callDocumentService.sealsSummary(existingCanvas?.canvasId);
+      const sealBot = sealed ? await xyneAutomaticBotPromise : null;
+      if (sealed && !sealBot) {
+        logDetailedSummaryFailed(callId, 'bot_not_found');
+        return null;
+      }
+      let sealedCanvasId: string | null | undefined;
+      if (sealBot) {
+        sealedCanvasId = existingCanvas?.canvasId ?? (await callDocumentService.createDetailedSummaryCanvas(
+          callId,
+          '',
+          sealBot.id,
+          null,
+          null,
+          call.startedAt,
+          call.createdByUserId,
+          resolvedCallTitle,
+          undefined,
+          workspaceId,
+          { deferInsertSideEffects: true, isRecording: true, keyOnly: true },
+        ));
+        if (sealedCanvasId && !existingCanvas && !(await callDocumentService.keepKeyedSummaryCanvas(sealedCanvasId, null, callId, sealBot.id))) {
+          sealedCanvasId = undefined;
+        }
+      }
+      if (sealBot && sealedCanvasId !== undefined) {
+        const xyneAutomaticBot = sealBot;
+        const canvasId = sealedCanvasId;
+        if (!canvasId) {
+          logDetailedSummaryFailed(callId, 'canvas_create_failed');
+          return null;
+        }
+        // a new canvas that never got its summary is removed, as on the conversation path.
+        const dropNew = async () => {
+          if (!existingCanvas) await callDocumentService.cleanupFailedDetailedSummaryCanvas(canvasId, null, callId, xyneAutomaticBot.id);
+        };
+        const replyCanvas = callDocumentService.summaryReplyCanvas(canvasId, workspaceId, citationCtx);
+        const generated = await callDocumentService.generateRecordingSummary(
+          numberedTranscript,
+          callId,
+          templateId,
+          undefined,
+          citationCtx.segments,
+          modelType,
+          formattedTranscript,
+          replyCanvas,
+        );
+        if (!generated || !replyCanvas.sealed) {
+          logDetailedSummaryFailed(callId, 'generation_failed');
+          await dropNew();
+          return null;
+        }
+        const freshCallTitle = (await repositories.calls.findByExternalId(callId))?.title ?? resolvedCallTitle;
+        const written = await callDocumentService.writeSealedSummaryCanvas(canvasId, replyCanvas.sealed, {
+          updatedByUserId: xyneAutomaticBot.id,
+          callId,
+          callStartedAt: call.startedAt,
+          callTitle: freshCallTitle,
+          isRecording: true,
+          version: existingCanvas ? existingCanvas.version + 1 : INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
+          inserted: !existingCanvas,
+        });
+        if (!written) {
+          logDetailedSummaryFailed(callId, existingCanvas ? 'canvas_update_failed' : 'canvas_finalize_failed');
+          await dropNew();
+          return null;
+        }
+        return {
+          canvasId,
+          summaryTemplateId: generated.template.id,
+          markedItems: generated.markedItems,
+          ...(generated.rawSummary && { rawSummary: generated.rawSummary }),
+        };
+      }
+
       if (existingCanvas) {
         const generated = await callDocumentService.generateRecordingSummary(
           numberedTranscript,
@@ -1165,7 +1239,7 @@ class NoteTakerTranscriptService {
    * Labels arrive as a mix of Tag ids (already applied) and raw text (just typed), and
    * leave as ids only — typed text becomes a real Tag marked `manual`.
    */
-  async resolveLabelsToTagIds(call: Call, incoming: string[]): Promise<string[]> {
+  async resolveLabelsToTagIds(call: DbCall, incoming: string[]): Promise<string[]> {
     if (!call.workspaceId) return [...new Set(incoming)];
 
     const known = await tagRepository.findByIds(incoming, call.workspaceId);
@@ -1188,7 +1262,7 @@ class NoteTakerTranscriptService {
 
   // Indexing only — not a message post. Uses the Call's own denormalized
   // workspaceId directly since note-taker calls have no channel to look up.
-  private async queueVespaIndexing(call: Call): Promise<void> {
+  private async queueVespaIndexing(call: DbCall): Promise<void> {
     try {
       await vespaQueue.addJob({
         schema: fileSchema,

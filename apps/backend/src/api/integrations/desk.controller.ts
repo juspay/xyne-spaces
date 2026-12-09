@@ -43,7 +43,8 @@ import {
 } from '@/integrations/routes/google-auth';
 import { getBackendUrl } from '@/utils/publicUrls';
 import { MICROSOFT_OAUTH_SCOPES } from '@/services/microsoftDeskService';
-import { api, ChannelRole, DeskType } from '@xyne/shared';
+import { ChannelRole, DeskType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 
 const TAG = '[DeskIntegration]';

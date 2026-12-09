@@ -9,6 +9,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      // The shared Claw browser code (packages/xyne-claw-shared/browser) uses this app's zod.
+      zod: path.resolve(__dirname, "node_modules/zod"),
     },
   },
   server: {

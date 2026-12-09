@@ -10,7 +10,7 @@ import { cleanupProxiedFile } from '../utils/attachmentUtils';
 import { uploadSingle } from '../middleware/upload';
 import { setSafeInlineImageHeaders } from '../utils/safeAttachmentDownload';
 import type { Readable } from 'node:stream';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '../config/env';
 import { ContractError, controller, file, type Reply } from '@/framework/api';
 

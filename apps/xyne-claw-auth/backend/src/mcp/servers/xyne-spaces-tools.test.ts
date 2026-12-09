@@ -11,10 +11,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("./xyne-spaces-client.js", () => mocks);
+vi.mock("../../lib/internal-call.js", () => ({ serviceCallsConfigured: () => true, runtimeAuthHeaders: (method: string) => ({ "x-service-assertion": `test:xyne-claw:${method}` }) }));
 
 process.env["ENCRYPTION_KEY"] ||= "00".repeat(32);
 process.env["XYNE_CLAW_URL"] = "http://claw.local";
-process.env["XYNE_CLAW_S2S_KEY"] = "s2s-secret";
 
 async function fetchAttachmentTool() {
   const mod = await import("./xyne-spaces-tools.js");
@@ -81,7 +81,7 @@ describe("spaces-fetch-attachment", () => {
       "http://claw.local/internal/attachments/ingest",
       expect.objectContaining({
         method: "POST",
-        headers: expect.objectContaining({ "x-s2s-key": "s2s-secret" }),
+        headers: expect.objectContaining({ "x-service-assertion": "test:xyne-claw:POST" }),
         body: JSON.stringify({
           attachments: [{
             fileName: "Lotuspay Webappsec final report.pdf",
@@ -198,5 +198,36 @@ describe("spaces-fetch-attachment", () => {
     expect(text).toContain("text/PDF/DOCX/XLSX/PPTX/HTML/ZIP");
     expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("spaces-sdlc-write-artifact", () => {
+  const ctx = { userId: "u1", authMode: "user" as const };
+  const tool = async () => (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-sdlc-write-artifact")!;
+  const edits = () => vi.mocked(global.fetch).mock.calls.map(([url, init]) => [String(url), JSON.parse(String(init?.body))]);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env["XYNE_CLAW_AUTH_INTERNAL_URL"] = "http://127.0.0.1:9";
+    global.fetch = vi.fn(async () => new Response(JSON.stringify({ id: "c1", title: "PRD", url: "/c1" }))) as typeof fetch;
+  });
+
+  it("creates with the title only and seals the content through claw-auth", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce({ artifact: { canvasId: "c1" } });
+    const result = await (await tool()).handler(
+      { action: "create", channelId: "ch", artifactTypeId: "f", trackId: "t", title: "PRD", markdown: "# PRD\n\nsecret" },
+      ctx,
+    );
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(mocks.spacesFetch.mock.calls[0]![1].body).markdown).toBe("# PRD\n");
+    expect(edits()).toEqual([
+      ["http://127.0.0.1:9/claw/api/v1/internal/canvas/edit", { canvasId: "c1", userId: "u1", markdown: "# PRD\n\nsecret", sdlc: { artifact: true } }],
+    ]);
+  });
+
+  it("updates wiki content through claw-auth, never the backend", async () => {
+    await (await tool()).handler({ action: "update", kind: "WIKI", channelId: "ch", repoId: "r", canvasId: "c1", markdown: "secret" }, ctx);
+    expect(mocks.spacesFetch).not.toHaveBeenCalled();
+    expect(edits()[0]![1]).toEqual({ canvasId: "c1", userId: "u1", markdown: "secret", sdlc: { wiki: { channelId: "ch", repoId: "r" } } });
   });
 });

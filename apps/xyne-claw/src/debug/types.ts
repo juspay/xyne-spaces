@@ -116,10 +116,6 @@ export interface DebugSpeedConfiguration {
  */
 export type CaptureLevel = "off" | "metadata" | "full";
 
-export function isCaptureLevel(v: unknown): v is CaptureLevel {
-  return v === "off" || v === "metadata" || v === "full";
-}
-
 // ── v2 write format ─────────────────────────────────────────────────────────
 
 /**

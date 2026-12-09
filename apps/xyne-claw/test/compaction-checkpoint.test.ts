@@ -5,6 +5,8 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
   compact: (...args: unknown[]) => compactMock(...args),
   estimateTokens: () => 25_000,
 }));
+// Runs as inside a data-plane run: no references in these messages.
+vi.mock("../src/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), refTokenAdjustment: () => 0 }));
 
 import {
   trimSummarizerPreamble,

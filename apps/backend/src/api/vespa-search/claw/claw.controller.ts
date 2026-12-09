@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { z } from 'zod';
 import { ContractError, controller, type SealPath } from '@/framework/api';
 import { checkSearchFilters } from '@/middleware/validation';
@@ -7,6 +7,8 @@ import { cacContextOf } from '@/services/cacConfigService';
 import { classifyQueryIntent } from '@/services/queryIntent';
 import { searchVespa } from '@/services/vespaSearch';
 import { vespaSearchQuerySchema } from '@/validators/vespaSearchValidator';
+import { boxHitText } from '../hitText';
+import { vespaSchemaFor } from '@/api/vespa-search/vespa-search.controller';
 
 // ─── cmd+K search for the Claw MCP (/vespaSearch/claw/...) ──────────────────────
 
@@ -67,7 +69,7 @@ export const clawSearch = controller(api.vespaSearch.claw.search, { encryptAnswe
     throw appErrorAnswer(new AppError(`Query validation error: ${error.details.map((detail) => detail.message).join(', ')}`, 400));
   }
   const filters = await checkSearchFilters(value);
-  if (filters.kind === 'answer') return filters.body as { success: true };
+  if (filters.kind === 'answer') return boxHitText(filters.body) as z.output<typeof api.vespaSearch.claw.search.response>;
   if (filters.kind === 'error') {
     if (filters.error instanceof AppError) throw appErrorAnswer(filters.error);
     throw filters.error;
@@ -79,5 +81,9 @@ export const clawSearch = controller(api.vespaSearch.claw.search, { encryptAnswe
     userAgent: (Array.isArray(userAgent) ? userAgent[0] : userAgent) ?? '',
   });
   if (status >= 400) throw new ContractError(status, body);
-  return body as { success: true };
+  // Hit text goes out as the contract marks it (sealed columns opened by the framework).
+  return boxHitText(body) as z.output<typeof api.vespaSearch.claw.search.response>;
 });
+
+/** GET /vespaSearch/claw/schema?schema=: the raw .sd schema as text/plain (vespaSchemaFor). */
+export const clawVespaSchema = controller(api.vespaSearch.claw.schema, async ({ query }, reply) => vespaSchemaFor(query, reply));

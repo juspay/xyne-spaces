@@ -1,5 +1,10 @@
+import { joinTextTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
+import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import type { AgentCard, DraftContext, Snapshot } from './types';
 
 export interface DraftRequest {
@@ -52,19 +57,28 @@ export function decodeDraftContext(value: unknown): DraftContext | null {
  * The task, as a tagged run gets it: the question as the asker wrote it. claw-auth adds
  * the thread as context, and the run's skill says how to answer unprompted.
  */
-const buildTask = ({ snapshot, answer, onlyAdd, shorter }: DraftRequest): string => {
-  const question = snapshot.asked
-    .filter((m) => answer.includes(m.label))
-    .map((m) => m.text)
-    .join('\n\n');
-  // A rewrite: the thread already has an answer, so say only what it leaves out.
-  if (onlyAdd) {
-    return `${question}\n\n(This is already answered in the thread. Reply only with what that answer leaves out, without repeating any of it, or with nothing.)`;
-  }
-  // A rewrite: the first answer was too long to post as a chat reply.
-  return shorter
-    ? `${question}\n\n(Your last answer was too long to post. Give the same answer as a short chat reply: at most three sentences, no headings or sections.)`
-    : question;
+const buildTask = async ({ snapshot, answer, onlyAdd, shorter, workspaceId }: DraftRequest): Promise<string | UnreadableString> => {
+  // A rewrite: the thread already has an answer, so say only what it leaves out. Or the
+  // first answer was too long to post as a chat reply.
+  const note = onlyAdd
+    ? `\n\n(This is already answered in the thread. Reply only with what that answer leaves out, without repeating any of it, or with nothing.)`
+    : shorter
+      ? `\n\n(Your last answer was too long to post. Give the same answer as a short chat reply: at most three sentences, no headings or sections.)`
+      : '';
+  const texts = snapshot.asked.filter((m) => answer.includes(m.label)).map((m) => m.text);
+  if (texts.every((text) => typeof text === 'string')) return `${texts.join('\n\n')}${note}`;
+  // The question is the asker's sealed text, as plain text: built as one value next to the
+  // plaintext (the egress gateway opens only whole values).
+  const parts = texts.flatMap((text, index) => [
+    ...(index > 0 ? ['\n\n'] : []),
+    typeof text === 'string' ? text : { sealed: text.content, steps: ['stripHtml' as const] },
+  ]);
+  const result = await composeSafe(
+    { template: joinTextTemplate, inputs: { parts: note ? [...parts, note] : parts } },
+    { workspaceId }
+  );
+  if (result.unchanged) throw new Error('proactivity task: compose returned unchanged without a current value');
+  return result.value;
 };
 
 /**
@@ -77,35 +91,43 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
     `${encodeURIComponent(request.episodeId)}/${encodeURIComponent(request.agent.slug)}` +
     `?context=${encodeDraftContext(request.context)}`;
   try {
-    const response = await fetch(`${config.xyneClaw.authUrl}/claw/api/v1/proactivity/draft`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-s2s-key': config.internalS2sKey },
-      body: JSON.stringify({
-        agentSlug: request.agent.slug,
-        agentUserId: request.agent.userId,
-        workspaceId: request.workspaceId,
-        channelId: request.channelId,
-        conversationId: request.conversationId,
-        episodeId: request.episodeId,
-        task: buildTask(request),
-        senderName: request.snapshot.askerName,
-        channelName: request.snapshot.channelName,
-        onlyAdd: request.onlyAdd === true,
-        why: request.why,
-        callbackUrl,
-      }),
-      signal: AbortSignal.timeout(15_000),
+    const task = await buildTask(request);
+    const draftPath = '/claw/api/v1/proactivity/draft';
+    const draftBody = {
+      agentSlug: request.agent.slug,
+      agentUserId: request.agent.userId,
+      workspaceId: request.workspaceId,
+      channelId: request.channelId,
+      conversationId: request.conversationId,
+      episodeId: request.episodeId,
+      task,
+      senderName: request.snapshot.askerName,
+      channelName: request.snapshot.channelName,
+      onlyAdd: request.onlyAdd === true,
+      why: request.why,
+      callbackUrl,
+    };
+    const headers = serviceAuthHeaders('xyne-claw-auth', 'POST', `${config.xyneClaw.authUrl}${draftPath}`);
+    // Through the egress gateway (claw-spaces target) when it is on: a sealed task is opened only there.
+    const { status, body: reply } = await sendExternal({
+      operation: 'proactivity:draft',
+      inCluster: true,
+      direct: { url: `${config.xyneClaw.authUrl}${draftPath}`, headers },
+      body: draftBody,
+      workspaceId: request.workspaceId,
+      timeoutMs: 15_000,
     });
-    const body = (await response.json().catch(() => null)) as {
+    const body = (reply && typeof reply === 'object' ? reply : null) as {
       success?: boolean;
       sessionId?: string;
       error?: string;
     } | null;
-    if (!response.ok || !body?.success || !body.sessionId) {
+    const ok = status >= 200 && status < 300;
+    if (!ok || !body?.success || !body.sessionId) {
       logger.warn('[Proactivity] draft request refused', {
         episodeId: request.episodeId,
         agent: request.agent.slug,
-        status: response.status,
+        status,
         error: body?.error,
       });
       return null;
@@ -152,7 +174,7 @@ export async function fetchDrafts(episodeId: string, channelId: string): Promise
   );
   url.searchParams.set('channelId', channelId);
   const response = await fetch(url, {
-    headers: { 'x-s2s-key': config.internalS2sKey },
+    headers: serviceAuthHeaders('xyne-claw-auth', 'GET', url.toString()),
     signal: AbortSignal.timeout(10_000),
   });
   const body = (await response.json().catch(() => null)) as {

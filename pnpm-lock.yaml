@@ -138,6 +138,11 @@ overrides:
 
 packageExtensionsChecksum: sha256-kYla/jBKu002rBl6Loamo/+kTzooiIs3F5TZy64LHO8=
 
+patchedDependencies:
+  '@y-sweet/client@0.9.1':
+    hash: e607b06401949c8110e8cc3ea56042c46bd5b8c23970d2b3c6c1b76d8f27c1e7
+    path: patches/@y-sweet__client@0.9.1.patch
+
 importers:
 
   .:
@@ -301,22 +306,31 @@ importers:
         version: link:../../packages/cache
       '@xyne/connector-sdk':
         specifier: 0.1.6
-        version: 0.1.6(@xyne/workflow-sdk@4.0.2(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27))
+        version: 0.1.6(@xyne/workflow-sdk@4.0.3(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27))
+      '@xyne/litellm-client':
+        specifier: workspace:*
+        version: link:../../packages/litellm-client
       '@xyne/secrets-vault':
         specifier: workspace:*
         version: link:../../packages/secrets-vault
       '@xyne/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@xyne/spec':
+        specifier: workspace:*
+        version: link:../../packages/spec
       '@xyne/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@xyne/transform':
+        specifier: workspace:*
+        version: link:../../packages/transform
       '@xyne/vespa-ts':
         specifier: 1.6.0
         version: 1.6.0(typescript@5.9.3)
       '@xyne/workflow-sdk':
-        specifier: 4.0.2
-        version: 4.0.2(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)
+        specifier: 4.0.3
+        version: 4.0.3(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)
       '@y-sweet/sdk':
         specifier: 0.9.1
         version: 0.9.1
@@ -987,14 +1001,14 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       '@xyne/workflow-sdk':
-        specifier: 4.0.2
-        version: 4.0.2(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)
+        specifier: 4.0.3
+        version: 4.0.3(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)
       '@xyne/workflow-ui':
-        specifier: 1.3.71
-        version: 1.3.71(3316cfd95d97830cf5b02337f6d26764)
+        specifier: 1.3.73
+        version: 1.3.73(8e0b56ac57987b9136343554fe5b267d)
       '@y-sweet/client':
         specifier: 0.9.1
-        version: 0.9.1(yjs@13.6.31)
+        version: 0.9.1(patch_hash=e607b06401949c8110e8cc3ea56042c46bd5b8c23970d2b3c6c1b76d8f27c1e7)(yjs@13.6.31)
       ag-grid-community:
         specifier: 35.3.1
         version: 35.3.1
@@ -1362,6 +1376,9 @@ importers:
       prettier:
         specifier: 3.8.0
         version: 3.8.0
+      rollup-plugin-visualizer:
+        specifier: 7.1.3
+        version: 7.1.3(rollup@4.62.3)
       stylelint:
         specifier: 16.26.1
         version: 16.26.1(typescript@5.9.3)
@@ -1774,6 +1791,12 @@ importers:
 
   apps/xyne-claw-auth/backend:
     dependencies:
+      '@blocknote/core':
+        specifier: 0.54.0
+        version: 0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(highlight.js@11.11.1)(lowlight@3.3.0)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31)
+      '@blocknote/server-util':
+        specifier: 0.54.0
+        version: 0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@noble/hashes@2.2.0)(@types/hast@3.0.5)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(highlight.js@11.11.1)(lowlight@3.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))
       '@modelcontextprotocol/sdk':
         specifier: 1.32.0
         version: 1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6)
@@ -1816,6 +1839,9 @@ importers:
       '@xyne/storage':
         specifier: workspace:*
         version: link:../../../packages/storage
+      blocknote-layout-server-utils:
+        specifier: 4.2.0
+        version: 4.2.0(@blocknote/core@0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(highlight.js@11.11.1)(lowlight@3.3.0)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(@blocknote/react@0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(highlight.js@11.11.1)(lowlight@3.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(react-icons@5.7.0(react@19.2.8))(react@19.2.8)
       bullmq:
         specifier: 5.81.2
         version: 5.81.2(redis@5.12.1(@opentelemetry/api@1.9.1))
@@ -1882,6 +1908,9 @@ importers:
       yaml:
         specifier: 2.9.0
         version: 2.9.0
+      yjs:
+        specifier: 13.6.31
+        version: 13.6.31
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -1994,6 +2023,9 @@ importers:
       tailwind-merge:
         specifier: 2.6.1
         version: 2.6.1
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@tailwindcss/vite':
         specifier: 4.3.3
@@ -2113,6 +2145,12 @@ importers:
       '@standard-schema/spec':
         specifier: 1.1.0
         version: 1.1.0
+      '@xyne/spec':
+        specifier: workspace:*
+        version: link:../spec
+      '@xyne/transform':
+        specifier: workspace:*
+        version: link:../transform
       fast-xml-parser:
         specifier: 5.10.1
         version: 5.10.1
@@ -2122,9 +2160,21 @@ importers:
       isomorphic-dompurify:
         specifier: 2.36.0
         version: 2.36.0(@noble/hashes@1.8.0)
+      js-yaml:
+        specifier: 4.3.2
+        version: 4.3.2
       react:
         specifier: '>=18.0.0'
-        version: 19.2.3
+        version: 19.2.8
+      remark-frontmatter:
+        specifier: 5.0.0
+        version: 5.0.0
+      remark-parse:
+        specifier: 11.0.0
+        version: 11.0.0
+      unified:
+        specifier: 11.0.5
+        version: 11.0.5
       uuid:
         specifier: 11.1.1
         version: 11.1.1
@@ -2135,9 +2185,15 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
     devDependencies:
+      '@blocknote/core':
+        specifier: 0.54.0
+        version: 0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(highlight.js@11.11.1)(lowlight@3.3.0)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31)
       '@tanstack/react-query':
         specifier: 5.101.4
-        version: 5.101.4(react@19.2.3)
+        version: 5.101.4(react@19.2.8)
+      '@types/js-yaml':
+        specifier: 4.0.9
+        version: 4.0.9
       '@types/node':
         specifier: 22.20.1
         version: 22.20.1
@@ -2155,7 +2211,10 @@ importers:
         version: 7.18.0(eslint@8.57.1)(typescript@5.9.3)
       '@xstate/react':
         specifier: 6.1.0
-        version: 6.1.0(@types/react@19.2.17)(react@19.2.3)(xstate@5.32.5)
+        version: 6.1.0(@types/react@19.2.17)(react@19.2.8)(xstate@5.32.5)
+      blocknote-layout-server-utils:
+        specifier: 4.2.0
+        version: 4.2.0(@blocknote/core@0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(highlight.js@11.11.1)(lowlight@3.3.0)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(@blocknote/react@0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(highlight.js@11.11.1)(lowlight@3.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(react-icons@5.7.0(react@19.2.8))(react@19.2.8)
       eslint:
         specifier: 8.57.1
         version: 8.57.1
@@ -2165,6 +2224,19 @@ importers:
       eslint-plugin-react-hooks:
         specifier: 4.6.2
         version: 4.6.2(eslint@8.57.1)
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      yjs:
+        specifier: 13.6.31
+        version: 13.6.31
+
+  packages/spec:
+    dependencies:
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -2203,30 +2275,45 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
-  packages/xyne-claw-mcp:
+  packages/transform:
     dependencies:
-      '@modelcontextprotocol/sdk':
-        specifier: 1.32.0
-        version: 1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6)
+      '@clearfeed-ai/slack-to-html':
+        specifier: 1.2.7
+        version: 1.2.7
+      '@noble/hashes':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@xyne/spec':
+        specifier: workspace:*
+        version: link:../spec
+      fast-xml-parser:
+        specifier: 5.10.1
+        version: 5.10.1
+      isomorphic-dompurify:
+        specifier: 2.36.0
+        version: 2.36.0(@noble/hashes@1.8.0)
+      js-yaml:
+        specifier: 4.3.2
+        version: 4.3.2
+      remark-frontmatter:
+        specifier: 5.0.0
+        version: 5.0.0
+      remark-parse:
+        specifier: 11.0.0
+        version: 11.0.0
+      unified:
+        specifier: 11.0.5
+        version: 11.0.5
+      uuid:
+        specifier: 11.1.1
+        version: 11.1.1
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
-      '@types/node':
-        specifier: 22.20.1
-        version: 22.20.1
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
-
-  packages/xyne-claw-pi-plugin:
-    devDependencies:
-      '@earendil-works/pi-ai':
-        specifier: 0.80.7
-        version: 0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6)
-      '@earendil-works/pi-coding-agent':
-        specifier: 0.80.7
-        version: 0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6)
-      '@types/node':
-        specifier: 22.20.1
-        version: 22.20.1
+      '@types/js-yaml':
+        specifier: 4.0.9
+        version: 4.0.9
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -2242,6 +2329,15 @@ importers:
       '@xyne/kata-sdk':
         specifier: workspace:*
         version: link:../kata-sdk
+      exceljs:
+        specifier: 4.4.0
+        version: 4.4.0
+      jszip:
+        specifier: 3.10.1
+        version: 3.10.1
+      mammoth:
+        specifier: 1.12.0
+        version: 1.12.0
       marked:
         specifier: 18.0.7
         version: 18.0.7
@@ -2266,6 +2362,9 @@ importers:
       sanitize-html:
         specifier: 2.17.7
         version: 2.17.7
+      unpdf:
+        specifier: 1.6.2
+        version: 1.6.2(@napi-rs/canvas@0.1.100)
       winston:
         specifier: 3.19.0
         version: 3.19.0
@@ -3646,21 +3745,12 @@ packages:
     resolution: {integrity: sha512-oPwVRkkAvyKPWyM7E4k+EaTNmynbYn7ZLG/LBh9BUnMNb2gvpMp+VQ420R6JCJ20uogSqrHnWTyosSa/rU8lVw==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-agent-core@0.80.7':
-    resolution: {integrity: sha512-EFjyAuoz2kn24sR9Q5A86sZCG6mD+nz58DCsA2I2wxgmS50cF1tSLCBOZaHKI5U9Y3pJs4BefeK3LRkB5TdJag==}
-    engines: {node: '>=22.19.0'}
-
   '@earendil-works/pi-agent-core@1.8.0':
     resolution: {integrity: sha512-IPhSF+FRO3aM8A2ClvPeCI69Ysdws9LjZGPSlE6ynn4wFpuovaxT2ANZtELUffpAUn6eOrBT9YOioLiW73I0OQ==}
     engines: {node: '>=22.19.0'}
 
   '@earendil-works/pi-ai@0.78.1':
     resolution: {integrity: sha512-CM2pkTs1iupG/maw381lC9Q/Y/aQaMGK7GILc28ttImD0ci3LDwKroDsGkWbly5JIy3iqxdRxB9JlG7vvzCzTg==}
-    engines: {node: '>=22.19.0'}
-    hasBin: true
-
-  '@earendil-works/pi-ai@0.80.7':
-    resolution: {integrity: sha512-8RLKLwe5TFM9kKFMNu/lTzveduq4GxZbnlG6ba8FAhLeb5wJP4zbj1eBumKBRvggpFQnW5R/Vo2a8zTlHsV9SQ==}
     engines: {node: '>=22.19.0'}
     hasBin: true
 
@@ -3675,11 +3765,6 @@ packages:
 
   '@earendil-works/pi-coding-agent@0.78.1':
     resolution: {integrity: sha512-Syjf6Ib8UoY5t9ZdKjp0BRrQZuFkFBc8j2KEU9zG/ZnmYPcAxYeioofdv2Q3MEXnHEX2U8sKQptkSnJIdMsd0g==}
-    engines: {node: '>=22.19.0'}
-    hasBin: true
-
-  '@earendil-works/pi-coding-agent@0.80.7':
-    resolution: {integrity: sha512-mxq3IClhdgmCrYiKuzKehs4QKCVJgKmlA70nUEzsgeNsGdxriT7o5sKQTCcxzVJkzDRMcHD/8tAP4/eGrV4gKQ==}
     engines: {node: '>=22.19.0'}
     hasBin: true
 
@@ -3702,10 +3787,6 @@ packages:
 
   '@earendil-works/pi-tui@0.78.1':
     resolution: {integrity: sha512-07GVQo/38a0yvIPlWDr3RJn1B8gk3ZuIX9h2oIQ+Biyu3JN0KppWmgWHfaWRydQgse5JtC++KDw5MWaIRnV0mw==}
-    engines: {node: '>=22.19.0'}
-
-  '@earendil-works/pi-tui@0.80.10':
-    resolution: {integrity: sha512-c2JO29PbhKPEQ6fgHQKAl0WhwuFqzWfzspMmP+8B5tpDuP+0mvarRbKKg8gq4b+pQx/QX+6aVS4ko7deoyjQjg==}
     engines: {node: '>=22.19.0'}
 
   '@earendil-works/pi-tui@1.8.0':
@@ -5348,14 +5429,6 @@ packages:
   '@mistralai/mistralai@2.2.1':
     resolution: {integrity: sha512-uKU8CZmL2RzYKmplsU01hii4p3pe4HqJefpWNRWXm1Tcm0Sm4xXfwSLIy4k7ZCPlbETCGcp69E7hZs+WOJ5itQ==}
 
-  '@mistralai/mistralai@2.2.6':
-    resolution: {integrity: sha512-W8pX7zHxjJvMIpw8JMxeJEleapXX0Q9NPszdNzqkM3MIEoIGPObdodujj+WHteXEvGfaP/AMwlNyRfEzSY6dQQ==}
-    peerDependencies:
-      '@opentelemetry/api': ^1.9.0
-    peerDependenciesMeta:
-      '@opentelemetry/api':
-        optional: true
-
   '@mixmark-io/domino@2.2.0':
     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
 
@@ -5845,10 +5918,6 @@ packages:
 
   '@opentelemetry/api-logs@0.221.0':
     resolution: {integrity: sha512-OlanaW1vv7ufTqQ3/fPLI4arGt5ZoM+P8abOMki6uEYnpRazepSWDwDnnw+la7kE26SHVC18//SMccrDvLKOXQ==}
-    engines: {node: '>=8.0.0'}
-
-  '@opentelemetry/api@1.9.0':
-    resolution: {integrity: sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg==}
     engines: {node: '>=8.0.0'}
 
   '@opentelemetry/api@1.9.1':
@@ -8299,7 +8368,6 @@ packages:
     resolution: {integrity: sha512-V4KtWtQfAFMU7+9/A/VDps/VI8CHd3cYz0L8sgJzz8qK7eY7wI4ruFD82UYIYvW9Z4DtlTfhQcsl4XyPHW5uSg==}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-x64-musl@4.62.3':
     resolution: {integrity: sha512-LBx9LYXvj2CBkMkjLdNAWLwH0MLMin7do2VcVo9kVPibGLkY0BQQut2fv7NVqkXqZ/CrAu9LqDHVV1xHCMpCPw==}
@@ -10284,8 +10352,8 @@ packages:
     peerDependencies:
       typescript: ^5
 
-  '@xyne/workflow-sdk@4.0.2':
-    resolution: {integrity: sha512-yPxgEtpdtdVqrjyykg0qXXWj/EkhHXmNzxgOat8Xm8V7rBXH7jKBI1sTKyDo68dgW57VdzsvWXiMT3nfvhMubQ==}
+  '@xyne/workflow-sdk@4.0.3':
+    resolution: {integrity: sha512-lo5tQ32yJ/CcdvyFBu/7RBNsPzyOm8a1ZmwDRUkNOVEvBMj5BY4KIgDfGHEltul6VBMeTKs1EcL4yAon54uXWQ==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       '@earendil-works/pi-agent-core': '>=1.5.2'
@@ -10302,8 +10370,8 @@ packages:
       typebox:
         optional: true
 
-  '@xyne/workflow-ui@1.3.71':
-    resolution: {integrity: sha512-BM0FzFEyGU00t2U0nVMSK7MV3+ruRESgFYGx24UlsGLnTtv71sg2i0BZB+ZHxECXqNdJwD1ZUK1/MVfO8wHXiw==}
+  '@xyne/workflow-ui@1.3.73':
+    resolution: {integrity: sha512-jO3WMRLoPdyNaLWvsnk2Swf6Wpc5g6wncjxZnWaiT3sCu+h/3bw14rjOXXEziQs9aY1ZiCTsOl6xfRneJoKEyA==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       '@codemirror/autocomplete': '>=6.20.0'
@@ -15067,9 +15135,9 @@ packages:
     resolution: {integrity: sha512-qvHIXtggEsw1lCNCWBYKloL2Z36DJBm0R9ThGiH2JnhKYdeZFLPFkP30Lw4yMskxxhx0bKg1gLrBHX1D2w2pSw==}
     engines: {node: '>=8.0.0'}
 
-  libsignal@https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7:
-    resolution: {tarball: https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7}
-    version: 6.0.0
+  libsignal@https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/64345d0e30ca6adba46d76a90f9546270002fe7d:
+    resolution: {tarball: https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/64345d0e30ca6adba46d76a90f9546270002fe7d}
+    version: 6.0.1
 
   lie@3.3.0:
     resolution: {integrity: sha512-UaiMJzeWRlEujzAuw5LokY1L5ecNQYZKfmyZ9L7wDHb/p5etKaxXhohBcrw0EYby+G/NA52vRSN4N39dxHAIwQ==}
@@ -15516,11 +15584,6 @@ packages:
 
   marked@18.0.11:
     resolution: {integrity: sha512-HnslJfsZkRPBDJRHvVtAaWlZHEpSu7u8LgQuJCELjRKuWR+hpq4A7sLq3p8HaI9ypVoXDXxV34CsQJEe1+J5Aw==}
-    engines: {node: '>= 20'}
-    hasBin: true
-
-  marked@18.0.5:
-    resolution: {integrity: sha512-S6GcvALHg6K4ohtu4E7x0a1AqhAjp6cV8KhLSyN9qVapnzJkusVBxZRcIU9AeYsbe6P1hKDusSbEOzGyyuce6w==}
     engines: {node: '>= 20'}
     hasBin: true
 
@@ -18086,6 +18149,19 @@ packages:
   robust-predicates@3.0.3:
     resolution: {integrity: sha512-NS3levdsRIUOmiJ8FZWCP7LG3QpJyrs/TE0Zpf1yvZu8cAJJ6QMW92H1c7kWpdIHo8RvmLxN/o2JXTKHp74lUA==}
 
+  rollup-plugin-visualizer@7.1.3:
+    resolution: {integrity: sha512-P7G0p9RowDd0ahXXBtx4MOHlSVzclyW5pDeZ2Z0HensWSI9vJdu2bqdZDsD375g+0AxND8VJzWYuKD9yH38etw==}
+    engines: {node: '>=22'}
+    hasBin: true
+    peerDependencies:
+      rolldown: 1.x || ^1.0.0-beta || ^1.0.0-rc
+      rollup: 2.x || 3.x || 4.x
+    peerDependenciesMeta:
+      rolldown:
+        optional: true
+      rollup:
+        optional: true
+
   rollup@4.62.3:
     resolution: {integrity: sha512-Gu0c0iH9FzgX1L1t7ByIbbS3Vmdz+6KHm/EsqmmC71gUQ82yvZRkTK6XzrFObSka91WUVdynqp6nsfilzr5k6Q==}
     engines: {node: '>=18.0.0', npm: '>=8.0.0'}
@@ -18246,11 +18322,6 @@ packages:
 
   semver@7.7.4:
     resolution: {integrity: sha512-vFKC2IEtQnVhpT78h1Yp8wzwrf8CM+MzKMHGJZfBtzhZNycRFnXsHk6E5TxIkkMsgNS7mdX3AGB7x2QM2di4lA==}
-    engines: {node: '>=10'}
-    hasBin: true
-
-  semver@7.8.0:
-    resolution: {integrity: sha512-AcM7dV/5ul4EekoQ29Agm5vri8JNqRyj39o0qpX6vDF2GZrtutZl5RwgD1XnZjiTAfncsJhMI48QQH3sN87YNA==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -18493,6 +18564,10 @@ packages:
 
   source-map@0.7.6:
     resolution: {integrity: sha512-i5uvt8C3ikiWeNZSVZNWcfZPItFQOsYTUAOkcUPGd8DqDy1uOUikjt5dG+uRlwyvR108Fb9DOd4GvXfT0N2/uQ==}
+    engines: {node: '>= 12'}
+
+  source-map@0.8.0:
+    resolution: {integrity: sha512-d8EqvL+k/SOXCreS/SUzg2ciyHqBBLcN/yuRjFsbvVhHTE2pgei7oAhmPM7kWFbkX6OSMQfUq4KbkF3au9lhYQ==}
     engines: {node: '>= 12'}
 
   space-separated-tokens@2.0.2:
@@ -19508,6 +19583,14 @@ packages:
   universalify@2.0.1:
     resolution: {integrity: sha512-gptHNQghINnc/vTGIk0SOFGFNXw7JVrlRUtConJRlvaw6DuX0wO5Jeko9sWrMBhh+PsYAZ7oXAiOnf/UKogyiw==}
     engines: {node: '>= 10.0.0'}
+
+  unpdf@1.6.2:
+    resolution: {integrity: sha512-zQ80ySoPuPHOsvIoRp/nJyQt8TOUoTh1+WBCGcBvlddQNgKDLRwm0AY3x8Q35I7+kIiRSgqMx+Ma2pl9McIp7A==}
+    peerDependencies:
+      '@napi-rs/canvas': ^0.1.69
+    peerDependenciesMeta:
+      '@napi-rs/canvas':
+        optional: true
 
   unpdf@1.8.0:
     resolution: {integrity: sha512-jQlkckbe5nKxRHQdbvo9IKHlU6Cjq00UlxxB8lrCIxvS2o5IbAL1wM+4a1Yc3+BIohg9p5AsoaftwO+G4Aq/qQ==}
@@ -22109,20 +22192,6 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-agent-core@0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6)':
-    dependencies:
-      '@earendil-works/pi-ai': 0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6)
-      ignore: 7.0.5
-      typebox: 1.1.38
-      yaml: 2.9.0
-    transitivePeerDependencies:
-      - '@modelcontextprotocol/sdk'
-      - bufferutil
-      - supports-color
-      - utf-8-validate
-      - ws
-      - zod
-
   '@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6)':
     dependencies:
       '@earendil-works/pi-ai': 1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6)
@@ -22199,27 +22268,6 @@ snapshots:
       '@aws-sdk/client-bedrock-runtime': 3.1048.0
       '@google/genai': 1.52.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))
       '@mistralai/mistralai': 2.2.1
-      '@smithy/node-http-handler': 4.7.3
-      http-proxy-agent: 7.0.2
-      https-proxy-agent: 7.0.6
-      openai: 6.26.0(ws@8.21.1)(zod@4.6.6)
-      partial-json: 0.1.7
-      typebox: 1.1.38
-    transitivePeerDependencies:
-      - '@modelcontextprotocol/sdk'
-      - bufferutil
-      - supports-color
-      - utf-8-validate
-      - ws
-      - zod
-
-  '@earendil-works/pi-ai@0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6)':
-    dependencies:
-      '@anthropic-ai/sdk': 0.91.1(zod@4.6.6)
-      '@aws-sdk/client-bedrock-runtime': 3.1048.0
-      '@google/genai': 1.52.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))
-      '@mistralai/mistralai': 2.2.6(@opentelemetry/api@1.9.0)
-      '@opentelemetry/api': 1.9.0
       '@smithy/node-http-handler': 4.7.3
       http-proxy-agent: 7.0.2
       https-proxy-agent: 7.0.6
@@ -22346,36 +22394,6 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-coding-agent@0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6)':
-    dependencies:
-      '@earendil-works/pi-agent-core': 0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6)
-      '@earendil-works/pi-ai': 0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6)
-      '@earendil-works/pi-tui': 0.80.10
-      '@silvia-odwyer/photon-node': 0.3.4
-      chalk: 5.6.2
-      cross-spawn: 7.1.2
-      diff: 8.0.3
-      glob: 13.0.6
-      highlight.js: 10.7.3
-      hosted-git-info: 9.0.3
-      ignore: 7.0.5
-      jiti: 2.7.0
-      minimatch: 10.2.6
-      proper-lockfile: 4.1.2
-      semver: 7.8.0
-      typebox: 1.1.38
-      undici: 8.12.2
-      yaml: 2.9.0
-    optionalDependencies:
-      '@mariozechner/clipboard': 0.3.9
-    transitivePeerDependencies:
-      - '@modelcontextprotocol/sdk'
-      - bufferutil
-      - supports-color
-      - utf-8-validate
-      - ws
-      - zod
-
   '@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.2)(ws@8.21.1)(zod@4.6.6)
@@ -22464,11 +22482,6 @@ snapshots:
     dependencies:
       get-east-asian-width: 1.6.0
       marked: 15.0.12
-
-  '@earendil-works/pi-tui@0.80.10':
-    dependencies:
-      get-east-asian-width: 1.6.0
-      marked: 18.0.5
 
   '@earendil-works/pi-tui@1.8.0':
     dependencies:
@@ -24627,18 +24640,6 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@mistralai/mistralai@2.2.6(@opentelemetry/api@1.9.0)':
-    dependencies:
-      '@opentelemetry/semantic-conventions': 1.43.0
-      ws: 8.21.1
-      zod: 4.6.6
-      zod-to-json-schema: 3.25.2(zod@4.6.6)
-    optionalDependencies:
-      '@opentelemetry/api': 1.9.0
-    transitivePeerDependencies:
-      - bufferutil
-      - utf-8-validate
-
   '@mixmark-io/domino@2.2.0': {}
 
   '@mixpanel/rrdom@2.0.0-alpha.18.5':
@@ -25055,8 +25056,6 @@ snapshots:
   '@opentelemetry/api-logs@0.221.0':
     dependencies:
       '@opentelemetry/api': 1.9.1
-
-  '@opentelemetry/api@1.9.0': {}
 
   '@opentelemetry/api@1.9.1': {}
 
@@ -28687,6 +28686,11 @@ snapshots:
       '@tanstack/query-core': 5.101.4
       react: 19.2.3
 
+  '@tanstack/react-query@5.101.4(react@19.2.8)':
+    dependencies:
+      '@tanstack/query-core': 5.101.4
+      react: 19.2.8
+
   '@tanstack/react-query@5.90.19(react@19.2.3)':
     dependencies:
       '@tanstack/query-core': 5.90.19
@@ -30429,7 +30433,7 @@ snapshots:
       '@hapi/boom': 9.1.4
       async-mutex: 0.5.0
       axios: 1.20.0(debug@4.4.3)
-      libsignal: https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7
+      libsignal: https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/64345d0e30ca6adba46d76a90f9546270002fe7d
       music-metadata: 11.16.1
       pino: 9.14.0
       protobufjs: 7.6.5
@@ -30456,6 +30460,16 @@ snapshots:
       react: 19.2.3
       use-isomorphic-layout-effect: 1.2.1(@types/react@19.2.17)(react@19.2.3)
       use-sync-external-store: 1.6.0(react@19.2.3)
+    optionalDependencies:
+      xstate: 5.32.5
+    transitivePeerDependencies:
+      - '@types/react'
+
+  '@xstate/react@6.1.0(@types/react@19.2.17)(react@19.2.8)(xstate@5.32.5)':
+    dependencies:
+      react: 19.2.8
+      use-isomorphic-layout-effect: 1.2.1(@types/react@19.2.17)(react@19.2.8)
+      use-sync-external-store: 1.6.0(react@19.2.8)
     optionalDependencies:
       xstate: 5.32.5
     transitivePeerDependencies:
@@ -30503,9 +30517,9 @@ snapshots:
       d3-selection: 3.0.0
       d3-zoom: 3.0.0
 
-  '@xyne/connector-sdk@0.1.6(@xyne/workflow-sdk@4.0.2(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27))':
+  '@xyne/connector-sdk@0.1.6(@xyne/workflow-sdk@4.0.3(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27))':
     dependencies:
-      '@xyne/workflow-sdk': 4.0.2(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)
+      '@xyne/workflow-sdk': 4.0.3(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)
       zod: 4.6.6
 
   '@xyne/spaces-sdk@0.2.0-next.0': {}
@@ -30516,7 +30530,7 @@ snapshots:
       typescript: 5.9.3
       zod: 4.6.6
 
-  '@xyne/workflow-sdk@4.0.2(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)':
+  '@xyne/workflow-sdk@4.0.3(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)':
     dependencies:
       jsonata: 2.2.2
       undici: 7.30.1
@@ -30528,7 +30542,7 @@ snapshots:
       '@earendil-works/pi-coding-agent': 1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.21.1)(zod@4.6.6)
       typebox: 1.3.27
 
-  '@xyne/workflow-sdk@4.0.2(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)':
+  '@xyne/workflow-sdk@4.0.3(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)':
     dependencies:
       jsonata: 2.2.2
       undici: 7.30.1
@@ -30540,7 +30554,7 @@ snapshots:
       '@earendil-works/pi-coding-agent': 1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6)
       typebox: 1.3.27
 
-  '@xyne/workflow-ui@1.3.71(3316cfd95d97830cf5b02337f6d26764)':
+  '@xyne/workflow-ui@1.3.73(8e0b56ac57987b9136343554fe5b267d)':
     dependencies:
       '@codemirror/autocomplete': 6.20.3
       '@codemirror/lang-javascript': 6.2.5
@@ -30555,7 +30569,7 @@ snapshots:
       '@tiptap/starter-kit': 2.27.3
       '@uiw/react-codemirror': 4.25.11(@babel/runtime@7.29.7)(@codemirror/autocomplete@6.20.3)(@codemirror/language@6.12.4)(@codemirror/lint@6.9.7)(@codemirror/search@6.7.1)(@codemirror/state@6.7.1)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.7)(codemirror@6.0.2)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@xyflow/react': 12.11.2(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.15)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
-      '@xyne/workflow-sdk': 4.0.2(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)
+      '@xyne/workflow-sdk': 4.0.3(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.21.1)(zod@4.6.6))(typebox@1.3.27)
       clsx: 2.1.1
       docx-preview: 0.3.7
       lucide-react: 0.456.0(react@19.2.3)
@@ -30582,7 +30596,7 @@ snapshots:
       - redux
       - supports-color
 
-  '@y-sweet/client@0.9.1(yjs@13.6.31)':
+  '@y-sweet/client@0.9.1(patch_hash=e607b06401949c8110e8cc3ea56042c46bd5b8c23970d2b3c6c1b76d8f27c1e7)(yjs@13.6.31)':
     dependencies:
       '@y-sweet/sdk': 0.9.1
       y-protocols: 1.0.7(yjs@13.6.31)
@@ -36657,7 +36671,7 @@ snapshots:
 
   libheif-js@1.23.2: {}
 
-  libsignal@https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7:
+  libsignal@https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/64345d0e30ca6adba46d76a90f9546270002fe7d:
     dependencies:
       curve25519-js: 0.0.4
       protobufjs: 7.6.5
@@ -37065,8 +37079,6 @@ snapshots:
   marked@17.0.6: {}
 
   marked@18.0.11: {}
-
-  marked@18.0.5: {}
 
   marked@18.0.7: {}
 
@@ -40286,6 +40298,15 @@ snapshots:
 
   robust-predicates@3.0.3: {}
 
+  rollup-plugin-visualizer@7.1.3(rollup@4.62.3):
+    dependencies:
+      open: 11.0.0
+      picomatch: 4.0.5
+      source-map: 0.8.0
+      yargs: 18.1.0
+    optionalDependencies:
+      rollup: 4.62.3
+
   rollup@4.62.3:
     dependencies:
       '@types/estree': 1.0.9
@@ -40517,8 +40538,6 @@ snapshots:
   semver@6.3.1: {}
 
   semver@7.7.4: {}
-
-  semver@7.8.0: {}
 
   semver@7.8.1: {}
 
@@ -40976,6 +40995,8 @@ snapshots:
   source-map@0.6.1: {}
 
   source-map@0.7.6: {}
+
+  source-map@0.8.0: {}
 
   space-separated-tokens@2.0.2: {}
 
@@ -42138,6 +42159,10 @@ snapshots:
 
   universalify@2.0.1: {}
 
+  unpdf@1.6.2(@napi-rs/canvas@0.1.100):
+    optionalDependencies:
+      '@napi-rs/canvas': 0.1.100
+
   unpdf@1.8.0(@napi-rs/canvas@1.0.7):
     optionalDependencies:
       '@napi-rs/canvas': 1.0.7
@@ -42235,6 +42260,12 @@ snapshots:
   use-isomorphic-layout-effect@1.2.1(@types/react@19.2.17)(react@19.2.3):
     dependencies:
       react: 19.2.3
+    optionalDependencies:
+      '@types/react': 19.2.17
+
+  use-isomorphic-layout-effect@1.2.1(@types/react@19.2.17)(react@19.2.8):
+    dependencies:
+      react: 19.2.8
     optionalDependencies:
       '@types/react': 19.2.17
 

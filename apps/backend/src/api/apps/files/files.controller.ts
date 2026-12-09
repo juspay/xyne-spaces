@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { appPermission } from '@/apps/access';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { ContractError, controller } from '@/framework/api';

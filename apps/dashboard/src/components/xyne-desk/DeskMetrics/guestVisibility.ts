@@ -1,11 +1,8 @@
 // The same desk-wide number as the Avg Resolution KPI, just over time — so on desks saved
-// before this chart existed it follows whatever that KPI is set to. Resolved At follows RT
-// the same way, since Created At + RT gives it away.
+// before this chart existed it follows whatever that KPI is set to.
 export const inheritedVisibilityKey = (key: string): string | undefined => {
   if (key === 'chart:resolutionTrend') return 'kpi:avgResolution';
-  if (key === 'column:resolvedAt') return 'column:rt';
-  // Resolved By names an agent as Assignee does; Stage Movement is the Stage column's history.
-  if (key === 'column:resolvedBy') return 'column:assignee';
+  // Stage Movement is the Stage column's history.
   if (key === 'column:stageMoves') return 'column:stage';
   return undefined;
 };

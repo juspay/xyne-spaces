@@ -1,9 +1,9 @@
 import { logger } from '@/utils/logger';
 import { UserType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { executionOrchestrator } from '@/bots/unified/orchestrator/execution-orchestrator';
 import { typingService } from '@/services/typingService';
 import { botCatalog } from '@/bots/unified/catalog/bot-catalog';
-import { extractUserMentions } from '@/utils/mentionParser';
 import { db } from '@/database/client';
 import type { BotDefinition } from '@/bots/unified/types/unified-bot';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
@@ -15,11 +15,10 @@ export interface BotMentionInfo {
 }
 
 /**
- * Parse @mentioned user IDs from HTML content, filter to BOT users,
+ * Filter a message's @mentioned user IDs (a fact of its sealed content) to BOT users,
  * and resolve each to its bot catalog entry via DB user id.
  */
-export async function extractBotMentions(content: string): Promise<BotMentionInfo[]> {
-  const mentions = extractUserMentions(content);
+export async function extractBotMentions(mentions: string[]): Promise<BotMentionInfo[]> {
   if (mentions.length === 0) return [];
 
   const users = await db.user.findMany({
@@ -45,9 +44,10 @@ export async function extractBotMentions(content: string): Promise<BotMentionInf
 
 export interface BotMentionExecutionParams {
   bot: { botUserId: string; botId: string; botDefinition: BotDefinition };
-  message: { messageId: string; senderId: string; content: string; conversationId: string };
+  message: { messageId: string; senderId: string; content: UnreadableString; conversationId: string };
   conversation: { channelId: string; initialMessageId: string | null };
-  question: string;
+  /** The question the bot is asked: composed from the sealed message, or a plain fallback. */
+  question: UnreadableString | string;
   sender: { name: string; userType?: string } | null;
   channelParticipants: Array<{ userId: string; user: { email: string; name: string } }>;
 }

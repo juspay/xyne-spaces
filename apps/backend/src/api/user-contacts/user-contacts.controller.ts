@@ -11,7 +11,8 @@
  * No req/res: the routes are typed (routes/userContacts.ts before), same answers.
  */
 
-import { api, AuthProvider, UserStatus } from '@xyne/shared';
+import { AuthProvider, UserStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { AuthorizationCode } from 'simple-oauth2';
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';

@@ -9,7 +9,6 @@ const log = createLogger("extension");
 export interface ExtensionContext {
   base: string;
   requireAuth: RequestHandler;
-  requireNoAccessToken: RequestHandler;
 }
 
 export interface Extension {

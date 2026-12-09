@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { ActivityLogEntry } from '@xyne/shared';
 import { ContractError, controller } from '@/framework/api';
 import { activityService } from '@/services/activity/activityService';

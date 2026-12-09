@@ -14,8 +14,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { errMsg } from "../../lib/errors.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { ListToolsRequestSchema, CallToolRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { expandSpacesMentions, resolveUnboundMentions } from "../../lib/mention-transform.js";
-import { buildSpacesMentionLookupsDb } from "../../lib/mention-lookups.js";
+import { expandSpacesMentions } from "../../lib/mention-transform.js";
 import { spacesDbAvailable } from "../../lib/spaces-db.js";
 import { tools as spacesTools } from "./xyne-spaces-tools.js";
 
@@ -39,34 +38,12 @@ function countBracketedMentions(input: string): number {
   return count;
 }
 
+/**
+ * `@Name[userId]` → a real mention. Bare `@Name` stays text: looking names up needs claw-auth's
+ * server key, which this child process never holds (it has only the agent's app token).
+ */
 async function prepareMessageContent(rawContent: string): Promise<string> {
-  let resolved = rawContent;
-  let resolvedCount = 0;
-
-  if (!WORKSPACE_ID) {
-    console.warn("[apps-send-message] mention resolution skipped reason=no_workspace_id");
-  } else if (!spacesDbAvailable()) {
-    console.warn("[apps-send-message] mention resolution skipped reason=spaces_db_unavailable");
-  } else {
-    try {
-      const beforeCount = countBracketedMentions(rawContent);
-      resolved = await resolveUnboundMentions(
-        rawContent,
-        buildSpacesMentionLookupsDb(WORKSPACE_ID),
-      );
-      resolvedCount = Math.max(0, countBracketedMentions(resolved) - beforeCount);
-    } catch (err) {
-      resolved = rawContent;
-      console.warn(
-        `[apps-send-message] mention resolution skipped reason=error err=${errMsg(err)}`,
-      );
-    }
-  }
-
-  console.error(
-    `[apps-send-message] mention resolution resolved-count=${resolvedCount} workspaceId=${WORKSPACE_ID || "(none)"}`,
-  );
-  return expandSpacesMentions(resolved);
+  return expandSpacesMentions(rawContent);
 }
 
 async function spacesAppFetch(path: string, body: Record<string, unknown>): Promise<unknown> {

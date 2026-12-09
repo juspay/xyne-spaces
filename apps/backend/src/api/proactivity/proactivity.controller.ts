@@ -1,4 +1,5 @@
-import { AccessType, api } from '@xyne/shared';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import {

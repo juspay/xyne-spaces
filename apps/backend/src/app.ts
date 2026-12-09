@@ -1,4 +1,4 @@
-import express, { Application, Request, Response } from 'express';
+import express, { Application } from 'express';
 import { createServer, Server as HttpServer } from 'http';
 
 import { config } from '@/config/env';
@@ -7,7 +7,6 @@ import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { aclMiddleware } from '@/middleware/acl';
 import { authMiddleware } from '@/middleware/auth';
 import { backfillMountGuard } from '@/middleware/backfillAdminAuth';
-import { authenticateUserOrApp } from '@/middleware/authenticateUserOrApp';
 import { DatabaseClient } from '@/database/client';
 import { CommonDatabaseClient } from '@/database/commonClient';
 import ticketRoutes from '@/routes/tickets';
@@ -17,11 +16,9 @@ import ticketRoutes from '@/routes/tickets';
 import userManagementRoutes from '@/routes/userManagement';
 // Disabled (Secrets vault) — re-enable together with the route mount below.
 // import secretsVaultRoutes from '@/routes/secretsVault';
-import conversationRoutes from '@/routes/conversations';
 // Disabled (LLM)
 // import threadTypeVocabularyRoutes from '@/routes/threadTypeVocabulary';
 // Disabled (LLM)
-// import radarExecutionRoutes from '@/routes/radarExecution';
 import invitationRoutes from '@/routes/invitations';
 import { workflowsPublicRouter, workflowsRouter } from '@/workflowsV2/router';
 import { configSyncService } from '@/services/configSyncService';
@@ -31,7 +28,6 @@ import { superpositionClient } from '@/services/superpositionClient';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { externalSourceSyncRoutes } from '@/integrations';
 import googleAuthRoutes from '@/integrations/routes/google-auth';
-import notionMigrationRoutes from '@/routes/notionMigration';
 import migrationRoutes from '@/migration';
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
@@ -50,32 +46,15 @@ import callRoutingBackfillRoutes from '@/routes/callRoutingBackfill';
 import vespaSearchRoutes from '@/routes/vespaSearch';
 // Disabled (LLM)
 // import assistantRouteRoutes from '@/routes/assistantRoute';
-import { dashboardClawRouter } from '@/routes/dashboardClaw';
-// Disabled (LLM)
-// import summarizeRoutes from '@/routes/summarize';
 import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 // Disabled (LLM)
-// import aiRoutes from '@/routes/aiRoutes';
 // import adminBackfillRoutes from '@/routes/adminBackfill';
 import canvasRoutes from '@/routes/canvas';
 import { dashboardRouter } from '@/routes/dashboard';
 import unifiedBotRoutes from '@/routes/unifiedBotRoutes';
-// Disabled (LLM)
-// import emailClassificationRoutes from '@/routes/emailClassification';
-// Disabled (LLM)
-// import priorityClassificationRoutes from '@/routes/priorityClassificationRoutes';
-// Disabled (LLM)
-// import deskReportPanelRoutes from '@/routes/deskReportPanelRoutes';
-// import aiRetriggerRoutes from '@/routes/aiRetriggerRoutes';
-// Disabled (LLM)
-// import { tagRoutes, registerDeskEmailTags } from '@/tags';
-// Disabled (LLM)
-// import { tagGenerationPipeline } from '@/tags/pipeline';
+import { registerDeskEmailTags } from '@/tags';
+import { tagGenerationPipeline } from '@/tags/pipeline';
 import { automationRoutes, initializeAutomations } from '@/automations';
-import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
-import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
-import { CLAW_CALL_AI_CALLBACK_PATH } from '@/services/callAi/clawCallAiRunner';
 // Disabled (LLM)
 // import mettleTeamMembersRoutes from '@/routes/mettleTeamMembersRoutes';
 // Disabled (LLM)
@@ -109,22 +88,21 @@ import { scheduledMessageQueue } from '@/queues/scheduledMessageQueue';
 // import { teamIntelligenceQueue } from '@/team-intelligence/queue';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
+import { autoDraftQueue } from '@/queues/autoDraftQueue';
 // Disabled (LLM)
-// import { autoDraftQueue } from '@/queues/autoDraftQueue';
 // import { entityExtractionQueue } from '@/queues/entityExtractionQueue';
 import { initStorage } from '@/services/storage';
 
 import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
-import { appRoutes } from '@/apps';
+import { appManagementRoutes, appRoutes } from '@/apps';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import { createApp } from '@/framework/createApp';
+import { checkLegacyRoutes } from '@/framework/legacyRoutes';
 import { mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
 import userMigrationRoutes from '@/routes/userMigration';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
-import sdlcClawRoutes from '@/routes/sdlcClaw';
-import clawInternalRoutes from '@/routes/clawInternal';
 import { createSdkPublicRouter, createSdkRouter } from '@/api/sdk';
 import { RETIRED_SDK_VERSIONS, createSdkRetiredRouter } from '@/api/sdk/retired';
 import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
@@ -134,6 +112,7 @@ import { authenticateSdk } from '@/middleware/sdkAuth';
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
 // import { decodeDraftContext, type DraftResult } from '@/services/proactivity/dispatch';
+import { clawAgentRoutes } from '@/claw/routes';
 
 
 export class App {
@@ -150,6 +129,8 @@ export class App {
     mountInternalApi(internalRoutes);
     this.httpServer = createServer(this.app);
     this.initializeRoutes();
+    // Every route is mounted now: an Express route with no contract must be one LEGACY_ROUTES lists.
+    checkLegacyRoutes(this.app);
     this.initializeErrorHandling();
   }
 
@@ -166,7 +147,6 @@ export class App {
     // Desk integration management (disconnect / reconnect-init) — auth-gated
     // per-route via the desk-owner check inside each handler.
     // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
-    this.app.use('/api/notion-migration', notionMigrationRoutes);
 
     // Migration routes (body parsing handled in route file). Only mounted when
     // MIGRATION_ROUTES_ENABLED=true; otherwise these paths fall through to 404.
@@ -194,8 +174,8 @@ export class App {
       this.app.use(`/api/sdk/${version}`, createSdkRetiredRouter(version));
     }
 
-    // Public SDK API. Uses the same cookie-based auth as the dashboard via
-    // authMiddleware.authenticate. When disabled, nothing is mounted here
+    // Public SDK API. authenticateSdk: the dashboard's session login, which here also takes the
+    // session as a Bearer header (browser clients). When disabled, nothing is mounted here
     // and a request falls through to the app's own `notFoundHandler` further down.
     //
     // Two routers at the same prefix: the public one (version/health) is
@@ -216,13 +196,6 @@ export class App {
 
     // Commit analysis routes (auth and ACL required)
 
-    // Disabled (LLM)
-    // this.app.use('/api/channels/:channelId/classification', authMiddleware.authenticate, emailClassificationRoutes);
-    // Disabled (LLM)
-    // this.app.use('/api/channels/:channelId/priority-classification', authMiddleware.authenticate, priorityClassificationRoutes);
-    // Disabled (LLM)
-    // this.app.use('/api/desk-report', authMiddleware.authenticate, deskReportPanelRoutes);
-    // this.app.use('/api/channels/:channelId/ai-retrigger', authMiddleware.authenticate, aiRetriggerRoutes);
 
     // Meet callback route (API key auth - called by SAM service)
 
@@ -272,8 +245,6 @@ export class App {
     this.app.use('/api/bots', unifiedBotRoutes); // Unified bot framework routes
 
     // Protected routes (auth first, then ACL middleware)
-    // Claw MCP route (user + app auth) — must be before /api/tickets
-    this.app.use('/api/tickets/claw', authenticateUserOrApp, ticketRoutes);
     this.app.use(
       '/api/tickets',
       authMiddleware.authenticate,
@@ -293,70 +264,36 @@ export class App {
     // Chat routes (auth only, no ACL for now)
 
     // New chat schema routes
-    // Claw MCP route (user + app auth) — must be before /api/conversations
-    this.app.use('/api/conversations/claw', authenticateUserOrApp, conversationRoutes);
-    this.app.use('/api/conversations', authMiddleware.authenticate, conversationRoutes);
     // Disabled (LLM)
-    // this.app.use('/api/radar', authMiddleware.authenticate, radarExecutionRoutes);
     this.app.use('/api/invitations', invitationRoutes);
     // POST /api/flow/action (flow card actions) is typed (api.flow); kept out of /api/apps on purpose.
 
     // Calls admin panel — must be before /api/calls, whose /:callId routes would shadow it
-    // Claw MCP route (user + app auth) — must be before /api/calls
-    this.app.use('/api/calls/claw', authenticateUserOrApp, callRoutes);
     this.app.use('/api/calls', authMiddleware.authenticate, callRoutes); // Calling feature routes
 
     // App routes
     // With the ingress transit proxy deployed, every /api/apps call must come through it.
     // (Typed /apps routes get the same check from the framework.)
     this.app.use('/api/apps', requireTransitProxyIngress, appRoutes);
+    // The dashboard side of Xyne Apps (a user's login): kept out of /api/apps, which goes through the ingress
+    // transit proxy (bot traffic only). The typed ones are under api.appManagement.
+    this.app.use('/api/app-management', appManagementRoutes);
     // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
 
-    // Internal S2S endpoints (trusted service-to-service calls)
-    const validateS2SKey = (req: Request, res: Response, next: express.NextFunction): void => {
-      const supplied = req.headers['x-s2s-key'];
-      const accepted = [config.internalS2sKey, config.xyneClaw.s2sKey].filter(Boolean);
-      if (accepted.length === 0 || !accepted.includes(String(supplied || ''))) {
-        res.status(401).json({ error: 'Invalid or missing S2S key' });
-        return;
-      }
-      next();
-    };
+    // Claw agents (apps with an AGENT bot, claw/routes.ts): install, short-lived tokens and directory for claw-auth.
+    this.app.use('/api/claw-agents', clawAgentRoutes);
 
     // /api/internal/{postAsUser,reactAsUser,content/*,getOrCreateDm,twin-reply-draft,conversation-access}
     // and the email auto-draft, desk report and desk canvas callbacks are typed (api/internal/s2s.controller.ts).
 
-    // Only the Claw services (XYNE_CLAW_S2S_KEY).
-    this.app.use('/api/internal/claw', clawInternalRoutes);
-    this.app.post(
-      '/api/internal/automations/claw-callback/:executionId/:stepName',
-      validateS2SKey,
-      handleClawCallback,
-    );
-    // Claw's completion callback for a parked RUN_AGENT step. The node path and
-    // attempt in the query string say which gate it answers and whether that
-    // gate is still current.
-    this.app.post(
-      '/api/internal/workflows-v2/claw-callback/:executionId',
-      validateS2SKey,
-      handleWorkflowClawCallback,
-    );
+    // The Claw callbacks (automations, workflows-v2, call AI) and /api/internal/claw/user-profile
+    // are typed too (api/internal/s2s.controller.ts), behind claw-auth's service assertion.
     // /api/internal/sdlc/{vcs,agent,wiki,artifact-versions} are typed (api/internal/sdlc.controller.ts).
-    // Claw's terminal result for a call AI run (CALL_AI_USE_CLAW_AGENT); the
-    // dispatching worker picks it up from Redis.
-    this.app.post(
-      `${CLAW_CALL_AI_CALLBACK_PATH}/:runKey`,
-      validateS2SKey,
-      handleClawCallAiCallback,
-    );
 
     // Internal canvas read/update (S2S-only, used by MCP tools) is typed (api/internal/canvas.controller.ts).
-    this.app.use('/api/canvas/claw', authenticateUserOrApp, canvasRoutes);
-    this.app.use('/api/vespaSearch/claw', authenticateUserOrApp, vespaSearchRoutes);
-    this.app.use('/api/dashboard/claw', authenticateUserOrApp, dashboardClawRouter);
 
 
-    // /api/ysweet/{auth,validate} and /internal/ysweet/{validate,storage-key} are typed (api/ysweet,
+    // /api/ysweet/validate and /internal/ysweet/validate are typed (api/ysweet,
     // api/internal-api/ysweet); the y-sweet server's calls take the `ysweet-token` login.
     // The session login for every /api route below that has none of its own,
     // as the attachment routers mounted here used to run it (their uploads are typed routes now).
@@ -375,10 +312,9 @@ export class App {
     // blocked until access control is fixed. Router logic in routes/secretsVault.ts is untouched.
     // this.app.use('/api/secrets-vault', authMiddleware.authenticate, secretsVaultRoutes);
 
-    // The SDLC screen creates artifacts, artifact types and links through these routes.
-    // User auth only: 25c3a5cc3 took this router away from Claw app tokens
-    // (authenticateUserOrApp), and that stays so.
-    this.app.use('/api/sdlc/claw', authMiddleware.authenticate, sdlcClawRoutes);
+    // /api/sdlc/claw (the SDLC screen's artifact, artifact type and link writes) is typed
+    // (api/sdlc/claw). User auth only: 25c3a5cc3 took it away from Claw app tokens
+    // (the Claw app login), and that stays so (auth map: sdlc 'session').
     // The rest of /api/sdlc is typed (api/sdlc).
 
 
@@ -387,9 +323,6 @@ export class App {
     // Memory routes (auth handled internally by dualAuthenticate middleware)
     this.app.use('/api/memory', memoryRoutes);
 
-    // AI routes (auth required)
-    // Disabled (LLM)
-    // this.app.use('/api/ai', authMiddleware.authenticate, aiRoutes);
 
     // Generic query route (auth required)
 
@@ -400,8 +333,6 @@ export class App {
 
 
     // Summarization routes (auth required, uses JAF agent)
-    // Disabled (LLM)
-    // this.app.use('/api/summarize', authMiddleware.authenticate, summarizeRoutes);
 
 
 
@@ -422,7 +353,6 @@ export class App {
     // Chat routes (auth only, no ACL for now)
 
     // New chat schema routes
-    this.app.use('/api/conversations', authMiddleware.authenticate, conversationRoutes);
     // Disabled (LLM)
     // this.app.use('/api/thread-type-vocabulary', authMiddleware.authenticate, threadTypeVocabularyRoutes);
 
@@ -616,9 +546,8 @@ export class App {
       // logger.info('Initializing entity extraction queue...');
       // await entityExtractionQueue.initialize();
 
-      // Disabled (LLM)
-      // logger.info('Initializing auto draft queue...');
-      // await autoDraftQueue.initialize();
+      logger.info('Initializing auto draft queue...');
+      await autoDraftQueue.initialize();
     }
 
     logger.info('Initializing automations module (registries + queue producers)...');
@@ -690,10 +619,10 @@ export class App {
       logger.warn('Continuing startup without Superposition client...');
     }
 
-    // Y_SWEET_SERVER_TOKEN gates /internal/ysweet/validate and /internal/ysweet/storage-key
+    // Y_SWEET_SERVER_TOKEN gates /internal/ysweet/validate
     // (the `ysweet-token` login, requireYSweetServerToken, fails closed with 401 if it's empty). A missing
     // token here is silent at request time — every canvas connect, every 10s
-    // revalidation poll and every doc storage-key request just 401s — so surface
+    // revalidation poll just 401s — so surface
     // it loudly at boot instead. Warn, don't crash: an empty value is expected in
     // local dev where nothing calls these routes.
     if (!config.ysweet.serverToken) {
@@ -785,12 +714,11 @@ export class App {
     const { heicRenditionQueue } = await import('@/queues/heicRenditionQueue');
     await heicRenditionQueue.initialize();
 
-    // Disabled (LLM)
-    // if (config.enableTagGenerationPipeline) {
-    //   logger.info('Initializing tag generation pipeline queue (producer)...');
-    //   registerDeskEmailTags(tagGenerationPipeline);
-    //   await tagGenerationPipeline.connectQueue();
-    // }
+    if (config.enableTagGenerationPipeline) {
+      logger.info('Initializing tag generation pipeline queue (producer)...');
+      registerDeskEmailTags(tagGenerationPipeline);
+      await tagGenerationPipeline.connectQueue();
+    }
 
     // Nightly automated Slack migration cron (runs only on migration pod)
     // Disabled (all workers)
@@ -853,8 +781,7 @@ export class App {
       await emailClassificationQueue.close();
 
       // Close auto draft queue
-      // Disabled (LLM)
-      // await autoDraftQueue.close();
+      await autoDraftQueue.close();
 
       // Close call transcription queue
       await callTranscriptionQueue.close();
@@ -865,8 +792,7 @@ export class App {
       // await radarQueue.close();
 
       // Close tag generation pipeline queue
-      // Disabled (LLM)
-      // await tagGenerationPipeline.close();
+      await tagGenerationPipeline.close();
 
       const { shutdownWorkflows } = await import('@/workflowsV2/runtime');
       await shutdownWorkflows();

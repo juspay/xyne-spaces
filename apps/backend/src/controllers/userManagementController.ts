@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import type { Readable } from 'node:stream';
 import { UserManagementService } from '../services/userManagementService';
 import { getStorageService } from '../services/storage';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '../utils/logger';
 import { setSafeInlineImageHeaders } from '../utils/safeAttachmentDownload';
 import { DatabaseClient } from '@/database/client';

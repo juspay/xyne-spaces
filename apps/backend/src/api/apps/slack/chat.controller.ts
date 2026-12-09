@@ -1,8 +1,9 @@
-import { api, MessageType, type FieldFacts, type RouteBody, UnreadableString } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { api, type FieldFacts, type RouteBody, UnreadableString } from '@xyne/spec';
 import { findOrCreateConversation, updateConversation } from '@/apps/core/conversationUtils';
 import { deliverEphemeralMessage } from '@/apps/core/ephemeralDelivery';
 import { repositories } from '@/database/repositories';
-import { buildBotMessage, forStorage, storedContentFacts } from '@/apps/core/botMessageContent';
+import { buildBotMessage, storedContentFacts } from '@/apps/core/botMessageContent';
 import { openForSocket } from '@/services/websocketService';
 import type { AppCaller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
@@ -16,7 +17,7 @@ import { transformPostEphemeralResponse, transformPostMessageResponse, transform
  * handlers. `text` is an UnreadableString: the handlers never read it. The content is built by
  * compose (buildBotMessage, slack style) from the ids looked up for the facts of `text` and from
  * `blocks` / `attachments`, which stay plaintext, and opened only at its exit: the write boundary
- * (forStorage) or, for an ephemeral message, the socket exit (openForSocket).
+ * (written sealed through db) or, for an ephemeral message, the socket exit (openForSocket).
  */
 
 const XYNE_MESSAGE_CONTENT_MAX_LENGTH = 10000;
@@ -71,8 +72,7 @@ export async function postSlackMessage(input: SlackWriteInput<RouteBody<typeof a
 	const workspaceId = requireWorkspace(user);
 	const channelId = channel.channelId;
 
-	const content = forStorage(
-		await buildBotMessage({
+	const content = await buildBotMessage({
 			style: "slack",
 			text: body.text,
 			blocks: body.blocks,
@@ -81,8 +81,7 @@ export async function postSlackMessage(input: SlackWriteInput<RouteBody<typeof a
 			textFacts,
 			workspaceId,
 			resolveHandles: true,
-		}),
-	);
+		});
 
 	const thread = await resolveSlackThreadConversationId(body.thread_ts, channelId);
 	if (thread.error) throw slackError(thread.error);
@@ -169,16 +168,14 @@ export async function updateSlackMessage(input: SlackWriteInput<RouteBody<typeof
 	if (!existingConversation) throw slackError("thread_not_found");
 	if (existingConversation.channelId !== channelId) throw slackError("message_not_found");
 
-	const content = forStorage(
-		await buildBotMessage({
+	const content = await buildBotMessage({
 			style: "slack",
 			text: body.text,
 			blocks: body.blocks,
 			attachments: body.attachments,
 			textFacts,
 			workspaceId: requireWorkspace(user),
-		}),
-	);
+		});
 
 	const result = await updateConversation(messageId, content);
 	return transformUpdateResponse(result, channelId, body.text ?? NO_TEXT, userId);

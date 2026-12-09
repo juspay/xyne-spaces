@@ -491,8 +491,10 @@ export async function getCanvasById(canvasId: string) {
   const prisma = DatabaseClient.getInstance();
   const select = {
     id: true,
+    workspaceId: true,
     title: true,
     content: true,
+    isCollaborative: true,
     metadata: true,
     createdBy: true,
     createdAt: true,

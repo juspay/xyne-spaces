@@ -1,15 +1,8 @@
-/**
- * Unified Bot Framework - Bot User Service
- *
- * Manages bot users in the database. Syncs bots from the catalog
- * to the User table with authProvider: 'API_KEY' and userType: 'BOT'.
- */
-
-import { User } from '@prisma/client';
 import { AuthProvider, UserStatus, UserType, OrgRole } from '@xyne/shared';
 import { db } from '@/database/client';
 import { botCatalog, type BotDefinition } from '../index.js';
 import {logger} from '@/utils/logger';
+import type { DbUser } from '@/database/db';
 
 /**
  * Bot user info for API responses
@@ -30,7 +23,7 @@ export interface UnifiedBotInfo {
  * Each bot gets a User record with authProvider: 'API_KEY' and userType: 'BOT'.
  */
 class UnifiedBotUserService {
-  private botUserCache = new Map<string, User>();
+  private botUserCache = new Map<string, DbUser>();
 
   /**
    * Sync all bots from the catalog to the database.
@@ -66,7 +59,7 @@ class UnifiedBotUserService {
    * Creates if not exists, updates if it does.
    * Also ensures bot is added to the workspace's org as a member.
    */
-  async ensureBotUserExists(definition: BotDefinition, workspaceId: string): Promise<User> {
+  async ensureBotUserExists(definition: BotDefinition, workspaceId: string): Promise<DbUser> {
     // First, ensure bot is in org_member table (idempotent: creates only when missing)
     await this.ensureBotInOrgMember(definition.email, workspaceId);
 
@@ -130,7 +123,7 @@ class UnifiedBotUserService {
    * (name, picture, status, userType, and the metadata we own: botId + description).
    * Only these fields are compared, so unrelated metadata keys don't force a rewrite.
    */
-  private botUserNeedsUpdate(existing: User, definition: BotDefinition): boolean {
+  private botUserNeedsUpdate(existing: DbUser, definition: BotDefinition): boolean {
     const desiredPicture = definition.picture || null;
     const metadata = (existing.metadata as Record<string, unknown> | null) ?? {};
 
@@ -192,7 +185,7 @@ class UnifiedBotUserService {
   /**
    * Get a bot user by their database ID
    */
-  async getBotById(id: string): Promise<User | null> {
+  async getBotById(id: string): Promise<DbUser | null> {
     return await db.user.findFirst({
       where: {
         id,
@@ -205,7 +198,7 @@ class UnifiedBotUserService {
   /**
    * Get a bot user by their email
    */
-  async getBotByEmail(email: string, workspaceId: string): Promise<User | null> {
+  async getBotByEmail(email: string, workspaceId: string): Promise<DbUser | null> {
     return await db.user.findFirst({
       where: {
         email,
@@ -219,7 +212,7 @@ class UnifiedBotUserService {
   /**
    * Get a bot user by their bot ID (catalog ID)
    */
-  async getBotByBotId(botId: string, workspaceId: string): Promise<User | null> {
+  async getBotByBotId(botId: string, workspaceId: string): Promise<DbUser | null> {
     const cacheKey = `${botId}:${workspaceId}`;
     const cached = this.botUserCache.get(cacheKey);
     if (cached) return cached;
@@ -240,7 +233,7 @@ class UnifiedBotUserService {
   /**
    * Get all active bot users
    */
-  async getAllBots(): Promise<User[]> {
+  async getAllBots(): Promise<DbUser[]> {
     return await db.user.findMany({
       where: {
         status: UserStatus.ACTIVE,

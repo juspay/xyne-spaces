@@ -15,11 +15,10 @@
  */
 
 import { Router, type Request, type Response } from "express";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict } from "../lib/http.js";
 import { getRequesterId, isOrgAdmin, isOrgOwner } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
-import { agentScope, CHANNELS_POST_SCOPE, generateServiceToken, SERVICE_TOKEN_SCOPES } from "../lib/service-tokens.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("organizations");
@@ -115,153 +114,6 @@ router.get("/:id/surfaces", async (req: Request, res: Response) => {
     res.status(500).json({ success: false, error: "Internal server error" });
   }
 });
-
-/** Org-managed bearer credentials for unattended external callers. */
-router.post("/:id/service-tokens", asyncHandler(async (req: Request, res: Response) => {
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    throw unauthorized();
-  }
-  const orgId = req.params["id"] as string;
-  if (!(await isOrgAdmin(requesterId, orgId))) {
-    throw forbidden("Requires OWNER or ADMIN");
-  }
-
-  const body = req.body as { name?: unknown; userId?: unknown; expiresAt?: unknown; allowedAgentSlugs?: unknown; allowChannelPost?: unknown };
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  const userId = typeof body.userId === "string" ? body.userId.trim() : "";
-  if (!name) {
-    throw badRequest("name is required");
-  }
-  if (name.length > 60) {
-    throw badRequest("name must be 60 characters or fewer");
-  }
-  if (!userId) {
-    throw badRequest("userId is required");
-  }
-  if (!(await isOrgMember(userId, orgId))) {
-    throw badRequest("userId must be a current member of this organization");
-  }
-
-  // Agent allowlist is REQUIRED: a service token can only ever invoke the
-  // agents it was explicitly minted for (enforced in /run via agent:* scopes).
-  const rawSlugs = body.allowedAgentSlugs;
-  if (!Array.isArray(rawSlugs) || rawSlugs.length === 0) {
-    throw badRequest("allowedAgentSlugs is required: list the agent slugs this token may invoke");
-  }
-  const allowedAgentSlugs = [...new Set(rawSlugs.map((slug) => typeof slug === "string" ? slug.trim() : "").filter(Boolean))];
-  if (allowedAgentSlugs.length === 0 || allowedAgentSlugs.length > 20) {
-    throw badRequest("allowedAgentSlugs must contain 1-20 agent slugs");
-  }
-  const knownAgents = await prisma.agent.findMany({
-    where: { slug: { in: allowedAgentSlugs }, orgId },
-    select: { slug: true },
-  });
-  const knownSlugs = new Set(knownAgents.map((agent) => agent.slug));
-  const unknown = allowedAgentSlugs.filter((slug) => !knownSlugs.has(slug));
-  if (unknown.length > 0) {
-    throw badRequest(`Unknown agents in this organization: ${unknown.join(", ")}`);
-  }
-
-  let expiresAt: Date | null = null;
-  if (body.expiresAt !== undefined && body.expiresAt !== null) {
-    if (typeof body.expiresAt !== "string" || !body.expiresAt.trim()) {
-      throw badRequest("expiresAt must be an ISO date string or null");
-    }
-    const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
-    expiresAt = new Date(body.expiresAt);
-    if (!isoTimestamp.test(body.expiresAt) || Number.isNaN(expiresAt.getTime())) {
-      throw badRequest("expiresAt must be a valid ISO date string");
-    }
-  }
-
-  const surface = await prisma.surface.findUnique({ where: { key: "api" }, select: { id: true } })
-    ?? await prisma.surface.findUnique({ where: { key: "cli" }, select: { id: true } });
-  if (!surface) {
-    throw new HttpError(500, "No API or CLI surface is configured");
-  }
-
-  // Elevated: only when the admin explicitly opts in does the token get the
-  // spaces:channels:post scope, letting its runs post results and approval
-  // cards into Spaces channels the agent's app can reach. Deny-by-default.
-  const allowChannelPost = body.allowChannelPost === true;
-
-  const token = generateServiceToken();
-  const created = await prisma.surfaceAccessToken.create({
-    data: {
-      userId,
-      orgId,
-      surfaceId: surface.id,
-      client: "service",
-      name,
-      tokenHash: token.hashed,
-      prefix: token.prefix,
-      scopes: [...SERVICE_TOKEN_SCOPES, ...allowedAgentSlugs.map(agentScope), ...(allowChannelPost ? [CHANNELS_POST_SCOPE] : [])],
-      expiresAt,
-    },
-    select: {
-      id: true,
-      name: true,
-      prefix: true,
-      userId: true,
-      scopes: true,
-      lastUsedAt: true,
-      expiresAt: true,
-      revokedAt: true,
-      createdAt: true,
-    },
-  });
-
-  res.status(201).json({ success: true, data: { ...created, token: token.raw } });
-}));
-
-router.get("/:id/service-tokens", asyncHandler(async (req: Request, res: Response) => {
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    throw unauthorized();
-  }
-  const orgId = req.params["id"] as string;
-  if (!(await isOrgAdmin(requesterId, orgId))) {
-    throw forbidden("Requires OWNER or ADMIN");
-  }
-
-  const tokens = await prisma.surfaceAccessToken.findMany({
-    where: { orgId, client: "service" },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      name: true,
-      prefix: true,
-      userId: true,
-      scopes: true,
-      lastUsedAt: true,
-      expiresAt: true,
-      revokedAt: true,
-      createdAt: true,
-    },
-  });
-  ok(res, tokens);
-}));
-
-router.delete("/:id/service-tokens/:tokenId", asyncHandler(async (req: Request, res: Response) => {
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    throw unauthorized();
-  }
-  const orgId = req.params["id"] as string;
-  if (!(await isOrgAdmin(requesterId, orgId))) {
-    throw forbidden("Requires OWNER or ADMIN");
-  }
-
-  const result = await prisma.surfaceAccessToken.updateMany({
-    where: { id: req.params["tokenId"] as string, orgId, client: "service" },
-    data: { revokedAt: new Date() },
-  });
-  if (result.count === 0) {
-    throw notFound("Service token not found");
-  }
-  ok(res);
-}));
 
 /**
  * GET /organizations/:id

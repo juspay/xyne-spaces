@@ -1,6 +1,6 @@
-import type { Prisma } from '@prisma/client';
 import { parseBoardEtaManagement } from '@xyne/shared';
 import type { LoadedBoardEtaContext } from '@/services/etaManagement/prismaContext';
+import type { DbTx } from '@/database/db';
 
 /**
  * Shared Prisma data-loading glue for the domain service's Prisma call
@@ -10,7 +10,7 @@ import type { LoadedBoardEtaContext } from '@/services/etaManagement/prismaConte
  * is consistent with whatever the caller is about to write.
  */
 export async function loadBoardEtaContext(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   boardId: string,
 ): Promise<LoadedBoardEtaContext> {
   const board = await tx.board.findUnique({ where: { id: boardId } });

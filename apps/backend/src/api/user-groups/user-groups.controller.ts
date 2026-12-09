@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { UserGroupValidationError } from '@/bypassAcl/transactions/userGroups';
 import { UserGroupRepository } from '@/database/repositories/userGroups';
 import { ContractError, controller } from '@/framework/api';

@@ -1,5 +1,14 @@
 import type { SlashCommandArtifactClosed } from '@xyne/shared';
-import React, { JSX, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  JSX,
+  Suspense,
+  lazy,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getArtifactApp } from '../../../services/claw/artifactAppsService';
@@ -42,7 +51,6 @@ import { useUsers } from '../../../hooks/useUsers';
 import { GroupHoverWrapper } from '../../ui/GroupMentionPopover/GroupMentionPopover';
 import { LinkHoverCard } from '../LinkHoverCard/LinkHoverCard';
 import { getUserDisplayNameById } from '../../../utils/userDisplayName';
-import { ToolOutputRenderer } from '../../Charts';
 import type { ToolOutput as GeniusToolOutput } from '../../../types/toolOutput';
 import { cn } from '../../../utils/classNames';
 import { isUndecryptableMessage } from '../../../utils/undecryptableMessage';
@@ -63,6 +71,8 @@ import { withWorkspacePrefix } from '../../../hooks/useShareableOrigin';
 import { formatChannelLabel } from '../ChatDirectory/ChatDirectory.utils';
 import { useReportExpandedToMessage } from '../ExpandableMessage/ExpandableMessageContext';
 import { discussionTitleOfBody } from '../ChatInput/ChatInput.utils';
+
+const ToolOutputRenderer = lazy(() => import('../../Charts/ToolOutputRenderer'));
 
 interface RenderMessageWithHTMLProps {
   message: string;
@@ -1123,10 +1133,12 @@ const parseNode = (
               {toolOutput.description}
             </div>
           )}
-          <ToolOutputRenderer
-            toolOutput={toolOutput}
-            className={toolOutput.singleStat ? '' : 'border border-border rounded-lg'}
-          />
+          <Suspense fallback={null}>
+            <ToolOutputRenderer
+              toolOutput={toolOutput}
+              className={toolOutput.singleStat ? '' : 'border border-border rounded-lg'}
+            />
+          </Suspense>
         </div>
       );
     } catch {

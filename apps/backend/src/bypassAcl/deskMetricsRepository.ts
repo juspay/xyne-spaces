@@ -13,6 +13,7 @@ import {
   DeskMetricsResponse,
   DeskMetricsTicketRow,
   TicketPriority,
+  TicketReferenceRelation,
   TicketStatusV2,
   UNCLASSIFIED_AI_CATEGORY,
 } from '@xyne/shared';
@@ -41,6 +42,7 @@ const DESK_METRICS_TABLES: TableName[] = [
   'GlobalField',
   'FormFields',
   'FormEntityValues',
+  'TicketReferenceMapping',
 ];
 
 /**
@@ -121,6 +123,8 @@ interface MetricsContext {
   resolvedPredicate: Prisma.Sql;
   reopenedSql: Prisma.Sql;
   ticketScopeExists: Prisma.Sql;
+  /** Stages a ticket counts as disposed in: any whose default status is not To Do or Started. */
+  disposedStageNames: string[];
 }
 
 export class DeskMetricsRepository {
@@ -201,7 +205,8 @@ export class DeskMetricsRepository {
             AND ta."timestamp" > c.created_at))`;
     };
 
-    const resolvedStageNames = await this.resolvedStageNamesForChannel(channelId);
+    const { resolved: resolvedStageNames, disposed: disposedStageNames } =
+      await this.disposedStageNamesForChannel(channelId);
     const resolvedPredicate = ((): Prisma.Sql => {
       const statusArm = Prisma.sql`(${statusV2Change} AND ta.value->>'newValue' = ${TicketStatusV2.COMPLETED})`;
       if (resolvedStageNames.length === 0) return statusArm;
@@ -405,6 +410,7 @@ export class DeskMetricsRepository {
       resolvedPredicate,
       reopenedSql,
       ticketScopeExists,
+      disposedStageNames,
     };
   }
 
@@ -426,6 +432,7 @@ export class DeskMetricsRepository {
       resolvedPredicate,
       reopenedSql,
       ticketScopeExists,
+      disposedStageNames,
     } = ctx;
 
     const [
@@ -460,6 +467,7 @@ export class DeskMetricsRepository {
           gte,
           lte,
           assigneeIds,
+          disposedStageNames,
           ticketScopeExists
         ),
         this.tagCategoryBreakdown(db, cohortCte),
@@ -511,6 +519,7 @@ export class DeskMetricsRepository {
       resolvedPredicate,
       reopenedSql,
       ticketScopeExists,
+      disposedStageNames,
     } = ctx;
 
     const wanted = new Set(params.metrics);
@@ -569,6 +578,7 @@ export class DeskMetricsRepository {
               gte,
               lte,
               assigneeIds,
+              disposedStageNames,
               ticketScopeExists
             )
           : null,
@@ -906,15 +916,29 @@ export class DeskMetricsRepository {
     );
   }
 
-  private async resolvedStageNamesForChannel(channelId: string): Promise<string[]> {
+  /**
+   * The desk board's stages past To Do and Started. Entering a Completed one resolves a ticket;
+   * sitting in any of them (Paused, Completed or Cancelled) means it is disposed.
+   */
+  private async disposedStageNamesForChannel(
+    channelId: string
+  ): Promise<{ resolved: string[]; disposed: string[] }> {
     const db = this.getDbInstance();
     const boardId = await this.boardIdForChannel(channelId);
-    if (!boardId) return [];
+    if (!boardId) return { resolved: [], disposed: [] };
     const stages = await db.stage.findMany({
-      where: { boardId, defaultTicketStatusV2: TicketStatusV2.COMPLETED },
-      select: { name: true },
+      where: {
+        boardId,
+        defaultTicketStatusV2: { notIn: [TicketStatusV2.TODO, TicketStatusV2.STARTED] },
+      },
+      select: { name: true, defaultTicketStatusV2: true },
     });
-    return stages.map((s) => s.name);
+    return {
+      resolved: stages
+        .filter((s) => s.defaultTicketStatusV2 === TicketStatusV2.COMPLETED)
+        .map((s) => s.name),
+      disposed: stages.map((s) => s.name),
+    };
   }
 
   private async boardIdForChannel(channelId: string): Promise<string | null> {
@@ -989,13 +1013,18 @@ export class DeskMetricsRepository {
             'from', m.from_stage,
             'to', m.to_stage,
             'at', (EXTRACT(EPOCH FROM m.moved_at) * 1000)::bigint,
-            'seconds', EXTRACT(EPOCH FROM (m.moved_at - COALESCE(m.prev_at, c.created_at)))::float
+            'seconds', EXTRACT(EPOCH FROM (m.moved_at - COALESCE(m.prev_at, c.created_at)))::float,
+            'byName', COALESCE(mu."displayName", mu.name),
+            'byAutomation', m.by_automation
           ) ORDER BY m.moved_at, m.id
         ) AS moves
         FROM (
           SELECT ta.id, ta."timestamp" AS moved_at,
             ta.value->>'oldValue' AS from_stage,
             ta.value->>'newValue' AS to_stage,
+            ta."updatedBy" AS by_id,
+            COALESCE(ta.value->>'isAutomation' = 'true' OR ta.value->>'source' = 'AUTOMATION', false)
+              AS by_automation,
             LAG(ta."timestamp") OVER (ORDER BY ta."timestamp", ta.id) AS prev_at
           FROM "public"."ticket_activities" ta
           WHERE ta."ticketId" = c."ticketId"
@@ -1004,6 +1033,7 @@ export class DeskMetricsRepository {
             AND ta.value->>'oldValue' IS DISTINCT FROM ta.value->>'newValue'
             AND ta.value->>'source' IS DISTINCT FROM 'STAGE_RECONSTRUCTION'
         ) m
+        LEFT JOIN "public"."users" mu ON mu.id = m.by_id
         -- Setting the first stage is not a move, but it still starts the clock for the next one.
         WHERE NULLIF(m.from_stage, '') IS NOT NULL AND NULLIF(m.to_stage, '') IS NOT NULL
       ) sm ON true`;
@@ -1037,11 +1067,19 @@ export class DeskMetricsRepository {
         resolved_by_id: string | null;
         resolved_by_name: string | null;
         resolved_by_automation: boolean | null;
-        stage_moves: Array<{ from: string; to: string; at: number; seconds: number | null }> | null;
+        stage_moves: Array<{
+          from: string;
+          to: string;
+          at: number;
+          seconds: number | null;
+          byName: string | null;
+          byAutomation: boolean;
+        }> | null;
         csat_value: { rating?: string; score?: number | string | null } | null;
         custom_fields: Record<string, string> | null;
         text_value_ids: Record<string, string> | null;
         ticket_tags: Array<{ tagCategory: string; tag: string }> | null;
+        has_merged_tickets: boolean;
       }>
     >(
       Prisma.sql`
@@ -1074,6 +1112,7 @@ export class DeskMetricsRepository {
           c."ticketId" AS ticket_id,
           t."xyneId" AS xyne_id,
           t."channelId" AS channel_id,
+          -- unreadable-raw-sql-ok: t.title is tickets.title (not sealed); ticket_activities rows read are CSAT only
           t.title,
           c.created_at,
           t.priority::text AS priority,
@@ -1093,7 +1132,13 @@ export class DeskMetricsRepository {
             ORDER BY ta."timestamp" DESC LIMIT 1) AS csat_value,
           fv.custom_fields,
           fv.text_value_ids,
-          tta.tags AS ticket_tags
+          tta.tags AS ticket_tags,
+          -- Other tickets were merged into this one (a merge archives them, so they are never rows).
+          EXISTS (
+            SELECT 1 FROM "public"."ticket_reference_mappings" trm
+            WHERE trm."targetTicketId" = c."ticketId"
+              AND trm."relationType" = ${TicketReferenceRelation.MERGED_INTO}
+          ) AS has_merged_tickets
         FROM cohort c
         JOIN "public"."tickets" t ON t.id = c."ticketId"
         LEFT JOIN "public"."users" u ON u.id = t."assignedTo"
@@ -1147,11 +1192,14 @@ export class DeskMetricsRepository {
             to: move.to,
             at: move.at,
             seconds: move.seconds !== null && move.seconds >= 0 ? move.seconds : null,
+            // Automations log their creator as the actor, so credit the automation instead.
+            by: move.byAutomation ? 'Automation' : move.byName,
           })) ?? null,
         csatScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
         csatRating: r.csat_value?.rating ?? null,
         customFields: customFieldsOf(r),
         tags: r.ticket_tags ?? null,
+        hasMergedTickets: r.has_merged_tickets === true,
       };
     });
   }
@@ -1210,6 +1258,7 @@ export class DeskMetricsRepository {
     gte: Date,
     lte: Date,
     assigneeIds: string[],
+    disposedStageNames: string[],
     customFieldExists: Prisma.Sql = Prisma.sql``
   ): Promise<DeskMetricsAgentRow[]> {
     const replyActorFilter =
@@ -1311,12 +1360,18 @@ export class DeskMetricsRepository {
     ]);
 
     const UNASSIGNED = '__unassigned__';
+    const disposedStages = new Set(disposedStageNames);
     const stageCountsByAgent = new Map<string, Array<{ stageName: string; count: number }>>();
+    // Tickets now in a Paused/Completed/Cancelled stage, however they got there (bot-created closed too).
+    const disposedByAgent = new Map<string, number>();
     for (const row of stageRows) {
       const key = row.assignee_id ?? UNASSIGNED;
       const counts = stageCountsByAgent.get(key) ?? [];
       counts.push({ stageName: row.stage_name, count: row.count });
       stageCountsByAgent.set(key, counts);
+      if (disposedStages.has(row.stage_name)) {
+        disposedByAgent.set(key, (disposedByAgent.get(key) ?? 0) + row.count);
+      }
     }
     for (const counts of stageCountsByAgent.values()) {
       counts.sort((a, b) => b.count - a.count || a.stageName.localeCompare(b.stageName));
@@ -1330,6 +1385,7 @@ export class DeskMetricsRepository {
         assigneeName: r.assignee_name,
         assigned: r.assigned,
         stageCounts: stageCountsByAgent.get(key) ?? [],
+        disposed: disposedByAgent.get(key) ?? 0,
         responded: r.responded,
         resolved: r.resolved,
         reopened: r.reopened,
@@ -1353,6 +1409,7 @@ export class DeskMetricsRepository {
         assigneeName: r.user_name,
         assigned: 0,
         stageCounts: [],
+        disposed: 0,
         responded: 0,
         resolved: 0,
         reopened: 0,

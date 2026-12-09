@@ -1,6 +1,6 @@
-import type { Request, Response } from 'express';
 import { findWorkflowExecutionForCallback } from '@/bypassAcl/workflowServices';
 import { resumeWorkflowClawCallback } from '@/bypassAcl/workflowOperations';
+import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
 
 /**
@@ -22,24 +22,25 @@ import { logger } from '@/utils/logger';
  * path, so the path alone cannot distinguish a live callback from a superseded
  * one. Both checks are cheap: one indexed read, one integer comparison.
  *
- * Guarded by `validateS2SKey` at the mount, like the automations and SDLC
- * callbacks: the S2S key is the authorization, and the execution id is not
- * treated as a secret.
+ * Guarded by claw-auth's service assertion (claw/serviceAuth.ts) on its
+ * typed route (api/internal/s2s.controller.ts), like the automations and SDLC callbacks: the
+ * assertion is the authorization, and the execution id is not treated as a secret.
+ * Throws ContractError for the 400, 404 and 500.
  */
 export async function handleWorkflowClawCallback(
-  req: Request<{ executionId: string }>,
-  res: Response,
-): Promise<void> {
-  const { executionId } = req.params;
-  const nodePath = typeof req.query['nodePath'] === 'string' ? req.query['nodePath'] : undefined;
-  const attempt = Number(req.query['attempt']);
+  params: { executionId: string },
+  query: { nodePath?: unknown; attempt?: unknown; turn?: unknown },
+  body: unknown,
+): Promise<{ success: true; ignored?: string }> {
+  const { executionId } = params;
+  const nodePath = typeof query.nodePath === 'string' ? query.nodePath : undefined;
+  const attempt = Number(query.attempt);
   // Which turn of a step's conversation this answers, when the step keeps one.
-  const turn = typeof req.query['turn'] === 'string' ? Number(req.query['turn']) : undefined;
-  const payload = (req.body ?? {}) as Record<string, unknown>;
+  const turn = typeof query.turn === 'string' ? Number(query.turn) : undefined;
+  const payload = (body ?? {}) as Record<string, unknown>;
 
   if (!nodePath || !Number.isInteger(attempt)) {
-    res.status(400).json({ success: false, error: 'missing nodePath or attempt' });
-    return;
+    throw new ContractError(400, { success: false, error: 'missing nodePath or attempt' });
   }
 
   try {
@@ -54,23 +55,18 @@ export async function handleWorkflowClawCallback(
       logger.info(
         `[workflows] claw-callback: execution ${executionId} not found or not a workflow run — ignoring`,
       );
-      res.status(404).json({ success: false, error: 'execution not found' });
-      return;
+      throw new ContractError(404, { success: false, error: 'execution not found' });
     }
 
     const outcome = await resumeWorkflowClawCallback(execution, executionId, nodePath, attempt, turn, payload);
-    if (outcome.kind === 'ignored') {
-      res.json({ success: true, ignored: outcome.reason });
-    } else {
-      res.json({ success: true });
-    }
+    return outcome.kind === 'ignored' ? { success: true, ignored: outcome.reason } : { success: true };
   } catch (err) {
+    // The 404 decided above, answered as it is.
+    if (err instanceof ContractError) throw err;
     logger.error(
       `[workflows] claw-callback failed execution=${executionId} node=${nodePath ?? '?'}:`,
       err,
     );
-    if (!res.headersSent) {
-      res.status(500).json({ success: false, error: 'failed to resume execution' });
-    }
+    throw new ContractError(500, { success: false, error: 'failed to resume execution' });
   }
 }

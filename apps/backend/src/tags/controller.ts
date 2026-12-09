@@ -1,12 +1,10 @@
-import { api } from '@xyne/shared';
-import { Request, Response } from 'express';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { ContractError, controller } from '@/framework/api';
 import { TagServiceError, tagService } from './service';
 import { invalidateTagConfigCache } from './pipeline';
 import { enqueueTagVespaRefeed } from './vespaSync';
 import type {
-  ConfirmTagBody,
   CreateTagBody,
   CreateTagsConfigBody,
   DeleteTagBody,
@@ -14,24 +12,6 @@ import type {
   UpdateTagBody,
   UpdateTagsConfigBody,
 } from './schema';
-
-function requireUserId(req: Request, res: Response): string | null {
-  const userId = req.user?.id;
-  if (!userId) {
-    res.status(401).json({ error: 'Unauthorized' });
-    return null;
-  }
-  return userId;
-}
-
-function requireWorkspaceId(req: Request, res: Response): string | null {
-  const workspaceId = req.user?.workspaceId;
-  if (!workspaceId) {
-    res.status(401).json({ error: 'Unauthorized' });
-    return null;
-  }
-  return workspaceId;
-}
 
 /** The caller's user id (the typed routes), or 401. */
 function userIdOf(user: { id?: string } | undefined): string {
@@ -102,23 +82,20 @@ export const getTagsByIds = controller(api.tags.byIds, async (input) => {
  * Confirm an AI-suggested Tag (flip its method from llm to manual in place).
  * Used by "AI suggestion" tick/cross UIs — accepting keeps the same tag id.
  */
-export async function confirmTag(req: Request, res: Response) {
-  const userId = requireUserId(req, res);
-  if (!userId) return;
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
-  const { tagId } = req.body as ConfirmTagBody;
+export const confirmTag = controller(api.tags.confirm, async (input) => {
+  const userId = userIdOf(input.user);
+  const workspaceId = workspaceIdOf(input.user);
 
   try {
-    const confirmed = await tagService.confirmTag(tagId, workspaceId, userId);
+    const confirmed = await tagService.confirmTag(input.body.tagId, workspaceId, userId);
     void enqueueTagVespaRefeed(confirmed.sourceType, confirmed.sourceId);
-    return res.json({ tag: confirmed });
+    return { tag: confirmed };
   } catch (error) {
     logger.error('[TAG][CTRL] Confirm tag failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
 export const createTag = controller(api.tags.create, async (input, reply) => {
   const userId = userIdOf(input.user);

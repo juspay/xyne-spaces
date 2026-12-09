@@ -1,15 +1,39 @@
 import { v4 as uuidv4 } from 'uuid';
+import { clawUserTokensEnabled, mintClawUserToken } from '@/services/clawUserToken';
 import { BaseSideEffectHandler } from '../base-handler';
 import type { SideEffectJobConfig, MessagePreviousValue } from '../types';
-import type { DerivedFacts, RequestDerived, mutatorContracts } from '@xyne/shared';
+import { getSlashCommandArtifactDefinition } from '@xyne/shared';
+import { botMentionQuestionHtmlTemplate, joinTextTemplate, messagePreviewMdTemplate } from '@xyne/spec';
+import { derive, type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { readRowFacts, type RowFacts } from '@/database/readFacts';
 
-/** The content facts a message insert job carries, as the message contract picks them. */
-type MessageContentFacts = NonNullable<RequestDerived<(typeof mutatorContracts)['conversations.send']>['fields']['content']>;
+/**
+ * The content facts the message side effects decide on (the content is sealed): the send
+ * contract's, plus the slash-command artifact and the forward's original message and note mentions.
+ * Read from the stored row, so server-written messages (no job facts) get them too.
+ */
+const MESSAGE_CONTENT_FACTS = {
+  content: {
+    userIds: derive.userIds,
+    groupIds: derive.groupIds,
+    handles: derive.handles,
+    mentionsChannel: derive.mentionsChannel,
+    mentionsHere: derive.mentionsHere,
+    firstUrl: derive.firstUrl,
+    prLinks: derive.prLinks,
+    slashArtifactCommand: derive.slashArtifactCommand,
+    forwardedMessageId: derive.forwardedMessageId,
+    forwardedOptionalTextUserIds: derive.forwardedOptionalTextUserIds,
+    forwardedOptionalTextGroupIds: derive.forwardedOptionalTextGroupIds,
+  },
+} as const;
+type MessageContentFacts = NonNullable<RowFacts<(typeof MESSAGE_CONTENT_FACTS)>['content']>;
+/** What mention resolution reads (extractAllUsersForNotificationFromDerived). */
+type MentionFacts = Pick<MessageContentFacts, 'userIds' | 'groupIds' | 'handles' | 'mentionsChannel' | 'mentionsHere'>;
 
-/** The message content facts on a job, typed by the message contract. */
-function messageContentFacts(derived: DerivedFacts | undefined): MessageContentFacts | undefined {
-  return derived?.fields.content as MessageContentFacts | undefined;
-}
+/** No mentions: the facts of empty content. */
+const NO_MENTIONS: MentionFacts = { userIds: [], groupIds: [], handles: [], mentionsChannel: false, mentionsHere: false };
 import { db } from '@/database/client';
 import { withWorkspaceScope } from '@/database/tenant/context';
 import { config } from '@/config/env';
@@ -23,22 +47,17 @@ import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { isSupportedMimeType } from '@/services/fileProcessor';
 import {
-  extractAllUsersForNotification,
   extractAllUsersForNotificationFromDerived,
   getChannelParticipantsForMention,
   getOnlineChannelParticipants,
-  extractSpecialMentions,
 } from '@/utils/mentionUtils';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { logger } from '@/utils/logger';
 import { emitMessageReceived } from '@/automations/triggers/message-received.trigger';
 import { activityTrackingService } from '@/services/activityTrackingService';
 import { Platform,
-  serializeMessagePreviewMd,
   serializeLinkPreviewMd,
-  parseLinkPreviewMd,
   serializeCallPreviewMd,
-  parseForwardedMessageXml,
   type MessagePreviewData,
   type TicketPreviewSnapshot,
   ActivityClassification,
@@ -49,7 +68,7 @@ import { Platform,
   NotificationDeliveryMethod,
   NotificationType,
   UserStatus,
-  UserType, MessageType, parseSlashCommandArtifactMessage, decodeFlowJsonAttribute, flowCardLabel } from '@xyne/shared';
+  UserType, MessageType } from '@xyne/shared';
 import { handleEventSubscriptionsForUsers } from '@/apps/core/eventSubscriptionUtils';
 import { BaseAppEvent, AppEventType, AppMentionEventPayload, DMEventPayload, UserMentionedEventPayload } from '@/apps/types';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
@@ -61,13 +80,6 @@ import { linkPreviewService, type ExternalLinkMetadata } from '@/services/linkPr
 import { botCatalog } from '@/bots/unified/catalog/bot-catalog';
 import { extractBotMentions, executeBotForMention, CHAT_ENABLED_BOT_IDS } from '@/services/bots';
 import { getSlackRecipientEmails } from '@/utils/notificationHelper';
-import { extractPlainTextFromHtml } from '@/utils/contentUtils';
-import {
-  cleanNotificationText,
-  flowMessagePreviewText,
-  flowMessageSearchText,
-  getFlowJsonRawTextForMentions,
-} from '@/utils/flowJson';
 import { matchKeywordsForUsers } from '@/utils/keywordMatchUtils';
 import type { BotDefinition } from '@/bots/unified/types/unified-bot';
 import { messageMetadataService } from '@/services/messageMetadataService';
@@ -89,80 +101,20 @@ const channelRepository = new ChannelRepository();
 const installedAppsRepository = new InstalledAppsRepository();
 
 /**
- * Friendly notification label for a flow CARD whose title/content doesn't live
- * in text `content` props — so extractTextFromFlowJson returns '' and the
- * preview would otherwise fall back to the meaningless "Flow JSON" text node.
- *
- * Handles slash-command artifacts (matched first, via the shared registry, so
- * callers never inspect command-specific markers) plus the plan, diff, code,
- * ticket, chart and user-question artifacts. Returns null for other flows so
- * the caller keeps its existing extraction.
+ * Notification preview text. The content is sealed and notifications must not carry it, so the
+ * preview names only the kind of message (a slash-command artifact by its badge).
  */
-function getFlowCardNotificationLabel(content: string): string | null {
-  if (!content.includes('data-flow-json')) return null;
-
-  const slashCommandArtifact = parseSlashCommandArtifactMessage(content);
-  if (slashCommandArtifact) {
-    const label = slashCommandArtifact.definition.badge;
-    const body = cleanNotificationText(slashCommandArtifact.body);
-    return body ? `${label}: ${body}` : `${label} slash command posted`;
-  }
-
-  const flow = decodeFlowJsonAttribute(content);
-  return flow ? flowCardLabel(flow) : null;
+function getNotificationPreviewContent(
+  _content: unknown,
+  msgType: string,
+  hasAttachment: boolean,
+  artifactBadge?: string | null,
+): string {
+  if (artifactBadge) return `${artifactBadge} slash command posted`;
+  if (msgType === 'FORWARDED') return hasAttachment ? 'Forwarded an attachment' : 'Forwarded a message';
+  return hasAttachment ? 'Sent an attachment' : 'Sent a message';
 }
 
-function getNotificationPreviewContent(content: string, msgType: string, hasAttachment: boolean): string {
-  let cleanContent = '';
-
-  if (msgType === 'FORWARDED') {
-    const forwardedMessage = parseForwardedMessageXml(content);
-    if (forwardedMessage) {
-      const notePreview = forwardedMessage.optionalText
-        ? getPlainTextNotificationContent(forwardedMessage.optionalText)
-        : '';
-      const forwardedPreview = getPlainTextNotificationContent(forwardedMessage.content);
-      const forwardedSummary = forwardedPreview
-        ? `Forwarded from ${forwardedMessage.originalSenderName}: ${forwardedPreview}`
-        : `Forwarded a message from ${forwardedMessage.originalSenderName}`;
-
-      cleanContent = [notePreview, forwardedSummary]
-        .filter(Boolean)
-        .join(' ');
-    }
-  }
-
-  if (!cleanContent) {
-    // Flow CARDS (plan, etc.) carry no text `content` props — show a friendly
-    // label ("📋 Shared a plan: …") instead of the raw FlowJSON / "Flow JSON"
-    // placeholder. Other flows fall back to component-tree text extraction.
-    const flowCardLabel = getFlowCardNotificationLabel(content);
-    if (flowCardLabel) {
-      cleanContent = flowCardLabel;
-    } else {
-      // For flow JSON messages, extract text from the component tree instead of
-      // parsing HTML (which only sees the literal "Flow JSON" text node).
-      cleanContent = flowMessagePreviewText(content) ?? getPlainTextNotificationContent(content);
-    }
-  }
-
-  if (!cleanContent && hasAttachment) {
-    return msgType === 'FORWARDED' ? 'Forwarded an attachment' : 'Sent an attachment';
-  }
-
-  return cleanContent;
-}
-
-function getPlainTextNotificationContent(content: string): string {
-  return extractPlainTextFromHtml(content).replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Plain text to scan for keyword notifications.
- */
-function getKeywordScanText(content: string): string {
-  return flowMessageSearchText(content) ?? getPlainTextNotificationContent(content);
-}
 
 export function formatDmChannelName(names: string[], maxVisible: number = 2): string {
   const visible = names.slice(0, maxVisible);
@@ -174,10 +126,26 @@ export function formatDmChannelName(names: string[], maxVisible: number = 2): st
   return `${visible.join(', ')} ${suffix}`;
 }
 
+
+/** The previous content's facts: carried by a queued job (contentFacts), else derived from the sealed content. */
+async function previousContentFacts(
+  previousValue: MessagePreviousValue,
+  workspaceId: string,
+): Promise<{ slashArtifactCommand: string | null; textDigest: string | null } | null> {
+  if (previousValue.contentFacts) return previousValue.contentFacts;
+  if (previousValue.content === undefined) return null;
+  const facts = await readRowFacts(
+    'Message',
+    { content: previousValue.content },
+    { content: { slashArtifactCommand: derive.slashArtifactCommand, textDigest: derive.textDigest } },
+    workspaceId,
+  );
+  return { slashArtifactCommand: facts.content?.slashArtifactCommand ?? null, textDigest: facts.content?.textDigest ?? null };
+}
+
 export class MessagesSideEffectHandler extends BaseSideEffectHandler {
   async onInsert(job: SideEffectJobConfig): Promise<void> {
-    const { entityId: messageId, derived } = job;
-    const contentFacts = messageContentFacts(derived);
+    const { entityId: messageId } = job;
 
     logger.info('[SIDE-EFFECT] Message insert side effect triggered', { messageId });
 
@@ -230,10 +198,14 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       return;
     }
 
+    // The content is sealed: everything below decides on its facts.
+    const contentFacts: MessageContentFacts | undefined = (
+      await readRowFacts('Message', message, MESSAGE_CONTENT_FACTS, this.ctx.workspaceId)
+    ).content;
+
     // Resolve link preview asynchronously (fire-and-forget)
-    // Tries internal app link first, then external OG preview
-    // With derived facts (encrypted content) the preview resolves from the extracted first URL.
-    const linkPreviewSource = contentFacts ? contentFacts.firstUrl : message.content;
+    // Tries internal app link first, then external OG preview, from the first URL.
+    const linkPreviewSource = contentFacts?.firstUrl ?? null;
     if (linkPreviewSource && message.msgType === MessageType.USER) {
       this.resolveLinkPreview(message.messageId, message.conversationId, linkPreviewSource).catch(error => {
         logger.error('[MessagesSideEffect] Failed to resolve link preview:', {
@@ -347,7 +319,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       sender.userType !== UserType.APP &&
       sender.userType !== UserType.AGENT &&
       channel?.scopeType === ChannelScopeType.DEFAULT &&
-      (contentFacts ? contentFacts.prLinks.length > 0 : content?.includes('/pull-requests/'))
+      (contentFacts?.prLinks.length ?? 0) > 0
     ) {
       prCheckApprovalService
         .postApprovalButtonForPrLinkMessage({
@@ -355,8 +327,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           conversationId,
           channelId,
           senderId,
-          // Extracted PR URLs stand in for the encrypted content; the host check still runs.
-          content: contentFacts ? contentFacts.prLinks.join(' ') : content,
+          // Extracted PR URLs stand in for the sealed content; the host check still runs.
+          content: (contentFacts?.prLinks ?? []).join(' '),
           workspaceId: this.ctx.workspaceId,
         })
         .catch(error => {
@@ -379,11 +351,11 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
 
     const channelName = channel?.name || 'Unknown Channel';
     const senderName = sender?.displayName || sender?.name || 'Someone';
-    const cleanContent = getNotificationPreviewContent(content, message.msgType, message.hasAttachment);
     // Which commands may address the whole channel is decided by the server-side
     // registry keyed on the command id — never by anything the sending client
     // wrote into message content.
-    const artifactDefinition = parseSlashCommandArtifactMessage(content)?.definition ?? null;
+    const artifactDefinition = getSlashCommandArtifactDefinition(contentFacts?.slashArtifactCommand);
+    const cleanContent = getNotificationPreviewContent(content, message.msgType, message.hasAttachment, artifactDefinition?.badge);
     const artifactBroadcastsToChannel = artifactDefinition?.notifiesChannel ?? false;
     if (artifactDefinition) {
       await syncMessageArtifact(db, messageId);
@@ -393,20 +365,21 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     const isReply = conversation.initialMessageId && conversation.initialMessageId !== messageId;
     const allowThreadBroadcastMentions = userPreference?.allowThreadBroadcastMentions ?? false;
 
-    // For FlowJSON, scan raw flow text (tokens intact) not the HTML wrapper.
-    const flowRawText = getFlowJsonRawTextForMentions(content);
-    const contentForMentions =
+    // A forward mentions only through the forwarder's note; other messages through their content.
+    const mentionFacts: MentionFacts =
       message.msgType === MessageType.FORWARDED
-        ? parseForwardedMessageXml(content)?.optionalText ?? ''
-        : flowRawText ?? content;
+        ? {
+            ...NO_MENTIONS,
+            userIds: contentFacts?.forwardedOptionalTextUserIds ?? [],
+            groupIds: contentFacts?.forwardedOptionalTextGroupIds ?? [],
+          }
+        : contentFacts ?? NO_MENTIONS;
     // Channel-addressing artifacts reach the channel from inside a thread too:
     // an incident is the case the thread-broadcast restriction exists to allow.
     const allowBroadcastExpansion =
       artifactBroadcastsToChannel || !isReply || allowThreadBroadcastMentions;
     const specialMentions = allowBroadcastExpansion
-      ? contentFacts
-        ? { hasChannel: contentFacts.mentionsChannel, hasHere: contentFacts.mentionsHere }
-        : extractSpecialMentions(contentForMentions)
+      ? { hasChannel: mentionFacts.mentionsChannel, hasHere: mentionFacts.mentionsHere }
       : { hasChannel: false, hasHere: false };
     // Reuses the @channel pipeline wholesale: mention-tier notification
     // filtering, per-user activities, and thread-aware action URLs all follow.
@@ -442,18 +415,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
 
       // Emit MESSAGE.FORWARDED for forwarded messages
       if (message.msgType === MessageType.FORWARDED) {
-        let originalMessageId: string | undefined;
-        try {
-          const { parseForwardedMessageXml } = await import('@xyne/shared');
-          const parsed = parseForwardedMessageXml(message.content || '');
-          originalMessageId = parsed?.originalMessageId;
-        } catch {
-          // Fallback: try regex extraction
-          const idMatch = (message.content || '').match(
-            /<OriginalMessageId>([^<]+)<\/OriginalMessageId>/,
-          );
-          originalMessageId = idMatch?.[1];
-        }
+        const originalMessageId = contentFacts?.forwardedMessageId ?? undefined;
 
         if (originalMessageId) {
           void activityTrackingService.saveActivityEvent({
@@ -528,20 +490,19 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         channel.scopeType as ChannelScopeType,
         message.hasAttachment,
         dmPrefetchedData,
-        derived,
+        mentionFacts,
       );
       return;
     }
 
     const workspaceId = await channelRepository.getWorkspaceId(channelId);
     // In thread replies, disable @channel/@here expansion by not passing channelId.
-    // contentForMentions is already computed above (the note for forwards, flow text for FlowJSON, raw HTML otherwise)
+    // mentionFacts is computed above (the note for forwards, the content otherwise)
     const mentionedUsers = await this.resolveMentionedUsers(
-      contentForMentions,
+      mentionFacts,
       workspaceId,
       allowBroadcastExpansion ? channelId : undefined,
       artifactBroadcastsToChannel,
-      derived,
     );
     const channelParticipantIds = new Set(channelParticipants.map(p => p.userId));
 
@@ -646,7 +607,10 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // and deactivated users never match. Runs for top-level messages AND
     // thread replies — keyword recipients are notified regardless of thread
     // subscription. DM channels never reach this point (early return above).
-    const keywordScanText = getKeywordScanText(content);
+    // The content is sealed, so the keywords cannot be matched against its text here. Keyword
+    // matching waits for the `keywordMatches` fact (Siraj's PR #3766); until then no keyword
+    // notifications are sent (scanning the sealed value would throw and stop this handler).
+    const keywordScanText: string = '';
     let keywordMatchesByUser = new Map<string, string[]>();
     if (keywordScanText && prefetchedData) {
       const candidateKeywords = new Map<string, string[]>();
@@ -812,6 +776,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // Handle bot mentions in channels - trigger bot execution when @mentioned
     await this.handleBotMentions(
       message,
+      contentFacts?.userIds ?? [],
       conversation,
       channel,
       sender,
@@ -1288,22 +1253,22 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     });
     if (!channel) return false;
 
-    const rawContent = targetMessage.content;
-    const plainForLength = rawContent
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    // The linked message's content, its link preview, its attachments' names and its ticket's
+    // description are sealed: the preview is composed (messagePreviewMd) from them, with every
+    // other field plain. Long content (over 300 visible characters) is cut to 600, as before.
+    const targetFacts = await readRowFacts(
+      'Message',
+      targetMessage,
+      { content: { textLength: derive.textLength } },
+      this.ctx.workspaceId,
+    );
+    const contentMaxLength = (targetFacts.content?.textLength ?? 0) > 300 ? 600 : undefined;
 
-    // Read nested link preview from link_preview_md (new) or fall back to metadata.linkPreview (legacy)
-    let nestedLinkPreview: Record<string, unknown> | undefined;
-    if (targetMessage.link_preview_md) {
-      const parsed = parseLinkPreviewMd(targetMessage.link_preview_md);
-      if (parsed) {
-        nestedLinkPreview = parsed as unknown as Record<string, unknown>;
-      }
-    } else {
+    // Nested link preview: link_preview_md (new, sealed: composed in) or metadata.linkPreview (legacy)
+    let legacyNestedLinkPreview: Record<string, unknown> | undefined;
+    if (!targetMessage.link_preview_md) {
       const msgMeta = targetMessage.metadata as Record<string, unknown> | null;
-      nestedLinkPreview = msgMeta?.['linkPreview'] as Record<string, unknown> | undefined;
+      legacyNestedLinkPreview = msgMeta?.['linkPreview'] as Record<string, unknown> | undefined;
     }
 
     // Skip ticket attach for message-level links so a copied reply doesn't render as the ticket card.
@@ -1313,12 +1278,12 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           where: { conversationId: targetMessage.conversationId },
         });
 
+    // Attachments without their (sealed) names: the template puts them back, in this order.
     const attachments = messageAttachments.map((att) => ({
       id: att.id,
       entityType: att.entityType,
       entityId: att.entityId,
       storageProvider: att.storageProvider,
-      originalFilename: att.originalFilename,
       mimetype: att.mimetype,
       size: att.size,
       width: att.width ?? null,
@@ -1332,7 +1297,10 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       thumbnailUrl: att.thumbnailUrl ?? null,
     }));
 
-    const previewData: MessagePreviewData = {
+    const previewData: Omit<MessagePreviewData, 'content' | 'attachments' | 'ticket'> & {
+      attachments?: typeof attachments;
+      ticket?: Omit<TicketPreviewSnapshot, 'description'>;
+    } = {
       url: rawUrl,
       messageId: targetMessage.messageId,
       channelId: channel.id,
@@ -1341,17 +1309,15 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       senderId: senderUser.id,
       senderName: senderUser.displayName || senderUser.name,
       senderAvatar: senderUser.picture ?? undefined,
-      content: plainForLength.length > 300 ? rawContent.slice(0, 600) : rawContent,
       timestamp: targetMessage.createdAt.toISOString(),
       replyCount: conv.replyCount,
       isDeleted: targetMessage.isDeleted,
       hasAttachment: attachments.length > 0,
       attachments: attachments.length > 0 ? attachments : undefined,
-      nestedLinkPreview: nestedLinkPreview ?? undefined,
+      nestedLinkPreview: legacyNestedLinkPreview ?? undefined,
       ticket: ticket ? {
         id: ticket.id,
         title: ticket.title,
-        description: ticket.description,
         statusV2: ticket.statusV2,
         priority: ticket.priority,
         xyneId: ticket.xyneId,
@@ -1365,11 +1331,26 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         boardId: ticket.boardId,
         createdAt: ticket.createdAt.toISOString(),
         updatedAt: ticket.updatedAt.toISOString(),
-      } satisfies TicketPreviewSnapshot : undefined,
+      } : undefined,
     };
 
-    const md = serializeMessagePreviewMd(previewData);
-    if (!md) return false;
+    const composed = await composeSafe(
+      {
+        template: messagePreviewMdTemplate,
+        inputs: {
+          // Plain JSON fields only (undefined dropped, as the md serializer drops them).
+          preview: JSON.parse(JSON.stringify(previewData)) as Record<string, unknown>,
+          content: targetMessage.content,
+          ...(contentMaxLength ? { contentMaxLength } : {}),
+          attachmentNames: messageAttachments.map((att) => att.originalFilename),
+          ticketDescription: ticket?.description ?? null,
+          nestedLinkPreviewMd: targetMessage.link_preview_md ?? null,
+        },
+      },
+      { workspaceId: this.ctx.workspaceId },
+    );
+    if (composed.unchanged) return false;
+    const md = composed.value;
 
     await withWorkspaceScope(() => db.message.update({
       where: { messageId },
@@ -1496,15 +1477,15 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     senderName: string,
     senderPicture: string,
     cleanContent: string,
-    htmlContent: string,
+    htmlContent: UnreadableString,
     initialMessageId: string | null,
     channelParticipants: Array<{ userId: string; user: { email: string; name: string } }>,
     mentionType: '@channel' | '@here' | undefined,
     createdAt: Date,
     scopeType: ChannelScopeType,
     hasAttachment: boolean,
-    prefetchedData?: PrefetchedFilterData,
-    derived?: DerivedFacts,
+    prefetchedData: PrefetchedFilterData | undefined,
+    mentionFacts: MentionFacts,
   ): Promise<void> {
     const isReply = !!(initialMessageId && initialMessageId !== messageId);
     if (mentionType) {
@@ -1548,7 +1529,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           // @channel/@here in GROUP_DM thread: use 'thread_mention' context.
           // Personally mentioned members are sent without mentionType so the
           // @channel/@here toggle can't suppress their mention.
-          const personalIds = await this.getPersonalGroupDMMentionIds(htmlContent, channelParticipants, senderId, derived);
+          const personalIds = await this.getPersonalGroupDMMentionIds(mentionFacts, channelParticipants, senderId);
           const personalSet = new Set(personalIds);
           const sendThreadMentions = async (userIds: string[], groupMentionType: '@channel' | '@here' | undefined) => {
             if (userIds.length === 0) return [];
@@ -1583,15 +1564,12 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           groupDMThreadMentionedUserIds = [...personalDelivered, ...broadcastDelivered];
         } else {
           // @username mentions in GROUP_DM thread.
-          const flowRawText = getFlowJsonRawTextForMentions(htmlContent);
-          const contentForMentions = flowRawText ?? htmlContent;
           const participantSet = new Set(channelParticipants.map(p => p.userId));
           const mentioned = await this.resolveMentionedUsers(
-            contentForMentions,
+            mentionFacts,
             this.ctx.workspaceId,
             channelId,
             undefined,
-            derived,
           );
           const groupDMThreadMentionedUsers = mentioned
             .filter(u => (u.mentionSource === 'direct' || u.mentionSource === 'group')
@@ -1726,7 +1704,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         // Case 1: GROUP_DM @channel/@here — route through createMentionNotifications.
         // Personally mentioned members are sent without mentionType so the
         // @channel/@here toggle can't suppress their mention.
-        const personalIds = await this.getPersonalGroupDMMentionIds(htmlContent, channelParticipants, senderId, derived);
+        const personalIds = await this.getPersonalGroupDMMentionIds(mentionFacts, channelParticipants, senderId);
         const personalSet = new Set(personalIds);
         const sendMentions = async (userIds: string[], groupMentionType: '@channel' | '@here' | undefined) => {
           if (userIds.length === 0) return [];
@@ -1764,15 +1742,12 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         let groupDMMentionedUserIds: string[] = [];
         let groupDMMentionedUsers: Array<{ userId: string; mentionSource: 'direct' | 'group' }> = [];
         if (scopeType === ChannelScopeType.GROUP_DM) {
-          const flowRawText = getFlowJsonRawTextForMentions(htmlContent);
-          const contentForMentions = flowRawText ?? htmlContent;
           const participantSet = new Set(channelParticipants.map(p => p.userId));
           const mentioned = await this.resolveMentionedUsers(
-            contentForMentions,
+            mentionFacts,
             this.ctx.workspaceId,
             channelId,
             undefined,
-            derived,
           );
           groupDMMentionedUsers = mentioned
             .filter(u => (u.mentionSource === 'direct' || u.mentionSource === 'group')
@@ -1952,38 +1927,29 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
 
   /** Group-DM members @mentioned directly or via a user group, excluding the sender. */
   private async getPersonalGroupDMMentionIds(
-    htmlContent: string,
+    mentionFacts: MentionFacts,
     channelParticipants: Array<{ userId: string }>,
     senderId: string,
-    derived?: DerivedFacts,
   ): Promise<string[]> {
     // No channelId: @channel/@here expansion isn't needed here.
     const mentioned = await this.resolveMentionedUsers(
-      getFlowJsonRawTextForMentions(htmlContent) ?? htmlContent,
+      mentionFacts,
       this.ctx.workspaceId,
       undefined,
       undefined,
-      derived,
     );
     const participantIds = new Set(channelParticipants.map(p => p.userId));
     return mentionRecipients(mentioned, { participantIds, senderId }).map(u => u.userId);
   }
 
-  /**
-   * Mentioned users from the encryption service's extracted facts when the content is
-   * ciphertext, else parsed from the content as before.
-   */
+  /** Mentioned users, from the content's facts (the content is sealed). */
   private resolveMentionedUsers(
-    contentForMentions: string,
+    mentionFacts: MentionFacts,
     workspaceId: string,
     channelId: string | undefined,
     forceChannelMention: boolean | undefined,
-    derived: DerivedFacts | undefined,
   ) {
-    const facts = messageContentFacts(derived);
-    return facts
-      ? extractAllUsersForNotificationFromDerived(facts, workspaceId, channelId, forceChannelMention)
-      : extractAllUsersForNotification(contentForMentions, workspaceId, channelId, forceChannelMention);
+    return extractAllUsersForNotificationFromDerived(mentionFacts, workspaceId, channelId, forceChannelMention);
   }
 
   private async handleSpecialMentionActivities(
@@ -2050,7 +2016,9 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
   async onDelete(job: SideEffectJobConfig): Promise<void> {
     const { entityId: messageId } = job;
     const previousValue = job.previousValue as MessagePreviousValue | undefined;
-    if (!previousValue || parseSlashCommandArtifactMessage(previousValue.content)) {
+    // The content is sealed: whether it was a slash-command artifact is a fact.
+    const previousFacts = previousValue ? await previousContentFacts(previousValue, this.ctx.workspaceId) : null;
+    if (!previousValue || previousFacts?.slashArtifactCommand) {
       await syncMessageArtifact(db, messageId);
     }
     // Emit MESSAGE.DELETED to trigger cleanup of surface links and nudges.
@@ -2250,9 +2218,19 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     });
     if (!currentMessage) return;
 
+    // The content is sealed: the artifact check and "did it change" are decided on facts
+    // (equal digests mean equal text).
+    const factsSpec = {
+      content: { slashArtifactCommand: derive.slashArtifactCommand, textDigest: derive.textDigest },
+    } as const;
+    const [currentFacts, previousFacts] = await Promise.all([
+      readRowFacts('Message', currentMessage, factsSpec, this.ctx.workspaceId),
+      previousContentFacts(previousValue, this.ctx.workspaceId),
+    ]);
     const touchesArtifact =
-      !!parseSlashCommandArtifactMessage(currentMessage.content) ||
-      !!parseSlashCommandArtifactMessage(previousValue.content);
+      !!currentFacts.content?.slashArtifactCommand || !!previousFacts?.slashArtifactCommand;
+    const contentChanged =
+      previousFacts !== null && currentFacts.content?.textDigest !== previousFacts.textDigest;
 
     if (!previousValue.isDeleted && currentMessage.isDeleted) {
       if (touchesArtifact) await syncMessageArtifact(db, previousValue.messageId);
@@ -2266,12 +2244,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     }
 
     // App/service rewrites never set `edited`, so key the emit off the content diff.
-    if (
-      !currentMessage.isDeleted &&
-      previousValue.content !== undefined &&
-      currentMessage.content !== previousValue.content &&
-      previousValue.channelId
-    ) {
+    if (!currentMessage.isDeleted && contentChanged && previousValue.channelId) {
+      // No previous content: automation payloads carry ids, not sealed text.
       void emitMessageReceived({
         messageId: previousValue.messageId,
         conversationId: previousValue.conversationId,
@@ -2280,11 +2254,10 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         userId: previousValue.senderId,
         isEdit: true,
         isReply: previousValue.isThreadReply,
-        previousContent: previousValue.content,
       });
     }
 
-    if (currentMessage.edited && currentMessage.content !== previousValue.content && !currentMessage.isDeleted) {
+    if (currentMessage.edited && contentChanged && !currentMessage.isDeleted) {
       if (touchesArtifact) await syncMessageArtifact(db, previousValue.messageId);
       await this.sendMessageChangeNotifications(
         NotificationType.MESSAGE_EDITED,
@@ -2292,7 +2265,6 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         previousValue.channelId,
         previousValue.conversationId,
         previousValue.isThreadReply,
-        currentMessage.content,
       );
     }
   }
@@ -2303,7 +2275,6 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     channelId: string,
     conversationId: string,
     isThreadReply: boolean,
-    content?: string,
   ): Promise<void> {
     try {
       // Every recipient who was notified about this message, not just the editor, so this
@@ -2336,8 +2307,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
                 channelId,
                 conversationId,
                 messageId,
+                // No edited text: the content is sealed and notifications must not carry it.
                 isThreadReply,
-                ...(content !== undefined ? { content: extractPlainTextFromHtml(content) } : {}),
               },
             },
             { sendDesktop: false, sendMobile: true, isSilent: true }
@@ -2362,7 +2333,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // context; retain every legacy payload field unchanged.
     const sender = await db.user.findUnique({
       where: { id: payload.userId },
-      select: { orgMemberId: true },
+      select: { orgMemberId: true, workspaceId: true, userType: true },
     });
     const event: BaseAppEvent = {
       eventType,
@@ -2375,7 +2346,25 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     };
 
     try {
-      await handleEventSubscriptionsForUsers(event, userIds);
+      // A Claw agent mentioned by a person gets the token it calls back with as that person; the
+      // user table says which recipients are agents (UserType.AGENT, set when the app is installed).
+      const person = sender?.orgMemberId && sender.userType !== UserType.APP && sender.userType !== UserType.AGENT && sender.userType !== UserType.BOT
+        ? { workspaceId: sender.workspaceId, memberId: sender.orgMemberId }
+        : undefined;
+      const agentIds = eventType === AppEventType.APP_MENTION && person && clawUserTokensEnabled()
+        ? (await db.user.findMany({ where: { id: { in: userIds }, userType: UserType.AGENT }, select: { id: true } })).map(u => u.id)
+        : [];
+      const token = person && agentIds.length > 0
+        ? mintClawUserToken({ sub: payload.userId, workspaceId: person.workspaceId, memberId: person.memberId })
+        : undefined;
+      if (!token) {
+        await handleEventSubscriptionsForUsers(event, userIds);
+      } else {
+        const agents = new Set(agentIds);
+        const others = userIds.filter(id => !agents.has(id));
+        if (others.length > 0) await handleEventSubscriptionsForUsers(event, others);
+        await handleEventSubscriptionsForUsers({ ...event, payload: { ...event.payload, clawUserToken: token } }, agentIds);
+      }
     } catch (error) {
       logger.error(`Failed to handle message app events`, {
         eventType,
@@ -2433,7 +2422,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
    * Handle bot mentions - trigger bot execution when @mentioned in channels/threads
    */
   private async handleBotMentions(
-    message: { messageId: string; senderId: string; content: string; conversationId: string },
+    message: { messageId: string; senderId: string; content: UnreadableString; conversationId: string },
+    mentionedUserIds: string[],
     conversation: { channelId: string; initialMessageId: string | null },
     channel: { id?: string; name: string | null; scopeType: string | null } | null,
     sender: { name: string; userType?: string } | null,
@@ -2469,8 +2459,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       // Check if this is a thread reply
       const isThreadReply = conversation.initialMessageId && conversation.initialMessageId !== message.messageId;
 
-      // Extract bot user IDs from explicit @mentions in content
-      const botMentions = await extractBotMentions(message.content);
+      // Bot users among the explicit @mentions (a fact of the sealed content)
+      const botMentions = await extractBotMentions(mentionedUserIds);
 
       // Thread continuation: if the user replies in a thread that was started by a bot
       // (with no explicit @mention), auto-route to that same bot. This allows natural
@@ -2533,18 +2523,17 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
             continue;
           }
 
-          // Extract plain-text question. Both paths must strip HTML since message
-          // content is stored as TipTap HTML, not plain text.
-          let question = threadBotInfo
-            ? extractPlainTextFromHtml(message.content)
-            : this.extractQuestionFromMention(message.content, botUserId);
-
-          if (!question.trim()) {
-            const isFirstMessageInThread = conversation.initialMessageId === message.messageId;
-            question = (isFirstMessageInThread || !conversation.initialMessageId)
+          // The question is the message as plain text (for an explicit mention, without the
+          // bot's own mention span), composed from the sealed content; the fallback stands in
+          // when it is empty.
+          const isFirstMessageInThread = conversation.initialMessageId === message.messageId;
+          const question = await this.composeBotQuestion(
+            message.content,
+            threadBotInfo ? null : botUserId,
+            (isFirstMessageInThread || !conversation.initialMessageId)
               ? 'What all can you do and how can you help me?'
-              : 'What happened in this thread until now?';
-          }
+              : 'What happened in this thread until now?',
+          );
 
           await executeBotForMention({
             bot: { botUserId, botId, botDefinition },
@@ -2571,15 +2560,24 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
   }
 
   /**
-   * Extract the question from an explicit @mention message: removes the bot's
-   * mention span then strips remaining HTML tags to return plain text.
+   * The question a bot is asked: the message's text (HTML stripped), without the bot's own
+   * mention span when `botUserId` is given; `fallback` when that leaves nothing.
    */
-  private extractQuestionFromMention(content: string, botUserId: string): string {
-    return extractPlainTextFromHtml(
-      content.replace(
-        new RegExp(`<span[^>]*data-user-id="${botUserId}"[^>]*>@[^<]*</span>`, 'g'),
-        '',
-      ),
+  private async composeBotQuestion(
+    content: UnreadableString,
+    botUserId: string | null,
+    fallback: string,
+  ): Promise<UnreadableString | string> {
+    const workspaceId = this.ctx.workspaceId;
+    let html = content;
+    if (botUserId) {
+      const stripped = await composeSafe({ template: botMentionQuestionHtmlTemplate, inputs: { content, botUserId } }, { workspaceId });
+      if (!stripped.unchanged) html = stripped.value;
+    }
+    const question = await composeSafe(
+      { template: joinTextTemplate, inputs: { parts: [{ sealed: html, steps: ['stripHtml'], fallback }] } },
+      { workspaceId },
     );
+    return question.unchanged ? fallback : question.value;
   }
 }

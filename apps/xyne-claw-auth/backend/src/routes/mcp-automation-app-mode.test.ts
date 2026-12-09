@@ -55,12 +55,12 @@ describe("entry-stage swap", () => {
     expect(swapGate()).toContain("automation app-mode SKIPPED");
   });
 
-  it("checks the app token of the run's agent, not of the run user", () => {
+  it("checks the bot of the run's agent, not of the run user", () => {
     const swap = helper();
     // The run's app user first, then the session agent's bot (no run context), then the user.
     expect(swap).toContain("runCtx?.spacesAppUserId ||");
     expect(swap).toContain("where: { spacesAppId }, select: { spacesAppUserId: true }");
-    expect(swap).toContain("getAppTokenCredentials(appUserId)");
+    expect(swap).toContain("getAppTokenCredentials(appUserId, runCtx)");
     expect(swap).not.toContain("getAppTokenCredentials(userId)");
   });
 

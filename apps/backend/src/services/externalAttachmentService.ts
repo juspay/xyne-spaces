@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { toDisplayFilename } from '@/utils/filename';
 import { storageService, getStorageService } from './storage/index';
 import { decryptStream } from '../migration/self-serve/migrationCrypto';
@@ -421,7 +422,8 @@ export class ExternalAttachmentService {
     fileAttachments?: Array<{ name: string; contentType: string; content: Buffer | string }>;
   }): Promise<{
     attachments: Array<{
-      name: string;
+      /** A staged row's name is sealed (MessageAttachment.originalFilename); it goes into the mail as it is. */
+      name: string | UnreadableString;
       contentType: string;
       content: Buffer | string;
       attachmentId?: string;
@@ -431,7 +433,7 @@ export class ExternalAttachmentService {
     const ids = params.attachmentIds ?? [];
     const stagedRowIds: string[] = [];
     let stagedAttachments: Array<{
-      name: string;
+      name: UnreadableString;
       contentType: string;
       content: Buffer;
       attachmentId: string;
@@ -472,14 +474,17 @@ export class ExternalAttachmentService {
       });
     }
 
+    // Staged rows dedupe by id; caller files (plain names) by name + type.
     const seen = new Set<string>();
-    const attachments = [...(params.fileAttachments ?? []), ...stagedAttachments].filter(att => {
-      const id = (att as { attachmentId?: string }).attachmentId;
-      const key = id ? `id:${id}` : `nc:${att.name}|${att.contentType}`;
+    const keep = (key: string) => {
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
-    });
+    };
+    const attachments = [
+      ...(params.fileAttachments ?? []).filter(att => keep(`nc:${att.name}|${att.contentType}`)),
+      ...stagedAttachments.filter(att => keep(`id:${att.attachmentId}`)),
+    ];
 
     return { attachments, stagedRowIds };
   }

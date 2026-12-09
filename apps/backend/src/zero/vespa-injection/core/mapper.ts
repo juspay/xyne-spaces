@@ -1,4 +1,5 @@
-import { readFromYSweetStrict } from '@/utils/ysweetUtils';
+import { readCanvasContent } from '@/utils/canvasContentWriter';
+import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 import { extractMentionsFromContent } from '@/utils/mentionUtils';
 import { extractChannelMentions, extractGroupMentions } from '@/utils/mentionParser';
 import { appSchema, callSchema, channelSchema, InsertDocument, mailSchema, messageSchema, projectSchema, schemaToDocType, SubApp, ticketSchema, userSchema, VespaAppDocument, VespaCallDocument, VespaChatContainerDocument, VespaChatMessageDocument, VespaDocType, VespaFileDocument, VespaMailDocument, VespaProjectDocument, VespaSchema, VespaTicketDocument, samTranscriptSchema } from '@/vespa/src/types';
@@ -26,20 +27,15 @@ import { shareEntityTypeFor } from '@/utils/callTypeUtils';
 import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import {
-  Channel,
-  Message,
   Project,
-  Ticket,
   Email,
-  User,
-  Canvas,
-  Call,
   CollectionItem,
   Apps,
 } from '@prisma/client';
 import { FileProcessor } from '@/services/fileProcessor';
 import { transformUserToVespa } from '@/services/vespaTransformers';
 import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
+import { textForIndex } from '@/vespa/indexText';
 import { flowMessageSearchText } from '@/utils/flowJson';
 import { extractLinksFromContent } from '@/utils/urlUtils';
 import vespaClient from '@/vespa/client';
@@ -53,6 +49,7 @@ import { getStorageService } from '@/services/storage';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { buildFormFieldGramEntries, buildFormFields, type TicketDynamicFieldRow } from './form-fields';
 import { DESK_EMAIL_SOURCE_TYPE } from '@/tags';
+import type { DbCall, DbCanvas, DbChannel, DbMessage, DbTicket, DbUser } from '@/database/db';
 
 const MAX_INDEXABLE_OBJECT_BYTES = 100 * 1024 * 1024;
 
@@ -238,7 +235,7 @@ const resolveTicketRelationships = async (ticketId: string): Promise<{
 export const getThreadInfo = async (
   conversationId: string
 ): Promise<{
-  messages: Message[],
+  messages: DbMessage[],
   threadMentions: string[],
   threadSenders: string[]
 }> => {
@@ -252,7 +249,7 @@ export const getThreadInfo = async (
 
   // Extract mentions from all messages - store user IDs
   const mentionsPerMessage = await Promise.all(
-    messages.map(m => extractMentionsFromContent(m.content))
+    messages.map(m => extractMentionsFromContent(textForIndex(m.content)))
   ) || [];
   const threadMentions = mentionsPerMessage.flatMap(mentions => mentions?.map(v => v.userId) || []);
 
@@ -309,7 +306,7 @@ export const updateTicketThreadFields = async (conversationId: string): Promise<
   const initialMsg = messages.reduce((earliest, msg) =>
     msg.createdAt < earliest.createdAt ? msg : earliest
   );
-  const initialMessage = extractPlainTextFromHtml(initialMsg.content || '');
+  const initialMessage = extractPlainTextFromHtml(textForIndex(initialMsg.content) || '');
   const initialSender = await db.user.findUnique({
     where: { id: initialMsg.senderId },
     select: { name: true }
@@ -362,7 +359,7 @@ const resolveOrgAndWorkspace = async (
 };
 
 export const mapChannel = async (
-  args: InsertValue<ChannelsSchema> | Channel,
+  args: InsertValue<ChannelsSchema> | DbChannel,
   participants?: string[],
   workspaceId?: string,
   orgId?: string
@@ -722,7 +719,7 @@ export const mapTicket = async (args: InsertValue<TicketsSchema>): Promise<Vespa
     const initialMsg = messages.reduce((earliest, msg) =>
       msg.createdAt < earliest.createdAt ? msg : earliest
     );
-    initialMessage = extractPlainTextFromHtml(initialMsg.content || '');
+    initialMessage = extractPlainTextFromHtml(textForIndex(initialMsg.content) || '');
     const sender = await db.user.findUnique({
       where: { id: initialMsg.senderId },
       select: { name: true }
@@ -879,7 +876,7 @@ export const mapCollection = async (
       const result = await FileProcessor.processBufferWithFallback(
         buffer,
         collectionItem.id,
-        attachment?.originalFilename || 'file',
+        textForIndex(attachment?.originalFilename) || 'file',
         attachment?.mimetype || '',
       );
 
@@ -1004,21 +1001,22 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
   }
 
   let chunks: string[] = [];
+  // a keyed canvas goes as its blob; the vespa gateway decrypts and chunks it.
+  let canvasContent: CanvasBlob | undefined;
 
-  // Collaborative canvases store their content in Y-Sweet; legacy canvases use DB JSON.
   try {
-    const content = args.isCollaborative
-      ? await readFromYSweetStrict(args.id, args.lastEditedBy || args.createdBy)
-      : args.content;
+    const read = await readCanvasContent(args, { strict: true });
+    const content = read.encrypted ? [] : read.blocks;
+    if (read.encrypted) canvasContent = read.blob;
 
-    if (Array.isArray(content) && content.length > 0) {
+    if (content.length > 0) {
       const markdown = await convertBlockNoteToMarkdown(content);
       const textStrategy = new TextStrategy();
       const result = await textStrategy.parse(Buffer.from(markdown), args.id);
       chunks = result.chunks;
 
       logger.info(`[Mapper] Extracted ${chunks.length} chunks from canvas ${args.id} using TextStrategy`);
-    } else {
+    } else if (!canvasContent) {
       logger.warn(`[Mapper] Canvas ${args.id} has no content to index`);
     }
   } catch (error) {
@@ -1053,7 +1051,7 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
       lastEditedBy: args.lastEditedBy,
       lastEditedAt: args.lastEditedAt,
       docType: args.docType,
-      contentIndexed: chunks.length > 0
+      contentIndexed: chunks.length > 0 || Boolean(canvasContent)
     }),
     createdBy: args.createdBy,
     createdAt: toTimestamp(args.createdAt),
@@ -1071,6 +1069,7 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
     conversationId: undefined,
     workspaceId: effectiveWorkspaceId,
     orgId: effectiveOrgId,
+    ...(canvasContent ? { canvasContent } : {}),
   };
 };
 
@@ -1183,7 +1182,7 @@ export const mapTranscript = async (args: InsertValue<TranscriptsSchema>, worksp
   };
 };
 
-export const mapCall = async (args: Call, workspaceId?: string, orgId?: string): Promise<VespaCallDocument> => {
+export const mapCall = async (args: DbCall, workspaceId?: string, orgId?: string): Promise<VespaCallDocument> => {
   const channel = args.channelId
     ? await db.channel.findUnique({
         where: { id: args.channelId },
@@ -1232,8 +1231,9 @@ export const mapCall = async (args: Call, workspaceId?: string, orgId?: string):
   const searchableParticipantNames = participantNames.filter(Boolean);
   const searchableParticipantEmails = participantEmails.filter(Boolean);
 
+  const indexedTitle = textForIndex(args.title);
   const displayTitle =
-    args.title?.trim() ||
+    indexedTitle?.trim() ||
     channel?.name?.trim() ||
     searchableParticipantNames.slice(0, 2).join(', ') ||
     searchableParticipantEmails.slice(0, 2).join(', ') ||
@@ -1251,7 +1251,7 @@ export const mapCall = async (args: Call, workspaceId?: string, orgId?: string):
     callType: args.callType,
     userIds: participants.map(participant => participant.userId || ''),
     participantResponses: participants.map(participant => String(participant.response || '')),
-    title: args.title || '',
+    title: indexedTitle || '',
     displayTitle,
     channelName: channel?.name || '',
     participantNames,
@@ -1273,20 +1273,23 @@ export const mapRCA = async (args: RCAWithRelations, workspaceId?: string, orgId
   const { workspaceId: effectiveWorkspaceId, orgId: effectiveOrgId } = await resolveOrgAndWorkspace(workspaceId, undefined, orgId);
   const chunks: string[] = [];
 
-  if (args.title) chunks.push(`Title: ${args.title}`);
-  if (args.summary) chunks.push(`Summary: ${args.summary}`);
-  if (args.rootCause) chunks.push(`Root Cause: ${args.rootCause}`);
+  const title = textForIndex(args.title);
+  const summary = textForIndex(args.summary);
+  const rootCause = textForIndex(args.rootCause);
+  if (title) chunks.push(`Title: ${title}`);
+  if (summary) chunks.push(`Summary: ${summary}`);
+  if (rootCause) chunks.push(`Root Cause: ${rootCause}`);
   if (args.severity) chunks.push(`Severity: ${args.severity}`);
   if (args.bugTypeId) chunks.push(`Bug Type: ${args.bugTypeId}`);
   if (args.categoryTypeId) chunks.push(`Category Type: ${args.categoryTypeId}`);
   if (args.issueStartAt) chunks.push(`Issue Start Time: ${new Date(args.issueStartAt).toISOString()}`);
 
   args.impacts?.forEach((impact, idx) => {
-    chunks.push(`Impact ${idx + 1}: ${impact.impact}`);
+    chunks.push(`Impact ${idx + 1}: ${textForIndex(impact.impact)}`);
   });
 
   args.coes?.forEach((coe, idx) => {
-    chunks.push(`COE Action ${idx + 1}: ${coe.action}`);
+    chunks.push(`COE Action ${idx + 1}: ${textForIndex(coe.action)}`);
   });
 
   const chunks_pos = chunks.map((_, i) => String(i));
@@ -1295,7 +1298,7 @@ export const mapRCA = async (args: RCAWithRelations, workspaceId?: string, orgId
     docType: VespaDocType.FILE,
     docId: args.id,
     fileName: `RCA-${args.ticketTitle || args.ticketId}`,
-    description: args.summary || `Root Cause Analysis for ticket ${args.ticketTitle || args.ticketId}`,
+    description: summary || `Root Cause Analysis for ticket ${args.ticketTitle || args.ticketId}`,
     chunks,
     chunks_pos,
     image_chunks: [],
@@ -1562,7 +1565,7 @@ export const mapEmail = async (email: Email, workspaceId?: string, orgId?: strin
     select: { originalFilename: true },
   });
   const attachmentFilenames = attachments
-    .map(a => a.originalFilename)
+    .map(a => textForIndex(a.originalFilename))
     .filter((n): n is string => Boolean(n));
 
   // 6. Generated tags from our tag-generation framework (Tag table)
@@ -1639,7 +1642,7 @@ export const mapBySchema = async (
       case ticketSchema:
         return mapTicket(args as InsertValue<TicketsSchema>);
       case callSchema:
-        return mapCall(args as Call, workspaceId, orgId);
+        return mapCall(args as DbCall, workspaceId, orgId);
       case fileSchema:
         if (!app) {
           throw new Error(`${schemaName}: fileSchema requires 'app' parameter to determine mapper (CANVAS, TRANSCRIPT, RCA, or FILE)`);
@@ -1674,7 +1677,7 @@ export const mapBySchema = async (
     switch (schemaName) {
       case userSchema:
         // Full profile incl. workspaceId; weights are NOT set, so the partial update preserves them.
-        return transformUserToVespa(args as User) as Partial<InsertDocument>;
+        return transformUserToVespa(args as DbUser) as Partial<InsertDocument>;
       case channelSchema:
         throw new Error(`${schemaName}:Schema not defined for update`);
       case messageSchema:
@@ -1693,7 +1696,7 @@ export const fetchDataBySchema = async (
   schema: VespaSchema,
   docId: string,
   app?: SubApp
-): Promise<Channel | Message | Project | Ticket | Email | RCAWithRelations | Canvas | Call | CollectionItem | Apps | User | null> => {
+): Promise<DbChannel | DbMessage | Project | DbTicket | Email | RCAWithRelations | DbCanvas | DbCall | CollectionItem | Apps | DbUser | null> => {
   switch (schema) {
     case userSchema:
       return await db.user.findUnique({

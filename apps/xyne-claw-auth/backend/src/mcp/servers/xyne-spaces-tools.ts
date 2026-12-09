@@ -7,23 +7,24 @@
 
 import { randomUUID } from "node:crypto";
 import { errMsg } from "../../lib/errors.js";
+import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/shared/crypto/canvasBlob";
 import {
   interact,
   search,
-  memorySearch,
   spacesFetch,
   spacesFetchBuffer,
   spacesFetchText,
   appFetch,
   appFetchBuffer,
   type SpacesAuthContext,
+  SpacesApiError,
 } from "./xyne-spaces-client.js";
 import { MAX_BULK_TICKETS } from "./bulk-tickets.js";
 import { esc, queryDirect, type DirectSearchResponse } from "./vespa-direct.js";
 import { buildYqlFromParams, AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "./vespa-search-areas.js";
 import { validateCorpusScan, buildCorpusScanYql, parseBucketKey, termToQuery, MAX_SCAN_TERMS, type CorpusScanScope } from "./vespa-corpus-scan.js";
 import { validateEvidencePack, bucketRange, buildPackFetchYql, formatIstDate, toSnippet, MAX_PACK_PER_BUCKET, DEFAULT_PACK_PER_BUCKET, MAX_BUCKET_FETCHES } from "./vespa-evidence-pack.js";
-import { getWorkspaceIdForUser, spacesDbAvailable } from "../../lib/spaces-db.js";
+import { getWorkspaceIdForUser } from "../../lib/spaces-db.js";
 import {
   extractCleanTextFromFlowJson,
   isFlowJsonContent,
@@ -33,6 +34,7 @@ import {
 import { CONFIG } from "../../config.js";
 import { createLogger } from "../../logger.js";
 import { stripAnsi, summarizeError } from "../../lib/error-summary.js";
+import { runtimeAuthHeaders, serviceCallsConfigured } from "../../lib/internal-call.js";
 
 const log = createLogger("xyne-spaces-tools");
 
@@ -63,18 +65,6 @@ const ATTACHMENT_INGEST_TIMEOUT_MS = Number(
 const ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES = Number(
   process.env["SPACES_FETCH_ATTACHMENT_FALLBACK_LIMIT_BYTES"] ?? 50 * 1024 * 1024,
 );
-
-/**
- * Vespa-query debug sidecar mirrored from claw-auth's kb-handlers. Same shape
- * as `data.debug` on /api/vespaSearch/claw responses when includeDebugInfo=true.
- */
-interface VespaDebugBlock {
-  payloads?: Array<{
-    stage: string;
-    yql: string;
-    vespaParams: Record<string, unknown>;
-  }>;
-}
 
 /**
  * Build a clickable Spaces thread URL for a ticket. Mirrors the
@@ -801,343 +791,6 @@ async function resolveChannelParticipants(
     return { byChannel, truncated: false };
   }
 }
-
-// ── spaces-search ────────────────────────────────────────────────────
-
-const spacesSearch: ToolDef = {
-  name: "spaces-search",
-  description:
-    "Fast Vespa-powered search across all connected Spaces apps — messages, tickets, files, channels, users. " +
-    "Much faster than reading individual conversations. Use it for keyword/topic/person lookups across the workspace.\n\n" +
-    "## IMPORTANT — this returns SHALLOW CHUNKS, not full content\n" +
-    "Each hit is a high-level RANKED SNIPPET (a ~300-char excerpt + ids), NOT the full message, thread, ticket, or file. " +
-    "It tells you WHERE the answer lives, not the whole answer. Do NOT answer from a single search snippet — that is how wrong/partial answers happen.\n" +
-    "Correct pattern: search broad → scan hits, pick the 1–3 most relevant → FETCH THE FULL CONTENT of each before concluding → then synthesize.\n" +
-    "Follow-up (fetch) tools, by hit type:\n" +
-    "- message / thread hit → take the returned `conversationId` and call **spaces-messages** to read the whole thread (and **spaces-message-detail** with `messageId` for one message's reactions/attachments).\n" +
-    "- ticket hit → take the returned `xyneId`/ids and call **spaces-tickets** for structured fields, then **spaces-messages** on its `conversationId` for the discussion.\n" +
-    "- file / attachment hit → list with **spaces-thread-attachments** then download with **spaces-fetch-attachment** (read it with the `read` tool).\n" +
-    "Only skip the fetch step when the snippet itself unambiguously and completely answers the question.\n\n" +
-    "## When NOT to use spaces-search\n" +
-    "- Ticket queries by status/priority/assignee/board/tag/stage/project → use **spaces-tickets** (richer filters, structured output).\n" +
-    "- Meeting content by TOPIC (action items, decisions, what was said) → **spaces-meeting-insights** (vector search);\n" +
-    "  a known call, an exact list, or one transcript in full → **spaces-calls** (deterministic; includeTranscript=true).\n" +
-    "- Reading a specific thread → use **spaces-messages** with `conversationId`.\n" +
-    "- Recent activity for the user → use **spaces-activity**.\n\n" +
-    "## Scoping (important)\n" +
-    "- Always scope by `in=<channelId>` when the user is asking about a specific channel or has a channel attached as context — global search returns noise.\n" +
-    "- Use `type` to narrow the surface (messages / attachments / channels / tickets / files / transcript / canvas). Use `transcript` for call recordings and summaries. Without `type`, results are grouped — use `type` when you only want one kind.\n" +
-    "- `apps` (comma-sep: chat, ticket, user, file) is coarser than `type`; prefer `type`.\n" +
-    "- `from=<userId>`: pass a USER id ONLY — NOT an email, a name, or a channel/conversation id (channel ids go in `in`). Resolve names → ids via spaces-users first.\n" +
-    "- For ticket free-text only (not status/priority — those go to spaces-tickets): combine `type=tickets` with `query`.\n\n" +
-    "## Empty-query searches\n" +
-    "- To search by filters alone, just OMIT `query` (e.g. \"latest 10 files in #design\" → `in=<channelId>, type=attachments, range='last 7 days'`). Leaving `query` empty switches to filter-only mode automatically — there is no flag to set.\n\n" +
-    "## Dates\n" +
-    "- Prefer `range` for natural windows (today, yesterday, this week, last 7 days, last 30 days). Use `before`/`after` (ISO 8601 or '15 Mar 26' style) only when you need a specific cutoff.\n\n" +
-    "## Pagination\n" +
-    "- `limit` (1–100, default 100) is per group when results are grouped. Lower it if you only need the top few.\n" +
-    "- To PAGE deeper, set `offset` (20, 40, …). Paging returns a FLAT ranked list — grouped output can't be paged, so grouping is dropped automatically once offset>0.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      query: {
-        type: "string",
-        description:
-          "Search query text. OPTIONAL — omit it (or leave empty) to search by filters alone (type/from/in/range/etc.); the tool handles filter-only mode for you.",
-      },
-      apps: {
-        type: "string",
-        description:
-          "Comma-separated apps to search: chat, ticket, user, file (default: all). Prefer `type` over this.",
-      },
-      type: {
-        type: "string",
-        enum: [
-          "messages",
-          "attachments",
-          "channels",
-          "tickets",
-          "files",
-          "transcript",
-          "canvas",
-          "rca",
-          "emails",
-          "users",
-          "people",
-        ],
-        description:
-          "Narrow to one surface. messages | attachments | channels | tickets | files | emails | users. transcript, canvas, rca are file sub-surfaces.",
-      },
-      from: {
-        type: "string",
-        description:
-          "Filter by SENDER/AUTHOR user ID(s), comma-separated — a user id ONLY. NEVER pass a channel/conversation id here (use `in` for those); resolve names → ids via spaces-users first. A wrong id type here can produce a bad request.",
-      },
-      in: {
-        type: "string",
-        description:
-          "Channel ID(s) to scope into, comma-separated. ALWAYS set this when the user is asking about a specific channel or has a channel attached as context. This is the ONLY place a channel id goes.",
-      },
-      status: {
-        type: "string",
-        description:
-          "Filter by ticket status(es), comma-separated. Prefer spaces-tickets for ticket queries.",
-      },
-      priority: {
-        type: "string",
-        enum: ["HIGH", "MEDIUM", "LOW", "CRITICAL"],
-        description: "Filter by ticket priority. Prefer spaces-tickets.",
-      },
-      board: { type: "string", description: "Filter by board name. Prefer spaces-tickets." },
-      tags: { type: "string", description: "Filter by tags, comma-separated." },
-      stage: { type: "string", description: "Filter by ticket stage. Prefer spaces-tickets." },
-      assignee: { type: "string", description: "Filter by assigned user ID. Prefer spaces-tickets." },
-      before: {
-        type: "string",
-        description: "Created before date — ISO 8601 or '15 Mar 26'. Prefer `range` for natural windows.",
-      },
-      after: {
-        type: "string",
-        description: "Created after date — ISO 8601 or '15 Mar 26'. Prefer `range` for natural windows.",
-      },
-      range: {
-        type: "string",
-        description: "Natural time window: today | yesterday | this week | last 7 days | last 30 days.",
-      },
-      orderBy: {
-        type: "string",
-        enum: ["newest", "oldest", "relevance"],
-        description:
-          "Sort order: newest (latest first), oldest (earliest first), relevance (default). Use newest for 'latest message', 'most recent' queries.",
-      },
-      groupBy: {
-        type: "string",
-        enum: ["createdBy", "channelId", "senderId", "docType"],
-        description:
-          "Group results by a field and get real document counts from Vespa, ordered by count descending. " +
-          "Use this for enumeration and frequency queries — DO NOT fetch all results and count manually. " +
-          "createdBy → who filed the most tickets or sent the most messages (top reporters, top contributors). " +
-          "channelId → activity volume per channel. " +
-          "senderId → most active message senders. " +
-          "docType → breakdown by content type. " +
-          "Each group returns a real total count (all matching docs, not just the returned sample) plus up to 5 representative results. " +
-          "Example: type=tickets + groupBy=createdBy answers 'who reported the most issues'.",
-      },
-      limit: {
-        type: "number",
-        minimum: 1,
-        maximum: 100,
-        default: 100,
-        description: "Max results per group (default 100, max 100).",
-      },
-      offset: { type: "number", minimum: 0, default: 0, description: "Pagination offset (default 0)." },
-    },
-    // required: ["query"],
-  },
-  handler: withToolErrors("Search error", async (args, ctx) => {
-      const query = String(args["query"] ?? "").trim();
-      const params: Record<string, string> = {};
-      // Deterministic q vs filter-only — the model no longer passes a `filterOnly`
-      // flag (it kept forgetting it, and the Spaces backend rejects an empty `q`
-      // with "Query parameter q is required" unless filterOnly=true). When real
-      // query text is present we send it as `q`; when `query` is empty/omitted we
-      // switch the backend into filter-only mode ourselves.
-      params["q"] = query ?? "";
-      if (!query) params["filterOnly"] = "true";
-      params["limit"] = String(args["limit"] ?? 100);
-      if (args["offset"] && Number(args["offset"]) > 0) {
-        params["offset"] = String(args["offset"]);
-        // Grouped results (Spaces' default groupBy=docType) IGNORE the Vespa
-        // offset — the grouping clause carries no offset, so every "page" returns
-        // the same top hits per group and pagination never advances. Force a FLAT
-        // ranked list (groupBy="") whenever the caller pages; flat hits honor
-        // offset. (offset has no meaning for grouped output anyway.)
-        params["groupBy"] = "";
-      }
-      if (args["apps"]) params["apps"] = String(args["apps"]);
-      if (args["type"]) params["type"] = String(args["type"]);
-      if (args["from"]) params["from"] = String(args["from"]);
-      if (args["in"]) params["in"] = String(args["in"]);
-      if (args["status"]) params["status"] = String(args["status"]);
-      if (args["priority"]) params["priority"] = String(args["priority"]);
-      if (args["board"]) params["board"] = String(args["board"]);
-      if (args["tags"]) params["tags"] = String(args["tags"]);
-      if (args["stage"]) params["stage"] = String(args["stage"]);
-      if (args["assignee"]) params["assignee"] = String(args["assignee"]);
-      if (args["before"]) params["before"] = String(args["before"]);
-      if (args["after"]) params["after"] = String(args["after"]);
-      if (args["range"]) params["range"] = String(args["range"]);
-      if (args["orderBy"]) params["orderBy"] = String(args["orderBy"]);
-      // Only forward groupBy when not already forced to "" by the offset path above.
-      if (args["groupBy"] && !params["groupBy"]) params["groupBy"] = String(args["groupBy"]);
-
-      let data: {
-        success: boolean;
-        data?: {
-          grouped: boolean;
-          groups?: Array<{ groupValue: string; count: number; results: Array<SearchResult> }>;
-          results?: SearchResult[];
-          totalCount?: number;
-          debug?: VespaDebugBlock;
-        };
-      };
-
-      // spaces-search ALWAYS goes through the Spaces backend /api/vespaSearch
-      // (the canonical YqlBuilder). DIRECT_VESPA_SEARCH deliberately does NOT
-      // reroute this tool through the hand-maintained vespa-direct.ts copy — that
-      // flag now only gates the structured direct-Vespa tools (registered
-      // below). The direct copy lagged the backend (no mail, no fuzzy fallback,
-      // no personalization/threshold ranking, single-surface grouping dropped,
-      // weaker workspace isolation), so routing the primary search tool through
-      // it silently degraded results.
-      //
-      // includeDebugInfo: the backend rides the YQL back as `_meta.debug` on the
-      // ToolResult; claw stashes it via takeDebug() and pins it to the persisted
-      // ToolInvocation row. Strictly metadata, never reaches the model.
-      params["includeDebugInfo"] = "true";
-      data = (await search(params)) as typeof data;
-
-      const debugBlock = data?.data?.debug;
-
-      if (!data.success || !data.data) {
-        return debugBlock
-          ? {
-              content: [{ type: "text", text: "Search failed." }],
-              isError: true,
-              _meta: { debug: debugBlock },
-            }
-          : err("Search failed.");
-      }
-
-      const citations: Citation[] = [];
-      const harvest = (r: SearchResult, chunkIndex: number): void => {
-        const sc = r.searchContext ?? {};
-        const meta = r.metadata ?? {};
-        const channelId =
-          (sc["channelId"] as string | undefined) ?? (meta["channelId"] as string | undefined);
-        const conversationId =
-          (sc["conversationId"] as string | undefined) ?? (meta["conversationId"] as string | undefined);
-        // Pull the per-row deep-link ids that searchContext exposes (matches
-        // dashboard/src/utils/searchNavigation.ts which reads the same
-        // fields). Each is optional — only present on result types that
-        // make sense (messageId on messages, mailId on desk mails,
-        // xyneId/ticketId on tickets) and is forwarded to the URL builder
-        // only when set.
-        const messageId = sc["messageId"] as string | undefined;
-        const xyneId = sc["xyneId"] as string | undefined;
-        const mailId = sc["mailId"] as string | undefined;
-        pushThreadCitation(citations, channelId, conversationId, chunkIndex, r.title || r.type, {
-          ...(messageId ? { messageId } : {}),
-          ...(xyneId ? { xyneId } : {}),
-          ...(mailId ? { mailId } : {}),
-        });
-      };
-
-      // Merge the Vespa debug block into the ToolResult's _meta alongside any
-      // citations the result already carries — _meta is the MCP-spec sidecar
-      // for non-content metadata and is preserved verbatim by the runner.
-      const withDebug = (r: ToolResult): ToolResult => {
-        if (!debugBlock) return r;
-        const existingMeta = (r as { _meta?: Record<string, unknown> })._meta ?? {};
-        return { ...r, _meta: { ...existingMeta, debug: debugBlock } };
-      };
-
-      if (data.data.grouped && data.data.groups) {
-        const groups = data.data.groups;
-        if (groups.length === 0) return withDebug(ok(`No results found for "${args["query"]}".`));
-        const parts: string[] = [];
-        let chunkIndex = 0;
-        for (const group of groups) {
-          parts.push(`--- ${group.groupValue} (${group.count}) ---`);
-          for (const r of group.results) {
-            chunkIndex += 1;
-            parts.push(formatSearchResult(r, chunkIndex));
-            harvest(r, chunkIndex);
-          }
-          parts.push("");
-        }
-        const channelInfo = await resolveChannelInfo(
-          citations.map((c) => c.channelId).filter((v): v is string => !!v),
-        );
-        applyChannelInfo(citations, channelInfo);
-        // Grouped: `limit` is per-group, so an exact total isn't meaningful.
-        // Signal "more" when any group filled its page.
-        const groupLimit = Number(args["limit"] ?? 100);
-        const groupOffset = Number(args["offset"] ?? 0);
-        const maxReturned = groups.reduce((m, g) => Math.max(m, g.results.length), 0);
-        const groupFooter =
-          maxReturned >= groupLimit
-            ? `\n\n[Results are grouped; each group shows up to ${groupLimit}. More may exist — call again with offset=${groupOffset + groupLimit} and the same query/filters to page deeper.]`
-            : "";
-        return withDebug(okCited(parts.join("\n") + groupFooter, citations));
-      }
-
-      const results = data.data.results ?? [];
-      if (results.length === 0) return withDebug(ok(`No results found for "${args["query"]}".`));
-      results.forEach((r, idx) => harvest(r, idx + 1));
-      const channelInfo = await resolveChannelInfo(
-        citations.map((c) => c.channelId).filter((v): v is string => !!v),
-      );
-      applyChannelInfo(citations, channelInfo);
-      return withDebug(
-        okCited(
-          `Found ${data.data.totalCount ?? results.length} result(s):\n\n${results
-            .map((r, idx) => formatSearchResult(r, idx + 1))
-            .join(
-              "\n\n",
-            )}${paginationFooter({ returned: results.length, limit: Number(args["limit"] ?? 100), offset: Number(args["offset"] ?? 0), total: data.data.totalCount })}`,
-          citations,
-        ),
-      );
-    }),
-};
-
-// ── spaces-search-v2 ─────────────────────────────────────────────────
-// Additive rollout: same schema + handler as spaces-search, improved description only.
-
-const spacesSearchV2: ToolDef = {
-  ...spacesSearch,
-  name: "spaces-search-v2",
-  description:
-    "Fast Vespa-powered search across all connected Spaces apps — messages, tickets, files, channels, users. " +
-    "Much faster than reading individual conversations. Use it for keyword/topic/person lookups across the workspace.\n\n" +
-    "## IMPORTANT — this returns SHALLOW CHUNKS, not full content\n" +
-    "Each hit is a high-level RANKED SNIPPET (a ~300-char excerpt + ids), NOT the full message, thread, ticket, or file. " +
-    "It tells you WHERE the answer lives, not the whole answer. Do NOT answer from a single search snippet — that is how wrong/partial answers happen.\n" +
-    "Correct pattern: search broad → scan hits, pick the 1–3 most relevant → FETCH THE FULL CONTENT of each before concluding → then synthesize.\n" +
-    "Follow-up (fetch) tools, by hit type:\n" +
-    "- message / thread hit → take the returned `conversationId` and call **spaces-messages** to read the whole thread (and **spaces-message-detail** with `messageId` for one message's reactions/attachments).\n" +
-    "- ticket hit → take the returned `xyneId`/ids and call **spaces-tickets** for structured fields, then **spaces-messages** on its `conversationId` for the discussion.\n" +
-    "- file / attachment hit → list with **spaces-thread-attachments** then download with **spaces-fetch-attachment** (read it with the `read` tool).\n" +
-    "Only skip the fetch step when the snippet itself unambiguously and completely answers the question.\n\n" +
-    "## When NOT to use spaces-search\n" +
-    "- Ticket queries by status/priority/assignee/board/tag/stage/project → use **spaces-tickets** (richer filters, structured output).\n" +
-    "- Meeting content by TOPIC (action items, decisions, what was said) → **spaces-meeting-insights** (vector search);\n" +
-    "  a known call, an exact list, or one transcript in full → **spaces-calls** (deterministic; includeTranscript=true).\n" +
-    "- Reading a specific thread → use **spaces-messages** with `conversationId`.\n" +
-    "- Recent activity for the user → use **spaces-activity**.\n\n" +
-    "## Scoping (important)\n" +
-    "- Always scope by `in=<channelId>` when the user is asking about a specific channel or has a channel attached as context — global search returns noise.\n" +
-    "- Use `type` to narrow the surface (messages / attachments / channels / tickets / files). Without `type`, results are GROUPED and each surface is capped per group — use `type` whenever you want one kind, a count, or full coverage.\n" +
-    "- `apps` (comma-sep: chat, ticket, user, file) is coarser than `type`; prefer `type`.\n" +
-    "- `from=<userId>`: pass a USER id ONLY — NOT an email, a name, or a channel/conversation id (channel ids go in `in`). Resolve names → ids via spaces-users first.\n" +
-    "- For ticket free-text only (not status/priority — those go to spaces-tickets): combine `type=tickets` with `query`.\n\n" +
-    "## Empty-query searches\n" +
-    "- To search by filters alone, just OMIT `query` (e.g. \"latest 10 files in #design\" → `in=<channelId>, type=attachments, range='last 7 days'`). Leaving `query` empty switches to filter-only mode automatically — there is no flag to set.\n\n" +
-    '## Counting — "how many X"\n' +
-    '- Do NOT count the snippets this tool returns. A single call returns a capped PAGE; in grouped mode the per-group "(N)" can be the capped page size, not the true total. Tallying visible rows is the #1 cause of undercounts.\n' +
-    '- Pass `type=<surface>` to run UNGROUPED — the result then leads with "Found N result(s)", the count for that surface. For ticket counts specifically, prefer **spaces-tickets**.\n' +
-    '- A concept can span more than one surface (e.g. "issues" = tickets, support-desk items, AND messages raised in-channel) — count each relevant `type` and sum; one grouped call is not a count.\n' +
-    '- If a surface is still capped, PAGINATE TO EXHAUSTION (below) and count what you page through. Never report the visible row count from one grouped call as "how many".\n\n' +
-    "## Pagination\n" +
-    "- `limit` (1–50, default 10) is the PAGE SIZE — and it is PER GROUP when results are grouped — NOT a total. A page (or group) that comes back FULL (results == `limit`) means THERE ARE MORE.\n" +
-    "- To cover a whole set, LOOP: repeat the call with `offset` += `limit` until a page returns FEWER than `limit`. What you've paged through is then the complete set. (Paging returns a FLAT ranked list — grouping is dropped once offset>0.)\n" +
-    "- Bump `limit` to 25–50 to cut round-trips, but one bumped call is still ONE page — keep paging until a page comes back short. Don't treat a single page as the whole set.\n\n" +
-    '## Empty results — verify before concluding "none"\n' +
-    '- An empty result under a filter (especially a date `range`/`before`/`after`, or an `in=<channelId>` scope) is ambiguous: truly nothing, or the scope/filter is wrong. Before answering "none", re-run WITHOUT the time filter: still empty → re-check the channel/scope (right channelId? right `type`?); non-empty → the window is genuinely empty, say so with context. Never report a bare "none" off one empty filtered call.\n\n' +
-    "## Dates\n" +
-    "- Prefer `range` for natural windows (today, yesterday, this week, last 7 days, last 30 days). Use `before`/`after` (ISO 8601 or '15 Mar 26' style) only when you need a specific cutoff.",
-};
 
 interface SearchResult {
   id: string;
@@ -5137,6 +4790,22 @@ const spacesWhoami: ToolDef = {
     }),
 };
 
+// TODO(claw-enc): move to the claw encryption service
+// Canvas content is decrypted only in claw-auth (interim): read/edit go to this pod's claw-auth.
+async function clawAuthCanvas<T>(op: "read" | "edit", body: Record<string, unknown>): Promise<T> {
+  const base = process.env["XYNE_CLAW_AUTH_INTERNAL_URL"];
+  if (!base) throw new Error("XYNE_CLAW_AUTH_INTERNAL_URL is not set for canvas tools.");
+  // eslint-disable-next-line no-restricted-globals -- loopback to this pod's own claw-auth, URL set by the parent
+  const res = await fetch(`${base}/claw/api/v1/internal/canvas/${op}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-claw-canvas-secret": process.env["XYNE_CLAW_AUTH_CANVAS_SECRET"] ?? "" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) throw new SpacesApiError(res.status, `Spaces API ${res.status}: ${(await res.text().catch(() => "")).slice(0, 500)}`);
+  return (await res.json()) as T;
+}
+
 // ── spaces-read-canvas ──────────────────────────────────────────────
 
 const spacesReadCanvas: ToolDef = {
@@ -5159,17 +4828,10 @@ const spacesReadCanvas: ToolDef = {
       const viewAccessId = String(params["viewAccessId"] ?? "").trim();
       if (!viewAccessId) return err("viewAccessId is required");
 
-      const s2sKey = process.env["INTERNAL_S2S_KEY"] || process.env["XYNE_CLAW_S2S_KEY"] || "";
-      const result = (await spacesFetch(
-        `/api/internal/canvas/view/${encodeURIComponent(viewAccessId)}`,
-        {
-          method: "GET",
-          headers: { "x-user-id": ctx.userId },
-        },
-        { s2sKey },
-      )) as { title?: string; markdown?: string; url?: string; error?: string };
-
-      if (result.error) return err(result.error);
+      const result = await clawAuthCanvas<{ title?: string; markdown?: string; url?: string }>("read", {
+        canvasId: viewAccessId,
+        userId: ctx.userId,
+      });
       const title = result.title ?? "Untitled";
       const markdown = result.markdown ?? "";
       const url = result.url ?? "";
@@ -5210,24 +4872,12 @@ const spacesEditCanvas: ToolDef = {
       if (!viewAccessId) return err("viewAccessId is required");
       if (!content) return err("content is required");
 
-      const s2sKey = process.env["INTERNAL_S2S_KEY"] || process.env["XYNE_CLAW_S2S_KEY"] || "";
-      const result = (await spacesFetch(
-        `/api/internal/canvas/view/${encodeURIComponent(viewAccessId)}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ markdown: content, ...(title ? { title } : {}) }),
-          headers: { "x-user-id": ctx.userId },
-        },
-        { s2sKey },
-      )) as {
-        url?: string | null;
-        title?: string;
-        viewAccessId?: string;
-        error?: string;
-        updatedAt?: string;
-      };
-
-      if (result.error) return err(result.error);
+      const result = await clawAuthCanvas<{ url?: string | null; title?: string }>("edit", {
+        canvasId: viewAccessId,
+        userId: ctx.userId,
+        markdown: content,
+        ...(title ? { title } : {}),
+      });
       const citations: Citation[] = [];
       pushCanvasCitation(citations, viewAccessId, 1, result.title ?? title);
       return okCited(
@@ -5495,7 +5145,7 @@ const spacesCreateCanvas: ToolDef = {
     },
     required: ["title", "markdown"],
   },
-  handler: withToolErrors("Create canvas error", async (args) => {
+  handler: withToolErrors("Create canvas error", async (args, ctx) => {
       const title = String(args["title"] ?? "").trim();
       const markdown = String(args["markdown"] ?? "");
       const visibility = String(args["visibility"] ?? "PRIVATE");
@@ -5505,11 +5155,11 @@ const spacesCreateCanvas: ToolDef = {
       if (!title) return err("Title is required");
       if (!markdown) return err("Markdown content is required");
 
+      // The backend makes the row and an empty (keyed) doc; the markdown is written by claw-auth only.
       const data = (await spacesFetch("/api/canvas/claw/create", {
         method: "POST",
         body: JSON.stringify({
           title,
-          markdown,
           visibility: visibility === "PUBLIC" ? "PUBLIC" : "PRIVATE",
           ...(channelId ? { channelId } : {}),
           ...(channelId && sdlcFolderId ? { sdlcFolderId } : {}),
@@ -5521,6 +5171,7 @@ const spacesCreateCanvas: ToolDef = {
         url: string;
         visibility: string;
       };
+      await clawAuthCanvas("edit", { canvasId: data.id, userId: ctx.userId, markdown });
 
       const citations: Citation[] = [];
       pushCanvasCitation(citations, data.viewAccessId, 1, data.title);
@@ -5574,18 +5225,9 @@ async function sdlcClawCall(label: string, path: string, body: Record<string, un
 }
 
 /** Internal routes that take the bound Actor pair in the body. */
-async function sdlcInternalFetch(path: string, body: Record<string, unknown>, ctx: HandlerContext): Promise<unknown> {
-  const s2sKey = process.env["INTERNAL_S2S_KEY"] ?? process.env["XYNE_CLAW_S2S_KEY"] ?? "";
-  if (!s2sKey) throw new Error("Internal S2S key is unavailable for SDLC tools.");
-  return spacesFetch(
-    path,
-    {
-      method: "POST",
-      headers: { "x-xyne-acting-user-id": ctx.userId },
-      body: JSON.stringify(body),
-    },
-    { s2sKey },
-  );
+async function sdlcInternalFetch(path: string, body: Record<string, unknown>, _ctx: HandlerContext): Promise<unknown> {
+  // Needs the user's session: an agent app token is refused here (it never acts as the user).
+  return spacesFetch(path, { method: "POST", body: JSON.stringify(body) });
 }
 
 async function sdlcInternalCall(label: string, path: string, body: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
@@ -5772,11 +5414,24 @@ const spacesSdlcReadArtifact = sdlcTool({
     },
     required: ["canvasId"],
   },
-  handler: (args, ctx) =>
-    sdlcInternalCall("SDLC artifact", "/api/internal/sdlc/artifact-versions/current/read", {
+  handler: withToolErrors("SDLC artifact error", async (args, ctx) => {
+    const data = (await sdlcInternalFetch("/api/internal/sdlc/artifact-versions/current/read", {
       ...sdlcActor(args),
       ...pick(args, ["canvasId", "versionId"]),
-    }, ctx),
+    }, ctx)) as { markdown?: string | null; content?: CanvasStoredContent | null; version?: { markdown?: string | null; content?: CanvasStoredContent | null } };
+    // A keyed canvas comes back as a blob; claw-auth re-reads it by id and decrypts.
+    const target = data.version ?? data;
+    if (isEncryptedBlob(target.content)) {
+      const read = await clawAuthCanvas<{ markdown: string }>("read", {
+        canvasId: args["canvasId"],
+        userId: ctx.userId,
+        ...(args["versionId"] ? { versionId: args["versionId"] } : {}),
+      });
+      target.markdown = read.markdown;
+      delete target.content;
+    }
+    return ok(JSON.stringify(data));
+  }),
 });
 
 const spacesSdlcListArtifactVersions = sdlcTool({
@@ -5800,24 +5455,77 @@ const spacesSdlcListArtifactVersions = sdlcTool({
 
 const SDLC_WRITE_ACTIONS = ["create", "update", "replace_section", "insert_section", "remove_section", "move"] as const;
 
-async function writeSdlcArtifact(args: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
-  const action = String(args["action"] ?? "");
-  if (args["kind"] === "WIKI") {
-    return sdlcInternalCall("SDLC Wiki page", "/api/internal/sdlc/wiki/pages/write", {
+// Section edits read the canvas first, so they run in claw-auth; the backend keeps the SDLC side effects.
+async function editSdlcSection(args: Record<string, unknown>, ctx: HandlerContext, sdlc: Record<string, unknown>): Promise<ToolResult> {
+  try {
+    const result = await clawAuthCanvas("edit", {
+      canvasId: args["canvasId"],
+      userId: ctx.userId,
+      ...(args["markdown"] !== undefined ? { markdown: args["markdown"] } : {}),
+      section: { action: args["action"], heading: args["heading"] },
+      sdlc,
+    });
+    return ok(JSON.stringify(result));
+  } catch (e) {
+    return err(`Edit SDLC section error: ${errMsg(e)}`);
+  }
+}
+
+// claw-auth converts and seals the content; the backend gets only the title, which it holds anyway.
+function writeSdlcContent(canvasId: unknown, markdown: unknown, ctx: HandlerContext, sdlc: Record<string, unknown>, title?: unknown) {
+  return clawAuthCanvas("edit", { canvasId, userId: ctx.userId, markdown, ...(title !== undefined ? { title } : {}), sdlc });
+}
+
+const titleOnly = (args: Record<string, unknown>) => `# ${String(args["title"] ?? "")}\n`;
+
+async function writeSdlcWikiPage(args: Record<string, unknown>, ctx: HandlerContext, action: string): Promise<ToolResult> {
+  const wiki = pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]);
+  try {
+    if (action === "update" && args["markdown"] !== undefined) {
+      return ok(JSON.stringify(await writeSdlcContent(args["canvasId"], args["markdown"], ctx, { wiki }, args["title"])));
+    }
+    const fill = action === "create" && args["markdown"] !== undefined;
+    const data = (await sdlcInternalFetch("/api/internal/sdlc/wiki/pages/write", {
       ...sdlcActor(args),
       ...pick(args, ["channelId", "repoId", "generationCommit"]),
-      page: pick(args, ["action", "canvasId", "folderPath", "title", "markdown", "heading"]),
-    }, ctx);
+      page: { ...pick(args, ["action", "canvasId", "folderPath", "title", "markdown", "heading"]), ...(fill ? { markdown: titleOnly(args) } : {}) },
+    }, ctx)) as { page: { canvasId: string } };
+    if (fill) await writeSdlcContent(data.page.canvasId, args["markdown"], ctx, { wiki });
+    return ok(JSON.stringify(data));
+  } catch (e) {
+    return err(`SDLC Wiki page error: ${errMsg(e)}`);
   }
+}
+
+async function updateSdlcArtifact(args: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+  if (args["markdown"] === undefined) {
+    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "title", "relatedCanvasIds"]), ctx);
+  }
+  try {
+    const written = await writeSdlcContent(args["canvasId"], args["markdown"], ctx, { artifact: true }, args["title"]);
+    if (!(args["relatedCanvasIds"] as unknown[] | undefined)?.length) return ok(JSON.stringify(written));
+    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "relatedCanvasIds"]), ctx);
+  } catch (e) {
+    return err(`Update SDLC artifact error: ${errMsg(e)}`);
+  }
+}
+
+async function writeSdlcArtifact(args: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+  const action = String(args["action"] ?? "");
+  const section = action === "replace_section" || action === "insert_section" || action === "remove_section";
+  if (args["kind"] === "WIKI" && section) {
+    return editSdlcSection(args, ctx, { wiki: pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]) });
+  }
+  if (args["kind"] === "WIKI") return writeSdlcWikiPage(args, ctx, action);
   switch (action) {
     case "create":
       return createSdlcArtifact(args, ctx);
     case "update":
-      return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "title", "markdown", "relatedCanvasIds"]), ctx);
+      return updateSdlcArtifact(args, ctx);
     case "replace_section":
     case "insert_section":
     case "remove_section":
-      return sdlcClawCall("Edit SDLC artifact section", "/artifacts/section", pick(args, ["canvasId", "action", "heading", "markdown"]), ctx);
+      return editSdlcSection(args, ctx, { artifact: true });
     case "move":
       return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId", "adoptApproved"]), folderId: args["artifactTypeId"] }, ctx);
     default:
@@ -5832,11 +5540,19 @@ async function createSdlcArtifact(args: Record<string, unknown>, ctx: HandlerCon
       headers: { "x-xyne-acting-user-id": ctx.userId },
       // Spaces stores the artifact type as a folder and names it folderId; the dashboard posts to the same route.
       body: JSON.stringify({
-        ...pick(args, ["channelId", "trackId", "trackFolderId", "title", "markdown", "repoIds", "relatedCanvasIds"]),
+        ...pick(args, ["channelId", "trackId", "trackFolderId", "title", "repoIds", "relatedCanvasIds"]),
+        markdown: titleOnly(args),
         folderId: args["artifactTypeId"],
       }),
     })) as { artifact: { canvasId: string; viewAccessId?: string; url?: string } };
     const artifact = data.artifact;
+    if (args["markdown"] !== undefined) {
+      try {
+        await writeSdlcContent(artifact.canvasId, args["markdown"], ctx, { artifact: true });
+      } catch (e) {
+        return err(`SDLC artifact ${artifact.canvasId} was created, but writing its content failed: ${errMsg(e)}. Retry with action update.`);
+      }
+    }
     const citations: Citation[] = [];
     pushCanvasCitation(citations, artifact.viewAccessId, 1, String(args["title"] ?? "SDLC artifact"));
     return okCited(
@@ -6371,11 +6087,13 @@ async function ingestAttachmentToMarkdown(
   source: AttachmentSource,
   size: number,
 ): Promise<Array<{ path: string; content: string }>> {
-  const response = await fetch(`${CONFIG.xyneClawUrl.replace(/\/+$/, "")}/internal/attachments/ingest`, {
+  const ingestUrl = `${CONFIG.xyneClawUrl.replace(/\/+$/, "")}/internal/attachments/ingest`;
+  const response = await fetch(ingestUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
+      // Signed by claw-auth's key, which only the parent process holds.
+      ...(serviceCallsConfigured() ? runtimeAuthHeaders("POST", ingestUrl) : {}),
     },
     body: JSON.stringify({
       attachments: [{
@@ -7419,16 +7137,10 @@ const userSendMessage: ToolDef = {
 
       // Same mention-expansion the app-tools version uses, so @Name[userId]
       // shorthand works consistently across both tools.
-      const { expandSpacesMentions, resolveUnboundMentions } = await import("../../lib/mention-transform.js");
-      const { buildSpacesMentionLookupsDb } = await import("../../lib/mention-lookups.js");
-      const workspaceId =
-        (process.env["XYNE_SPACES_WORKSPACE_ID"] ?? "").trim() ||
-        (ctx?.userId ? await getWorkspaceIdForUser(ctx.userId).catch(() => null) : null) ||
-        undefined;
-      const resolved = spacesDbAvailable()
-        ? await resolveUnboundMentions(rawContent, buildSpacesMentionLookupsDb(workspaceId)).catch(() => rawContent)
-        : rawContent;
-      const content = expandSpacesMentions(resolved);
+      // Bare `@Name` shorthand is looked up only by an agent's bot (the app-tools version);
+      // here bracketed mentions are expanded as they are.
+      const { expandSpacesMentions } = await import("../../lib/mention-transform.js");
+      const content = expandSpacesMentions(rawContent);
 
       if (conversationId) {
         const result = (await spacesFetch(

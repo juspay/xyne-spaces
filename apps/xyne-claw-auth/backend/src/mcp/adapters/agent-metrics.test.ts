@@ -34,7 +34,6 @@ vi.mock("../../services/tool-index/index.js", () => ({ listTools: vi.fn(), searc
 
 const m = await import("./agent-metrics.js");
 const { invalidateMetricsCache, snapDays } = await import("../../lib/metrics-core.js");
-const { MetricsBadRequestError } = await import("../../lib/tool-analytics.js");
 const { decodeCursor } = await import("../../lib/metric-sessions.js");
 const { AGENT_INTROSPECT_TOOLS, handleAgentIntrospect } = await import("./agent-introspect.js");
 

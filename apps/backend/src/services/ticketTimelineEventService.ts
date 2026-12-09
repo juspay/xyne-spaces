@@ -1,6 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { MessageType, ActivityType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
+import type { DbTx } from '@/database/db';
 
 /**
  * Ticket timeline events (Details → "Activity" tab + the Messages thread).
@@ -39,7 +41,8 @@ export interface RecordTicketActivityInput {
 export interface RecordTicketSystemMessageInput {
   conversationId: string;
   senderId: string;
-  content: string;
+  /** A box when built from sealed text (compose); stored as it is. */
+  content: string | UnreadableString;
   /**
    * `metadata.activityType`. Typed as string because some values (e.g. 'EMAIL_REPLY')
    * are not members of the ActivityType enum.
@@ -63,7 +66,7 @@ export interface RecordTicketTimelineEventInput {
  */
 export async function recordTicketTimelineEvent(
   input: RecordTicketTimelineEventInput,
-  client: Prisma.TransactionClient = db,
+  client: DbTx = db,
 ): Promise<void> {
   const { activity, message } = input;
 

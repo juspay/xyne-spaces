@@ -86,8 +86,3 @@ export async function toolIndexBankConfig(): Promise<Record<string, unknown>> {
   const { overrides } = await read.call(memory(), bankId);
   return overrides;
 }
-
-/** Drops the memoized bootstrap so the next call re-applies tuning. */
-export function resetToolBankCache(): void {
-  bootstrapped = false;
-}

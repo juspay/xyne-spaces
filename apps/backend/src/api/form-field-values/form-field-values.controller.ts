@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { FormEntityType, api } from '@xyne/shared';
+import { FormEntityType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { db } from '@/database/client';
 import { countFormEntityValuesByValue } from '@/database/repositories/formEntityValueRepository';

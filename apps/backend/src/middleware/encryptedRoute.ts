@@ -1,14 +1,15 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppError } from '@/middleware/errorHandler';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
+import { fieldsWithFacts, recordApiFactsDerived, recordApiFactsError } from '@/services/otel/apiMetrics';
 import { logger } from '@/utils/logger';
 import {
   derivedFactsSchema,
   derivedNames,
   makeUnreadable,
   sourceFieldNames,
-} from '@xyne/shared';
-import type { RequestContract } from '@xyne/shared';
+} from '@xyne/spec';
+import type { RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
 import {
   getEncryptionProvider,
@@ -90,6 +91,11 @@ export type EncryptedRouteOptions = {
    * every answer itself as it sends it (framework/answerEncryption.ts), so this would do it twice.
    */
   transformAnswer?: boolean;
+  /**
+   * The address the encryption service's rules name this route by, when it is served at another
+   * one too (a Claw user call names its Claw app route). Default: the request's own.
+   */
+  ruleAddress?: (req: Request) => string;
 };
 
 /** Entity type of the keys the Prisma encryption extension writes rows under. */
@@ -190,7 +196,7 @@ async function transformRequestBody(
       body: req.body,
       ...caller,
       method: req.method,
-      path: req.originalUrl,
+      path: options.ruleAddress ? options.ruleAddress(req) : req.originalUrl,
       ...contract,
       entityId: await options.resolveWorkspaceId(req),
       entityType: WORKSPACE_ENTITY_TYPE,
@@ -207,6 +213,7 @@ async function transformRequestBody(
           path: sanitizeForLog(req.path),
           issues: parsedDerived.error.issues,
         });
+        recordApiFactsError({ side: 'body', source: 'enc-rust' });
         getCryptoOperations().add(1, {
           operation: 'transform_request_body',
           status: 'error',
@@ -221,6 +228,7 @@ async function transformRequestBody(
       }
       req.derived = parsedDerived.data;
     }
+    recordApiFactsDerived({ side: 'body', source: 'enc-rust', columns: fieldsWithFacts(req.derived) });
 
     logger.info('[encryptedRoute] request body transformed', {
       method: sanitizeForLog(req.method),
@@ -234,6 +242,7 @@ async function transformRequestBody(
     // contract drift): it carries a `code`, and goes to the client as the service sent it.
     const { status, body } = error as { status?: unknown; body?: unknown };
     const code = (body as { code?: unknown } | undefined)?.code;
+    recordApiFactsError({ side: 'body', source: 'enc-rust' });
     if (typeof status === 'number' && typeof code === 'string') {
       getCryptoOperations().add(1, {
         operation: 'transform_request_body',

@@ -1,6 +1,7 @@
 import type { Response } from 'express';
 import { z } from 'zod';
-import { api, SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, file, stream } from '@/framework/api';
 import { config } from '@/config/env';
 import { chatProjectsLimiter, designSharesLimiter } from '@/middleware/rateLimiters';
@@ -53,6 +54,7 @@ import {
 import { buildCmdkAnswerContext } from '@/services/cmdkAnswer/context';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { resolveAuthorizedSdlcLinkedContext } from '@/sdlc/SdlcLinkedContextResolver';
+import type { SealedText } from '@/services/encryption/egress';
 import {
   buildSdlcAskAiContext,
   resolveSdlcAskAiSelectedArtifact,
@@ -455,12 +457,18 @@ export class XyneAIControllerV2 {
       }
     }
 
-    // The client's cookie is forwarded to claw-auth with the run.
-    const clientHeaders = { cookie: input.headers.cookie };
+    // Forwarded to claw-auth with the run: the client's cookie, and the browser's transit key and its
+    // device's signature approving the run (clawAgentService passes only these two on). Without the
+    // signature Claw's data plane refuses the run (device-signature-required).
+    const clientHeaders = {
+      cookie: input.headers.cookie,
+      'x-claw-transit-key': input.headers['x-claw-transit-key'],
+      'x-claw-device-signature': input.headers['x-claw-device-signature'],
+    };
 
     return stream(async (res) => {
       try {
-        let sdlcDashboardContext: string | undefined;
+        let sdlcDashboardContext: SealedText | undefined;
         // Honour the caller's pinned repository; otherwise the hub's oldest membership,
         // which is exact whenever the hub covers one.
         const sdlcChannelId = effectiveChannelIds[0];

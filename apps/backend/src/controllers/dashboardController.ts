@@ -1,9 +1,11 @@
+import type { DbDynamicDashboard } from '@/database/db';
 import { Request, Response } from 'express';
 import { X509Certificate } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
-import { AccessType, api, DashboardAiCreateRequestSchema, DashboardRole, DashboardVisibility, QueryVisualizationType as SharedVisualizationType } from '@xyne/shared';
+import { AccessType, DashboardAiCreateRequestSchema, DashboardRole, DashboardVisibility, QueryVisualizationType as SharedVisualizationType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -54,7 +56,7 @@ const STATUS_LABEL: Record<number, string> = {
 
 const ms = (d: Date): number => d.getTime();
 
-type DashboardRow = Prisma.DynamicDashboardGetPayload<{}>;
+type DashboardRow = DbDynamicDashboard;
 type ParticipantRow = Prisma.DashboardParticipantGetPayload<{}>;
 type QueryRow = Prisma.DynamicDashboardQueryGetPayload<{}>;
 type MappingRow = Prisma.DynamicDashboardQueryMappingGetPayload<{}>;

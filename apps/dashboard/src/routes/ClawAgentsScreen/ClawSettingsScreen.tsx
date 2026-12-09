@@ -65,6 +65,7 @@ import type {
   ReasoningEffort,
 } from '@/services/claw/clawSettingsTypes';
 import LocalHarnessSection from './LocalHarnessSection';
+import { ClawDevices } from '@/components/ClawDevices/ClawDevices';
 
 const PROVIDER_META: Record<ProviderId, { name: string; description: string; icon: typeof Plane }> =
   {
@@ -1244,6 +1245,7 @@ const ClawSettingsScreen = (): ReactElement => {
               userId={userId}
               onMutate={invalidateSettings}
             />
+            <ClawDevices />
           </div>
         </>
       )}

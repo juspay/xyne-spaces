@@ -293,6 +293,31 @@ export function recoverTwinDeliveryFromText(
   return "error" in r ? null : r.delivery;
 }
 
+/**
+ * What to ask the data plane for when the leaked call is in the model's sealed text
+ * (data-plane.ts extractToolCall): the closed sets and ids in the clear, the words as markers
+ * claw-auth fills on the way to Spaces.
+ */
+const ID = "[A-Za-z0-9_-]{1,64}";
+export const TWIN_DELIVER_EXTRACT_FIELDS = {
+  action: { choices: [...TWIN_DELIVERY_ACTIONS] },
+  destination: { choices: [...DEST_KINDS] },
+  dm_user_id: { pattern: ID },
+  destination_channel_id: { pattern: ID },
+  destination_conversation_id: { pattern: ID },
+  // A reaction needs the emoji itself: symbols only, no letters, digits or spaces.
+  emoji: { pattern: "[^\\p{L}\\p{N}\\s]{1,16}" },
+  message: { maxChars: MAX_MESSAGE },
+  destination_reason: { maxChars: MAX_REASON },
+  reasoning: { maxChars: MAX_REASONING },
+} as const;
+
+/** A TwinDelivery from a leaked call's arguments as the data plane read them, or null. */
+export function twinDeliveryFromArgs(args: Record<string, string>): TwinDelivery | null {
+  const r = parseDelivery(args, true);
+  return "error" in r ? null : r.delivery;
+}
+
 interface StoppableAgent {
   createLoopConfig?: (opts?: unknown) => {
     shouldStopAfterTurn?: (ctx: unknown) => boolean | Promise<boolean>;

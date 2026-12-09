@@ -28,7 +28,6 @@ import { DetailCard, DetailEmptyState } from '../library/shared/primitives/Detai
 import { PersonPill } from '../library/shared/primitives/PersonPill';
 import { AddOrgMemberDialog } from './components/AddOrgMemberDialog';
 import { OrganizationSurfacesSection } from './components/OrganizationSurfacesSection';
-import { OrganizationServiceTokensSection } from './components/OrganizationServiceTokensSection';
 import { ADDABLE_ROLE_OPTIONS, isOrgRole, OWNER_ROLE_OPTION, orgRoleLabel } from './orgRoles';
 import {
   ORGANIZATION_TABS,
@@ -377,7 +376,6 @@ const OrganizationV2 = (): ReactElement => {
         ) : (
           <div className='flex w-full flex-col gap-3'>
             <OrganizationSurfacesSection orgId={orgId} canManage={canManage} />
-            <OrganizationServiceTokensSection orgId={orgId} canManage={canManage} />
           </div>
         )}
       </div>

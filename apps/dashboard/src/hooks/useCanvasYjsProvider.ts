@@ -2,18 +2,25 @@ import { useEffect, useRef, useMemo, useState, useCallback } from 'react';
 import * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import { createYjsProvider, EVENT_CONNECTION_STATUS, EVENT_LOCAL_CHANGES } from '@y-sweet/client';
+import { fromBase64 } from '@xyne/shared';
 import { DYNAMIC_HEADERS_CHANGED_EVENT } from '../services/clients/dynamicHeaders';
 import type { YSweetProvider } from '@y-sweet/client';
 import { toast } from 'sonner';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { canvasService, fetchTicketPerAttempt } from '../services/Canvas/canvasService';
-import type { YSweetAuthToken } from '../services/Canvas/canvasService';
+import { fetchTicketPerAttempt } from '../services/Canvas/canvasService';
 import { canvasPrefetchService } from '../services/Canvas/canvasPrefetchService';
 import { stopYjsProviderPermanently } from '../services/Canvas/yjsProviderTeardown';
-import { withFrameEncryption } from '../services/Canvas/encryptedWebSocket';
+import {
+  openCanvasSession,
+  withContentCipher,
+  type CanvasSession,
+} from '../services/Canvas/contentCipherSocket';
 import { logger, Event } from '../utils/logger';
 import { afterReturn, usePageCoverage } from './usePageCoverage';
+import { isCanvasMigrating } from '@xyne/shared/zero/mutators';
+import type { ReadonlyJSONValue } from '@rocicorp/zero';
+import type { CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
 
 const COLLABORATION_COLORS = [
   '#E57373',
@@ -57,10 +64,15 @@ export interface CanvasYjsProviderOptions {
   userName: string;
   userColor?: string;
   channelId?: string | undefined;
-  title?: string | undefined;
+  /** `canvases.content` of the row; undefined while it loads. */
+  rowContent?: CanvasStoredContent | ReadonlyJSONValue | undefined;
 }
 
 export interface CanvasYjsProviderState {
+  /** Canonical canvas id (a share link id resolves to it). */
+  docId: string;
+  /** The backend runs lazy migrations (from the `/canvas/open` reply). */
+  migrationEnabled: boolean;
   doc: Y.Doc;
   awareness: Awareness | null;
   provider: YSweetProvider | null;
@@ -75,11 +87,22 @@ export interface CanvasYjsProviderState {
 }
 
 export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasYjsProviderState {
-  const { canvasId, userId, userName, channelId, title } = options;
+  const { canvasId, userId, userName, channelId, rowContent } = options;
   const userColor = options.userColor ?? generateUserColor(userId);
+  const rowContentRef = useRef(rowContent);
+  rowContentRef.current = rowContent;
+  const legacySvOf = useCallback((): Uint8Array | undefined => {
+    const row = rowContentRef.current;
+    return isCanvasMigrating(row) ? fromBase64(row.legacySv) : undefined;
+  }, []);
 
   const prefetchedCanvas = useMemo(() => {
-    const canvas = canvasPrefetchService.consumePrefetchedCanvas(canvasId);
+    // A prefetched socket decrypts without the marker's state vector.
+    const row = rowContentRef.current;
+    const canvas =
+      row === undefined || isCanvasMigrating(row)
+        ? null
+        : canvasPrefetchService.consumePrefetchedCanvas(canvasId);
     if (canvas) {
       logger.info(Event.CANVAS_OPENED_FROM_PREFETCH, { canvasId });
     } else {
@@ -113,7 +136,9 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
   const localChangesTimerRef = useRef<NodeJS.Timeout | null>(null);
   const hasLocalChangesRef = useRef(false);
   const errorCountRef = useRef(0);
-  const latestAuthTokenRef = useRef<YSweetAuthToken | undefined>(undefined);
+  const latestSessionRef = useRef<CanvasSession | undefined>(undefined);
+  const unusedSessionRef = useRef<CanvasSession | null>(null);
+  const spentSessionRef = useRef<CanvasSession | null>(null);
   const permissionReadOnlyRef = useRef(false);
 
   const [collaborators, setCollaborators] = useState<CollaboratorInfo[]>([]);
@@ -194,21 +219,25 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
     };
   }, [awareness, userId, doc.clientID]);
 
+  // the key is fetched before the provider, for the offline cache. gcTime 0 drops the
+  // CryptoKeys with the canvas.
   const {
-    data: authTokenData,
+    data: session,
     error: authError,
     refetch,
-  } = useQuery<YSweetAuthToken>({
+  } = useQuery<CanvasSession>({
     queryKey: ['ysweet-auth', canvasId, channelId],
     queryFn: () =>
-      canvasService.getYSweetAuthToken({
+      openCanvasSession({
         docId: canvasId,
         ...(channelId ? { channelId } : {}),
-        ...(title ? { title } : {}),
       }),
+    initialData: () => prefetchedCanvas?.session,
     staleTime: 1000 * 60 * 50,
+    gcTime: 0,
     retry: 3,
   });
+  const authTokenData = session?.token;
 
   // Handle auth errors
   useEffect(() => {
@@ -245,7 +274,7 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
     }
   }, [authTokenData]);
 
-  latestAuthTokenRef.current = authTokenData;
+  latestSessionRef.current = session;
   // Derived, not effect-driven state: gate on token presence, not on
   // docId === canvasId — a legacy share-link canvas (viewAccessId/
   // editAccessId in the URL) legitimately gets back a canonical docId that
@@ -262,31 +291,29 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
     }
   }, [authTokenData]);
 
-  const getTicket = useCallback(async (): Promise<YSweetAuthToken> => {
+  const getTicket = useCallback(async (): Promise<CanvasSession> => {
+    const unused = unusedSessionRef.current;
+    unusedSessionRef.current = null;
+    if (unused) {
+      spentSessionRef.current = unused;
+      return unused;
+    }
     if (errorCountRef.current >= 5) {
       throw new Error('Authentication retry limit reached');
     }
     try {
-      const ticket = await canvasService.getYSweetTicket({
-        docId: canvasId,
-        ...(channelId ? { channelId } : {}),
-      });
-      permissionReadOnlyRef.current = ticket.authorization === 'read-only';
-      return ticket;
+      const next = await openCanvasSession(
+        {
+          docId: canvasId,
+          ...(channelId ? { channelId } : {}),
+        },
+        true,
+      );
+      permissionReadOnlyRef.current = next.token.authorization === 'read-only';
+      return next;
     } catch (error) {
-      // Access is gone: the metadata refetch fails too, and the authError effect stops the canvas.
+      // Access is gone: the open refetch fails too, and the authError effect stops the canvas.
       if (isAxiosError(error) && error.response?.status === 403) void refetch();
-      // Retrying gets the same answer: stop at the next error, with this toast in place of "Connection Issue".
-      if (
-        isAxiosError<{ code?: string }>(error) &&
-        error.response?.data?.code === 'SOCKET_KEY_UNAVAILABLE'
-      ) {
-        errorCountRef.current = 5;
-        lastNotificationStatusRef.current = 'error';
-        toast.error('Something went wrong', {
-          description: 'This canvas could not connect. Try again later.',
-        });
-      }
       throw error;
     }
   }, [canvasId, channelId, refetch]);
@@ -382,22 +409,26 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
         }
 
         stopYjsProviderPermanently(provider);
+        prefetchedCanvas.forget();
         providerRef.current = null;
         setAwareness(null);
       };
     }
 
-    if (!hasAuthToken || !latestAuthTokenRef.current) return;
-    const authTokenData = latestAuthTokenRef.current;
+    if (!hasAuthToken || !latestSessionRef.current) return;
+    const firstSession = latestSessionRef.current;
 
-    const actualDocId = authTokenData.docId || canvasId;
+    const actualDocId = firstSession.token.docId || canvasId;
 
     errorCountRef.current = 0;
     setConnectionFailed(false);
 
-    const encryption = withFrameEncryption(getTicket);
+    // The ticket that came with the key is used by the first attempt only (it expires in 30 s).
+    unusedSessionRef.current = firstSession === spentSessionRef.current ? null : firstSession;
+    const encryption = withContentCipher(getTicket, legacySvOf);
+    const offlineKey = firstSession.keys?.offline;
     const provider = createYjsProvider(doc, actualDocId, encryption.getAuthToken, {
-      offlineSupport: true,
+      ...(offlineKey ? { offlineSupport: { key: offlineKey } } : {}),
       warnOnClose: true,
       showDebuggerLink: false,
       connect: true,
@@ -493,10 +524,11 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
         stopYjsProviderPermanently(providerRef.current);
         providerRef.current = null;
       }
+      encryption.forget();
 
       setAwareness(null);
     };
-  }, [doc, canvasId, hasAuthToken, getTicket, reconnectNonce]);
+  }, [doc, canvasId, hasAuthToken, getTicket, legacySvOf, reconnectNonce]);
 
   const reconnect = useCallback((): void => {
     if (isReconnecting) return;
@@ -524,6 +556,8 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
   }, []);
 
   return {
+    docId: authTokenData?.docId || canvasId,
+    migrationEnabled: session?.migrationEnabled ?? false,
     doc,
     awareness,
     provider: providerRef.current,

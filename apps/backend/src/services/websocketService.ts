@@ -1,5 +1,6 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
-import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus, reveal, type UnreadableString } from '@xyne/shared';
+import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus } from '@xyne/shared';
+import { openForClient, type UnreadableString } from '@xyne/spec';
 import { Server as HttpServer } from 'http';
 
 import { redisService, ChatMessage, PresenceEvent, OrgMemberEvent, TicketCountsEvent, LabelUnreadCountsEvent, SdlcResourceChangedEvent } from './redisService';
@@ -28,10 +29,10 @@ import {
  * an UnreadableString a socket event carries (an ephemeral bot message, never stored) as the
  * value it holds, right before the event is published. It goes through Redis to the sockets,
  * where emitPerRecipient re-encrypts storage ciphertext for each recipient's transit key.
- * scripts/validate-unreadable-boundaries.sh lists this file.
+ * Opened at door 3 (openForClient, @xyne/spec).
  */
 export function openForSocket(value: UnreadableString): string {
-  return reveal(value);
+  return openForClient(value);
 }
 
 

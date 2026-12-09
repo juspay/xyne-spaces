@@ -85,9 +85,14 @@ export interface NotionCollectResult {
   warnings: string[];
   failures: NotionCollectFailure[];
   manifest: NotionManifest;
+  /**
+   * Pages whose comments Notion refused (404) — the token can only view them; it returns comments only
+   * where it can comment or more. Null when comments weren't read at all, so nothing can be told.
+   */
+  commentsDenied: Set<string> | null;
 }
 
-/** Where the collector gets its access token. A plain string never changes (integration tokens). */
+/** Where the collector gets its access token. A plain string never changes (personal access tokens). */
 export interface NotionTokenSource {
   /** The current access token — refreshed first if it's known to expire within a few minutes. */
   get(): Promise<string>;
@@ -112,6 +117,7 @@ export class NotionApiCollector {
   private readonly failures: NotionCollectFailure[] = [];
   private files = 0;
   private commentsUnavailable = false;
+  private commentsDenied = new Set<string>();
   private readonly commentsByPage = new Map<string, NotionComment[]>();
 
   constructor(private readonly auth: string | NotionTokenSource) {}
@@ -119,7 +125,7 @@ export class NotionApiCollector {
   // -------------------------------------------------------------------------------------------
   // HTTP
   // -------------------------------------------------------------------------------------------
-  private async request(method: 'GET' | 'POST', pathname: string, body?: unknown): Promise<Json> {
+  private async request(method: 'GET' | 'POST' | 'PATCH', pathname: string, body?: unknown): Promise<Json> {
     if (this.authError) throw this.authError;
     let refreshed = false;
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -173,16 +179,67 @@ export class NotionApiCollector {
     return out;
   }
 
-  /** Who the token belongs to (bot) — used to verify the token before a long run. */
-  async whoAmI(): Promise<{ name: string; workspace?: string }> {
+  /**
+   * Who the token belongs to — checked before a long run. A personal access token's bot is owned by
+   * the person who created it (`bot.owner.user`); an integration token's by the workspace.
+   */
+  async whoAmI(): Promise<{ name: string; workspace?: string; workspaceId?: string; personal: boolean; ownerId?: string; ownerEmail?: string }> {
     const me = await this.request('GET', '/users/me');
-    return { name: me.name ?? 'integration', workspace: me.bot?.workspace_name };
+    const owner = me.bot?.owner;
+    const personal = owner?.type === 'user' && Boolean(owner.user?.id);
+    let ownerEmail: string | undefined = owner?.user?.person?.email;
+    if (personal && !ownerEmail) {
+      ownerEmail = (await this.request('GET', `/users/${owner.user.id}`).catch(() => undefined))?.person?.email;
+    }
+    return { name: me.name ?? 'token', workspace: me.bot?.workspace_name, workspaceId: me.bot?.workspace_id ? bare(me.bot.workspace_id) : undefined, personal, ownerId: personal ? bare(owner.user.id) : undefined, ownerEmail: ownerEmail?.toLowerCase() };
   }
 
   // -------------------------------------------------------------------------------------------
   // Collect
   // -------------------------------------------------------------------------------------------
-  async collect(onProgress?: (msg: string) => void): Promise<NotionCollectResult> {
+  /** The ids of every page and database this token can read (no content). OAuth: the pages the user has full access to. */
+  async accessibleIds(): Promise<Set<string>> {
+    const results = await this.paginate('POST', '/search', {});
+    return new Set(results.filter(r => !r.archived && !r.in_trash).map(r => bare(r.id)));
+  }
+
+  /** Whether this token can open the page (or database) — OAuth: it was shared with the app, i.e. full access. */
+  async canRead(id: string, kind: 'page' | 'database'): Promise<boolean> {
+    try {
+      await this.request('GET', `/${kind === 'database' ? 'databases' : 'pages'}/${id}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Everyone in the Notion workspace, with emails (OAuth can list them; a personal access token can't). */
+  async workspaceUsers(): Promise<NotionUser[]> {
+    try {
+      return (await this.paginate('GET', '/users'))
+        .filter(u => u.type === 'person')
+        .map(u => ({ id: bare(u.id), name: u.name ?? 'Unknown', email: u.person?.email?.toLowerCase() }));
+    } catch (error) {
+      throw new Error(`Notion didn't list the workspace's people, so page owners can't be matched: ${errorText(error)}`);
+    }
+  }
+
+  /**
+   * Whether this token may edit the page (or database): a write that changes nothing (`in_trash: false`
+   * on a page that isn't in the trash). Notion still records it as an edit by the token's owner.
+   * Any refusal or error counts as "can't edit".
+   */
+  async canEdit(id: string, kind: 'page' | 'database'): Promise<boolean> {
+    try {
+      await this.request('PATCH', `/${kind === 'database' ? 'databases' : 'pages'}/${id}`, { in_trash: false });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** `users`: the workspace's people, from the OAuth connection (a personal access token can't list them). */
+  async collect(onProgress: (msg: string) => void, users: NotionUser[]): Promise<NotionCollectResult> {
     const results = await this.paginate('POST', '/search', {});
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notion-api-'));
     const items = new Map<string, Item>();
@@ -208,8 +265,8 @@ export class NotionApiCollector {
       }
     }
     for (const id of skipped) items.delete(id);
-    if (skipped.size) onProgress?.(`Skipped Notion's People directory (${skipped.size - 1} member rows)`);
-    onProgress?.(`Found ${[...items.values()].filter(i => i.kind === 'page').length} pages, ${[...items.values()].filter(i => i.kind === 'database').length} databases`);
+    if (skipped.size) onProgress(`Skipped Notion's People directory (${skipped.size - 1} member rows)`);
+    onProgress(`Found ${[...items.values()].filter(i => i.kind === 'page').length} pages, ${[...items.values()].filter(i => i.kind === 'database').length} databases`);
 
     // Lay out paths: "<Title> <id>" nested under the parent's folder.
     const relBase = new Map<string, string>();
@@ -275,10 +332,9 @@ export class NotionApiCollector {
       }
       await this.stopIfAuthLost(dir);
       done++;
-      onProgress?.(`Collected ${done}/${queue.length}: ${item.title}`);
+      onProgress(`Collected ${done}/${queue.length}: ${item.title}`);
     }
 
-    const users = await this.listUsers();
     await this.stopIfAuthLost(dir);
 
     const manifest: NotionManifest = {
@@ -305,6 +361,7 @@ export class NotionApiCollector {
       warnings: this.warnings,
       failures: this.failures,
       manifest,
+      commentsDenied: this.commentsUnavailable ? null : this.commentsDenied,
     };
   }
 
@@ -325,7 +382,13 @@ export class NotionApiCollector {
         const message = error instanceof Error ? error.message : String(error);
         if (/\b403\b|restricted_resource|insufficient/i.test(message)) {
           this.commentsUnavailable = true;
-          this.failures.push({ what: 'comments', title: 'All pages', reason: 'Comments were not imported: turn on "Read comments" for the Notion integration and run again.' });
+          this.failures.push({ what: 'comments', title: 'All pages', reason: 'Comments were not imported: Notion refused to return them for this token.' });
+          return;
+        }
+        // View-only page: Notion's API hides its comments (404) though the app shows them. Not a failure —
+        // they come in when someone who can comment imports it.
+        if (target.id === pageId && /\b404\b|object_not_found/.test(message)) {
+          this.commentsDenied.add(pageId);
           return;
         }
         this.failures.push({ what: 'comments', title: page.title, reason: message, pageId });
@@ -347,24 +410,11 @@ export class NotionApiCollector {
     if (out.length) this.commentsByPage.set(pageId, out);
   }
 
-  /** Workspace people with emails (needs the "read user information including emails" capability). */
   /** Per-page errors are caught and noted, but a lost token must end the whole collect. */
   private async stopIfAuthLost(dir: string): Promise<void> {
     if (!this.authError) return;
     await fs.rm(dir, { recursive: true, force: true });
     throw this.authError;
-  }
-
-  private async listUsers(): Promise<NotionUser[]> {
-    try {
-      const users = await this.paginate('GET', '/users');
-      return users
-        .filter(u => u.type === 'person')
-        .map(u => ({ id: bare(u.id), name: u.name ?? 'Unknown', email: u.person?.email?.toLowerCase() }));
-    } catch (error) {
-      this.failures.push({ what: 'users', title: 'Notion users', reason: `Owners won't be mapped: ${errorText(error)}` });
-      return [];
-    }
   }
 
   /** Page/database parent → the nearest page or database id we can see (walks up through blocks). */
@@ -450,7 +500,7 @@ export class NotionApiCollector {
         const sourceId = v.synced_from?.block_id;
         if (!sourceId) return this.childrenOf(block, ctx, depth);
         try { return await this.renderChildren(bare(sourceId), ctx, depth); }
-        catch { this.warnings.push(`Synced block source ${sourceId} is not shared with the integration`); return ''; }
+        catch { this.warnings.push(`Synced block source ${sourceId} isn't visible to your token`); return ''; }
       }
       case 'child_page':
       case 'child_database': {
@@ -460,7 +510,7 @@ export class NotionApiCollector {
         const title = block.type === 'child_page' ? v.title : v.title || 'Database';
         if (!known && block.type === 'child_database') {
           // Linked database views point at a database elsewhere; if that one isn't shared we can't read it.
-          this.warnings.push(`A database view ("${v.title || 'linked view'}") points to a database not shared with the integration`);
+          this.warnings.push(`A database view ("${v.title || 'linked view'}") points to a database your token can't see`);
           return `> 🗂️ Notion database view${v.title ? ` "${v.title}"` : ''} — its source database wasn't shared with the import, so it wasn't migrated.\n\n`;
         }
         return `[${mdText(title)}](${notionRef(id)})\n\n`;

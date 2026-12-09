@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { botCatalog } from '@/bots/unified/index.js';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';

@@ -6,6 +6,7 @@ import { jwtService, type JwtPayload } from '../services/jwtService';
 import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE } from '../services/accessTokenService';
 import { authSessionService } from '../services/authSessionService';
 import { decryptRequestBodyMiddleware } from './decryptionMiddleware';
+import { bearerToken, isSessionJwt } from './bearerToken';
 import { db } from '@/database/client';
 import '../types/express';
 import { config } from '@/config/env';
@@ -69,16 +70,38 @@ export class AuthMiddleware {
   }
 
   /**
-   * The only authentication for user routes. Reads the JWT from the `xyne_ws_<workspaceId>_token`
+   * The authentication for user routes. Reads the JWT from the `xyne_ws_<workspaceId>_token`
    * cookie (workspace from `x-workspace-id`, else `xyne_last_workspace`); an Authorization header
    * is never read. The user and org member are re-checked on every request.
    */
   authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    await this.authenticateSession(req, res, next, false);
+  };
+
+  /**
+   * `authenticate`, also taking the session JWT from `Authorization: Bearer <token>`: for the
+   * SDK API (`/api/sdk`), whose browser clients cannot send a cookie header. A Bearer that is a
+   * session JWT is used instead of the cookie; its workspace is the token's own, and an
+   * `x-workspace-id` that names another is refused. Any other Bearer is ignored, and the cookie
+   * authenticates. Every other check is `authenticate`'s.
+   */
+  authenticateWithBearer = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    await this.authenticateSession(req, res, next, true);
+  };
+
+  private async authenticateSession(req: Request, res: Response, next: NextFunction, allowBearer: boolean): Promise<void> {
     const logPrefix = `[AUTH] [${req.method} ${req.path}]`;
-    const workspaceId = (req.headers['x-workspace-id'] as string) || req.cookies?.[LAST_WORKSPACE_COOKIE];
+    // Only a Bearer that is a session JWT stands in for the cookie. Anything else (an app's bot
+    // token, a gateway's own token) is not the session: the cookie answers, as it did before
+    // Bearer sessions. A session JWT that fails (expired, revoked) is refused as itself, never
+    // swapped for the cookie, which may be another session.
+    const header = allowBearer ? bearerToken(req) : undefined;
+    const bearer = header && isSessionJwt(header) ? header : undefined;
+    const workspaceHeader = req.headers['x-workspace-id'] as string | undefined;
+    let workspaceId = bearer ? workspaceHeader : workspaceHeader || req.cookies?.[LAST_WORKSPACE_COOKIE];
 
     try {
-      const token = workspaceId ? req.cookies?.[workspaceTokenCookieName(workspaceId)] : undefined;
+      const token = bearer ?? (workspaceId ? req.cookies?.[workspaceTokenCookieName(workspaceId)] : undefined);
       if (typeof token !== 'string' || !token) {
         logger.info(`${logPrefix} No token`, { workspaceId });
         this.reject(res, 'TOKEN_MISSING', 'Session token is missing');
@@ -98,6 +121,9 @@ export class AuthMiddleware {
         this.reject(res, code, code === 'TOKEN_EXPIRED' ? 'Token expired; refresh the session' : 'Token verification failed');
         return;
       }
+
+      // A Bearer carries its own workspace: one token, nothing to choose between.
+      if (bearer && !workspaceId) workspaceId = payload.workspaceId;
 
       if (!payload.sub || !payload.workspaceId || !payload.memberId || payload.workspaceId !== workspaceId) {
         logger.warn(`${logPrefix} Token claims do not match the request`, {
@@ -204,7 +230,7 @@ export class AuthMiddleware {
         message: 'Internal server error during authentication',
       });
     }
-  };
+  }
 
   private setCohortCookie(req: Request, res: Response, userId: string): void {
     const cohort = String(createHash('sha256').update(userId).digest().readUInt32BE(0) % 100);

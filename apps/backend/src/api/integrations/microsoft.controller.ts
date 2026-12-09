@@ -4,7 +4,8 @@
  */
 
 import crypto from 'crypto';
-import { api, WorkspaceRole } from '@xyne/shared';
+import { WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import {
   microsoftDeskService,

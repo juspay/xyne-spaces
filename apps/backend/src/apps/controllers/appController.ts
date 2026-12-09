@@ -13,7 +13,7 @@ export class AppController {
 
   /**
    * Upload profile picture for bot user
-   * POST /api/apps/upload-picture/:appId
+   * POST /api/app-management/upload-picture/:appId
    */
   uploadBotPicture = async (req: Request, res: Response): Promise<void> => {
     try {

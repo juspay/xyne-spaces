@@ -1,3 +1,5 @@
+import type { User } from '../machines/authMachine';
+
 export interface ElectronAuthData {
   workspaces: { id: string; name: string; role: string }[];
   email: string;
@@ -8,6 +10,12 @@ export interface ElectronAuthData {
   publicEmailDomainError?: string;
   enterpriseJoinOrgName?: string;
   enterpriseJoinWorkspaces?: string;
+  /** Present when the exchange already signed the user in (single workspace). */
+  user?: User;
+  isNewUser?: boolean;
+  selfDmChannelId?: string | null;
+  landingChannelId?: string | null;
+  accessTokenExpiresAt?: number;
 }
 
 export const isElectron = (): boolean => {

@@ -1,5 +1,5 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
 import { rawQuery } from './base';
+import type { Db, DbTx } from '@/database/db';
 
 /**
  * Relocated from zero/server.ts's custom-query endpoint. The ZQL compiler emits arbitrary SQL
@@ -8,7 +8,7 @@ import { rawQuery } from './base';
  * ACL extension. Text and values are passed through unchanged.
  */
 export function runCompiledZqlSql(
-  client: PrismaClient | Prisma.TransactionClient,
+  client: Db | DbTx,
   text: string,
   values: readonly unknown[],
 ): Promise<unknown> {

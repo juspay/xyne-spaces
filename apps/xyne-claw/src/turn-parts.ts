@@ -74,20 +74,14 @@ export class TurnParts {
 
   /**
    * Make the timeline end in the answer that is actually delivered. The
-   * delivered text is not always the model's last streamed text: citations are
-   * sanitized, a `submit-response` tool may carry the answer, an empty reply is
-   * rescued from pending responses. Text parts get the same `sanitize`; when
-   * the trailing text is not the end of the delivered answer, it becomes a
-   * superseded draft and the delivered answer is appended as the final part.
+   * delivered text is not always the model's last streamed text: a
+   * `submit-response` tool may carry the answer, an empty reply is rescued from
+   * pending responses. When the trailing text is not the end of the delivered
+   * answer, it becomes a superseded draft and the delivered answer is appended
+   * as the final part.
    */
-  static alignFinalAnswer(
-    parts: TurnPart[],
-    finalText: string,
-    sanitize: (text: string) => string = (text) => text,
-  ): TurnPart[] {
-    const out = parts.map((part) =>
-      part.type === "text" && !part.superseded ? { ...part, text: sanitize(part.text) } : { ...part },
-    );
+  static alignFinalAnswer(parts: TurnPart[], finalText: string): TurnPart[] {
+    const out = parts.map((part) => ({ ...part }));
     let start = out.length;
     while (start > 0 && out[start - 1]!.type === "text") start--;
     const trailing = out.slice(start).filter((part) => part.type === "text" && !part.superseded);

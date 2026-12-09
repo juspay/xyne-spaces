@@ -1,22 +1,23 @@
 import { type Prisma, type RecurringCallSeries } from '@prisma/client';
 import type { RecurringCallSeriesStatus } from '@xyne/shared';
 import { DatabaseClient } from '../client';
+import type { DbTx } from '@/database/db';
 
 export class RecurringCallSeriesRepository {
-  private client(tx?: Prisma.TransactionClient) {
+  private client(tx?: DbTx) {
     return tx ?? DatabaseClient.getInstance();
   }
 
   async create(
     data: Prisma.RecurringCallSeriesUncheckedCreateInput,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<RecurringCallSeries> {
     return this.client(tx).recurringCallSeries.create({ data });
   }
 
   async findById(
     seriesId: string,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<RecurringCallSeries | null> {
     return this.client(tx).recurringCallSeries.findUnique({
       where: { id: seriesId },
@@ -26,7 +27,7 @@ export class RecurringCallSeriesRepository {
   async update(
     seriesId: string,
     data: Prisma.RecurringCallSeriesUncheckedUpdateInput,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<RecurringCallSeries> {
     return this.client(tx).recurringCallSeries.update({
       where: { id: seriesId },

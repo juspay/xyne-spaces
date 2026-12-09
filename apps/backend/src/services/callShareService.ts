@@ -1,4 +1,3 @@
-import { type Call, type Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { isRecording, shareEntityTypeFor } from '@/utils/callTypeUtils';
@@ -9,6 +8,7 @@ import {
   strongestRecordingAccess,
   type RecordingAccessLevel,
 } from '@xyne/shared';
+import type { DbCall, DbTx } from '@/database/db';
 
 /**
  * A user's resolved standing on a call, strongest first: `owner` is the
@@ -77,7 +77,7 @@ export class CallShareService {
     userId: string,
     workspaceId: string,
     required: CallAccessLevel,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<boolean> {
     if (call.workspaceId !== workspaceId) return false;
     // `owner` outranks every threshold, so the creator never needs a lookup.
@@ -114,7 +114,7 @@ export class CallShareService {
     call: AccessResolvableCall,
     userId: string,
     workspaceId: string,
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<Array<{ entityUserAccess: string }>> {
     const client = tx ?? db;
     const [groupMappings, channelParticipations] = await Promise.all([
@@ -136,7 +136,7 @@ export class CallShareService {
   }
 
   /** Who may play or download a call's recording files. */
-  async canViewRecordings(call: Call, userId: string): Promise<boolean> {
+  async canViewRecordings(call: DbCall, userId: string): Promise<boolean> {
     if (isRecording(call) && (await this.hasAtLeast(call, userId, call.workspaceId, 'view')))
       return true;
     return this.isCallAudience(call, userId);

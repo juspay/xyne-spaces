@@ -22,6 +22,7 @@ import {
   TicketExportActivity,
 } from '@/services/ticketReportXlsxBuilder';
 import { logger } from '@/utils/logger';
+import type { DbTicket } from '@/database/db';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -35,7 +36,7 @@ const ticketExportInclude = {
   tags: true,
 } satisfies Prisma.TicketInclude;
 
-type RawExportTicket = Prisma.TicketGetPayload<{ include: typeof ticketExportInclude }>;
+type RawExportTicket = DbTicket<{ include: typeof ticketExportInclude }>;
 
 function formatFileStamp(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');

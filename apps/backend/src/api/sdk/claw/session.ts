@@ -13,6 +13,7 @@
 
 import type { Request } from 'express';
 import { isGuestToken } from '@/apps/core/guestToken';
+import { bearerToken } from '@/middleware/bearerToken';
 import { SdkApiError } from '../errors';
 
 export interface ClawSession {
@@ -21,39 +22,33 @@ export interface ClawSession {
   readonly workspaceId: string;
 }
 
-function bearer(req: Request): string | undefined {
-  const header = req.headers.authorization;
-  if (!header?.startsWith('Bearer ')) return undefined;
-  const token = header.slice('Bearer '.length).trim();
-  return token || undefined;
-}
-
 /**
- * The caller's session as a claw-auth cookie.
- *
- * Read after `authMiddleware.authenticate`, which prefers the Bearer header and
- * otherwise the workspace cookie (refreshing it in place when it had expired),
- * so the token found here is the one that just authenticated the request.
+ * The caller's session as a claw-auth cookie, built from the token the login verified
+ * (`req.authToken`: a session Bearer, or else the workspace cookie). Never the request's own
+ * Cookie header, which can belong to another session than the one that authenticated.
  */
 export function clawSession(req: Request): ClawSession {
   const user = req.user;
   if (!user) throw new SdkApiError('unauthenticated', 'Missing authenticated principal.');
 
-  const header = bearer(req);
+  const header = bearerToken(req);
   // An app guest is a Spaces identity scoped to one app, not a Claw user.
   if (header && isGuestToken(header)) {
     throw new SdkApiError('forbidden', 'Claw is not available to app guest sessions.');
   }
 
-  const workspaceId = user.workspaceId;
-  const cookies = req.cookies as Record<string, string | undefined> | undefined;
-  const token = header ?? cookies?.[`xyne_ws_${workspaceId}_token`];
-  if (!token || !workspaceId) {
-    throw new SdkApiError('unauthenticated', 'No Spaces session to act as.');
-  }
+  const cookie = sessionCookie(req);
+  if (!cookie) throw new SdkApiError('unauthenticated', 'No Spaces session to act as.');
+  return { cookie, workspaceId: user.workspaceId };
+}
 
-  return {
-    cookie: `xyne_last_workspace=${workspaceId}; xyne_ws_${workspaceId}_token=${token}`,
-    workspaceId,
-  };
+/**
+ * The cookie claw-auth reads a Spaces session from, for the session the login verified
+ * (`req.authToken`, in its own workspace), or undefined when the caller has none (an app guest).
+ */
+export function sessionCookie(req: Request): string | undefined {
+  const workspaceId = req.user?.workspaceId;
+  const token = req.authToken;
+  if (!token || !workspaceId) return undefined;
+  return `xyne_last_workspace=${workspaceId}; xyne_ws_${workspaceId}_token=${token}`;
 }

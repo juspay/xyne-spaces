@@ -1,10 +1,10 @@
 import { CONFIG } from "../config.js";
 import { errMsg } from "./errors.js";
-import { expandSpacesMentions, resolveUnboundMentions } from "./mention-transform.js";
-import { buildSpacesMentionLookupsDb } from "./mention-lookups.js";
+import { expandSpacesMentions } from "./mention-transform.js";
 import { createLogger } from "../logger.js";
 import { resolveTwinReplyTarget } from "./twin-reply-target.js";
 import { twinDeliveryParts } from "xyne-claw-shared";
+import { serviceAuthHeaders } from "./service-assertion.js";
 
 const log = createLogger("twin-delivery");
 
@@ -75,11 +75,12 @@ export type TwinDeliveryResult =
     }
   | { ok: false; error: string };
 
-/** POST a JSON body to a Spaces S2S route (30s timeout). */
+/** POST a JSON body to a Spaces internal route as claw-auth (service assertion, 30s timeout). */
 export function spacesInternalPost(path: string, body: unknown): Promise<Response> {
-  return fetch(`${CONFIG.spacesInternalUrl}${path}`, {
+  const url = `${CONFIG.spacesInternalUrl}${path}`;
+  return fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-s2s-key": process.env["INTERNAL_S2S_KEY"] ?? "" },
+    headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url) },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
   });
@@ -147,22 +148,10 @@ export async function executeTwinApprovalDelivery(
         destinationConversationId: ctx.destinationConversationId,
       });
     }
-    // Resolve bare `@Name` / `@email` shorthand in the Twin's reply into real,
-    // notifying Spaces mentions BEFORE posting. Every other result-posting path
-    // (webhook, scheduled-jobs, attachments, app-tools) already runs this step;
-    // twin delivery historically ran only the sync expander, so an approved
-    // reply containing a plain `@Anurag Dwivedi` never became a clickable,
-    // notifying mention. Post-as-user is S2S (no user JWT), so resolve via the
-    // Spaces DB scoped to the delivery workspace. Fail-open: on any error, post
-    // the text unchanged so the reply still goes out.
+    // Bracketed mentions (`@Name[userId]`) become real ones below. Bare `@Name` shorthand stays
+    // text: the reply is posted as the user over S2S, with no agent bot to look names up as, and
+    // Spaces answers directory questions only as a bot in its own workspace.
     let markdownText = finalContent;
-    try {
-      markdownText = await resolveUnboundMentions(finalContent, buildSpacesMentionLookupsDb(ctx.workspaceId));
-    } catch (err) {
-      log.warn(
-        `[twin-delivery] mention resolution failed — posting raw: ${errMsg(err)}`,
-      );
-    }
     markdownText = expandSpacesMentions(markdownText);
 
     const postRes = await spacesInternalPost("/api/internal/postAsUser", {

@@ -308,6 +308,19 @@ const envSchema = Joi.object({
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
+  // Canvas content encryption: new canvases get a key in the encryption service, and Y-Sweet
+  // holds their letters and values encrypted. Needs transit encryption.
+  // all or nothing: a canvas key needs the transit lane, the workspace canvas DEK and its provisioning.
+  CANVAS_CONTENT_ENCRYPTION_ENABLED: Joi.boolean()
+    .default(false)
+    .when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ZERO_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
+    .when('ENC_WORKSPACE_PROVISION', { is: false, then: Joi.valid(false) })
+    .messages({
+      'any.only':
+        'CANVAS_CONTENT_ENCRYPTION_ENABLED needs API_CLIENT_ENCRYPTION_ENABLED, ZERO_CLIENT_ENCRYPTION_ENABLED, ENABLE_DB_ENCRYPTION and ENC_WORKSPACE_PROVISION all true',
+    }),
   // LiteLLM Configuration for AI Agents
   LITELLM_BASE_URL: Joi.string().default(''),
   LITELLM_API_KEY: Joi.string().allow('').default(''),
@@ -596,7 +609,18 @@ const envSchema = Joi.object({
   // Off on a stack with no Claw (no claw-auth to ask): every installed app is then an APP, never an AGENT.
   XYNE_CLAW_ENABLED: Joi.boolean().default(true),
   XYNE_CLAW_URL: Joi.string().uri().default('http://localhost:3002'),
-  XYNE_CLAW_S2S_KEY: Joi.string().allow('').default(''),
+  // Xyne Colleague, the voice agent in calls (python-agent colleague_main.py): the LiveKit agent name
+  // its workers register under; every call dispatches it (liveKitService.dispatchColleagueForCall). Unset: off.
+  XYNE_COLLEAGUE_AGENT_NAME: Joi.string().allow('').default(''),
+  // EC P-256 private key (PKCS#8 PEM) that signs Spaces→claw-auth delegation tokens
+  // (services/clawDelegationToken.ts). claw-auth holds the public key.
+  CLAW_DELEGATION_PRIVATE_KEY: Joi.string().allow('').default(''),
+  // The shared key of the non-Claw internal routes (validateS2SKey); Claw services sign instead.
+  INTERNAL_S2S_KEY: Joi.string().allow('').default(''),
+  CLAW_DELEGATION_KEY_ID: Joi.string().allow('').default('spaces-1'),
+  // claw-auth's public keys for its service assertions: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  CLAW_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
+  CLAW_RUNTIME_PUBLIC_KEYS: Joi.string().allow('').default(''),
   XYNE_CLAW_AUTH_URL: Joi.string().uri().default('http://localhost:3003'),
   XYNE_CLAW_WEBHOOK_URL: Joi.string().uri().default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION: Joi.string()
@@ -604,8 +628,6 @@ const envSchema = Joi.object({
     .default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_CALLBACK_URL: Joi.string().allow('').default('http://localhost:3001'),
   ASK_AI_VERSION: Joi.string().valid('v1', 'v2').default('v2'),
-  // Internal S2S key for service-to-service communication
-  INTERNAL_S2S_KEY: Joi.string().allow('').default(''),
   // Stringified JSON mapping external webhook hosts to in-cluster pod base URLs.
   // e.g. {"claw.example.com":"http://claw-auth.svc.cluster.local:3003"}
   INTERNAL_APP_HOST_MAP: Joi.string().allow('').default(''),
@@ -641,6 +663,15 @@ const envSchema = Joi.object({
   // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
   // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
   DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
+  // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
+  // mints for an agent run (empty: none is minted); the encryption service verifies it with the same
+  // secret when it opens a call's envelope. It is valid for CLAW_USER_JWT_TTL_SECONDS (15 minutes
+  // by default), without refresh. Each call's envelope (encrypted to Claw's latest pinned key in the
+  // encryption service's PROXY_CLAW_CLIENT_KEYS) carries when it was made, and is refused once older
+  // than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.
+  CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
+  CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(900),
+  CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
@@ -1146,7 +1177,6 @@ export const config = {
   aiProvisioning: {
     xyneClawAuthInternalUrl: envVars.XYNE_CLAW_AUTH_INTERNAL_URL as string,
     enableUserProvisioning: envVars.ENABLE_USER_AI_PROVISIONING as boolean,
-    s2sKey: envVars.XYNE_CLAW_S2S_KEY as string,
     queueAttempts: envVars.AI_PROVISIONING_QUEUE_ATTEMPTS as number,
     queueBackoffMs: envVars.AI_PROVISIONING_QUEUE_BACKOFF_MS as number,
     requestTimeoutMs: envVars.AI_PROVISIONING_REQUEST_TIMEOUT_MS as number,
@@ -1257,6 +1287,7 @@ export const config = {
     url: envVars.Y_SWEET_URL,
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
+    contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },
   entityExtraction: {
     enabled: envVars.ENABLE_ENTITY_EXTRACTION,
@@ -1532,6 +1563,9 @@ export const config = {
     fromName: envVars.EMAIL_FROM_NAME as string,
     proxyUrl: (envVars.EMAIL_PROXY_URL as string).trim(),
   },
+  xyneColleague: {
+    agentName: envVars.XYNE_COLLEAGUE_AGENT_NAME as string,
+  },
   microsoftGraph: {
     baseUrl: envVars.MICROSOFT_GRAPH_BASE_URL as string,
     clientStateBackfillEnabled: envVars.MICROSOFT_GRAPH_CLIENT_STATE_BACKFILL_ENABLED as boolean,
@@ -1539,7 +1573,10 @@ export const config = {
   xyneClaw: {
     enabled: envVars.XYNE_CLAW_ENABLED as boolean,
     url: envVars.XYNE_CLAW_URL as string,
-    s2sKey: envVars.XYNE_CLAW_S2S_KEY as string,
+    delegationPrivateKey: envVars.CLAW_DELEGATION_PRIVATE_KEY as string,
+    delegationKeyId: envVars.CLAW_DELEGATION_KEY_ID as string,
+    servicePublicKeys: envVars.CLAW_SERVICE_PUBLIC_KEYS as string,
+    runtimePublicKeys: envVars.CLAW_RUNTIME_PUBLIC_KEYS as string,
     authUrl: envVars.XYNE_CLAW_AUTH_URL as string,
     webhookUrl: envVars.XYNE_CLAW_WEBHOOK_URL as string,
     clawAuthCallbackUrlAutomation: envVars.XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION as string,
@@ -1593,6 +1630,11 @@ export const config = {
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
     deskGatewayEnabled: envVars.DESK_GATEWAY_ENABLED as boolean,
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
+  },
+  clawUser: {
+    jwtSecret: envVars.CLAW_USER_JWT_SECRET as string,
+    jwtTtlSeconds: envVars.CLAW_USER_JWT_TTL_SECONDS as number,
+    requestMaxAgeSeconds: envVars.CLAW_USER_REQUEST_MAX_AGE_SECONDS as number,
   },
   emailFetch: {
     batchSize: envVars.EMAIL_FETCH_BATCH_SIZE as number,

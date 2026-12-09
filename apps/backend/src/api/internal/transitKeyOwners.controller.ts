@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { ContractError, controller, type CheckInput } from '@/framework/api';
 import { authSessionService } from '@/services/authSessionService';

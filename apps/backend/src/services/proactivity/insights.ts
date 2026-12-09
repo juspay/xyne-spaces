@@ -1,6 +1,5 @@
 import type { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
-import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 
 /**
  * What Administration → Agent activity reads, and the "why did or didn't it answer this
@@ -72,9 +71,8 @@ export async function workspaceDecisions(filter: DecisionFilter) {
     }),
   ]);
   const channelName = new Map(channels.map((c) => [c.id, c.name]));
-  const text = new Map(
-    messages.map((m) => [m.messageId, extractPlainTextFromHtml(m.content).slice(0, 200)])
-  );
+  // The content is sealed: it goes out as stored (the page shows it), not cut to plain text here.
+  const text = new Map(messages.map((m) => [m.messageId, m.content]));
   return rows.map((row) => ({
     ...row,
     channelName: channelName.get(row.channelId) ?? null,
@@ -141,7 +139,8 @@ export async function messageTrace(messageId: string) {
   return {
     message: message && {
       messageId: message.messageId,
-      text: extractPlainTextFromHtml(message.content),
+      // Sealed: sent as stored.
+      text: message.content,
       senderName: message.sender?.displayName || message.sender?.name || null,
       channelId: message.conversation?.channelId ?? null,
       channelName: message.conversation?.channel?.name ?? null,
@@ -153,7 +152,7 @@ export async function messageTrace(messageId: string) {
         .filter((m) => decision.messageIds.includes(m.messageId))
         .map((m) => ({
           messageId: m.messageId,
-          text: extractPlainTextFromHtml(m.content),
+          text: m.content,
           createdAt: m.createdAt,
         })),
       xorCalls: calls

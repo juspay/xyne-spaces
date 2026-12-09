@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 import fluentLogger from 'fluent-logger';
 import type { Socket } from 'net';
 import { config } from '@/config/env';
+import { redactUnreadable } from '@xyne/spec';
 
 export interface LogContext {
   requestId?: string;
@@ -165,8 +166,17 @@ function decycle(value: unknown, ancestors: unknown[]): unknown {
 
 const sanitizeForFluent = winston.format((info) => decycle(info, []) as winston.Logform.TransformableInfo);
 
+// An UnreadableString throws when serialized; in a log entry it is written as "<redacted>".
+// First, so no later step (error serializing, JSON, msgpack) ever meets one.
+const redactUnreadableValues = winston.format((info) => {
+  const record = info as Record<string | symbol, unknown>;
+  for (const key of Reflect.ownKeys(record)) record[key] = redactUnreadable(record[key]);
+  return info;
+});
+
 // Runs once at call time, before winston-transport's per-transport clone drops Error fields.
 const sharedFormat = winston.format.combine(
+  redactUnreadableValues(),
   winston.format.timestamp(),
   winston.format.errors({ stack: true }),
   normalizeErrors(),
@@ -271,7 +281,9 @@ export const logger = winston.createLogger({
 
 const originalError = logger.error.bind(logger) as (...args: unknown[]) => winston.Logger;
 
-const captureErrorLog = (...args: unknown[]): winston.Logger => {
+const captureErrorLog = (...rawArgs: unknown[]): winston.Logger => {
+  // String(args[0]) below would throw on an UnreadableString.
+  const args = rawArgs.map((arg) => redactUnreadable(arg));
   if (!args.some((arg) => findError(arg))) {
     const message = typeof args[0] === 'string' ? args[0] : String(args[0]);
     const callSiteError = new Error(message);

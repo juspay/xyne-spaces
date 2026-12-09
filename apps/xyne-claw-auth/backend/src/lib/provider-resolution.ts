@@ -85,18 +85,18 @@ export async function resolveProvidersForDispatch(
 
   const providerConfigs: Record<string, ProviderConfig> = {};
   const providerScope: Record<string, "user" | "agent"> = {};
-  const addConfigs = (rows: Map<string, unknown>, scope: "user" | "agent") => {
+  const addConfigs = async (rows: Map<string, unknown>, scope: "user" | "agent") => {
     for (const [provider, row] of rows) {
       if (providerConfigs[provider]) continue;
-      const cfg = buildProviderConfig(provider, row as Parameters<typeof buildProviderConfig>[1]);
+      const cfg = await buildProviderConfig(provider, row as Parameters<typeof buildProviderConfig>[1]);
       if (cfg) {
         providerConfigs[provider] = cfg;
         providerScope[provider] = scope;
       }
     }
   };
-  if (!userDeferredToAgent) addConfigs(credsByProvider, "user");
-  addConfigs(agentCredsByProvider, "agent");
+  if (!userDeferredToAgent) await addConfigs(credsByProvider, "user");
+  await addConfigs(agentCredsByProvider, "agent");
   applyFastModeModels(providerConfigs, agentRow?.config, mentionSpeed);
 
   const refreshBearer = async (provider: "claude" | "codex"): Promise<void> => {

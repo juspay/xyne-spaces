@@ -58,6 +58,7 @@ import type { FocusPosition } from '@tiptap/react';
 import type { MentionResult } from '@xyne/shared';
 import { getSlashCommandArtifactDefinition } from '@xyne/shared';
 import { sendMessage, type ConversationRef, type PendingAttachment } from '@xyne/shared/messages';
+import { agentRunApproval } from '../../../services/claw/clawAgentApproval';
 import { useCanCreateTicket } from '../../../hooks/usePermissions';
 import { mutators } from '../../../zero/mutators';
 import {
@@ -92,7 +93,6 @@ import { ShortcutPickerModal } from '../../Apps/ShortcutPickerModal/ShortcutPick
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import type { CommandItem } from '../../ui/Selectors/Selectors.types';
 import { setThreadLastRead } from '../../../machines/stateMachine';
-import { BlockNoteEditor } from '@blocknote/core';
 import { sanitizeHtmlString } from '../../../utils/sanitizer';
 import type { TwinEditSession } from '../TwinReplyDraft/twinReplyDraftApi';
 import {
@@ -109,10 +109,14 @@ import { ShortcutHint } from '../../ui/ShortcutHint';
 import { Heading } from '@xyne/icons';
 import { useUserPreference } from '../../../machines/userPreferencesMachine';
 import { RelatedContextStrip } from './RelatedContextStrip';
-import { RelatedContextDialog } from './RelatedContextDialog';
+import { lazyComponent } from '../../../utils/lazyComponent';
 import { openSearchResult } from '../../../utils/searchNavigation';
 import { isElectronApp } from '../../../utils/electronApp';
 import type { RelatedItem } from '../../../types/search';
+
+const RelatedContextDialog = lazyComponent(async () => ({
+  default: (await import('./RelatedContextDialog')).RelatedContextDialog,
+}));
 
 const CHAT_MESSAGE_SENT_EVENT = 'xyne:chat-message-sent';
 
@@ -809,23 +813,26 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
 
     const handleCreateCanvasFromComposer = useCallback(
       (initialContent?: string): void => {
-        try {
-          const sanitizedContent = sanitizeHtmlString(initialContent ?? '');
-          const blocks = BlockNoteEditor.create().tryParseHTMLToBlocks(sanitizedContent);
+        void (async (): Promise<void> => {
+          try {
+            const sanitizedContent = sanitizeHtmlString(initialContent ?? '');
+            const { BlockNoteEditor } = await import('@blocknote/core');
+            const blocks = BlockNoteEditor.create().tryParseHTMLToBlocks(sanitizedContent);
 
-          void navigate('/chat/canvas/new', {
-            state: {
-              mode: 'create-message',
-              initialContent: blocks,
-              channelId,
-              ...(conversationId ? { conversationId } : {}),
-            },
-          });
-        } catch {
-          toast.error('Error', {
-            description: 'Failed to convert the message to canvas format. Please try again.',
-          });
-        }
+            void navigate('/chat/canvas/new', {
+              state: {
+                mode: 'create-message',
+                initialContent: blocks,
+                channelId,
+                ...(conversationId ? { conversationId } : {}),
+              },
+            });
+          } catch {
+            toast.error('Error', {
+              description: 'Failed to convert the message to canvas format. Please try again.',
+            });
+          }
+        })();
       },
       [channelId, conversationId, navigate],
     );
@@ -893,7 +900,7 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
     );
 
     const handleSendMessage = useCallback(
-      (_plainText: string, html: string, files: File[]): void => {
+      async (_plainText: string, html: string, files: File[]): Promise<void> => {
         if (twinEdit) {
           if (isOffline) {
             toast.warning("You're offline", {
@@ -1130,12 +1137,19 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
               ...(a.width !== null && { width: a.width }),
               ...(a.height !== null && { height: a.height }),
             }));
+            // Tagging a Claw agent starts its run: this browser approves it (clawAgentApproval.ts).
+            const clawRunApproval = await agentRunApproval(
+              zero as Parameters<typeof agentRunApproval>[0],
+              processedHtml,
+              conversationId,
+            );
             sendMessage(zero as Parameters<typeof sendMessage>[0], threadRef, {
               content: processedHtml,
               type: MessageType.USER,
               messageId: newMessageId,
               timestamp: messageCreatedAt,
               alsoSendToChannel,
+              ...(clawRunApproval && { clawRunApproval }),
               ...(replyAttachments.length > 0 && { attachments: replyAttachments }),
             });
             saveDraft(lookupId, '', '');
@@ -1203,12 +1217,18 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
               ...(a.width !== null && { width: a.width }),
               ...(a.height !== null && { height: a.height }),
             }));
+            const clawRunApproval = await agentRunApproval(
+              zero as Parameters<typeof agentRunApproval>[0],
+              processedHtml,
+              newConversationId,
+            );
             sendMessage(zero as Parameters<typeof sendMessage>[0], channelRef, {
               content: processedHtml,
               type: MessageType.USER,
               conversationId: newConversationId,
               messageId: newMessageId,
               timestamp: messageCreatedAt,
+              ...(clawRunApproval && { clawRunApproval }),
               ...(pendingAttachments.length > 0 && { attachments: pendingAttachments }),
               ...(entityLinkScope && {
                 entityLinkContext: {

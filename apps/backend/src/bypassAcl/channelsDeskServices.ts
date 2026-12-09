@@ -3,8 +3,8 @@
  * ticket is created in a service scope bound to the thread's workspace.
  */
 import { randomUUID } from 'node:crypto';
-import type { Ticket } from '@prisma/client';
 import { BaseTicketType, ChannelType, EmailType, MessageType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { db } from '@/database/client';
 import { EmailRepository } from '@/database/repositories/emailRepository';
@@ -12,6 +12,7 @@ import { createChannelsDeskTicket } from '@/channelsDesk/desk';
 import { copyChannelFieldsToTicket } from '@/services/channelFieldService';
 import { generateTicketId } from './transactions/ticketIdService';
 import { asService, transaction } from './base';
+import type { DbTicket } from '@/database/db';
 
 const CHANNELS_DESK_TABLES = [
   'Conversation',
@@ -37,7 +38,7 @@ const CHANNELS_DESK_TABLES = [
 export function channelsDeskTicketForConversation(
   workspaceId: string,
   conversationId: string
-): Promise<Ticket | null> {
+): Promise<DbTicket | null> {
   return asService(
     [...CHANNELS_DESK_TABLES],
     "Channels desk ticket: desk automation on a new thread, not the author's action",
@@ -63,13 +64,14 @@ export async function insertChannelsDeskTicket(args: {
   boardId: string;
   stageName: string;
   title: string;
-  description: string;
+  /** Sealed (the merchant's message); stored on the ticket only. */
+  description: UnreadableString;
   createdBy: string;
   senderEmail: string;
   createdAt: Date;
   priority: string;
   userGroupId: string | null;
-}): Promise<Ticket | null> {
+}): Promise<DbTicket | null> {
   return transaction(
     ['Conversation', 'Message', 'Ticket', 'ChannelUserStatus', 'Project', 'Email', 'Channel', 'FormContextMapping', 'FormFields', 'FormEntityValues', 'GlobalField'],
     'Channels desk ticket: stub thread and ticket must commit together',
@@ -128,7 +130,8 @@ export async function insertChannelsDeskTicket(args: {
         {
           type: EmailType.DEFAULT,
           subject: args.title,
-          body: args.description,
+          // Email.body is not a sealed column, so the sealed description stays off it.
+          body: '',
           to: [],
           from: args.senderEmail,
           conversationId: stub.conversationId,

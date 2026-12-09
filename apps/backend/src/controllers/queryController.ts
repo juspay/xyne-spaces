@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { createQueryService } from '@/services/queryService/queryService';
 import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';

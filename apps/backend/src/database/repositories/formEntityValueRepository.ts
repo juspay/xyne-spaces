@@ -18,8 +18,9 @@ import {
   toTypedFormEntityValue,
 } from '@xyne/shared';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import type { DbTx } from '@/database/db';
 
-type Client = Pick<Prisma.TransactionClient, 'formEntityValues' | 'formEntityValueItems'>;
+type Client = Pick<DbTx, 'formEntityValues' | 'formEntityValueItems'>;
 
 export type FormEntityValueKey = {
   entityId: string;

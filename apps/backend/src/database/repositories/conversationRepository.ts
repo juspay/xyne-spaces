@@ -1,9 +1,10 @@
 import { BaseRepository } from './base';
-import { Conversation } from '@prisma/client';
 import { QueryOptions } from '@/types/database';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { messageSchema } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
+import type { DbConversation } from '@/database/db';
+import type { UnreadableString } from '@xyne/spec';
 
 export interface CreateConversationInput {
   conversationId?: string; // Optional - for custom IDs (e.g., showInChannel child conversations)
@@ -13,9 +14,9 @@ export interface CreateConversationInput {
   /**
    * Snapshot of the initial message, built with buildInitialMessageMd. The V3
    * read path renders from this and has no join to fall back on, so a
-   * conversation created without it shows an empty message.
+   * conversation created without it shows an empty message. Sealed when composed from a stored message.
    */
-  initial_message_md?: string | null;
+  initial_message_md?: string | UnreadableString | null;
   parentMessageId?: string;
   pinned?: boolean;
   doNotPostToChannel?: boolean;
@@ -50,12 +51,12 @@ const chunkArray = <T>(items: T[], chunkSize: number): T[][] => {
   return chunks;
 };
 
-export class ConversationRepository extends BaseRepository<Conversation, CreateConversationInput, UpdateConversationInput> {
+export class ConversationRepository extends BaseRepository<DbConversation, CreateConversationInput, UpdateConversationInput> {
   constructor() {
     super('conversation');
   }
 
-  async create(data: CreateConversationInput): Promise<Conversation> {
+  async create(data: CreateConversationInput): Promise<DbConversation> {
     if (data.conversationId) {
       await this.validateString(data.conversationId, 'conversationId');
     }
@@ -93,13 +94,13 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
     });
   }
 
-  async findById(id: string): Promise<Conversation | null> {
+  async findById(id: string): Promise<DbConversation | null> {
     return await this.db.conversation.findUnique({
       where: { conversationId: id }
     });
   }
 
-  async findByIdAndWorkspace(conversationId: string, workspaceId: string): Promise<Conversation | null> {
+  async findByIdAndWorkspace(conversationId: string, workspaceId: string): Promise<DbConversation | null> {
     return await this.db.conversation.findFirst({
       where: {
         conversationId,
@@ -110,9 +111,9 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
     });
   }
 
-  async findMany(options?: QueryOptions): Promise<Conversation[]>;
-  async findMany(filters?: ConversationFilters): Promise<Conversation[]>;
-  async findMany(optionsOrFilters?: QueryOptions | ConversationFilters): Promise<Conversation[]> {
+  async findMany(options?: QueryOptions): Promise<DbConversation[]>;
+  async findMany(filters?: ConversationFilters): Promise<DbConversation[]>;
+  async findMany(optionsOrFilters?: QueryOptions | ConversationFilters): Promise<DbConversation[]> {
     const filters = optionsOrFilters as ConversationFilters;
     const where: any = {};
 
@@ -137,14 +138,14 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
     });
   }
 
-  async update(id: string, data: UpdateConversationInput): Promise<Conversation> {
+  async update(id: string, data: UpdateConversationInput): Promise<DbConversation> {
     return await this.db.conversation.update({
       where: { conversationId: id },
       data
     });
   }
 
-  async updateMetadata(conversationId: string, metadata: Record<string, any>): Promise<Conversation> {
+  async updateMetadata(conversationId: string, metadata: Record<string, any>): Promise<DbConversation> {
     return await this.db.conversation.update({
       where: { conversationId },
       data: { metadata },
@@ -157,7 +158,7 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
    * (Ticket.conversation is required, Prisma Client throws P2014). Messages and participants
    * must be removed by the caller first.
    */
-  async delete(id: string): Promise<Conversation> {
+  async delete(id: string): Promise<DbConversation> {
     const ticketCount = await this.db.ticket.count({ where: { conversationId: id } });
     if (ticketCount > 0) {
       throw new Error(
@@ -170,11 +171,11 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
   }
 
   // Conversation-specific methods
-  async getChannelConversations(channelId: string): Promise<Conversation[]> {
+  async getChannelConversations(channelId: string): Promise<DbConversation[]> {
     return await this.findMany({ channelId });
   }
 
-  async getPinnedConversations(channelId: string): Promise<Conversation[]> {
+  async getPinnedConversations(channelId: string): Promise<DbConversation[]> {
     return await this.findMany({ channelId, pinned: true });
   }
 
@@ -182,7 +183,7 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
     conversationId: string,
     replyCreatedAt?: Date | null,
     markParticipantsRead = false,
-  ): Promise<Conversation> {
+  ): Promise<DbConversation> {
     const conversation = await this.findById(conversationId);
     if (!conversation) {
       throw new Error('Conversation not found');
@@ -228,7 +229,7 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
    * previous read-then-write, which also removes a lost-update race between
    * concurrent replies.
    */
-  async findRepliesMd(conversationId: string): Promise<string | null> {
+  async findRepliesMd(conversationId: string): Promise<UnreadableString | null> {
     const row = await this.db.conversation.findUnique({
       where: { conversationId },
       select: { replies_md: true },
@@ -238,11 +239,11 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
 
   async applyThreadReply(params: {
     conversationId: string;
-    repliesMd: string | null;
+    repliesMd: string | UnreadableString | null;
     lastActivityAt: Date;
     replyCreatedAt?: Date | null;
     markParticipantsRead?: boolean;
-  }): Promise<Conversation> {
+  }): Promise<DbConversation> {
     const { conversationId, repliesMd, lastActivityAt, replyCreatedAt, markParticipantsRead } =
       params;
 
@@ -278,7 +279,7 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
     return result;
   }
 
-  async decrementReplyCount(conversationId: string): Promise<Conversation> {
+  async decrementReplyCount(conversationId: string): Promise<DbConversation> {
     const conversation = await this.findById(conversationId);
     if (!conversation) {
       throw new Error('Conversation not found');
@@ -295,7 +296,7 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
     });
   }
 
-  async togglePin(conversationId: string): Promise<Conversation> {
+  async togglePin(conversationId: string): Promise<DbConversation> {
     const conversation = await this.findById(conversationId);
     if (!conversation) {
       throw new Error('Conversation not found');
@@ -319,7 +320,7 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
     return conversation;
   }
 
-  async searchConversationsByContent(channelId: string, _searchTerm: string): Promise<Conversation[]> {
+  async searchConversationsByContent(channelId: string, _searchTerm: string): Promise<DbConversation[]> {
     // This would require searching through message content
     // For now, we'll search by conversation metadata if it contains searchable fields
     return await this.db.conversation.findMany({
@@ -381,8 +382,8 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
     Array<{
       conversationId: string;
       createdAt: Date;
-      initialMessage: { senderId: string; content: string } | null;
-      attachments: Array<{ id: string; originalFilename: string }>;
+      initialMessage: { senderId: string; content: UnreadableString } | null;
+      attachments: Array<{ id: string; originalFilename: UnreadableString }>;
     }>
   > {
     const conversations = await this.db.conversation.findMany({
@@ -415,7 +416,7 @@ export class ConversationRepository extends BaseRepository<Conversation, CreateC
       },
       select: { id: true, entityId: true, originalFilename: true }
     });
-    const attachmentsByMessage = new Map<string, Array<{ id: string; originalFilename: string }>>();
+    const attachmentsByMessage = new Map<string, Array<{ id: string; originalFilename: UnreadableString }>>();
     for (const attachment of attachments) {
       const bucket = attachmentsByMessage.get(attachment.entityId) ?? [];
       bucket.push({ id: attachment.id, originalFilename: attachment.originalFilename });

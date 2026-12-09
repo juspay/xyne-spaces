@@ -1,14 +1,12 @@
-import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
-import path from "node:path";
-import { xor, xorEnabled, xorThreshold, type XorAnswer, type XorAsk, type XorQuestion } from "./xor.js";
+import { xor, xorEnabled, xorThreshold, type XorAsk, type XorQuestion } from "./xor.js";
 import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
+import { readPreviousAgentReplySealed } from "./sealed-session.js";
 
 const log = createLogger("plan-gate");
 
 const MAX_TASK_CHARS = 4_000;
 const MAX_PREVIOUS_REPLY_CHARS = 2_000;
-const SESSION_TAIL_BYTES = 256 * 1024;
 
 export type PlanGateReason = "forced" | "gate-off" | "jev" | "jev-unavailable";
 
@@ -38,8 +36,9 @@ export function planGateForced(agentConfig: Record<string, unknown> | undefined)
   return agentConfig?.["planTracking"] === "always";
 }
 
-export function isShortFollowUp(task: string): boolean {
-  return task.trim().length <= xorThreshold("JEV_PLAN_GATE_CONTEXT_MAX_TASK_CHARS", 200);
+/** `taskChars`: the task's length, from its facts (the runtime never sees its text). */
+export function isShortFollowUp(taskChars: number): boolean {
+  return taskChars <= xorThreshold("JEV_PLAN_GATE_CONTEXT_MAX_TASK_CHARS", 200);
 }
 
 function textOf(content: unknown): string {
@@ -51,39 +50,17 @@ function textOf(content: unknown): string {
     .join("\n");
 }
 
-export function readPreviousAgentReply(sessionDirPath: string): string | undefined {
+/**
+ * The agent's previous reply: the sealed transcript is opened for the run `sessionId`, only
+ * its last assistant entry. Never throws.
+ */
+export async function previousAgentReply(sessionDirPath: string, sessionId: string | undefined): Promise<string | undefined> {
   try {
-    const newest = readdirSync(sessionDirPath)
-      .filter((n) => n.endsWith(".jsonl"))
-      .map((n) => ({ file: path.join(sessionDirPath, n), mtime: statSync(path.join(sessionDirPath, n)).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime)[0];
-    if (!newest) return undefined;
-    const size = statSync(newest.file).size;
-    const length = Math.min(size, SESSION_TAIL_BYTES);
-    const buf = Buffer.alloc(length);
-    const fd = openSync(newest.file, "r");
-    try {
-      readSync(fd, buf, 0, length, size - length);
-    } finally {
-      closeSync(fd);
-    }
-    const lines = buf.toString("utf8").split("\n");
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i]?.trim();
-      if (!line || !line.includes('"assistant"')) continue;
-      try {
-        const entry = JSON.parse(line) as { type?: string; message?: { role?: string; content?: unknown } };
-        if (entry.type !== "message" || entry.message?.role !== "assistant") continue;
-        const text = textOf(entry.message.content).trim();
-        if (text) return text.slice(-MAX_PREVIOUS_REPLY_CHARS);
-      } catch {
-        continue;
-      }
-    }
+    const text = textOf(await readPreviousAgentReplySealed(sessionDirPath, sessionId)).trim();
+    return text ? text.slice(-MAX_PREVIOUS_REPLY_CHARS) : undefined;
   } catch {
     return undefined;
   }
-  return undefined;
 }
 
 export function buildGateState(task: string, previousReply?: string): string {

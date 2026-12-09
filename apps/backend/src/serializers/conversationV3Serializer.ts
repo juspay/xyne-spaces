@@ -2,7 +2,9 @@
  * Serialize Conversation to ChannelConversationV3Row format
  * (timestamps as epoch ms, same as @xyne/shared schema).
  */
-import type { Conversation, MessageAttachment, SurfaceNudgeCount } from '@prisma/client';
+import type { SurfaceNudgeCount } from '@prisma/client';
+import type { UnreadableString } from '@xyne/spec';
+import type { DbConversation, DbMessageAttachment } from '@/database/db';
 
 function toEpochMs(d: Date): number {
   return d.getTime();
@@ -13,7 +15,7 @@ export interface SerializedAttachment {
   entityType: string;
   entityId: string;
   storageProvider: string;
-  originalFilename: string;
+  originalFilename: UnreadableString;
   mimetype: string;
   size: number;
   width: number | null;
@@ -44,7 +46,7 @@ export interface SerializedNudgeCount {
   updatedAt: number;
 }
 
-export interface SerializedConversationV3Row {
+export type SerializedConversationV3Row = {
   conversationId: string;
   channelId: string;
   createdBy: string;
@@ -56,18 +58,18 @@ export interface SerializedConversationV3Row {
   ticketId: string | null;
   metadata: Record<string, unknown> | null;
   callId: string | null;
-  replies_md: string | null;
-  ticket_md: string | null;
-  initial_message_md: string | null;
-  parent_message_md: string | null;
+  replies_md: UnreadableString | null;
+  ticket_md: UnreadableString | null;
+  initial_message_md: UnreadableString | null;
+  parent_message_md: UnreadableString | null;
   createdAt: number;
   initialMessageAttachments: SerializedAttachment[];
   initialMessageNudgeCounts: SerializedNudgeCount[];
-}
+};
 
 export function serializeConversationV3Row(
-  conversation: Conversation,
-  attachments: MessageAttachment[],
+  conversation: DbConversation,
+  attachments: DbMessageAttachment[],
   nudgeCounts: SurfaceNudgeCount[]
 ): SerializedConversationV3Row {
   return {

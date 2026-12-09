@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { PrismaClient, type Workflow } from '@prisma/client';
+import { type Workflow } from '@prisma/client';
 import { repositories } from '@/database/repositories';
 import {
   persistAutomationPauseState,
@@ -35,6 +35,7 @@ import {
 } from '../types/workflow-adapter';
 import { triggerRegistry } from '../triggers/trigger-registry';
 import { logger } from '@/utils/logger';
+import type { Db } from '@/database/db';
 
 type WalkResult =
   | { kind: 'completed' }
@@ -105,7 +106,7 @@ export class AutomationExecutor {
   private readonly resolver: VariableResolver;
 
   constructor(
-    private readonly prisma: PrismaClient,
+    private readonly prisma: Db,
     private readonly stepRegistry: StepRegistry,
     options: {
       variableResolver?: VariableResolver;

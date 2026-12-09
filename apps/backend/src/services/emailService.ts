@@ -25,8 +25,12 @@ import { EmailChannelPreferenceRepository } from '@/database/repositories/emailC
 import { DatabaseClient } from '@/database/client';
 import { Prisma } from '@prisma/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
+import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
+import { plainMailText, type MailText } from '@/services/email/sealedMail';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
-import { websocketService } from './websocketService';
+import { openForSocket, websocketService } from './websocketService';
+import { readRowFacts } from '@/database/readFacts';
+import { createHash } from 'node:crypto';
 import { redisService } from './redisService';
 import {
   clearConversationAgentProgress,
@@ -35,12 +39,10 @@ import {
 } from './agentProgressService';
 import { resolveDefaultReplyRecipients } from '@/utils/email';
 import { isRegisteredBot, getBotInfo } from '@/bots/core/bot-utils';
-import { PrismaClient } from '@prisma/client';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { syncUserWorkload } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
 import {
-  
   type BoardMetadata,
   isDeskChannelType,
   EmailType,
@@ -53,7 +55,11 @@ import {
   TicketPriority,
   ActivityType,
   EmailMergeMode,
-  NotificationType, AutoDraftStatus, AutoDraftMode } from '@xyne/shared';
+  NotificationType,
+  AutoDraftStatus,
+  AutoDraftMode,
+} from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { UploadedFileResult } from './fileUploadService';
 import { config } from '@/config/env';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -68,8 +74,7 @@ import { processMeetLinksFromEmail } from './meetLinkService';
 import { repositories } from '@/database/repositories';
 import { notificationService } from '@/services/notificationService';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
-// Disabled (LLM)
-// import { generateDescription } from './agents/description-generator';
+import { generateDescription } from './agents/description-generator';
 import { dispatchEmailEventForEmailId } from '@/apps/core/emailUtils';
 import { normalizeRfcMessageId } from '@/utils/emailRfcMessageId';
 import { TICKET_CREATED_EVENT } from '@/automations/triggers/ticket-created.trigger';
@@ -78,9 +83,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { marked } from 'marked';
 import { findDuplicateEmailConversation } from '@/utils/vespaDuplicateDetector';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
-// Disabled (LLM)
-// import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
-import { type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
+import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 import { tagGenerationPipeline } from '@/tags/pipeline';
 import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { buildDraftEmailClawTask, buildOpeningDraftEmailClawTask } from '@/agents/xyne-ai/prompts/draft';
@@ -90,9 +93,9 @@ import type { UserInfo as AgentUserInfo } from '@/agents/xyne-ai/tools/types';
 import { computeSlaDueDates } from '@/utils/slaCalculator';
 import {
   hasExternalInteractionEmailChanged,
-  hasExternalInteractionTicketChanged,
 } from '@/services/externalInteractionUpdate';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
+import type { Db, DbTx } from '@/database/db';
 import { updateExternalInteractionTx } from '@/bypassAcl/transactions/emailService';
 import { createConversationWithEmailTx } from '@/bypassAcl/transactions/emailService';
 import { addEmailToConversationTx } from '@/bypassAcl/transactions/emailService';
@@ -157,6 +160,9 @@ export interface CreateConversationWithEmailParams {
   // → the duplicate check is skipped, never widened to project-wide.
   scopeFieldValues?: DuplicateScopeFieldValue[];
   deferChannelSideEffects?: boolean;
+  // The caller assigns the ticket itself, so the classification job must not
+  // move its group or assignee.
+  skipAutoAssignment?: boolean;
   // Called once the conversation/email/ticket/thread-link transaction commits,
   // before the slower post-create side effects run.
   onThreadCommitted?: () => Promise<void>;
@@ -295,7 +301,7 @@ export class EmailService {
   private userRepository: UserRepository;
   private boardRepository: BoardRepository;
   private emailChannelPreferenceRepository: EmailChannelPreferenceRepository;
-  prisma: PrismaClient;
+  prisma: Db;
 
   constructor() {
     this.conversationRepository = new ConversationRepository();
@@ -493,10 +499,14 @@ export class EmailService {
       clientVersionName: params.clientVersionName ?? null,
       clientVersionCode: params.clientVersionCode ?? null,
     });
-    const ticketChanged = hasExternalInteractionTicketChanged(currentTicket, {
-      title: params.subject,
-      description: params.body,
-    });
+    // The description is sealed: whether the new body differs is decided on digests.
+    const currentDescriptionDigest = currentTicket
+      ? (await readRowFacts('Ticket', currentTicket, { description: { textDigest: derive.textDigest } }, currentTicket.workspaceId))
+          .description?.textDigest
+      : undefined;
+    const descriptionChanged =
+      !!currentTicket && currentDescriptionDigest !== createHash('sha256').update(params.body, 'utf8').digest('hex');
+    const ticketChanged = !!currentTicket && (currentTicket.title !== params.subject || descriptionChanged);
 
     if (!emailChanged && !ticketChanged) return currentEmail;
 
@@ -543,12 +553,8 @@ export class EmailService {
               newValue: result.ticket.title,
             },
           }),
-          ...(currentTicket.description !== result.ticket.description && {
-            description: {
-              previousValue: currentTicket.description,
-              newValue: result.ticket.description,
-            },
-          }),
+          // Sealed: the change is reported without the text (the automation re-reads the ticket).
+          ...(descriptionChanged && { description: {} }),
         },
         performedById: params.updatedBy ?? null,
       });
@@ -563,59 +569,58 @@ export class EmailService {
    * stays with the raw body if the AI call fails or times out, so webhook
    * ingestion is never blocked by AI availability.
    */
-  // Disabled (LLM)
-  // private async enrichTicketDescription(params: {
-  //   ticketId: string;
-  //   emailBody: string;
-  //   emailSubject: string;
-  //   userId: string;
-  //   channelId: string;
-  // }): Promise<void> {
-  //   const { ticketId, emailBody, emailSubject, userId, channelId } = params;
-  //   let updatedTicket;
-  //   try {
-  //     const result = await generateDescription(
-  //       { rawContext: emailBody, title: emailSubject },
-  //       { userId, channelId },
-  //     );
+  private async enrichTicketDescription(params: {
+    ticketId: string;
+    emailBody: string;
+    emailSubject: string;
+    userId: string;
+    channelId: string;
+  }): Promise<void> {
+    const { ticketId, emailBody, emailSubject, userId, channelId } = params;
+    let updatedTicket;
+    try {
+      const result = await generateDescription(
+        { rawContext: emailBody, title: emailSubject },
+        { userId, channelId },
+      );
 
-  //     if (!result.description || result.description.trim().length === 0) return;
+      if (!result.description || result.description.trim().length === 0) return;
 
-  //     updatedTicket = await this.prisma.ticket.update({
-  //       where: { id: ticketId },
-  //       data: { description: result.description, updatedBy: userId },
-  //     });
+      updatedTicket = await this.prisma.ticket.update({
+        where: { id: ticketId },
+        data: { description: result.description, updatedBy: userId },
+      });
 
-  //     // Re-index so search reflects the cleaned description.
-  //     this.pushVespaJobForTicket(ticketId, userId).catch((error) => {
-  //       // Swallowing this leaves search permanently stale for the ticket.
-  //       logger.error('ticket_vespa_reindex_failed', { ticketId, userId, error });
-  //     });
-  //     logger.info(`[EmailService] Ticket description enriched`, { ticketId });
-  //   } catch (error) {
-  //     logger.warn('[EmailService] Ticket description enrichment failed — keeping raw body', {
-  //       ticketId,
-  //       error: error instanceof Error ? error.message : 'Unknown error',
-  //     });
-  //     return;
-  //   }
+      // Re-index so search reflects the cleaned description.
+      this.pushVespaJobForTicket(ticketId, userId).catch((error) => {
+        // Swallowing this leaves search permanently stale for the ticket.
+        logger.error('ticket_vespa_reindex_failed', { ticketId, userId, error });
+      });
+      logger.info(`[EmailService] Ticket description enriched`, { ticketId });
+    } catch (error) {
+      logger.warn('[EmailService] Ticket description enrichment failed — keeping raw body', {
+        ticketId,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+      return;
+    }
 
-  //   // Description is now persisted. Refresh the denormalised markdown
-  //   // projections so the UI / AI consumers see the enriched version instead of
-  //   // the raw email body. Failures here don't roll back the description — they
-  //   // just leave the md stale, which will self-heal on the next ticket update.
-  //   try {
-  //     await syncConversationTicketMdFromPrismaTicket(this.prisma, updatedTicket);
-  //     if (updatedTicket.conversationId) {
-  //       await messageMetadataService.syncInitialMessageMd(updatedTicket.conversationId);
-  //     }
-  //   } catch (error) {
-  //     logger.warn('[EmailService] Ticket description enriched but md sync failed', {
-  //       ticketId,
-  //       error: error instanceof Error ? error.message : 'Unknown error',
-  //     });
-  //   }
-  // }
+    // Description is now persisted. Refresh the denormalised markdown
+    // projections so the UI / AI consumers see the enriched version instead of
+    // the raw email body. Failures here don't roll back the description — they
+    // just leave the md stale, which will self-heal on the next ticket update.
+    try {
+      await syncConversationTicketMdFromPrismaTicket(this.prisma, updatedTicket);
+      if (updatedTicket.conversationId) {
+        await messageMetadataService.syncInitialMessageMd(updatedTicket.conversationId);
+      }
+    } catch (error) {
+      logger.warn('[EmailService] Ticket description enriched but md sync failed', {
+        ticketId,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
 
   private async notifyAssigneeOfReply(params: {
     ticketId: string;
@@ -1028,10 +1033,12 @@ export class EmailService {
       await withWorkspaceScope(async () => {
         const seed = await this.prisma.emailDraft.findFirst({
           where: { conversationId, userId: null, autoDraftStatus: AutoDraftStatus.GENERATING },
-          select: { id: true, draftContent: true },
+          select: { id: true, draftContent: true, workspaceId: true },
         });
         if (!seed) return;
-        if (!seed.draftContent || !seed.draftContent.trim()) {
+        // The draft is sealed: whether it is blank comes as a fact.
+        const facts = await readRowFacts('EmailDraft', seed, { draftContent: { textIsEmpty: derive.textIsEmpty } }, seed.workspaceId);
+        if (!seed.draftContent || facts.draftContent?.textIsEmpty !== false) {
           await this.prisma.emailDraft.delete({ where: { id: seed.id } });
         } else {
           await this.prisma.emailDraft.update({
@@ -1234,9 +1241,9 @@ export class EmailService {
       rating,
       clientVersionName,
       clientVersionCode,
-      // Disabled (LLM)
-      // scopeFieldValues,
+      scopeFieldValues,
       deferChannelSideEffects = false,
+      skipAutoAssignment = false,
       onThreadCommitted,
     } = params;
     const normalizedRfcMessageId = normalizeRfcMessageId(rfcMessageId);
@@ -1377,24 +1384,23 @@ export class EmailService {
 
     // Ticket-creating mail only: DEFAULT (inbound) and COMPOSE (outbound-new).
     // Fire-and-forget — a failure leaves the ticket with no related tickets, no retry.
-    // Disabled (LLM)
-    // if (emailType === EmailType.DEFAULT || emailType === EmailType.COMPOSE) {
-    //   ticketDuplicateService.persistDuplicateReferences({
-    //     ticketId: ticket.id,
-    //     ticketCreatedBy: ticket.createdBy,
-    //     title: ticket.title,
-    //     description: ticket.description,
-    //     projectId: ticket.projectId,
-    //     userId,
-    //     channelId,
-    //     scopeFieldValues,
-    //   }).catch((error: unknown) => {
-    //     logger.error('[EmailService] Failed to persist duplicate references for ticket', {
-    //       ticketId: ticket.id,
-    //       error,
-    //     });
-    //   });
-    // }
+    if (emailType === EmailType.DEFAULT || emailType === EmailType.COMPOSE) {
+      ticketDuplicateService.persistDuplicateReferences({
+        ticketId: ticket.id,
+        ticketCreatedBy: ticket.createdBy,
+        title: ticket.title,
+        description: ticket.description,
+        projectId: ticket.projectId,
+        userId,
+        channelId,
+        scopeFieldValues,
+      }).catch((error: unknown) => {
+        logger.error('[EmailService] Failed to persist duplicate references for ticket', {
+          ticketId: ticket.id,
+          error,
+        });
+      });
+    }
 
     // Enqueue AI classification as a Redis worker job
     await emailClassificationQueue.getQueue().add('classify', {
@@ -1402,6 +1408,7 @@ export class EmailService {
       channelId,
       emailId: email.id,
       groupId: groupId ?? null,
+      ...(skipAutoAssignment && { runAssignment: false }),
     }).catch((err: unknown) => {
       logger.error(`[Classification] Failed to enqueue classification job for ticket ${ticket.id}`, err);
     });
@@ -1422,16 +1429,15 @@ export class EmailService {
       });
     }
 
-    // Disabled (LLM)
-    // // Fire-and-forget: enrich the ticket description via the AI agent. Never
-    // // blocks ingestion; ticket keeps the raw email body if this fails or times out.
-    // void this.enrichTicketDescription({
-    //   ticketId: ticket.id,
-    //   emailBody,
-    //   emailSubject,
-    //   userId,
-    //   channelId,
-    // });
+    // Fire-and-forget: enrich the ticket description via the AI agent. Never
+    // blocks ingestion; ticket keeps the raw email body if this fails or times out.
+    void this.enrichTicketDescription({
+      ticketId: ticket.id,
+      emailBody,
+      emailSubject,
+      userId,
+      channelId,
+    });
 
     void this.triggerAutoDraft({
       ticketId: ticket.id,
@@ -1508,7 +1514,7 @@ export class EmailService {
         senderId: senderInfo.id,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: message.content,
+        content: openForSocket(message.content),
         msgType: message.msgType,
         hasAttachment: message.hasAttachment,
         attachments: [],
@@ -1818,15 +1824,14 @@ export class EmailService {
       });
     }
 
-    // Disabled (LLM)
-    // // Fire-and-forget enrichment — same pattern as createConversationWithEmail.
-    // void this.enrichTicketDescription({
-    //   ticketId: ticket.id,
-    //   emailBody,
-    //   emailSubject,
-    //   userId,
-    //   channelId,
-    // });
+    // Fire-and-forget enrichment — same pattern as createConversationWithEmail.
+    void this.enrichTicketDescription({
+      ticketId: ticket.id,
+      emailBody,
+      emailSubject,
+      userId,
+      channelId,
+    });
 
     // Auto-assign ticket if userGroupId is provided
     if (userGroupId && boardId) {
@@ -1996,14 +2001,20 @@ export class EmailService {
   async sendReplyOnConversation(
     params: {
       conversationId: string;
-      body: string;
+      /** HTML sent; may hold sealed parts (a call invite's title). */
+      body: MailText;
+      /**
+       * What the Email row keeps when `body` holds sealed parts: Email.body is not sealed, so it
+       * gets a text without them (empty when not given).
+       */
+      storedBody?: string;
       type: 'REPLY' | 'REPLY_ALL';
       to?: string[];
       cc?: string[];
       bcc?: string[];
-      fileAttachments?: Array<{ name: string; contentType: string; content: Buffer | string }>;
+      fileAttachments?: OutgoingAttachment[];
     },
-    tx?: Prisma.TransactionClient,
+    tx?: DbTx,
   ): Promise<{
     emailId: string;
     threadId: string;
@@ -2079,7 +2090,7 @@ export class EmailService {
       data: {
         type: params.type === 'REPLY' ? EmailType.REPLY : EmailType.REPLY_ALL,
         subject: `Re: ${initialEmail.subject}`,
-        body: params.body,
+        body: plainMailText(params.body) ?? params.storedBody ?? '',
         to,
         from: fromEmailAddress,
         cc,
@@ -2362,23 +2373,22 @@ export class EmailService {
 
       // isNew implies !existingFirstEmail, where projectId is resolved — so this is always
       // truthy here; the guard is what narrows string | undefined for TS.
-      // Disabled (LLM)
-      // if (projectId) {
-      //   ticketDuplicateService.persistDuplicateReferences({
-      //     ticketId: txResult.ticketId,
-      //     ticketCreatedBy: userId,
-      //     title: firstEmail.subject,
-      //     description: firstEmail.body,
-      //     projectId,
-      //     userId,
-      //     channelId,
-      //   }).catch((error: unknown) => {
-      //     logger.error('[EmailService] Failed to persist duplicate references for ingested ticket', {
-      //       ticketId: txResult.ticketId,
-      //       error,
-      //     });
-      //   });
-      // }
+      if (projectId) {
+        ticketDuplicateService.persistDuplicateReferences({
+          ticketId: txResult.ticketId,
+          ticketCreatedBy: userId,
+          title: firstEmail.subject,
+          description: firstEmail.body,
+          projectId,
+          userId,
+          channelId,
+        }).catch((error: unknown) => {
+          logger.error('[EmailService] Failed to persist duplicate references for ingested ticket', {
+            ticketId: txResult.ticketId,
+            error,
+          });
+        });
+      }
 
       // Enqueue AI classification as a Redis worker job
       await emailClassificationQueue.getQueue().add('classify', {

@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { z } from 'zod';
 import { triggerRegistry } from '@/automations/triggers/trigger-registry';

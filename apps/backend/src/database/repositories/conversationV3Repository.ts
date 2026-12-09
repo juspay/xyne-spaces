@@ -1,10 +1,11 @@
-import { Conversation, MessageAttachment, SurfaceNudgeCount } from '@prisma/client';
+import { SurfaceNudgeCount } from '@prisma/client';
 import { DatabaseClient } from '../client';
 import { AttachmentEntityType } from '@xyne/shared';
+import type { DbConversation, DbMessageAttachment } from '@/database/db';
 
 export interface ConversationV3Data {
-  conversation: Conversation;
-  attachments: MessageAttachment[];
+  conversation: DbConversation;
+  attachments: DbMessageAttachment[];
   nudgeCounts: SurfaceNudgeCount[];
 }
 

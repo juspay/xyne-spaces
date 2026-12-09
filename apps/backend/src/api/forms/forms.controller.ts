@@ -1,4 +1,5 @@
-import { api, AccessType, FormFieldType } from '@xyne/shared';
+import { AccessType, FormFieldType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
 import { formService } from '@/services/formService';

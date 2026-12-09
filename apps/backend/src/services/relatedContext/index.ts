@@ -1,5 +1,8 @@
 import type { JsonValue } from '@openfeature/server-sdk';
 import { isRelatedDraftWorthLookingUp, normalizeRelatedDraft } from '@xyne/shared';
+import { quotedCandidateQuestionTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '@/utils/logger';
 import { superpositionClient } from '@/services/superpositionClient';
 import type { TransformedSearchResult } from '@/services/vespaSearch/resultTransform';
@@ -7,6 +10,7 @@ import { askDecision } from '@/services/decision/ask';
 import { isDecisionEngineConfigured } from '@/services/decision/targets';
 import type { DecisionAnswer, AskFailure, YesNoQuestion, DecisionQuestion } from '@/services/decision/types';
 import {
+  MAX_CANDIDATE_CHARS,
   retrieveCandidates,
   type Candidate,
   type CandidateKind,
@@ -147,9 +151,37 @@ const LABELS: RelatedLabel[] = ['answers_it', 'same_question', 'related_discussi
  * become plain quotes: in Jev's instructions they point into the state, and a quoted
  * `draft` would pull the user's own draft into someone else's message.
  */
-const quoteCandidate = (candidate: Candidate): string => {
-  const text = candidate.text.replace(/"{3,}/g, '"').replace(/`/g, "'");
-  return `Candidate ${KIND_NAMES[candidate.kind]}:\n"""\n${text}\n"""`;
+const quoteText = (kind: CandidateKind, text: string): string => {
+  const quoted = text.replace(/"{3,}/g, '"').replace(/`/g, "'");
+  return `Candidate ${KIND_NAMES[kind]}:\n"""\n${quoted}\n"""`;
+};
+
+/**
+ * One question about a candidate: the candidate quoted, then `question`. Text holding sealed
+ * values (a chat thread's messages, a hit's message or description) is quoted by a compose
+ * (quotedCandidateQuestion, the same quoting) and goes out as one sealed value.
+ */
+const candidateQuestion = async (
+  candidate: Candidate,
+  question: string,
+  workspaceId: string
+): Promise<string | UnreadableString> => {
+  if (typeof candidate.text === 'string') return `${quoteText(candidate.kind, candidate.text)}\n${question}`;
+  const result = await composeSafe(
+    {
+      template: quotedCandidateQuestionTemplate,
+      inputs: {
+        header: `Candidate ${KIND_NAMES[candidate.kind]}`,
+        question,
+        maxChars: MAX_CANDIDATE_CHARS,
+        ...(candidate.text.messages ? { messages: candidate.text.messages } : {}),
+        lines: candidate.text.lines,
+      },
+    },
+    { workspaceId }
+  );
+  if (result.unchanged) throw new Error('related context: compose returned unchanged without a current value');
+  return result.value;
 };
 
 /**
@@ -165,29 +197,41 @@ const quoteCandidate = (candidate: Candidate): string => {
  * the reader's own permission-filtered search, so the worst it can do is show up where
  * it doesn't belong.
  */
-const verdictQuestions = (candidates: Candidate[]): Record<string, DecisionQuestion> =>
+const verdictQuestions = async (
+  candidates: Candidate[],
+  workspaceId: string
+): Promise<Record<string, DecisionQuestion>> =>
   Object.fromEntries(
-    candidates.flatMap((candidate, i): Array<[string, DecisionQuestion]> => {
-      const quoted = quoteCandidate(candidate);
-      return [
-        [
-          `relevant${i}`,
-          {
-            type: 'noul',
-            instructions: `${quoted}\nIs this candidate about the same problem or topic as \`draft\`?`,
-            criteria: RELEVANT_CRITERIA,
-          },
-        ],
-        [
-          `relation${i}`,
-          {
-            type: 'choice',
-            instructions: `${quoted}\nHow does this candidate relate to what \`draft\` asks or reports?`,
-            criteria: RELATION_CRITERIA,
-          },
-        ],
-      ];
-    })
+    (
+      await Promise.all(
+        candidates.map(async (candidate, i): Promise<Array<[string, DecisionQuestion]>> => [
+          [
+            `relevant${i}`,
+            {
+              type: 'noul',
+              instructions: await candidateQuestion(
+                candidate,
+                'Is this candidate about the same problem or topic as `draft`?',
+                workspaceId
+              ),
+              criteria: RELEVANT_CRITERIA,
+            },
+          ],
+          [
+            `relation${i}`,
+            {
+              type: 'choice',
+              instructions: await candidateQuestion(
+                candidate,
+                'How does this candidate relate to what `draft` asks or reports?',
+                workspaceId
+              ),
+              criteria: RELATION_CRITERIA,
+            },
+          ],
+        ])
+      )
+    ).flat()
   );
 
 /**
@@ -230,12 +274,18 @@ async function classify(
   draft: string,
   candidates: Candidate[],
   config: RelatedContextConfig,
-  signal: AbortSignal | undefined
+  signal: AbortSignal | undefined,
+  workspaceId: string
 ): Promise<RelatedItem[] | null> {
   const started = Date.now();
-  const answers = await askDecision('related_context_verdict', { draft }, verdictQuestions(candidates), config.timeoutMs, signal, {
-    partial: true,
-  });
+  const answers = await askDecision(
+    'related_context_verdict',
+    { draft },
+    await verdictQuestions(candidates, workspaceId),
+    config.timeoutMs,
+    signal,
+    { partial: true, workspaceId }
+  );
   const ms = Date.now() - started;
   logger.info('[RelatedContext] jev verdicts', {
     candidates: candidates.length,
@@ -379,7 +429,7 @@ export async function findRelatedContext(
       return searched([]);
     }
 
-    const items = await classify(draft, candidates, config, signal);
+    const items = await classify(draft, candidates, config, signal, req.auth.workspaceId);
     if (signal?.aborted) {
       summary({ outcome: 'abandoned' });
       return nothing;

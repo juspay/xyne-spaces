@@ -1,4 +1,5 @@
-import { Prisma, PrismaClient } from '@prisma/client';import { GuestEntity, CanvasVisibility, ChannelVisibility } from '@xyne/shared';import type { ACLContext } from '../base-acl'
+import { Prisma } from '@prisma/client';import { GuestEntity, CanvasVisibility, ChannelVisibility } from '@xyne/shared';import type { ACLContext } from '../base-acl'
+import type { Db } from '@/database/db';
 
 type GuestScope = {
   workspaceId: string
@@ -23,7 +24,7 @@ export function denyGuestWhere(
 }
 
 async function getGuestScopeData(
-  prisma: PrismaClient,
+  prisma: Db,
   scope: GuestScope
 ): Promise<{
   directChannelIds: string[]
@@ -70,7 +71,7 @@ async function getGuestScopeData(
 }
 
 export async function getGuestAccessibleChannelIds(
-  prisma: PrismaClient,
+  prisma: Db,
   workspaceId: string,
   userId: string
 ): Promise<string[]> {
@@ -90,7 +91,7 @@ export async function getGuestAccessibleChannelIds(
  * sync layer. Returns false for non-guests, who are gated by their own rules.
  */
 export async function hasGuestChannelAccess(
-  prisma: PrismaClient,
+  prisma: Db,
   ctx: ACLContext,
   channelId: string
 ): Promise<boolean> {
@@ -116,7 +117,7 @@ export async function hasGuestChannelAccess(
 }
 
 export async function getAccessibleChannelIds(
-  prisma: PrismaClient,
+  prisma: Db,
   userId: string,
   ctx?: Pick<ACLContext, 'role' | 'workspaceId'>
 ): Promise<string[]> {
@@ -137,7 +138,7 @@ export async function getAccessibleChannelIds(
 }
 
 export async function getAccessibleConversationIds(
-  prisma: PrismaClient,
+  prisma: Db,
   userId: string,
   ctx?: Pick<ACLContext, 'role' | 'workspaceId'>
 ): Promise<string[]> {
@@ -155,7 +156,7 @@ export async function getAccessibleConversationIds(
 }
 
 export async function getAccessibleTicketIds(
-  prisma: PrismaClient,
+  prisma: Db,
   userId: string,
   ctx?: Pick<ACLContext, 'role' | 'workspaceId'>
 ): Promise<string[]> {
@@ -181,7 +182,7 @@ export async function getAccessibleTicketIds(
  * The PUBLIC arm is unconditional, matching ChannelsACL / MessagesACL / EmailsACL.
  */
 export async function accessibleTicketWhere(
-  _prisma: PrismaClient,
+  _prisma: Db,
   ctx: Pick<ACLContext, 'userId' | 'workspaceId'>
 ): Promise<Prisma.TicketWhereInput> {
   return {
@@ -196,7 +197,7 @@ export async function accessibleTicketWhere(
 }
 
 export async function getAccessibleWorkflowIds(
-  prisma: PrismaClient,
+  prisma: Db,
   userId: string,
   ctx?: Pick<ACLContext, 'role' | 'workspaceId'>
 ): Promise<string[]> {
@@ -214,7 +215,7 @@ export async function getAccessibleWorkflowIds(
 }
 
 export async function getAccessibleWorkflowExecutionIds(
-  prisma: PrismaClient,
+  prisma: Db,
   userId: string,
   ctx?: Pick<ACLContext, 'role' | 'workspaceId'>
 ): Promise<string[]> {
@@ -232,7 +233,7 @@ export async function getAccessibleWorkflowExecutionIds(
 }
 
 export async function getGuestVisibleUserIds(
-  prisma: PrismaClient,
+  prisma: Db,
   workspaceId: string,
   userId: string
 ): Promise<string[]> {
@@ -253,7 +254,7 @@ export async function getGuestVisibleUserIds(
 }
 
 export async function getGuestAccessibleCanvasIds(
-  prisma: PrismaClient,
+  prisma: Db,
   workspaceId: string,
   userId: string
 ): Promise<string[]> {

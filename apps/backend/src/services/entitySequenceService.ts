@@ -1,11 +1,11 @@
 import { Prisma as CommonPrisma } from '../../prisma-common/generated/client';
-import { PrismaClient } from '@prisma/client';
 import { config } from '@/config/env';
 import { CommonDatabaseClient } from '@/database/commonClient';
 import { logger } from '@/utils/logger';
+import type { Db } from '@/database/db';
 
 export type MainPrismaTransaction = Omit<
-  PrismaClient,
+  Db,
   '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
 >;
 

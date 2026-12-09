@@ -181,14 +181,6 @@ export function takeLlmCitations(sessionId: string): KeyPoint[] | undefined {
   return found.keypoints.length > 0 ? found.keypoints : undefined;
 }
 
-/**
- * Gets citations without clearing them (for debugging/inspection).
- */
-export function peekLlmCitations(sessionId: string): KeyPoint[] | undefined {
-  pruneExpiredCitations();
-  return citationsBySessionId.get(sessionId)?.keypoints;
-}
-
 export const addCitationsTool: ToolDefinition = {
   slug: "add-citations",
   name: "Add Citations",

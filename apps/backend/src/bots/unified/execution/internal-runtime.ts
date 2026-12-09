@@ -18,6 +18,7 @@ import {
   isInternalBot,
 } from '../types/index.js';
 import {logger} from '@/utils/logger';
+import { UnreadableString } from '@xyne/spec';
 
 
 /**
@@ -86,8 +87,9 @@ class InternalBotRuntime {
     // Import queue service dynamically to avoid circular deps
     const { botQueueService } = await import('@/services/bots/botQueueService.js');
 
-    // Validate input
-    const input = this.parseInput(definition, request);
+    // Validate input. Bull job data must not carry sealed text: a sealed message is left out
+    // (the job has the message id as executionId; the bot re-reads the row if it needs it).
+    const input = this.parseInput(definition, request, { forQueue: true });
 
     // Queue the job
     const job = await botQueueService.queueBotExecution({
@@ -119,18 +121,23 @@ class InternalBotRuntime {
    */
   private parseInput(
     definition: InternalBotDefinition,
-    request: ExecutionRequest
+    request: ExecutionRequest,
+    options: { forQueue?: boolean } = {}
   ): unknown {
     // Try to parse input from parameters or message
     let rawInput: unknown = request.parameters;
 
     // If no parameters, try to create input object from message
     if (!rawInput || Object.keys(rawInput).length === 0) {
-      rawInput = {
-        message: request.message,
-        query: request.message,
-        input: request.message,
-      };
+      if (options.forQueue && request.message instanceof UnreadableString) {
+        rawInput = { messageId: request.userMessageId };
+      } else {
+        rawInput = {
+          message: request.message,
+          query: request.message,
+          input: request.message,
+        };
+      }
     }
 
     // Validate against input schema if available
@@ -140,6 +147,7 @@ class InternalBotRuntime {
       } catch (error) {
         // If validation fails, try just the message
         try {
+          if (options.forQueue && request.message instanceof UnreadableString) throw error;
           return definition.inputSchema.parse({ message: request.message });
         } catch {
           // Return raw input if all validation fails

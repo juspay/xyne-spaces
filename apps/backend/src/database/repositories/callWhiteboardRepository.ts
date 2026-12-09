@@ -1,6 +1,6 @@
 import { saveCallWhiteboardAttachmentTx } from '@/bypassAcl/transactions/callWhiteboardRepository';
 import { DatabaseClient } from '../client';
-import { MessageAttachment } from '@prisma/client';
+import type { DbMessageAttachment } from '@/database/db';
 
 export interface SaveCallWhiteboardAttachmentInput {
   callId: string;
@@ -21,7 +21,7 @@ export interface SaveCallWhiteboardAttachmentInput {
 }
 
 export interface SaveCallWhiteboardAttachmentResult {
-  attachment: MessageAttachment;
+  attachment: DbMessageAttachment;
   alreadyExists: boolean;
   whiteboardMessageId: string;
 }

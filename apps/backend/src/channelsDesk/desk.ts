@@ -2,17 +2,18 @@
 // channels added to it (from those the app is in). The ticket and a stub thread live on the desk;
 // the thread stays in its channel, named by an email row on the stub, so reading it still needs
 // access to that channel. A ticket the merchant opens on their own thread is separate.
-import type { Ticket } from '@prisma/client';
 import { AppPermissionStatus, AppPermissionType, MessageType, TicketPriority, UserType } from '@xyne/shared';
-import { stripHtml } from '@/agents/xyne-ai/tools/helpers';
+import { joinTextTemplate } from '@xyne/spec';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
 import { insertChannelsDeskTicket, readChannelsDeskTicketsForThreads, type ChannelsDeskThreadTicket } from '@/bypassAcl/channelsDeskServices';
 import { db } from '@/database/client';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { vespaQueue } from '@/queues/vespaQueue';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
+import type { DbTicket } from '@/database/db';
 import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { logger } from '@/utils/logger';
 import { syncUserWorkload } from '@/utils/workloadUtils';
@@ -24,8 +25,6 @@ export const channelsDeskSourceName = (installedAppId: string): string => `${Ext
 /** Each channel added to a Channels desk is one too; the unique name keeps a channel on one desk. */
 export const channelsDeskChannelSourceName = (channelId: string): string =>
   `${ExternalSourcePlatform.APP_CHANNELS_DESK_CHANNEL}:${channelId}`;
-
-const TITLE_MAX_LENGTH = 120;
 
 /**
  * The desk itself, or null when nothing should be sent to it: it is archived (no one works it), or its app
@@ -76,7 +75,7 @@ async function channelsDeskForChannel(channelId: string): Promise<string | null>
 }
 
 /** Creates the desk ticket for a new top-level thread; null when the channel has no Channels desk or it already has one. */
-export async function createChannelsDeskTicket(conversationId: string): Promise<Ticket | null> {
+export async function createChannelsDeskTicket(conversationId: string): Promise<DbTicket | null> {
   const conversation = await db.conversation.findUnique({
     where: { conversationId },
     select: { workspaceId: true, channelId: true, ticketId: true, parentMessageId: true, initialMessageId: true },
@@ -116,9 +115,13 @@ export async function createChannelsDeskTicket(conversationId: string): Promise<
     return null;
   }
 
-  // Blocks end in a space, so paragraphs don't run together in the title.
-  const text = stripHtml(message.content.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, ' '));
   const priority = TicketPriority.LOW;
+  // The description is the message as plain text, as before; the message is sealed, so the
+  // encryption service builds it (joinText, stripHtml) and it stays sealed.
+  const plainDescription = await composeSafe(
+    { template: joinTextTemplate, inputs: { parts: [{ sealed: message.content, steps: ['stripHtml'] }] } },
+    { workspaceId: conversation.workspaceId },
+  );
   const ticket = await insertChannelsDeskTicket({
     workspaceId: conversation.workspaceId,
     conversationId,
@@ -128,8 +131,9 @@ export async function createChannelsDeskTicket(conversationId: string): Promise<
     projectId: board.projectId,
     boardId,
     stageName: firstStage.name,
-    title: (text.length > TITLE_MAX_LENGTH ? `${text.slice(0, TITLE_MAX_LENGTH - 1)}…` : text) || 'New conversation',
-    description: text,
+    // The message is sealed and Ticket.title is not, so the title is generic.
+    title: 'New conversation',
+    description: plainDescription.unchanged ? message.content : plainDescription.value,
     // Created as the desk's owner, like other desks' inbound tickets; the merchant is the requester (email row).
     createdBy: preference?.ownerUserId ?? message.senderId,
     senderEmail: message.sender.email,
@@ -149,7 +153,7 @@ export async function createChannelsDeskTicket(conversationId: string): Promise<
 }
 
 /** The AI classification and priority job other desks run on each new ticket, on the email row written above. */
-async function enqueueClassification(ticket: Ticket, sourceChannelId: string): Promise<void> {
+async function enqueueClassification(ticket: DbTicket, sourceChannelId: string): Promise<void> {
   try {
     const email = await db.email.findFirst({ where: { conversationId: ticket.conversationId }, select: { id: true } });
     if (!email) return;
@@ -165,7 +169,7 @@ async function enqueueClassification(ticket: Ticket, sourceChannelId: string): P
   }
 }
 
-async function afterCreate(ticket: Ticket, sourceChannelId: string): Promise<void> {
+async function afterCreate(ticket: DbTicket, sourceChannelId: string): Promise<void> {
   // Loaded lazily: this module sits on the message path, and importing the triggers eagerly
   // puts them in an import cycle that breaks startup.
   const [{ emitDomainEvent }, { TICKET_CREATED_EVENT }, { emitTicketUpdated }] = await Promise.all([

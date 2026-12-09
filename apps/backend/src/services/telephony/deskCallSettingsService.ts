@@ -5,6 +5,7 @@ import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { CallConfigError, type CallProvider } from './callProvider';
 import { CALL_PROVIDER_IDS } from './callProviderIds';
 import { getCallProvider } from './callProviderRegistry';
+import type { DbEmailChannelPreference } from '@/database/db';
 
 export type CreateTicketOnEvent = 'new_call' | 'agent_answered';
 
@@ -52,7 +53,7 @@ const CALL_SETTINGS_SELECT = {
   callSettings: true,
 } satisfies Prisma.EmailChannelPreferenceSelect;
 
-type CallSettingsRow = Prisma.EmailChannelPreferenceGetPayload<{ select: typeof CALL_SETTINGS_SELECT }>;
+type CallSettingsRow = DbEmailChannelPreference<{ select: typeof CALL_SETTINGS_SELECT }>;
 type ConfiguredRow = CallSettingsRow & { callConnectionId: string };
 
 const NO_CALL_SETTINGS = {

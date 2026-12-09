@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
+import { bearerOf, openProviderSecret, userCredentialScope, type CredentialFields } from "../lib/provider-credential-vault.js";
 import crypto from "node:crypto";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound, HttpError } from "../lib/http.js";
 import {
   userProviderCredentialsRepository,
   sharedProviderCredentialRepository,
@@ -68,7 +69,7 @@ router.put("/provider-credentials/:provider", asyncHandler(async (req: Request<{
     reasoningEffort?: string | null;
   };
 
-  const data: Record<string, unknown> = {};
+  const data: CredentialFields = {};
   if (model !== undefined) data.model = model || null;
   if (baseUrl !== undefined) data.baseUrl = baseUrl || null;
   if (authType !== undefined) {
@@ -117,14 +118,8 @@ router.put("/provider-credentials/:provider", asyncHandler(async (req: Request<{
     }
   }
 
-  if (apiKey) {
-    const encrypted = encrypt(apiKey, CONFIG.encryptionKey);
-    data.encryptedKey = encrypted.ciphertext;
-    data.iv = encrypted.iv;
-    data.authTag = encrypted.authTag;
-  }
-
-  const row = await userProviderCredentialsRepository.upsert(userId, provider, data);
+  // The key is sealed by the vault for this user (the repository; provider-credential-vault.ts).
+  const row = await userProviderCredentialsRepository.upsert(userId, provider, data, apiKey || undefined);
   ok(res, {
     provider: row.provider,
     model: row.model,
@@ -148,16 +143,13 @@ router.post("/provider-credentials/:provider/verify", asyncHandler(async (req: R
   }
 
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, provider);
-  if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+  if (!cred?.encryptedKey) {
     ok(res, { provider, status: "missing", message: "No key saved for this provider." });
     return;
   }
 
-  const stored = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
-  const apiKey =
-    provider === "claude" ? extractClaudeBearer(stored) :
-    provider === "codex" ? extractCodexBearer(stored) :
-    stored;
+  const stored = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
+  const apiKey = bearerOf(provider, stored);
   const verification = await verifyProviderCredential(
     { provider, apiKey, baseUrl: cred.baseUrl, authType: cred.authType },
     CONFIG.litellmBaseUrl,
@@ -208,10 +200,8 @@ router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Re
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   if (!user?.orgId) throw badRequest("No org context");
+  if (platform) throw badRequest("A shared credential belongs to one org");
   const admin = await isClawAdmin(userId);
-  if (platform && !admin) {
-    throw forbidden("Only CLAW_ADMIN can create platform-wide (cross-org) shared credentials");
-  }
 
   // RAW row (not materialized): sharing a binding just reuses its shared cred.
   const raw = await prisma.userProviderCredentials.findUnique({
@@ -226,21 +216,18 @@ router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Re
     if (!raw.encryptedKey) {
       throw badRequest(`Your ${provider} credential has no key material — reconnect it first`);
     }
+    // Sealed for the user; opened and sealed again for the shared row.
+    const secret = await openProviderSecret(userCredentialScope(user.orgId, userId, provider), raw.encryptedKey);
     const shared = await sharedProviderCredentialRepository.create({
-      // platform:true (admin-only, checked above) → orgId NULL: bindable
-      // by agents of ANY org.
-      orgId: platform ? null : user.orgId,
+      orgId: user.orgId,
       provider,
       name: name?.trim() || `${provider} (shared)`,
-      encryptedKey: raw.encryptedKey,
-      iv: raw.iv,
-      authTag: raw.authTag,
       model: raw.model,
       baseUrl: raw.baseUrl,
       authType: raw.authType,
       reasoningEffort: raw.reasoningEffort,
       ownerUserId: userId,
-    });
+    }, secret);
     sharedId = shared.id;
     // Convert the personal row into a binding, keeping the user's model/
     // effort choices as personal overrides.
@@ -256,8 +243,8 @@ router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Re
     });
   }
 
-  // Scope check depends on the SHARED credential (may be a reused
-  // platform-wide one), not the requester's org.
+  // Scope check depends on the SHARED credential (may be a reused one),
+  // not the requester's org.
   const sharedRow = await sharedProviderCredentialRepository.findById(sharedId);
   const sharedOrgId = sharedRow?.orgId ?? null;
 
@@ -267,8 +254,8 @@ router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Re
       where: { id: agentId },
       select: { id: true, slug: true, orgId: true, ownerUserId: true },
     });
-    // Platform-wide (orgId NULL) creds bind across orgs.
-    if (!agent || (sharedOrgId !== null && agent.orgId !== sharedOrgId)) {
+    // A shared credential binds only within its org.
+    if (!agent || agent.orgId !== sharedOrgId) {
       results.push({ agentId, ok: false, error: "Agent not found in the credential's org" });
       continue;
     }
@@ -340,14 +327,10 @@ router.post("/copilot/github-poll", asyncHandler(async (req: Request, res: Respo
   const data = await ghRes.json() as { access_token?: string; error?: string; error_description?: string };
 
   if (data.access_token) {
-    const encrypted = encrypt(data.access_token, CONFIG.encryptionKey);
     await userProviderCredentialsRepository.upsert(userId, "copilot", {
-      encryptedKey: encrypted.ciphertext,
-      iv: encrypted.iv,
-      authTag: encrypted.authTag,
       model: "gpt-4o",
       baseUrl: "https://api.githubcopilot.com",
-    });
+    }, data.access_token);
     await redis.del(key);
     ok(res, { status: "approved" });
     return;
@@ -466,16 +449,11 @@ router.post("/codex/oauth/exchange", asyncHandler(async (req: Request, res: Resp
     refresh_token: tokens.refresh_token,
     expires_at: Date.now() + (tokens.expires_in ?? 600) * 1000,
   });
-  const enc = encrypt(bundle, CONFIG.encryptionKey);
-
   await userProviderCredentialsRepository.upsert(userId, "codex", {
-    encryptedKey: enc.ciphertext,
-    iv: enc.iv,
-    authTag: enc.authTag,
     authType: "oauth_token",
     baseUrl: "https://api.openai.com/v1",
     // Don't overwrite an existing model preference if one exists.
-  });
+  }, bundle);
 
   ok(res);
 }));
@@ -487,10 +465,10 @@ interface CopilotModel { id: string; name: string }
 router.get("/copilot/models", asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "copilot");
-  if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+  if (!cred?.encryptedKey) {
     throw badRequest("Copilot is not configured. Log in with GitHub first.");
   }
-  const githubToken = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
+  const githubToken = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
 
   // Mirror opencode's CopilotAuthPlugin: use the GitHub OAuth token directly
   // as Bearer for api.githubcopilot.com. GitHub's edge handles session-scoped
@@ -523,11 +501,11 @@ router.get("/copilot/models", asyncHandler(async (req: Request, res: Response) =
 router.get("/claude/models", asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "claude");
-  if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+  if (!cred?.encryptedKey) {
     throw badRequest("Claude is not configured. Save an API key first.");
   }
   try {
-    const decrypted = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
+    const decrypted = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
     const apiKey = extractClaudeBearer(decrypted);
     const models = await fetchAnthropicModels(apiKey, cred.baseUrl ?? undefined, cred.authType ?? undefined);
     ok(res, models);
@@ -558,11 +536,11 @@ interface CodexBackendModel {
 router.get("/codex/models", asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "codex");
-  if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+  if (!cred?.encryptedKey) {
     throw badRequest("OpenAI is not configured. Save an API key first.");
   }
 
-  const decrypted = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
+  const decrypted = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
   const apiKey = extractCodexBearer(decrypted);
 
   // OAuth-mode → ChatGPT backend Codex endpoint (the same path the CLI hits:
@@ -632,10 +610,10 @@ router.post("/provider-credentials/litellm/models", asyncHandler(async (req: Req
   let baseUrl = (body.baseUrl ?? "").trim();
   if (!apiKey) {
     const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "litellm");
-    if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+    if (!cred?.encryptedKey) {
       throw badRequest("LiteLLM is not configured. Enter an API key first.");
     }
-    apiKey = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
+    apiKey = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
     if (!baseUrl) baseUrl = cred.baseUrl ?? "";
   }
 
@@ -820,14 +798,10 @@ router.post("/provider-credentials/claude/oauth/exchange", oauthLimiter, async (
       refresh_token: tokens.refresh_token,
       expires_at: Date.now() + (tokens.expires_in ?? 3600) * 1000,
     });
-    const enc = encrypt(bundle, CONFIG.encryptionKey);
     await userProviderCredentialsRepository.upsert(userId, "claude", {
-      encryptedKey: enc.ciphertext,
-      iv: enc.iv,
-      authTag: enc.authTag,
       authType: "oauth_token",
       baseUrl: "https://api.anthropic.com",
-    });
+    }, bundle);
 
     res.json({ success: true, data: { connected: true } });
   } catch (err) {

@@ -21,7 +21,6 @@ const heisenberg: McpToolGroup = {
 const customTools = [
   tool("list_agents", { source: "custom:agent-introspect" }),
   tool("create-agent", { source: "custom:agent-tools", isWriteTool: true }),
-  tool("publish-review-room", { source: "custom:pr-review-room", isWriteTool: true }),
 ];
 
 const names = (items: ReturnType<typeof buildToolCatalog>): string[] => items.map((i) => i.entry.name).sort();
@@ -40,7 +39,6 @@ describe("lean palette cataloguing", () => {
       "Heisenberg_Pipeline__heisenberg_start_pipeline",
       "create-agent",
       "list_agents",
-      "publish-review-room",
     ]);
   });
 

@@ -1,13 +1,15 @@
 import { DatabaseClient } from '../client';
 import { type Prisma } from '@prisma/client';
 import { CallStatus, RecurringCallSeriesStatus } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
 import { CallVespaFeedSource, queueCallVespaFeed } from '@/services/callVespaQueue';
 import { CALENDAR_CALL_ORIGINS } from '@/utils/callTypeUtils';
+import type { DbTx } from '@/database/db';
 
 export class ScheduledCallRepository {
-  private client(tx?: Prisma.TransactionClient) {
+  private client(tx?: DbTx) {
     return tx ?? DatabaseClient.getInstance();
   }
 
@@ -26,10 +28,11 @@ export class ScheduledCallRepository {
   async findFirstUpcomingSeriesInstance(params: {
     seriesId: string;
     fromDate?: Date;
-    tx?: Prisma.TransactionClient;
+    tx?: DbTx;
   }): Promise<{
     externalId: string;
-    title: string | null;
+    /** Sealed (Call.title). */
+    title: UnreadableString | null;
     startsAt: Date | null;
     endsAt: Date | null;
   } | null> {
@@ -59,7 +62,7 @@ export class ScheduledCallRepository {
   async cancelSeries(params: {
     seriesId: string;
     now: Date;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }): Promise<{ cancelledCalls: number }> {
     const { seriesId, now, tx } = params;
 
@@ -94,7 +97,7 @@ export class ScheduledCallRepository {
    */
   async deleteSeries(params: {
     seriesId: string;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }): Promise<{ deletedCalls: number }> {
     const { seriesId, tx } = params;
 
@@ -131,7 +134,7 @@ export class ScheduledCallRepository {
    */
   async findCallsBySeriesId(params: {
     seriesId: string;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }): Promise<Array<{ id: string; externalId: string }>> {
     const { seriesId, tx } = params;
     return tx.call.findMany({
@@ -146,7 +149,7 @@ export class ScheduledCallRepository {
   async findFutureScheduledCalls(params: {
     seriesId: string;
     now: Date;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }): Promise<Array<{ id: string; externalId: string }>> {
     const { seriesId, now, tx } = params;
     return tx.call.findMany({
@@ -164,7 +167,7 @@ export class ScheduledCallRepository {
    */
   async findScheduledInstances(params: {
     seriesId: string;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }): Promise<{ id: string; externalId: string; startsAt: Date | null; endsAt: Date | null; metadata: unknown }[]> {
     const { seriesId, tx } = params;
     return tx.call.findMany({
@@ -180,7 +183,7 @@ export class ScheduledCallRepository {
     callId: string;
     startsAt: Date;
     endsAt: Date;
-    tx?: Prisma.TransactionClient;
+    tx?: DbTx;
   }): Promise<void> {
     const { callId, startsAt, endsAt, tx } = params;
 
@@ -196,7 +199,7 @@ export class ScheduledCallRepository {
     channelId?: string | null;
     callUpdatesChannel?: string | null;
     summaryTemplateId?: string | null;
-    tx?: Prisma.TransactionClient;
+    tx?: DbTx;
   }): Promise<number> {
     const { callIds, title, channelId, callUpdatesChannel, summaryTemplateId, tx } = params;
     if (callIds.length === 0) return 0;

@@ -8,7 +8,7 @@
  * `bank.ts` owns bank identity and the one-time configuration that makes the
  * bank a plain vector store rather than a fact store.
  */
-export { ensureToolIndexBank, memoryEnabled, resetToolBankCache, toolIndexBankConfig, toolIndexBankId } from "./bank.js";
+export { ensureToolIndexBank, memoryEnabled, toolIndexBankConfig, toolIndexBankId } from "./bank.js";
 export { classifyToolRisk } from "xyne-claw-shared";
 export {
   extractParams,

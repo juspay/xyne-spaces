@@ -1,7 +1,5 @@
-import { createLogger } from "../../logger.js";
 import { SPACES_SUBAGENT_PROMPT } from "./spaces-prompt.js";
 import { UI_TESTER_PROMPT } from "./ui-tester-prompt.js";
-const log = createLogger("definitions");
 
 /**
  * Subagent definitions — prompts, names, descriptions, and server type mapping.
@@ -279,38 +277,6 @@ Return a concise answer grounded in the actual docs. Cite specific pages when re
     paramName: "question",
     paramDescription: "The question to research. Include relevant library/repo names.",
     serverType: "deepwiki",
-  },
-
-  // ── Context7 ────────────────────────────────────────────────────
-  {
-    name: "context7",
-    supportsFollowUp: true,
-    progressLabels: [
-      "📖 Fetching library docs...",
-      "📦 Resolving the library id...",
-      "🧾 Reading API references...",
-      "🛠️ Gathering usage examples...",
-      "🧷 Cross-checking version details...",
-    ],
-    description:
-      "Fetch up-to-date documentation for any library or framework (React, Next.js, Prisma, Express, etc.). " +
-      "Use this when you need current API docs, usage examples, or configuration details. " +
-      "Example: 'How do I use server actions in Next.js?' or 'Prisma upsert syntax'",
-    systemPrompt: `You are a focused Context7 documentation agent. Fetch up-to-date library/framework documentation using the Context7 tools.
-
-## Tools
-- **context7__resolve-library-id** — First step. Resolves a library name (e.g. "nextjs", "prisma", "react") to its Context7 library ID.
-- **context7__get-library-docs** — Fetches actual documentation for a library ID. Use the topic parameter to focus on specific areas.
-
-## Protocol
-1. Call resolve-library-id to get the correct library ID
-2. Call get-library-docs with that ID, specifying a focused topic if possible
-3. Return the relevant documentation
-
-Return concise, accurate documentation. Focus on what the user asked about.`,
-    paramName: "question",
-    paramDescription: "The question to research. Include relevant library/repo names.",
-    serverType: "context7",
   },
 
   // ── Figma ───────────────────────────────────────────────────────

@@ -1,4 +1,5 @@
-import { api, AttachmentEntityType } from '@xyne/shared';
+import { AttachmentEntityType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';

@@ -1,10 +1,14 @@
 import { conversationService } from '@/services/conversationService';
-import { AttachmentEntityType, MessageType, type DerivedFacts } from '@xyne/shared';
+import { AttachmentEntityType, MessageType } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
+import { derive, type DerivedFacts, type UnreadableString } from '@xyne/spec';
+import { composeBatch, composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '@/utils/logger';
 import { ChatEventType, ChatActionResponse, ChannelHistoryResponse, ChannelHistoryCursor, ChannelHistoryItem, ConversationRepliesResponse, ConversationRepliesCursor, ConversationRepliesItem } from '../types';
 import { UploadedFileResult } from '@/services/fileUploadService';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
+import { readFacts } from '@/database/readFacts';
 import { storageService } from '@/services/storage';
 import { decodeCursor, paginateResults } from './paginationUtils';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
@@ -30,10 +34,29 @@ import { deleteConversationMessageTx } from '@/bypassAcl/transactions/conversati
  * @param createdAt - Custom creation timestamp (optional)
  * @returns The result containing conversation and message IDs
  */
+/**
+ * Each message's `cleanContent`: its content with the HTML tags removed (joinText's `stripTags`),
+ * sealed, in one compose call for the whole list. The text is never read here.
+ */
+async function cleanContents(
+  messages: readonly { messageId: string; content: UnreadableString }[],
+  workspaceId: string,
+): Promise<Map<string, UnreadableString>> {
+  const results = await composeBatch(
+    messages.map((m) => ({ template: joinTextTemplate, inputs: { parts: [{ sealed: m.content, steps: ['stripTags'] }] } })),
+    { workspaceId },
+  );
+  const byId = new Map<string, UnreadableString>();
+  results.forEach((result, i) => {
+    if (!result.unchanged) byId.set(messages[i].messageId, result.value);
+  });
+  return byId;
+}
+
 export async function findOrCreateConversation(
     channelId: string,
     userId: string,
-    content: string,
+    content: string | UnreadableString,
     isMarkdown?: boolean,
     conversationId?: string,
     uploadedFiles?: UploadedFileResult[],
@@ -123,7 +146,7 @@ export async function findOrCreateConversation(
  */
 export async function updateConversation(
   messageId: string,
-  text?: string
+  text?: string | UnreadableString
 ): Promise<ChatActionResponse> {
   try {
     logger.info(`[UPDATE-CONVERSATION] Updating message ${messageId}`);
@@ -232,6 +255,34 @@ export async function deleteConversationMessage(
 }
 
 /**
+ * "Sent an attachment" as a sealed value, for a blank message's `cleanContent`: the field is
+ * sealed (a message's content otherwise), and an answer's sealed field holds no readable text.
+ */
+async function attachmentOnlyText(workspaceId: string): Promise<UnreadableString> {
+  const composed = await composeSafe({ template: joinTextTemplate, inputs: { parts: ['Sent an attachment'] } }, { workspaceId });
+  if (composed.unchanged) throw new Error('joinText: compose returned unchanged without a current value');
+  return composed.value;
+}
+
+/** The attachments as an app sees them, with each name's extension (a fact of the sealed name). */
+async function appAttachments(
+  attachments: Awaited<ReturnType<typeof repositories.messageAttachments.findByMessageIds>>,
+  workspaceId: string,
+) {
+  const facts = attachments.length
+    ? await readFacts('MessageAttachment', attachments, { originalFilename: { fileExtension: derive.fileExtension } }, workspaceId)
+    : [];
+  return attachments.map((att, index) => ({
+    attachmentId: att.id,
+    fileName: att.originalFilename,
+    fileExtension: facts[index]?.originalFilename?.fileExtension ?? null,
+    fileSize: att.size,
+    mimeType: att.mimetype,
+    fileUrl: att.url,
+  }));
+}
+
+/**
  * Get channel history with cursor-based pagination
  * 
  * @param channelId - Channel ID to fetch history for (required)
@@ -278,6 +329,15 @@ export async function getChannelHistory(
       }
     }
 
+    // The text is sealed: "is it blank" comes from facts. Every message is in this channel's workspace.
+    const workspaceId = initialMessages[0]?.workspaceId;
+    const contentFacts = workspaceId
+      ? await readFacts('Message', initialMessages, { content: { textIsEmpty: derive.textIsEmpty } }, workspaceId)
+      : [];
+    const textIsEmptyById = new Map(initialMessages.map((m, i) => [m.messageId, contentFacts[i]?.content?.textIsEmpty ?? true]));
+    const sentAnAttachment = workspaceId && initialMessages.some((m) => m.hasAttachment) ? await attachmentOnlyText(workspaceId) : null;
+    const cleanById = workspaceId ? await cleanContents(initialMessages, workspaceId) : new Map<string, UnreadableString>();
+
     const validItems: ChannelHistoryItem[] = [];
     for (const conversation of conversations) {
       if (!conversation.initialMessageId) {
@@ -296,10 +356,10 @@ export async function getChannelHistory(
         continue;
       }
 
-      let cleanContent = message.content.replace(/<[^>]*>/g, '');
-      if (!cleanContent.trim() && message.hasAttachment) {
-        cleanContent = 'Sent an attachment';
-      }
+      const cleanContent =
+        textIsEmptyById.get(message.messageId) && message.hasAttachment && sentAnAttachment
+          ? sentAnAttachment
+          : (cleanById.get(message.messageId) ?? message.content);
 
       const attachments = message.hasAttachment
         ? (attachmentsByMessageId.get(message.messageId) ?? [])
@@ -315,14 +375,8 @@ export async function getChannelHistory(
         ticketId: fullConversation.ticketId || undefined,
       };
 
-      if (attachments.length > 0) {
-        item.attachments = attachments.map(att => ({
-          attachmentId: att.id,
-          fileName: att.originalFilename,
-          fileSize: att.size,
-          mimeType: att.mimetype,
-          fileUrl: att.url,
-        }));
+      if (attachments.length > 0 && workspaceId) {
+        item.attachments = await appAttachments(attachments, workspaceId);
       }
 
       validItems.push(item);
@@ -399,15 +453,22 @@ export async function getConversationReplies(
       }
     }
 
-    const itemsResults: ConversationRepliesItem[] = messages.map((message) => {
+    // The text is sealed: "is it blank" comes from facts.
+    const contentFacts = await readFacts('Message', messages, { content: { textIsEmpty: derive.textIsEmpty } }, conversation.workspaceId);
+
+    const sentAnAttachment = messages.some((m) => m.hasAttachment) ? await attachmentOnlyText(conversation.workspaceId) : null;
+    const attachmentsFor = new Map<string, Awaited<ReturnType<typeof appAttachments>>>();
+    for (const [messageId, atts] of attachmentsByMessageId) attachmentsFor.set(messageId, await appAttachments(atts, conversation.workspaceId));
+
+    const cleanById = await cleanContents(messages, conversation.workspaceId);
+    const itemsResults: ConversationRepliesItem[] = messages.map((message, index) => {
       const attachments = message.hasAttachment
         ? (attachmentsByMessageId.get(message.messageId) ?? [])
         : [];
 
-      let cleanContent = message.content.replace(/<[^>]*>/g, '');
-      if (!cleanContent.trim() && message.hasAttachment) {
-        cleanContent = 'Sent an attachment';
-      }
+      const textIsEmpty = contentFacts[index]?.content?.textIsEmpty ?? true;
+      const cleanContent =
+        textIsEmpty && message.hasAttachment && sentAnAttachment ? sentAnAttachment : (cleanById.get(message.messageId) ?? message.content);
 
       const item: ConversationRepliesItem = {
         messageId: message.messageId,
@@ -421,13 +482,7 @@ export async function getConversationReplies(
       };
 
       if (attachments.length > 0) {
-        item.attachments = attachments.map(att => ({
-          attachmentId: att.id,
-          fileName: att.originalFilename,
-          fileSize: att.size,
-          mimeType: att.mimetype,
-          fileUrl: att.url,
-        }));
+        item.attachments = attachmentsFor.get(message.messageId) ?? [];
       }
 
       return item;

@@ -75,6 +75,11 @@ interface ElectronAuthData {
   name: string;
   picture?: string;
   userExistsButRemoved: boolean;
+  user?: { id: string; email: string; workspaceId: string };
+  isNewUser?: boolean;
+  selfDmChannelId?: string | null;
+  landingChannelId?: string | null;
+  accessTokenExpiresAt?: number;
 }
 
 const electronAPI = {

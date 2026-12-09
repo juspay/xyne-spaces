@@ -18,8 +18,6 @@ export const DOCUSIGN_USERINFO_URL = `${DOCUSIGN_BASE_URL}/oauth/userinfo`;
 export const DOCUSIGN_MCP_URL_PROD = "https://mcp.docusign.com/mcp";
 export const DOCUSIGN_MCP_URL_DEMO = "https://mcp-d.docusign.com/mcp";
 
-export const DOCUSIGN_IS_PRODUCTION = isProd;
-
 /** Returns the DocuSign MCP URL for a given account `base_uri`. */
 export function resolveDocuSignMcpUrl(baseUri: string | undefined): string {
   // base_uri from /oauth/userinfo is the per-account API host, e.g.

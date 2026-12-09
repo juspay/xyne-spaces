@@ -10,6 +10,12 @@ import { logger } from '@/utils/logger';
 import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
 import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
 import { ConversationParticipation, MessageType } from '@xyne/shared';
+import { appShortcutFlowJsonTemplate, appShortcutTextTemplate } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
+import { readRowFacts } from '@/database/readFacts';
+import { decrypt } from '@/services/encryptionService';
 
 /**
  * Insert a SYSTEM message visible only to `userId` explaining that a command or shortcut failed.
@@ -122,64 +128,21 @@ const DispatchCommandBodySchema = z.object({
   messageId: z.string().optional(),
 });
 
-// ── Message-shortcut helpers ────────────────────────────────────────────────
-
 /**
- * Extract flowJSON from a message's HTML content.
- * Flow messages store their JSON payload in a `data-flow-json` attribute
- * on a wrapper div, e.g.:
- *   <div data-flow-json="{&quot;version&quot;:&quot;2.0&quot;,...}">Flow JSON</div>
+ * A message shortcut's FlowJSON, as a sealed JSON text (appShortcutFlowJson); null when the
+ * message is not a flow message. Whether the composed text is empty is a fact of it.
  */
-function extractFlowJSONFromHtml(html: string): Record<string, unknown> | null {
-  const match = html.match(/data-flow-json="([^"]*)"/);
-  if (!match) return null;
-  try {
-    const decoded = match[1]
-      .replace(/&quot;/g, '"')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&#39;/g, "'")
-      .replace(/&apos;/g, "'");
-    return JSON.parse(decoded) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Resolve user / group mentions from HTML back to the compact notation
- * used by commands (<userid:…> and <groupid:…>).
- *
- * Example HTML:
- *   <span data-user-id="cmq9…">@harimohan.sharma</span>
- * becomes:
- *   <userid:cmq9…>
- */
-function resolveMentionsFromHtml(html: string): string {
-  let text = html;
-  // Step 1: Replace user mentions with safe placeholders (so they survive HTML stripping)
-  text = text.replace(
-    /<[^>]*data-user-id="([^"]*)"[^>]*>[^<]*<\/[^>]*>/g,
-    '___XYNE_USER__$1___',
-  );
-  // Step 2: Replace group mentions with safe placeholders
-  text = text.replace(
-    /<[^>]*data-group-id="([^"]*)"[^>]*>[^<]*<\/[^>]*>/g,
-    '___XYNE_GROUP__$1___',
-  );
-  // Step 3: Strip any remaining HTML tags
-  text = text.replace(/<[^>]+>/g, '');
-  // Step 4: Convert placeholders to the final mention notation
-  text = text.replace(/___XYNE_USER__(.+?)___/g, '<userid:$1>');
-  text = text.replace(/___XYNE_GROUP__(.+?)___/g, '<groupid:$1>');
-  return text.trim();
+async function shortcutFlowJson(content: UnreadableString, workspaceId: string): Promise<UnreadableString | null> {
+  const composed = await composeSafe({ template: appShortcutFlowJsonTemplate, inputs: { content } }, { workspaceId });
+  if (composed.unchanged) return null;
+  const facts = await readRowFacts('Message', { content: composed.value }, { content: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
+  return facts.content?.textIsEmpty === false ? composed.value : null;
 }
 
 export class CommandController {
 
   /**
-   * POST /api/apps/channel/:channelId/command
+   * POST /api/app-management/channel/:channelId/command
    * Dispatch a command or shortcut — called when user triggers an action.
    * commandType is required in the body.
    *
@@ -265,7 +228,10 @@ export class CommandController {
         eventType = 'command';
       }
 
-      // Build payload values and context
+      const workspaceId = req.user!.workspaceId;
+
+      // Build payload values and context. The message a shortcut acts on is sealed: its text and
+      // FlowJSON go out as sealed values (whole JSON values the egress gateway opens).
       let payloadValues: Record<string, unknown> = { text };
       const contextPayload: Record<string, unknown> = {
         channelId,
@@ -287,15 +253,18 @@ export class CommandController {
             select: { content: true },
           });
 
-          if (message?.content) {
-            const flowJSON = extractFlowJSONFromHtml(message.content);
-            if (flowJSON) {
-              payloadValues = { text: '' };
-              contextPayload.flowJSON = flowJSON;
-            } else {
-              payloadValues = { text: resolveMentionsFromHtml(message.content) };
-              contextPayload.flowJSON = null;
-            }
+          const flowJSON = message?.content ? await shortcutFlowJson(message.content, workspaceId) : null;
+          if (flowJSON) {
+            payloadValues = { text: '' };
+            // FlowJSON as JSON text (a sealed value is one whole string), not an object.
+            contextPayload.flowJSON = flowJSON;
+          } else if (message?.content) {
+            const resolved = await composeSafe(
+              { template: appShortcutTextTemplate, inputs: { content: message.content } },
+              { workspaceId },
+            );
+            payloadValues = { text: resolved.unchanged ? '' : resolved.value };
+            contextPayload.flowJSON = null;
           } else {
             contextPayload.flowJSON = null;
           }
@@ -354,22 +323,43 @@ export class CommandController {
 
       // Internal = trusted-config pod URL (plain client); external = user-supplied,
       // so validate + pin the connection (rebinding-safe).
-      const dispatchInit: RequestInit = {
-        method: 'POST',
-        headers: dispatchHeaders,
-        body: JSON.stringify(payload),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(30_000),
-      };
-      const appResponse = dispatchIsInternal
-        ? await fetch(dispatchUrl, dispatchInit)
-        : await safeWebhookFetch(dispatchUrl, dispatchInit);
+      // Sealed values go out as the values they hold (externalBody): ciphertext the egress gateway
+      // opens, or the text when nothing is encrypted. With the gateway on, external apps get the
+      // command through it (as app events do, eventSubscriptionUtils); in-cluster apps stay direct.
+      let appStatus: number;
+      let errorBody = '';
+      if (isEgressGatewayOn() && !dispatchIsInternal) {
+        const app = await db.apps.findUnique({ where: { id: match.appId }, select: { signingSecret: true } });
+        if (!app?.signingSecret) throw new Error('App has no signing secret');
+        const delivered = await sendExternal({
+          target: { type: 'webhook', url: dispatchUrl, signingSecret: decrypt(app.signingSecret) },
+          direct: { url: dispatchUrl, headers: dispatchHeaders },
+          body: payload,
+          workspaceId,
+          timeoutMs: 30_000,
+          operation: 'app-command-dispatch',
+        });
+        // The app's answer comes back encrypted for the backend's lane: only its status is read.
+        appStatus = delivered.status;
+      } else {
+        const dispatchInit: RequestInit = {
+          method: 'POST',
+          headers: dispatchHeaders,
+          body: externalBody(payload),
+          redirect: 'manual',
+          signal: AbortSignal.timeout(30_000),
+        };
+        const appResponse = dispatchIsInternal
+          ? await fetch(dispatchUrl, dispatchInit)
+          : await safeWebhookFetch(dispatchUrl, dispatchInit);
+        appStatus = appResponse.status;
+        if (!appResponse.ok) errorBody = await appResponse.text().catch(() => 'unknown error');
+      }
 
-      if (!appResponse.ok) {
-        const errorBody = await appResponse.text().catch(() => 'unknown error');
+      if (appStatus < 200 || appStatus >= 300) {
         logger.error('[COMMAND-DISPATCH] App webhook returned error', {
-          status: appResponse.status,
-          body: errorBody.slice(0, 300),
+          status: appStatus,
+          bodyChars: errorBody.length,
         });
         if (userId) {
           await sendErrorNotice({
@@ -379,10 +369,10 @@ export class CommandController {
             appUserId: match.appUserId,
             commandType,
             identifier: commandName,
-            reason: `the app returned an error (HTTP ${appResponse.status})`,
+            reason: `the app returned an error (HTTP ${appStatus})`,
             workspaceId: req.user!.workspaceId });
         }
-        res.status(502).json({ error: `App backend error ${appResponse.status}` });
+        res.status(502).json({ error: `App backend error ${appStatus}` });
         return;
       }
 

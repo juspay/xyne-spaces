@@ -13,7 +13,6 @@ type GetTicketConfig = z.infer<typeof GetTicketConfigSchema>;
 
 const SubTicketSchema = z.object({
   subTicketId: z.string().describe('The sub-ticket row; what release dev tickets and changes attach to'),
-  title: z.string(),
   ticketId: z.string().nullable().describe('The ticket the sub-ticket points to; null when it points to none'),
   xyneId: z.string().nullable(),
   boardId: z.string().nullable(),
@@ -21,11 +20,12 @@ const SubTicketSchema = z.object({
   status: z.string().nullable(),
 });
 
+// Ids only for sealed text: the description and sub-ticket titles are stored sealed, so they stay
+// out of the step output (step outputs are plain JSON); a later step re-reads the row by id.
 const GetTicketOutputSchema = z.object({
   id: z.string(),
   xyneId: z.string(),
   title: z.string(),
-  description: z.string().nullable(),
   boardId: z.string(),
   projectId: z.string(),
   channelId: z.string(),
@@ -67,7 +67,6 @@ export class GetTicketStep extends BaseActionStep<typeof GetTicketConfigSchema, 
         subTicket: {
           select: {
             id: true,
-            title: true,
             mappedTicket: { select: { id: true, xyneId: true, boardId: true, stageName: true, statusV2: true } },
           },
         },
@@ -78,7 +77,6 @@ export class GetTicketStep extends BaseActionStep<typeof GetTicketConfigSchema, 
       id: ticket.id,
       xyneId: ticket.xyneId,
       title: ticket.title,
-      description: ticket.description,
       boardId: ticket.boardId,
       projectId: ticket.projectId,
       channelId: ticket.channelId,
@@ -92,7 +90,6 @@ export class GetTicketStep extends BaseActionStep<typeof GetTicketConfigSchema, 
       createdAt: ticket.createdAt.toISOString(),
       subTickets: mappings.map(({ subTicket }) => ({
         subTicketId: subTicket.id,
-        title: subTicket.title,
         ticketId: subTicket.mappedTicket?.id ?? null,
         xyneId: subTicket.mappedTicket?.xyneId ?? null,
         boardId: subTicket.mappedTicket?.boardId ?? null,

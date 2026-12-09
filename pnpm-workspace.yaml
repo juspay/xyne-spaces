@@ -17,6 +17,8 @@ packages:
   - apps/xyne-claw-auth/frontend
 
   - packages/shared
+  - packages/spec
+  - packages/transform
   - packages/storage
   - packages/secrets-vault
   - packages/icons
@@ -25,8 +27,6 @@ packages:
   - packages/litellm-client
   - packages/cache
   - packages/xyne-claw-shared
-  - packages/xyne-claw-mcp
-  - packages/xyne-claw-pi-plugin
   - packages/xyne-spaces-mcp
 
   - tools/xyne-automation
