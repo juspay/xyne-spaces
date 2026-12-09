@@ -15,12 +15,17 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ApiError,
   confirmChannelNumber,
+  getChannelNumberCodeStatus,
   listMyChannelNumbers,
   requestChannelNumberCode,
   unlinkMyChannelNumber,
   type ChannelNumberLink,
   type MessagingChannelKey,
+  type NumberCodeStatus,
 } from "../../lib/api";
+
+/** States where WhatsApp may still report something about the code. */
+const IN_FLIGHT = new Set(["sending", "accepted", "sent"]);
 
 function formatNumber(senderId: string): string {
   const digits = senderId.replace(/\D/g, "");
@@ -33,10 +38,12 @@ interface Mine {
   entries: Array<{ channel: MessagingChannelKey; senderId: string }>;
 }
 
-/** A code is on its way to `phone`; `channel` is the route that sent it. */
+/** A code is on its way to `phone`; `channel` is the route that sent it.
+ *  `attempt` changes on every send, so a resend restarts the delivery watch. */
 interface Pending {
   phone: string;
   channel: MessagingChannelKey;
+  attempt: number;
 }
 
 export function LinkNumberPanel({
@@ -62,6 +69,7 @@ export function LinkNumberPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [delivery, setDelivery] = useState<NumberCodeStatus | null>(null);
 
   const refresh = useCallback(async () => {
     const results = await Promise.all(
@@ -89,6 +97,34 @@ export function LinkNumberPanel({
     void refresh();
   }, [refresh]);
 
+  // Follow the code until WhatsApp says delivered or failed. Each request is
+  // held by the server until the state changes (or ~25s), so this waits on the
+  // receipt itself rather than polling on a timer; leaving the step aborts it.
+  useEffect(() => {
+    if (!pending) {
+      setDelivery(null);
+      return;
+    }
+    const abort = new AbortController();
+    void (async () => {
+      let known: NumberCodeStatus["state"] = "sending";
+      setDelivery({ state: "accepted" });
+      while (!abort.signal.aborted) {
+        let status: NumberCodeStatus;
+        try {
+          status = await getChannelNumberCodeStatus(pending.channel, pending.phone, known, abort.signal);
+        } catch {
+          return; // Aborted, or the status is unavailable: the code box still works.
+        }
+        if (abort.signal.aborted) return;
+        setDelivery(status);
+        if (!IN_FLIGHT.has(status.state)) return;
+        known = status.state;
+      }
+    })();
+    return () => abort.abort();
+  }, [pending]);
+
   /** One code, whichever channel takes the request: a channel this deployment
    *  does not run refuses with 404, and the next one is tried. */
   const sendCode = useCallback(
@@ -100,7 +136,7 @@ export function LinkNumberPanel({
         for (const key of channels) {
           try {
             await requestChannelNumberCode(key, number);
-            setPending({ phone: number, channel: key });
+            setPending((current) => ({ phone: number, channel: key, attempt: (current?.attempt ?? 0) + 1 }));
             setCode("");
             return;
           } catch (err) {
@@ -178,6 +214,7 @@ export function LinkNumberPanel({
             We sent a code to <span className="font-mono text-xyne-fg-primary">{pending.phone}</span> on {channelName}. Enter it
             to link the number.
           </p>
+          <DeliveryLine status={delivery} channelName={channelName} />
           <div className="flex items-center gap-2">
             <input
               value={code}
@@ -257,4 +294,26 @@ export function LinkNumberPanel({
       )}
     </div>
   );
+}
+
+/** One line under the code box: where the code is, as WhatsApp reports it. */
+function DeliveryLine({ status, channelName }: { status: NumberCodeStatus | null; channelName: string }) {
+  if (!status) return null;
+  switch (status.state) {
+    case "sending":
+    case "accepted":
+    case "sent":
+      return (
+        <p className="text-[11px] text-xyne-fg-muted">
+          Sent to {channelName}, waiting for it to confirm delivery… If nothing arrives within a minute, send a new code.
+        </p>
+      );
+    case "delivered":
+    case "read":
+      return <p className="text-[11px] text-xyne-success-fg">Delivered to your phone.</p>;
+    case "failed":
+      return <p className="text-[12px] text-xyne-error-fg">Not delivered. {status.error ?? "WhatsApp didn't deliver the code."}</p>;
+    case "none":
+      return <p className="text-[11px] text-xyne-fg-muted">This code has expired. Send a new one.</p>;
+  }
 }

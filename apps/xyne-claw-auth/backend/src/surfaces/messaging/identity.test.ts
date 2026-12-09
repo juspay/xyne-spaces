@@ -14,6 +14,10 @@ const verification = vi.hoisted(() => ({
   sendCode: vi.fn(),
   findCodeSender: vi.fn(),
   withdrawCode: vi.fn(async () => undefined),
+  noteCodeAccepted: vi.fn(async () => undefined),
+  codeStatus: vi.fn(),
+  waitForCodeStatus: vi.fn(),
+  describeDeliveryError: (code?: number) => `described ${code}`,
 }));
 vi.mock("./number-verification.js", () => verification);
 
@@ -61,9 +65,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   store.isLinkedToAnotherUser.mockResolvedValue(false);
   store.linkVerifiedSender.mockResolvedValue({ ok: true, linkedAt });
-  verification.findCodeSender.mockResolvedValue({ plugin: cloud, account: { id: "biz" } });
+  verification.findCodeSender.mockResolvedValue({
+    ok: true,
+    sender: { plugin: cloud, account: { id: "biz" }, template: { name: "fake_verify_code", language: "en" } },
+  });
   verification.issueCode.mockResolvedValue({ ok: true, code: "424242", expiresAt: new Date(Date.now() + 600_000) });
-  verification.sendCode.mockResolvedValue({ ok: true });
+  verification.sendCode.mockResolvedValue({ ok: true, messageId: "wamid.FAKE" });
 });
 
 describe("requestNumberCode", () => {
@@ -73,6 +80,8 @@ describe("requestNumberCode", () => {
     expect(verification.issueCode).toHaveBeenCalledWith({ orgId: "org-test", userId: "user-owner", digits: DIGITS });
     expect(verification.sendCode).toHaveBeenCalledWith(expect.objectContaining({ account: { id: "biz" } }), DIGITS, "424242");
     expect(store.linkVerifiedSender).not.toHaveBeenCalled();
+    // Accepted, not delivered: the message id is kept so the receipt can find the code.
+    expect(verification.noteCodeAccepted).toHaveBeenCalledWith({ orgId: "org-test", userId: "user-owner", digits: DIGITS }, "wamid.FAKE");
   });
 
   it("refuses a number already linked to someone else, before sending anything", async () => {
@@ -83,8 +92,11 @@ describe("requestNumberCode", () => {
   });
 
   it("says so when the org has no business number to send from", async () => {
-    verification.findCodeSender.mockResolvedValue(null);
-    expect((await rejection(requestNumberCode({ ...base, surfaceId: "s" }))).status).toBe(409);
+    verification.findCodeSender.mockResolvedValue({ ok: false, reason: "no_business_number" });
+    const err = await rejection(requestNumberCode({ ...base, surfaceId: "s" }));
+    expect(err.status).toBe(409);
+    expect(err.message).toMatch(/no WhatsApp business number/);
+    expect(verification.issueCode).not.toHaveBeenCalled();
   });
 
   it("passes rate limits through as 429", async () => {
@@ -100,12 +112,21 @@ describe("requestNumberCode", () => {
     expect(verification.sendCode).not.toHaveBeenCalled();
   });
 
-  it("withdraws a code that never reached the phone", async () => {
-    verification.sendCode.mockResolvedValue({ ok: false, error: "(#131047) Re-engagement message" });
+  it("withdraws a code the messenger refused, and explains Meta's error code", async () => {
+    verification.sendCode.mockResolvedValue({ ok: false, error: "(#131030) Recipient phone number not in allowed list", code: 131030 });
     const err = await rejection(requestNumberCode({ ...base, surfaceId: "s" }));
     expect(err.status).toBe(502);
-    expect(err.message).toMatch(/template/);
+    expect(err.message).toBe("described 131030");
     expect(verification.withdrawCode).toHaveBeenCalledWith({ orgId: "org-test", userId: "user-owner", digits: DIGITS });
+    expect(verification.noteCodeAccepted).not.toHaveBeenCalled();
+  });
+
+  it("a refusal without a code still withdraws, with a generic message", async () => {
+    verification.sendCode.mockResolvedValue({ ok: false, error: "No pod is running this account right now" });
+    const err = await rejection(requestNumberCode({ ...base, surfaceId: "s" }));
+    expect(err.status).toBe(502);
+    expect(err.message).toMatch(/Couldn't send a code/);
+    expect(verification.withdrawCode).toHaveBeenCalled();
   });
 
   it("rejects input that is not a phone number", async () => {

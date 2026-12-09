@@ -437,7 +437,12 @@ class AccountManager {
         log.warn(`[channels] send failed account=${accountId} kind=${item.kind} attempt=${attempt}: ${errMsg(err)}`);
         if (item.replyKey) {
           // A waiting caller gets the failure now rather than a silent retry.
-          await postOutboxReply(item.replyKey, { ok: false, error: errMsg(err) }).catch(() => undefined);
+          const code = (err as { code?: unknown } | null)?.code;
+          await postOutboxReply(item.replyKey, {
+            ok: false,
+            error: errMsg(err),
+            ...(typeof code === "number" ? { code } : {}),
+          }).catch(() => undefined);
           return;
         }
         if (attempt >= MAX_SEND_ATTEMPTS) return;

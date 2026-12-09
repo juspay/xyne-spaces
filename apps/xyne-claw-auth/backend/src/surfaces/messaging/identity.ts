@@ -17,10 +17,15 @@ import { writeAuditLog } from "../../lib/audit.js";
 import { errMsg } from "../../lib/errors.js";
 import {
   checkCode,
+  codeStatus,
+  describeDeliveryError,
   findCodeSender,
   issueCode,
+  noteCodeAccepted,
   sendCode,
+  waitForCodeStatus,
   withdrawCode,
+  type CodeStatus,
   type NumberClaim,
 } from "./number-verification.js";
 import { normalizePhoneDigits } from "./phone.js";
@@ -121,13 +126,14 @@ export async function requestNumberCode(input: {
     throw new LinkError(409, "That number is already linked to someone else. An admin has to unlink it first.");
   }
 
-  const sender = await findCodeSender(input.orgId);
-  if (!sender) {
+  const found = await findCodeSender(input.orgId);
+  if (!found.ok) {
     throw new LinkError(
       409,
       "Your organization has no WhatsApp business number connected to send a verification code from. Ask an admin to connect one.",
     );
   }
+  const sender = found.sender;
 
   const claim: NumberClaim = { orgId: input.orgId, userId: input.userId, digits };
   let issued: Awaited<ReturnType<typeof issueCode>>;
@@ -146,20 +152,50 @@ export async function requestNumberCode(input: {
     );
   }
 
-  const sent = await sendCode(sender, digits, issued.code).catch((err: unknown) => ({ ok: false as const, error: errMsg(err) }));
+  const sent = await sendCode(sender, digits, issued.code).catch(
+    (err: unknown): { ok: false; error: string; code?: number } => ({ ok: false, error: errMsg(err) }),
+  );
   if (!sent.ok) {
     await withdrawCode(claim);
-    log.warn(`[identity] code not delivered account=${sender.account.id} user=${input.userId}: ${sent.error}`);
-    const windowClosed = /24|window|re-engagement/i.test(sent.error);
+    log.warn(
+      `[identity] code refused account=${sender.account.id} user=${input.userId}${sent.code !== undefined ? ` code=${sent.code}` : ""}: ${sent.error}`,
+    );
     throw new LinkError(
       502,
-      windowClosed
-        ? "WhatsApp won't deliver the code: this number hasn't messaged the business number recently, and no notification template is set up for it. Message the business number once, then try again."
+      sent.code !== undefined
+        ? describeDeliveryError(sent.code)
         : "Couldn't send a code to that number on WhatsApp. Check the number and try again.",
     );
   }
-  log.info(`[identity] verification code sent channel=${input.plugin.key} sender=${senderId} user=${input.userId}`);
+  // Accepted is not delivered: the receipt arrives later on the webhook and
+  // is matched to this code by the message id (recordCodeDelivery).
+  await noteCodeAccepted(claim, sent.messageId).catch((err) =>
+    log.warn(`[identity] could not track delivery user=${input.userId}: ${errMsg(err)}`),
+  );
+  log.info(
+    `[identity] verification code accepted channel=${input.plugin.key} sender=${senderId} user=${input.userId} message=${sent.messageId ?? "?"}`,
+  );
   return { expiresAt: issued.expiresAt };
+}
+
+/**
+ * Where the caller's code for this number is: accepted, delivered, failed (and
+ * why). With `waitWhile`, holds the request until the state moves off that
+ * value or `timeoutS` passes, so the page learns of a receipt without polling.
+ */
+export async function numberCodeStatus(input: {
+  plugin: AnyChannelPlugin;
+  orgId: string;
+  phone: string;
+  userId: string;
+  waitWhile?: string;
+  timeoutS?: number;
+}): Promise<CodeStatus> {
+  const { digits } = parsePhone(input.plugin, input.phone);
+  const claim: NumberClaim = { orgId: input.orgId, userId: input.userId, digits };
+  return input.waitWhile
+    ? waitForCodeStatus(claim, input.waitWhile, Math.min(Math.max(input.timeoutS ?? 25, 1), 25))
+    : codeStatus(claim);
 }
 
 /**

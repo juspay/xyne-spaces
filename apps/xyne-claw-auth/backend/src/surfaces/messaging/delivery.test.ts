@@ -20,6 +20,21 @@ function plugin(overrides: Record<string, unknown> = {}) {
 }
 
 describe("sendOutbound", () => {
+  it("sends a verification code only through the plugin's auth-code template, never as text", async () => {
+    const sendAuthCode = vi.fn(async (_h: unknown, chatId: string) => ({ chatId, messageId: "wamid.code" }));
+    const p = plugin({ sendAuthCode });
+    const template = { name: "fake_verify_code", language: "en" };
+    const reply = await sendOutbound(p, {}, { kind: "auth-code", chatId: "919", template, code: "424242" });
+    expect(reply).toEqual({ ok: true, ref: { chatId: "919", messageId: "wamid.code" } });
+    expect(sendAuthCode).toHaveBeenCalledWith({}, "919", template, "424242");
+    expect((p as unknown as { sendText: ReturnType<typeof vi.fn> }).sendText).not.toHaveBeenCalled();
+  });
+
+  it("refuses an auth code on a channel that cannot send one", async () => {
+    const reply = await sendOutbound(plugin(), {}, { kind: "auth-code", chatId: "919", template: { name: "t", language: "en" }, code: "1" });
+    expect(reply).toEqual({ ok: false, error: "verification codes are not supported on this channel" });
+  });
+
   it("strips citation markup from a run's answer before the messenger sees it", async () => {
     const p = plugin();
     await sendOutbound(p, {}, { kind: "result", chatId: "919", status: "completed", result: "**3** PRs failing [clf-toolu_01x#2]." });

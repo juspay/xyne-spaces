@@ -10,6 +10,7 @@ import { errMsg } from "../../../lib/errors.js";
 import { CHALLENGE_RE } from "../const.js";
 import { createLogger } from "../../../logger.js";
 import { handleInbound } from "../inbound.js";
+import { recordCodeDelivery } from "../number-verification.js";
 import { getAccount, authStateFor, toChannelAccount } from "../store.js";
 import { channelOf } from "./context.js";
 
@@ -89,6 +90,26 @@ webhookRouter.post("/webhook/:accountId", async (req: Request, res: Response) =>
     return;
   }
   res.sendStatus(200);
+  // Delivery receipts ride in the same signed payload. Only a verification
+  // code's receipt is acted on (recordCodeDelivery ignores any other message).
+  let statuses: ReturnType<NonNullable<typeof plugin.parseStatuses>> = [];
+  try {
+    statuses = plugin.parseStatuses?.(req.body) ?? [];
+  } catch (err) {
+    log.warn(`[channel-webhook] status parse failed account=${account.id}: ${errMsg(err)}`);
+  }
+  for (const status of statuses) {
+    void recordCodeDelivery(status)
+      .then((ours) => {
+        if (ours) {
+          log.info(
+            `[channel-webhook] verification code ${status.status} account=${account.id} message=${status.messageId}` +
+              `${status.errorCode !== undefined ? ` code=${status.errorCode}` : ""}`,
+          );
+        }
+      })
+      .catch((err) => log.warn(`[channel-webhook] receipt not recorded account=${account.id}: ${errMsg(err)}`));
+  }
   for (const msg of messages) {
     void handleInbound({ account, plugin }, msg).catch((err) =>
       log.error(`[channel-webhook] inbound failed account=${account.id}: ${errMsg(err)}`),
