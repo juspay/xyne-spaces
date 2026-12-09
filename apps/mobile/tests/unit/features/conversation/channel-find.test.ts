@@ -57,7 +57,7 @@ describe('findViewOf', () => {
 });
 
 describe('findEmptyLabel', () => {
-  it('names the room and quotes the trimmed query', () => {
+  it('names the conversation and quotes the trimmed query', () => {
     assert.equal(findEmptyLabel('#design', ' launch '), 'No message in #design says “launch”.');
     assert.equal(findEmptyLabel('Priya', 'hi'), 'No message in Priya says “hi”.');
   });

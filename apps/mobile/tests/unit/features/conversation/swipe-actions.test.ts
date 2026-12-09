@@ -28,7 +28,7 @@ const SENT: SwipeRowFacts = {
 };
 
 describe('swipeDirections', () => {
-  it('opens both ways on a sent message in a room the user can act in', () => {
+  it('opens both ways on a sent message in a conversation the user can act in', () => {
     assert.deepEqual(swipeDirections(SENT), BOTH);
   });
 
@@ -38,7 +38,7 @@ describe('swipeDirections', () => {
     assert.deepEqual(swipeDirections({ ...SENT, isPending: true }), closed);
   });
 
-  it('drops reply on a thread reply sent to the room and Ask AI on a deleted message, as the hold menu does', () => {
+  it('drops reply on a thread reply sent to the conversation and Ask AI on a deleted message, as the hold menu does', () => {
     assert.deepEqual(swipeDirections({ ...SENT, isShownInChannel: true }), {
       reply: false,
       askAI: true,

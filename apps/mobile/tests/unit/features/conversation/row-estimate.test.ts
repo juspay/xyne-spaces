@@ -18,7 +18,7 @@ import {
   SYSTEM_EVENT_PADDING_Y as EVENT_PAD,
 } from '@/src/features/conversation/constants/message-rows';
 import { REACTION_CHIP_HEIGHT as CHIPS } from '@/src/features/conversation/constants/reactions';
-import { THREAD_STRIP_HEIGHT as STRIP } from '@/src/features/conversation/constants/room';
+import { THREAD_STRIP_HEIGHT as STRIP } from '@/src/features/conversation/constants/conversation';
 import { SPECIAL_SYSTEM_ROW_ESTIMATED_HEIGHT as SPECIAL_SYSTEM } from '@/src/features/chat/v2/paint/chatPaintSizing';
 import { pullRequestCardHeight } from '@/src/features/conversation/model/pull-request';
 import { photoGridLayout } from '@/src/features/conversation/model/photo-grid';

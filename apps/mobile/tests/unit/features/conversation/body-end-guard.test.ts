@@ -13,7 +13,7 @@ describe('bodyEndsWithGuardLine', () => {
     assert.equal(bodyEndsWithGuardLine('1. one'), true);
   });
 
-  it('is false when the body ends in a fenced block, which the room draws as a frame', () => {
+  it('is false when the body ends in a fenced block, which the conversation draws as a frame', () => {
     assert.equal(bodyEndsWithGuardLine('```\ncode\n```'), false);
     assert.equal(bodyEndsWithGuardLine('- a\n\n```\ncode\n```'), false);
   });

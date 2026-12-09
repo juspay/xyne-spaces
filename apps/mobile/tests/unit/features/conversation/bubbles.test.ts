@@ -100,48 +100,48 @@ describe('withParked / withoutParked', () => {
 });
 
 describe('parkedThreadGone', () => {
-  it('waits while the conversation or the rooms are still loading', () => {
+  it('waits while the conversation or your memberships are still loading', () => {
     assert.equal(
-      parkedThreadGone({ conversation: 'loading', room: 'loading', wasMember: false }),
+      parkedThreadGone({ conversation: 'loading', membership: 'loading', wasMember: false }),
       false,
     );
     assert.equal(
-      parkedThreadGone({ conversation: 'loading', room: 'loading', wasMember: true }),
+      parkedThreadGone({ conversation: 'loading', membership: 'loading', wasMember: true }),
       false,
     );
   });
 
   it('lets go once the conversation is gone', () => {
     assert.equal(
-      parkedThreadGone({ conversation: 'missing', room: 'member', wasMember: true }),
+      parkedThreadGone({ conversation: 'missing', membership: 'member', wasMember: true }),
       true,
     );
   });
 
-  it('lets go once you have left its room', () => {
+  it('lets go once you have left its parent conversation', () => {
     assert.equal(
-      parkedThreadGone({ conversation: 'present', room: 'not-member', wasMember: true }),
+      parkedThreadGone({ conversation: 'present', membership: 'not-member', wasMember: true }),
       true,
     );
   });
 
-  it('keeps a thread in a public room you never joined', () => {
+  it('keeps a thread in a public channel you never joined', () => {
     assert.equal(
-      parkedThreadGone({ conversation: 'present', room: 'not-member', wasMember: false }),
+      parkedThreadGone({ conversation: 'present', membership: 'not-member', wasMember: false }),
       false,
     );
   });
 
-  it('keeps a thread that is there in a room you are in', () => {
+  it('keeps a thread that is there in a conversation you are in', () => {
     assert.equal(
-      parkedThreadGone({ conversation: 'present', room: 'member', wasMember: true }),
+      parkedThreadGone({ conversation: 'present', membership: 'member', wasMember: true }),
       false,
     );
   });
 });
 
 describe('sameLook', () => {
-  it('compares title, room and faces by value', () => {
+  it('compares title, conversation and faces by value', () => {
     assert.equal(sameLook(look('a', ['u1', 'u2']), look('a', ['u1', 'u2'])), true);
     assert.equal(sameLook(look('a', ['u1']), look('a', ['u1', 'u2'])), false);
     assert.equal(sameLook(look('a'), look('b')), false);
@@ -495,7 +495,7 @@ describe('bubble store', () => {
 });
 
 describe('bubblesShowOver', () => {
-  it('floats over tabs and rooms', () => {
+  it('floats over tabs and conversations', () => {
     assert.equal(bubblesShowOver(['(protected)', '(spaces)', 'activity']), true);
     assert.equal(bubblesShowOver(['(protected)', 'chat', '[channelId]']), true);
   });
@@ -521,7 +521,7 @@ describe('bubblesShowOver', () => {
     assert.equal(bubblesShowOver(ticket), true);
   });
 
-  it('hides over a thread opened from a notification, not its room', () => {
+  it('hides over a thread opened from a notification, not its conversation', () => {
     const deeplink = ['(protected)', 'chat-deeplink'];
     assert.equal(bubblesShowOver(deeplink, 't1'), false);
     assert.equal(bubblesShowOver(deeplink), true);

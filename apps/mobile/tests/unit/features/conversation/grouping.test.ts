@@ -67,6 +67,14 @@ describe('isContinuationRow', () => {
     assert.equal(isContinuationRow(row({ replyCount: 1 }), next), false);
   });
 
+  it('starts a block at a thread strip, so its hook leaves its own avatar', () => {
+    const above = row();
+    const withReplies = row({ createdAt: at(10, 1), replyPreview: { count: 16 } as never });
+    assert.equal(isContinuationRow(above, withReplies), false);
+    assert.equal(isContinuationRow(above, row({ createdAt: at(10, 1), replyCount: 1 })), false);
+    assert.equal(isContinuationRow(above, withReplies, { stripEndsBlock: false }), true);
+  });
+
   it('never joins system, ticket or recording rows, on either side', () => {
     const next = row({ createdAt: at(10, 1) });
     for (const odd of [

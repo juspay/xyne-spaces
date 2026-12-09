@@ -16,7 +16,7 @@ import {
 } from '@/src/features/conversation/model/channel-info';
 
 describe('channelInfoSubtitle', () => {
-  it('says what the room is and how many are in it', () => {
+  it('says what the conversation is and how many are in it', () => {
     assert.equal(channelInfoSubtitle('channel', false, 34), 'Channel · 34 members');
     assert.equal(channelInfoSubtitle('channel', true, 1), 'Private channel · 1 member');
     assert.equal(channelInfoSubtitle('group', false, 3), 'Group · 3 members');

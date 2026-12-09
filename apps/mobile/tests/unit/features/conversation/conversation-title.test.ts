@@ -6,33 +6,33 @@ import { ChannelScopeType } from '@xyne/shared';
 import {
   alsoSendLabel,
   composerPlaceholder,
-  roomKindOf,
-  roomTitle,
+  conversationKindOf,
+  conversationTitle,
   threadPlaceLabel,
-} from '@/src/features/conversation/model/room-title';
+} from '@/src/features/conversation/model/conversation-title';
 
-describe('roomTitle', () => {
+describe('conversationTitle', () => {
   it('prefixes a channel with #', () => {
-    assert.equal(roomTitle('design', 'channel'), '#design');
+    assert.equal(conversationTitle('design', 'channel'), '#design');
   });
 
   it('leaves people and group chats as their name', () => {
-    assert.equal(roomTitle('Ravi Shah', 'dm'), 'Ravi Shah');
-    assert.equal(roomTitle('Ravi, Asha', 'group'), 'Ravi, Asha');
+    assert.equal(conversationTitle('Ravi Shah', 'dm'), 'Ravi Shah');
+    assert.equal(conversationTitle('Ravi, Asha', 'group'), 'Ravi, Asha');
   });
 });
 
-describe('roomKindOf', () => {
-  it('maps channel scope types to a room kind', () => {
-    assert.equal(roomKindOf(ChannelScopeType.DM), 'dm');
-    assert.equal(roomKindOf(ChannelScopeType.GROUP_DM), 'group');
-    assert.equal(roomKindOf(ChannelScopeType.DEFAULT), 'channel');
-    assert.equal(roomKindOf(undefined), 'channel');
+describe('conversationKindOf', () => {
+  it('maps channel scope types to a conversation kind', () => {
+    assert.equal(conversationKindOf(ChannelScopeType.DM), 'dm');
+    assert.equal(conversationKindOf(ChannelScopeType.GROUP_DM), 'group');
+    assert.equal(conversationKindOf(ChannelScopeType.DEFAULT), 'channel');
+    assert.equal(conversationKindOf(undefined), 'channel');
   });
 });
 
 describe('composerPlaceholder', () => {
-  it('names the room being written to', () => {
+  it('names the conversation being written to', () => {
     assert.equal(composerPlaceholder('design', 'channel'), 'Message #design');
     assert.equal(composerPlaceholder('Ravi Shah', 'dm'), 'Message Ravi');
     assert.equal(composerPlaceholder('Ravi Shah, Priya', 'group'), 'Message Ravi Shah, Priya');
@@ -40,7 +40,7 @@ describe('composerPlaceholder', () => {
   });
 
   it('drops the "#" for a private channel, whose lock stands in for it', () => {
-    assert.equal(roomTitle('payroll', 'channel', true), 'payroll');
+    assert.equal(conversationTitle('payroll', 'channel', true), 'payroll');
     assert.equal(composerPlaceholder('payroll', 'channel', { isPrivate: true }), 'Message payroll');
   });
 
