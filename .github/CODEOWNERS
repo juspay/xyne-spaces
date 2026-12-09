@@ -123,6 +123,7 @@
 /scripts/validate-api-contracts.mjs @juspay/xyne-spec-guardians
 /apps/backend/src/framework/legacyRoutes.list.ts @juspay/xyne-spec-guardians
 /apps/backend/src/framework/legacyRoutes.packages.ts @juspay/xyne-spec-guardians
+/apps/backend/src/framework/legacyRoutes.private.ts @juspay/xyne-spec-guardians
 /apps/backend/src/framework/legacyRoutes.ts @juspay/xyne-spec-guardians
 
 # The database clients and their layers: a client of its own, or a change to one, can skip the ACL

@@ -2,7 +2,6 @@ import { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Plus,
-  X,
   Loader2,
   KeyRound,
   Users,
@@ -39,8 +38,6 @@ import { cn } from '../../utils/classNames';
 import { getApiErrorMessage } from '../../utils/apiError';
 import { v4 as uuidv4 } from 'uuid';
 import { OrgRole } from '@xyne/shared';
-import axios from 'axios';
-import { API_BASE_URL } from '../../config';
 import { usePlatform } from '../../hooks/usePlatform';
 import { apiInstance } from '../../services/clients/apiClient';
 import { JoinRequestsSection } from './JoinRequestsSection';
@@ -619,61 +616,13 @@ export const OrganisationsScreen = (): ReactElement => {
   });
 
   const [expandedOrgId, setExpandedOrgId] = useState<string | null>(null);
-  const [showCreateDialog, setShowCreateDialog] = useState(false);
-  const [newOrgName, setNewOrgName] = useState('');
-  const [newWorkspaceName, setNewWorkspaceName] = useState('');
-  const [newOwnerEmail, setNewOwnerEmail] = useState('');
-  const [isCreatingOrg, setIsCreatingOrg] = useState(false);
   const [isProvisioningEncryption, setIsProvisioningEncryption] = useState(false);
-  const orgNameInputRef = useRef<HTMLInputElement>(null);
-  const { isMobile } = usePlatform();
 
   const selfOrgRole = (selfOrgMember as unknown as { role?: string } | undefined)?.role;
   const isOrgAdmin = selfOrgRole === OrgRole.OWNER || selfOrgRole === OrgRole.ADMIN;
 
   const handleToggleExpand = (orgId: string): void => {
     setExpandedOrgId(prev => (prev === orgId ? null : orgId));
-  };
-
-  const handleCreateOrg = async (): Promise<void> => {
-    if (!newOrgName.trim()) {
-      toast.error('Organisation name is required');
-      return;
-    }
-    if (!newWorkspaceName.trim()) {
-      toast.error('Workspace name is required');
-      return;
-    }
-    if (!newOwnerEmail.trim()) {
-      toast.error('Owner email is required');
-      return;
-    }
-
-    setIsCreatingOrg(true);
-    try {
-      await axios.post(
-        `${API_BASE_URL}/invitations/provision-org`,
-        {
-          orgName: newOrgName.trim(),
-          workspaceName: newWorkspaceName.trim(),
-          ownerEmail: newOwnerEmail.trim().toLowerCase(),
-        },
-        { withCredentials: true },
-      );
-      toast.success(`Organisation created and invitation sent to ${newOwnerEmail.trim()}`);
-      setNewOrgName('');
-      setNewWorkspaceName('');
-      setNewOwnerEmail('');
-      setShowCreateDialog(false);
-    } catch (error) {
-      if (axios.isAxiosError<{ error?: string }>(error)) {
-        toast.error(error.response?.data?.error ?? 'Failed to create organisation');
-      } else {
-        toast.error('Failed to create organisation');
-      }
-    } finally {
-      setIsCreatingOrg(false);
-    }
   };
 
   const handleProvisionEncryption = async (): Promise<void> => {
@@ -725,7 +674,7 @@ export const OrganisationsScreen = (): ReactElement => {
         <>
           <div className='flex-1 overflow-y-auto p-6'>
             <div className='max-w-4xl mx-auto space-y-6'>
-              {/* ── Header + Create button ── */}
+              {/* ── Header ── */}
               <div className='flex items-start justify-between gap-4'>
                 <div className='flex items-center gap-3'>
                   <Building2 className='w-8 h-8 text-primary shrink-0' />
@@ -751,16 +700,6 @@ export const OrganisationsScreen = (): ReactElement => {
                     {isProvisioningEncryption
                       ? 'Provisioning...'
                       : 'Provision workspace encryption'}
-                  </Button>
-                  <Button
-                    variant='outline'
-                    className='gap-2 shrink-0'
-                    onClick={() => setShowCreateDialog(true)}
-                    data-track-category='Organisations'
-                    data-track-name='OpenCreateOrgDialog'
-                  >
-                    <Plus className='w-4 h-4' />
-                    Create New Org
                   </Button>
                 </div>
               </div>
@@ -854,126 +793,6 @@ export const OrganisationsScreen = (): ReactElement => {
               </Card>
             </div>
           </div>
-
-          {/* ── Create Organisation Dialog ── */}
-          <Dialog
-            open={showCreateDialog}
-            onOpenChange={setShowCreateDialog}
-            className='max-w-md rounded-xl'
-            {...(!isMobile ? { focusRef: orgNameInputRef } : {})}
-          >
-            <div className='p-6 space-y-4'>
-              {/* Dialog header */}
-              <div className='flex items-center justify-between'>
-                <div>
-                  <h2 className='text-lg font-semibold text-foreground'>Create Organisation</h2>
-                  <p className='text-sm text-muted-foreground mt-1'>
-                    An invitation will be sent to the owner&apos;s email
-                  </p>
-                </div>
-                <Button
-                  aria-label='Close create organisation dialog'
-                  variant='ghost'
-                  size='sm'
-                  onClick={() => setShowCreateDialog(false)}
-                  className='size-7 p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
-                  disabled={isCreatingOrg}
-                  data-track-category='Organisations'
-                  data-track-name='CloseCreateOrgDialog'
-                >
-                  <X className='size-4' />
-                </Button>
-              </div>
-
-              {/* Organisation Name field */}
-              <div className='space-y-2'>
-                <label htmlFor='org-name' className='block text-sm font-medium text-foreground'>
-                  Organisation Name <span className='text-destructive'>*</span>
-                </label>
-                <Input
-                  ref={orgNameInputRef}
-                  id='org-name'
-                  type='text'
-                  placeholder='Enter organisation name...'
-                  value={newOrgName}
-                  onChange={e => setNewOrgName(e.target.value)}
-                  disabled={isCreatingOrg}
-                />
-              </div>
-
-              {/* Workspace Name field */}
-              <div className='space-y-2'>
-                <label
-                  htmlFor='workspace-name'
-                  className='block text-sm font-medium text-foreground'
-                >
-                  Workspace Name <span className='text-destructive'>*</span>
-                </label>
-                <Input
-                  id='workspace-name'
-                  type='text'
-                  placeholder='Enter workspace name...'
-                  value={newWorkspaceName}
-                  onChange={e => setNewWorkspaceName(e.target.value)}
-                  disabled={isCreatingOrg}
-                />
-              </div>
-
-              {/* Owner Email field */}
-              <div className='space-y-2'>
-                <label htmlFor='owner-email' className='block text-sm font-medium text-foreground'>
-                  Owner Email <span className='text-destructive'>*</span>
-                </label>
-                <Input
-                  id='owner-email'
-                  type='email'
-                  placeholder='owner@example.com'
-                  value={newOwnerEmail}
-                  onChange={e => setNewOwnerEmail(e.target.value)}
-                  disabled={isCreatingOrg}
-                />
-              </div>
-
-              {/* Actions */}
-              <div className='flex gap-3 justify-end pt-2'>
-                <Button
-                  variant='outline'
-                  disabled={isCreatingOrg}
-                  onClick={() => setShowCreateDialog(false)}
-                  size='sm'
-                  data-track-category='Organisations'
-                  data-track-name='CancelCreateOrg'
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={() => void handleCreateOrg()}
-                  disabled={
-                    !newOrgName.trim() ||
-                    !newWorkspaceName.trim() ||
-                    !newOwnerEmail.trim() ||
-                    isCreatingOrg
-                  }
-                  className='gap-2'
-                  size='sm'
-                  data-track-category='Organisations'
-                  data-track-name='ConfirmCreateOrg'
-                >
-                  {isCreatingOrg ? (
-                    <>
-                      <Loader2 className='size-4 animate-spin' />
-                      Creating...
-                    </>
-                  ) : (
-                    <>
-                      <Plus className='size-4' />
-                      Create
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-          </Dialog>
         </>
       )}
     </div>

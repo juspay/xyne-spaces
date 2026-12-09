@@ -3,7 +3,7 @@ import { api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
 import { group, implement } from '@/framework/api';
-import { analyticsWorkspace, resourceAccess, routeAcl } from '@/framework/dashboardAccess';
+import { analyticsWorkspace, resourceAccess, routeAcl, workspaceAdmin } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
   activeChannels,
@@ -158,7 +158,6 @@ import {
   createAlias,
   createApp,
   createAppCommand,
-  createAppGuest,
   createAutomation,
   createBoard,
   createCanvas,
@@ -451,7 +450,6 @@ import {
   projectBoards,
   promoteApp,
   providers,
-  provisionOrg,
   publishTargets,
   qaAlertsWebhook,
   QueryController,
@@ -652,7 +650,6 @@ import {
   unsubscribe,
   updateAlias,
   updateAppCommand,
-  updateAppGuest,
   updateAutomation,
   updateCalendarVisibility,
   updateCallLabels,
@@ -756,9 +753,7 @@ export const routes = implement(api, {
       list: listUserGroups,
     },
     guests: {
-      create: createAppGuest,
       get: listAppGuests,
-      update: updateAppGuest,
       token: appGuestToken,
     },
     calls: {
@@ -1007,7 +1002,7 @@ export const routes = implement(api, {
   projects: {
     create: createProject,
   },
-  userActivation: group({ checks: { users: resourceAccess('USERS', AccessType.ADMIN) } }, {
+  userActivation: group({ checks: { admin: workspaceAdmin('Only workspace admins and owners can activate or deactivate users') } }, {
     update: bulkUpdateUserStatus,
   }),
   userActivity: {
@@ -1113,7 +1108,6 @@ export const routes = implement(api, {
     pendingApprovals,
     approve: approveInvitation,
     reject: rejectInvitation,
-    provisionOrg,
     accept: invitationController.acceptInvitation,
   },
   userSkills: {

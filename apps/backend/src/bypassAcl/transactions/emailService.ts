@@ -5,6 +5,7 @@ import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { logger } from '@/utils/logger';
 import { normalizeRfcMessageId } from '@/utils/emailRfcMessageId';
 import { syncTicketEmailCount } from '@/database/syncTicketEmailCount';
+import { withWorkspaceScope } from '@/database/tenant/context';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
 import { EmailService, derivePriorityFromSubject, SUBJECT_PREFIX_REGEX, UpdateExternalInteractionParams } from '@/services/emailService';
 import { transaction } from '../base';
@@ -123,9 +124,13 @@ export function createConversationWithEmailTx(self: EmailService, channelId: str
     // Backfill callers replay this once per run with the ticket count — see
     // CreateConversationWithEmailParams.deferChannelSideEffects.
     if (!deferChannelSideEffects) {
-      await tx.channelUserStatus.updateMany({
-        where: { channelId, isDeleted: false },
-        data: { unreadCount: { increment: 1 }, updatedAt: new Date() },
+      // Every member's unread count, not just the sender's own row. Awaited here: a Prisma query
+      // runs when awaited, and must run inside this scope.
+      await withWorkspaceScope(async () => {
+        await tx.channelUserStatus.updateMany({
+          where: { channelId, isDeleted: false },
+          data: { unreadCount: { increment: 1 }, updatedAt: new Date() },
+        });
       });
     }
 

@@ -1,10 +1,15 @@
 import { transaction } from '../base';
 import { db } from '@/database/client';
-import { AttachmentEntityType } from '@xyne/shared';
+import type { Prisma } from '@prisma/client';
+import { AttachmentEntityType, MessageType } from '@xyne/shared';
 import { deleteMessageSearchRow } from '@/bypassAcl/searchIndexServices';
 
 
-export function deleteConversationMessageTx(messageId: string) {
+/**
+ * Deletes the caller's message. Its thread goes with it only when nothing of anyone else's is left
+ * there: the ACL lets a caller delete their own messages and system ones.
+ */
+export function deleteConversationMessageTx(messageId: string, actorUserId: string) {
   return transaction(['Conversation', 'ConversationParticipant', 'Message', 'MessageAttachment', 'Reaction', 'ReactionCount', 'Ticket'], 'deleteConversationMessage: message delete with attachments, reactions and conversation cleanup must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const currentMessage = await tx.message.findUnique({
       where: { messageId },
@@ -20,17 +25,19 @@ export function deleteConversationMessageTx(messageId: string) {
     });
     if (!currentConversation) throw new Error(`Conversation not found: ${currentMessage.conversationId}`);
 
-    const allMessages = await tx.message.findMany({
-      where: { conversationId: currentMessage.conversationId },
-      select: { messageId: true, isDeleted: true },
-    });
-    const otherMessages = allMessages.filter(m => m.messageId !== messageId);
+    // Asked of the thread, not of `message`: reading messages leaves out the ones hidden from the
+    // caller (visibleTo), and the thread would look empty.
+    const threadMatches = async (messages: Prisma.MessageListRelationFilter): Promise<boolean> =>
+      (await tx.conversation.count({
+        where: { conversationId: currentConversation.conversationId, messages },
+      })) > 0;
+    const hasOtherMessages = await threadMatches({ some: { messageId: { not: messageId } } });
     const isInitialMessage = currentConversation.initialMessageId === messageId;
     // A ticket thread must outlive its messages: Ticket.conversation is a required relation, so
     // hard-deleting the conversation would throw P2014. Tombstone the initial message instead.
     const hasTicket =
       (await tx.ticket.count({ where: { conversationId: currentConversation.conversationId } })) > 0;
-    const shouldSoftDelete = isInitialMessage && (otherMessages.length > 0 || hasTicket);
+    const shouldSoftDelete = isInitialMessage && (hasOtherMessages || hasTicket);
 
     await tx.messageAttachment.deleteMany({
       where: { entityId: messageId, entityType: AttachmentEntityType.CHAT },
@@ -52,15 +59,19 @@ export function deleteConversationMessageTx(messageId: string) {
       return { mutated: false, hardDeleted: false, softDeleted: false };
     }
 
-    const isOnlyOtherInitialDeleted =
-      otherMessages.length === 1 &&
-      otherMessages[0]?.messageId === currentConversation.initialMessageId &&
-      otherMessages[0]?.isDeleted === true;
+    // What is left may be only the thread's own deleted first message. It goes too if it was the
+    // caller's; someone else's stays, and the thread with it.
+    const onlyDeletedInitialLeft =
+      !hasTicket &&
+      hasOtherMessages &&
+      (await threadMatches({
+        every: { messageId: currentConversation.initialMessageId, isDeleted: true },
+      }));
+    if (onlyDeletedInitialLeft) {
+      await tx.message.deleteMany({ where: { messageId: currentConversation.initialMessageId } });
+    }
 
-    if (!hasTicket && (otherMessages.length === 0 || isOnlyOtherInitialDeleted)) {
-      if (isOnlyOtherInitialDeleted && otherMessages[0]) {
-        await tx.message.deleteMany({ where: { messageId: otherMessages[0].messageId } });
-      }
+    if (!hasTicket && (await threadMatches({ none: {} }))) {
       await tx.conversationParticipant.deleteMany({ where: { conversationId: currentConversation.conversationId } });
       await tx.conversation.deleteMany({ where: { conversationId: currentConversation.conversationId } });
     } else {
@@ -71,11 +82,13 @@ export function deleteConversationMessageTx(messageId: string) {
     }
 
     const channelCopies = await tx.conversation.findMany({
-      // Skip copies that carry a ticket — deleting them would throw P2014 (see hasTicket above).
+      // Skip copies that carry a ticket — deleting them would throw P2014 (see hasTicket above) — or
+      // a message the caller may not delete.
       where: {
         initialMessageId: messageId,
         NOT: { conversationId: currentConversation.conversationId },
         tickets: { none: {} },
+        messages: { none: { senderId: { not: actorUserId }, msgType: { not: MessageType.SYSTEM } } },
       },
       select: { conversationId: true },
     });

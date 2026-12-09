@@ -18,6 +18,7 @@ import { KeyboardProvider } from './contexts/KeyboardContext';
 import { SwitchLoadingOverlay } from './components/SwitchLoadingOverlay/SwitchLoadingOverlay';
 import { InterruptGuard } from './components/InterruptGuard/InterruptGuard';
 import { WorkspaceSwitchToastListener } from './components/WorkspaceSwitchToastListener';
+import { OpenInDesktopApp } from './components/OpenInDesktopApp/OpenInDesktopApp';
 import { DelayedSpinner } from './components/ui/DelayedSpinner';
 import { TRUSTED_ORIGINS } from '@xyne/shared';
 import {
@@ -189,6 +190,7 @@ const App = (): ReactElement => {
                     <SwitchLoadingOverlay />
                     <InterruptGuard />
                     <WorkspaceSwitchToastListener />
+                    <OpenInDesktopApp />
                     <AppToaster className='visual-regression-hide' />
                   </TooltipProvider>
                 </ShortcutsProvider>
