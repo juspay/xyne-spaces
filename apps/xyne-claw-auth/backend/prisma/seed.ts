@@ -2679,6 +2679,7 @@ Every request names an operation and carries everything you need in the Addition
   const devEmail = process.env.DEFAULT_ADMIN_EMAIL || "admin@example.in";
   let devUserId = "";
 
+  const spacesDbUrl = process.env.SPACES_DB_URL;
   if (spacesDbUrl) {
     try {
       const { PrismaClient: SpacesPrisma } = await import("@prisma/client");
