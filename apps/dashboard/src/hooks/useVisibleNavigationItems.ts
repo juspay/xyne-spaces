@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { AccessType } from '@xyne/shared';
 import { usePermissions } from './usePermissions';
 import { useAuth } from './useAuth';
 import { useUserGroups } from './useUserGroup';
@@ -41,13 +40,8 @@ export const useVisibleNavigationItems = (): NavigationItem[] => {
       showStreams && !isMobile
         ? visibleItems
         : visibleItems.filter(item => item.path !== '/streams');
-    // Migrations with nothing to show: no ticket-migration access and the one
-    // ungated tab (Slack) disabled for this workspace.
-    const migrationsEmpty =
-      disabledToolbarPaths.has('/migrations/slack') &&
-      !permissions.some(
-        p => p.resourceName === 'TICKET-MIGRATION' && p.accessType === AccessType.ADMIN,
-      );
+    // Migrations with nothing to show: its only tab (Notion) disabled for this workspace.
+    const migrationsEmpty = disabledToolbarPaths.has('/migrations/notion');
     return withStreams.filter(
       item =>
         !disabledToolbarPaths.has(item.path) && !(item.path === '/migrations' && migrationsEmpty),

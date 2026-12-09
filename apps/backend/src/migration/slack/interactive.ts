@@ -1,19 +1,20 @@
 /**
  * Slack Migration Interactive Handler
- * Handles modal submission
+ * Handles modal submission.
+ *
+ * Not mounted on any HTTP route. It used to serve POST /api/migration/slack/interactive
+ * (behind verifySlackRequest from ./middleware/verifySlackRequest, which needs the raw
+ * request body for the HMAC check); kept so it can be re-exposed as a typed route.
  */
 
-import { Router, Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import { logger } from '../../utils/logger';
 import { runMigration } from './slackConversationService';
 import { runMigrationJiraffe } from './slackJiraffeService';
 import { runSyncParticipants } from './syncParticipants';
 import { runMigrationAllDms } from './syncDmService';
-import { verifySlackRequest } from './middleware/verifySlackRequest';
 
-const router = Router();
-
-router.post('/interactive', verifySlackRequest, async (req: Request, res: Response) => {
+export async function handleSlackMigrationInteractive(req: Request, res: Response): Promise<Response | undefined> {
   try {
     const payloadString = req.body.payload;
 
@@ -228,6 +229,4 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
     });
     return res.status(200).json({ response_action: 'clear' });
   }
-});
-
-export default router;
+}

@@ -3,6 +3,7 @@
 import { defineAuth, route } from '../../core/api-route.js';
 import { apps } from './apps/index.js';
 import { appManagement } from './app-management/index.js';
+import { clawAgents } from './claw-agents/index.js';
 import { activityAliases } from './activity-aliases/index.js';
 import { clientEvents } from './client-events/index.js';
 import { emojis } from './emojis/index.js';
@@ -201,6 +202,7 @@ export const api = route('', {
   formFieldValues,
   officeConversion,
   flow,
+  clawAgents,
 });
 
 /**
@@ -414,7 +416,13 @@ export const auth = defineAuth(api, {
       approve: 'session',
       consent: 'public',
       status: 'session',
+      init: 'public',
+      poll: 'public',
+      refresh: 'public',
+      logout: 'public',
     },
+    health: 'public',
+    version: 'public',
   },
   auth: {
     createOrg: 'public',
@@ -467,6 +475,8 @@ export const auth = defineAuth(api, {
     backgrounds: 'session',
     chat: 'session',
     user: 'session',
+    initiate: 'session',
+    join: 'session',
     call: 'session',
     backgroundImage: 'session',
     downloadTranscript: 'session',
@@ -578,6 +588,17 @@ export const auth = defineAuth(api, {
   formFieldValues: 'session',
   officeConversion: 'session',
   flow: 'session',
+  // claw-auth's signed service assertion (claw/serviceAuth.ts); the user routes take the session.
+  // The Claw user binding is claw-auth calling on the user's own session: a session login, and the
+  // controller's access check is claw-auth's assertion (clawService).
+  clawAgents: {
+    appToken: 'claw-service',
+    users: 'claw-service',
+    user: 'claw-service',
+    groups: 'claw-service',
+    passkeyVouch: 'session',
+    clawUserBinding: 'session',
+  },
   internal: {
     // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
     sdlc: {

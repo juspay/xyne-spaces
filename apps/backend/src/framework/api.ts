@@ -33,6 +33,7 @@ import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
 import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
+import { authenticateClawService } from '@/claw/serviceAuth';
 import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
@@ -180,6 +181,10 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   (verifySamCallback).
  * - `ysweet-token`: the y-sweet server, `Authorization: Bearer <Y_SWEET_SERVER_TOKEN>`
  *   (requireYSweetServerToken; 401 `{ error: 'Unauthorized' }` without it).
+ * - `claw-service`: claw-auth (xyne-claw-auth), its signed one-shot service assertion in
+ *   `x-service-assertion`, bound to the request's method and path (authenticateClawService,
+ *   claw/serviceAuth.ts; 401 `{ error: 'Unauthorized' }`, 503 `{ error: 'Service unavailable' }`
+ *   when the replay check cannot run). Sets req.clawService, no user.
  * - `public`: nobody; the route checks the caller itself (webhook secret, signed state...).
  */
 /** The login a route needs (the API's auth map gives each route its own). */
@@ -200,6 +205,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'internal-service': [internalServiceAuth as RequestHandler],
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
+  'claw-service': [authenticateClawService as RequestHandler],
   public: [] };
 
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */

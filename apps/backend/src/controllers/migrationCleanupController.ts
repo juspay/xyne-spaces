@@ -13,7 +13,7 @@ const BATCH_GAP_MS = 3_000; // 3 seconds between batches
 
 export class MigrationCleanupController {
   /**
-   * DELETE /api/migration/cleanup/orphan-conversations
+   * (was DELETE /api/migration/cleanup/orphan-conversations; route removed, handler kept)
    * Deletes conversations with initialMessageId = 'temp' (orphaned from failed migrations).
    * Body: { channelId?: string } — omit to delete across ALL channels (use with caution).
    * Deletes in batches of 50 with a 10s gap between batches.
@@ -48,7 +48,7 @@ export class MigrationCleanupController {
   };
 
   /**
-   * POST /api/migration/cleanup/deactivated-user-group-memberships
+   * (was POST /api/migration/cleanup/deactivated-user-group-memberships; route removed, handler kept)
    *
    * Backfill for users deactivated before the activation endpoint started
    * cleaning up group membership inline. Removes every INACTIVE user from all

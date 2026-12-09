@@ -27,12 +27,10 @@ import { ConversationController } from '@/controllers/conversationController';
 import { TicketController } from '@/controllers/ticketController';
 import { AttachmentController } from '@/controllers/attachmentController';
 import { DraftAttachmentController } from '@/controllers/draftAttachmentController';
-import { callController as callsController } from '@/controllers/callController';
 import { callTyped, ContractError, typedRateLimit, type TypedAnswer } from '@/framework/api';
 import { customEmojiController } from '@/controllers/customEmojiController';
 import { CanvasController } from '@/controllers/canvasController';
 import { serveDeskReportForSdk } from '@/api/desk-report/desk-report.controller';
-import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { repositories } from '@/database/repositories/index';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { authorize } from '@/middleware/authorize';
@@ -351,29 +349,13 @@ const ROUTES: readonly DirectRoute[] = [
    * Calls. The room is provisioned and the media token minted by the calls
    * controller, so starting, joining and leaving a call live here rather than in
    * the catalog. Also reached by operation id: `calls.initiate`, `calls.join` and
-   * `calls.leave` resolve to these routes (see v1/mapper.ts).
+   * `calls.leave` resolve to these routes (see v1/mapper.ts). The product's typed
+   * routes serve them: join is workspace-scoped there (the call link is the
+   * invitation), and the media key is encrypted to this session's transit key.
    */
-  {
-    method: 'post',
-    path: '/calls/initiate',
-    controller: callsController.initiateCall,
-    unwrap: unwrapEnvelope,
-  },
-  {
-    method: 'post',
-    path: '/calls/join',
-    // As on the product route: the call link is the invitation, so the handler's
-    // lookups run at workspace scope and joinCall checks the workspace itself.
-    middleware: [inWorkspaceRoute('SDK calls/join: the call link is the invitation, lookups at workspace scope')],
-    controller: callsController.joinCall,
-    unwrap: unwrapEnvelope,
-  },
-  {
-    method: 'post',
-    path: '/calls/:callId/leave',
-    controller: callsController.leaveCall,
-    unwrap: unwrapEnvelope,
-  },
+  { method: 'post', path: '/calls/initiate', typed: { contract: api.calls.initiate }, unwrap: unwrapEnvelope },
+  { method: 'post', path: '/calls/join', typed: { contract: api.calls.join }, unwrap: unwrapEnvelope },
+  { method: 'post', path: '/calls/:callId/leave', typed: { contract: api.calls.call.leave }, unwrap: unwrapEnvelope },
   {
     method: 'get',
     path: '/search',
@@ -1436,6 +1418,7 @@ function unwrapEnvelope(raw: unknown): unknown {
   }
   if (body && typeof body === 'object' && 'data' in body) return body.data;
   if (body && typeof body === 'object') {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `success` is dropped from the answer
     const { success: _success, ...rest } = body as Record<string, unknown>;
     return rest;
   }

@@ -1,8 +1,29 @@
-import { Request, Response } from 'express';
-import { UserStatus } from '@xyne/shared';
+import { NextFunction, Request, Response } from 'express';
+import { UserStatus, WorkspaceRole } from '@xyne/shared';
 import { userActivationService } from '../services/userActivationService';
 import { logger } from '../utils/logger';
 
+/**
+ * Workspace admins and owners only, matching UsersACL: for anyone else the status update
+ * would match no rows and still look successful. Run after authentication and before
+ * bulkUpdateUserStatus. (Moved from the removed routes/userActivation.ts router.)
+ */
+export const requireWorkspaceAdminForUserActivation = (req: Request, res: Response, next: NextFunction): void => {
+  const role = req.user?.role;
+  if (role !== WorkspaceRole.ADMIN && role !== WorkspaceRole.OWNER) {
+    res.status(403).json({
+      error: 'Forbidden',
+      message: 'Only workspace admins and owners can activate or deactivate users',
+    });
+    return;
+  }
+  next();
+};
+
+/**
+ * Not mounted on any HTTP route: it used to serve POST /api/migration/user-activation
+ * (and /migrate/api/migration/user-activation); kept for re-exposure as a typed route.
+ */
 export class UserActivationController {
   private static instance: UserActivationController;
 
@@ -17,7 +38,7 @@ export class UserActivationController {
 
   /**
    * Bulk update user status (activate/deactivate)
-   * POST /api/admin/user-activation
+   * (was POST /api/migration/user-activation)
    *
    * Request Body:
    * {

@@ -1,22 +1,20 @@
-import { Router } from 'express';
-import { AccessType } from '@xyne/shared';
 import multer from 'multer';
 import { tmpdir } from 'os';
 import { mkdirSync } from 'fs';
 import { join } from 'path';
-import type { Request } from 'express';
-import { authMiddleware } from '@/middleware/auth';
-import { authorize } from '@/middleware/authorize';
-import { WhatsAppBulkMigrationController } from '@/controllers/whatsappBulkMigrationController';
+import type { Request, RequestHandler } from 'express';
 
-const router = Router();
-const controller = new WhatsAppBulkMigrationController();
-const whatsappMigrationAdminAuth = authorize('TICKET-MIGRATION', AccessType.ADMIN);
+/**
+ * Multipart upload handling for the WhatsApp bulk migration handlers (WhatsAppBulkMigrationController in
+ * @/controllers/whatsappBulkMigrationController). The HTTP routes that used it (/api/migration/whatsapp/bulk/*,
+ * behind authMiddleware.authenticate + inWorkspaceRoute + authorize('TICKET-MIGRATION', AccessType.ADMIN))
+ * were removed; kept so the handlers can be re-exposed as typed routes.
+ */
 
 const uploadDir = join(tmpdir(), 'xyne-whatsapp-bulk-imports');
 mkdirSync(uploadDir, { recursive: true });
 
-const upload = multer({
+export const whatsappBulkMigrationUpload = multer({
   dest: uploadDir,
   fileFilter: (_req: Request, file, cb) => {
     const fileName = file.originalname.toLowerCase();
@@ -56,28 +54,8 @@ const upload = multer({
   },
 });
 
-router.post(
-  '/stage',
-  authMiddleware.authenticate,
-  whatsappMigrationAdminAuth,
-  upload.fields([{ name: 'archives', maxCount: 200 }]),
-  controller.stage,
-);
+/** Multipart fields for POST /stage (up to 200 .zip archives). */
+export const whatsappBulkStageUploadFields: RequestHandler = whatsappBulkMigrationUpload.fields([{ name: 'archives', maxCount: 200 }]);
 
-router.post(
-  '/preview',
-  authMiddleware.authenticate,
-  whatsappMigrationAdminAuth,
-  upload.fields([{ name: 'mappingFile', maxCount: 1 }]),
-  controller.preview,
-);
-
-router.post(
-  '/start',
-  authMiddleware.authenticate,
-  whatsappMigrationAdminAuth,
-  upload.fields([{ name: 'mappingFile', maxCount: 1 }]),
-  controller.start,
-);
-
-export default router;
+/** Multipart fields for POST /preview and POST /start (one mapping file). */
+export const whatsappBulkMappingUploadFields: RequestHandler = whatsappBulkMigrationUpload.fields([{ name: 'mappingFile', maxCount: 1 }]);

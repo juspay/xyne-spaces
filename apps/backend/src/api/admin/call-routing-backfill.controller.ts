@@ -1,27 +1,27 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
-import { inWorkspaceRoute } from '@/bypassAcl/base';
+import { ContractError, controller } from '@/framework/api';
+import { resourceAccess } from '@/framework/dashboardAccess';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
-import { authMiddleware } from '@/middleware/auth';
-import { authorize } from '@/middleware/authorize';
+import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
 import { callConnectionService } from '@/services/telephony/callConnectionService';
 import { CALL_PROVIDER_IDS } from '@/services/telephony/callProviderIds';
+import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 
+// ─── Call routing backfill (/admin/call-routing-backfill) ──────────────────────
+// Moved from routes/callRoutingBackfill.ts. Runs on the caller's workspace only, at workspace
+// scope (not the admin's own channels), so private desks are moved too.
 // TODO: one-off. Delete after it has run in prod, with the legacy-routing move code in callConnectionService.
-const router = Router();
-const adminAuth = authorize('TICKET-MIGRATION', AccessType.ADMIN);
+
 const TAG = '[call-routing-backfill]';
 
-type ConnectionStatus = { connectionId: string; status: 'pending' | 'moved' | 'failed' };
+/** The backfill admins (TICKET-MIGRATION admin), as backfillMountGuard and the router's own check required. */
+const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
 
-function route(
-  handler: (req: Request, res: Response) => Promise<void>
-): (req: Request, res: Response, next: NextFunction) => void {
-  return (req, res, next) => void handler(req, res).catch(next);
-}
+type ConnectionStatus = { connectionId: string; status: 'pending' | 'moved' | 'failed' };
 
 /** Moves the caller's workspace's legacy connection routing onto its desks. Safe to repeat. */
 async function backfill(workspaceId: string, dryRun: boolean): Promise<{
@@ -63,40 +63,31 @@ async function backfill(workspaceId: string, dryRun: boolean): Promise<{
   return { dryRun, pending: legacy.length - moved, moved, failed, connections };
 }
 
-function callerWorkspaceId(req: Request, res: Response): string | null {
-  const workspaceId = req.user?.workspaceId;
-  if (!workspaceId) {
-    res.status(401).json({ success: false, error: 'Workspace not found for user' });
-    return null;
-  }
+/** The caller's workspace, or the refusal the Express route answered. */
+function callerWorkspaceId(user: AuthenticatedUser | undefined): string {
+  const workspaceId = user?.workspaceId;
+  if (!workspaceId) throw new ContractError(401, { success: false, error: 'Workspace not found for user' });
   return workspaceId;
 }
 
-/** @route GET /api/admin/call-routing-backfill/status — `pending` is the caller's workspace's connections left to move. */
-router.get(
-  '/status',
-  authMiddleware.authenticate,
-  adminAuth,
-  // Workspace scope, not the admin's own channels, so private desks are moved too.
-  inWorkspaceRoute('call routing backfill: moves every desk of the workspace, not only the admin\'s'),
-  route(async (req, res) => {
-    const workspaceId = callerWorkspaceId(req, res);
-    if (!workspaceId) return;
+/** GET /admin/call-routing-backfill/status: `pending` is the caller's workspace's connections left to move. */
+export const callRoutingBackfillStatus = controller(
+  api.admin.callRoutingBackfill.status,
+  { workspaceScoped: true, checks: backfillAdmin },
+  async ({ user }) => {
+    const workspaceId = callerWorkspaceId(user);
     const { pending, connections } = await backfill(workspaceId, true);
-    res.status(200).json({ success: true, workspaceId, pending, connections });
-  })
+    return { success: true as const, workspaceId, pending, connections };
+  },
 );
 
-/** @route POST /api/admin/call-routing-backfill/run — body `{ dryRun?: true }`; runs on the caller's workspace. */
-router.post(
-  '/run',
-  authMiddleware.authenticate,
-  adminAuth,
-  inWorkspaceRoute('call routing backfill: moves every desk of the workspace, not only the admin\'s'),
-  route(async (req, res) => {
-    const workspaceId = callerWorkspaceId(req, res);
-    if (!workspaceId) return;
-    const { dryRun } = z.object({ dryRun: z.boolean().default(true) }).parse(req.body ?? {});
+/** POST /admin/call-routing-backfill/run: body `{ dryRun?: true }`. A bad body throws (the error handler answers), as before. */
+export const callRoutingBackfillRun = controller(
+  api.admin.callRoutingBackfill.run,
+  { workspaceScoped: true, checks: backfillAdmin },
+  async ({ body, user }) => {
+    const workspaceId = callerWorkspaceId(user);
+    const { dryRun } = z.object({ dryRun: z.boolean().default(true) }).parse(body ?? {});
     const result = await backfill(workspaceId, dryRun);
     logger.info(`${TAG} finished`, {
       workspaceId,
@@ -105,8 +96,6 @@ router.post(
       moved: result.moved,
       failed: result.failed,
     });
-    res.status(200).json({ success: true, workspaceId, ...result });
-  })
+    return { success: true as const, workspaceId, ...result };
+  },
 );
-
-export default router;

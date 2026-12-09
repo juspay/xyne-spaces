@@ -64,7 +64,7 @@ const ESSENTIAL_RESOURCES = [
   {
     name: 'VESPA',
     description:
-      'Vespa backfill / reindex admin endpoints (/api/admin/vespa-backfill/*, /api/migration/vespa-workspace-backfill/*). WRITE or ADMIN access lets a user trigger and manage backfill jobs.',
+      'Vespa backfill / reindex admin endpoints (/api/admin/vespa-backfill/*). WRITE or ADMIN access lets a user trigger and manage backfill jobs.',
   },
   {
     name: 'RELEASE-MANAGER',

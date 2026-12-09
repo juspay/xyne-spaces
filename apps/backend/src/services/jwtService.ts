@@ -11,7 +11,7 @@ export interface JwtPayload {
   memberId: string;
   /**
    * auth_sessions.id the token was minted under; push tokens, activity and logout revocation key on it.
-   * Absent only on the JWT handed to an SDK at device-flow approval (routes/sdk-sso.ts), which
+   * Absent only on the JWT handed to an SDK at device-flow approval (api/sdk/auth-sso/auth-sso.controller.ts), which
    * has no auth session of its own until the SDK's first refresh.
    */
   sid?: string;

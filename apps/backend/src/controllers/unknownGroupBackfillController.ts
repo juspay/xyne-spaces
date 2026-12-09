@@ -141,7 +141,7 @@ async function fetchThreadIntoCache(
 
 export class UnknownGroupBackfillController {
   /**
-   * POST /api/migration/cleanup/unknown-group-backfill
+   * (was POST /api/migration/cleanup/unknown-group-backfill; route removed, handler kept)
    * Body: {
    *   // Option A — single channel
    *   slackChannelId?: string,

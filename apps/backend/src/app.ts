@@ -27,16 +27,16 @@ import { superpositionClient } from '@/services/superpositionClient';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { externalSourceSyncRoutes } from '@/integrations';
 import googleAuthRoutes from '@/integrations/routes/google-auth';
-import migrationRoutes from '@/migration';
+// Side-effect import: boots the self-serve Slack migration workers when RUN_SLACK_MIGRATION_WORKERS
+// is set (previously pulled in via the now-removed /api/migration router).
+import '@/migration/self-serve';
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
 import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
-import callRoutes from '@/routes/calls';
 import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import { notificationService } from '@/notification-service';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
-import callRoutingBackfillRoutes from '@/routes/callRoutingBackfill';
 // Disabled (LLM)
 // import vespaSearchRoutes, {
 //   discussionTitleRouter,
@@ -98,18 +98,15 @@ import { checkLegacyRoutes } from '@/framework/legacyRoutes';
 import { mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
-import userMigrationRoutes from '@/routes/userMigration';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
 import { createSdkPublicRouter, createSdkRouter } from '@/api/sdk';
 import { RETIRED_SDK_VERSIONS, createSdkRetiredRouter } from '@/api/sdk/retired';
 import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
-import sdkSsoRoutes from '@/routes/sdk-sso';
 import { authenticateSdk } from '@/middleware/sdkAuth';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
 // import { decodeDraftContext, type DraftResult } from '@/services/proactivity/dispatch';
-import { clawAgentRoutes } from '@/claw/routes';
 
 
 export class App {
@@ -145,14 +142,6 @@ export class App {
     // per-route via the desk-owner check inside each handler.
     // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
 
-    // Migration routes (body parsing handled in route file). Only mounted when
-    // MIGRATION_ROUTES_ENABLED=true; otherwise these paths fall through to 404.
-    if (config.migrationRoutes.enabled) {
-      this.app.use('/api/migration', migrationRoutes);
-      this.app.use('/migrate/api/migration', migrationRoutes);
-      logger.info('Migration routes mounted at /api/migration and /migrate/api/migration');
-    }
-
     // Google Calendar webhook route (Microsoft's is a typed route)
 
     this.app.use('/api/workflows-v2', workflowsPublicRouter);
@@ -180,9 +169,8 @@ export class App {
     // everything else. The trailing `sdkErrorHandler` gives auth failures the
     // SDK's own error envelope.
     if (config.sdk.enabled) {
-      // Xyne SSO device flow, mounted before authMiddleware: init/poll/consent
-      // are public, status/approve authenticate the dashboard session themselves.
-      this.app.use('/api/sdk/auth/sso', sdkSsoRoutes);
+      // The SSO device flow (/api/sdk/auth/sso), /api/sdk/health and /api/sdk/version are typed
+      // (api.sdk). The public router only adds the request id and call log to what stays here.
       this.app.use('/api/sdk', createSdkPublicRouter());
       this.app.use('/api/sdk', authenticateSdk, createSdkRouter(), sdkErrorHandler);
       logger.info('Public SDK API mounted at /api/sdk');
@@ -228,12 +216,9 @@ export class App {
     // '-backfill' path suffix also puts it behind backfillMountGuard above.
     // Copies custom-field values written before the typed columns existed; spans every workspace
     // (runs as the system actor), and the '-backfill' suffix puts it behind backfillMountGuard.
-    // Moves call routing saved on connections before per-desk settings onto the desks; caller's workspace only.
-    this.app.use('/api/admin/call-routing-backfill', callRoutingBackfillRoutes);
+    // /api/admin/call-routing-backfill is typed (api.admin.callRoutingBackfill).
     // Same shape: the one-off SDLC multi-repo data migration spans every workspace,
     // so it opens its own runAsSystem scope rather than taking inWorkspaceRoute.
-
-    this.app.use('/migrate/api/users-data-migration', authMiddleware.authenticate, userMigrationRoutes);
 
     // Apply general rate limiter to all API routes from this point onward
 
@@ -259,8 +244,7 @@ export class App {
     this.app.use('/api/invitations', invitationRoutes);
     // POST /api/flow/action (flow card actions) is typed (api.flow); kept out of /api/apps on purpose.
 
-    // Calls admin panel — must be before /api/calls, whose /:callId routes would shadow it
-    this.app.use('/api/calls', authMiddleware.authenticate, callRoutes); // Calling feature routes
+    // /api/calls is all typed (api.calls).
 
     // The Xyne Apps bot API, /api/apps, is all typed (api.apps). With the ingress transit proxy
     // deployed, every call to it must come through the proxy: the framework puts
@@ -268,8 +252,7 @@ export class App {
     // The dashboard side of Xyne Apps (a user's login), /api/app-management, is all typed (api.appManagement).
     // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
 
-    // Claw agents (apps with an AGENT bot, claw/routes.ts): install, short-lived tokens and directory for claw-auth.
-    this.app.use('/api/claw-agents', clawAgentRoutes);
+    // /api/claw-agents is typed (api.clawAgents).
 
     // /api/internal/{postAsUser,reactAsUser,content/*,getOrCreateDm,twin-reply-draft,conversation-access}
     // and the email auto-draft, desk report and desk canvas callbacks are typed (api/internal/s2s.controller.ts).

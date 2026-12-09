@@ -1373,38 +1373,6 @@ export const FeatureMock = ({ visualKey, title }: FeatureMockProps): ReactElemen
         </MockFrame>
       );
 
-    case 'jira':
-      return (
-        <MockFrame title={title}>
-          <Shell railActive='ai'>
-            <ScreenHeader title='Jira Migration' />
-            <div className='flex-1 p-2 space-y-2 overflow-hidden'>
-              <div className='flex items-center justify-between'>
-                <span className='text-[10px] font-medium text-foreground'>PROJ · Platform Eng</span>
-                <TBadge label='Running' />
-              </div>
-              <div className='rounded-full bg-muted overflow-hidden h-2'>
-                <div className='h-full bg-[#57ab02] rounded-full' style={{ width: '68%' }} />
-              </div>
-              <div className='flex justify-between text-[9px] text-muted-foreground'>
-                <span>340 / 500 tickets</span>
-                <span>68%</span>
-              </div>
-              <div className='grid grid-cols-2 gap-1 text-[9px]'>
-                <div className='rounded bg-muted/40 px-1.5 py-1'>
-                  <p className='text-muted-foreground'>Mapped fields</p>
-                  <p className='font-semibold text-foreground'>12 / 14</p>
-                </div>
-                <div className='rounded bg-muted/40 px-1.5 py-1'>
-                  <p className='text-muted-foreground'>Errors</p>
-                  <p className='font-semibold text-rose-500'>2</p>
-                </div>
-              </div>
-            </div>
-          </Shell>
-        </MockFrame>
-      );
-
     case 'apps':
       return (
         <MockFrame title={title}>

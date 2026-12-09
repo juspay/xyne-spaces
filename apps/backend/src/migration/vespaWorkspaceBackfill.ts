@@ -1,7 +1,4 @@
-import { Router, Request, Response } from 'express';
-import { AccessType } from '@xyne/shared';
-import { authMiddleware } from '@/middleware/auth';
-import { authorize } from '@/middleware/authorize';
+import type { Request, Response } from 'express';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { runVespaWorkspaceBackfillJob } from '@/bypassAcl/migrationServices';
@@ -18,8 +15,6 @@ import {
   type VespaSchema,
 } from '@/vespa/src/types';
 import { config as appConfig } from '@/config/env';
-
-const router = Router();
 
 // ─── Vespa config ────────────────────────────────────────────────────────────
 
@@ -324,16 +319,20 @@ export async function backfillSchema(
   await flushBatch();
 }
 
-// ─── Routes ──────────────────────────────────────────────────────────────────
+// ─── Handlers ────────────────────────────────────────────────────────────────
+//
+// Not mounted on any HTTP route. They used to serve
+// /api/migration/vespa-workspace-backfill/{trigger,status/:jobId} (and the /migrate alias)
+// behind authMiddleware.authenticate + inWorkspaceRoute + authorize('VESPA', AccessType.WRITE);
+// kept so they can be re-exposed as typed routes.
 
 /**
- * POST /api/migration/vespa-workspace-backfill/trigger
- * POST /migrate/api/migration/vespa-workspace-backfill/trigger
+ * Starts a Vespa workspaceId/orgId backfill in the background (was POST .../trigger).
  *
  * Body: { schema?: string, delayMs?: number }
  * Query: ?schema=chat_container&delayMs=50
  */
-router.post('/trigger', authMiddleware.authenticate, authorize('VESPA', AccessType.WRITE), async (req: Request, res: Response) => {
+export async function triggerVespaWorkspaceBackfill(req: Request, res: Response): Promise<Response> {
   try {
     const schemaFilter = (req.body.schema as string) || (req.query.schema as string);
     const delayMs = Number(req.body.delayMs ?? req.query.delayMs ?? 50);
@@ -368,25 +367,19 @@ router.post('/trigger', authMiddleware.authenticate, authorize('VESPA', AccessTy
       message: 'Backfill started in background',
       schemas: schemas.map((s) => s.schema),
       delayMs,
-      statusEndpoint: `/migrate/api/migration/vespa-workspace-backfill/status/${jobId}`,
     });
   } catch (err) {
     logger.error('[VespaBackfill] Trigger failed:', err);
     return res.status(500).json({ error: 'Failed to trigger backfill', message: (err as Error).message });
   }
-});
+}
 
-/**
- * GET /api/migration/vespa-workspace-backfill/status/:jobId
- * GET /migrate/api/migration/vespa-workspace-backfill/status/:jobId
- */
-router.get('/status/:jobId', authMiddleware.authenticate, authorize('VESPA', AccessType.WRITE), (req: Request, res: Response) => {
+/** Reports a backfill job's progress (was GET .../status/:jobId). */
+export function getVespaWorkspaceBackfillStatus(req: Request, res: Response): Response {
   const jobId = req.params.jobId;
   const stats = jobs.get(jobId);
   if (!stats) {
     return res.status(404).json({ error: 'Job not found', jobId });
   }
   return res.json({ jobId, ...stats });
-});
-
-export default router;
+}

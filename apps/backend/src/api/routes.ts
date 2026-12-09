@@ -773,6 +773,23 @@ import {
   ticketWorkflowMetrics,
   releaseReportPublish,
   canvasFromThread,
+  clawAgentAppToken,
+  clawAgentDirectoryUsers,
+  clawAgentDirectoryUser,
+  clawAgentDirectoryGroups,
+  clawAgentPasskeyVouch,
+  clawAgentUserBinding,
+  sdkHealth,
+  sdkSsoInit,
+  sdkSsoLogout,
+  sdkSsoPoll,
+  sdkSsoRefresh,
+  sdkVersion,
+  initiateCall,
+  joinCall,
+  leaveCall,
+  callRoutingBackfillRun,
+  callRoutingBackfillStatus,
 } from './controllers';
 
 /**
@@ -1479,7 +1496,13 @@ export const routes = implement(api, {
       consent,
       status: status_sdk,
       approve,
+      init: sdkSsoInit,
+      poll: sdkSsoPoll,
+      refresh: sdkSsoRefresh,
+      logout: sdkSsoLogout,
     },
+    health: sdkHealth,
+    version: sdkVersion,
   }),
   auth: {
     login: authV2Controller.initiateLogin,
@@ -1658,6 +1681,8 @@ export const routes = implement(api, {
       scheduled: otherUserScheduledCalls,
       scheduledParticipants: otherUserCallParticipants,
     },
+    initiate: initiateCall,
+    join: joinCall,
     call: {
       update: updateScheduledCall,
       cancel: cancelScheduledCall,
@@ -1686,6 +1711,7 @@ export const routes = implement(api, {
       sharing: manageCallSharing,
       emailContext: callEmailContext,
       sendEmail: sendCallEmail,
+      leave: leaveCall,
       removeParticipant: removeCallParticipant,
     },
     backgroundImage: callBackgroundImage,
@@ -1763,6 +1789,10 @@ export const routes = implement(api, {
     },
     ysweetDocKeyBackfill: {
       run: ysweetDocKeyBackfillRun,
+    },
+    callRoutingBackfill: {
+      status: callRoutingBackfillStatus,
+      run: callRoutingBackfillRun,
     },
   },
   auditLogs: {
@@ -2067,5 +2097,13 @@ export const routes = implement(api, {
   externalSourceSync: {
     sources: listChannelSources,
     refetch: refetchChannelSources,
+  },
+  clawAgents: {
+    appToken: clawAgentAppToken,
+    users: clawAgentDirectoryUsers,
+    user: clawAgentDirectoryUser,
+    groups: clawAgentDirectoryGroups,
+    passkeyVouch: clawAgentPasskeyVouch,
+    clawUserBinding: clawAgentUserBinding,
   },
 });

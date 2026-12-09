@@ -129,7 +129,8 @@ export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
 export { listChannelSources, refetchChannelSources } from '@/integrations/routes/external-source-sync';
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
-export { approve, consent, status as status_sdk } from '@/routes/sdk-sso';
+export { approve, consent, sdkSsoInit, sdkSsoLogout, sdkSsoPoll, sdkSsoRefresh, status as status_sdk } from '@/api/sdk/auth-sso/auth-sso.controller';
+export { sdkHealth, sdkVersion } from '@/api/sdk/sdk.controller';
 export { confirmTag, createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
 export const dashboards = new DashboardController();
 
@@ -239,3 +240,6 @@ export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.co
 export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
 export { multiPullRequestController } from '@/controllers/multiPullRequestController';
+export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
+export { initiateCall, joinCall, leaveCall } from '@/api/calls/calls.controller';
+export { callRoutingBackfillRun, callRoutingBackfillStatus } from '@/api/admin/call-routing-backfill.controller';

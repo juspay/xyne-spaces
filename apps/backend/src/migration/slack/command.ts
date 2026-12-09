@@ -1,13 +1,16 @@
 /**
  * Slack Migration Command Handler
- * Handles multiple slash commands: /sync, and others
+ * Handles multiple slash commands: /sync, and others.
+ *
+ * Not mounted on any HTTP route. It used to serve POST /api/migration/slack/command
+ * (behind verifySlackRequest from ./middleware/verifySlackRequest, which needs the raw
+ * request body for the HMAC check); kept so it can be re-exposed as a typed route.
  */
 
-import { Router, Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import { WebClient } from '@slack/web-api';
 import { logger } from '../../utils/logger';
 import { getSyncModal, getSyncJiraffeModal } from './utils/blockKit';
-import { verifySlackRequest } from './middleware/verifySlackRequest';
 import { handleSyncParticipantsCommand } from './syncParticipants';
 import { config } from '../../config/env';
 import { getBotConfigByTeamId } from './slackMigrationBotConfig';
@@ -16,8 +19,6 @@ import { UserGroupRepository } from '../../database/repositories/userGroups';
 import { UserGroupMappingRepository } from '../../database/repositories/userGroupMappingRepository';
 import { handleSyncPinnedMessagesCommand } from './syncPinnedMessagesService';
 import { handleSyncDmCommand } from './syncDmService';
-
-const router = Router();
 
 /**
  * Check if user is authorized to run migration commands
@@ -176,9 +177,10 @@ async function handleSyncJiraffeCommand(req: Request, res: Response): Promise<Re
 
 
 /**
- * Main command router - routes to appropriate handler based on command name
+ * Main command dispatcher - routes to the appropriate handler based on the slash command name.
+ * Expects a Slack-verified request (see verifySlackRequest).
  */
-router.post('/command', verifySlackRequest, async (req: Request, res: Response) => {
+export async function handleSlackMigrationCommand(req: Request, res: Response): Promise<Response> {
   try {
     const { command } = req.body;
 
@@ -223,6 +225,4 @@ router.post('/command', verifySlackRequest, async (req: Request, res: Response) 
       text: 'Failed to process command. Please try again.',
     });
   }
-});
-
-export default router;
+}

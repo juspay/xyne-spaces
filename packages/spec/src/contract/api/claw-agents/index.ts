@@ -1,0 +1,104 @@
+import { route } from '../../../core/api-route.js';
+import { z } from 'zod';
+
+// ─── Claw agents (/claw-agents/...): Claw agents are Spaces apps with an AGENT bot ───────────
+// (claw/agentApps.ts). The service routes are claw-auth's (`claw-service` login: its signed
+// one-shot assertion in `x-service-assertion`, claw/serviceAuth.ts); they name the agent install
+// claw-auth acts for (`appId`, `workspaceId`, `botUserId`) and Spaces reads as that bot, so every
+// answer covers only that workspace. The user routes take the Spaces session; the Claw user
+// binding is claw-auth calling on the user's own session, so it also checks claw-auth's assertion.
+// Bodies and queries are checked by the handlers, as before: their 400 `{ success: false, error }`.
+// Every refusal is `{ success: false, error }` (the logins' own: `{ error }`).
+
+/** The agent install claw-auth acts for (query of the directory reads); each required, checked by the handler. */
+const installQuery = {
+  appId: z.unknown().optional(),
+  workspaceId: z.unknown().optional(),
+  botUserId: z.unknown().optional(),
+};
+
+/** A user of the agent's workspace, minimal fields (claw/directory.ts DirectoryUser). */
+export const clawDirectoryUser = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string(),
+  spacesOrgMemberId: z.string().nullable(),
+  workspaceId: z.string().nullable(),
+  spacesOrgId: z.string().nullable(),
+  status: z.string(),
+});
+
+/** A mention-lookup hit: at most 2, so a caller can tell one match from an ambiguous one. */
+export const clawUserHit = z.object({ id: z.string(), name: z.string() });
+
+/** A user group found by its mention alias. */
+export const clawGroupHit = z.object({ id: z.string(), name: z.string(), alias: z.string().nullable() });
+
+/** `/claw-agents`. Key order is the mount order. */
+export const clawAgents = route('/claw-agents', {
+  /**
+   * A 10-minute app token for the agent install `{ appId, workspaceId, botUserId }` (claw-auth),
+   * which the agent uses on /api/apps. 404 when the agent is not active in that workspace, 503
+   * when Spaces has no signing key.
+   */
+  appToken: {
+    method: 'POST',
+    path: '/service/app-token',
+    body: z.unknown(),
+    response: z.object({
+      success: z.literal(true),
+      token: z.string(),
+      /** Epoch seconds. */
+      expiresAt: z.number(),
+      botUserId: z.string(),
+      installedAppId: z.string(),
+    }),
+  },
+  /** Mention lookup: active users by exactly one of `name`, `email`, `handle` (at most 2). */
+  users: {
+    method: 'GET',
+    path: '/service/users',
+    query: z.object({
+      ...installQuery,
+      name: z.unknown().optional(),
+      email: z.unknown().optional(),
+      handle: z.unknown().optional(),
+    }),
+    response: z.object({ success: z.literal(true), users: z.array(clawUserHit) }),
+  },
+  /** One user of the agent's workspace; 404 `user not found`. */
+  user: {
+    method: 'GET',
+    path: '/service/users/:id',
+    params: z.object({ id: z.string() }),
+    query: z.object(installQuery),
+    response: z.object({ success: z.literal(true), user: clawDirectoryUser }),
+  },
+  /** Mention lookup: active user groups by `alias` (at most 2). */
+  groups: {
+    method: 'GET',
+    path: '/service/groups',
+    query: z.object({ ...installQuery, alias: z.unknown().optional() }),
+    response: z.object({ success: z.literal(true), groups: z.array(clawGroupHit) }),
+  },
+  /**
+   * Spaces' vouch for the signed-in user's first Claw passkey `{ challenge }` (base64url), for the
+   * data plane's register challenge. 403 `sign-in-again` unless signed in within minutes.
+   */
+  passkeyVouch: {
+    method: 'POST',
+    path: '/passkey-vouch',
+    body: z.unknown(),
+    response: z.object({ success: z.literal(true), spacesVouch: z.string() }),
+  },
+  /**
+   * Binds Claw user `clawUserId` to the signed-in user, once (claw-auth on the user's session,
+   * with its service assertion). 403 `sign-in-again`, 409 `bound-to-another-person`.
+   */
+  clawUserBinding: {
+    method: 'POST',
+    path: '/claw-user-binding',
+    body: z.unknown(),
+    response: z.object({ success: z.literal(true) }),
+  },
+});

@@ -11,6 +11,8 @@
  *   mutation.ts  run one catalog mutator
  *   direct.ts    call the product controllers behind the catalog gaps
  *   handler.ts   request id and one error envelope
+ *   sdk.controller.ts, auth-sso/
+ *                the typed routes: /version, /health and the SSO device flow
  *
  * Authentication is `authenticateSdk` (the dashboard's session login, also taking the session
  * as a Bearer header), passed in where this router is mounted — see `app.ts`.
@@ -19,45 +21,25 @@
  * reached through code the app itself uses, never reimplemented here.
  */
 
-import { Router, type Request, type Response } from 'express';
+import { Router } from 'express';
 import { callLog, errorHandler, notFound, requestId } from './handler';
-import { readsAvailable } from './query';
 import { createSdkV3Router } from './v3';
 
 /**
- * Unauthenticated service endpoints, mounted before the authenticated router
- * so a probe can tell "the API is misconfigured" from "your session is bad".
+ * The plumbing every request to `/api/sdk/*` gets, mounted before the authenticated router.
+ * The unauthenticated service endpoints (`/version`, `/health`) are typed routes
+ * (sdk.controller.ts), so a probe can tell "the API is misconfigured" from "your session is bad".
  *
- * `requestId` and `callLog` live here rather than in both routers: each is
- * `router.use()` with no path, so it runs for every request to `/api/sdk/*`
- * regardless of which of the two routers ultimately serves it — mounting order
- * in `app.ts` guarantees this one sees the request first. That is also why a
- * request the auth middleware rejects still gets its call log line.
+ * `requestId` and `callLog` live here rather than in the authenticated router: each is
+ * `router.use()` with no path, so it runs for every request to `/api/sdk/*` that reaches the
+ * SDK routers — mounting order in `app.ts` guarantees this one sees the request first. That is
+ * also why a request the auth middleware rejects still gets its call log line.
  */
 export function createSdkPublicRouter(): Router {
   const router = Router();
 
   router.use(requestId);
   router.use(callLog);
-
-  router.get('/version', (_req: Request, res: Response) => {
-    res.json({ version: 'v3', versions: ['v3'], service: 'xyne-spaces-api' });
-  });
-
-  router.get('/health', (_req: Request, res: Response) => {
-    const reads = readsAvailable();
-    res.status(reads ? 200 : 503).json({
-      status: reads ? 'ok' : 'degraded',
-      reads: reads
-        ? { available: true }
-        : {
-            available: false,
-            reason:
-              'No read replica configured (DATABASE_READ_REPLICA_POOL_URL) and this is a production deployment, ' +
-              'which does not fall back to the primary pool.',
-          },
-    });
-  });
 
   return router;
 }
