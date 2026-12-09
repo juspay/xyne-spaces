@@ -3,7 +3,11 @@ import { AccessType, OrgRole, WorkspaceRole } from '@xyne/shared';
 import { logger } from '../utils/logger';
 import { repositories } from '../database/repositories/index';
 import { db } from '../database/client';
-import { withWorkspaceScope } from '../database/tenant/context';
+import {
+  findOrgUsersByEmail,
+  findUserForPermissionReconcile,
+  isOrgAdminForWorkspace,
+} from '../bypassAcl/workspace/orgServices';
 import { aclAuditService } from './aclAuditService';
 
 /**
@@ -350,12 +354,7 @@ export async function reconcileUserPermissions(
   const logPrefix = '[reconcileUserPermissions]';
 
   try {
-    const user = await withWorkspaceScope(() =>
-      db.user.findUnique({
-        where: { id: userId },
-        select: { id: true, email: true, role: true, workspaceId: true },
-      })
-    );
+    const user = await findUserForPermissionReconcile(userId);
     if (!user) {
       logger.warn(`${logPrefix} User ${userId} not found. Skipping.`);
       return;
@@ -367,22 +366,7 @@ export async function reconcileUserPermissions(
       return;
     }
 
-    const orgAdmin = await withWorkspaceScope(async () => {
-      const links = await db.workspaceOrganization.findMany({
-        where: { workspaceId: user.workspaceId, leftAt: null },
-        select: { orgId: true },
-      });
-      if (links.length === 0) return false;
-      const member = await db.orgMember.findFirst({
-        where: {
-          orgId: { in: links.map((l) => l.orgId) },
-          email: { equals: user.email, mode: 'insensitive' },
-          leftAt: null,
-        },
-        select: { role: true },
-      });
-      return !!member && ORG_ADMIN_ROLES.includes(member.role);
-    });
+    const orgAdmin = await isOrgAdminForWorkspace(user.workspaceId, user.email, ORG_ADMIN_ROLES);
 
     const adminResources = new Set<ResourceName>(
       PERMISSION_MATRIX[role]
@@ -429,21 +413,7 @@ export async function syncOrgResourceAdminAccess(
   try {
     // Org-wide by design: this fans out across every workspace in the org, so it runs
     // above the caller's own workspace scope.
-    const users = await withWorkspaceScope(async () => {
-      const links = await db.workspaceOrganization.findMany({
-        where: { orgId, leftAt: null },
-        select: { workspaceId: true },
-      });
-      if (links.length === 0) return [];
-
-      return db.user.findMany({
-        where: {
-          workspaceId: { in: links.map((l) => l.workspaceId) },
-          email: { equals: email, mode: 'insensitive' },
-        },
-        select: { id: true },
-      });
-    });
+    const users = await findOrgUsersByEmail(orgId, email);
 
     for (const user of users) {
       await reconcileUserPermissions(user.id, actorUserId);

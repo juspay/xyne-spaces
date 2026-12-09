@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { AccessType } from '@xyne/shared';
 import { db } from '@/database/client';
-import { workspaceScopedRoute } from '@/database/tenant/context';
+import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { authMiddleware } from '@/middleware/auth';
 import { authorize } from '@/middleware/authorize';
@@ -78,7 +78,7 @@ router.get(
   authMiddleware.authenticate,
   adminAuth,
   // Workspace scope, not the admin's own channels, so private desks are moved too.
-  workspaceScopedRoute,
+  inWorkspaceRoute('call routing backfill: moves every desk of the workspace, not only the admin\'s'),
   route(async (req, res) => {
     const workspaceId = callerWorkspaceId(req, res);
     if (!workspaceId) return;
@@ -92,7 +92,7 @@ router.post(
   '/run',
   authMiddleware.authenticate,
   adminAuth,
-  workspaceScopedRoute,
+  inWorkspaceRoute('call routing backfill: moves every desk of the workspace, not only the admin\'s'),
   route(async (req, res) => {
     const workspaceId = callerWorkspaceId(req, res);
     if (!workspaceId) return;

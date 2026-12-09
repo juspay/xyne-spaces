@@ -1,6 +1,4 @@
-import { CallType, EntityUserAccess, ShareableEntityType } from '@xyne/shared';
-import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findRecordingsSharedTo } from '@/bypassAcl/workspace/callServices';
 import { queueTranscriptFieldsUpdate, type TranscriptDocField } from '@/services/callVespaQueue';
 import { logger } from '@/utils/logger';
 import { mapWithConcurrency } from '@/utils/concurrency';
@@ -22,22 +20,7 @@ async function refreshForShares(
   label: string,
 ): Promise<void> {
   // Runs after the membership row is gone, so it must not be scoped to the actor.
-  const recordings = await withWorkspaceScope(async () => {
-    const shares = await db.entityAccess.findMany({
-      where: {
-        ...where,
-        shareableEntityType: ShareableEntityType.NOTE_TAKER,
-        entityUserAccess: { not: EntityUserAccess.REVOKED },
-      },
-      select: { entityId: true },
-    });
-    const callIds = Array.from(new Set(shares.map(s => s.entityId)));
-    if (callIds.length === 0) return [];
-    return db.call.findMany({
-      where: { id: { in: callIds }, callType: CallType.HEADLESS },
-      select: { id: true, workspaceId: true, callType: true },
-    });
-  });
+  const recordings = await findRecordingsSharedTo(where);
   if (recordings.length === 0) return;
 
   logger.info(`[recordingTranscriptPermissionSync] refreshing ${recordings.length} recording ACL(s) for ${label}`);

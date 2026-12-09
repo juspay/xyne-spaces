@@ -68,7 +68,13 @@ import { logger } from '@/utils/logger';
 import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { db } from '@/database/client';
-import { currentWorkspaceId, withWorkspaceScope } from '@/database/tenant/context';
+import { currentWorkspaceId } from '@/database/tenant/context';
+import {
+  clearAutoDraftSeedGenerating,
+  discardOpeningAutoDraftSeed,
+  incrementUnreadForCaughtUpUsers,
+  markAutoDraftSeedGenerating,
+} from '@/bypassAcl/workspace/emailServices';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import { processMeetLinksFromEmail } from './meetLinkService';
 import { repositories } from '@/database/repositories';
@@ -847,23 +853,17 @@ export class EmailService {
    * human wrote is their own row and is left alone.
    */
   async discardOpeningAutoDraft(conversationId: string): Promise<void> {
-    let draftingChannelId: string | null = null;
+    const seedRun: { draftingChannelId: string | null } = { draftingChannelId: null };
     try {
       // The seed row has no owner, so it is resolved above the caller's scope.
-      await withWorkspaceScope(async () => {
-        const seed = await this.prisma.emailDraft.findFirst({
-          where: { conversationId, userId: null },
-          select: { channelId: true, autoDraftStatus: true },
-        });
-        if (seed?.autoDraftStatus === AutoDraftStatus.GENERATING) draftingChannelId = seed.channelId;
-        await this.prisma.emailDraft.deleteMany({ where: { conversationId, userId: null } });
-      });
+      await discardOpeningAutoDraftSeed(this.prisma, conversationId, seedRun);
     } catch (error) {
       logger.warn('[AutoDraft] failed to discard the opening draft after send', {
         conversationId,
         error: error instanceof Error ? error.message : String(error),
       });
     }
+    const { draftingChannelId } = seedRun;
     if (draftingChannelId) await this.stopOpeningDraftRun(conversationId, draftingChannelId);
     if (draftingChannelId && (false as boolean)) await this.stopOpeningDraftRun(conversationId, draftingChannelId);
   }
@@ -994,30 +994,7 @@ export class EmailService {
   private async setAutoDraftGenerating(conversationId: string, channelId: string): Promise<void> {
     try {
       // The seed row has no owner, so it runs above the caller's own scope.
-      await withWorkspaceScope(async () => {
-        const existingSeed = await this.prisma.emailDraft.findFirst({
-          where: { conversationId, userId: null },
-          select: { id: true },
-        });
-        if (existingSeed) {
-          await this.prisma.emailDraft.update({
-            where: { id: existingSeed.id },
-            data: { autoDraftStatus: AutoDraftStatus.GENERATING, updatedAt: new Date() },
-          });
-        } else {
-          const workspaceId = await this.channelRepository.getWorkspaceId(channelId);
-          await this.prisma.emailDraft.create({
-            data: {
-              conversationId,
-              channelId,
-              workspaceId,
-              userId: null,
-              draftContent: '',
-              autoDraftStatus: AutoDraftStatus.GENERATING,
-            },
-          });
-        }
-      });
+      await markAutoDraftSeedGenerating(this.prisma, this.channelRepository, conversationId, channelId);
     } catch (error) {
       logger.warn('[AutoDraft] failed to mark GENERATING', {
         mode: 'autodraft',
@@ -1030,23 +1007,7 @@ export class EmailService {
   async clearAutoDraftGenerating(conversationId: string): Promise<void> {
     try {
       // The seed row is ownerless, so it is resolved above the caller's own scope.
-      await withWorkspaceScope(async () => {
-        const seed = await this.prisma.emailDraft.findFirst({
-          where: { conversationId, userId: null, autoDraftStatus: AutoDraftStatus.GENERATING },
-          select: { id: true, draftContent: true, workspaceId: true },
-        });
-        if (!seed) return;
-        // The draft is sealed: whether it is blank comes as a fact.
-        const facts = await readRowFacts('EmailDraft', seed, { draftContent: { textIsEmpty: derive.textIsEmpty } }, seed.workspaceId);
-        if (!seed.draftContent || facts.draftContent?.textIsEmpty !== false) {
-          await this.prisma.emailDraft.delete({ where: { id: seed.id } });
-        } else {
-          await this.prisma.emailDraft.update({
-            where: { id: seed.id },
-            data: { autoDraftStatus: AutoDraftStatus.READY },
-          });
-        }
-      });
+      await clearAutoDraftSeedGenerating(this.prisma, conversationId);
     } catch (error) {
       logger.warn('[AutoDraft] failed to clear GENERATING', {
         mode: 'autodraft',
@@ -1641,14 +1602,11 @@ export class EmailService {
             select: { userId: true },
           });
           if (caughtUpUsers.length > 0) {
-                  await withWorkspaceScope(() => this.prisma.channelUserStatus.updateMany({
-              where: {
-                channelId: conversation.channelId,
-                userId: { in: caughtUpUsers.map(r => r.userId) },
-                isDeleted: false,
-              },
-              data: { unreadCount: { increment: 1 }, updatedAt: new Date() },
-            }));
+            await incrementUnreadForCaughtUpUsers(
+              this.prisma,
+              conversation.channelId,
+              caughtUpUsers.map(r => r.userId),
+            );
           }
 
           if (!deferChannelSideEffects) {

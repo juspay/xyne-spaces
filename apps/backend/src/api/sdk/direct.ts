@@ -32,7 +32,7 @@ import { callTyped, ContractError, typedRateLimit, type TypedAnswer } from '@/fr
 import { customEmojiController } from '@/controllers/customEmojiController';
 import { CanvasController } from '@/controllers/canvasController';
 import { serveDeskReportForSdk } from '@/api/desk-report/desk-report.controller';
-import { workspaceScopedRoute } from '@/database/tenant/context';
+import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { repositories } from '@/database/repositories/index';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { authorize } from '@/middleware/authorize';
@@ -358,7 +358,7 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/calls/join',
     // As on the product route: the call link is the invitation, so the handler's
     // lookups run at workspace scope and joinCall checks the workspace itself.
-    middleware: [workspaceScopedRoute],
+    middleware: [inWorkspaceRoute('SDK calls/join: the call link is the invitation, lookups at workspace scope')],
     controller: callsController.joinCall,
     unwrap: unwrapEnvelope,
   },

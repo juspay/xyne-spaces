@@ -24,7 +24,7 @@ import {
   queueJiraPurgeMessageVespaDeleteJob,
   queueJiraPurgeTicketVespaDeleteJob,
 } from '@/services/jira/vespa';
-import { runWithContext } from '@/database/tenant/context';
+import { runJiraMigrationJobInWorkspace } from '@/bypassAcl/workspace/migrations';
 import { ExternalEntityType } from '@xyne/shared';
 import { moveJiraProjectBoardTx } from '@/bypassAcl/transactions/jiraMigrationController';
 import { moveJiraProjectChannelTx } from '@/bypassAcl/transactions/jiraMigrationController';
@@ -1637,61 +1637,64 @@ export class JiraMigrationController {
       });
     const workspaceId = targetChannel?.workspaceId || config.defaultWorkspaceId;
 
-    await runWithContext({ userId: actorUserId, workspaceId }, async () => {
+    await runJiraMigrationJobInWorkspace(this, { userId: actorUserId, workspaceId }, jobId, input, actorUserId);
+  }
+
+  /** The migration job itself; runMigrationJob runs it scoped to the target workspace. */
+  async executeMigrationJob(jobId: string, input: JiraMigrationExecuteInput, actorUserId: string): Promise<void> {
+    try {
+      await jiraMigrationProgressService.patchJob(jobId, {
+        status: 'running',
+        controlStatus: 'running',
+        currentStep: 'starting',
+        currentIssueKey: null,
+      });
+
+      const result = await jiraMigrationImportService.execute(
+        input,
+        actorUserId,
+        async (update: JiraMigrationProgressUpdate) => {
+          await this.handleProgressUpdate(jobId, update);
+        },
+        async () => (await jiraMigrationProgressService.getJob(jobId))?.controlStatus,
+      );
+
+      await jiraMigrationProgressService.patchJob(jobId, {
+        status: 'completed',
+        currentStep: 'completed',
+        currentIssueKey: null,
+        completedAt: new Date().toISOString(),
+        result,
+        warnings: result.warnings,
+        issueResults: result.issueResults,
+        totalIssues: result.issueResults.length,
+        processedIssues: result.issueResults.length,
+        importedTickets: result.importedTickets,
+        skippedTickets: result.skippedTickets,
+        importedComments: result.importedComments,
+        skippedComments: result.skippedComments,
+        importedAttachments: result.importedAttachments,
+        skippedAttachments: result.skippedAttachments,
+      });
+
       try {
-        await jiraMigrationProgressService.patchJob(jobId, {
-          status: 'running',
-          controlStatus: 'running',
-          currentStep: 'starting',
-          currentIssueKey: null,
-        });
-
-        const result = await jiraMigrationImportService.execute(
-          input,
-          actorUserId,
-          async (update: JiraMigrationProgressUpdate) => {
-            await this.handleProgressUpdate(jobId, update);
-          },
-          async () => (await jiraMigrationProgressService.getJob(jobId))?.controlStatus,
-        );
-
-        await jiraMigrationProgressService.patchJob(jobId, {
-          status: 'completed',
-          currentStep: 'completed',
-          currentIssueKey: null,
-          completedAt: new Date().toISOString(),
-          result,
-          warnings: result.warnings,
-          issueResults: result.issueResults,
-          totalIssues: result.issueResults.length,
-          processedIssues: result.issueResults.length,
-          importedTickets: result.importedTickets,
-          skippedTickets: result.skippedTickets,
-          importedComments: result.importedComments,
-          skippedComments: result.skippedComments,
-          importedAttachments: result.importedAttachments,
-          skippedAttachments: result.skippedAttachments,
-        });
-
-        try {
-          await this.postMigrationReport(input.targetChannelId, actorUserId, result);
-        } catch (reportError) {
-          logger.error('[JiraMigration] Failed to post migration report to channel', reportError, {
-            jobId,
-            channelId: input.targetChannelId,
-            jiraProjectKey: result.jiraProjectKey,
-          });
-        }
-      } catch (error) {
-        logger.error('[JiraMigration] Background migration job failed', error, { jobId });
-        await jiraMigrationProgressService.patchJob(jobId, {
-          status: 'failed',
-          currentStep: 'failed',
-          completedAt: new Date().toISOString(),
-          errorMessage: error instanceof Error ? error.message : 'Unknown migration error',
+        await this.postMigrationReport(input.targetChannelId, actorUserId, result);
+      } catch (reportError) {
+        logger.error('[JiraMigration] Failed to post migration report to channel', reportError, {
+          jobId,
+          channelId: input.targetChannelId,
+          jiraProjectKey: result.jiraProjectKey,
         });
       }
-    });
+    } catch (error) {
+      logger.error('[JiraMigration] Background migration job failed', error, { jobId });
+      await jiraMigrationProgressService.patchJob(jobId, {
+        status: 'failed',
+        currentStep: 'failed',
+        completedAt: new Date().toISOString(),
+        errorMessage: error instanceof Error ? error.message : 'Unknown migration error',
+      });
+    }
   }
 
   getMigrationReportSummary(result: import('@/services/jiraMigrationImportService').JiraMigrationExecuteResult) {

@@ -19,7 +19,7 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import { UserStatus, UserType } from '@xyne/shared';
 import { db } from '@/database/client';
-import { runWithContext } from '@/database/tenant/context';
+import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 
 export const CLAW_APP_TYP = 'claw-app+jwt';
@@ -53,7 +53,8 @@ export function isAgentAppToken(token: string): boolean {
 
 /**
  * The agent install of `appId` in `workspaceId`, or null when the app isn't installed there as an
- * agent. Runs in the caller's tenant context (the clicking user, or the agent's bot via asAgentBot).
+ * agent. Runs in the caller's tenant context (the clicking user, or the agent's bot via
+ * bypassAcl/workspace/claw.ts).
  */
 export async function findAgentInstall(appId: string, workspaceId: string): Promise<AgentInstall | null> {
   const row = await db.installedApps.findFirst({
@@ -61,21 +62,6 @@ export async function findAgentInstall(appId: string, workspaceId: string): Prom
     select: { id: true, userId: true },
   });
   return row ? { appId, installedAppId: row.id, botUserId: row.userId, workspaceId } : null;
-}
-
-/**
- * Run `fn` as the agent's bot in its workspace, once that bot is checked to be the agent's active
- * install there. The bot is a real user of that workspace, so every read is scoped to it.
- */
-export async function asAgentBot<T>(
-  claim: { appId: string; botUserId: string; workspaceId: string },
-  fn: (install: AgentInstall) => Promise<T>
-): Promise<T | null> {
-  return runWithContext({ userId: claim.botUserId, workspaceId: claim.workspaceId }, async () => {
-    const install = await findAgentInstall(claim.appId, claim.workspaceId);
-    if (!install || install.botUserId !== claim.botUserId) return null;
-    return fn(install);
-  });
 }
 
 /** A 10-minute token for the agent install, or undefined when Spaces has no signing key. */
@@ -121,9 +107,8 @@ export async function verifyAgentAppToken(token: string): Promise<AgentInstall |
   const claims = AgentClaims.safeParse(result.payload);
   if (!claims.success) return null;
   const { appId, userId, iid, ws } = claims.data;
-  return asAgentBot({ appId, botUserId: userId, workspaceId: ws }, async (install) =>
-    install.installedAppId === iid ? install : null
-  );
+  const install = await findAgentBotInstall({ appId, botUserId: userId, workspaceId: ws });
+  return install && install.installedAppId === iid ? install : null;
 }
 
 /** claw-auth's Spaces connectors ask for Claw's data plane's transit lane with this header. */

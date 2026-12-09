@@ -27,9 +27,9 @@ import type { Request } from 'express';
 import { authMiddleware } from '@/middleware/auth';
 import { logger } from '@/utils/logger';
 import { authenticateClawService } from './serviceAuth';
-import { directoryUser, groupsByAlias, usersByEmail, usersByHandle, usersByName } from './directory';
+import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from './passkeyVouch';
-import { asAgentBot, ClawAgentError, mintAgentAppToken } from './agentApps';
+import { ClawAgentError, mintAgentAppToken } from './agentApps';
 
 function fail(res: Response, error: unknown): void {
   if (error instanceof ClawAgentError) {
@@ -49,7 +49,7 @@ router.post('/service/app-token', authenticateClawService, async (req, res) => {
     const [appId, workspaceId, botUserId] = [body.appId, body.workspaceId, body.botUserId].map((v) => String(v ?? '').trim());
     if (!appId || !workspaceId || !botUserId) throw new ClawAgentError('appId, workspaceId and botUserId are required', 400);
     // Read as the agent's bot in that workspace: claw-auth names the install it already knows.
-    const install = await asAgentBot({ appId, workspaceId, botUserId: botUserId! }, async (found) => found);
+    const install = await findAgentBotInstall({ appId, workspaceId, botUserId: botUserId! });
     if (!install) throw new ClawAgentError('agent not active in this workspace', 404);
     const issued = mintAgentAppToken(install);
     if (!issued) throw new ClawAgentError('Spaces signing key not configured', 503);
@@ -69,16 +69,15 @@ function installClaim(req: Request): { appId: string; workspaceId: string; botUs
   return { appId, workspaceId, botUserId };
 }
 
-/** Run a directory read as the named agent bot; 404 when that bot isn't the agent's live install there. */
-async function asBot<T>(req: Request, read: () => Promise<T>): Promise<T> {
-  const out = await asAgentBot(installClaim(req), async () => ({ value: await read() }));
+/** A directory read's value; 404 when the named bot isn't the agent's live install there. */
+function found<T>(out: { value: T } | null): T {
   if (!out) throw new ClawAgentError('agent not active in this workspace', 404);
   return out.value;
 }
 
 router.get('/service/users/:id', authenticateClawService, async (req, res) => {
   try {
-    const user = await asBot(req, () => directoryUser(String(req.params.id ?? '')));
+    const user = found(await agentBotDirectoryUser(installClaim(req), String(req.params.id ?? '')));
     if (!user) throw new ClawAgentError('user not found', 404);
     res.json({ success: true, user });
   } catch (error) {
@@ -90,7 +89,7 @@ router.get('/service/users', authenticateClawService, async (req, res) => {
   try {
     const [name, email, handle] = [q(req, 'name'), q(req, 'email'), q(req, 'handle')];
     if ([name, email, handle].filter(Boolean).length !== 1) throw new ClawAgentError('give exactly one of name, email, handle', 400);
-    const users = await asBot(req, () => (name ? usersByName(name) : email ? usersByEmail(email) : usersByHandle(handle)));
+    const users = found(await agentBotFindUsers(installClaim(req), name ? { name } : email ? { email } : { handle }));
     res.json({ success: true, users });
   } catch (error) {
     fail(res, error);
@@ -101,7 +100,7 @@ router.get('/service/groups', authenticateClawService, async (req, res) => {
   try {
     const alias = q(req, 'alias');
     if (!alias) throw new ClawAgentError('alias is required', 400);
-    res.json({ success: true, groups: await asBot(req, () => groupsByAlias(alias)) });
+    res.json({ success: true, groups: found(await agentBotGroupsByAlias(installClaim(req), alias)) });
   } catch (error) {
     fail(res, error);
   }

@@ -3,7 +3,12 @@ import { MessageDirection, ExternalEntityType, MessageType, ChannelRole } from '
 import { basename } from 'path';
 import { fileTypeFromBuffer } from 'file-type';
 import { DatabaseClient } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import {
+  findWhatsAppImportedMessages,
+  findWhatsAppPurgeConversationMessages,
+  findWhatsAppPurgeConversations,
+  findWhatsAppPurgeTickets,
+} from '@/bypassAcl/workspace/migrations';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { ExternalMessageRepository } from '@/database/repositories/externalMessageRepository';
@@ -816,16 +821,7 @@ export class WhatsAppMigrationService {
       .filter((value): value is string => typeof value === 'string' && value.length > 0);
 
     const messageRows = messageIds.length
-      ? await withWorkspaceScope(() => db.message.findMany({
-          where: {
-            messageId: { in: messageIds },
-          },
-          select: {
-            messageId: true,
-            conversationId: true,
-            createdAt: true,
-          },
-        }))
+      ? await findWhatsAppImportedMessages(messageIds)
       : [];
 
     const conversationIds = [...new Set(messageRows.map(message => message.conversationId))];
@@ -925,34 +921,18 @@ export class WhatsAppMigrationService {
 
     const conversationIds = purgeData.conversationIds;
     const conversations = conversationIds.length
-      ? await withWorkspaceScope(() => db.conversation.findMany({
-          where: { conversationId: { in: conversationIds } },
-          select: {
-            conversationId: true,
-            initialMessageId: true,
-            replyCount: true,
-          },
-        }))
+      ? await findWhatsAppPurgeConversations(conversationIds)
       : [];
 
     const allConversationMessages = conversationIds.length
-      ? await withWorkspaceScope(() => db.message.findMany({
-          where: { conversationId: { in: conversationIds } },
-          select: {
-            messageId: true,
-            conversationId: true,
-          },
-        }))
+      ? await findWhatsAppPurgeConversationMessages(conversationIds)
       : [];
     // Ticket.conversation is a required relation: a conversation carrying a ticket can't be
     // hard-deleted (Prisma Client throws P2014), so its root is tombstoned instead.
     const ticketedConversationIds = new Set(
       conversationIds.length
         ? (
-            await withWorkspaceScope(async () => await db.ticket.findMany({
-              where: { conversationId: { in: conversationIds } },
-              select: { conversationId: true },
-            }))
+            await findWhatsAppPurgeTickets(conversationIds)
           ).map(ticket => ticket.conversationId)
         : [],
     );
