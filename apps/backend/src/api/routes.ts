@@ -688,6 +688,11 @@ import {
   vespaSchema,
   vespaSearch,
   vespaSearchIntent,
+  brainFolders,
+  brainPage,
+  brainSearch,
+  brainSource,
+  brainStatsController,
   watchGoogle,
   watchMicrosoft,
   watchStatus,
@@ -1774,6 +1779,13 @@ export const routes = implement(api, {
     search: vespaSearch,
     intent: vespaSearchIntent,
     schema: vespaSchema,
+  },
+  brain: {
+    search: brainSearch,
+    page: brainPage,
+    source: brainSource,
+    folders: brainFolders,
+    stats: brainStatsController,
   },
   sdlc: {
     claw: {

@@ -993,6 +993,13 @@ const ROUTES: readonly DirectRoute[] = [
   { method: 'get', path: '/transit/config', typed: { contract: api.transit.config }, guards: [requireSession] },
   { method: 'get', path: '/transit/server-keys', typed: { contract: api.transit.serverKeys }, guards: [requireSession] },
   { method: 'post', path: '/transit/register', typed: { contract: api.transit.register }, guards: [requireSession] },
+  // A channel's second brain (typed /brain routes, read only): the MCP searches and reads it.
+  // A Spaces session only: the reads answer ciphertext re-encrypted for the session's transit key.
+  { method: 'post', path: '/brain/search', typed: { contract: api.brain.search }, guards: [requireSession] },
+  { method: 'get', path: '/brain/page', typed: { contract: api.brain.page }, guards: [requireSession] },
+  { method: 'get', path: '/brain/source', typed: { contract: api.brain.source }, guards: [requireSession] },
+  { method: 'get', path: '/brain/folders', typed: { contract: api.brain.folders }, guards: [requireSession] },
+  { method: 'get', path: '/brain/stats', typed: { contract: api.brain.stats }, guards: [requireSession] },
   { method: 'get', path: '/encryption-manifest', typed: { contract: api.encryptionManifest.get }, guards: [requireSession] },
 ];
 

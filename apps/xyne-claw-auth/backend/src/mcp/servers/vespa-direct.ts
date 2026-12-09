@@ -700,6 +700,9 @@ export interface DirectSearchResponse {
  * ACL guard (`permissions contains "<userId>"`) is injected automatically
  * if the agent omitted it.
  */
+/** The second brain's schemas, anywhere in a YQL string. */
+export const BRAIN_SCHEMA = /\bbrain_(?:page|source|folder)\b/i;
+
 export async function queryDirect(
   yql: string,
   query: string,
@@ -715,6 +718,10 @@ export async function queryDirect(
   summary?: string,
 ): Promise<DirectSearchResponse> {
   if (!userId) throw new Error("queryDirect: userId is required for ACL enforcement — XYNE_USER_ID is not set.");
+  // The second brain (brain_page, brain_source, brain_folder) is one user's own wiki: it is read only through its own
+  // routes (backend /api/sdk/v3/brain), which take the owner from the session. Agent-written YQL could name another
+  // owner (an `ownerId` condition is trusted as the ACL below), so it never reaches those schemas.
+  if (BRAIN_SCHEMA.test(yql)) throw new Error("queryDirect: the second brain (brain_*) is not searchable here; use the brain tools.");
   if (workspaceId !== undefined && !workspaceId.trim()) throw new Error("queryDirect: workspaceId is required for workspace enforcement.");
   // Rewrite any dd/mm/yy date literals the agent wrote inline to epoch ms before
   // ACL injection / execution — the timestamp fields Vespa compares against are ms.

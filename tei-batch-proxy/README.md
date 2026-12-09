@@ -40,6 +40,10 @@ Routes: `POST /v1/embeddings` (proxied), `GET /health`.
 `POST /v1/embeddings/file` does the same against `UPSTREAM_FILE_EMBEDDINGS_URL`
 (defaults to `UPSTREAM_EMBEDDINGS_URL`), so file chunks can go to a separate embedder.
 
+`POST /v1/embeddings/brain` does the same against `UPSTREAM_BRAIN_EMBEDDINGS_URL`, a gte-base TEI for the
+second brain's `brain_*` schemas (vespa-gateway routes them there). It has no fallback: unset, it answers 503,
+because a vector from another model would silently break brain search.
+
 ## Build
 
 Pure Node stdlib, no dependencies. The image runs as uid 10001 and needs no writable
