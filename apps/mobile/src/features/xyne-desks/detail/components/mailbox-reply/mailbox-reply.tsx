@@ -49,7 +49,7 @@ import {
   type OnChangeHtmlEvent,
   type OnChangeStateEvent,
   type OnChangeTextEvent,
-} from 'react-native-enriched';
+} from 'react-native-enriched-html';
 import { KeyboardAwareScrollView, KeyboardStickyView } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

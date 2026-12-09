@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, type ViewStyle } from 'react-native';
 import Animated, {
   interpolateColor,
   useAnimatedStyle,
@@ -11,11 +11,29 @@ import { useCSSVariable } from 'uniwind';
 
 import { haptics } from '@/src/utils/haptics';
 
-const TRACK_WIDTH = 52;
-const TRACK_HEIGHT = 32;
-const THUMB_SIZE = 26;
-const INSET = (TRACK_HEIGHT - THUMB_SIZE) / 2;
-const THUMB_TRAVEL = TRACK_WIDTH - THUMB_SIZE - INSET * 2;
+type SwitchSize = 'default' | 'compact';
+
+/** `compact` is Figma's 40 × 24 "Toggle": a 20 thumb with a softer shadow. */
+const SIZES = {
+  default: {
+    trackWidth: 52,
+    trackHeight: 32,
+    thumbSize: 26,
+    thumbShadow: '0px 1px 3px rgba(0, 0, 0, 0.25)',
+  },
+  compact: {
+    trackWidth: 40,
+    trackHeight: 24,
+    thumbSize: 20,
+    thumbShadow: '0px 1px 2px rgba(18, 20, 28, 0.06), 0px 2px 6px rgba(18, 20, 28, 0.035)',
+  },
+} as const satisfies Record<SwitchSize, object>;
+
+const OFF_TRACK_TOKEN = {
+  surface: '--color-spaces-surface',
+  outline: '--color-spaces-outline',
+} as const;
+
 const THUMB_COLOR = '#FFFFFF';
 
 /**
@@ -33,6 +51,10 @@ export type SwitchProps = {
   accessibilityLabel?: string;
   /** Called after the slide has come to rest. */
   onSettled?: () => void;
+  /** Defaults to the 52 × 32 switch; `compact` is the conversation screens' toggle. */
+  size?: SwitchSize;
+  /** The off track's colour; `outline` stays visible on a surface-coloured row. */
+  offTrack?: keyof typeof OFF_TRACK_TOKEN;
 };
 
 /**
@@ -57,9 +79,12 @@ export function Switch({
   disabled = false,
   accessibilityLabel,
   onSettled,
+  size = 'default',
+  offTrack = 'surface',
 }: SwitchProps): ReactElement {
-  const offColor = useCSSVariable('--color-spaces-surface') as string;
+  const offColor = useCSSVariable(OFF_TRACK_TOKEN[offTrack]) as string;
   const onColor = useCSSVariable('--color-spaces-accent') as string;
+  const { track, thumb, travel } = SIZE_STYLES[size];
 
   const progress = useSharedValue(value ? 1 : 0);
 
@@ -83,7 +108,7 @@ export function Switch({
   }));
 
   const thumbStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: progress.get() * THUMB_TRAVEL }],
+    transform: [{ translateX: progress.get() * travel }],
   }));
 
   return (
@@ -99,27 +124,39 @@ export function Switch({
       }}
       style={disabled ? styles.disabled : null}
     >
-      <Animated.View style={[styles.track, trackStyle]}>
-        <Animated.View style={[styles.thumb, thumbStyle]} />
+      <Animated.View style={[track, trackStyle]}>
+        <Animated.View style={[thumb, thumbStyle]} />
       </Animated.View>
     </Pressable>
   );
 }
 
+function sizeStyles(size: SwitchSize): { track: ViewStyle; thumb: ViewStyle; travel: number } {
+  const { trackWidth, trackHeight, thumbSize, thumbShadow } = SIZES[size];
+  const inset = (trackHeight - thumbSize) / 2;
+  return {
+    travel: trackWidth - thumbSize - inset * 2,
+    ...StyleSheet.create({
+      track: {
+        width: trackWidth,
+        height: trackHeight,
+        borderRadius: trackHeight / 2,
+        padding: inset,
+      },
+      thumb: {
+        width: thumbSize,
+        height: thumbSize,
+        borderRadius: thumbSize / 2,
+        backgroundColor: THUMB_COLOR,
+        boxShadow: thumbShadow,
+      },
+    }),
+  };
+}
+
+const SIZE_STYLES = { default: sizeStyles('default'), compact: sizeStyles('compact') };
+
 const styles = StyleSheet.create({
-  track: {
-    width: TRACK_WIDTH,
-    height: TRACK_HEIGHT,
-    borderRadius: TRACK_HEIGHT / 2,
-    padding: INSET,
-  },
-  thumb: {
-    width: THUMB_SIZE,
-    height: THUMB_SIZE,
-    borderRadius: THUMB_SIZE / 2,
-    backgroundColor: THUMB_COLOR,
-    boxShadow: '0px 1px 3px rgba(0, 0, 0, 0.25)',
-  },
   disabled: {
     opacity: 0.4,
   },

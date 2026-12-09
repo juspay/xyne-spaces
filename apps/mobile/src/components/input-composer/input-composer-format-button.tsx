@@ -13,7 +13,7 @@ import {
 } from 'lucide-react-native';
 import { memo, type ReactElement } from 'react';
 import { Pressable } from 'react-native';
-import type { OnChangeStateEvent } from 'react-native-enriched';
+import type { OnChangeStateEvent } from 'react-native-enriched-html';
 import { useCSSVariable } from 'uniwind';
 
 import {

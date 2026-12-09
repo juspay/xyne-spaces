@@ -205,51 +205,71 @@ export const useConversationHeaderData = (
     }
     void startAudioCall(channelId);
   }, [channelId, canUseMemberActions, channel?.isArchived, closeCallConfirmation]);
-  const handleCallPress = useCallback(async () => {
-    if (!canUseMemberActions) {
-      Alert.alert('Join channel', 'Join this channel before starting a call.');
-      return;
-    }
+  // `confirmed`: the caller already asked (the redesigned room's call tray), so
+  // a channel call starts without the confirmation sheet.
+  const handleCallPress = useCallback(
+    async (options?: { confirmed?: boolean }) => {
+      if (!canUseMemberActions) {
+        Alert.alert('Join channel', 'Join this channel before starting a call.');
+        return;
+      }
 
-    const isUserInThisCall = currentCallChannelId === channelId && !currentConversationId;
-    if (isInCall && !isUserInThisCall) {
-      Alert.alert('Already in a call', 'Please leave your current call before starting a new one.');
-      return;
-    }
-    if (isInCall) {
-      router.push('/(protected)/native-call');
-      return;
-    }
-    if (!isChannel) {
-      await startAudioCall(channelId);
-      return;
-    }
-    if (callPromptOpen.current) return;
-    callPromptOpen.current = true;
-    // Reuse the globally synced roster, as desktop does; no extra query per header.
-    const active = roomActor
-      .getSnapshot()
-      .context.activeCalls.find(
-        call => call.channelId === channelId && call.callOrigin !== CallOrigin.CONVERSATION,
-      );
-    if (active) {
-      callPromptOpen.current = false;
-      router.push({
-        pathname: '/(protected)/native-call',
-        params: { channelId: active.externalId },
-      });
-      return;
-    }
-    setIsCallConfirmationOpen(true);
-  }, [
-    canUseMemberActions,
-    channelId,
-    isInCall,
-    currentCallChannelId,
-    currentConversationId,
-    isChannel,
-    router,
-  ]);
+      const isUserInThisCall = currentCallChannelId === channelId && !currentConversationId;
+      if (isInCall && !isUserInThisCall) {
+        Alert.alert(
+          'Already in a call',
+          'Please leave your current call before starting a new one.',
+        );
+        return;
+      }
+      if (isInCall) {
+        router.push('/(protected)/native-call');
+        return;
+      }
+      if (!isChannel) {
+        await startAudioCall(channelId);
+        return;
+      }
+      if (callPromptOpen.current) return;
+      callPromptOpen.current = true;
+      // Reuse the globally synced roster, as desktop does; no extra query per header.
+      const active = roomActor
+        .getSnapshot()
+        .context.activeCalls.find(
+          call => call.channelId === channelId && call.callOrigin !== CallOrigin.CONVERSATION,
+        );
+      if (active) {
+        callPromptOpen.current = false;
+        router.push({
+          pathname: '/(protected)/native-call',
+          params: { channelId: active.externalId },
+        });
+        return;
+      }
+      if (options?.confirmed === true) {
+        // The tray already asked, so an archived channel says why nothing starts.
+        if (channel?.isArchived) {
+          callPromptOpen.current = false;
+          Alert.alert('Call unavailable', 'This channel is archived.');
+          return;
+        }
+        confirmGroupCall();
+        return;
+      }
+      setIsCallConfirmationOpen(true);
+    },
+    [
+      canUseMemberActions,
+      channel?.isArchived,
+      confirmGroupCall,
+      channelId,
+      isInCall,
+      currentCallChannelId,
+      currentConversationId,
+      isChannel,
+      router,
+    ],
+  );
 
   const handleLeaveChannel = useCallback(() => {
     if (!canLeaveChannel) return;

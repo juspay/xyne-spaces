@@ -34,6 +34,10 @@ import { setRouteSnapshot } from '@/src/features/chat/navigation/routeSnapshot';
 import { ensureQueryCacheStorageReady } from '@/src/machines/queryCacheMachine';
 import { GuideReturnBar } from '@/src/features/user-guide/components/guide-return-bar';
 import { isFlagOn, useFlagGeneration } from '@/src/flags';
+// Direct paths rather than the conversation barrel, so the shell imports only
+// what it uses.
+import { ThreadShellBoundary } from '@/src/features/conversation/components/thread-shell-boundary';
+import { useConversationUi } from '@/src/features/conversation/flag';
 
 const DASHBOARD_WEBVIEW_ROUTE_SEGMENTS = new Set(['canvas', 'rca', 'call', 'channel-canvas']);
 
@@ -42,6 +46,13 @@ const CREATE_WORKSPACE_TRANSITION_MS = 100;
 
 const LazyDashboardWebViewShell = React.lazy(
   () => import('@/src/components/dashboard-webview/DashboardWebViewShell'),
+);
+
+// The redesign's parked-thread bubbles, loaded only when it is on.
+const LazyBubbleHost = React.lazy(() =>
+  import('@/src/features/conversation/components/bubbles/bubble-host').then(m => ({
+    default: m.BubbleHost,
+  })),
 );
 
 // A cold deep link into the protected chat stack must still have the conversation
@@ -73,6 +84,10 @@ function NativeShell(): ReactElement {
   useIncomingShareTarget();
 
   const stackContentBackground = useCSSVariable('--color-background') as string;
+  // The redesigned thread's parked bubbles live at this level, over every
+  // screen. Read once per shell: a change to either flag it reads remounts the
+  // shell, see ProtectedShell.
+  const hasThreadBubbles = useConversationUi();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const callBarVisibility = useIsCallBarVisible();
@@ -158,6 +173,11 @@ function NativeShell(): ReactElement {
                   <Stack.Screen name='community-join' />
                 </Stack>
               </SafeAreaInsetsProvider>
+              {hasThreadBubbles ? (
+                <Suspense fallback={null}>
+                  <LazyBubbleHost />
+                </Suspense>
+              ) : null}
               <OngoingCallBanner />
             </CallBarVisibilityContext.Provider>
             <GuideReturnBar />
@@ -189,9 +209,15 @@ function ProtectedShell(): ReactElement {
     return <ProtectedStartupScreen label='Switching workspace' progress={0.2} />;
   }
 
+  const nativeShell = <NativeShell key={`${workspaceSessionKey}:${flagGeneration}`} />;
+
   return (
     <>
-      <NativeShell key={`${workspaceSessionKey}:${flagGeneration}`} />
+      {isFlagOn('ui.conversation') ? (
+        <ThreadShellBoundary>{nativeShell}</ThreadShellBoundary>
+      ) : (
+        nativeShell
+      )}
 
       {shouldLoadDashboardWebView && (
         <Suspense fallback={<DashboardWebViewRouteLoader />}>

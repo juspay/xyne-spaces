@@ -36,13 +36,57 @@ export const neutral = {
 
 /** Kept for palettes that want a blue accent; the default theme uses coral. */
 export const blue = {
+  50: '#e6f0fc',
+  /** A code block's function names on the dark page, where `550` is too deep to read. */
+  300: '#8ab4f8',
   500: '#2f7cf6',
+  /** The conversation's mention blue, between the two accent stops. */
+  550: '#1a73e8',
   600: '#1d6ae5',
+  900: '#1b2a40',
+} as const;
+
+/** Mentions of the viewer. */
+export const orange = {
+  100: '#fceede',
+  300: '#f0a35e',
+  700: '#c2610c',
+  900: '#3a2614',
+} as const;
+
+/** A code block's keywords: Figma's light syntax purple (`700`), with a dark-page twin. */
+export const purple = {
+  300: '#c3a6ec',
+  700: '#673d9e',
+} as const;
+
+/** The viewer's own avatar. */
+export const indigo = {
+  500: '#5e6ad2',
 } as const;
 
 /** The default theme's accent: unread badges, the compose button. */
 export const coral = {
+  /** The accent's hue tuned to read as text on the dark page. */
+  400: '#e07a73',
   500: '#F0716A',
+  /** The accent's hue tuned to read as text on the light page. */
+  600: '#c9524b',
+} as const;
+
+/** Finished, done: Figma's Container/Positive (`100`) and Text/Positive (`700`), with dark-page twins. */
+export const green = {
+  100: '#e0f5e4',
+  300: '#7fd49a',
+  /** Figma's Indicator/Positive: the online and ready dots, and a green filled button. */
+  500: '#3fa362',
+  700: '#317a4a',
+  900: '#1b3324',
+} as const;
+
+/** Blocked or urgent: Figma's Error/Text, a ticket's red ring and priority bars. */
+export const red = {
+  500: '#d0453b',
 } as const;
 
 /**

@@ -37,7 +37,7 @@ export type MenuMotion = {
 /** One open, from the trigger's tap to the close finishing. */
 export type MenuSession = {
   trigger: Rect;
-  /** The trigger's icon, drawn inside the morph as it fades out. */
+  /** The trigger's icon, drawn inside the morph as it fades out; null for a bare trigger, which stays. */
   icon: ReactNode;
 };
 

@@ -7,7 +7,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { BackHandler, Pressable, View } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -262,6 +262,14 @@ type DropdownMenuTriggerProps = {
   /** The icon on the trigger's glass, sized and coloured by the caller. */
   children: ReactNode;
   accessibilityLabel: string;
+  /**
+   * False when the trigger sits on glass of its own (a header's group of
+   * buttons): only its icon is drawn, 46 tall, and it stays in view while the
+   * menu fades in growing out of it and fades out pouring back.
+   */
+  glass?: boolean;
+  /** The bare trigger's width; the glass one is a 46 circle. */
+  width?: number;
 };
 
 /** The id of the row whose span holds `y`, measured from the menu's top; '' for none. */
@@ -282,6 +290,8 @@ function itemAtY(spans: Record<string, ItemSpan>, y: number): string {
 function DropdownMenuTrigger({
   children,
   accessibilityLabel,
+  glass = true,
+  width = GLASS_BUTTON_SIZE,
 }: DropdownMenuTriggerProps): ReactElement {
   const { phase, motion, open, close, select } = useDropdownMenu('DropdownMenu.Trigger');
   const { active, highlighted, itemSpans, endRect } = motion;
@@ -290,9 +300,10 @@ function DropdownMenuTrigger({
   const openAt = useCallback(
     (x: number, y: number, width: number, height: number, fromHold: boolean) => {
       if (fromHold) void haptics.longPress();
-      open({ x, y, width, height }, children);
+      // A bare trigger stays where it is, so the morph has no copy of it to draw.
+      open({ x, y, width, height }, glass ? children : null);
     },
-    [children, open],
+    [children, glass, open],
   );
 
   /** Hold, then drag onto a row and let go: the row under the finger is picked. */
@@ -306,7 +317,7 @@ function DropdownMenuTrigger({
             openAt,
             event.absoluteX - event.x,
             event.absoluteY - event.y,
-            GLASS_BUTTON_SIZE,
+            width,
             GLASS_BUTTON_SIZE,
             true,
           );
@@ -322,11 +333,11 @@ function DropdownMenuTrigger({
           highlighted.set('');
           if (id !== '') scheduleOnRN(select, id);
         }),
-    [endRect, highlighted, itemSpans, openAt, select],
+    [endRect, highlighted, itemSpans, openAt, select, width],
   );
 
   const triggerAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: 1 - active.get(),
+    opacity: glass ? 1 - active.get() : 1,
     transform: [{ scale: 1 - (1 - PRESS_SCALE) * pressed.get() }],
   }));
 
@@ -341,13 +352,7 @@ function DropdownMenuTrigger({
             }
             // As for the hold: the touch on screen, less the touch on the trigger.
             const { pageX, pageY, locationX, locationY } = event.nativeEvent;
-            openAt(
-              pageX - locationX,
-              pageY - locationY,
-              GLASS_BUTTON_SIZE,
-              GLASS_BUTTON_SIZE,
-              false,
-            );
+            openAt(pageX - locationX, pageY - locationY, width, GLASS_BUTTON_SIZE, false);
           }}
           onPressIn={() => {
             pressed.set(withSpring(1, PRESS_SPRING));
@@ -363,7 +368,13 @@ function DropdownMenuTrigger({
         >
           {/* Untouchable inside, so a touch's position is always relative to the trigger itself. */}
           <View pointerEvents='none'>
-            <GlassButtonSurface style={triggerAnimatedStyle}>{children}</GlassButtonSurface>
+            {glass ? (
+              <GlassButtonSurface style={triggerAnimatedStyle}>{children}</GlassButtonSurface>
+            ) : (
+              <Animated.View style={[styles.bareTrigger, { width }, triggerAnimatedStyle]}>
+                {children}
+              </Animated.View>
+            )}
           </View>
         </Pressable>
       </Animated.View>
@@ -372,3 +383,11 @@ function DropdownMenuTrigger({
 }
 
 export { DropdownMenuRoot, DropdownMenuTrigger };
+
+const styles = StyleSheet.create({
+  bareTrigger: {
+    height: GLASS_BUTTON_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

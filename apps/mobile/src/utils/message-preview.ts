@@ -1,6 +1,5 @@
 import {
   MessageType,
-  parseInitialMessageMd,
   isForwardedMessageXml,
   parseForwardedMessageXml,
   type InitialMessageSummary,
@@ -9,6 +8,7 @@ import type { Conversation } from '@xyne/shared/machines';
 import type { DmConversation } from '@/src/hooks/useDmsPaginatedMessagesV2';
 import type { LastMessagePreview } from '@/src/types/dm-list-item';
 import { stripHtmlTags } from '@/src/utils/htmlText';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 type ConversationWithAttachments = DmConversation & {
   initialMessageAttachments?: Conversation['initialMessageAttachments'];
@@ -24,7 +24,7 @@ function getInitialMessageFromConversation(
   conversation: { initial_message_md?: string | null },
   userId?: string,
 ) {
-  const summary = parseInitialMessageMd(conversation.initial_message_md);
+  const summary = parseInitialMessageMdCached(conversation.initial_message_md);
   if (!summary) return null;
   if (userId && summary.visibleTo && summary.visibleTo !== userId) return null;
   return summary;

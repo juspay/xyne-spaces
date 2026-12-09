@@ -1,11 +1,9 @@
 import { FilterOptionRow } from '@/src/features/global-search/components/filters/filter-option-row';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
-import { Search, Hash, UserRound, MessageSquare, Ticket, FileText } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Search } from 'lucide-react-native';
+import { useCallback, useRef, type ReactElement } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { BottomSheetFlatList } from '@gorhom/bottom-sheet';
-import { MessageType } from '@xyne/shared';
-import { v4 as uuidv4 } from 'uuid';
 import { AppBottomSheet, type AppBottomSheetRef } from '@/src/components/ui/app-bottom-sheet';
 import { InputV2 } from '@/src/components/ui/input-v2';
 import { FilterSheetHeader } from '@/src/features/global-search/components/filters/filter-sheet-header';
@@ -14,29 +12,12 @@ import {
   type SheetMountProps,
 } from '@/src/features/global-search/hooks/use-mount-while-open';
 import {
-  useChannelsSearch,
-  usePeopleSearch,
-} from '@/src/features/global-search/hooks/use-directory-search';
-import { useSearchResults } from '@/src/features/global-search/hooks/use-search-results';
-import { buildSearchRequest } from '@/src/features/global-search/utils/search-request';
-import { useZero } from '@/src/hooks/useZero';
-import { awaitMutation } from '@/src/zero/awaitMutation';
-import { mutators } from '@/src/zero/mutators';
-import {
-  buildThreadContextMessage,
-  contextItemFromResult,
-  type ThreadContextItem,
-} from './thread-context';
+  threadContextCategories,
+  threadContextCategoryLabels,
+  threadContextItemIcon,
+  useThreadContextPicker,
+} from './use-thread-context-picker';
 
-type Category = 'channels' | 'people' | 'messages' | 'tickets' | 'files';
-const categoryLabels: Record<Category, string> = {
-  channels: 'Channels',
-  people: 'People',
-  messages: 'Messages',
-  tickets: 'Tickets',
-  files: 'Files',
-};
-const categories: Category[] = ['channels', 'people', 'messages', 'tickets', 'files'];
 function ContextBody({
   canEdit,
   threadId,
@@ -44,88 +25,29 @@ function ContextBody({
 }: SheetMountProps & { threadId: string; canEdit: boolean }): ReactElement {
   const { accentText } = useBubbleAccent();
   const ref = useRef<AppBottomSheetRef>(null);
-  const zero = useZero();
-  const [tab, setTab] = useState<Category>('channels');
-  const [query, setQuery] = useState('');
-  const [debounced, setDebounced] = useState('');
-  const [selected, setSelected] = useState<ThreadContextItem[]>([]);
-  const [sending, setSending] = useState(false);
-  const inFlight = useRef(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(query), 250);
-    return (): void => clearTimeout(timer);
-  }, [query]);
-  const channels = useChannelsSearch(tab === 'channels' ? query : null);
-  const people = usePeopleSearch(tab === 'people' ? query : null);
-  const remote = useSearchResults(
-    tab === 'channels' || tab === 'people'
-      ? null
-      : buildSearchRequest({
-          tab,
-          query: debounced,
-          chips: [],
-          onlyMyChannels: false,
-          includeBotMessages: false,
-          exactMatch: false,
-          scope: null,
-        }),
-  );
-  const local = tab === 'channels' ? channels : people;
-  const rows = useMemo(
-    () =>
-      tab === 'channels' || tab === 'people'
-        ? local.flatMap(item => {
-            const value = contextItemFromResult({
-              id: item.id,
-              type: tab === 'channels' ? 'channel' : 'user',
-              title: tab === 'people' ? (item.name ?? item.title) : item.title,
-              subtitle: '',
-              metadata: {},
-              relevanceScore: 0,
-            });
-            return value ? [value] : [];
-          })
-        : remote.data.flatMap(result => {
-            const value = contextItemFromResult(result);
-            return value ? [value] : [];
-          }),
-    [tab, local, remote.data],
-  );
-  const canSend = canEdit && !!threadId;
-  const send = async (): Promise<void> => {
-    if (!canSend || !selected.length || inFlight.current) return;
-    inFlight.current = true;
-    setSending(true);
-    try {
-      await awaitMutation(
-        zero.mutate(
-          mutators.messages.send({
-            conversationId: threadId,
-            content: buildThreadContextMessage(selected),
-            type: MessageType.USER,
-            showInChannel: false,
-            timestamp: Date.now(),
-            messageId: uuidv4(),
-            attachmentIds: [],
-          }),
-        ),
-      );
-      ref.current?.dismiss();
-    } catch (error) {
-      Alert.alert(
-        'Could not add context',
-        error instanceof Error ? error.message : 'Please try again.',
-      );
-    } finally {
-      inFlight.current = false;
-      setSending(false);
-    }
-  };
+  const dismiss = useCallback((): void => ref.current?.dismiss(), []);
+  const {
+    tab,
+    setTab,
+    query,
+    setQuery,
+    rows,
+    selected,
+    isSelected,
+    toggle,
+    remove,
+    clear,
+    sending,
+    canSend,
+    searchStatus,
+    retrySearch,
+    send,
+  } = useThreadContextPicker({ threadId, canEdit, onDone: dismiss });
   return (
     <AppBottomSheet ref={ref} {...sheet} mode='fullscreen' keyboardBehavior='extend'>
       <FilterSheetHeader
         title='Add context'
-        onCancel={() => ref.current?.dismiss()}
+        onCancel={dismiss}
         {...(canSend && selected.length && !sending
           ? {
               applyLabel: 'Add',
@@ -140,15 +62,15 @@ function ContextBody({
           variant='bottomsheet'
           value={query}
           onChangeText={setQuery}
-          placeholder={`Search ${categoryLabels[tab].toLowerCase()}`}
+          placeholder={`Search ${threadContextCategoryLabels[tab].toLowerCase()}`}
           leftIcon={<Search size={18} color={accentText} />}
           autoCorrect={false}
           autoCapitalize='none'
         />
         <View className='flex-row flex-wrap gap-2 py-3'>
-          {categories.map(category => (
+          {threadContextCategories.map(category => (
             <Pressable
-              key={categoryLabels[category]}
+              key={threadContextCategoryLabels[category]}
               className='rounded-full border border-foreground/10 px-3 py-2'
               style={tab === category ? { borderColor: accentText } : undefined}
               accessibilityRole='tab'
@@ -163,7 +85,7 @@ function ContextBody({
                     : 'text-bottomsheet-text-muted'
                 }
               >
-                {categoryLabels[category]}
+                {threadContextCategoryLabels[category]}
               </Text>
             </Pressable>
           ))}
@@ -173,12 +95,7 @@ function ContextBody({
             {selected.length} selected across all categories
           </Text>
           {selected.length ? (
-            <Pressable
-              disabled={sending}
-              onPress={() => setSelected([])}
-              accessibilityRole='button'
-              hitSlop={8}
-            >
+            <Pressable disabled={sending} onPress={clear} accessibilityRole='button' hitSlop={8}>
               <Text style={{ color: accentText }}>Clear</Text>
             </Pressable>
           ) : null}
@@ -197,9 +114,7 @@ function ContextBody({
                   disabled={sending}
                   accessibilityRole='button'
                   accessibilityLabel={`Remove ${item.title}`}
-                  onPress={() =>
-                    setSelected(current => current.filter(value => value.id !== item.id))
-                  }
+                  onPress={() => remove(item.id)}
                   className='mb-2 max-w-52 rounded-full bg-foreground/5 px-3 py-2'
                 >
                   <Text numberOfLines={1} className='text-sm text-bottomsheet-container-foreground'>
@@ -210,9 +125,9 @@ function ContextBody({
             </ScrollView>
           </View>
         ) : null}
-        {sending || remote.status === 'loading' ? <ActivityIndicator /> : null}
-        {remote.status === 'error' ? (
-          <Pressable onPress={remote.retry}>
+        {sending || searchStatus === 'loading' ? <ActivityIndicator /> : null}
+        {searchStatus === 'error' ? (
+          <Pressable onPress={retrySearch}>
             <Text className='text-bottomsheet-container-foreground'>
               Search failed. Tap to retry.
             </Text>
@@ -227,17 +142,8 @@ function ContextBody({
           keyExtractor={item => item.id}
           extraData={selected}
           renderItem={({ item }) => {
-            const checked = selected.some(value => value.id === item.id);
-            const Icon =
-              item.type === 'channel'
-                ? Hash
-                : item.type === 'user'
-                  ? UserRound
-                  : item.type === 'ticket'
-                    ? Ticket
-                    : item.type === 'attachment'
-                      ? FileText
-                      : MessageSquare;
+            const checked = isSelected(item.id);
+            const Icon = threadContextItemIcon(item.type);
             return (
               <FilterOptionRow
                 leading={
@@ -248,17 +154,12 @@ function ContextBody({
                 title={item.title}
                 query={query}
                 isSelected={checked}
-                onPress={() => {
-                  if (sending) return;
-                  setSelected(current =>
-                    checked ? current.filter(value => value.id !== item.id) : [...current, item],
-                  );
-                }}
+                onPress={() => toggle(item)}
               />
             );
           }}
           ListEmptyComponent={
-            remote.status !== 'loading' ? (
+            searchStatus !== 'loading' ? (
               <Text className='py-8 text-center text-bottomsheet-text-muted'>
                 {query ? 'No results found' : 'Type to search for context'}
               </Text>

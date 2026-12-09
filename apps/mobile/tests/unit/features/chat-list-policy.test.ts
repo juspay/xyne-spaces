@@ -8,6 +8,11 @@ import {
 } from '@/src/features/chat/v2/components/chat/chat-list-rows';
 import {
   areChatRowsEqual,
+  cachedChatGroupKey,
+  stableChatMessageRun,
+  withChatRowNeighbours,
+  withNeighbourRedraws,
+  type ChatListRow,
   dedupeAndSortChatConversations,
   getDuplicateChatConversationIds,
   getDuplicateChatRowIds,
@@ -713,5 +718,145 @@ describe('chat list policy', () => {
     assert.equal(shouldRetrySendScrollUntilReady(true, 0), false);
     assert.equal(shouldRetrySendScrollUntilReady(false, MAX_SEND_SCROLL_READY_FRAMES), false);
     assert.equal(shouldRetrySendScrollUntilReady(false, MAX_SEND_SCROLL_READY_FRAMES - 1), true);
+  });
+});
+
+describe('chat row neighbours', () => {
+  const paint = (id: string, overrides: Partial<ChatPaintRow> = {}): ChatPaintRow =>
+    ({
+      conversationId: id,
+      senderPaintModel: { senderId: 'ana' },
+      rowKind: 'OTHER_USER',
+      createdAt: 1000,
+      isDeleted: false,
+      replyCount: 0,
+      reactionSummaryCount: 0,
+      ...overrides,
+    }) as unknown as ChatPaintRow;
+  const NO_CONVERSATIONS = new Map();
+  const neighboursOf = (rows: ChatRow[]): ChatListRow[] =>
+    withChatRowNeighbours(rows, NO_CONVERSATIONS);
+
+  it('gives a message row under another message row that row, and leaves others as they are', () => {
+    const above = paint('a');
+    const a = createMessageRow(above);
+    const b = createMessageRow(paint('b'));
+    const date: ChatRow = { type: 'date', id: 'date', date: 0 };
+    const [first, second, third] = neighboursOf([a, b, date]);
+    assert.equal(first, a);
+    assert.equal(second?.neighbour?.paint, above);
+    assert.equal(third, date);
+  });
+
+  it('keeps the row and its neighbour while the row above changes in no way grouping reads', () => {
+    const b = createMessageRow(paint('b'));
+    const [, before] = neighboursOf([createMessageRow(paint('a')), b]);
+    // A reaction above makes a new paint object with the same grouping facts.
+    const [, after] = neighboursOf([
+      createMessageRow(paint('a', { reactionSummaryCount: 1 } as Partial<ChatPaintRow>)),
+      b,
+    ]);
+    assert.equal(after, before);
+    assert.equal(areChatRowsEqual(before as ChatListRow, after as ChatListRow), true);
+  });
+
+  it('redraws a row whose row above is a different message or groups differently', () => {
+    const b = createMessageRow(paint('b'));
+    const [, before] = neighboursOf([createMessageRow(paint('a')), b]);
+    const [, inserted] = neighboursOf([createMessageRow(paint('x')), b]);
+    const [, otherSender] = neighboursOf([
+      createMessageRow(
+        paint('a', { senderPaintModel: { senderId: 'bo' } } as Partial<ChatPaintRow>),
+      ),
+      b,
+    ]);
+    const [, deleted] = neighboursOf([createMessageRow(paint('a', { isDeleted: true })), b]);
+    const [alone] = neighboursOf([b]);
+    for (const next of [inserted, otherSender, deleted, alone]) {
+      assert.equal(areChatRowsEqual(before as ChatListRow, next as ChatListRow), false);
+    }
+  });
+
+  it('redraws a row when the conversation above arrives or its first message changes', () => {
+    const a = createMessageRow(paint('a'));
+    const b = createMessageRow(paint('b'));
+    const [, unhydrated] = neighboursOf([a, b]);
+    const conversation = (md: string) =>
+      new Map([['a', { conversationId: 'a', initial_message_md: md }]]) as unknown as Map<
+        string,
+        never
+      >;
+    const [, hydrated] = withChatRowNeighbours([a, b], conversation('one'));
+    const [, same] = withChatRowNeighbours([a, b], conversation('one'));
+    const [, edited] = withChatRowNeighbours([a, b], conversation('two'));
+    assert.notEqual(hydrated, unhydrated);
+    assert.equal(same, hydrated);
+    assert.notEqual(edited, hydrated);
+  });
+
+  it('gives a thread item a new object only when the message above changes as grouping reads', () => {
+    const root = { id: 'root' };
+    const reply = { id: 'reply' };
+    const items = [root, reply];
+    const redraws = (above: ChatPaintRow): object[] =>
+      withNeighbourRedraws(items, index =>
+        index === 0 ? { paint: above, conversation: undefined } : undefined,
+      );
+    const [firstRoot, first] = redraws(paint('a'));
+    assert.equal(firstRoot, root);
+    assert.equal(first, reply);
+    // A reaction above keeps the item; a deleted message above redraws it, once.
+    assert.equal(
+      redraws(paint('a', { reactionSummaryCount: 1 } as Partial<ChatPaintRow>))[1],
+      reply,
+    );
+    const deleted = redraws(paint('a', { isDeleted: true }))[1];
+    assert.notEqual(deleted, reply);
+    assert.deepEqual(deleted, reply);
+    assert.equal(redraws(paint('a', { isDeleted: true }))[1], deleted);
+  });
+
+  it('caches a group key per paint row and conversation', () => {
+    let calls = 0;
+    const groupKey = (): string => {
+      calls += 1;
+      return 'joins';
+    };
+    const row = paint('a');
+    assert.equal(cachedChatGroupKey(groupKey, row, undefined), 'joins');
+    assert.equal(cachedChatGroupKey(groupKey, row, undefined), 'joins');
+    assert.equal(calls, 1);
+  });
+
+  it('keeps a run object while its members are the same rows', () => {
+    const a = paint('a');
+    const b = paint('b');
+    const run = stableChatMessageRun(
+      a,
+      [
+        { paint: a, conversation: undefined },
+        { paint: b, conversation: undefined },
+      ],
+      0,
+    );
+    const again = stableChatMessageRun(
+      a,
+      [
+        { paint: a, conversation: undefined },
+        { paint: b, conversation: undefined },
+      ],
+      0,
+    );
+    const grown = stableChatMessageRun(
+      a,
+      [
+        { paint: a, conversation: undefined },
+        { paint: b, conversation: undefined },
+        { paint: paint('c'), conversation: undefined },
+      ],
+      0,
+    );
+    assert.equal(again, run);
+    assert.notEqual(grown, run);
   });
 });

@@ -293,7 +293,12 @@ const getPersistedChatWindowTarget = (intent: ChatOpenIntent): PersistedChatWind
 };
 
 export type ChatOpenExecutionOptions = {
-  mode?: 'push' | 'replace';
+  /**
+   * `dismissTo` pops back to a chat screen already in the stack instead of the
+   * singular push, which pulls that screen out from under the current one and
+   * can freeze react-native-screens.
+   */
+  mode?: 'push' | 'replace' | 'dismissTo';
 };
 
 /**
@@ -302,7 +307,7 @@ export type ChatOpenExecutionOptions = {
  * source-specific payload while sharing navigation semantics.
  */
 export const executeChatOpenIntent = (
-  router: Pick<Router, 'push' | 'replace' | 'setParams'>,
+  router: Pick<Router, 'push' | 'replace' | 'setParams'> & Partial<Pick<Router, 'dismissTo'>>,
   intent: ChatOpenIntent,
   options: ChatOpenExecutionOptions = {},
 ): boolean => {
@@ -331,6 +336,10 @@ export const executeChatOpenIntent = (
     const route = buildChatOpenRoute(intent, chatOpenAttemptId);
     if (options.mode === 'replace') {
       router.replace(route);
+      return true;
+    }
+    if (options.mode === 'dismissTo' && router.dismissTo) {
+      router.dismissTo(route);
       return true;
     }
 

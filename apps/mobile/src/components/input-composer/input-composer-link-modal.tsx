@@ -10,7 +10,7 @@ import {
   useChatInputPanelState,
 } from './input-composer-context';
 
-const normalizeHref = (value: string): string => {
+export const normalizeHref = (value: string): string => {
   const trimmed = value.trim();
   if (!trimmed) return '';
   return /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;

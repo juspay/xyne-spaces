@@ -82,6 +82,17 @@ export const FLAGS = {
     default: false,
     removeBy: '2027-03-31',
   },
+  'ui.conversation': {
+    label: 'New conversation screen',
+    description: 'The redesigned channel and thread screens, in place of the classic ones.',
+    default: false,
+    removeBy: '2026-12-31',
+    // The new room header has no in-chat search field of its own yet; it
+    // ships with the new shell like the other redesigned screens.
+    requires: 'ui.shell',
+    // Mounts the parked-thread bubbles, which the shell reads once per mount.
+    remountsShell: true,
+  },
 } as const satisfies Record<string, FlagDefinition>;
 
 export type FlagKey = keyof typeof FLAGS;
