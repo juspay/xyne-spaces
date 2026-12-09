@@ -13,6 +13,7 @@ import { CanvasList } from '../CanvasList';
 import { CanvasListGrouped } from '../CanvasListGrouped';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
+import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 import { queries } from '../../../zero/queries';
 import type { Canvas, CanvasFolder } from '../Canvas.types';
 import { CanvasVisibility, CanvasRole } from '@xyne/shared';
@@ -264,27 +265,25 @@ const CanvasPanel = (): ReactElement => {
   const handleDeleteCanvas = useCallback(
     (id: string): void => {
       void (async (): Promise<void> => {
-        try {
-          deletedCanvasIdsRef.current.add(id);
-          const result = await z.mutate(mutators.canvas.delete({ id })).server;
-          if (result.type === 'error') {
-            throw new Error(result.error.message || 'Failed to delete canvas. Please try again.');
-          }
+        deletedCanvasIdsRef.current.add(id);
+        const deleted = await surfaceMutationError(
+          z.mutate(mutators.canvas.delete({ id })),
+          'Failed to delete canvas. Please try again.',
+        );
+        if (!deleted) {
+          deletedCanvasIdsRef.current.delete(id);
+          return;
+        }
+        if (selectedCanvasId === id) {
           setLastCanvasId(null);
           void navigate('/chat/canvas/', { replace: true });
-          toast.success('Success', {
-            description: 'Canvas deleted successfully.',
-          });
-        } catch (error) {
-          deletedCanvasIdsRef.current.delete(id);
-          toast.error('Error', {
-            description:
-              error instanceof Error ? error.message : 'Failed to delete canvas. Please try again.',
-          });
         }
+        toast.success('Success', {
+          description: 'Canvas deleted successfully.',
+        });
       })();
     },
-    [navigate, setLastCanvasId, z],
+    [navigate, selectedCanvasId, setLastCanvasId, z],
   );
 
   const handleToggleStar = useCallback(

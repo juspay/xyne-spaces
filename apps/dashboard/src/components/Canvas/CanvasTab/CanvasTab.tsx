@@ -51,6 +51,7 @@ import { queries } from '../../../zero/queries';
 import { ReadonlyJSONObject } from '@rocicorp/zero';
 import { PresentToolbar } from 'blocknote-layout-extensions';
 import { mutators } from '../../../zero/mutators';
+import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useChannel } from '../../../hooks/useChannels';
 import { useIsDmReadOnly } from '../../../hooks/useIsDmReadOnly';
@@ -133,11 +134,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
   const { baseRoute } = useRouteContext();
   const { isMobile } = usePlatform();
   const z = useZero();
-  const {
-    filter: activeFilter,
-    setFilter: setActiveFilter,
-    setLastCanvasId,
-  } = usePersistedCanvasPreferences();
+  const { filter: activeFilter, setFilter: setActiveFilter } = usePersistedCanvasPreferences();
   const [excludeCallGeneratedCanvases, setExcludeCallGeneratedCanvases] = useState(true);
   const [onlyRecordingGeneratedCanvases, setOnlyRecordingGeneratedCanvases] = useState(false);
   const [showStarredOnly, setShowStarredOnly] = useState(false);
@@ -1026,26 +1023,10 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
               onSelect={handleSelectCanvas}
               currentUserId={user?.id}
               onDelete={id => {
-                const deleteCanvas = async (): Promise<void> => {
-                  try {
-                    const result = await z.mutate(mutators.canvas.delete({ id })).server;
-                    if (result.type === 'error') {
-                      throw new Error(
-                        result.error.message || 'Failed to delete canvas. Please try again.',
-                      );
-                    }
-                    setLastCanvasId(null);
-                    void navigate('/chat/canvas/', { replace: true });
-                  } catch (error) {
-                    toast.error('Error', {
-                      description:
-                        error instanceof Error
-                          ? error.message
-                          : 'Failed to delete canvas. Please try again.',
-                    });
-                  }
-                };
-                void deleteCanvas();
+                void surfaceMutationError(
+                  z.mutate(mutators.canvas.delete({ id })),
+                  'Failed to delete canvas. Please try again.',
+                );
               }}
               activeFilter={activeFilter}
               onFilterChange={setActiveFilter}

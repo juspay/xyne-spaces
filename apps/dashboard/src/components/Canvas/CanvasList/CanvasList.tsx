@@ -2063,6 +2063,8 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
               <DropdownMenuContent
                 align='end'
                 sideOffset={6}
+                onClick={event => event.stopPropagation()}
+                onKeyDown={event => event.stopPropagation()}
                 className='w-[168px] max-w-[calc(100vw-2rem)] rounded-lg border-sidebar-border bg-popover p-1 shadow-xl'
               >
                 {menuItems.map(renderCanvasCardMenuItem)}
