@@ -1968,21 +1968,6 @@ export const mutatorContracts = {
     }),
   }),
 
-  'query.upsert': defineRequestContract({
-    schema: z.object({
-      id: z.string(),
-      title: z.string(),
-      queryJson: z.any(),
-      entityType: z.nativeEnum(FormEntityType).optional(),
-      targetEntity: z.string().optional(),
-      visualType: z.string().optional(),
-      dashboardId: z.string().optional(),
-      createdBy: z.string(),
-      timestamp: z.number(),
-      mappingId: z.string().optional(),
-    }),
-  }),
-
   /** `summary` and `rootCause` list one fact so that "no facts" means empty (`x || null`). */
   'rca.create': defineRequestContract({
     sourceToDerived: {

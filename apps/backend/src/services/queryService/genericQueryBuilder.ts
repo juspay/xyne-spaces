@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import {
   GenericQuery,
   Aggregation,
@@ -8,109 +9,25 @@ import {
   getPrismaModelName,
   isSupportedEntityType,
   normalizeValueForOperator,
-  isValidFormEntityType,
+  MAX_QUERY_LIMIT,
 } from './types';
+import type { AnalyticsQueryEntityType } from '@xyne/spec';
 import { PrismaFieldType, getFieldMetadata, getModelFields, hasField } from './genericFieldRegistry';
-import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
-import { FormFieldType, toTypedFormEntityValue } from '@xyne/shared';
-import {
-  findFormEntityValueKeys,
-  findFormEntityValues,
-} from '@/database/repositories/formEntityValueRepository';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import type { Db } from '@/database/db';
+import { logger } from '@/utils/logger';
 
-const MAX_QUERY_LIMIT = 10000;
-
-type TypedFilterTarget =
-  | { column: 'textValue' | 'plainValue'; value: string }
-  | { column: 'numberValue'; value: number }
-  | { column: 'dateValue'; value: Date }
-  | { column: 'boolValue'; value: boolean }
-  | { column: 'items'; value: string[] };
-
-const EMPTY_FORM_ENTITY_VALUE: Record<string, unknown> = {
-  textValue: null,
-  numberValue: null,
-  dateValue: null,
-  boolValue: null,
-  plainValue: null,
-  items: { none: {} },
-};
-
-const MATCH_NOTHING: Record<string, unknown> = { id: { in: [] } };
-
-const isMultiValueType = (fieldType: string) =>
-  fieldType === FormFieldType.MULTI_SELECT || fieldType === FormFieldType.USER;
-
-// Without a field definition, pick the column from the filter value's own type.
-const inferFieldType = (value: unknown): string => {
-  if (typeof value === 'number') return FormFieldType.NUMBER;
-  if (typeof value === 'boolean') return FormFieldType.BOOLEAN;
-  if (Array.isArray(value)) return FormFieldType.MULTI_SELECT;
-  return FormFieldType.SINGLE_SELECT;
-};
-
-/** The typed column a filter value for this field type is compared against, coerced to that column's type. */
-function typedFilterTarget(fieldType: string | undefined, value: unknown): TypedFilterTarget | null {
-  const type = fieldType ?? inferFieldType(value);
-  const typed = toTypedFormEntityValue(type, value);
-  const { columns } = typed;
-  if (isMultiValueType(type)) return typed.items.length > 0 ? { column: 'items', value: typed.items } : null;
-  switch (type) {
-    case FormFieldType.NUMBER:
-      return columns.numberValue === null ? null : { column: 'numberValue', value: columns.numberValue };
-    case FormFieldType.DATE:
-      return columns.dateValue === null ? null : { column: 'dateValue', value: new Date(columns.dateValue) };
-    case FormFieldType.BOOLEAN:
-      return columns.boolValue === null ? null : { column: 'boolValue', value: columns.boolValue };
-    case FormFieldType.STRING:
-      return columns.textValue === null ? null : { column: 'textValue', value: columns.textValue };
-    default:
-      return columns.plainValue === null ? null : { column: 'plainValue', value: columns.plainValue };
-  }
+/** The reads the builder makes on a model (see getModel). */
+interface ReadDelegate {
+  findMany(args: object): Promise<unknown[]>;
+  aggregate(args: object): Promise<unknown>;
+  groupBy(args: object): Promise<unknown[]>;
 }
 
-function typedEquals(fieldType: string | undefined, value: unknown): Record<string, unknown> {
-  if (value === null || value === undefined) return EMPTY_FORM_ENTITY_VALUE;
-  const target = typedFilterTarget(fieldType, value);
-  if (!target) return MATCH_NOTHING;
-  if (target.column === 'items') {
-    return { AND: target.value.map(item => ({ items: { some: { item } } })) };
-  }
-  // textValue is encrypted at rest; equality goes through its hash.
-  if (target.column === 'textValue') return { textHash: formEntityValueTextHash(target.value) };
-  return { [target.column]: target.value };
-}
-
-function typedNotEquals(fieldType: string | undefined, value: unknown): Record<string, unknown> {
-  if (value === null || value === undefined) return { NOT: EMPTY_FORM_ENTITY_VALUE };
-  const target = typedFilterTarget(fieldType, value);
-  if (!target) return {};
-  if (target.column === 'items') {
-    return { AND: target.value.map(item => ({ items: { none: { item } } })) };
-  }
-  if (target.column === 'textValue') return { textHash: { not: formEntityValueTextHash(target.value) } };
-  return { [target.column]: { not: target.value } };
-}
-
-/** Range and substring operators ({ gt: x }, { contains: x }, { gte: a, lte: b }, ...) on the field type's column. */
-function typedCompare(fieldType: string | undefined, ops: Record<string, unknown>): Record<string, unknown> {
-  const isStringOp = (op: string) => op === 'contains' || op === 'startsWith' || op === 'endsWith';
-  let column: TypedFilterTarget['column'] | null = null;
-  const filter: Record<string, unknown> = {};
-  for (const [op, raw] of Object.entries(ops)) {
-    const target = isStringOp(op) ? typedFilterTarget(fieldType ?? FormFieldType.SINGLE_SELECT, String(raw)) : typedFilterTarget(fieldType, raw);
-    if (!target) return MATCH_NOTHING;
-    if (isStringOp(op) && (target.column === 'numberValue' || target.column === 'dateValue' || target.column === 'boolValue')) {
-      return MATCH_NOTHING;
-    }
-    column = target.column;
-    filter[op] = target.column === 'items' ? target.value[0] : target.value;
-  }
-  if (!column) return {};
-  if (column === 'items') return { items: { some: { item: filter } } };
-  return { [column]: filter };
+/** Returned to the caller instead of the raw error, which can carry Prisma's view of the schema. */
+function executionFailure(code: string, error: unknown, startTime: number): QueryResult {
+  const details = { executionTimeMs: Date.now() - startTime };
+  logger.error('[analytics-query] execution failed', { code, error });
+  return { success: false, error: { code, message: 'Query execution failed', details } };
 }
 
 const QUERY_TIMEOUT = 30000;
@@ -122,12 +39,17 @@ async function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number = QUERY_TIMEOUT
 ): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('Query timeout')), timeoutMs)
-    ),
-  ]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Query timeout')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export class GenericQueryBuilder {
@@ -186,8 +108,6 @@ export class GenericQueryBuilder {
    * Check if a field is a date/temporal field
    */
   private isDateField(fieldName: string, entityType: string): boolean {
-    if (fieldName.startsWith('custom.')) return false;
-
     // Only check metadata for supported entity types
     if (!isSupportedEntityType(entityType)) {
       return fieldName.endsWith('At') || fieldName === 'eta';
@@ -223,7 +143,7 @@ export class GenericQueryBuilder {
    * Find the best default date field for an entity.
    * Prefers createdAt, then updatedAt, then any DateTime field.
    */
-  private getDefaultDateField(modelName: string): string | undefined {
+  private getDefaultDateField(modelName: Prisma.ModelName): string | undefined {
     const fields = getModelFields(modelName);
     if (!fields) return undefined;
 
@@ -255,20 +175,20 @@ export class GenericQueryBuilder {
    * Get the Prisma model for a given entity type.
    * Uses a whitelist approach to prevent SQL injection via dynamic model access.
    */
-  private getModel(entityType: string) {
-    const modelMap: Record<string, any> = {
-      TICKET: this.prisma.ticket,
-      SUB_TICKET: this.prisma.subTicket,
-      RELEASE_ENV_FORM: this.prisma.releaseChangeType,
-      RELEASE_MIGRATION_FORM: this.prisma.releaseChangeType,
-      USER_WORKLOAD_MAPPING: this.prisma.userWorkloadMapping,
-    };
-
-    const model = modelMap[entityType];
-    if (!model) {
+  /**
+   * The entity's model, as the reads this builder makes on it. Its args are built at run time
+   * (field names arrive in the request, checked against ANALYTICS_ENTITIES), so they are plain
+   * objects rather than each model's own Prisma input types. The type offers reads only.
+   */
+  private getModel(entityType: string): ReadDelegate {
+    if (!isSupportedEntityType(entityType)) {
       throw new Error(`Unsupported entity type: ${entityType}`);
     }
-    return model;
+    const models: Record<AnalyticsQueryEntityType, unknown> = {
+      TICKET: this.prisma.ticket,
+      USER_WORKLOAD_MAPPING: this.prisma.userWorkloadMapping,
+    };
+    return models[entityType] as ReadDelegate;
   }
 
   /**
@@ -278,21 +198,41 @@ export class GenericQueryBuilder {
     const startTime = Date.now();
 
     try {
+      this.assertScalarFields(query);
+
       if (query.aggregations && query.aggregations.length > 0) {
-        return this.executeAggregation(query);
+        return await this.executeAggregation(query);
       }
 
-      return this.executeFindMany(query);
+      return await this.executeFindMany(query);
     } catch (error) {
-      const executionTime = Date.now() - startTime;
-      return {
-        success: false,
-        error: {
-          code: 'EXECUTION_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
-          details: { executionTimeMs: executionTime },
-        },
-      };
+      return executionFailure('EXECUTION_ERROR', error, startTime);
+    }
+  }
+
+  /**
+   * Every field that becomes a Prisma `select`, `orderBy`, `by` or aggregate key
+   * must be a scalar column of the queried model. The tenant ACL only filters the top-level
+   * model, so a relation name in any of these would read related rows unfiltered.
+   *
+   * validateQuery already enforces this; it is repeated here because this is the last point
+   * before the request reaches Prisma.
+   */
+  private assertScalarFields(query: GenericQuery): void {
+    if (!isSupportedEntityType(query.entityType)) {
+      throw new Error(`Unsupported entity type: ${query.entityType}`);
+    }
+    const modelName = getPrismaModelName(query.entityType);
+    const names = [
+      ...(query.select ?? []),
+      ...(query.groupBy ?? []),
+      ...(query.orderBy ?? []).map(o => o.field),
+      ...(query.aggregations ?? []).map(a => a.field),
+    ];
+    for (const name of names) {
+      if (!hasField(modelName, name)) {
+        throw new Error(`Field '${name}' is not a column of ${modelName}`);
+      }
     }
   }
 
@@ -302,24 +242,7 @@ export class GenericQueryBuilder {
   private async executeFindMany(query: GenericQuery): Promise<QueryResult> {
     const startTime = Date.now();
 
-    const hasCustomFieldFilters = this.hasCustomFieldFilters(query.filters);
-
-    let entityIds: string[] = [];
-    if (hasCustomFieldFilters) {
-      entityIds = await this.getEntityIdsByCustomFields(query);
-      if (entityIds.length === 0) {
-        return {
-          success: true,
-          data: [],
-          metadata: {
-            count: 0,
-            executionTimeMs: Date.now() - startTime,
-          },
-        };
-      }
-    }
-
-    const where = await this.buildWhere(query, entityIds);
+    const where = await this.buildWhere(query);
 
     const select = this.buildSelect(query);
 
@@ -337,232 +260,18 @@ export class GenericQueryBuilder {
         take: safeLimit,
         skip: query.offset,
       })
-    ) as unknown[];
-
-    const flattened = await this.attachCustomFields(results, query);
+    ) as Record<string, unknown>[];
 
     const executionTime = Date.now() - startTime;
 
     return {
       success: true,
-      data: flattened,
+      data: results,
       metadata: {
-        count: flattened.length,
+        count: results.length,
         executionTimeMs: executionTime,
       },
     };
-  }
-
-  /**
-   * Check if the filters include custom field conditions
-   */
-  private hasCustomFieldFilters(filters?: LogicalFilter): boolean {
-    if (!filters) return false;
-    return this.hasCustomFieldFiltersRecursive(filters);
-  }
-
-  /**
-   * Recursively check if LogicalFilter contains custom field conditions
-   */
-  private hasCustomFieldFiltersRecursive(filter: LogicalFilter): boolean {
-    return filter.conditions.some(condition => {
-      if (isLogicalFilter(condition)) {
-        return this.hasCustomFieldFiltersRecursive(condition);
-      }
-      return condition.field.startsWith('custom.');
-    });
-  }
-
-  /**
-   * Get entity IDs that match custom field filters
-   */
-  private async getEntityIdsByCustomFields(query: GenericQuery): Promise<string[]> {
-    const { filters, entityType } = query;
-    if (!filters) return [];
-    if (!isValidFormEntityType(entityType)) return [];
-
-    const customFieldFilters = this.extractCustomFieldFilters(filters);
-
-    if (!customFieldFilters) {
-      return [];
-    }
-
-    // Collect unique field IDs from filters
-    const fieldIds = new Set<string>();
-    const collectFieldIds = (filter: LogicalFilter) => {
-      for (const c of filter.conditions) {
-        if (isLogicalFilter(c)) {
-          collectFieldIds(c);
-        } else if (c.field.startsWith('custom.')) {
-          fieldIds.add(c.field.replace('custom.', ''));
-        }
-      }
-    };
-    collectFieldIds(customFieldFilters);
-
-    // Fetch field types for proper JSON casting (resolved across global + legacy definitions)
-    const definitions = await withTimeout(
-      resolveFieldDefinitionsByIds(this.prisma, Array.from(fieldIds)),
-    );
-
-    const fieldTypeMap = new Map(
-      Array.from(definitions.values()).map(d => [d.id, d.fieldType as string]),
-    );
-
-    const formEntityWhere = this.buildFormEntityValuesWhere(customFieldFilters, entityType, fieldTypeMap);
-
-    const matchingValues = await withTimeout(
-      findFormEntityValueKeys(this.prisma, {
-        where: formEntityWhere,
-        distinct: ['entityId'],
-      })
-    );
-
-    return matchingValues.map(v => v.entityId);
-  }
-
-  /**
-   * Extract only custom field filters from a LogicalFilter
-   */
-  private extractCustomFieldFilters(filter: LogicalFilter): LogicalFilter | null {
-    const filteredConditions = filter.conditions
-      .map(c => {
-        if (isLogicalFilter(c)) {
-          return this.extractCustomFieldFilters(c);
-        }
-        if (c.field.startsWith('custom.')) {
-          return c;
-        }
-        return null;
-      })
-      .filter((c): c is FieldCondition | LogicalFilter => c !== null);
-
-    if (filteredConditions.length === 0) {
-      return null;
-    }
-
-    return {
-      operator: filter.operator,
-      conditions: filteredConditions,
-    };
-  }
-
-  /**
-   * Build where clause for FormEntityValues query
-   */
-  private buildFormEntityValuesWhere(
-    filters: LogicalFilter,
-    entityType: string,
-    fieldTypeMap: Map<string, string>
-  ): Record<string, unknown> {
-    const baseWhere: Record<string, unknown> = {
-      entityType,
-    };
-
-    const logicalWhere = this.buildLogicalFormEntityValuesWhere(filters, fieldTypeMap);
-
-    if (logicalWhere.AND) {
-      return {
-        AND: [baseWhere, ...(logicalWhere.AND as Record<string, unknown>[])],
-      };
-    }
-    if (logicalWhere.OR) {
-      return {
-        AND: [baseWhere, logicalWhere],
-      };
-    }
-    return { ...baseWhere, ...logicalWhere };
-  }
-
-  /**
-   * Build logical where clause for FormEntityValues
-   */
-  private buildLogicalFormEntityValuesWhere(
-    filter: LogicalFilter,
-    fieldTypeMap: Map<string, string>
-  ): Record<string, unknown> {
-    const conditions: Record<string, unknown>[] = [];
-
-    for (const condition of filter.conditions) {
-      if (isLogicalFilter(condition)) {
-        conditions.push(this.buildLogicalFormEntityValuesWhere(condition, fieldTypeMap));
-      } else {
-        const fieldId = condition.field.replace('custom.', '');
-        const result = this.buildFormEntityValueCondition(fieldId, condition.value, fieldTypeMap.get(fieldId));
-        // Handle array return (from 'in' operator) - wrap in OR
-        if (Array.isArray(result)) {
-          conditions.push({ OR: result });
-        } else {
-          conditions.push(result);
-        }
-      }
-    }
-
-    const prismaOperator = filter.operator.toUpperCase() as 'AND' | 'OR';
-
-    if (conditions.length === 1) {
-      return conditions[0];
-    }
-
-    return { [prismaOperator]: conditions };
-  }
-
-  /**
-   * Build a single FormEntityValue condition against the typed value columns.
-   * Returns array for 'in'/'notIn' operators, OR'd by the caller.
-   */
-  private buildFormEntityValueCondition(
-    fieldId: string,
-    value: any,
-    fieldType?: string
-  ): Record<string, unknown> | Record<string, unknown>[] {
-    const withField = (column: Record<string, unknown>) => ({ fieldId, ...column });
-
-    // If value is a primitive, treat as equals
-    if (typeof value !== 'object' || value === null) {
-      return withField(typedEquals(fieldType, value));
-    }
-
-    if (Array.isArray(value)) {
-      return value.map(v => withField(typedEquals(fieldType, v)));
-    }
-
-    // Object with operators
-    const filterObj = value as Record<string, unknown>;
-    let column: Record<string, unknown> = {};
-
-    if ('equals' in filterObj && filterObj.equals !== undefined) {
-      column = typedEquals(fieldType, filterObj.equals);
-    }
-    if ('notEquals' in filterObj && filterObj.notEquals !== undefined) {
-      column = typedNotEquals(fieldType, filterObj.notEquals);
-    }
-    if ('in' in filterObj && Array.isArray(filterObj.in)) {
-      return (filterObj.in as unknown[]).map(v => withField(typedEquals(fieldType, v)));
-    }
-    if ('notIn' in filterObj && Array.isArray(filterObj.notIn)) {
-      // For notIn, use OR with NOT equals for each value
-      return (filterObj.notIn as unknown[]).map(v => withField(typedNotEquals(fieldType, v)));
-    }
-    for (const op of ['contains', 'startsWith', 'endsWith', 'gt', 'gte', 'lt', 'lte'] as const) {
-      if (op in filterObj && filterObj[op] !== undefined) {
-        column = typedCompare(fieldType, { [op]: filterObj[op] });
-      }
-    }
-    if ('between' in filterObj && filterObj.between !== undefined) {
-      const betweenValue = filterObj.between;
-      if (Array.isArray(betweenValue) && betweenValue.length === 2) {
-        column = typedCompare(fieldType, { gte: betweenValue[0], lte: betweenValue[1] });
-      }
-    }
-    if ('isEmpty' in filterObj && filterObj.isEmpty) {
-      column = EMPTY_FORM_ENTITY_VALUE;
-    }
-    if ('isNotEmpty' in filterObj && filterObj.isNotEmpty) {
-      column = { NOT: EMPTY_FORM_ENTITY_VALUE };
-    }
-
-    return withField(column);
   }
 
   /**
@@ -572,66 +281,30 @@ export class GenericQueryBuilder {
     const startTime = Date.now();
 
     try {
-      // Separate system and custom field aggregations
-      const aggregations = query.aggregations || [];
-      const systemAggregations = aggregations.filter(agg => !agg.field.startsWith('custom.'));
-      const customAggregations = aggregations.filter(agg => agg.field.startsWith('custom.'));
+      const systemAggregations = query.aggregations || [];
 
-      // Build where clause (handles custom field filters too)
-      const hasCustomFieldFilters = this.hasCustomFieldFilters(query.filters);
-      let entityIds: string[] = [];
-      if (hasCustomFieldFilters) {
-        entityIds = await withTimeout(this.getEntityIdsByCustomFields(query));
-        if (entityIds.length === 0) {
-          return {
-            success: true,
-            data: [],
-            metadata: {
-              count: 0,
-              executionTimeMs: Date.now() - startTime,
-            },
-          };
-        }
-      }
-
-      const where = await this.buildWhere(query, entityIds);
+      const where = await this.buildWhere(query);
       const model = this.getModel(query.entityType);
 
-      // If we have groupBy, handle mixed aggregations
       if (query.groupBy && query.groupBy.length > 0) {
-        return this.executeGroupByAggregation(
-          query,
-          systemAggregations,
-          customAggregations,
-          where,
-          startTime
-        );
+        return this.executeGroupByAggregation(query, systemAggregations, where, startTime);
       }
 
       // Simple aggregation (no groupBy)
       const result: Record<string, unknown> = {};
 
-      // Handle system field aggregations via Prisma
       if (systemAggregations.length > 0) {
-        const aggregateResult = await model.aggregate({
-          where,
-          ...this.buildAggregateOperations(systemAggregations),
-        });
+        const aggregateResult = await withTimeout(
+          model.aggregate({
+            where,
+            ...this.buildAggregateOperations(systemAggregations),
+          }),
+        ) as Record<string, any>;
 
         systemAggregations.forEach(agg => {
           const alias = agg.alias || `${agg.function.toLowerCase()}_${agg.field}`;
           result[alias] = aggregateResult[`_${agg.function.toLowerCase()}`]?.[agg.field] || 0;
         });
-      }
-
-      // Handle custom field aggregations in-memory
-      if (customAggregations.length > 0 && isValidFormEntityType(query.entityType)) {
-        const customResults = await this.calculateCustomFieldAggregations(
-          customAggregations,
-          query.entityType,
-          where
-        );
-        Object.assign(result, customResults);
       }
 
       const executionTime = Date.now() - startTime;
@@ -645,163 +318,33 @@ export class GenericQueryBuilder {
         },
       };
     } catch (error) {
-      const executionTime = Date.now() - startTime;
-      return {
-        success: false,
-        error: {
-          code: 'AGGREGATION_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
-          details: { executionTimeMs: executionTime },
-        },
-      };
+      return executionFailure('AGGREGATION_ERROR', error, startTime);
     }
   }
 
   /**
-   * Calculate aggregations on custom fields by fetching all values and computing in-memory
-   */
-  private async calculateCustomFieldAggregations(
-    aggregations: Aggregation[],
-    entityType: string,
-    where: Record<string, unknown>
-  ): Promise<Record<string, unknown>> {
-    const model = this.getModel(entityType);
-    
-    // Get all matching entity IDs
-    const entities = await model.findMany({
-      where,
-      select: { id: true },
-    });
-
-    let entityIds = entities.map((e: any) => e.id);
-    
-    if (entityIds.length > MAX_QUERY_LIMIT) {
-      entityIds = entityIds.slice(0, MAX_QUERY_LIMIT);
-    }
-    
-    if (entityIds.length === 0) {
-      // Return 0 for all aggregations
-      const result: Record<string, unknown> = {};
-      aggregations.forEach(agg => {
-        const alias = agg.alias || `${agg.function.toLowerCase()}_${agg.field}`;
-        result[alias] = agg.function === 'COUNT' ? 0 : null;
-      });
-      return result;
-    }
-
-    // Get custom field values for all entities
-    const customFieldIds = aggregations.map(agg => agg.field.replace('custom.', ''));
-    const customFieldValues = await findFormEntityValues(this.prisma, {
-      where: {
-        entityId: { in: entityIds },
-        entityType,
-        fieldId: { in: customFieldIds },
-      },
-    });
-
-    // Fetch field types to know how to interpret values
-    const formFields = await this.prisma.formFields.findMany({
-      where: { id: { in: customFieldIds } },
-      select: { id: true, fieldType: true },
-    });
-    const fieldTypeMap = new Map(formFields.map(f => [f.id, f.fieldType]));
-
-    // Group values by field
-    const valuesByField = new Map<string, any[]>();
-    customFieldValues.forEach(cf => {
-      const fieldId = `custom.${cf.fieldId}`;
-      if (!valuesByField.has(fieldId)) {
-        valuesByField.set(fieldId, []);
-      }
-      const fieldType = fieldTypeMap.get(cf.fieldId);
-      let value: any = cf.value;
-      
-      // Convert based on field type
-      if (fieldType === 'NUMBER') {
-        value = typeof value === 'number' ? value : parseFloat(String(value)) || 0;
-      } else if (fieldType === 'DATE' && value) {
-        value = value instanceof Date ? value : new Date(String(value));
-      }
-      
-      valuesByField.get(fieldId)!.push(value);
-    });
-
-    // Calculate aggregations
-    const result: Record<string, unknown> = {};
-    aggregations.forEach(agg => {
-      const alias = agg.alias || `${agg.function.toLowerCase()}_${agg.field}`;
-      const values = valuesByField.get(agg.field) || [];
-      
-      switch (agg.function) {
-        case 'COUNT':
-          result[alias] = values.length;
-          break;
-        case 'SUM':
-          result[alias] = values.reduce((sum, v) => sum + (typeof v === 'number' ? v : 0), 0);
-          break;
-        case 'AVG':
-          if (values.length === 0) {
-            result[alias] = null;
-          } else {
-            const sum = values.reduce((acc, v) => acc + (typeof v === 'number' ? v : 0), 0);
-            result[alias] = sum / values.length;
-          }
-          break;
-        case 'MIN':
-          if (values.length === 0) {
-            result[alias] = null;
-          } else if (values[0] instanceof Date) {
-            result[alias] = new Date(Math.min(...values.map((v: Date) => v.getTime())));
-          } else {
-            result[alias] = Math.min(...values.filter(v => typeof v === 'number'));
-          }
-          break;
-        case 'MAX':
-          if (values.length === 0) {
-            result[alias] = null;
-          } else if (values[0] instanceof Date) {
-            result[alias] = new Date(Math.max(...values.map((v: Date) => v.getTime())));
-          } else {
-            result[alias] = Math.max(...values.filter(v => typeof v === 'number'));
-          }
-          break;
-        default:
-          result[alias] = null;
-      }
-    });
-
-    return result;
-  }
-
-  /**
-   * Execute aggregation with GROUP BY, handling mixed system and custom fields
+   * Execute aggregation with GROUP BY
    */
   private async executeGroupByAggregation(
     query: GenericQuery,
     systemAggregations: Aggregation[],
-    customAggregations: Aggregation[],
     where: Record<string, unknown>,
     startTime: number
   ): Promise<QueryResult> {
     try {
       const model = this.getModel(query.entityType);
       const groupByFields = query.groupBy!;
-      
-      // Check if groupBy includes custom fields
-      const hasCustomGroupBy = groupByFields.some(f => f.startsWith('custom.'));
-      
-      // Always use in-memory grouping because:
-      // 1. Prisma groupBy doesn't properly handle date grouping with formatting
-      // 2. We need to format dates before grouping
-      // 3. In-memory grouping is more flexible and consistent
-      // Only use native Prisma groupBy if no custom fields AND no aggregations
-      if (!hasCustomGroupBy && customAggregations.length === 0 && !query.groupBy?.some(f => this.isDateField(f, query.entityType))) {
-        // All system fields, no date fields - use native Prisma
-        const groupByResult = await model.groupBy({
-          by: groupByFields,
-          where,
-          ...this.buildAggregateOperations(systemAggregations),
-        });
+
+      // Native Prisma groupBy, unless a date field is grouped: dates are bucketed by
+      // granularity (hour, day, week, month) in memory below.
+      if (!groupByFields.some(f => this.isDateField(f, query.entityType))) {
+        const groupByResult = await withTimeout(
+          model.groupBy({
+            by: groupByFields,
+            where,
+            ...this.buildAggregateOperations(systemAggregations),
+          }),
+        ) as Record<string, any>[];
 
         const formatted = groupByResult.map((row: any) => {
           const formattedRow: Record<string, unknown> = {};
@@ -833,21 +376,17 @@ export class GenericQueryBuilder {
         };
       }
 
-      // Has custom fields in groupBy or aggregations - fetch all data and group in-memory
-      const systemGroupByFields = groupByFields.filter(f => !f.startsWith('custom.'));
-      
-      // Single query to get all entity data (fixes double-fetch)
-      let entityData = await model.findMany({
-        where,
-        select: {
-          id: true,
-          ...systemGroupByFields.reduce((acc, field) => ({ ...acc, [field]: true }), {}),
-        },
-      });
-
-      if (entityData.length > MAX_QUERY_LIMIT) {
-        entityData = entityData.slice(0, MAX_QUERY_LIMIT);
-      }
+      // A date field is grouped: fetch the rows and bucket them in memory.
+      const entityData = await withTimeout(
+        model.findMany({
+          where,
+          select: {
+            id: true,
+            ...Object.fromEntries(groupByFields.map(field => [field, true])),
+          },
+          take: MAX_QUERY_LIMIT,
+        }),
+      ) as Record<string, unknown>[];
 
       if (entityData.length === 0) {
         return {
@@ -860,57 +399,9 @@ export class GenericQueryBuilder {
         };
       }
 
-      // Get custom field values if needed
-      const customGroupByFields = groupByFields.filter(f => f.startsWith('custom.'));
-      const customAggFieldIds = customAggregations.map(agg => agg.field.replace('custom.', ''));
-      const allCustomFieldIds = [
-        ...customGroupByFields.map(f => f.replace('custom.', '')),
-        ...customAggFieldIds,
-      ];
-
-      // Pre-process custom field values: Map<fieldId, Map<entityId, value>>
-      const customFieldValuesByField = new Map<string, Map<string, any>>();
-      
-      if (allCustomFieldIds.length > 0) {
-        const customFieldValues = await findFormEntityValues(this.prisma, {
-          where: {
-            entityId: { in: entityData.map((e: any) => e.id) },
-            entityType: query.entityType,
-            fieldId: { in: allCustomFieldIds },
-          },
-        });
-
-        // Preprocess: O(n) instead of O(n * aggregations)
-        customFieldValues.forEach(cf => {
-          const fieldKey = `custom.${cf.fieldId}`;
-          if (!customFieldValuesByField.has(fieldKey)) {
-            customFieldValuesByField.set(fieldKey, new Map());
-          }
-          customFieldValuesByField.get(fieldKey)!.set(cf.entityId, cf.value);
-        });
-      }
-
-      // Build entity data map with both system and custom fields
-      const entityDataMap = new Map<string, Record<string, unknown>>();
-      entityData.forEach((e: any) => {
-        entityDataMap.set(e.id, { ...e });
-      });
-
-      // Add custom field values to entity data
-      customFieldValuesByField.forEach((entityMap, fieldKey) => {
-        entityMap.forEach((value, entityId) => {
-          const entity = entityDataMap.get(entityId);
-          if (entity) {
-            entity[fieldKey] = value;
-          }
-        });
-      });
-
       // Group entities
       const groups = new Map<string, any[]>();
-      let entityCount = 0;
-      entityDataMap.forEach((data) => {
-        entityCount++;
+      entityData.forEach((data) => {
         const groupKey = groupByFields.map(field => {
           const fieldValue = data[field];
           if (this.isDateField(field, query.entityType)) {
@@ -973,45 +464,6 @@ export class GenericQueryBuilder {
           }
         });
 
-        // Custom aggregations - O(1) lookup per entity instead of O(n²)
-        customAggregations.forEach(agg => {
-          const alias = agg.alias || `${agg.function.toLowerCase()}_${agg.field}`;
-          const fieldKey = agg.field;
-          const entityIdSet = new Set(entities.map(e => e.id)); // O(n) to build Set
-          
-          // Direct lookup: O(1) per entity instead of .includes()
-          const values: any[] = [];
-          const entityValueMap = customFieldValuesByField.get(fieldKey);
-          if (entityValueMap) {
-            entityIdSet.forEach(entityId => {
-              const value = entityValueMap.get(entityId);
-              if (value != null) {
-                values.push(value);
-              }
-            });
-          }
-
-          switch (agg.function) {
-            case 'COUNT':
-              row[alias] = values.length;
-              break;
-            case 'SUM':
-              row[alias] = values.reduce((sum, v) => sum + (typeof v === 'number' ? v : 0), 0);
-              break;
-            case 'AVG':
-              row[alias] = values.length > 0
-                ? values.reduce((acc, v) => acc + (typeof v === 'number' ? v : 0), 0) / values.length
-                : null;
-              break;
-            case 'MIN':
-              row[alias] = values.length > 0 ? Math.min(...values.filter(v => typeof v === 'number')) : null;
-              break;
-            case 'MAX':
-              row[alias] = values.length > 0 ? Math.max(...values.filter(v => typeof v === 'number')) : null;
-              break;
-          }
-        });
-
         results.push(row);
       });
 
@@ -1054,25 +506,28 @@ export class GenericQueryBuilder {
         },
       };
     } catch (error) {
-      const executionTime = Date.now() - startTime;
-      return {
-        success: false,
-        error: {
-          code: 'GROUP_BY_AGGREGATION_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
-          details: { executionTimeMs: executionTime },
-        },
-      };
+      return executionFailure('GROUP_BY_AGGREGATION_ERROR', error, startTime);
     }
+  }
+
+  /**
+   * The full where for a query. Every read of the entity's model goes through here.
+   */
+  private async buildWhere(query: GenericQuery): Promise<Record<string, unknown>> {
+    if (!isSupportedEntityType(query.entityType)) {
+      throw new Error(`Unsupported entity type: ${query.entityType}`);
+    }
+    // projectId only filters models that have the column (also rejected in validateQuery).
+    const modelName = getPrismaModelName(query.entityType);
+    const scopedQuery = hasField(modelName, 'projectId') ? query : { ...query, projectId: undefined };
+
+    return this.buildFilterWhere(scopedQuery);
   }
 
   /**
    * Build Prisma where clause from filters
    */
-  private async buildWhere(
-    query: GenericQuery,
-    entityIds: string[] = []
-  ): Promise<Record<string, unknown>> {
+  private async buildFilterWhere(query: GenericQuery): Promise<Record<string, unknown>> {
     const where: Record<string, unknown> = {};
 
     // Add project filter if provided
@@ -1103,42 +558,10 @@ export class GenericQueryBuilder {
     }
 
     if (!effectiveFilters) {
-      // No filters, just add entity ID filter if present
-      if (entityIds.length > 0) {
-        where.id = { in: entityIds };
-      }
       return where;
     }
 
     const logicalWhere = await this.buildLogicalWhere(effectiveFilters, query.entityType);
-
-    // If we have entity IDs from custom field filters, we need to AND them with the logicalWhere
-    if (entityIds.length > 0) {
-      const conditions: Record<string, unknown>[] = [];
-
-      conditions.push({ id: { in: entityIds } });
-
-      if (query.projectId) {
-        conditions.push({ projectId: query.projectId });
-      }
-
-      if (logicalWhere.and) {
-        conditions.push(...(logicalWhere.and as Record<string, unknown>[]));
-      } else if (logicalWhere.or) {
-        return {
-          AND: [
-            { id: { in: entityIds } },
-            ...(query.projectId ? [{ projectId: query.projectId }] : []),
-            logicalWhere,
-          ],
-        };
-      } else if (Object.keys(logicalWhere).length > 0) {
-        // Single condition
-        conditions.push(logicalWhere);
-      }
-
-      return { AND: conditions };
-    }
 
     if (query.projectId) {
       if (logicalWhere.and) {
@@ -1201,11 +624,6 @@ export class GenericQueryBuilder {
   ): Promise<Record<string, unknown>> {
     const { field, operator } = condition;
 
-    // Skip custom fields - they are handled via entityIds in executeFindMany
-    if (field.startsWith('custom.')) {
-      return {};
-    }
-
     if (!isSupportedEntityType(entityType)) {
       return {};
     }
@@ -1226,18 +644,12 @@ export class GenericQueryBuilder {
         // Use { NOT: { [field]: { not: null } } } which means "NOT (field IS NOT NULL)" = "field IS NULL"
         return fieldMetadata.isRequired ? { NOT: { [field]: { not: null } } } : { [field]: null };
       }
-      if (fieldMetadata.enumValues) {
-        return fieldMetadata.isRequired ? { NOT: { [field]: { not: null } } } : { [field]: null };
-      }
       return { OR: [{ [field]: null }, { [field]: '' }] };
     }
 
     if (operator === 'isNotEmpty') {
       if (fieldMetadata.type === 'DateTime') {
         // For required fields, isNotEmpty is always true - no filter needed
-        return fieldMetadata.isRequired ? {} : { [field]: { not: null } };
-      }
-      if (fieldMetadata.enumValues) {
         return fieldMetadata.isRequired ? {} : { [field]: { not: null } };
       }
       return {
@@ -1432,135 +844,6 @@ export class GenericQueryBuilder {
   }
 
   /**
-   * Attach custom fields to results from FormEntityValues
-   */
-  private async attachCustomFields(
-    results: unknown[],
-    query: GenericQuery
-  ): Promise<Record<string, unknown>[]> {
-    if (results.length === 0) {
-      return results as Record<string, unknown>[];
-    }
-
-    if (!isValidFormEntityType(query.entityType)) {
-      return results as Record<string, unknown>[];
-    }
-
-    const needsCustomFields =
-      !query.select || query.select.some(field => field.startsWith('custom.'));
-
-    if (!needsCustomFields) {
-      return results as Record<string, unknown>[];
-    }
-
-    const entityIds = results
-      .map((r: any) => r.id)
-      .filter((id: unknown) => id !== undefined && id !== null);
-
-    if (entityIds.length === 0) {
-      return results as Record<string, unknown>[];
-    }
-
-    // Fetch custom fields for these entities with timeout
-    const customFieldValues = await withTimeout(
-      findFormEntityValues(this.prisma, {
-        where: {
-          entityId: { in: entityIds as string[] },
-          entityType: {
-            equals: query.entityType,
-            mode: 'insensitive',
-          },
-        },
-      })
-    );
-
-    // Get all unique field IDs
-    const uniqueFieldIds = [...new Set(customFieldValues.map(cfv => cfv.fieldId))];
-
-    // Fetch FormFields for all unique field IDs with timeout
-    const formFields = await withTimeout(
-      this.prisma.formFields.findMany({
-        where: {
-          id: { in: uniqueFieldIds },
-        },
-        select: {
-          id: true,
-          formId: true,
-          fieldName: true,
-          fieldType: true,
-        },
-      })
-    );
-
-    const fieldIdToInfo = new Map(
-      formFields.map(ff => [
-        ff.id,
-        { formId: ff.formId, fieldName: ff.fieldName, fieldType: ff.fieldType },
-      ]),
-    );
-
-    const selectedCustomFieldIds = new Set(
-      (query.select || [])
-        .filter(field => field.startsWith('custom.'))
-        .map(field => field.replace('custom.', ''))
-    );
-
-    const shouldIncludeAllCustomFields = !query.select || query.select.length === 0;
-
-    const customFieldsByEntity = new Map<string, Record<string, unknown>>();
-    for (const cfv of customFieldValues) {
-
-      if (!shouldIncludeAllCustomFields && !selectedCustomFieldIds.has(cfv.fieldId)) {
-        continue;
-      }
-      if (!customFieldsByEntity.has(cfv.entityId)) {
-        customFieldsByEntity.set(cfv.entityId, {});
-      }
-      const fieldValue = cfv.value;
-      const fieldInfo = fieldIdToInfo.get(cfv.fieldId);
-      const displayName = fieldInfo?.fieldName || cfv.fieldId;
-      customFieldsByEntity.get(cfv.entityId)![`custom.${cfv.fieldId}`] = {
-        value: fieldValue,
-        displayName,
-      };
-    }
-
-    const allCustomFieldDisplayNames = new Set<string>();
-    customFieldsByEntity.forEach((fields) => {
-      Object.values(fields).forEach((data) => {
-        if (typeof data === 'object' && data !== null && 'displayName' in data) {
-          allCustomFieldDisplayNames.add((data as { displayName: string }).displayName);
-        }
-      });
-    });
-
-    return results.map((row: any) => {
-      const result: Record<string, unknown> = { ...row };
-      const entityCustomFields = customFieldsByEntity.get(row.id);
-
-
-      allCustomFieldDisplayNames.forEach((displayName) => {
-        if (!(displayName in result)) {
-          result[displayName] = null;
-        }
-      });
-
-      if (entityCustomFields) {
-        Object.entries(entityCustomFields).forEach(([key, data]) => {
-          if (typeof data !== 'object' || data === null) {
-            result[key] = data;
-            return;
-          }
-          const fieldDisplayName = (data as { displayName?: string }).displayName ?? key.replace('custom.', '');
-          const value = (data as { value?: unknown }).value ?? data;
-          result[fieldDisplayName] = value;
-        });
-      }
-      return result;
-    });
-  }
-
-  /**
    * Build Prisma select clause
    */
   private buildSelect(query: GenericQuery): Record<string, boolean> | undefined {
@@ -1571,7 +854,7 @@ export class GenericQueryBuilder {
     const select: Record<string, boolean> = {};
     select.id = true;
     for (const field of query.select) {
-      if (!field.startsWith('custom.') && field !== 'id') {
+      if (field !== 'id') {
         select[field] = true;
       }
     }

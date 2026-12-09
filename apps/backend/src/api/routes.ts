@@ -3,7 +3,7 @@ import { api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
 import { group, implement } from '@/framework/api';
-import { analyticsWorkspace, resourceAccess, routeAcl } from '@/framework/dashboardAccess';
+import { resourceAccess, routeAcl } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
   activeChannels,
@@ -22,6 +22,9 @@ import {
   aiRetrigger,
   aiRetriggerStatus,
   allHeaderOverrides,
+  analyticsQueryFields,
+  analyticsQueryRun,
+  analyticsQuerySave,
   appGuestToken,
   approve,
   approveInvitation,
@@ -453,7 +456,6 @@ import {
   provisionOrg,
   publishTargets,
   qaAlertsWebhook,
-  QueryController,
   queryDeskMetrics,
   queueStats,
   readiness,
@@ -857,7 +859,7 @@ export const routes = implement(api, {
     get: getEmoji,
     delete: deleteEmoji,
   },
-  analytics: group({ checks: { workspace: analyticsWorkspace(), acl: routeAcl(), analytics: resourceAccess('ANALYTICS', AccessType.ADMIN) } }, {
+  analytics: {
     multiPullRequests: multiPullRequestController.getAllPullRequests,
     messagesExchanged,
     activeUsers,
@@ -871,7 +873,12 @@ export const routes = implement(api, {
     totalCallsDuration,
     usersOnboarded,
     topUsersByMessages,
-  }),
+  },
+  analyticsQuery: {
+    fields: analyticsQueryFields,
+    save: analyticsQuerySave,
+    run: analyticsQueryRun,
+  },
   notifications: {
     list: listNotifications,
     subscribe,
@@ -1444,11 +1451,6 @@ export const routes = implement(api, {
     get: getCustomInstruction,
     save: saveCustomInstruction,
     delete: deleteCustomInstruction,
-  },
-  analyticsQuery: {
-    fields: QueryController.getFields,
-    validate: QueryController.validateQuery,
-    execute: QueryController.executeQuery,
   },
   xyneAi: {
     query: xyneAIControllerV2.query,

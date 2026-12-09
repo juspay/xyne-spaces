@@ -418,3 +418,18 @@ export const EntityUserAccess = {
 } as const;
 
 export type EntityUserAccess = typeof EntityUserAccess[keyof typeof EntityUserAccess];
+
+// @ts-ignore TS1294
+export enum QueryVisualizationType {
+  KPI = 'KPI',
+  BAR_CHART = 'BAR_CHART',
+  PIE_CHART = 'PIE_CHART',
+  DONUT_CHART = 'DONUT_CHART',
+  LINE_CHART = 'LINE_CHART',
+  FUNNEL = 'FUNNEL',
+  HEATMAP = 'HEATMAP',
+  DATA_TABLE = 'DATA_TABLE',
+  AREA_CHART = 'AREA_CHART',
+  KPI_COMPARE = 'KPI_COMPARE',
+  SCATTER_CHART = 'SCATTER_CHART',
+}

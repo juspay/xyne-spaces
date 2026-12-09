@@ -8,6 +8,7 @@ import { DashboardController } from '@/controllers/dashboardController';
  */
 export { createAlias, deleteAlias, listAliases, updateAlias } from '@/api/activity-aliases/activity-aliases.controller';
 export { generateTicketTitle, rewriteEmail } from '@/api/ai/ai.controller';
+export { analyticsQueryFields, analyticsQueryRun, analyticsQuerySave } from '@/api/analytics-query/analytics-query.controller';
 export { logActivity, workspaceActivityCounts } from '@/api/activity/activity.controller';
 export { activeChannels, activeUsers, currentActiveUsers, filesShared, messagesExchanged, messagesToday, numberOfCalls, numberOfCanvases, numberOfTickets, topUsersByMessages, totalCallsDuration, usersOnboarded } from '@/api/analytics/analytics.controller';
 export { appSigningSecret, botChannels, configureAppWebhook, createApp, installAppHandler, orgNames, projectBoards, promoteApp, regenerateAppJwt } from '@/api/app-management/app-management.controller';
@@ -96,7 +97,6 @@ export { collectionController } from '@/controllers/collectionController';
 export { csatController } from '@/controllers/csatController';
 export { customEmojiController } from '@/controllers/customEmojiController';
 export { deleteCustomInstruction, getCustomInstruction, saveCustomInstruction } from '@/controllers/customInstructionController';
-export { QueryController } from '@/controllers/queryController';
 export { searchFeedbackController } from '@/controllers/searchFeedbackController';
 export { shareAgentConversationController } from '@/controllers/shareAgentConversationController';
 export { ticketReportController } from '@/controllers/ticketReportController';

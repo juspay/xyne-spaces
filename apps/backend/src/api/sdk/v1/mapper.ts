@@ -297,7 +297,8 @@ export const V1_MAPPER: Readonly<Record<string, V1Target>> = {
   'dashboards.upsert': { kind: 'mutator', name: 'dashboard.upsert' },
   'dashboards.delete': { kind: 'mutator', name: 'dashboard.delete' },
   'dashboards.updateLayout': { kind: 'mutator', name: 'dashboardComponent.updatePositions' },
-  'dashboards.upsertQuery': { kind: 'mutator', name: 'query.upsert' },
+  // Saving a query moved off the catalog onto its route: the query is checked there.
+  'dashboards.upsertQuery': { kind: 'direct', method: 'POST', path: () => '/analytics-query/queries' },
   'dashboards.deleteQuery': { kind: 'mutator', name: 'query.delete' },
   'dashboards.reorderQueries': { kind: 'mutator', name: 'query.reorder' },
 
