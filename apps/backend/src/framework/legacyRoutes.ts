@@ -18,6 +18,7 @@ import { logger } from '@/utils/logger';
 import { isTypedRouter } from './api';
 import { LEGACY_ROUTES } from './legacyRoutes.list';
 import { PACKAGE_ROUTES } from './legacyRoutes.packages';
+import { PRIVATE_LEGACY_ROUTES } from './legacyRoutes.private';
 
 type Layer = {
   name?: string;
@@ -69,7 +70,7 @@ function pathPattern(source: string): RegExp {
 
 /** The listed routes, as method and path: `<file> <METHOD> <path>` (LEGACY_ROUTES), `<METHOD> <path>` (PACKAGE_ROUTES). */
 function listedRoutes(): { method: string; source: string; path: RegExp }[] {
-  const fromSource = LEGACY_ROUTES.map((line) => line.split(' ').slice(1));
+  const fromSource = [...LEGACY_ROUTES, ...PRIVATE_LEGACY_ROUTES].map((line) => line.split(' ').slice(1));
   const fromPackages = PACKAGE_ROUTES.map((line) => line.split(' '));
   return [...fromSource, ...fromPackages].map(([method, ...rest]) => ({
     method,

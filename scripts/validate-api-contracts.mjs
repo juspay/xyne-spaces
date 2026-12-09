@@ -38,6 +38,8 @@ const ts = require('typescript');
 
 const SRC = join(REPO_ROOT, 'apps/backend/src');
 const LIST = join(REPO_ROOT, 'apps/backend/src/framework/legacyRoutes.list.ts');
+// The private overlay's own legacy routes; empty in the public repo (see the file).
+const PRIVATE_LIST = join(REPO_ROOT, 'apps/backend/src/framework/legacyRoutes.private.ts');
 const METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all', 'options', 'head']);
 const EXCLUDED = /(^|\/)(node_modules|dist|__tests__|test)\/|\.(test|spec)\.ts$/;
 
@@ -158,23 +160,37 @@ const quote = (text) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 const unquote = (text) => text.slice(1, -1).replace(/\\(.)/g, '$1');
 
 if (process.argv.includes('--write')) {
+  const privateRoutes = new Map();
+  for (const route of (existsSync(PRIVATE_LIST) ? readFileSync(PRIVATE_LIST, 'utf8').split('\n') : []).map((line) => line.trim()).filter((line) => line.startsWith("'"))) {
+    const key = unquote(route.replace(/,$/, ''));
+    privateRoutes.set(key, (privateRoutes.get(key) ?? 0) + 1);
+  }
+  // The private overlay's routes are kept in its own file, never written to the public list.
+  const publicFound = found.filter((route) => {
+    const n = privateRoutes.get(route) ?? 0;
+    if (n > 0) privateRoutes.set(route, n - 1);
+    return n === 0;
+  });
   const lines = [
     '// Legacy Express routes: no contract in @xyne/spec. This list only shrinks: a new route is a typed',
     '// route (its contract in packages/spec/src/contract/api/, its controller through controller(api.<route>, ...)).',
     '// Migrated or deleted a route? Remove its line. Written by scripts/validate-api-contracts.mjs --write;',
     '// checked at commit and in CI (that script) and at startup (legacyRoutes.ts). Owned in .github/CODEOWNERS.',
     'export const LEGACY_ROUTES: readonly string[] = [',
-    ...found.map((route) => `  ${quote(route)},`),
+    ...publicFound.map((route) => `  ${quote(route)},`),
     '];',
   ];
   writeFileSync(LIST, `${lines.join('\n')}\n`);
-  console.log(`wrote ${found.length} routes to ${relative(REPO_ROOT, LIST)}`);
+  console.log(`wrote ${publicFound.length} routes to ${relative(REPO_ROOT, LIST)}`);
   process.exit(0);
 }
 
-const listed = existsSync(LIST)
-  ? readFileSync(LIST, 'utf8').split('\n').map((line) => line.trim()).filter((line) => line.startsWith("'")).map((line) => unquote(line.replace(/,$/, '')))
-  : [];
+const readList = (file) =>
+  existsSync(file)
+    ? readFileSync(file, 'utf8').split('\n').map((line) => line.trim()).filter((line) => line.startsWith("'")).map((line) => unquote(line.replace(/,$/, '')))
+    : [];
+const privateListed = readList(PRIVATE_LIST);
+const listed = [...readList(LIST), ...privateListed];
 /** `a` minus `b`, counting repeats: what `a` has more of. */
 function minus(a, b) {
   const left = new Map();
