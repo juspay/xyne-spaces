@@ -505,6 +505,7 @@ export function createTicketTx(projectId: string, self: TicketController, reques
         originalFilename: file.originalName,
         size: file.fileSize,
         mimetype: file.mimeType,
+        ...(file.attachmentId && { id: file.attachmentId }),
         url: file.fileUrl,
         thumbnailUrl: file.thumbnailUrl ?? undefined,
         width: file.width,
