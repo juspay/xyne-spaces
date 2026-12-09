@@ -134,12 +134,23 @@ export interface FakeRouter {
   jobs: RouterJob[];
   /** When set, every detached job running `git fetch` (and containing `match`, if given) ends with this exit code and stderr. */
   refuseFetch: { exitCode: number; stderr: string; match?: string } | null;
+  /**
+   * A shared read-only sandbox's answer to "is this repository cloned yet" (shared-sandbox.ts).
+   * Unset: "waiting" until a clone pass was started in that sandbox, "ready" from then on.
+   */
+  sharedRepoState: ((sandbox: string, command: string) => "ready" | "failed" | "waiting" | "no-script") | null;
+  /** What a failed repository's failed mark holds: the last line git printed. */
+  sharedRepoFailReason: string;
+  /** When set, a detached job gets this answer while it is polled (default: done, with the job's exit code). */
+  jobStatus: ((job: RouterJob) => { done: boolean; exitCode: number | null } | undefined) | null;
+  /** When set and it returns a result, a command is REALLY run by the test (stdout, stderr, exit code). */
+  execute: ((sandbox: string, command: string) => { stdout: string; stderr: string; exit_code: number } | undefined) | null;
   close(): Promise<void>;
 }
 
 export async function startFakeRouter(): Promise<FakeRouter> {
   const jobs: RouterJob[] = [];
-  const router: FakeRouter = { url: "", jobs, refuseFetch: null, close: async () => undefined };
+  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, close: async () => undefined };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -151,6 +162,15 @@ export async function startFakeRouter(): Promise<FakeRouter> {
     if (req.method === "GET" && path === "/") return send({ ok: true });
     if (req.method === "POST" && path === "/execute") {
       const { command } = JSON.parse(raw) as { command: string };
+      const real = router.execute?.(sandbox, command);
+      if (real) return send(real);
+      // "is this repository cloned yet" in a shared read-only sandbox
+      if (command.includes("/.sbx-git-ready/") && /echo "?ready/.test(command)) {
+        const started = jobs.some((j) => j.sandbox === sandbox && j.command.includes("clone-repos.sh"));
+        const state = router.sharedRepoState ? router.sharedRepoState(sandbox, command) : started ? "ready" : "waiting";
+        // "failed" is followed by the last line of the repository's failed mark, as the real look prints it
+        return send({ stdout: state === "failed" ? `failed\n${router.sharedRepoFailReason}\n` : `${state}\n`, stderr: "", exit_code: 0 });
+      }
       if (command.includes("test -d") && command.includes("echo present")) return send({ stdout: "present\n", stderr: "", exit_code: 0 });
       if (command.includes("echo current || echo stale")) return send({ stdout: "stale\n", stderr: "", exit_code: 0 });
       return send({ stdout: "", stderr: "", exit_code: 0 });
@@ -165,7 +185,8 @@ export async function startFakeRouter(): Promise<FakeRouter> {
     const job = /^\/jobs\/job-(\d+)$/.exec(path);
     if (req.method === "GET" && job) {
       const j = jobs[Number(job[1])]!;
-      return send({ done: true, stdout: "", stderr: j.stderr, exitCode: j.exitCode });
+      const status = router.jobStatus?.(j);
+      return send({ done: status?.done ?? true, stdout: "", stderr: j.stderr, exitCode: status ? status.exitCode : j.exitCode });
     }
     res.writeHead(404);
     res.end("not found");
