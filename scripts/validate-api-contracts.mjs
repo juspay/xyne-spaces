@@ -16,9 +16,9 @@
 //     *Router (also as this.<name>), or a chain on one (`Router().get(...)`,
 //     `router.route('/x').get(handler)`, whose path is the .route() argument);
 //   - the same call on any receiver when its handler is written inline with (req, res, ...);
-//   - a .use(path, ..., handler) whose last handler is an inline function taking fewer than three
-//     parameters (middleware takes `next`), or a function of the same file: it answers like a
-//     route, listed as `USE <path>`.
+//   - a .use(path, ..., handler) whose last handler (an inline function, or a function of the same
+//     file) never passes the request on: it has no `next` parameter, or never uses it. It answers
+//     like a route, listed as `USE <path>`. Middleware, which calls `next`, is not a route.
 // Literal paths start with `/`; any other path (a template, a constant) is listed by its source text.
 // and fails when:
 //   - a route is not in the list: write it as a typed route instead;
@@ -65,15 +65,15 @@ function sourceFiles(dir) {
  */
 function declarations(source) {
   const routers = new Set();
-  const functions = new Set();
+  const functions = new Map();
   const visit = (node) => {
     if ((ts.isVariableDeclaration(node) || ts.isParameter(node)) && ts.isIdentifier(node.name)) {
       const init = node.initializer;
       if (init && ts.isCallExpression(init) && isRouterFactory(init.expression.getText(source))) routers.add(node.name.text);
       if (node.type && ROUTER_TYPE.test(node.type.getText(source))) routers.add(node.name.text);
-      if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) functions.add(node.name.text);
+      if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) functions.set(node.name.text, init);
     }
-    if (ts.isFunctionDeclaration(node) && node.name) functions.add(node.name.text);
+    if (ts.isFunctionDeclaration(node) && node.name && node.body) functions.set(node.name.text, node);
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -91,6 +91,26 @@ function callOf(node) {
 }
 
 const isInlineFunction = (node) => node !== undefined && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
+
+/**
+ * Whether a handler `(req, res, next)` can never pass the request on, so it answers it like a route:
+ * it declares no third parameter, or never mentions it in its body (and does not reach it through
+ * `arguments`). Middleware calls `next` on some path; this reads the body, so how the code is
+ * compiled or what the function is named does not matter.
+ */
+function neverPassesOn(fn) {
+  const next = fn.parameters[2];
+  if (!next) return !mentions(fn.body, (n) => ts.isIdentifier(n) && n.text === 'arguments');
+  if (!ts.isIdentifier(next.name)) return false; // destructured: assume it passes on
+  const name = next.name.text;
+  return !mentions(fn.body, (n) => (ts.isIdentifier(n) && n.text === name) || (ts.isIdentifier(n) && n.text === 'arguments'));
+}
+
+function mentions(node, test) {
+  if (!node) return false;
+  if (test(node)) return true;
+  return ts.forEachChild(node, (child) => mentions(child, test) || undefined) ?? false;
+}
 
 function routesOf(path) {
   const text = readFileSync(path, 'utf8');
@@ -139,9 +159,8 @@ function routesOf(path) {
         if (call.method === 'use') {
           // A function mounted on a path (`app.use('/api/v1', (req, res) => ...)`, or a function of
           // this file) answers requests like a route, with no contract: listed as `USE <path>`.
-          // Middleware (`(req, res, next)`) passes the request on; only a function that answers counts.
-          const answers = isInlineFunction(last) ? last.parameters.length < 3 : ts.isIdentifier(last) && functions.has(last.text);
-          if ((known || inlineHandler) && answers) {
+          const fn = isInlineFunction(last) ? last : ts.isIdentifier(last) ? functions.get(last.text) : undefined;
+          if ((known || inlineHandler) && fn && neverPassesOn(fn)) {
             routes.push(`${file} USE ${path}`);
           }
         } else if (known || inlineHandler) {
