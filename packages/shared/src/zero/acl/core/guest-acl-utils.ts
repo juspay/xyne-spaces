@@ -67,6 +67,9 @@ const guestBoardAccessWhere = (ctx: Context): GuestPredicate => ({ exists }: any
     mapping.whereExists('channel', (channel: any) => channel.where(guestChannelAccessWhere(ctx))),
   );
 
+const guestBoard = (ctx: Context) => (board: any) =>
+  board.where('workspaceId', '=', ctx.workspaceId).where(guestBoardAccessWhere(ctx));
+
 // A form reaches a guest through the board it is bound to: directly for board-level
 // custom fields (contextType BOARD), or via the stage for stage-level forms.
 export const guestFormContextMappingWhere = (ctx: Context): GuestPredicate => ({
@@ -74,14 +77,22 @@ export const guestFormContextMappingWhere = (ctx: Context): GuestPredicate => ({
   and,
   cmp,
   exists,
-}: any) => {
-  const guestBoard = (board: any) =>
-    board.where('workspaceId', '=', ctx.workspaceId).where(guestBoardAccessWhere(ctx));
-  return or(
-    exists('stage', (stage: any) => stage.whereExists('board', guestBoard)),
-    and(cmp('contextType', '=', FormContextType.BOARD), exists('board', guestBoard)),
+}: any) =>
+  or(
+    exists('stage', (stage: any) => stage.whereExists('board', guestBoard(ctx))),
+    and(cmp('contextType', '=', FormContextType.BOARD), exists('board', guestBoard(ctx))),
   );
-};
+
+// Predicate on `forms`: reachable through a board/stage mapping, or as the form of a
+// non-linear transition (stage_transitions.formId, which has no mapping row) on a
+// board the guest reaches.
+export const guestFormWhere = (ctx: Context): GuestPredicate => ({ or, exists }: any) =>
+  or(
+    exists('formContextMappings', (fcm: any) => fcm.where(guestFormContextMappingWhere(ctx))),
+    exists('stageTransitions', (transition: any) =>
+      transition.whereExists('board', guestBoard(ctx)),
+    ),
+  );
 
 export const guestTicketAccessWhere = (ctx: Context): GuestPredicate => ({ or, exists }: any) =>
   or(
