@@ -832,6 +832,21 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
           createdAt: now,
           updatedAt: now,
           connectId,
+          ...(channelId
+            ? {
+                participants: {
+                  create: {
+                    id: uuidv4(),
+                    workspaceId: user!.workspaceId!,
+                    channelId,
+                    role: CanvasRole.VIEWER,
+                    joinedAt: now,
+                    updatedAt: now,
+                    canvasConnectId: connectId,
+                  },
+                },
+              }
+            : {}),
         },
       }),
       prisma.connectGroup.create({
