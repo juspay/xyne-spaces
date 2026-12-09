@@ -36,7 +36,7 @@ import { cn } from "@xyne/ui/lib/utils";
    node packages/xyne-ui/scripts/check-tokens.mjs path/to/global.css
    ```
 
-The dashboard is the exception to step 3: its `global.css` already defines these names in its own format (`--color-primary: hsl(var(--primary))`), so it only imports `source.css` and runs the check (`pnpm --filter xyne-spaces-dashboard check:tokens`).
+A host that already defines these names in its own format (the dashboard's `--color-primary: hsl(var(--primary))`) skips step 3 and only imports `source.css` and runs the check.
 
 ## Adding a component
 
@@ -46,10 +46,19 @@ The dashboard is the exception to step 3: its `global.css` already defines these
 pnpm dlx shadcn@4.24.1 add <component> -c packages/xyne-ui
 ```
 
-Then apply Xyne's changes in place and mark each with a `// xyne:` comment. To take a shadcn update, re-run with `--overwrite` and use `git diff` to re-apply the marked edits.
+Keep the generated file exactly as shadcn writes it. To take a shadcn update, re-run with `--overwrite`.
 
-### Rules for package components
+### What belongs in the package, and what doesn't
 
-- Style only with token utilities (`bg-primary`, `rounded-lg`). When an arbitrary value needs a token, use `--theme(--color-primary)`, never `var(…)`: Tailwind inlines `--theme()` with the host's own value at build time. A `var(--primary)` breaks hosts that store bare numbers (`--primary: 0 97% 71%`), and a `var(--color-primary)` breaks hosts whose mapping is `@theme reference`, where that variable never exists at runtime. The dashboard is both.
-- No hex colors, `hsl(var(--…))` or `dark:` variants. Each theme gets its look from its token values.
-- No app code, analytics or routing. Those belong in host wrappers.
+- **In the package:** shadcn's components as generated, `cn`, and the default token set (`tokens.css`, `contract.ts`, `check-tokens`). Components read colors only through token names (`bg-primary`), so each host's own values apply.
+- **In each host app:** anything specific to that app, built from the package's variants: a solid destructive look, an inverted or overlay look, sizing that differs from shadcn's (corners, padding, gaps), loading spinners, shapes like pill, analytics. A host does this in its own wrapper that adds classes on top of the package Button.
+
+### Known gap in shadcn's generated Button
+
+Two classes read a variable directly: the `secondary` hover (`var(--secondary)`) and the corners of the `xs`/`sm` sizes (`var(--radius-md)`). Hosts that store bare numbers (`--secondary: 240 5% 96%`) or declare their mapping with `@theme reference`, like the dashboard, should override those classes in their wrapper.
+
+## Rules for code built on top (host wrappers)
+
+- Style with token utilities (`bg-primary`, `rounded-md`). When an arbitrary value needs a token, use `--theme(--color-primary)`, never `var(…)`: Tailwind inlines `--theme()` with the host's own value at build time, so it works whatever format the host stores tokens in.
+- Prefer token colors over hex values or `hsl(var(--…))`.
+- Keep app code (analytics, routing) in the host, never in the package.
