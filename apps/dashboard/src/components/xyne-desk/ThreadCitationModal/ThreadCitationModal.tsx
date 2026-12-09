@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, X } from 'lucide-react';
 import ThreadMessages from '../../Chat/ThreadPannel';
+import { findThreadMessageElement } from '../../Chat/ThreadList/threadMessageReveal';
 
 // ----------------------------------------------------------------- store
 
@@ -94,25 +95,11 @@ export function ThreadCitationModal(): ReactElement | null {
 
   useEffect(() => {
     if (!isOpen || !ref?.conversationId || !ref?.messageId) return;
-    const targetId = `thread-message-${ref.conversationId}-${ref.messageId}`;
-    const start = Date.now();
-    let cancelled = false;
-    const tick = (): void => {
-      if (cancelled) return;
-      const el = document.getElementById(targetId);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        el.classList.add('highlight-message');
-        window.setTimeout(() => el.classList.remove('highlight-message'), 3600);
-        return;
-      }
-      if (Date.now() - start > 2500) return;
-      window.setTimeout(tick, 100);
-    };
-    tick();
-    return (): void => {
-      cancelled = true;
-    };
+    return findThreadMessageElement(ref.conversationId, ref.messageId, el => {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('highlight-message');
+      window.setTimeout(() => el.classList.remove('highlight-message'), 3600);
+    });
   }, [isOpen, ref]);
 
   if (!isOpen || !ref) return null;
