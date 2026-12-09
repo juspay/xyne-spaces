@@ -508,7 +508,8 @@ export const auth = defineAuth(api, {
   tickets: { claw: 'app', kanban: 'session', flowRunExport: 'session', workflowMetrics: 'session', actions: 'session', create: 'session', update: 'session', emails: 'session', releaseReport: 'session', canvas: 'session' },
   query: { claw: 'app' },
   meet: 'sam-service',
-  externalSourceSync: 'session',
+  // The ingest webhook is called by the providers: no login; the source's own check (ingestSourceAuth) runs instead.
+  externalSourceSync: { sources: 'session', refetch: 'session', ingestCheck: 'public', ingest: 'public' },
   memory: {
     claw: 'app',
     search: 'session',

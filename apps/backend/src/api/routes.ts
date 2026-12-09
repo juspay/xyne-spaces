@@ -781,6 +781,10 @@ import {
   leaveCall,
   callRoutingBackfillRun,
   callRoutingBackfillStatus,
+  chatWithBot,
+  ingestWebhook,
+  ingestWebhookCheck,
+  uploadAttachment,
 } from './controllers';
 
 /**
@@ -1098,6 +1102,7 @@ export const routes = implement(api, {
   bots: {
     list: listBots,
     get: getBot,
+    chat: chatWithBot,
     execute: executeBot,
   },
   zero: {
@@ -1276,6 +1281,7 @@ export const routes = implement(api, {
   automations: {
     schemaOperators,
     releaseAttachment,
+    uploadAttachment,
     schemaTriggers,
     schemaTrigger,
     schemaSteps,
@@ -1326,6 +1332,7 @@ export const routes = implement(api, {
       componentData: dashboards.queryGetComponentData,
     },
     ai: {
+      create: dashboards.aiCreate,
       cancel: dashboards.aiCancel,
     },
   },
@@ -2075,6 +2082,8 @@ export const routes = implement(api, {
   externalSourceSync: {
     sources: listChannelSources,
     refetch: refetchChannelSources,
+    ingestCheck: ingestWebhookCheck,
+    ingest: ingestWebhook,
   },
   clawAgents: {
     appToken: clawAgentAppToken,

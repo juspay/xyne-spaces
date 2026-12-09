@@ -1,9 +1,8 @@
 /**
- * External Source Sync Routes
- * Public endpoints for syncing data from external sources
+ * External source sync (/external-source-sync/...): the providers' webhooks (`/:sourceName/ingest`,
+ * no login: their adapter authenticates them) and a desk's fetch from its sources (dashboard login).
  */
 
-import express, { Router, Response } from 'express';
 import crypto from 'crypto';
 import type { ExternalSource } from '@prisma/client';
 import { ChannelType, DeskType, isDeskChannelType } from '@xyne/shared';
@@ -11,15 +10,15 @@ import { api } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { extractEmailAddress } from '@/utils/email';
 import { MAILBOX_SOURCE_TYPES } from '@/database/repositories/externalSourceRepository';
-import { authenticate } from '../core/authenticate';
-import { adapterResolver } from '../middleware/adapterResolver';
-import { adapterRegistry } from '../core/adapterRegistry';
-import { ExternalSourcePlatform } from '../core/types';
-import { facebookPageIdsInPayload } from '../adapters/social-media/facebook/flow';
-import { logger } from '../../utils/logger';
-import { RawBodyRequest } from '@/types/express';
+// Registers every source adapter (adapterRegistry) before a webhook or a fetch looks one up.
+import '@/integrations';
+import { ingestAddressCheck, ingestSourceAuth, sendIngestAnswer } from '@/integrations/core/ingestAccess';
+import { adapterRegistry } from '@/integrations/core/adapterRegistry';
+import { ExternalSourcePlatform } from '@/integrations/core/types';
+import { facebookPageIdsInPayload } from '@/integrations/adapters/social-media/facebook/flow';
+import { logger } from '@/utils/logger';
 import { webhookLimiter } from '@/middleware/rateLimiters';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, stream } from '@/framework/api';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { emailFetchQueue } from '@/queues/emailFetchQueue';
 import { db } from '@/database/client';
@@ -107,7 +106,6 @@ export async function resolveChannelMailbox(
   return mailbox?.isActive ? { source: mailbox, targetChannelId, dlEmail } : null;
 }
 
-const router = Router();
 const channelEmailAliasService = new ChannelEmailAliasService();
 
 class RouteError extends Error {
@@ -143,129 +141,107 @@ async function assertChannelParticipant(channelId: string, userId: string): Prom
   throw new RouteError('Forbidden: only channel participants can fetch from this desk', 403);
 }
 
-router.use(
-  express.json({
-    limit: '5mb',
-    verify: (req: RawBodyRequest, _res, buf) => {
-      req.rawBody = buf.toString('utf8');
-    },
-  })
-);
-router.use(express.urlencoded({ extended: true, limit: '50mb' }));
-router.use(webhookLimiter);
+/** The providers' webhooks: no login (their adapter authenticates them), rate limited. */
+const ingestOptions = { rateLimit: webhookLimiter };
 
 /**
- * GET endpoint for webhook verification
- * GET /api/external-source-sync/:sourceName/ingest
- *
- * Returns "OK" without authentication - used by external services to verify endpoint
- * Matches Haskell implementation: webhookGetHandler _ _ = pure "OK"
+ * GET /external-source-sync/:sourceName/ingest: a provider checking the address. `OK`, or the
+ * adapter's answer to Meta's `hub.mode` handshake (ingestAddressCheck).
  */
-router.get(
-  '/:sourceName/ingest',
-  (req, res, next) => {
-    // Only run adapterResolver when hub.mode is present (Meta-style webhook verification).
-    // Otherwise return plain 200 OK — preserves behaviour for Slack/Microsoft/Ozonetel health probes
-    // and any external service that GETs the endpoint to verify it's reachable.
-    if (req.query['hub.mode']) {
-      return adapterResolver(req, res, () => next());
-    }
-    return next();
-  },
-  (_req, res: Response) => {
-    return res.status(200).send('OK');
-  },
+export const ingestWebhookCheck = controller(
+  api.externalSourceSync.ingestCheck,
+  { ...ingestOptions, checks: { address: ingestAddressCheck() } },
+  async ({ access }) => stream(async (res) => sendIngestAnswer(res, access.address)),
 );
 
 /**
- * POST /api/external-source-sync/:sourceName/ingest
- *
- * Unified webhook ingestion endpoint for all external sources.
- * HMAC-SHA256 signature verification for Instagram is handled inside
- * MetaWebhookAuthenticator.authenticate() — no duplicate route middleware needed.
- * Meta's configured webhook URL (/instagram/ingest) routes here with sourceName='instagram'.
+ * POST /external-source-sync/:sourceName/ingest: unified webhook ingestion for every external
+ * source. The adapter authenticates the request (ingestSourceAuth: HMAC-SHA256 over the JSON body
+ * as sent for Instagram / Facebook / Slack, a JWT, a client state...). Meta's configured webhook
+ * URL (/instagram/ingest) comes here with sourceName='instagram'. The body is JSON (5mb, its bytes
+ * kept for the signature) or urlencoded (50mb), as the route's own parsers read it before.
  */
-router.post(
-  '/:sourceName/ingest',
-  adapterResolver,
-  authenticate,
-  async (req, res: Response) => {
-    const startTime = Date.now();
-
-    try {
-      // Type assertion - rawBody is added by express.json() verify callback in app.ts
-      const rawBodyReq = req as RawBodyRequest;
-      const { sourceName, adapter, source } = rawBodyReq;
-
-      if (!adapter || !sourceName) {
-        return res.status(500).json({
-          error: 'Adapter or sourceName missing',
-        });
+export const ingestWebhook = controller(
+  api.externalSourceSync.ingest,
+  {
+    ...ingestOptions,
+    keepRawBody: { jsonLimit: '5mb', urlencodedLimit: '50mb' },
+    checks: { source: ingestSourceAuth() },
+  },
+  async ({ access, body }) =>
+    stream(async (res) => {
+      const verdict = access.source;
+      if (!verdict.ok) {
+        sendIngestAnswer(res, verdict.answer);
+        return;
       }
+      const { adapter, sourceName, source } = verdict;
+      const startTime = Date.now();
 
-      logger.info(`Data received from ${sourceName}`, {
-        adapter: adapter.name,
-      });
+      try {
+        logger.info(`Data received from ${sourceName}`, {
+          adapter: adapter.name,
+        });
 
-      // Execute core ingestion: preprocess → transform → sync.
-      // Unauthenticated webhook → no HTTP tenant scope. Open one so ingested
-      // emails/drafts/assignments get workspaceId stamped. ExternalSource.workspaceId is
-      // NOT NULL, so a resolved source always carries its own tenant; we refuse only when
-      // no source resolved at all, since there is nothing to scope the ingest to.
-      const ingestWorkspaceId: string | null = source?.workspaceId ?? null;
-      if (!ingestWorkspaceId) {
-        logger.error('[External-Source] ingest with no resolvable workspaceId — refusing to ingest untenanted', {
+        // Execute core ingestion: preprocess → transform → sync.
+        // Unauthenticated webhook → no HTTP tenant scope. Open one so ingested
+        // emails/drafts/assignments get workspaceId stamped. ExternalSource.workspaceId is
+        // NOT NULL, so a resolved source always carries its own tenant; we refuse only when
+        // no source resolved at all, since there is nothing to scope the ingest to.
+        const ingestWorkspaceId: string | null = source?.workspaceId ?? null;
+        if (!ingestWorkspaceId) {
+          logger.error('[External-Source] ingest with no resolvable workspaceId — refusing to ingest untenanted', {
+            sourceName,
+            sourceId: source?.id,
+            channelId: source?.channelId,
+          });
+          throw new Error(`External source ingest: no resolvable workspaceId for source ${source?.id ?? sourceName}`);
+        }
+        const results = await ingestExternalSource(ingestWorkspaceId, adapter, sourceName, body, source);
+
+        // Meta can batch events for several Pages into one POST, but authentication resolved only one
+        // connected Page. The signature covers the whole body, so ingest the rest against their own sources;
+        // FacebookFlow keeps each source to its own entries.
+        if (source.sourceType === ExternalSourcePlatform.FACEBOOK) {
+          const repo = new ExternalSourceRepository();
+          const otherPageIds = facebookPageIdsInPayload(body).filter(
+            pageId => pageId !== source.externalIdentifier,
+          );
+          // Pages are independent sources, so run them side by side: Meta redelivers the whole
+          // batch if this request is slow to answer.
+          const otherResults = await Promise.all(
+            otherPageIds.map(async pageId => {
+              const other = await repo.findByName(`facebook-${pageId}`);
+              if (!other?.isActive) return [];
+              return ingestExternalSource(other.workspaceId, adapter, other.name, body, other);
+            }),
+          );
+          results.push(...otherResults.flat());
+        }
+
+        const duration = Date.now() - startTime;
+        logger.info(`Data processed in ${duration}ms`, {
           sourceName,
-          sourceId: source?.id,
-          channelId: source?.channelId,
+          resultCount: results.length,
+          actions: results.map(r => r.action),
+          conversationIds: results.map(r => r.conversationId),
         });
-        throw new Error(`External source ingest: no resolvable workspaceId for source ${source?.id ?? sourceName}`);
+
+        res.status(200).json(results);
+      } catch (error) {
+        const duration = Date.now() - startTime;
+        logger.error('Sync error:', {
+          error: error instanceof Error ? error.message : 'Unknown error',
+          stack: error instanceof Error ? error.stack : undefined,
+          duration,
+        });
+
+        res.status(500).json({
+          error: 'Internal server error',
+          message: error instanceof Error ? error.message : 'Unknown error',
+        });
       }
-      const results = await ingestExternalSource(ingestWorkspaceId, adapter, sourceName, req.body, source);
-
-      // Meta can batch events for several Pages into one POST, but authenticate resolved only one
-      // connected Page. The signature covers the whole body, so ingest the rest against their own sources;
-      // FacebookFlow keeps each source to its own entries.
-      if (source?.sourceType === ExternalSourcePlatform.FACEBOOK) {
-        const repo = new ExternalSourceRepository();
-        const otherPageIds = facebookPageIdsInPayload(req.body).filter(
-          pageId => pageId !== source.externalIdentifier,
-        );
-        // Pages are independent sources, so run them side by side: Meta redelivers the whole
-        // batch if this request is slow to answer.
-        const otherResults = await Promise.all(
-          otherPageIds.map(async pageId => {
-            const other = await repo.findByName(`facebook-${pageId}`);
-            if (!other?.isActive) return [];
-            return ingestExternalSource(other.workspaceId, adapter, other.name, req.body, other);
-          }),
-        );
-        results.push(...otherResults.flat());
-      }
-
-      const duration = Date.now() - startTime;
-      logger.info(`Data processed in ${duration}ms`, {
-        sourceName,
-        resultCount: results.length,
-        actions: results.map(r => r.action),
-        conversationIds: results.map(r => r.conversationId),
-      });
-
-      return res.status(200).json(results);
-    } catch (error) {
-      const duration = Date.now() - startTime;
-      logger.error('Sync error:', {
-        error: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined,
-        duration,
-      });
-
-      return res.status(500).json({
-        error: 'Internal server error',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  }
+    }),
 );
 
 const MAX_REFETCH_RANGE_MS = 365 * 24 * 60 * 60 * 1000;
@@ -598,5 +574,3 @@ export const refetchChannelSources = controller(api.externalSourceSync.refetch, 
       });
     }
   });
-
-export default router;

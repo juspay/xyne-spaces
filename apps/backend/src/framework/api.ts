@@ -241,6 +241,11 @@ export type CheckInput<C> = {
    * verified, from the cookie or, on the SDK API, a Bearer header; or the transit proxy.
    */
   transitCaller: TransitCaller;
+  /**
+   * The request body exactly as sent, for signature checks: the whole body with the `rawBody`
+   * option, the JSON body's bytes with `keepRawBody`; else undefined.
+   */
+  rawBody: Buffer | undefined;
 };
 
 /**
@@ -261,8 +266,6 @@ export type HandlerInput<C, A extends AccessChecks> = CheckInput<C> & {
   access: AccessResults<A>;
   /** Uploaded files (the route's `upload` step), else undefined. */
   files: Express.Multer.File[] | undefined;
-  /** The request body exactly as sent (the `rawBody` option), for signature checks; else undefined. */
-  rawBody: Buffer | undefined;
   ip: string | undefined;
   userAgent: string | undefined;
 };
@@ -376,6 +379,13 @@ export type ControllerOptions<C, A extends AccessChecks> = {
    */
   rawBody?: { limit?: string };
   /**
+   * The body is parsed as JSON / urlencoded (each with its own size limit) and the JSON body's
+   * exact bytes are kept as well, in the input's `rawBody`, as an Express route's
+   * `express.json({ verify })` kept them: for a webhook that checks a signature over the bytes and
+   * reads the parsed body. A urlencoded body has no `rawBody`. Not with `rawBody` or `bodyLimit`.
+   */
+  keepRawBody?: { jsonLimit: string; urlencodedLimit: string };
+  /**
    * The JSON / urlencoded body size limit, when the route had a smaller one than the default 10mb
    * (a public webhook's `express.json({ limit: '16kb' })`). A larger body answers 413 as before.
    */
@@ -405,6 +415,7 @@ type RouteImpl = {
   upload?: RequestHandler;
   rateLimit?: RequestHandler;
   rawBody?: { limit?: string };
+  keepRawBody?: { jsonLimit: string; urlencodedLimit: string };
   bodyLimit?: string;
   checks?: AccessChecks;
   invalidRequest?: InvalidRequest;
@@ -438,6 +449,33 @@ type Mounting = { router: express.Router; prefix: string; auth: RouteAuths };
 
 /** Body parsing as app.ts does it for its routes (same limits), on typed routes only. */
 const parseBody: RequestHandler[] = [express.json({ limit: '10mb' }), express.urlencoded({ extended: true, limit: '10mb' })];
+
+/** The request body exactly as sent, where the route keeps it (`rawBody`, `keepRawBody`). */
+const rawBodies = new WeakMap<object, Buffer>();
+
+/** `rawBody`: the body as bytes, unparsed (any content type). */
+function rawBodyParser(limit: string): RequestHandler[] {
+  return [
+    express.raw({ type: () => true, limit }),
+    (req, _res, next) => {
+      if (Buffer.isBuffer(req.body)) rawBodies.set(req, req.body);
+      next();
+    },
+  ];
+}
+
+/** `keepRawBody`: JSON / urlencoded parsed, the JSON body's bytes kept too. */
+function keepRawBodyParser(limits: { jsonLimit: string; urlencodedLimit: string }): RequestHandler[] {
+  return [
+    express.json({
+      limit: limits.jsonLimit,
+      verify: (req, _res, buf) => {
+        rawBodies.set(req, buf);
+      },
+    }),
+    express.urlencoded({ extended: true, limit: limits.urlencodedLimit }),
+  ];
+}
 
 /**
  * The checked request parts. `body` is the checked body the access checks read; the handler reads
@@ -557,7 +595,8 @@ function checkInput(req: Request): CheckInput<AnyRouteContract> {
     headers: req.headers,
     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
     protocol: req.protocol,
-    transitCaller: transitCaller(req) };
+    transitCaller: transitCaller(req),
+    rawBody: rawBodies.get(req) };
 }
 
 function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHandler {
@@ -842,7 +881,6 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
           derived: req.derived as never,
           access: checked.get(req)?.access ?? {},
           files: Array.isArray(files) ? files : files ? Object.values(files).flat() : undefined,
-          rawBody: impl.rawBody && Buffer.isBuffer(req.body) ? req.body : undefined,
           ip: req.ip,
           userAgent: req.get('user-agent') },
         reply,
@@ -965,14 +1003,19 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
   if (requestContractOf(contract) && !encryption) {
     throw new Error(`[api] ${contract.key} has encrypted fields but its controller sets no \`encryption\``);
   }
+  if (impl.keepRawBody && (impl.rawBody || impl.bodyLimit)) {
+    throw new Error(`[api] ${contract.key}: keepRawBody parses the body itself; it cannot be combined with rawBody or bodyLimit`);
+  }
   const handlers: RequestHandler[] = [
     // Every step after this one (and what it calls) counts its metrics under this route.
     (_req, _res, next) => runWithRoute(contract.key, () => next()),
     throughGate(contract),
     ...(behindTransitProxy(contract.path, auth) ? [requireTransitProxyIngress] : []),
     ...(impl.rawBody
-      ? [express.raw({ type: () => true, limit: impl.rawBody.limit ?? '10mb' })]
-      : impl.bodyLimit
+      ? rawBodyParser(impl.rawBody.limit ?? '10mb')
+      : impl.keepRawBody
+        ? keepRawBodyParser(impl.keepRawBody)
+        : impl.bodyLimit
         ? [express.json({ limit: impl.bodyLimit }), express.urlencoded({ extended: true, limit: impl.bodyLimit })]
         : parseBody),
     // Before encryptedRoute's transformResponse, as it was before every route in app.ts.
@@ -1129,7 +1172,7 @@ async function callTypedRoute(
   if (impl.auth !== 'session' && impl.auth !== 'public') {
     throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
   }
-  if (impl.rawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
+  if (impl.rawBody || impl.keepRawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
   if (impl.workspaceScoped) inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)(req, undefined as never, () => undefined);
 
   const parts = checkRequest(contract, raw, impl.invalidRequest);
@@ -1144,6 +1187,7 @@ async function callTypedRoute(
     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
     protocol: req.protocol,
     transitCaller: transitCaller(req),
+    rawBody: undefined,
   };
   const access = impl.checks ? await runChecks(impl.checks, input) : {};
   const { reply, state } = newReply(contract);
@@ -1291,6 +1335,7 @@ function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: G
     upload: options.upload,
     rateLimit: options.rateLimit,
     rawBody: options.rawBody,
+    keepRawBody: options.keepRawBody,
     bodyLimit: options.bodyLimit,
     encryption: options.encryption,
     encryptAnswer: options.encryptAnswer,

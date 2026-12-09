@@ -9,9 +9,6 @@ import { authMiddleware } from '@/middleware/auth';
 import { backfillMountGuard } from '@/middleware/backfillAdminAuth';
 import { DatabaseClient } from '@/database/client';
 import { CommonDatabaseClient } from '@/database/commonClient';
-// Disabled (LLM)
-// import toolRoutes from '@/routes/tools';
-// import agentToolsMappingRoutes from '@/routes/agent-tools-mappings';
 import userManagementRoutes from '@/routes/userManagement';
 // Disabled (Secrets vault) — re-enable together with the route mount below.
 // import secretsVaultRoutes from '@/routes/secretsVault';
@@ -25,7 +22,6 @@ import { websocketService } from '@/services/websocketService';
 import { redisService } from '@/services/redisService';
 import { superpositionClient } from '@/services/superpositionClient';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
-import { externalSourceSyncRoutes } from '@/integrations';
 import googleAuthRoutes from '@/integrations/routes/google-auth';
 // Side-effect import: boots the self-serve Slack migration workers when RUN_SLACK_MIGRATION_WORKERS
 // is set (previously pulled in via the now-removed /api/migration router).
@@ -49,17 +45,12 @@ import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 // Disabled (LLM)
 // import adminBackfillRoutes from '@/routes/adminBackfill';
 import canvasRoutes from '@/routes/canvas';
-import { dashboardRouter } from '@/routes/dashboard';
-import unifiedBotRoutes from '@/routes/unifiedBotRoutes';
 import { registerDeskEmailTags } from '@/tags';
 import { tagGenerationPipeline } from '@/tags/pipeline';
-import { automationRoutes, initializeAutomations } from '@/automations';
+import { initializeAutomations } from '@/automations';
 // Disabled (LLM)
 // import mettleTeamMembersRoutes from '@/routes/mettleTeamMembersRoutes';
 // Disabled (LLM)
-// import teamIntelligenceDashboardRoutes from '@/routes/teamIntelligenceDashboard';
-// import teamIntelligenceTeamDashboardRoutes from '@/routes/teamIntelligenceTeamDashboard';
-// import teamIntelligenceUserDashboardRoutes from '@/routes/teamIntelligenceUserDashboard';
 import memoryRoutes from '@/routes/memory';
 import { initializeBotRegistry } from '@/bots/registry';
 import { unifiedBotUserService, botCatalog } from '@/bots/unified/index.js';
@@ -127,9 +118,7 @@ export class App {
   private initializeRoutes(): void {
     // Public routes (no ACL protection)
 
-    // External source sync routes (body parsing handled in route file)
-    //Don't add any middleware here, add in api/external-source-sync.ts file otherwise API will not work.
-    this.app.use('/api/external-source-sync', externalSourceSyncRoutes);
+    // /api/external-source-sync is typed (api.externalSourceSync).
 
     // Google OAuth routes (public - no auth required)
     this.app.use('/api/integrations/google', googleAuthRoutes);
@@ -162,12 +151,6 @@ export class App {
     // Disabled (LLM)
     // this.app.use('/api/mettle/team-members', authMiddleware.authenticate, mettleTeamMembersRoutes);
 
-    // Team intelligence dashboard routes (JWT auth - called by dashboard)
-    // Disabled (LLM)
-    // this.app.use('/api/team-intelligence-dashboard/org', authMiddleware.authenticate, aclMiddleware.checkAccess, teamIntelligenceDashboardRoutes);
-    // this.app.use('/api/team-intelligence-dashboard/team', authMiddleware.authenticate, aclMiddleware.checkAccess, teamIntelligenceTeamDashboardRoutes);
-    // this.app.use('/api/team-intelligence-dashboard/user', authMiddleware.authenticate, aclMiddleware.checkAccess, teamIntelligenceUserDashboardRoutes);
-
     // Mettle employee details route (JWT auth - fetch employee information)
 
     // External call lobby — PUBLIC, no auth middleware
@@ -198,18 +181,9 @@ export class App {
 
     // Apply general rate limiter to all API routes from this point onward
     // /api/join-requests and the legacy /api/community join request paths are typed (api/join-requests).
-    this.app.use('/api/bots', unifiedBotRoutes); // Unified bot framework routes
 
     // /api/tickets is typed (api.tickets): the route ACL is each controller's access check.
     this.app.use('/api/workflows-v2', authMiddleware.authenticate, workflowsRouter);
-    // Disabled (LLM)
-    // this.app.use('/api/tools', authMiddleware.authenticate, aclMiddleware.checkAccess, toolRoutes);
-    // this.app.use(
-    //   '/api/agent-tools-mappings',
-    //   authMiddleware.authenticate,
-    //   aclMiddleware.checkAccess,
-    //   agentToolsMappingRoutes
-    // );
 
     // Chat routes (auth only, no ACL for now)
 
@@ -274,7 +248,6 @@ export class App {
     // Canvas file upload routes (auth required)
     this.app.use('/api/canvas', authMiddleware.authenticate, canvasRoutes);
 
-    this.app.use('/api/dashboard', authMiddleware.authenticate, dashboardRouter);
 
 
     // Summarization routes (auth required, uses JAF agent)
@@ -288,8 +261,6 @@ export class App {
 
 
 
-    // Automations routes (auth required, no ACL — matches /api/calls)
-    this.app.use('/api/automations', authMiddleware.authenticate, automationRoutes);
 
     // /api/form-field-values and /api/office-conversion/pdf are typed (api.formFieldValues, api.officeConversion).
 
