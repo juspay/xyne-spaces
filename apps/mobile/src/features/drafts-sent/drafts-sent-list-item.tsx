@@ -2,7 +2,7 @@ import { useSelector } from '@xstate/react';
 import { AlarmClock, Clock, Pencil, SendHorizontal, Sparkles, Trash2 } from 'lucide-react-native';
 import { type ReactElement, useCallback, useMemo } from 'react';
 import { Alert, Pressable, Text, View, type GestureResponderEvent } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import { useCSSVariable } from 'uniwind';
 
 import Avatar from '@/src/components/ui/avatar';
@@ -10,6 +10,7 @@ import { ListRowPressable } from '@/src/components/ui/list-row-pressable';
 import { ListRowDivider } from '@/src/components/ui/settings-list';
 import { PresenceDot } from '@/src/components/ui/presence-dot';
 import { normalizeScopeType } from '@/src/features/bookmarks/bookmark-utils';
+import { useConversationUi } from '@/src/features/conversation/flag';
 import { setDraft } from '@/src/components/input-composer/utils/drafts';
 import { composerHtmlToPlainText } from '@/src/components/input-composer/utils/conversation-input.utils';
 import { getChannelDisplayName } from '@/src/hooks/useChannels';
@@ -35,7 +36,11 @@ import {
 } from './drafts-sent-utils';
 import { twinDraftPreview, type TwinReplyDraftView } from './twin-draft-utils';
 import { setTwinDraftOpenSelection } from './twin-draft-open';
-import { executeDraftsSentChatOpen, twinDraftOpenMessageId } from './drafts-sent-open';
+import {
+  executeDraftsSentChatOpen,
+  getDraftsSentChatOpenMode,
+  twinDraftOpenMessageId,
+} from './drafts-sent-open';
 
 const DIVIDER_INSET = 72;
 
@@ -76,6 +81,8 @@ export const DraftsSentListItem = ({
   onEditScheduled,
 }: DraftsSentListItemProps): ReactElement => {
   const router = useRouter();
+  const navigation = useNavigation();
+  const conversationUi = useConversationUi();
   const foregroundColor = useCSSVariable('--color-foreground') as string;
   const { accentSoft } = useBubbleAccent();
   const users = useSelector(stateMachineActor, state => state.context.users);
@@ -181,15 +188,19 @@ export const DraftsSentListItem = ({
       tab === 'sent' && sent ? isSentThreadReply(sent) : tab === 'twin' ? true : !!conversationId;
     const targetMessageId =
       tab === 'twin' ? twinDraftOpenMessageId(twin) : tab === 'sent' ? sent?.messageId : undefined;
-    executeDraftsSentChatOpen(router, {
-      channelId,
-      conversationId,
-      isThreadReply,
-      ...(targetMessageId ? { messageId: targetMessageId } : {}),
-      ...(scopeType ? { scopeType } : {}),
-      openStartedAtMs: Date.now(),
-    });
-  }, [channelId, conversationId, draft, router, scopeType, sent, tab, twin]);
+    executeDraftsSentChatOpen(
+      router,
+      {
+        channelId,
+        conversationId,
+        isThreadReply,
+        ...(targetMessageId ? { messageId: targetMessageId } : {}),
+        ...(scopeType ? { scopeType } : {}),
+        openStartedAtMs: Date.now(),
+      },
+      { mode: getDraftsSentChatOpenMode(navigation.getState()?.routes, conversationUi) },
+    );
+  }, [channelId, conversationId, conversationUi, draft, navigation, router, scopeType, sent, tab, twin]);
 
   const handleSendDraft = useCallback(
     (event: GestureResponderEvent): void => {

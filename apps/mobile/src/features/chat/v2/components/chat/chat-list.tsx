@@ -12,7 +12,17 @@ import {
   useRef,
   useState,
 } from 'react';
-import { AppState, Pressable, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import {
+  AppState,
+  Platform,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ViewStyle,
+} from 'react-native';
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
@@ -35,17 +45,22 @@ import {
 } from '@/src/features/chat/v2/components/conversation-composer';
 import {
   ChatMessageListRow,
+  ChatTargetHighlightProvider,
   createRowPresentationStore,
   hasHydratableMedia,
   type RowPresentationStore,
 } from '@/src/features/chat/v2/components/chat/chat-message-list-row';
 import { toSharedMessagesOptions } from '@/src/features/chat/messagesOptions.types';
+import type {
+  ChatMessageRun,
+  ChatRowRenderers,
+} from '@/src/features/chat/v2/components/chat/chat-renderers';
 import { RowEntranceController } from '@/src/features/chat/v2/components/chat/chat-row-entrance-controller';
 import { useChatRenderTokens } from '@/src/features/chat/v2/components/chat/chat-render-tokens';
 import {
   findTargetRowIndex,
   getChatListEstimatedItemSize,
-  getChatRowFixedSize,
+  resolveFixedItemSize,
   hasLoadedTimestampBoundaryCoverage,
   hasUnreadEligibleMessageAfter,
   useChatListRows,
@@ -56,6 +71,7 @@ import {
   ANCHOR_MESSAGE_VIEW_POSITION,
   ANCHOR_TOP_GAP,
   areChatRowsEqual,
+  cachedChatGroupKey,
   CHAT_OPEN_STABLE_WINDOW_MS,
   CHAT_OPEN_SYNC_TIMEOUT_MS,
   CONTENT_EXPANSION_ANCHOR_RELEASE_MS,
@@ -93,6 +109,9 @@ import {
   resolveAnchorLandingPass,
   shouldSkipChatListRestoreForLocalSend,
   shouldFollowChatListTail,
+  stableChatMessageRun,
+  withChatRowNeighbours,
+  type ChatListRow,
   shouldSuspendVisibleContentAnchoringForTailOpen,
   areChatViewportAnchorsEqual,
   getLatestPendingSend,
@@ -173,6 +192,8 @@ const EMPTY_SEED_ROWS: ReturnType<typeof getChannelSnapshot> = [];
 // the first bottom-aligned allocation equally narrow so opening a chat does not
 // synchronously mount an extra 250 px of message rows.
 const CHAT_LIST_DRAW_DISTANCE = 50;
+/** Longest the skeleton waits for the list's first paint before it gives way anyway. */
+const FIRST_PAINT_SKELETON_MAX_MS = 1500;
 const INITIAL_LIST_LOAD_FALLBACK_MS = 1500;
 
 type ChatOpenCycleState = {
@@ -247,6 +268,8 @@ export type ChatListHandle = {
   getReadCursorConversationId: () => string | undefined;
   scrollToBottom: () => void;
   scrollToEnd: (params?: { animated?: boolean }) => Promise<void>;
+  /** Whether the list rests at its newest messages, within the distance it keeps its tail from. */
+  isAtEnd: () => boolean;
   hasPaintedConversation: (conversationId: string) => boolean;
   registerLocalSend: (conversationId: string) => void;
 };
@@ -273,9 +296,22 @@ type ChatListProps = {
   composerGeometry: ChatComposerGeometry;
   freeze?: SharedValue<boolean> | undefined;
   keyboardOffset?: number | undefined;
+  /**
+   * Room above the first message for a header floating over the list: the
+   * messages start below it and scroll under it, and an anchored row lands below it.
+   */
+  contentTopInset?: number | undefined;
+  /** Optional replacements for the message, date and unread-divider rows. */
+  renderers?: ChatRowRenderers | undefined;
   onMessagePress: (conversation: ConversationItem, paintRow: ChatPaintRow) => void;
   onMessageLongPress: (conversation: ConversationItem) => void;
   onScrolledUpChange?: ((isScrolledUp: boolean) => void) | undefined;
+  /**
+   * True while the user drags past the newest message with nothing newer to
+   * load (iOS rubber-band; Android, at the end while dragging); false on release.
+   * Called only when the value flips. Unset, the scroll handlers are the plain ones.
+   */
+  onDragPastNewestChange?: ((isPast: boolean) => void) | undefined;
   onFirstLayout?: (() => void) | undefined;
   onInitialLoadComplete?: (() => void) | undefined;
   onInitialLoadStateChange?: ((state: ChatInitialLoadState) => void) | undefined;
@@ -284,6 +320,10 @@ type ChatListProps = {
 };
 
 export type ChatInitialLoadState = 'loading' | 'ready' | 'error';
+
+// A custom row's open estimate reads only the newest rows: the ones a tail open paints first.
+const OPEN_ESTIMATE_TAIL_ROWS = 20;
+const NO_RUNS: ReadonlyMap<string, ChatMessageRun> = new Map();
 
 const getRowPromotionPassKey = ({
   window,
@@ -349,9 +389,12 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     composerGeometry,
     freeze,
     keyboardOffset,
+    contentTopInset = 0,
+    renderers,
     onMessagePress,
     onMessageLongPress,
     onScrolledUpChange,
+    onDragPastNewestChange,
     onFirstLayout,
     onInitialLoadComplete,
     onInitialLoadStateChange,
@@ -402,6 +445,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   // Re-anchoring within a channel must retain measured row sizes; a channel switch
   // still gets a new list instance and cannot expose the previous channel's offset.
   const listInstanceKey = channelId;
+  const [paintedListInstanceKey, setPaintedListInstanceKey] = useState<string | null>(null);
   // Issuing the initial scroll and confirming measured visibility are different
   // transitions. The former prevents LegendList from re-applying an initial index;
   // the latter authorizes hydration re-anchors and landing telemetry.
@@ -963,18 +1007,20 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     paintRows,
     unreadBoundaryCursor,
   });
+  const estimateMessageHeight = renderers?.estimateMessageHeight;
   const estimatedItemSize = useMemo(() => {
     const cachedEstimate = estimatedItemSizeRef.current;
     if (cachedEstimate?.identityKey === openIdentityKey) return cachedEstimate.value;
     if (displayRows.length === 0) return 72;
 
     const estimate = getChatListEstimatedItemSize(
-      displayRows,
+      estimateMessageHeight ? displayRows.slice(-OPEN_ESTIMATE_TAIL_ROWS) : displayRows,
       estimateCharsPerLine(Math.max(120, windowWidth * 0.78 - 12)),
+      estimateMessageHeight,
     );
     estimatedItemSizeRef.current = { identityKey: openIdentityKey, value: estimate };
     return estimate;
-  }, [displayRows, openIdentityKey, windowWidth]);
+  }, [displayRows, estimateMessageHeight, openIdentityKey, windowWidth]);
 
   const handleFirstLayout = useCallback(() => {
     if (didMarkLayoutRef.current) return;
@@ -1042,18 +1088,28 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   const hasPaintedConversation = useCallback((conversationId: string): boolean => {
     return displayRowIndexesRef.current.byConversationId.has(conversationId);
   }, []);
+  // Read from the list, not the last scroll event: rows and the end space can
+  // grow without one (a room opened on its unread divider, say).
+  const isAtEnd = useCallback((): boolean => {
+    const state = listRef.current?.getState();
+    if (!state) return false;
+    const distanceFromBottom = state.contentLength - (state.scroll + state.scrollLength);
+    return distanceFromBottom <= NEAR_END_AUTO_SCROLL_THRESHOLD;
+  }, []);
   useImperativeHandle(
     ref,
     () => ({
       getReadCursorConversationId,
       scrollToBottom,
       scrollToEnd,
+      isAtEnd,
       hasPaintedConversation,
       registerLocalSend,
     }),
     [
       getReadCursorConversationId,
       hasPaintedConversation,
+      isAtEnd,
       registerLocalSend,
       scrollToBottom,
       scrollToEnd,
@@ -1193,7 +1249,14 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   // Hold them until an unread open has decided where to land.
   const isListRowsWithheld =
     shouldAnchorToUnreadBoundary && initialScrollMode === null && displayRows.length > 0;
-  const listRows = isListRowsWithheld ? EMPTY_CHAT_ROWS : displayRows;
+  // Only a custom MessageRow wants the row above, so the classic row never pays for this.
+  const hasCustomMessageRow = renderers?.MessageRow !== undefined;
+  const neighbourRows = useMemo<readonly ChatListRow[]>(
+    () =>
+      hasCustomMessageRow ? withChatRowNeighbours(displayRows, conversationsById) : displayRows,
+    [conversationsById, displayRows, hasCustomMessageRow],
+  );
+  const listRows = isListRowsWithheld ? EMPTY_CHAT_ROWS : neighbourRows;
   // Keep the shimmer up until the list reports it has loaded at its initial
   // position; LegendList places the divider itself and keeps it there. With no
   // rows there is nothing to place, so the regular empty/loading states apply.
@@ -1232,10 +1295,16 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     setLocalSendOwnsTail(false);
     void listRef.current?.scrollToIndex({
       index: unreadDividerRowIndex,
-      viewOffset: UNREAD_DIVIDER_TOP_OFFSET,
+      viewOffset: UNREAD_DIVIDER_TOP_OFFSET + contentTopInset,
       animated: false,
     });
-  }, [didListInitialLoadComplete, lateUnreadPlacement, openCycleState, unreadDividerRowIndex]);
+  }, [
+    contentTopInset,
+    didListInitialLoadComplete,
+    lateUnreadPlacement,
+    openCycleState,
+    unreadDividerRowIndex,
+  ]);
   const initialScrollIndex = useMemo(() => {
     if (displayRows.length === 0) return undefined;
     if (listInstanceLoadedRef.current) return undefined;
@@ -1246,10 +1315,14 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       };
     }
     if (hasUnreadInitialScrollTarget && initialScrollMode === 'unread') {
-      return { index: unreadDividerRowIndex, viewOffset: UNREAD_DIVIDER_TOP_OFFSET };
+      return {
+        index: unreadDividerRowIndex,
+        viewOffset: UNREAD_DIVIDER_TOP_OFFSET + contentTopInset,
+      };
     }
     return undefined;
   }, [
+    contentTopInset,
     displayRows,
     hasRequestedAnchor,
     hasUnreadInitialScrollTarget,
@@ -1345,8 +1418,8 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   // The resting composer is reserved as real content padding (see
   // ChatComposerGeometry); only growth beyond it arrives as a content inset.
   const listContentContainerStyle = useMemo<ViewStyle>(
-    () => ({ paddingBottom: composerMinimumHeight }),
-    [composerMinimumHeight],
+    () => ({ paddingTop: contentTopInset, paddingBottom: composerMinimumHeight }),
+    [composerMinimumHeight, contentTopInset],
   );
   // Overlays sit on top of the list rather than inside its content, so they
   // clear the reserved composer slot. Shimmer uses this too: skeletons stay in
@@ -1394,7 +1467,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
           state,
           key: dividerRow.id,
           index: unreadDividerRowIndex,
-          readableTop: 0,
+          readableTop: contentTopInset,
           readableBottom: state.scrollLength - composerTotalHeight.value,
         });
       if (!wasDividerSeen && (trigger === 'scroll' || trigger === 'reveal')) return;
@@ -2186,6 +2259,61 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     setViewportAnchorFromVisibleTail,
   ]);
 
+  // Only built into the list when `onDragPastNewestChange` is set, so every
+  // other caller keeps the plain scroll handlers.
+  const dragPastNewestRef = useRef({ dragging: false, isPast: false, beginOffsetY: 0 });
+  const reportDragPastNewest = useCallback(
+    (event?: NativeSyntheticEvent<NativeScrollEvent>): void => {
+      if (!onDragPastNewestChange) return;
+      const drag = dragPastNewestRef.current;
+      let isPast = false;
+      if (drag.dragging && !hasMoreAfter && event) {
+        const { contentOffset, layoutMeasurement, contentSize, contentInset } = event.nativeEvent;
+        // contentSize already holds the reserved composer padding; the inset is the keyboard and composer growth.
+        const pastEnd =
+          contentOffset.y +
+          layoutMeasurement.height -
+          contentSize.height -
+          (contentInset?.bottom ?? 0);
+        // Android does not bounce, so being at the end while dragging is as far as it
+        // goes; only a drag that has not moved back toward older messages counts.
+        isPast =
+          Platform.OS === 'ios'
+            ? pastEnd > 1
+            : pastEnd >= -1 && contentOffset.y >= drag.beginOffsetY;
+      }
+      if (isPast === drag.isPast) return;
+      drag.isPast = isPast;
+      onDragPastNewestChange(isPast);
+    },
+    [hasMoreAfter, onDragPastNewestChange],
+  );
+  const handleDragTrackedScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+      reportDragPastNewest(event);
+      onScroll();
+    },
+    [onScroll, reportDragPastNewest],
+  );
+  const handleDragTrackedBeginDrag = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+      const drag = dragPastNewestRef.current;
+      drag.dragging = true;
+      // Android has no overscroll to read, so the drag's direction decides, and
+      // that is only known from the scroll events after this one.
+      if (Platform.OS === 'ios') reportDragPastNewest(event);
+      else drag.beginOffsetY = event.nativeEvent.contentOffset.y;
+      handleScrollBeginDrag();
+    },
+    [handleScrollBeginDrag, reportDragPastNewest],
+  );
+  const handleDragTrackedSettled = useCallback((): void => {
+    dragPastNewestRef.current.dragging = false;
+    reportDragPastNewest();
+    handleScrollSettled();
+  }, [handleScrollSettled, reportDragPastNewest]);
+  const tracksDragPastNewest = onDragPastNewestChange !== undefined;
+
   const markInitialLoadComplete = useCallback((): void => {
     if (notifiedInitialLoadIdentityRef.current === openIdentityKey) return;
     const wasListInstanceLoaded = listInstanceLoadedRef.current;
@@ -2197,7 +2325,12 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     setLoadedListIdentityKey(openIdentityKey);
     onInitialLoadComplete?.();
   }, [onInitialLoadComplete, openIdentityKey, shouldAnchorToUnreadBoundary]);
+  const shouldSkeletonUntilFirstPaint = Boolean(renderers?.skeletonUntilFirstPaint);
   const handleListLoad = useCallback((): void => {
+    // The list loads once per instance, even when that load came while it was
+    // still empty; rows that arrive later show without another one, so the
+    // first-paint skeleton lifts on this event either way.
+    if (shouldSkeletonUntilFirstPaint) setPaintedListInstanceKey(listInstanceKey);
     // The list is intentionally mounted before it has rows. Its empty-data
     // load event is not the chat's first usable paint.
     if (isListRowsWithheld || (displayRows.length === 0 && openPhase !== 'liveFresh')) return;
@@ -2210,10 +2343,12 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     displayRows.length,
     isListRowsWithheld,
     isRichRenderingEnabled,
+    listInstanceKey,
     markInitialLoadComplete,
     openPhase,
     promoteVisibleRows,
     confirmInitialAnchorPlacement,
+    shouldSkeletonUntilFirstPaint,
     targetRowIndex,
     usesInitialAnchorPlacement,
   ]);
@@ -2258,12 +2393,65 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     ],
   );
 
+  const dateRowHeight = renderers?.dateRowHeight;
+  const unreadDividerHeight = renderers?.unreadDividerHeight;
+  const getFixedItemSize = useMemo(
+    () => resolveFixedItemSize({ dateRowHeight, unreadDividerHeight }),
+    [dateRowHeight, unreadDividerHeight],
+  );
+
+  const groupKey = hasCustomMessageRow ? renderers?.groupKey : undefined;
+  const runByRowId = useMemo(() => {
+    if (!groupKey) return NO_RUNS;
+    const byId = new Map<string, ChatMessageRun>();
+    let ids: string[] = [];
+    let members: ChatMessageRun['members'][number][] = [];
+    let runKey: string | null = null;
+    // One step past the end closes the last run.
+    for (let index = 0; index <= displayRows.length; index += 1) {
+      const row = displayRows[index];
+      const conversation =
+        row?.type === 'message' ? conversationsById.get(row.paint.conversationId) : undefined;
+      const key =
+        row?.type === 'message' ? cachedChatGroupKey(groupKey, row.paint, conversation) : null;
+      if (key === null || key !== runKey) {
+        const run = members;
+        // A run left as it was keeps its objects, so its rows keep their props.
+        if (run.length > 1)
+          ids.forEach((id, position) => {
+            const paint = run[position]?.paint;
+            if (paint) byId.set(id, stableChatMessageRun(paint, run, position));
+          });
+        ids = [];
+        members = [];
+      }
+      runKey = key;
+      if (row?.type === 'message' && key !== null) {
+        ids.push(row.id);
+        members.push({ paint: row.paint, conversation });
+      }
+    }
+    return byId;
+  }, [conversationsById, displayRows, groupKey]);
+  // LegendList re-renders a row only when its item or extraData changes, and a
+  // run's head keeps its item when a member joins or leaves, so the runs' shape is extraData.
+  const runsShape = useMemo(
+    () =>
+      groupKey
+        ? [...runByRowId]
+            .flatMap(([id, run]) => (run.index === 0 ? [`${id}:${run.members.length}`] : []))
+            .join()
+        : undefined,
+    [groupKey, runByRowId],
+  );
+
   const renderRow = useCallback(
-    ({ item }: { item: ChatRow }): ReactElement => {
+    ({ item }: { item: ChatListRow }): ReactElement => {
       if (item.type === 'date') {
         const dateText = formatDatePill(item.date);
+        const DateRowComponent = renderers?.DateRow ?? DatePill;
         return (
-          <DatePill
+          <DateRowComponent
             dateText={dateText}
             onLayout={layout =>
               recordDateSeparatorLayout('channel-inline', item.id, item.date, dateText, layout)
@@ -2272,17 +2460,27 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
         );
       }
       if (item.type === 'unread-divider') {
-        return <UnreadMessagesDivider />;
+        const UnreadDividerComponent = renderers?.UnreadDivider ?? UnreadMessagesDivider;
+        return <UnreadDividerComponent />;
       }
       const animateEntrance = rowEntranceController.getPending().has(item.id);
+      const MessageRowComponent = renderers?.MessageRow ?? ChatMessageListRow;
       return (
-        <ChatMessageListRow
+        <MessageRowComponent
           item={item}
           animateEntrance={animateEntrance}
           {...(channelType !== undefined ? { channelType } : {})}
           {...(targetConversationId !== undefined ? { targetConversationId } : {})}
           currentUser={currentUser}
           conversation={conversationsById.get(item.paint.conversationId)}
+          {...(hasCustomMessageRow
+            ? {
+                // The objects the row's grouping was last read from while it reads the same (see `chatRowNeighbour`).
+                previousPaint: item.neighbour?.paint,
+                previousConversation: item.neighbour?.conversation,
+                run: runByRowId.get(item.id),
+              }
+            : {})}
           presentationStore={rowPresentationStore}
           handleTargetRowReady={handleTargetRowReady}
           isRichRenderingEnabled={isRichRenderingEnabled}
@@ -2308,7 +2506,10 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       onMessagePress,
       onMessageLongPress,
       handleTargetRowReady,
+      hasCustomMessageRow,
       recordDateSeparatorLayout,
+      runByRowId,
+      renderers,
       targetConversationId,
     ],
   );
@@ -2428,6 +2629,21 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     return (): void => clearTimeout(timer);
   }, [markInitialLoadComplete, openIdentityKey, shouldUseInitialLoadFallback]);
   const isOpenSurfaceRevealed = revealedChatListIdentityKey === openIdentityKey;
+  // Visual only: unlike the open placeholder it holds no composer and reports nothing.
+  const isAwaitingFirstPaint =
+    shouldSkeletonUntilFirstPaint &&
+    displayRows.length > 0 &&
+    !didUserScroll &&
+    paintedListInstanceKey !== listInstanceKey;
+  useEffect(() => {
+    if (!isAwaitingFirstPaint) return;
+    const timer = setTimeout(
+      () => setPaintedListInstanceKey(listInstanceKey),
+      FIRST_PAINT_SKELETON_MAX_MS,
+    );
+    return (): void => clearTimeout(timer);
+  }, [isAwaitingFirstPaint, listInstanceKey]);
+
   const shouldShowOpenPlaceholder =
     !isOpenSurfaceRevealed &&
     !isRouteAnchorUnavailable &&
@@ -2571,6 +2787,10 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     pendingEntranceCommitTickRef.current = null;
   }, [rowEntranceController, rowEntranceTick]);
 
+  const FloatingDateComponent = renderers?.FloatingDate ?? DatePill;
+  const SkeletonComponent = renderers?.Skeleton ?? ConversationSkeleton;
+  const ListNotice = renderers?.ListNotice;
+  const ListEmpty = renderers?.ListEmpty;
   const keyboardAwareList = (
     <KeyboardAwareLegendList
       ref={listRef}
@@ -2581,26 +2801,27 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       contentInsetAdjustmentBehavior='never'
       contentInsetEndAdjustment={composerGeometry.extraHeight}
       data={listRows}
-      drawDistance={CHAT_LIST_DRAW_DISTANCE}
+      drawDistance={renderers?.listDrawDistance ?? CHAT_LIST_DRAW_DISTANCE}
       {...(freeze ? { freeze } : {})}
       key={listInstanceKey}
       recycleItems
       estimatedItemSize={estimatedItemSize}
-      getFixedItemSize={getChatRowFixedSize}
+      getFixedItemSize={getFixedItemSize}
       getItemType={getChatRowItemType}
       initialScrollAtEnd={shouldUseInitialScrollAtEnd}
       {...(shouldExposeInitialScrollIndex ? { initialScrollIndex } : {})}
       itemsAreEqual={areChatRowsEqual}
+      {...(runsShape === undefined ? {} : { extraData: runsShape })}
       keyboardShouldPersistTaps={CHAT_KEYBOARD_SHOULD_PERSIST_TAPS}
       keyExtractor={keyExtractChatRow}
       maintainScrollAtEnd={maintainScrollAtEnd}
       maintainVisibleContentPosition={maintainVisibleContentPosition}
       onItemSizeChanged={handleItemSizeChanged}
       onLoad={handleListLoad}
-      onScroll={onScroll}
-      onScrollBeginDrag={handleScrollBeginDrag}
-      onScrollEndDrag={handleScrollSettled}
-      onMomentumScrollEnd={handleScrollSettled}
+      onScroll={tracksDragPastNewest ? handleDragTrackedScroll : onScroll}
+      onScrollBeginDrag={tracksDragPastNewest ? handleDragTrackedBeginDrag : handleScrollBeginDrag}
+      onScrollEndDrag={tracksDragPastNewest ? handleDragTrackedSettled : handleScrollSettled}
+      onMomentumScrollEnd={tracksDragPastNewest ? handleDragTrackedSettled : handleScrollSettled}
       scrollEventThrottle={SCROLL_EVENT_THROTTLE_MS}
       onStartReached={onStartReached}
       onStartReachedThreshold={1.5}
@@ -2611,8 +2832,18 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       style={LIST_FLEX_STYLE}
     />
   );
+  // Renderers are fixed for a mount, so the provider is there from the start or never.
+  const TargetHighlight = renderers?.TargetHighlight;
   const chatList = (
-    <ChatRenderProvider value={chatRenderTokens}>{keyboardAwareList}</ChatRenderProvider>
+    <ChatRenderProvider value={chatRenderTokens}>
+      {TargetHighlight ? (
+        <ChatTargetHighlightProvider value={TargetHighlight}>
+          {keyboardAwareList}
+        </ChatTargetHighlightProvider>
+      ) : (
+        keyboardAwareList
+      )}
+    </ChatRenderProvider>
   );
 
   return (
@@ -2625,19 +2856,29 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
             className='absolute inset-0 items-center justify-center gap-3 px-8'
             style={composerErrorOverlayStyle}
           >
-            <Text className='text-center text-base font-medium text-foreground'>
-              Couldn&apos;t load messages
-            </Text>
-            <Text className='text-center text-sm text-muted-foreground'>
-              Check your connection and try again.
-            </Text>
-            <Pressable
-              accessibilityRole='button'
-              className='rounded-full bg-primary px-5 py-2.5'
-              onPress={retryInitialLoad}
-            >
-              <Text className='font-medium text-primary-foreground'>Try again</Text>
-            </Pressable>
+            {ListNotice ? (
+              <ListNotice
+                title="Couldn't load messages"
+                detail='Check your connection and try again.'
+                onRetry={retryInitialLoad}
+              />
+            ) : (
+              <>
+                <Text className='text-center text-base font-medium text-foreground'>
+                  Couldn&apos;t load messages
+                </Text>
+                <Text className='text-center text-sm text-muted-foreground'>
+                  Check your connection and try again.
+                </Text>
+                <Pressable
+                  accessibilityRole='button'
+                  className='rounded-full bg-primary px-5 py-2.5'
+                  onPress={retryInitialLoad}
+                >
+                  <Text className='font-medium text-primary-foreground'>Try again</Text>
+                </Pressable>
+              </>
+            )}
           </Animated.View>
         ) : null}
 
@@ -2647,9 +2888,17 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
             className='absolute inset-0 items-center justify-center px-6'
             style={composerErrorOverlayStyle}
           >
-            <Text className='text-center text-base font-medium text-foreground'>
-              {messageId ? 'This message is unavailable.' : 'This conversation is unavailable.'}
-            </Text>
+            {ListNotice ? (
+              <ListNotice
+                title={
+                  messageId ? 'This message is unavailable.' : 'This conversation is unavailable.'
+                }
+              />
+            ) : (
+              <Text className='text-center text-base font-medium text-foreground'>
+                {messageId ? 'This message is unavailable.' : 'This conversation is unavailable.'}
+              </Text>
+            )}
           </Animated.View>
         ) : null}
 
@@ -2659,13 +2908,31 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
             className='absolute inset-0 items-center justify-center px-6'
             style={composerErrorOverlayStyle}
           >
-            <Text className='text-center text-base font-medium text-foreground'>
-              Couldn&apos;t position this message.
-            </Text>
+            {ListNotice ? (
+              <ListNotice title="Couldn't position this message." />
+            ) : (
+              <Text className='text-center text-base font-medium text-foreground'>
+                Couldn&apos;t position this message.
+              </Text>
+            )}
           </Animated.View>
         ) : null}
 
-        {shouldShowOpenPlaceholder ? (
+        {ListEmpty &&
+        initialLoadState === 'ready' &&
+        displayRows.length === 0 &&
+        !isRouteAnchorUnavailable &&
+        !isRouteAnchorPlacementUnavailable ? (
+          <Animated.View
+            pointerEvents='none'
+            className='absolute inset-0 items-center justify-center px-8'
+            style={composerErrorOverlayStyle}
+          >
+            <ListEmpty surface='channel' />
+          </Animated.View>
+        ) : null}
+
+        {shouldShowOpenPlaceholder || isAwaitingFirstPaint ? (
           <Animated.View
             pointerEvents='none'
             style={[
@@ -2683,7 +2950,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
             ]}
           >
             {OPEN_PLACEHOLDER_ROW_KEYS.map(key => (
-              <ConversationSkeleton key={key} />
+              <SkeletonComponent key={key} />
             ))}
           </Animated.View>
         ) : null}
@@ -2696,13 +2963,13 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
                 position: 'absolute',
                 left: 0,
                 right: 0,
-                top: 0,
+                top: contentTopInset,
                 zIndex: 10,
               },
               pillAnimatedStyle,
             ]}
           >
-            <DatePill
+            <FloatingDateComponent
               dateText={floatingDateText}
               onLayout={layout =>
                 recordDateSeparatorLayout(

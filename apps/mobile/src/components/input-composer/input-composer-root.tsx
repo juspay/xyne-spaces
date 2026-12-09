@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { EnrichedTextInputInstance, OnChangeStateEvent } from 'react-native-enriched';
+import type { EnrichedTextInputInstance, OnChangeStateEvent } from 'react-native-enriched-html';
 import { useZeroOfflineState } from '@xyne/shared/hooks';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -46,6 +46,7 @@ import {
 } from './utils/insert-composer-emoji';
 import { transformComposerCustomEmojiHtmlForSend } from '@/src/utils/customEmoji';
 import { useLatestRef } from './utils/use-latest-ref';
+import { NATIVE_EMPTY_ECHO_GRACE_MS, shouldDeferEmptyReport } from './utils/native-empty-echo';
 import { getDraft } from './utils/drafts';
 import {
   composerNativeSetValue,
@@ -80,8 +81,10 @@ const RootComponent = ({
   editingMessage = null,
   onCancelEdit,
   attachments: externalAttachments,
+  paintDraftOnMount = false,
 }: ChatInputRootProps): ReactElement => {
-  const zero = useZero();
+  // `useZero` returns a new proxy each render; through a ref, confirmSchedule keeps its identity.
+  const zeroRef = useLatestRef(useZero());
   const { isOffline } = useZeroOfflineState();
   const isOfflineRef = useLatestRef(isOffline);
   const draftId = threadId ? `${conversationId}:${threadId}` : conversationId;
@@ -119,6 +122,29 @@ const RootComponent = ({
   // Once onChangeText (or any setText) asserts a value — including empty —
   // that plain text is authoritative. Stale HTML must not re-enable send.
   const plainTextSyncedRef = useRef(false);
+  // Pinned for the mount: Root remounts for each draft and each edit session,
+  // and switching these paths mid-session would strand a deferred report.
+  const [paintsDraft] = useState(paintDraftOnMount);
+  // The draft the field opens with, so its first frame shows it instead of the
+  // placeholder beside a Send that already counts it. An edit has its own.
+  const [draftDefaultValue] = useState(() =>
+    paintsDraft && !editInitialContent
+      ? composerNativeSetValue(textRef.current, htmlRef.current)
+      : '',
+  );
+  // When we last wrote non-empty text into the field, for the empty-echo guard
+  // (`paintsDraft` only). The mount's defaultValue counts as a write.
+  const lastNativeWriteAtRef = useRef(
+    paintsDraft && (draftDefaultValue.length > 0 || editInitialContent) ? Date.now() : 0,
+  );
+  const pendingEmptyTextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Drops a deferred empty report; true when one was waiting. */
+  const cancelPendingEmptyText = useCallback((): boolean => {
+    if (pendingEmptyTextTimerRef.current === null) return false;
+    clearTimeout(pendingEmptyTextTimerRef.current);
+    pendingEmptyTextTimerRef.current = null;
+    return true;
+  }, []);
 
   const [attachments, setAttachmentsState] = useState<ComposerAttachment[]>(initialAttachments);
   const isSendingRef = useRef(false);
@@ -169,6 +195,7 @@ const RootComponent = ({
     selectionRef.current = next;
     setSelectionValue(next);
   }, []);
+  const getSelection = useCallback((): ChatInputSelection | null => selectionRef.current, []);
 
   const inputRef = useRef<EnrichedTextInputInstance | null>(null);
   const isInputFocusedRef = useRef(false);
@@ -209,13 +236,23 @@ const RootComponent = ({
     );
   }, [attachmentsRef, isMutatingAttachmentsRef, isSendingRef]);
 
-  const syncInputValue = useCallback((value: string): void => {
-    queueMicrotask(() => {
-      inputRef.current?.setValue(value);
-    });
-  }, []);
+  const syncInputValue = useCallback(
+    (value: string): void => {
+      // A new value supersedes an empty report still waiting from the last one.
+      cancelPendingEmptyText();
+      if (paintsDraft && value.length > 0) lastNativeWriteAtRef.current = Date.now();
+      queueMicrotask(() => {
+        inputRef.current?.setValue(value);
+      });
+    },
+    [cancelPendingEmptyText, paintsDraft],
+  );
 
   const markComposerDraftDirtyRef = useRef(() => {});
+  // Stable, so the draft persister and every handler built on it keep their identity per keystroke.
+  const onUserEdit = useCallback((): void => {
+    markComposerDraftDirtyRef.current();
+  }, []);
 
   const { scheduleDraftPersist, flushDraftPersist, clearPersistedDraft } =
     useComposerDraftPersistence({
@@ -226,9 +263,7 @@ const RootComponent = ({
       textRef,
       htmlRef,
       attachmentsRef,
-      onUserEdit: () => {
-        markComposerDraftDirtyRef.current();
-      },
+      onUserEdit,
     });
 
   // --- Focus manager (deferred selection-then-focus after native setValue) ---
@@ -287,6 +322,7 @@ const RootComponent = ({
       nextHtml = '',
       options?: { skipInputSync?: boolean; skipAttachmentReset?: boolean },
     ): void => {
+      cancelPendingEmptyText();
       const nextSendable = resetComposerSendableText(nextText, nextHtml);
       textRef.current = nextSendable.text;
       htmlRef.current = nextSendable.html;
@@ -300,27 +336,61 @@ const RootComponent = ({
       }
       syncSendUi();
     },
-    [htmlRef, resetUiState, syncInputValue, syncSendUi],
+    [cancelPendingEmptyText, htmlRef, resetUiState, syncInputValue, syncSendUi],
   );
 
-  const setText = useCallback(
+  const commitText = useCallback(
     (next: string): void => {
-      // Native setValue often echoes `onChangeText('')` before the Twin body
-      // lands. Treating that as a real clear wipes sendable text and, if
-      // Twin-edit then drops, the next Send posts an empty/user draft.
-      if (
-        isTwinEditingRef.current &&
-        next.trim().length === 0 &&
-        composerHtmlToPlainText(htmlRef.current).trim().length > 0
-      ) {
-        return;
-      }
       textRef.current = next;
       plainTextSyncedRef.current = true;
       scheduleDraftPersist();
       syncSendUi();
     },
-    [htmlRef, scheduleDraftPersist, syncSendUi],
+    [scheduleDraftPersist, syncSendUi],
+  );
+
+  // Leaving drops a still-deferred empty report rather than committing it: it
+  // may be a native echo, and a missed clear is recoverable where a wiped
+  // draft is not. Only `paintsDraft` defers, so other composers never get here.
+  useEffect(
+    () => (): void => {
+      cancelPendingEmptyText();
+    },
+    [cancelPendingEmptyText],
+  );
+
+  const setText = useCallback(
+    (next: string): void => {
+      cancelPendingEmptyText();
+      // Native setValue often echoes `onChangeText('')` before the Twin body
+      // lands. Treating that as a real clear wipes sendable text and, if
+      // Twin-edit then drops, the next Send posts an empty/user draft.
+      const isTwinEcho = (): boolean =>
+        isTwinEditingRef.current && composerHtmlToPlainText(htmlRef.current).trim().length > 0;
+      if (next.trim().length === 0 && isTwinEcho()) {
+        return;
+      }
+      // The same echo as a draft is written in (see shouldDeferEmptyReport).
+      if (
+        paintsDraft &&
+        shouldDeferEmptyReport({
+          next,
+          currentText: textRef.current,
+          lastWriteAt: lastNativeWriteAtRef.current,
+          now: Date.now(),
+        })
+      ) {
+        pendingEmptyTextTimerRef.current = setTimeout(() => {
+          pendingEmptyTextTimerRef.current = null;
+          // Twin may have started writing its body while this waited.
+          if (isTwinEcho()) return;
+          commitText('');
+        }, NATIVE_EMPTY_ECHO_GRACE_MS);
+        return;
+      }
+      commitText(next);
+    },
+    [cancelPendingEmptyText, commitText, htmlRef, paintsDraft],
   );
 
   // --- Draft management ---
@@ -339,6 +409,8 @@ const RootComponent = ({
       syncInputValue,
       syncSendUi,
       resetComposerAndInput,
+      paintDraftOnMount: paintsDraft,
+      initialNativeValue: draftDefaultValue,
     });
   markComposerDraftDirtyRef.current = markComposerDraftDirty;
 
@@ -466,6 +538,10 @@ const RootComponent = ({
       return;
     }
 
+    // A clear still waiting out the echo grace counts now: Send must never post
+    // text the user just removed. An echo's text, if it was one, follows anyway.
+    if (cancelPendingEmptyText()) commitText('');
+
     const sendableState = currentSendableState();
     const uploadedAttachments = attachmentsRef.current.filter(isUploadedAttachment);
     if (!shouldAttemptComposerSend(sendableState, uploadedAttachments.length)) return;
@@ -514,8 +590,10 @@ const RootComponent = ({
   }, [
     attachmentsRef,
     alsoSendToChannelRef,
+    cancelPendingEmptyText,
     clearPersistedDraft,
     clearEditBaseline,
+    commitText,
     isMutatingAttachmentsRef,
     isSendingRef,
     onSendRef,
@@ -591,7 +669,7 @@ const RootComponent = ({
 
       const threadConversationId = threadId || undefined;
       try {
-        const result = await zero.mutate(
+        const result = await zeroRef.current.mutate(
           mutators.delayedMessages.create({
             id: uuidv4(),
             channelId: conversationId,
@@ -620,7 +698,7 @@ const RootComponent = ({
       restoreComposerSnapshot,
       suppressDraftSyncRef,
       threadId,
-      zero,
+      zeroRef,
     ],
   );
 
@@ -683,8 +761,18 @@ const RootComponent = ({
       isEditing,
       isTwinEditing,
       ...(editInitialContent ? { editDefaultValue: editInitialContent.html } : {}),
+      ...(draftDefaultValue ? { draftDefaultValue } : {}),
+      ...(paintsDraft ? { paintDraftOnMount: true } : {}),
     }),
-    [conversationId, threadId, isEditing, isTwinEditing, editInitialContent],
+    [
+      conversationId,
+      threadId,
+      isEditing,
+      isTwinEditing,
+      editInitialContent,
+      draftDefaultValue,
+      paintsDraft,
+    ],
   );
 
   // Only changes when user explicitly opens / closes a panel.
@@ -766,6 +854,7 @@ const RootComponent = ({
       setHtmlState,
       setStyleState: setStyleStateValue,
       setSelection,
+      getSelection,
       notifyComposerNativeTextChange,
       notifyUserSelectionChange,
       flushDraftPersist,
@@ -784,6 +873,7 @@ const RootComponent = ({
       confirmSchedule,
       endTwinEdit,
       flushDraftPersist,
+      getSelection,
       insertEmoji,
       notifyComposerNativeTextChange,
       notifyUserSelectionChange,

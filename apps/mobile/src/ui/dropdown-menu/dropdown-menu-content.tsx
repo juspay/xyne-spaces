@@ -15,6 +15,7 @@ import { Portal } from '@/src/components/primitives/portal';
 import { cssVar } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { useGlassColors } from '@/src/ui/glass-button';
+import { withAlpha } from '@/src/utils/color';
 
 import {
   CONTENT_FADE_CLOSE,
@@ -55,6 +56,11 @@ type DropdownMenuContentProps = {
   children: ReactNode;
   /** Which of the trigger's sides the menu lines up with. */
   align?: MenuAlign;
+  /**
+   * The menu's glass in the colour of what it opens from: tinted with `color`,
+   * then `color` laid again over it at `alpha`, as that glass is.
+   */
+  tint?: { color: string; alpha: number };
 };
 
 /**
@@ -67,6 +73,7 @@ type DropdownMenuContentProps = {
 function DropdownMenuContent({
   children,
   align = 'end',
+  tint,
 }: DropdownMenuContentProps): ReactElement | null {
   const state = useDropdownMenu('DropdownMenu.Content');
   const portalId = useId();
@@ -77,7 +84,7 @@ function DropdownMenuContent({
   return (
     <Portal name={`dropdown-menu-${portalId}`}>
       <DropdownMenuProvider value={state}>
-        <MenuOverlay session={state.session} align={align}>
+        <MenuOverlay session={state.session} align={align} tint={tint}>
           {children}
         </MenuOverlay>
       </DropdownMenuProvider>
@@ -88,10 +95,11 @@ function DropdownMenuContent({
 type MenuOverlayProps = {
   session: MenuSession;
   align: MenuAlign;
+  tint: DropdownMenuContentProps['tint'];
   children: ReactNode;
 };
 
-function MenuOverlay({ session, align, children }: MenuOverlayProps): ReactElement {
+function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): ReactElement {
   const { phase, placement, motion, begin, close } = useDropdownMenu('DropdownMenu.Content');
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -147,16 +155,24 @@ function MenuOverlay({ session, align, children }: MenuOverlayProps): ReactEleme
     );
   });
 
+  // With no trigger drawn in it (a bare one stays in view), the menu fades in
+  // as it grows out of the trigger and out as it pours back, so it never ends
+  // as a second glass over the trigger.
+  const fadesWithMorph = session.icon == null;
   const shapeAnimatedStyle = useAnimatedStyle(() => {
     const shape = shapeAt(startRect.get(), endRect.get(), width.get(), height.get());
     const squash = wobble.get();
+    const fadeSpan = opening.get() ? ICON_FADE_OPEN : ICON_FADE_CLOSE;
+    const shown = fadesWithMorph
+      ? smoothstep(0, fadeSpan, progressOf(width.get(), height.get()))
+      : 1;
     return {
       left: shape.x,
       top: shape.y,
       width: shape.width,
       height: shape.height,
       borderRadius: shapeRadius.get(),
-      opacity: active.get(),
+      opacity: active.get() * shown,
       transform: [{ scaleX: 1 + squash }, { scaleY: 1 - squash }],
     };
   });
@@ -204,18 +220,32 @@ function MenuOverlay({ session, align, children }: MenuOverlayProps): ReactEleme
         pointerEvents={phase === 'open' ? 'box-none' : 'none'}
         style={[styles.shape, { boxShadow: colors.shadow }, shapeAnimatedStyle]}
       >
-        <ChromeBlur variant='menu' color={colors.surface} cornerRadius={shapeRadius} />
-        <Animated.View
-          pointerEvents='none'
-          style={[
-            styles.trigger,
-            { width: trigger.width, height: trigger.height, borderRadius: trigger.height / 2 },
-            triggerAnimatedStyle,
-          ]}
-        >
-          <ChromeBlur variant='bar' color={colors.surface} cornerRadius={trigger.height / 2} />
-          {session.icon}
-        </Animated.View>
+        {tint ? (
+          <>
+            <ChromeBlur variant='bar' color={tint.color} cornerRadius={shapeRadius} />
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: withAlpha(tint.color, tint.alpha) },
+              ]}
+            />
+          </>
+        ) : (
+          <ChromeBlur variant='menu' color={colors.surface} cornerRadius={shapeRadius} />
+        )}
+        {session.icon ? (
+          <Animated.View
+            pointerEvents='none'
+            style={[
+              styles.trigger,
+              { width: trigger.width, height: trigger.height, borderRadius: trigger.height / 2 },
+              triggerAnimatedStyle,
+            ]}
+          >
+            <ChromeBlur variant='bar' color={colors.surface} cornerRadius={trigger.height / 2} />
+            {session.icon}
+          </Animated.View>
+        ) : null}
         {/*
           A screen-sized frame hung from the menu's corner. The menu lays out
           inside it at its own size, however small the morph still is, so the

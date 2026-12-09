@@ -6,6 +6,7 @@ import {
 } from '@/src/utils/mentionLabelUtils';
 import { normalizeMessageHtmlForSend } from '@/src/utils/normalizeMessageHtml';
 import { codeBlockHtmlToEscapedText } from '@/src/utils/codeBlockHtml';
+import { parseHtmlAttrs } from '@/src/utils/htmlText';
 
 /**
  * A single transformation step: takes HTML in, returns HTML out.
@@ -42,17 +43,6 @@ function escapeAttr(s: string): string {
 /** Match <mention ...>inner</mention> and capture attributes string + inner content */
 const MENTION_TAG_REGEX = /<\s*mention\s+([^>]+)\s*>([\s\S]*?)<\s*\/\s*mention\s*>/gi;
 
-/** Parse key="value" or key='value' from opening tag. */
-function parseMentionAttrs(attrString: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  const pairRegex = /(\w+(?:-\w+)*)\s*=\s*["']([^"']*)["']/g;
-  let m: RegExpExecArray | null;
-  while ((m = pairRegex.exec(attrString)) !== null) {
-    attrs[m[1] ?? ''] = m[2] ?? '';
-  }
-  return attrs;
-}
-
 /**
  * Recover @channel / @here when iOS drops `data-mention-type` from native `<mention>` HTML.
  * Only applies when the tag is not a real user/group/channel-id mention.
@@ -78,7 +68,7 @@ function inferBroadcastMentionType(
  */
 const mentionToDashboardSpan: HtmlTransformer = (html: string): string => {
   return html.replace(MENTION_TAG_REGEX, (_, attrStr, innerContent) => {
-    const attrs = parseMentionAttrs(attrStr);
+    const attrs = parseHtmlAttrs(attrStr);
     const text = attrs['text'] ?? innerContent.trim() ?? '';
     const indicator = (attrs['indicator'] ?? '@').trim();
     let mentionType = (attrs['data-mention-type'] ?? '').trim();
@@ -225,7 +215,7 @@ const A_TAG_REGEX = /<\s*a\s+([^>]*)>([\s\S]*?)<\s*\/\s*a\s*>/gi;
 /** Convert links to dashboard-style: target, rel, class, normalized href */
 const linksToDashboard: HtmlTransformer = (html: string): string => {
   return html.replace(A_TAG_REGEX, (_, attrStr, innerContent) => {
-    const attrs = parseMentionAttrs(attrStr);
+    const attrs = parseHtmlAttrs(attrStr);
     const rawHref = attrs['href'] ?? '';
     const href = normalizeHref(rawHref);
 

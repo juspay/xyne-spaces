@@ -3,6 +3,7 @@ import type { ImperativeRouter as Router } from 'expo-router';
 import {
   createChatOpenIntent,
   executeChatOpenIntent,
+  type ChatOpenExecutionOptions,
 } from '@/src/features/chat/navigation/chatOpenIntent';
 import { TICKET_ROUTE } from '@/src/features/chat/navigation/chatRoutePolicy';
 import { restorePersistedChatWindow } from '@/src/features/chat/navigation/restorePersistedChatWindow';
@@ -59,9 +60,22 @@ export const twinDraftOpenMessageId = (
   return source;
 };
 
+/**
+ * Drafts & Sent is often opened from a chat (the scheduled pill). Pushing the
+ * singular chat route from here would pull that chat out from under this
+ * screen and freeze the stack, so the new design pops back to it instead.
+ * The classic design keeps its push.
+ */
+export const getDraftsSentChatOpenMode = (
+  stackRoutes: readonly { name: string }[] | undefined,
+  conversationUi: boolean,
+): 'dismissTo' | 'push' =>
+  conversationUi && stackRoutes?.some(route => route.name === 'chat') ? 'dismissTo' : 'push';
+
 export const executeDraftsSentChatOpen = (
-  router: Pick<Router, 'push' | 'replace' | 'setParams'>,
+  router: Pick<Router, 'push' | 'replace' | 'setParams'> & Partial<Pick<Router, 'dismissTo'>>,
   input: DraftsSentOpenInput,
+  options: ChatOpenExecutionOptions = {},
 ): boolean => {
   const threadId = input.isThreadReply ? input.conversationId?.trim() : undefined;
   const ticketId = threadId
@@ -106,5 +120,5 @@ export const executeDraftsSentChatOpen = (
     'activity',
   );
   if (!intent) return false;
-  return executeChatOpenIntent(router, intent);
+  return executeChatOpenIntent(router, intent, options);
 };

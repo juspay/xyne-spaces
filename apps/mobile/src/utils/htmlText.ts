@@ -86,3 +86,29 @@ export const decodeBasicEntitiesWithApos = (text: string): string =>
 /** Same set as `decodeBasicEntitiesWithApos`, but every name is case-sensitive. */
 export const decodeBasicEntitiesExact = (text: string): string =>
   decodeEntitySet(text, { ...BASIC_ENTITIES, '#39': "'" });
+
+const ATTR_ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"' };
+
+/**
+ * An attribute value the editor escaped, decoded in one pass: `&amp;`, `&lt;`,
+ * `&gt;`, `&quot;`, and an apostrophe as `&#39;`, `&#x27;` or `&apos;`.
+ */
+function decodeAttrValue(text: string): string {
+  return text.replace(/&(amp|lt|gt|quot);|&(?:#0*39|#x0*27|apos);/gi, (match, named?: string) =>
+    named === undefined ? "'" : (ATTR_ENTITIES[named] ?? match),
+  );
+}
+
+/**
+ * The key="value" / key='value' pairs of an opening tag, values decoded. Each
+ * quote ends only its own kind, so an apostrophe inside double quotes stays.
+ */
+export function parseHtmlAttrs(attrString: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const pairRegex = /(\w+(?:-\w+)*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let m: RegExpExecArray | null;
+  while ((m = pairRegex.exec(attrString)) !== null) {
+    attrs[m[1] ?? ''] = decodeAttrValue(m[2] ?? m[3] ?? '');
+  }
+  return attrs;
+}

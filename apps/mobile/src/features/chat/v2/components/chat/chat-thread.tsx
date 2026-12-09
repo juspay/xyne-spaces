@@ -28,7 +28,7 @@ import { KeyboardController, KeyboardGestureArea } from 'react-native-keyboard-c
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
-import { MessageType, parseInitialMessageMd } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
 
 import { MessageHighlight } from '@/src/components/chat/message-highlight';
 import { DatePillBadge, resolveTopIndex } from '@/src/components/chat/date-pill';
@@ -55,6 +55,7 @@ import {
 } from '@/src/components/input-composer';
 import { findZeroDraftForComposer } from '@/src/components/input-composer/utils/drafts';
 import { getZeroDraftFlushContent } from '@/src/components/input-composer/utils/flushComposerDraft';
+import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import { composerDraftLookupId } from '@/src/features/drafts-sent/drafts-sent-utils';
 import type { MessageItem } from '@/src/components/message-composer';
 import { isChannelQueryMember, useJoinableChannel } from '@/src/hooks/useJoinableChannel';
@@ -103,6 +104,10 @@ import { ChatPaintRowLite } from '@/src/features/chat/v2/components/chat/chat-pa
 import { ChatRowEntrance } from '@/src/features/chat/v2/components/chat/chat-row-entrance';
 import { ChatUserProfileActionsSheetProvider } from '@/src/features/chat/v2/components/chat/chat-user-profile-actions-sheet';
 import { ReactionsSheetHost } from '@/src/features/chat/v2/components/chat/reactions-sheet-host';
+import type {
+  ChatSurfaceSkin,
+  ThreadMessageRowProps,
+} from '@/src/features/chat/v2/components/chat/chat-renderers';
 import { RowEntranceController } from '@/src/features/chat/v2/components/chat/chat-row-entrance-controller';
 import {
   ChatComposer,
@@ -111,6 +116,7 @@ import {
 } from '@/src/features/chat/v2/components/conversation-composer';
 import { buildChatPaintRows } from '@/src/features/chat/v2/paint/buildChatPaintRows';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 import { retryPendingMessageFromV2 } from '@/src/features/chat/v2/pendingRetryTelemetry';
 import { collectPaintEmojiIds } from '@/src/features/chat/v2/paint/chatPaintEmoji';
 import {
@@ -152,6 +158,7 @@ import {
   shouldKeepThreadLandingScroll,
   shouldHoldChatComposer,
   resolveAnchorLandingPass,
+  withNeighbourRedraws,
   type ChatOpenCase,
 } from '@/src/features/chat/v2/components/chat/chat-list-policy';
 import { isMeasuredRowVisible } from '@/src/features/chat/v2/landing/messageLanding';
@@ -180,6 +187,7 @@ import {
   type DateSeparatorObservationRecorder,
   type DateSeparatorSurface,
 } from '@/src/observability/logging/chat/emitChatDateSeparatorObserved';
+import { BlurTarget } from '@/src/ui/chrome-blur';
 import { HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
 
 const ANCHOR_TOP_GAP = 12;
@@ -199,6 +207,13 @@ const THREAD_OPEN_PLACEHOLDER_ROW_KEYS = Array.from(
   (_, index) => `thread-open-placeholder-${index}`,
 );
 const EMPTY_THREAD_MESSAGES: MessageItem[] = [];
+const THREAD_LIST_AREA_STYLE = {
+  flex: 1,
+  overflow: 'hidden',
+  borderTopLeftRadius: 10,
+  borderTopRightRadius: 10,
+} as const;
+const FLEX_FILL_STYLE = { flex: 1 } as const;
 const THREAD_MAINTAIN_VISIBLE_CONTENT_POSITION = { data: true, size: true } as const;
 const THREAD_LIST_DRAW_DISTANCE = 250;
 const MAX_REASONABLE_ROUTE_OPEN_LATENCY_MS = 30_000;
@@ -240,6 +255,69 @@ const runAfterFirstPaint = (callback: () => void): { cancel: () => void } => {
   };
 };
 
+/**
+ * The classic thread's row for one message. Module-level, so a custom
+ * `ThreadMessageRow` gets the same function every render and calls it only for
+ * rows it does not restyle.
+ */
+function renderClassicThreadRow({
+  messageId,
+  paintRow,
+  conversation,
+  currentUser,
+  channelType,
+  isContentExpanded,
+  showRichContent,
+  allowMediaHydration,
+  allowInlineEmojiHydration,
+  hydrateInlineEmoji,
+  isPreviousTicketActivity,
+  isNextTicketActivity,
+  onContentExpanded,
+  onPress,
+  onLongPress,
+  onTicketPress,
+}: ThreadMessageRowProps): ReactElement {
+  return showRichContent ? (
+    <ChatComposer
+      key={paintRow.conversationId}
+      conversation={conversation}
+      currentUser={currentUser}
+      {...(channelType !== undefined ? { channelType } : {})}
+      paintRow={paintRow}
+      allowMediaHydration={allowMediaHydration}
+      allowInlineEmojiHydration={allowInlineEmojiHydration}
+      isContentExpanded={isContentExpanded}
+      onContentExpanded={onContentExpanded}
+      onPress={() => onPress(messageId)}
+      {...(onTicketPress ? { onTicketPress } : {})}
+      {...(onLongPress ? { onLongPress: (): void => onLongPress(messageId) } : {})}
+    />
+  ) : (
+    <Pressable
+      onPress={() => onPress(messageId)}
+      onLongPress={onLongPress ? (): void => onLongPress(messageId) : undefined}
+      delayLongPress={300}
+      style={({ pressed }) => (pressed ? { opacity: 0.7 } : null)}
+    >
+      <ChatPaintRowLite
+        key={paintRow.conversationId}
+        row={paintRow}
+        {...(channelType !== undefined ? { channelType } : {})}
+        isPreviousTicketActivity={isPreviousTicketActivity}
+        isNextTicketActivity={isNextTicketActivity}
+        hydrateInlineEmoji={hydrateInlineEmoji}
+        isExpanded={isContentExpanded}
+        onExpand={onContentExpanded}
+        {...(onTicketPress ? { onTicketPress } : {})}
+        {...(onTicketPress && onLongPress
+          ? { onTicketLongPress: (): void => onLongPress(messageId) }
+          : {})}
+      />
+    </Pressable>
+  );
+}
+
 export type ChatThreadProps = {
   channelId: string;
   threadId: string;
@@ -261,6 +339,8 @@ export type ChatThreadProps = {
   isSurfacePending?: boolean;
   hideHeader?: boolean;
   isTranscript?: boolean;
+  /** A redesigned look for the thread; unset keeps the classic one. */
+  skin?: ChatSurfaceSkin | undefined;
 };
 
 type EditingTarget = {
@@ -301,7 +381,15 @@ function ChatThreadInner({
   hideHeader = false,
   isTranscript = false,
   composerInsetMode,
+  skin,
 }: ChatThreadProps): ReactElement {
+  const renderers = skin?.rows;
+  const startShortThreadsAtTop = skin?.startShortThreadsAtTop;
+  const composerMinimumHeight = skin?.composer?.minimumHeight ?? getConversationInputMinimumHeight;
+  const holdComposerWhileOpening = skin?.composer?.holdWhileOpening ?? true;
+  const ThreadComposerInput = skin?.composer?.Input ?? ConversationInput;
+  const ScrollToBottomButton = skin?.ScrollToBottomButton ?? ChatComposerScrollToBottomButton;
+  const ThreadHeader = skin?.header?.Header ?? ThreadHeaderV3;
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const includeBottomSafeArea = includesChatComposerBottomSafeArea(composerInsetMode);
@@ -309,7 +397,14 @@ function ChatThreadInner({
     () => getChatKeyboardGeometry(insets.bottom, composerInsetMode),
     [composerInsetMode, insets.bottom],
   );
-  const threadHeaderHeight = hideHeader ? 0 : getThreadHeaderCollapsedHeight(insets.top);
+  const threadHeaderHeight = hideHeader
+    ? 0
+    : (skin?.header?.height ?? getThreadHeaderCollapsedHeight)(insets.top);
+  // A floating header lies over the messages: they start below it and scroll under it.
+  const headerFloats = !hideHeader && skin?.header?.floats === true;
+  const listTopInset = hideHeader ? 12 : headerFloats ? threadHeaderHeight : 0;
+  // Its backdrop blurs only what sits in a `BlurTarget` on Android, so the list sits in one.
+  const ThreadListArea = headerFloats ? BlurTarget : View;
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const estimatedCharsPerLine = useMemo(
     () => estimateCharsPerLine(Math.max(120, windowWidth * 0.78 - 12)),
@@ -445,8 +540,10 @@ function ChatThreadInner({
     [expandedConversationIds],
   );
   const [editingTarget, setEditingTarget] = useState<EditingTarget | null>(null);
+  // Only a custom row shows which message is being edited; the classic rows never re-render for it.
+  const editingMessageId = renderers?.ThreadMessageRow ? (editingTarget?.messageId ?? null) : null;
   const composerGeometry = useChatComposerGeometry(
-    getConversationInputMinimumHeight(insets.bottom, includeBottomSafeArea),
+    composerMinimumHeight(insets.bottom, includeBottomSafeArea),
     composerHeightResetKey,
   );
   const [threadListViewportHeight, setThreadListViewportHeight] = useState(0);
@@ -768,6 +865,19 @@ function ChatThreadInner({
       paintItemsByMessageId.get(getThreadMessageId(message, index, threadId ?? '')),
     [paintItemsByMessageId, threadId],
   );
+  // A custom row draws from the message above it (`previousPaint`), so its cell
+  // must redraw when that message changes; the classic rows keep `data` as is.
+  const hasCustomThreadRow = renderers?.ThreadMessageRow !== undefined;
+  const listData = useMemo(
+    () =>
+      hasCustomThreadRow
+        ? withNeighbourRedraws(data, index => {
+            const message = data[index];
+            return message ? getPaintItemForMessage(message, index) : undefined;
+          })
+        : data,
+    [data, getPaintItemForMessage, hasCustomThreadRow],
+  );
   useLayoutEffect(() => {
     paintItemsRef.current = paintItems;
   }, [paintItems]);
@@ -857,11 +967,11 @@ function ChatThreadInner({
         state,
         key: messageId,
         index: targetIndex,
-        readableTop: (hideHeader ? 12 : 0) + ANCHOR_TOP_GAP,
+        readableTop: listTopInset + ANCHOR_TOP_GAP,
         readableBottom: state.scrollLength - composerGeometry.totalHeight.value,
       }),
     };
-  }, [composerGeometry.totalHeight, hideHeader, messageId, targetIndex]);
+  }, [composerGeometry.totalHeight, listTopInset, messageId, targetIndex]);
   const reportOpenMessageHighlighted = useCallback((): void => {
     reportNotificationMessageHighlighted({
       channelId,
@@ -901,7 +1011,56 @@ function ChatThreadInner({
     );
     reportOpenMessageHighlighted();
   }, [reportOpenMessageHighlighted, threadLandingScrollKey, threadOpenIdentityKey]);
-  const shouldUseThreadInitialScrollAtEnd = !messageId && data.length > 0;
+  // Decided once per open, so the list never flips ends as more rows load, and
+  // only when the thread's length is known: from its conversation's reply
+  // count, or from the rows once the live query has them all. The first cached
+  // rows alone can be a window of a long thread. Offline, a partial cache may
+  // never tell, so past a short wait the thread opens at its end, as classic does.
+  const [startDecision, setStartDecision] = useState<{ key: string; atTop: boolean } | null>(null);
+  const [startDecisionTimedOutKey, setStartDecisionTimedOutKey] = useState<string | null>(null);
+  const hasStartDecision = startDecision?.key === threadOpenIdentityKey;
+  if (startShortThreadsAtTop !== undefined && !hasStartDecision && data.length > 0) {
+    const conversationReplyCount = thread?.replyCount;
+    const knownRowCount =
+      typeof conversationReplyCount === 'number'
+        ? Math.max(conversationReplyCount + 1, data.length)
+        : messagesDetails.type === 'complete'
+          ? data.length
+          : null;
+    if (knownRowCount !== null) {
+      setStartDecision({
+        key: threadOpenIdentityKey,
+        // A short thread fits whole, so an opened-at message stays in view too.
+        atTop: knownRowCount <= startShortThreadsAtTop,
+      });
+    } else if (startDecisionTimedOutKey === threadOpenIdentityKey) {
+      setStartDecision({ key: threadOpenIdentityKey, atTop: false });
+    }
+  }
+  const startsAtTop = hasStartDecision && startDecision.atTop;
+  // Rows held behind the opening placeholder until that decision exists, so
+  // cached rows never mount end-aligned and then flip.
+  const isAwaitingThreadStartDecision =
+    startShortThreadsAtTop !== undefined && data.length > 0 && !hasStartDecision;
+  useEffect(() => {
+    if (!isAwaitingThreadStartDecision) return;
+    const timer = setTimeout(
+      () => setStartDecisionTimedOutKey(threadOpenIdentityKey),
+      CHAT_OPEN_SYNC_TIMEOUT_MS,
+    );
+    return (): void => clearTimeout(timer);
+  }, [isAwaitingThreadStartDecision, threadOpenIdentityKey]);
+  // startsAtTop only shapes the opening. Once the user sends, jumps to the end
+  // or scrolls to the bottom of overflowing content, the tail is followed again.
+  const [leftTopOpenKey, setLeftTopOpenKey] = useState<string | null>(null);
+  const hasLeftTop = leftTopOpenKey === threadOpenIdentityKey;
+  // Through a ref, so markLeftTop and the scroll handlers built on it keep their identity.
+  const startDecisionRef = useLatestRef(startDecision);
+  const markLeftTop = useCallback((): void => {
+    const decision = startDecisionRef.current;
+    if (decision?.atTop) setLeftTopOpenKey(decision.key);
+  }, [startDecisionRef]);
+  const shouldUseThreadInitialScrollAtEnd = !messageId && data.length > 0 && !startsAtTop;
   const usesInitialThreadAnchorPlacement =
     !threadListInstanceLoadedRef.current &&
     !!messageId &&
@@ -931,14 +1090,14 @@ function ChatThreadInner({
       return {
         index: targetIndex,
         viewPosition: 0,
-        viewOffset: (hideHeader ? 12 : 0) + ANCHOR_TOP_GAP,
+        viewOffset: listTopInset + ANCHOR_TOP_GAP,
       };
     }
     return undefined;
   }, [
     data.length,
     canPositionThreadTarget,
-    hideHeader,
+    listTopInset,
     messageId,
     shouldUseThreadInitialScrollAtEnd,
     targetIndex,
@@ -998,6 +1157,7 @@ function ChatThreadInner({
   // message viewport; once rows have been shown for this open identity, later
   // cache/query transitions cannot put the list back behind the shimmer.
   const shouldBlockThreadListReveal =
+    isAwaitingThreadStartDecision ||
     (isThreadPlacementUnavailable && !isThreadSurfaceRevealed && data.length === 0) ||
     (!canRevealThreadWindow &&
       (isThreadTargetPlacementPending ||
@@ -1015,7 +1175,7 @@ function ChatThreadInner({
   const shouldShowThreadOpenPlaceholder =
     !isThreadSurfaceRevealed &&
     shouldBlockThreadListReveal &&
-    data.length === 0 &&
+    (data.length === 0 || isAwaitingThreadStartDecision) &&
     !shouldHoldWarmThreadPlacement &&
     !shouldShowThreadQueryError &&
     !shouldShowThreadTargetSyncTimeout &&
@@ -1066,13 +1226,15 @@ function ChatThreadInner({
     };
   }, [threadOpenIdentityKey]);
 
-  const isComposerDisabled = shouldHoldChatComposer({
-    shouldShowOpenPlaceholder: shouldShowThreadOpenPlaceholder,
-    hasTerminalOpenError:
-      shouldShowThreadQueryError ||
-      shouldShowThreadTargetSyncTimeout ||
-      isThreadPlacementUnavailable,
-  });
+  const isComposerDisabled =
+    holdComposerWhileOpening &&
+    shouldHoldChatComposer({
+      shouldShowOpenPlaceholder: shouldShowThreadOpenPlaceholder,
+      hasTerminalOpenError:
+        shouldShowThreadQueryError ||
+        shouldShowThreadTargetSyncTimeout ||
+        isThreadPlacementUnavailable,
+    });
 
   if (loggedThreadOpenIdentityKeyRef.current !== threadOpenIdentityKey) {
     loggedThreadOpenIdentityKeyRef.current = threadOpenIdentityKey;
@@ -1332,7 +1494,7 @@ function ChatThreadInner({
           index: targetIndex,
           animated: false,
           viewPosition: 0,
-          viewOffset: (hideHeader ? 12 : 0) + ANCHOR_TOP_GAP,
+          viewOffset: listTopInset + ANCHOR_TOP_GAP,
         });
         const snapshot = getThreadLandingSnapshot();
         if (!markThreadLandingObserved(snapshot)) {
@@ -1354,7 +1516,7 @@ function ChatThreadInner({
     channelId,
     data.length,
     getThreadLandingSnapshot,
-    hideHeader,
+    listTopInset,
     markThreadLandingObserved,
     messageId,
     reportOpenMessageHighlighted,
@@ -1541,9 +1703,11 @@ function ChatThreadInner({
     },
     [actionsMessageId],
   );
+  const onSkinActionsDismiss = skin?.onActionsDismiss;
   const handleActionsSheetDismiss = useCallback((): void => {
     setIsActionsSheetClosing(false);
-  }, []);
+    onSkinActionsDismiss?.();
+  }, [onSkinActionsDismiss]);
   const handleReminderSheetOpenChange = useCallback((open: boolean) => {
     setIsReminderSheetOpen(open);
     if (!open) setReminderTarget(null);
@@ -1553,6 +1717,11 @@ function ChatThreadInner({
     Keyboard.dismiss();
     KeyboardController.dismiss();
   }, []);
+
+  const handleParentTicketPress = useCallback((): void => {
+    dismissKeyboard();
+    onParentTicketPress?.();
+  }, [dismissKeyboard, onParentTicketPress]);
 
   const handleThreadMessagePress = useCallback(
     (messageId: string): void => {
@@ -1592,6 +1761,9 @@ function ChatThreadInner({
     }
   }, [dismissKeyboard]);
 
+  const formatThreadDate = renderers?.formatThreadDate ?? formatDateLabel;
+  const showThreadRootDate = renderers?.showThreadRootDate ?? true;
+
   const updateDatePillLabel = useCallback(() => {
     const state = listRef.current?.getState?.();
     if (!state) return;
@@ -1618,7 +1790,7 @@ function ChatThreadInner({
       if (!current) continue;
       const prev = i > 0 ? data[i - 1] : undefined;
       if (!prev || !isSameDay(prev.createdAt, current.createdAt)) {
-        label = formatDateLabel(current.createdAt);
+        label = formatThreadDate(current.createdAt);
         labelCreatedAt = current.createdAt;
         break;
       }
@@ -1626,7 +1798,7 @@ function ChatThreadInner({
 
     setDatePillLabel(prev => (prev === label ? prev : label));
     setDatePillCreatedAt(prev => (prev === labelCreatedAt ? prev : labelCreatedAt));
-  }, [data]);
+  }, [data, formatThreadDate]);
 
   const checkScrollPosition = useCallback(() => {
     const state = listRef.current?.getState?.();
@@ -1637,6 +1809,7 @@ function ChatThreadInner({
     isScrolledUpRef.current = nextIsScrolledUp;
     if (distanceFromBottom <= SCROLL_TO_BOTTOM_THRESHOLD) {
       setShouldMaintainThreadTail(true);
+      if (state.contentLength > state.scrollLength) markLeftTop();
     }
     setIsScrolledUp(prev => {
       if (prev !== nextIsScrolledUp) {
@@ -1644,7 +1817,7 @@ function ChatThreadInner({
       }
       return prev;
     });
-  }, []);
+  }, [markLeftTop]);
 
   const getVisiblePaintItems = useCallback((): ThreadPaintItem[] => {
     const items = paintItemsRef.current;
@@ -1899,17 +2072,13 @@ function ChatThreadInner({
         index === 0 &&
         !!paintItem.paint.ticketPreview &&
         (!!resolvedParentTicketMd || !!resolvedParentTicketId);
-      const handleParentTicketPress =
-        isParentTicketRow && onParentTicketPress
-          ? (): void => {
-              dismissKeyboard();
-              onParentTicketPress();
-            }
-          : undefined;
+      const parentTicketPress =
+        isParentTicketRow && onParentTicketPress ? handleParentTicketPress : undefined;
       const previousMessage = index > 0 ? data[index - 1] : undefined;
-      const showDateDivider =
-        !previousMessage || !isSameDay(previousMessage.createdAt, item.createdAt);
-      const dateText = showDateDivider ? formatDateLabel(item.createdAt) : null;
+      const showDateDivider = previousMessage
+        ? !isSameDay(previousMessage.createdAt, item.createdAt)
+        : showThreadRootDate;
+      const dateText = showDateDivider ? formatThreadDate(item.createdAt) : null;
       const previousPaintItem =
         index > 0 ? getPaintItemForMessage(data[index - 1] as MessageItem, index - 1) : undefined;
       const nextPaintItem =
@@ -1918,7 +2087,7 @@ function ChatThreadInner({
           : undefined;
       const isContentExpanded = expandedConversationIds.has(paintItem.paint.conversationId);
       const isTicketActivity = paintItem.paint.isTicketActivity === true;
-      const initialMessageSummary = parseInitialMessageMd(
+      const initialMessageSummary = parseInitialMessageMdCached(
         paintItem.conversation.initial_message_md,
       );
       const isForwardedMessage = initialMessageSummary?.msgType === MessageType.FORWARDED;
@@ -1933,102 +2102,139 @@ function ChatThreadInner({
       const canRenderLandingRichContent =
         !paintItem.paint.recordingPreview && !isTicketActivity && !shouldKeepPaintPreview;
       const animateEntrance = rowEntranceController.getPending().has(item.messageId);
-      const content =
+      const showRichContent =
         canRenderLandingRichContent &&
-        (richHydrationReady || isForwardedMessage || isFlowJsonMessage) ? (
-          <ChatComposer
-            key={paintItem.paint.conversationId}
-            conversation={paintItem.conversation}
-            currentUser={currentUser}
-            {...(channel?.scopeType !== undefined ? { channelType: channel.scopeType } : {})}
-            paintRow={paintItem.paint}
-            allowMediaHydration={mediaHydrationReady || isForwardedMessage || isFlowJsonMessage}
-            allowInlineEmojiHydration={
-              richHydrationReady || isForwardedMessage || isFlowJsonMessage
-            }
-            isContentExpanded={isContentExpanded}
-            onContentExpanded={handleThreadContentExpanded}
-            onPress={() => handleThreadMessagePress(item.messageId)}
-            {...(handleParentTicketPress ? { onTicketPress: handleParentTicketPress } : {})}
-            {...(!shouldShowJoinChannel
-              ? { onLongPress: (): void => handleLongPress(item.messageId) }
-              : {})}
-          />
-        ) : (
-          <Pressable
-            onPress={() => handleThreadMessagePress(item.messageId)}
-            onLongPress={
-              !shouldShowJoinChannel ? (): void => handleLongPress(item.messageId) : undefined
-            }
-            delayLongPress={300}
-            style={({ pressed }) => (pressed ? { opacity: 0.7 } : null)}
-          >
-            <ChatPaintRowLite
-              key={paintItem.paint.conversationId}
-              row={paintItem.paint}
-              {...(channel?.scopeType !== undefined ? { channelType: channel.scopeType } : {})}
-              isPreviousTicketActivity={previousPaintItem?.paint.isTicketActivity === true}
-              isNextTicketActivity={nextPaintItem?.paint.isTicketActivity === true}
-              hydrateInlineEmoji={postPaintReady}
-              isExpanded={isContentExpanded}
-              onExpand={handleThreadContentExpanded}
-              {...(handleParentTicketPress ? { onTicketPress: handleParentTicketPress } : {})}
-              {...(handleParentTicketPress && !shouldShowJoinChannel
-                ? { onTicketLongPress: (): void => handleLongPress(item.messageId) }
-                : {})}
-            />
-          </Pressable>
-        );
+        (richHydrationReady || isForwardedMessage || isFlowJsonMessage);
+      const allowMediaHydration = mediaHydrationReady || isForwardedMessage || isFlowJsonMessage;
+      const allowInlineEmojiHydration =
+        richHydrationReady || isForwardedMessage || isFlowJsonMessage;
+      const rowProps: ThreadMessageRowProps = {
+        messageId: item.messageId,
+        paintRow: paintItem.paint,
+        conversation: paintItem.conversation,
+        currentUser,
+        ...(channel?.scopeType !== undefined ? { channelType: channel.scopeType } : {}),
+        isContentExpanded,
+        renderClassic: renderClassicThreadRow,
+        isPreviousTicketActivity: previousPaintItem?.paint.isTicketActivity === true,
+        isNextTicketActivity: nextPaintItem?.paint.isTicketActivity === true,
+        showRichContent,
+        allowMediaHydration,
+        allowInlineEmojiHydration,
+        hydrateInlineEmoji: postPaintReady,
+        onContentExpanded: handleThreadContentExpanded,
+        onPress: handleThreadMessagePress,
+        ...(!shouldShowJoinChannel ? { onLongPress: handleLongPress } : {}),
+        ...(parentTicketPress ? { onTicketPress: parentTicketPress } : {}),
+      };
+      const ThreadMessageRowComponent = renderers?.ThreadMessageRow;
+      const content = ThreadMessageRowComponent ? (
+        <ThreadMessageRowComponent
+          key={paintItem.paint.conversationId}
+          {...rowProps}
+          isEditing={editingMessageId === item.messageId}
+          // The replies divider sits between the root and its first reply, so that
+          // reply cannot join the root's block.
+          {...(previousPaintItem && !(index === 1 && replyCount > 0)
+            ? {
+                previousPaint: previousPaintItem.paint,
+                previousConversation: previousPaintItem.conversation,
+              }
+            : {})}
+        />
+      ) : (
+        renderClassicThreadRow(rowProps)
+      );
 
+      const dateDivider =
+        showDateDivider && renderers?.DateRow ? (
+          <renderers.DateRow
+            key={`thread-date-${item.createdAt}`}
+            dateText={dateText ?? ''}
+            onLayout={layout =>
+              recordDateSeparatorLayout(
+                'thread-inline',
+                item.messageId,
+                item.createdAt,
+                dateText ?? '',
+                layout,
+              )
+            }
+          />
+        ) : showDateDivider ? (
+          <View className='items-center justify-center py-4.5'>
+            <DatePillBadge
+              key={`thread-date-${item.createdAt}`}
+              dateText={dateText ?? ''}
+              onLayout={layout =>
+                recordDateSeparatorLayout(
+                  'thread-inline',
+                  item.messageId,
+                  item.createdAt,
+                  dateText ?? '',
+                  layout,
+                )
+              }
+            />
+          </View>
+        ) : null;
+
+      const messageContent = (
+        <View>{animateEntrance ? <ChatRowEntrance>{content}</ChatRowEntrance> : content}</View>
+      );
+      const replyDivider =
+        index === 0 && replyCount > 0 ? (
+          renderers?.ReplyDivider ? (
+            <renderers.ReplyDivider replyCount={replyCount} />
+          ) : (
+            <View
+              className='flex-row items-center pr-1'
+              style={{
+                minHeight: THREAD_REPLY_DIVIDER_HEIGHT,
+                marginLeft: THREAD_REPLY_DIVIDER_GUTTER,
+                marginTop: THREAD_REPLY_DIVIDER_TOP_GAP,
+                paddingTop: 8,
+                paddingBottom: 10,
+              }}
+            >
+              <Text
+                className='text-xs text-secondary-foreground'
+                numberOfLines={1}
+                style={{
+                  flexShrink: 0,
+                  lineHeight: 18,
+                  minWidth: THREAD_REPLY_DIVIDER_LABEL_MIN_WIDTH,
+                }}
+              >
+                {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+              </Text>
+              <View className='h-px flex-1 bg-border opacity-70' style={{ marginLeft: 8 }} />
+            </View>
+          )
+        ) : null;
+
+      // A list's own highlight (the conversation's lit row) fills the message
+      // alone, so the message and the reply divider each get their own inset;
+      // the classic one fades over the date and reply divider too.
+      const CustomHighlight = renderers?.TargetHighlight;
+      if (CustomHighlight) {
+        return (
+          <View>
+            {dateDivider}
+            <CustomHighlight enabled={isHighlightTarget}>
+              <View className='px-3'>{messageContent}</View>
+            </CustomHighlight>
+            <View className='px-3'>{replyDivider}</View>
+          </View>
+        );
+      }
       return (
         <View>
           <MessageHighlight enabled={isHighlightTarget}>
-            {showDateDivider ? (
-              <View className='items-center justify-center py-4.5'>
-                <DatePillBadge
-                  key={`thread-date-${item.createdAt}`}
-                  dateText={dateText ?? ''}
-                  onLayout={layout =>
-                    recordDateSeparatorLayout(
-                      'thread-inline',
-                      item.messageId,
-                      item.createdAt,
-                      dateText ?? '',
-                      layout,
-                    )
-                  }
-                />
-              </View>
-            ) : null}
+            {dateDivider}
             <View className='px-3'>
-              <View>
-                {animateEntrance ? <ChatRowEntrance>{content}</ChatRowEntrance> : content}
-              </View>
-              {index === 0 && replyCount > 0 ? (
-                <View
-                  className='flex-row items-center pr-1'
-                  style={{
-                    minHeight: THREAD_REPLY_DIVIDER_HEIGHT,
-                    marginLeft: THREAD_REPLY_DIVIDER_GUTTER,
-                    marginTop: THREAD_REPLY_DIVIDER_TOP_GAP,
-                    paddingTop: 8,
-                    paddingBottom: 10,
-                  }}
-                >
-                  <Text
-                    className='text-xs text-secondary-foreground'
-                    numberOfLines={1}
-                    style={{
-                      flexShrink: 0,
-                      lineHeight: 18,
-                      minWidth: THREAD_REPLY_DIVIDER_LABEL_MIN_WIDTH,
-                    }}
-                  >
-                    {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
-                  </Text>
-                  <View className='h-px flex-1 bg-border opacity-70' style={{ marginLeft: 8 }} />
-                </View>
-              ) : null}
+              {messageContent}
+              {replyDivider}
             </View>
           </MessageHighlight>
         </View>
@@ -2043,10 +2249,12 @@ function ChatThreadInner({
       channel?.scopeType,
       currentUser,
       data,
-      dismissKeyboard,
+      editingMessageId,
       expandedConversationIds,
+      formatThreadDate,
       getPaintItemForMessage,
       handleLongPress,
+      handleParentTicketPress,
       handleThreadMessagePress,
       handleThreadContentExpanded,
       mediaHydrationReady,
@@ -2057,11 +2265,13 @@ function ChatThreadInner({
       resolvedParentTicketMd,
       postPaintReady,
       recordDateSeparatorLayout,
+      renderers,
       replyCount,
       richHydrationReady,
       rowEntranceController,
       rowEntranceTick,
       shouldShowJoinChannel,
+      showThreadRootDate,
       threadId,
       threadOpenIdentityKey,
     ],
@@ -2090,10 +2300,11 @@ function ChatThreadInner({
     confirmedThreadAnchorKeyRef.current = threadLandingScrollKey;
     setConfirmedThreadAnchorKey(threadLandingScrollKey);
     setShouldMaintainThreadTail(true);
+    markLeftTop();
     void listRef.current?.scrollToEnd({ animated: true }).finally(() => {
       isSendFollowingTailRef.current = false;
     });
-  }, [threadLandingScrollKey]);
+  }, [markLeftTop, threadLandingScrollKey]);
 
   const runSendScrollToTail = useSendScrollToTail({
     isMountedRef,
@@ -2138,6 +2349,7 @@ function ChatThreadInner({
         if (!isScrolledUpRef.current) {
           isSendFollowingTailRef.current = true;
           setShouldMaintainThreadTail(true);
+          markLeftTop();
           runSendScrollToTail({
             onSettled: () => {
               isSendFollowingTailRef.current = false;
@@ -2185,6 +2397,7 @@ function ChatThreadInner({
       confirmedThreadAnchorKeyRef.current = threadLandingScrollKey;
       setConfirmedThreadAnchorKey(threadLandingScrollKey);
       setShouldMaintainThreadTail(true);
+      markLeftTop();
       runSendScrollToTail({
         isReady: () => dataRef.current.some(message => message.messageId === messageIdForSend),
         onSettled: () => {
@@ -2195,6 +2408,7 @@ function ChatThreadInner({
     [
       channelId,
       editingTarget,
+      markLeftTop,
       runSendScrollToTail,
       shouldShowJoinChannel,
       threadId,
@@ -2207,10 +2421,10 @@ function ChatThreadInner({
   // ChatComposerGeometry); only growth beyond it arrives as a content inset.
   const threadListContentContainerStyle = useMemo<ViewStyle>(
     () => ({
-      paddingTop: hideHeader ? 12 : 0,
+      paddingTop: listTopInset,
       paddingBottom: composerGeometry.minimumHeight,
     }),
-    [composerGeometry.minimumHeight, hideHeader],
+    [composerGeometry.minimumHeight, listTopInset],
   );
   // Keep shimmer in the message viewport. The composer slot stays empty while
   // the painted input is held off-screen.
@@ -2218,6 +2432,10 @@ function ChatThreadInner({
     () => ({ paddingBottom: composerGeometry.totalHeight.value }),
     [composerGeometry.totalHeight],
   );
+  const FloatingDateComponent = renderers?.FloatingDate ?? DatePillBadge;
+  const SkeletonComponent = renderers?.Skeleton ?? ConversationSkeleton;
+  const ListNotice = renderers?.ListNotice;
+  const ListEmpty = renderers?.ListEmpty;
   const threadOpenPlaceholder = (
     <Animated.View
       pointerEvents='none'
@@ -2225,7 +2443,7 @@ function ChatThreadInner({
         {
           bottom: 0,
           left: 0,
-          paddingTop: hideHeader ? 12 : 0,
+          paddingTop: listTopInset,
           paddingHorizontal: 16,
           position: 'absolute',
           right: 0,
@@ -2238,29 +2456,66 @@ function ChatThreadInner({
       onLayout={shouldShowThreadOpenPlaceholder ? handleListLayout : undefined}
     >
       {THREAD_OPEN_PLACEHOLDER_ROW_KEYS.map(key => (
-        <ConversationSkeleton key={key} />
+        <SkeletonComponent key={key} />
       ))}
     </Animated.View>
   );
 
+  const composerDock = (
+    <ChatComposerDock
+      composerHeight={composerGeometry.totalHeight}
+      disabled={isComposerDisabled}
+      onComposerHeight={composerGeometry.onComposerHeight}
+      keyboardGeometry={keyboardGeometry}
+      onComposerLayout={composerGeometry.onComposerLayout}
+      intrinsicContentHeight={skin?.composer?.intrinsicHeight === true}
+      scrollToBottomSlot={
+        <ScrollToBottomButton
+          composerHeight={composerGeometry.totalHeight}
+          enabled={postPaintReady}
+          onPress={handleScrollToBottomPress}
+          visible={isScrolledUp}
+        />
+      }
+    >
+      {shouldShowJoinChannel ? (
+        <JoinChannelCard channelId={channelId ?? ''} channelTitle={channel?.name} />
+      ) : (
+        <ThreadComposerInput
+          conversationId={channelId ?? ''}
+          threadId={threadId}
+          disabled={isComposerDisabled}
+          includeBottomSafeArea={includeBottomSafeArea}
+          onSend={handleSend}
+          placeholder='Reply to thread'
+          editingMessage={editingTarget}
+          onCancelEdit={() => setEditingTarget(null)}
+        />
+      )}
+    </ChatComposerDock>
+  );
+
   return (
     <ReactionsSheetHost getConversationById={getThreadConversationById} currentUser={currentUser}>
-      <View className='flex-1 bg-chat-screen'>
+      <View className={`flex-1 ${skin?.surfaceClassName ?? 'bg-chat-screen'}`}>
         {!hideHeader && (
-          <ThreadHeaderV3
+          <ThreadHeader
             channelId={channelId ?? ''}
             threadId={threadId ?? ''}
             onBack={handleBackNavigation}
           />
         )}
-        {!hideHeader ? <View pointerEvents='none' style={{ height: threadHeaderHeight }} /> : null}
+        {!hideHeader && !headerFloats ? (
+          <View pointerEvents='none' style={{ height: threadHeaderHeight }} />
+        ) : null}
 
-        <View className='flex-1 overflow-hidden rounded-t-[10px]'>
+        {/* A floating header's messages run up under it, so they keep square corners. */}
+        <ThreadListArea style={headerFloats ? FLEX_FILL_STYLE : THREAD_LIST_AREA_STYLE}>
           {isTranscript && callThreadMeta ? (
             <View
               style={{
                 flex: 1,
-                paddingTop: hideHeader ? 12 : 0,
+                paddingTop: listTopInset,
               }}
             >
               <CallTranscriptCard
@@ -2285,22 +2540,28 @@ function ChatThreadInner({
                     {/* The keyboard wrapper owns keyboard movement and the composer inset. */}
                     <KeyboardAwareLegendList
                       ref={listRef}
-                      alignItemsAtEnd
+                      alignItemsAtEnd={!startsAtTop}
                       applyWorkaroundForContentInsetHitTestBug
                       automaticallyAdjustContentInsets={false}
-                      data={data}
-                      extraData={expandedConversationKey}
+                      data={listData}
+                      extraData={
+                        editingMessageId === null
+                          ? expandedConversationKey
+                          : `${expandedConversationKey}|${editingMessageId}`
+                      }
                       keyExtractor={keyExtractor}
                       estimatedItemSize={estimatedThreadItemSize}
                       getItemType={getThreadItemType}
-                      drawDistance={THREAD_LIST_DRAW_DISTANCE}
+                      drawDistance={renderers?.listDrawDistance ?? THREAD_LIST_DRAW_DISTANCE}
                       initialScrollAtEnd={shouldUseThreadInitialScrollAtEnd}
                       {...(shouldExposeInitialScrollIndex ? { initialScrollIndex } : {})}
                       onItemSizeChanged={handleThreadItemSizeChanged}
                       onLoad={handleThreadListLoad}
                       recycleItems
                       maintainScrollAtEnd={
-                        !shouldShowJoinChannel && shouldMaintainThreadTail
+                        !shouldShowJoinChannel &&
+                        shouldMaintainThreadTail &&
+                        (!startsAtTop || hasLeftTop)
                           ? {
                               animated: false,
                               on: { dataChange: true, itemLayout: true },
@@ -2344,9 +2605,13 @@ function ChatThreadInner({
                       ListEmptyComponent={
                         shouldShowThreadQueryError ? null : (
                           <View className='items-center p-6'>
-                            <Text className='text-sm text-secondary-foreground'>
-                              No messages yet
-                            </Text>
+                            {ListEmpty ? (
+                              <ListEmpty surface='thread' />
+                            ) : (
+                              <Text className='text-sm text-secondary-foreground'>
+                                No messages yet
+                              </Text>
+                            )}
                           </View>
                         )
                       }
@@ -2361,9 +2626,13 @@ function ChatThreadInner({
                   pointerEvents='none'
                   className='absolute inset-0 items-center justify-center px-6'
                 >
-                  <Text className='text-center text-sm text-secondary-foreground'>
-                    Couldn&apos;t load messages.
-                  </Text>
+                  {ListNotice ? (
+                    <ListNotice title="Couldn't load messages." />
+                  ) : (
+                    <Text className='text-center text-sm text-secondary-foreground'>
+                      Couldn&apos;t load messages.
+                    </Text>
+                  )}
                 </View>
               ) : null}
               {shouldShowThreadTargetSyncTimeout ||
@@ -2372,11 +2641,21 @@ function ChatThreadInner({
                   pointerEvents='none'
                   className='absolute inset-0 items-center justify-center px-6'
                 >
-                  <Text className='text-center text-sm text-secondary-foreground'>
-                    {isThreadPlacementUnavailable
-                      ? "Couldn't position this message."
-                      : 'This message is still syncing.'}
-                  </Text>
+                  {ListNotice ? (
+                    <ListNotice
+                      title={
+                        isThreadPlacementUnavailable
+                          ? "Couldn't position this message."
+                          : 'This message is still syncing.'
+                      }
+                    />
+                  ) : (
+                    <Text className='text-center text-sm text-secondary-foreground'>
+                      {isThreadPlacementUnavailable
+                        ? "Couldn't position this message."
+                        : 'This message is still syncing.'}
+                    </Text>
+                  )}
                 </View>
               ) : null}
               {datePillLabel && datePillCreatedAt !== null ? (
@@ -2388,13 +2667,13 @@ function ChatThreadInner({
                       left: 0,
                       position: 'absolute',
                       right: 0,
-                      top: 1,
+                      top: 1 + (headerFloats ? threadHeaderHeight : 0),
                       zIndex: 1,
                     },
                     datePillAnimatedStyle,
                   ]}
                 >
-                  <DatePillBadge
+                  <FloatingDateComponent
                     key={`thread-floating-date-${datePillCreatedAt}`}
                     dateText={datePillLabel}
                     onLayout={layout =>
@@ -2409,39 +2688,12 @@ function ChatThreadInner({
                   />
                 </Animated.View>
               ) : null}
-              <ChatComposerDock
-                composerHeight={composerGeometry.totalHeight}
-                disabled={isComposerDisabled}
-                onComposerHeight={composerGeometry.onComposerHeight}
-                keyboardGeometry={keyboardGeometry}
-                onComposerLayout={composerGeometry.onComposerLayout}
-                scrollToBottomSlot={
-                  <ChatComposerScrollToBottomButton
-                    composerHeight={composerGeometry.totalHeight}
-                    enabled={postPaintReady}
-                    onPress={handleScrollToBottomPress}
-                    visible={isScrolledUp}
-                  />
-                }
-              >
-                {shouldShowJoinChannel ? (
-                  <JoinChannelCard channelId={channelId ?? ''} channelTitle={channel?.name} />
-                ) : (
-                  <ConversationInput
-                    conversationId={channelId ?? ''}
-                    threadId={threadId}
-                    disabled={isComposerDisabled}
-                    includeBottomSafeArea={includeBottomSafeArea}
-                    onSend={handleSend}
-                    placeholder='Reply to thread'
-                    editingMessage={editingTarget}
-                    onCancelEdit={() => setEditingTarget(null)}
-                  />
-                )}
-              </ChatComposerDock>
+              {headerFloats ? null : composerDock}
             </>
           )}
-        </View>
+        </ThreadListArea>
+        {/* Over a floating header's blur target, as the room's: inside it the dock lays out off screen. */}
+        {headerFloats && !(isTranscript && callThreadMeta) ? composerDock : null}
         <MessageActionsSheet
           ref={actionsSheetRef}
           target={actionsTarget}
@@ -2450,6 +2702,7 @@ function ChatThreadInner({
           onOpenChange={handleActionsOpenChange}
           onDismiss={handleActionsSheetDismiss}
           currentUserId={currentUser?.id}
+          {...(skin?.ActionsView ? { actionsView: skin.ActionsView } : {})}
         />
         <MessageReminderOptionsSheet
           target={reminderTarget}

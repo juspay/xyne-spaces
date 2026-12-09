@@ -1,5 +1,14 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Alert, Text, View } from 'react-native';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { Alert, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   EnrichedTextInput,
   type EnrichedTextInputProps,
@@ -9,7 +18,7 @@ import {
   type OnChangeTextEvent,
   type OnPasteImagesEvent,
   type HtmlStyle,
-} from 'react-native-enriched';
+} from 'react-native-enriched-html';
 import { type NativeSyntheticEvent, Platform } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -49,9 +58,43 @@ import {
   pastedImagesToComposerAttachments,
 } from './utils/pasteComposerAttachments';
 
+/**
+ * Opt-in line metrics for a restyled field: blurred it is one `lineHeight`
+ * tall, focused it grows to `maxLines` before scrolling. Unset, the classic
+ * 18 line with the collapsed and expanded heights applies.
+ */
+export type ComposerFieldMetrics = {
+  lineHeight: number;
+  maxLines: number;
+};
+
 type InputProps = EnrichedTextInputProps & {
   className?: string;
   disabled?: boolean;
+  /**
+   * Optional restyle seams. When all are absent the composer renders exactly the
+   * classic pill. `surfaceClassName` replaces the pill + unfocused-preview fill.
+   */
+  surfaceClassName?: string;
+  /** Merged over the pill's base style (radius / overflow). */
+  shellStyle?: StyleProp<ViewStyle>;
+  /** Drops the inline unfocused "+" overlay (caller renders its own entry point). */
+  hideLeadingAttach?: boolean;
+  /** Pinned to the field's trailing edge; reserve its width with `trailingInset`. */
+  trailingSlot?: ReactNode;
+  trailingInset?: number;
+  /** Where the trailing slot sits as the field grows; unset keeps it centred. */
+  trailingAlign?: 'center' | 'end';
+  /** Replaces the focused footer row (attach / format / emoji / send); `null` drops it. */
+  footerSlot?: ReactNode;
+  /** Line height and focused line cap; unset keeps the classic field heights. */
+  fieldMetrics?: ComposerFieldMetrics;
+  /** Replaces the attachment chips above the text; unset keeps `ChatInput.AttachmentsList`. */
+  attachmentsSlot?: ReactNode;
+  /** Placeholder colour for a restyled field; unset keeps the classic secondary foreground. */
+  placeholderColor?: string;
+  /** Styles `#` channel chips like `@` mentions, as sent messages show them; unset keeps the editor's default chip. */
+  channelMentionChips?: boolean;
 };
 
 const normalizePastedText = (value: string): string =>
@@ -74,10 +117,22 @@ const nativeTextMatchesMultilineClipboard = (
 };
 
 const DEFAULT_MENTION_INDICATORS = ['@', '#'];
+const shellBaseStyle = { borderRadius: 20, overflow: 'hidden' as const };
 
 const InputComponent = ({
   className,
   disabled = false,
+  surfaceClassName,
+  shellStyle,
+  hideLeadingAttach = false,
+  trailingSlot,
+  trailingInset = 0,
+  trailingAlign = 'center',
+  footerSlot,
+  fieldMetrics,
+  attachmentsSlot,
+  placeholderColor,
+  channelMentionChips = false,
   editable = true,
   placeholder,
   onChangeText,
@@ -103,8 +158,15 @@ const InputComponent = ({
     beginAttachmentMutation,
     endAttachmentMutation,
   } = useChatInputActions();
-  const { editDefaultValue, conversationId, threadId, isEditing, isTwinEditing } =
-    useChatInputConversation();
+  const {
+    editDefaultValue,
+    draftDefaultValue,
+    paintDraftOnMount = false,
+    conversationId,
+    threadId,
+    isEditing,
+    isTwinEditing,
+  } = useChatInputConversation();
   const statusEmoji = useComposerDmPeerStatusEmoji();
   const {
     inputRef,
@@ -123,7 +185,8 @@ const InputComponent = ({
   const { hasComposerContent } = useChatInputText();
   const { addAttachments: uploadDraftAttachments } = useDraftAttachments();
   const inputTextColor = useCSSVariable('--color-foreground') as string;
-  const placeholderTextColor = useCSSVariable('--color-secondary-foreground') as string;
+  const defaultPlaceholderTextColor = useCSSVariable('--color-secondary-foreground') as string;
+  const placeholderTextColor = placeholderColor ?? defaultPlaceholderTextColor;
   const cursorColor = useCSSVariable('--color-primary') as string;
   const mentionBg = useCSSVariable('--color-mention-other-bg') as string;
   const mentionText = useCSSVariable('--color-mention-other-text') as string;
@@ -144,6 +207,14 @@ const InputComponent = ({
     plainText: string;
     copiedAt: number;
   } | null>(null);
+  // With `paintDraftOnMount`: the native field applies a changed defaultValue
+  // as a new value, after any setValue queued in the same commit. Dropping it
+  // when an edit ends would blank the draft just put back, so the last edit
+  // text stays; leaving the edit writes the field itself (useComposerDraft).
+  // Root remounts for each new edit, so the mount's value is the only one.
+  // Otherwise the field takes the edit's text while editing, as classic does.
+  const [stickyDefaultValue] = useState(editDefaultValue ?? draftDefaultValue);
+  const nativeDefaultValue = paintDraftOnMount ? stickyDefaultValue : editDefaultValue;
   const latestTextRef = useRef('');
   const latestHtmlRef = useRef(editDefaultValue ?? '');
   const [unfocusedPreviewText, setUnfocusedPreviewText] = useState('');
@@ -208,6 +279,15 @@ const InputComponent = ({
           color: mentionText,
           textDecorationLine: 'none',
         },
+        ...(channelMentionChips
+          ? {
+              ['#']: {
+                backgroundColor: mentionBg,
+                color: mentionText,
+                textDecorationLine: 'none' as const,
+              },
+            }
+          : {}),
         [SELF_MENTION_INDICATOR]: {
           backgroundColor: mentionYouBg,
           color: mentionYouText,
@@ -218,6 +298,7 @@ const InputComponent = ({
     [
       actionPrimary,
       brand,
+      channelMentionChips,
       codeHighlightBackground,
       codeHighlightText,
       inputTextColor,
@@ -500,9 +581,9 @@ const InputComponent = ({
     isInputFocused,
     hasDraft: hasComposerContent || showUnfocusedTextPreview,
   });
-  const showLeadingAttach = !isInputFocused && !isEditing;
+  const showLeadingAttach = !isInputFocused && !isEditing && !hideLeadingAttach;
   const inputPaddingLeft = composerInputLeadingInset(isInputFocused, showLeadingAttach);
-  const inputPaddingRight = composerInputTrailingInset(isInputFocused);
+  const inputPaddingRight = composerInputTrailingInset(isInputFocused) + trailingInset;
   const truncatedPlaceholder =
     resolvedPlaceholder.length > PLACEHOLDER_MAX_LENGTH
       ? `${resolvedPlaceholder.slice(0, PLACEHOLDER_MAX_LENGTH)}...`
@@ -512,18 +593,21 @@ const InputComponent = ({
     () => ensureSelfMentionIndicator(mentionIndicators ?? DEFAULT_MENTION_INDICATORS),
     [mentionIndicators],
   );
+  const lineHeight = fieldMetrics?.lineHeight ?? COMPOSER_INPUT_LINE_HEIGHT;
+  const collapsedHeight = fieldMetrics?.lineHeight ?? COMPOSER_INPUT_COLLAPSED_HEIGHT;
+  const expandedMaxHeight = fieldMetrics
+    ? fieldMetrics.lineHeight * fieldMetrics.maxLines
+    : COMPOSER_INPUT_EXPANDED_MAX_HEIGHT;
   const inputStyle = useMemo(
     () => ({
       fontSize: COMPOSER_INPUT_FONT_SIZE,
-      lineHeight: COMPOSER_INPUT_LINE_HEIGHT,
+      lineHeight,
       color: inputTextColor,
       // Focus alone must not allocate the multiline height. The native editor
       // grows from this floor only when content wraps, so the dock measures the
       // real field height and the list reserves exactly that same geometry.
-      maxHeight: isInputFocused
-        ? COMPOSER_INPUT_EXPANDED_MAX_HEIGHT
-        : COMPOSER_INPUT_COLLAPSED_HEIGHT,
-      minHeight: COMPOSER_INPUT_COLLAPSED_HEIGHT,
+      maxHeight: isInputFocused ? expandedMaxHeight : collapsedHeight,
+      minHeight: collapsedHeight,
       // Padding must live on the native field. Wrap width is textView.frame
       // width; a padded wrapper + width 100% made the editor wrap wider than
       // the visible pill, so words/emoji jumped to the next line when the
@@ -536,19 +620,27 @@ const InputComponent = ({
       width: '100%' as const,
       alignSelf: 'stretch' as const,
     }),
-    [inputPaddingLeft, inputPaddingRight, inputTextColor, isInputFocused],
+    [
+      collapsedHeight,
+      expandedMaxHeight,
+      inputPaddingLeft,
+      inputPaddingRight,
+      inputTextColor,
+      isInputFocused,
+      lineHeight,
+    ],
   );
   return (
     <View
       className={cn(
         'relative w-full min-w-0 self-stretch gap-2 py-2.5 px-2',
-        'bg-conversation-input-bg',
+        surfaceClassName ?? 'bg-conversation-input-bg',
         isTwinEditing ? '' : 'shadow-xs',
         className,
       )}
-      style={{ borderRadius: 20, overflow: 'hidden' }}
+      style={shellStyle ? [shellBaseStyle, shellStyle] : shellBaseStyle}
     >
-      <ChatInput.AttachmentsList />
+      {attachmentsSlot === undefined ? <ChatInput.AttachmentsList /> : attachmentsSlot}
       <View className='relative w-full min-w-0'>
         {showStatusPlaceholderOverlay && statusEmoji ? (
           <View
@@ -564,7 +656,8 @@ const InputComponent = ({
               style={{
                 maxWidth: COMPOSER_STATUS_PLACEHOLDER_TEXT_WIDTH,
                 fontSize: COMPOSER_INPUT_FONT_SIZE,
-                lineHeight: COMPOSER_INPUT_LINE_HEIGHT,
+                lineHeight,
+                ...(placeholderColor ? { color: placeholderColor } : {}),
                 ...(Platform.OS === 'android' ? { includeFontPadding: false } : {}),
               }}
               numberOfLines={1}
@@ -581,7 +674,10 @@ const InputComponent = ({
         {showUnfocusedTextPreview ? (
           <View
             pointerEvents='none'
-            className='absolute inset-0 z-[2] flex-row items-center overflow-hidden bg-conversation-input-bg'
+            className={cn(
+              'absolute inset-0 z-[2] flex-row items-center overflow-hidden',
+              surfaceClassName ?? 'bg-conversation-input-bg',
+            )}
             style={{
               paddingLeft: inputPaddingLeft,
               paddingRight: inputPaddingRight,
@@ -591,6 +687,7 @@ const InputComponent = ({
               html={unfocusedPreviewHtml}
               fallbackText={unfocusedPreviewText}
               textColor={inputTextColor}
+              lineHeight={lineHeight}
               mentionBg={mentionBg}
               mentionText={mentionText}
             />
@@ -606,7 +703,7 @@ const InputComponent = ({
           ref={inputRef}
           {...restProps}
           scrollEnabled={isInputFocused}
-          {...(editDefaultValue ? { defaultValue: editDefaultValue } : {})}
+          {...(nativeDefaultValue ? { defaultValue: nativeDefaultValue } : {})}
           placeholder={nativePlaceholder}
           placeholderTextColor={placeholderTextColor}
           cursorColor={cursorColor}
@@ -627,8 +724,20 @@ const InputComponent = ({
           editable={disabled ? false : editable}
           accessibilityState={{ disabled }}
         />
+        {trailingSlot ? (
+          <View
+            className={cn(
+              'absolute right-0 top-0 bottom-0 z-10',
+              trailingAlign === 'end' ? 'justify-end' : 'justify-center',
+            )}
+          >
+            {trailingSlot}
+          </View>
+        ) : null}
       </View>
-      {isInputFocused ? (
+      {isInputFocused && footerSlot !== undefined ? (
+        footerSlot
+      ) : isInputFocused ? (
         <View className='w-full flex-row items-center'>
           <View className='min-w-0 flex-1 flex-row items-center gap-2'>
             <ChatInput.AttachmentAction />
