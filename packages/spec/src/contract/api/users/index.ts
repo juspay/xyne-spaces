@@ -35,6 +35,8 @@ const historyPreviewEntry = z.object({
   initialMessage: z.object({ senderId: z.string(), content: unreadableString(), senderName: z.string() }).nullable(),
   attachments: z.array(z.object({ id: z.string(), originalFilename: unreadableString() })),
 });
+/** A message sent with a new DM: its sealed content is opened at the response boundary; the rest is unchecked. */
+const createdDmMessage = z.object({ content: unreadableString() }).catchall(z.unknown());
 
 export const users = route('/users', {
   /** The workspace directory, a page at a time: `limit` 1-400 (default 10), `offset` (default 0). The handler answers its own 400s. */
@@ -67,7 +69,15 @@ export const users = route('/users', {
       forwardedMessage: z.unknown().optional(),
       silent: z.unknown().optional(),
     }),
-    response: z.record(z.string(), z.unknown()),
+    response: z
+      .object({
+        initialConversation: z
+          .object({ initialMessage: createdDmMessage.optional(), forwardedMessage: createdDmMessage.optional() })
+          .catchall(z.unknown())
+          .nullable()
+          .optional(),
+      })
+      .catchall(z.unknown()),
   },
   search: {
     method: 'GET',
