@@ -28,4 +28,10 @@ export const recordingTemplate = route('/recording-template', {
       keyVersion: z.number().optional(),
     }),
   },
+  recorderEnded: {
+    method: 'POST',
+    path: '/recorder-ended',
+    body: z.unknown(),
+    response: z.object({ success: z.boolean() }),
+  },
 });
