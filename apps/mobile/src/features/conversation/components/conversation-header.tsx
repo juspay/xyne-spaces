@@ -19,7 +19,6 @@ import { haptics } from '@/src/utils/haptics';
 
 import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
 import {
-  CONVERSATION_HEADER_ACTION_WIDTH,
   CONVERSATION_CHROME_COLOR,
   CONVERSATION_HEADER_BACK_SIZE,
   CONVERSATION_HEADER_FADE_HEIGHT,
@@ -288,7 +287,7 @@ type ConversationHeaderActionsProps = {
   menuLabel: string;
 };
 
-/** Call and "⋮" on one capsule of glass; "⋮" grows the shared dropdown, in the header's glass. */
+/** "⋮" on round glass, growing the shared dropdown in the header's glass; Call leads its menu. */
 function ConversationHeaderActions({
   onCall,
   menu,
@@ -296,7 +295,13 @@ function ConversationHeaderActions({
 }: ConversationHeaderActionsProps): ReactElement {
   const foreground = useCSSVariable('--color-spaces-foreground') as string;
   const isDark = useIsDark();
-  const groups = menu.filter(group => group.length > 0);
+  const call: ConversationHeaderMenuItem = {
+    id: 'call',
+    label: 'Call',
+    icon: Phone,
+    onSelect: onCall,
+  };
+  const groups = [[call], ...menu].filter(group => group.length > 0);
   // A choice runs once the menu has poured back into "⋮", so a tray it opens
   // (tags, context, the call tray) does not rise over the closing menu.
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -306,23 +311,12 @@ function ConversationHeaderActions({
     pending.current = setTimeout(action, CLOSE_DURATION * 1000);
   }, []);
   return (
-    <HeaderGlass width={2 * CONVERSATION_HEADER_ACTION_WIDTH}>
-      <Pressable
-        accessibilityRole='button'
-        accessibilityLabel='Call'
-        onPressIn={() => void haptics.buttonTap()}
-        onPress={onCall}
-        hitSlop={4}
-        className='items-center justify-center active:opacity-60'
-        style={styles.slot}
-      >
-        <Phone size={CONVERSATION_HEADER_GLYPH_SIZE} color={foreground} />
-      </Pressable>
+    <HeaderGlass>
       <DropdownMenu>
         <DropdownMenu.Trigger
           accessibilityLabel={menuLabel}
           glass={false}
-          width={CONVERSATION_HEADER_ACTION_WIDTH}
+          width={GLASS_BUTTON_SIZE}
         >
           <EllipsisVertical size={CONVERSATION_HEADER_GLYPH_SIZE} color={foreground} />
         </DropdownMenu.Trigger>
@@ -368,5 +362,4 @@ const styles = StyleSheet.create({
   end: { marginLeft: CONVERSATION_HEADER_GAP },
   titleRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
   pressed: { opacity: 0.6 },
-  slot: { width: CONVERSATION_HEADER_ACTION_WIDTH, height: GLASS_BUTTON_SIZE },
 });
