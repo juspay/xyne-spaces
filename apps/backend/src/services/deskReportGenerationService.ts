@@ -144,16 +144,14 @@ export class DeskReportGenerationService {
     const task = `Generate a desk html report for ${channelName} for ${rangeLabel}.`;
     const callbackUrl = `${config.xyneClaw.callbackUrl.replace(/\/$/, '')}/api/internal/desk-report/callback/${encodeURIComponent(channelId)}/${encodeURIComponent(pending.id)}`;
 
-    // Dispatched like an automation RUN_AGENT step: the agent's own run, no user identity or
-    // user token, so no person's passkey approval is needed for this cron trigger.
     const dispatched = await clawClient.runAgentForAutomation({
       sessionId,
       agentSlug: resolvedAgentSlug,
-      workspaceId,
       task,
-      callbackUrl,
       conversationId: `desk-report-${channelId}-${sessionId}`,
       channelId,
+      workspaceId,
+      callbackUrl,
     }).then(() => true, () => false);
 
     if (!dispatched) {

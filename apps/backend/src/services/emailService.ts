@@ -805,26 +805,15 @@ export class EmailService {
             conversationId,
           });
       const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
-      // Dispatched like an automation RUN_AGENT step: the agent's own run, no user identity or
-      // user token, so no person's passkey approval is needed for this background trigger.
-      // claw-auth resolves the agent by its install in this workspace.
       const dispatched = await clawClient.runAgentForAutomation({
         sessionId: randomUUID(),
         agentSlug: effectiveAgentSlug,
-        workspaceId,
         task: clawTask,
-        callbackUrl,
         conversationId,
         channelId,
-      }).then(() => true, (err: unknown) => {
-        logger.warn('[AutoDraft] dispatch failed', {
-          mode: 'autodraft',
-          ticketId,
-          agentSlug: effectiveAgentSlug,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        return false;
-      });
+        workspaceId,
+        callbackUrl,
+      }).then(() => true, () => false);
       if (!dispatched) {
         logger.warn('[AutoDraft] no installed-app webhook for agent — skipping', {
           mode: 'autodraft',
