@@ -249,6 +249,30 @@ export async function setMcpGlobalFallback(
   });
 }
 
+/** The kill switch: a connector switched off resolves no credentials, so no run can call it. */
+export async function setMcpServerEnabled(
+  userId: string,
+  type: string,
+  enabled: boolean,
+): Promise<void> {
+  await clawApiRequest<unknown>(`/admin/mcp-servers/${encodeURIComponent(type)}/enabled`, {
+    userId,
+    method: 'PUT',
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+/** Deletes every stored credential for a switched-off connector; everyone reconnects after. */
+export async function revokeMcpServerCredentials(userId: string, type: string): Promise<void> {
+  await clawApiRequest<unknown>(
+    `/admin/mcp-servers/${encodeURIComponent(type)}/revoke-credentials`,
+    {
+      userId,
+      method: 'POST',
+    },
+  );
+}
+
 export async function listCredentialFields(): Promise<Record<string, CredentialField[]>> {
   return clawApiRequest<Record<string, CredentialField[]>>('/servers/credential-fields');
 }

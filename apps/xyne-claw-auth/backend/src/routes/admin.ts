@@ -402,6 +402,53 @@ router.put("/mcp-servers/:type/global-fallback", requireClawAdmin, asyncHandler(
   ok(res, { type: server.type, allowGlobalFallback: allow });
 }));
 
+// Kill switch: a switched-off connector resolves no credentials, so no run can call it
+// (lib/credentials-loader.ts). Switching off also restarts its live MCP processes.
+router.put("/mcp-servers/:type/enabled", requireClawAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+  const requesterId = getRequesterId(req)!;
+  const { enabled } = req.body as { enabled?: boolean };
+  if (typeof enabled !== "boolean") throw badRequest("enabled (boolean) is required");
+  const server = await prisma.mcpServer.findUnique({ where: { type: req.params.type } });
+  if (!server) throw notFound("MCP server not found");
+
+  await prisma.mcpServer.update({ where: { id: server.id }, data: { enabled } });
+  const podsNotified = enabled ? 0 : await broadcastMcpRestart(server.type);
+  await writeAuditLog({
+    actorUserId: requesterId,
+    eventType: enabled ? "MCP_CONNECTOR_SWITCHED_ON" : "MCP_CONNECTOR_SWITCHED_OFF",
+    targetId: server.id,
+    description: `MCP server ${server.type} switched ${enabled ? "on" : "off"}`,
+  });
+  ok(res, { type: server.type, enabled, podsNotified });
+}));
+
+// Deletes every stored credential for a switched-off connector (people's, agents',
+// subagents' and global rows), so switching it back on needs everyone to reconnect.
+router.post("/mcp-servers/:type/revoke-credentials", requireClawAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+  const requesterId = getRequesterId(req)!;
+  const server = await prisma.mcpServer.findUnique({ where: { type: req.params.type } });
+  if (!server) throw notFound("MCP server not found");
+  if (server.enabled) throw conflict("Switch the connector off before revoking its credentials");
+
+  const where = { mcpServerId: server.id };
+  const [users, agents, subagents, globals] = await prisma.$transaction([
+    prisma.userMcpConnection.deleteMany({ where }),
+    prisma.agentMcpConnection.deleteMany({ where }),
+    prisma.subagentMcpConnection.deleteMany({ where }),
+    prisma.globalMcpCredentials.deleteMany({ where }),
+  ]);
+  const revoked = { users: users.count, agents: agents.count, subagents: subagents.count, globals: globals.count };
+  await broadcastMcpRestart(server.type);
+  await writeAuditLog({
+    actorUserId: requesterId,
+    eventType: "MCP_CONNECTOR_CREDENTIALS_REVOKED",
+    targetId: server.id,
+    description: `Revoked all stored credentials for MCP server ${server.type}`,
+    metadata: revoked,
+  });
+  ok(res, { type: server.type, revoked });
+}));
+
 router.put("/mcp-servers/:type/global-credentials", requireClawAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { credentials, orgId } = req.body as { credentials?: Record<string, unknown>; orgId?: string };

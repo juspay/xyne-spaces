@@ -1840,6 +1840,10 @@ enum AgentAuditEvent {
   MCP_CONNECTOR_CREATED
   MCP_CONNECTOR_UPDATED
   MCP_CONNECTOR_DELETED
+  // Kill switch (routes/admin.ts): a switched-off connector resolves no credentials.
+  MCP_CONNECTOR_SWITCHED_ON
+  MCP_CONNECTOR_SWITCHED_OFF
+  MCP_CONNECTOR_CREDENTIALS_REVOKED
   // Global-connector edit-approval queue (post-incident hardening — direct
   // edits to scope=global rows are forbidden; all changes flow through here).
   MCP_CONNECTOR_EDIT_REQUESTED

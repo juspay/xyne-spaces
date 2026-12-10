@@ -199,6 +199,16 @@ async function liveSpacesCredentials(
   };
 }
 
+/**
+ * A connector an admin switched off (its McpServer row has `enabled: false`) resolves no
+ * credentials for anyone, so no run can call it until it is switched back on. Connectors
+ * with no row (code-defined ones) are never switched off here.
+ */
+export async function isConnectorSwitchedOff(serverType: string): Promise<boolean> {
+  const server = await prisma.mcpServer.findUnique({ where: { type: serverType }, select: { enabled: true } });
+  return server?.enabled === false;
+}
+
 export async function loadEffectiveCredentials(
   userId: string,
   serverType: string,
@@ -208,6 +218,11 @@ export async function loadEffectiveCredentials(
   subagentId?: string,
   workspaceHint?: string | null,
 ): Promise<EffectiveCredentials | null> {
+  if (await isConnectorSwitchedOff(serverType)) {
+    log.info(`[creds-loader] ${serverType} userId=${userId} → connector switched off`);
+    return null;
+  }
+
   // google / microsoft: per-user OAuth connectors, never agent-pinned or global.
   // Short-circuits before the agent/user/global cascade since these creds only
   // ever live on the user's OAuth connection row (the data plane refreshes them).

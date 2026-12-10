@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   agentConnBySlug: {} as Record<string, Record<string, unknown>>,
   globalRow: null as null | Record<string, unknown>,
   sealedIds: null as null | Set<string>,
+  serverEnabled: true,
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: {} }));
@@ -37,7 +38,7 @@ vi.mock("../db.js", () => ({
         args.where.slug ? (state.agentConnBySlug[args.where.slug] ?? null) : (Object.values(state.agentConnBySlug)[0] ?? null),
       ),
     },
-    mcpServer: { findUnique: vi.fn(async () => ({ id: "srv-1", allowGlobalFallback: true })) },
+    mcpServer: { findUnique: vi.fn(async () => ({ id: "srv-1", allowGlobalFallback: true, enabled: state.serverEnabled })) },
     globalMcpCredentials: { findFirst: vi.fn(async () => state.globalRow) },
   },
 }));
@@ -56,6 +57,7 @@ beforeEach(() => {
   state.agentConnBySlug = {};
   state.globalRow = null;
   state.sealedIds = null;
+  state.serverEnabled = true;
 });
 
 describe("loadEffectiveCredentials — runner's own connection first", () => {
@@ -147,5 +149,14 @@ describe("loadEffectiveCredentials — runner's own connection first", () => {
     expect(own!.connectionId).not.toBe(shared!.connectionId);
     // The run's tool-list cache and data-plane session key on the sealed ciphertext.
     expect(own!.sealed!.ciphertext).not.toBe(shared!.sealed!.ciphertext);
+  });
+
+  it("resolves nothing for a connector an admin switched off, whatever rows exist", async () => {
+    state.serverEnabled = false;
+    state.userConn = row("user-conn");
+    state.agentConnBySlug = { default: row("agent-conn", { agentId: "a-1", slug: "default" }) };
+    state.globalRow = row("global-1", { orgId: "org-1" });
+
+    expect(await loadEffectiveCredentials("user-1", SERVER, AGENT, undefined, "org-1")).toBeNull();
   });
 });

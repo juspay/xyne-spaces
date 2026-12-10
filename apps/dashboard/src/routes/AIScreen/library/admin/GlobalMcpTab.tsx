@@ -14,8 +14,10 @@ import {
   getMcpGlobalCredentials,
   listAdminMcpServers,
   listCredentialFields,
+  revokeMcpServerCredentials,
   setMcpGlobalCredentials,
   setMcpGlobalFallback,
+  setMcpServerEnabled,
 } from '@/services/claw/clawAdminService';
 import type { AdminMcpServerSummary, CredentialField } from '@/services/claw/clawAdminTypes';
 import { TabMessage } from './components/TabMessage';
@@ -140,6 +142,8 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
   const queryClient = useQueryClient();
   const [openForm, setOpenForm] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminMcpServerSummary | null>(null);
+  const [switchOffTarget, setSwitchOffTarget] = useState<AdminMcpServerSummary | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<AdminMcpServerSummary | null>(null);
   const [query, setQuery] = useState('');
 
   const {
@@ -167,6 +171,27 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
       setMcpGlobalFallback(userId, type, allow),
     onSuccess: refresh,
     onError: error => toast.error(clawErrorText(error, 'Could not update fallback')),
+  });
+
+  const toggleEnabled = useMutation({
+    mutationFn: ({ type, enabled }: { type: string; enabled: boolean }) =>
+      setMcpServerEnabled(userId, type, enabled),
+    onSuccess: (_data, { enabled }) => {
+      toast.success(enabled ? 'Connector switched on' : 'Connector switched off');
+      setSwitchOffTarget(null);
+      refresh();
+    },
+    onError: error => toast.error(clawErrorText(error, 'Could not switch the connector')),
+  });
+
+  const revokeCreds = useMutation({
+    mutationFn: (type: string) => revokeMcpServerCredentials(userId, type),
+    onSuccess: () => {
+      toast.success('All credentials revoked');
+      setRevokeTarget(null);
+      refresh();
+    },
+    onError: error => toast.error(clawErrorText(error, 'Could not revoke credentials')),
   });
 
   const deleteCreds = useMutation({
@@ -244,7 +269,21 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
                       <Pill tone={server.hasGlobalCredentials ? 'success' : 'neutral'}>
                         {server.hasGlobalCredentials ? 'Creds set' : 'No creds'}
                       </Pill>
+                      {!server.enabled && <Pill tone='danger'>Switched off</Pill>}
                     </div>
+                  </div>
+
+                  <div className='flex shrink-0 items-center gap-2'>
+                    <Switch
+                      checked={server.enabled}
+                      onCheckedChange={enabled =>
+                        enabled
+                          ? toggleEnabled.mutate({ type: server.type, enabled })
+                          : setSwitchOffTarget(server)
+                      }
+                      aria-label={`Connector on for ${server.name}`}
+                    />
+                    <span className='text-xs text-muted-foreground'>On</span>
                   </div>
 
                   <div className='flex shrink-0 items-center gap-2'>
@@ -268,6 +307,20 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
                     <KeySlant className='size-4' />
                     {server.hasGlobalCredentials ? 'Update creds' : 'Set creds'}
                   </Button>
+
+                  {!server.enabled && (
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      size='sm'
+                      className='text-destructive hover:text-destructive focus-visible:bg-muted focus-visible:ring-0'
+                      onClick={() => setRevokeTarget(server)}
+                      data-track-category='Claw Admin'
+                      data-track-name='Revoke all MCP credentials'
+                    >
+                      Revoke all credentials
+                    </Button>
+                  )}
 
                   {server.hasGlobalCredentials && (
                     <Button
@@ -303,6 +356,44 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
           })}
         </ul>
       )}
+
+      <ConfirmDialog
+        open={switchOffTarget !== null}
+        onOpenChange={open => {
+          if (!open) setSwitchOffTarget(null);
+        }}
+        title='Switch this connector off?'
+        description={
+          switchOffTarget
+            ? `No agent run can call ${switchOffTarget.name} until it is switched back on. Runs using it now stop at their next call.`
+            : undefined
+        }
+        confirmLabel='Switch off'
+        danger
+        loading={toggleEnabled.isPending}
+        onConfirm={() => {
+          if (switchOffTarget) toggleEnabled.mutate({ type: switchOffTarget.type, enabled: false });
+        }}
+      />
+
+      <ConfirmDialog
+        open={revokeTarget !== null}
+        onOpenChange={open => {
+          if (!open) setRevokeTarget(null);
+        }}
+        title='Revoke all credentials?'
+        description={
+          revokeTarget
+            ? `Deletes every stored ${revokeTarget.name} credential: people's, agents' and global. Everyone has to reconnect once it is switched back on. This cannot be undone.`
+            : undefined
+        }
+        confirmLabel='Revoke'
+        danger
+        loading={revokeCreds.isPending}
+        onConfirm={() => {
+          if (revokeTarget) revokeCreds.mutate(revokeTarget.type);
+        }}
+      />
 
       <ConfirmDialog
         open={deleteTarget !== null}
