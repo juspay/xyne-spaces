@@ -16,6 +16,7 @@ jest.mock('@/database/client', () => ({ db: {} }));
 jest.mock('@/database/tenant/context', () => ({ runAsSystem: (fn: () => unknown) => fn() }));
 jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefined) }));
 
+import { UnreadableString } from '@xyne/spec';
 import { verifyEs256, spacesPublicKey } from './jwt';
 import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, postAgentFlowAction } from './events';
 
@@ -58,6 +59,16 @@ describe('claw events', () => {
     const [, init] = fetchMock.mock.calls[0]!;
     const headers = init!.headers as Record<string, string>;
     expect(decode(headers['x-spaces-event']!).bh).toBe(bodyHash(String(init!.body)));
+    fetchMock.mockRestore();
+  });
+
+  it('sends a sealed message body (Message.content) as the value it holds', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{"ok":true}', { status: 200 }));
+    const content = UnreadableString.make('<p>@prad hi</p>');
+    await dispatchAgentEvent(agent, { eventType: 'APP_MENTION', payload: { userId: 'alice', content }, timestamp: 't' } as never);
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(JSON.parse(String(init!.body)).payload.content).toBe('<p>@prad hi</p>');
+    expect(decode((init!.headers as Record<string, string>)['x-spaces-event']!).bh).toBe(bodyHash(String(init!.body)));
     fetchMock.mockRestore();
   });
 
