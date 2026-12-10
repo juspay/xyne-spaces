@@ -9,8 +9,6 @@
  */
 export const CHANNEL_INFO_FACE_SIZE = 96;
 export const CHANNEL_INFO_TILE_ICON_SIZE = 44;
-/** A channel's # on its face. */
-export const CHANNEL_INFO_HASH_SIZE = 56;
 /** The name and the line under it keep this far from the sides, clear of the bar's buttons. */
 export const CHANNEL_INFO_NAME_INSET_X = 56;
 export const CHANNEL_INFO_NAME_LINE_HEIGHT = 24;

@@ -1,4 +1,3 @@
-import { Lock, Users } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -12,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
+import { HashGlyph, LockGlyph, PeopleGlyph } from '@/src/ui/icons';
 
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
@@ -22,7 +22,6 @@ import {
   CHANNEL_INFO_DESCRIPTION_LINE_HEIGHT,
   CHANNEL_INFO_DESCRIPTION_MAX_LINES,
   CHANNEL_INFO_FACE_SIZE,
-  CHANNEL_INFO_HASH_SIZE,
   CHANNEL_INFO_NAME_INSET_X,
   CHANNEL_INFO_NAME_LINE_HEIGHT,
   CHANNEL_INFO_PRESENCE_RING,
@@ -173,13 +172,11 @@ export function ChannelInfoIdentity({
         style={[styles.face, { backgroundColor: surface }]}
       >
         {kind === 'group' ? (
-          <Users size={CHANNEL_INFO_TILE_ICON_SIZE} color={color} />
+          <PeopleGlyph size={CHANNEL_INFO_TILE_ICON_SIZE} color={color} />
         ) : isPrivateChannel ? (
-          <Lock size={CHANNEL_INFO_TILE_ICON_SIZE} color={color} />
+          <LockGlyph size={CHANNEL_INFO_TILE_ICON_SIZE} color={color} />
         ) : (
-          <Text className='font-semibold text-spaces-foreground' style={styles.hash}>
-            #
-          </Text>
+          <HashGlyph size={CHANNEL_INFO_TILE_ICON_SIZE} color={color} />
         )}
       </View>
     );
@@ -280,7 +277,6 @@ const styles = StyleSheet.create({
     borderWidth: CHANNEL_INFO_PRESENCE_RING,
   },
   // Sized by style: one-off arbitrary sizes in a class don't always get generated.
-  hash: { fontSize: CHANNEL_INFO_HASH_SIZE, lineHeight: CHANNEL_INFO_HASH_SIZE * 1.15 },
   faceSlot: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   // Clear of the bar's buttons once the name is in the bar.
   line: {

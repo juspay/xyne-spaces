@@ -1,27 +1,5 @@
-import {
-  ArrowUpCircle,
-  Bell,
-  BellOff,
-  Bookmark,
-  ChevronLeft,
-  Copy,
-  EllipsisVertical,
-  File,
-  Layers,
-  LogOut,
-  NotebookText,
-  Paperclip,
-  Phone,
-  Plus,
-  Search,
-  Settings,
-  Star,
-  StarOff,
-  Target,
-  Users,
-  type LucideIcon,
-} from 'lucide-react-native';
-import { useMemo, useState, type ReactElement } from 'react';
+import { ArrowUpCircle, ChevronLeft, EllipsisVertical, Users } from 'lucide-react-native';
+import { useMemo, useState, type ComponentType, type ReactElement } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   scrollTo,
@@ -47,6 +25,25 @@ import { DropdownMenu } from '@/src/ui/dropdown-menu';
 import { GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
 import { GlassHeader } from '@/src/ui/glass-header';
 import { GLASS_HEADER_BAR_HEIGHT } from '@/src/ui/glass-header/constants';
+import {
+  CanvasGlyph,
+  BellGlyph,
+  BellOffGlyph,
+  CopyGlyph,
+  FileGlyph,
+  LayersUpGlyph,
+  SettingsGlyph,
+  SignOutGlyph,
+  StarGlyph,
+  StarOffGlyph,
+  TicketGlyph,
+  LinkGlyph,
+  PhoneGlyph,
+  PinGlyph,
+  PlusGlyph,
+  SearchGlyph,
+  type GlyphProps,
+} from '@/src/ui/icons';
 
 import {
   CHANNEL_INFO_ACTION_GAP,
@@ -85,14 +82,15 @@ import { ChannelInfoRow } from './channel-info-row';
 import { OverlappingAvatars } from '../overlapping-avatars';
 import { ChannelSectionTray } from '../trays/channel-section-tray';
 
-const CONTENT_ROWS: Readonly<Record<ChannelInfoContentRowId, { label: string; icon: LucideIcon }>> =
-  {
-    files: { label: 'Files', icon: File },
-    tickets: { label: 'Tickets', icon: Target },
-    pinned: { label: 'Pinned', icon: Bookmark },
-    canvas: { label: 'Canvases', icon: NotebookText },
-    links: { label: 'Links', icon: Paperclip },
-  };
+const CONTENT_ROWS: Readonly<
+  Record<ChannelInfoContentRowId, { label: string; icon: ComponentType<GlyphProps> }>
+> = {
+  files: { label: 'Files', icon: FileGlyph },
+  tickets: { label: 'Tickets', icon: TicketGlyph },
+  pinned: { label: 'Pinned', icon: PinGlyph },
+  canvas: { label: 'Canvases', icon: CanvasGlyph },
+  links: { label: 'Links', icon: LinkGlyph },
+};
 
 type OpenSheet = 'add' | 'promote' | 'section' | 'call' | null;
 
@@ -187,7 +185,7 @@ export function ChannelInfoScreen(): ReactElement {
     [faceZoneSize, insets.bottom, insets.top, overflows, viewportHeight],
   );
 
-  const rowIcon = (glyph: LucideIcon): ReactElement => {
+  const rowIcon = (glyph: ComponentType<GlyphProps>): ReactElement => {
     const Glyph = glyph;
     return <Glyph size={CHANNEL_INFO_ROW_ICON_SIZE} color={foreground} />;
   };
@@ -200,7 +198,7 @@ export function ChannelInfoScreen(): ReactElement {
           <ChannelInfoAction
             key={id}
             foldHeight={foldHeight}
-            icon={<Search size={size} color={foreground} />}
+            icon={<SearchGlyph size={size} color={foreground} />}
             label='Search'
             onPress={info.onSearch}
           />
@@ -210,7 +208,7 @@ export function ChannelInfoScreen(): ReactElement {
           <ChannelInfoAction
             key={id}
             foldHeight={foldHeight}
-            icon={<Phone size={size} color={foreground} />}
+            icon={<PhoneGlyph size={size} color={foreground} />}
             label='Call'
             chevron
             onPress={() => setOpenSheet('call')}
@@ -223,9 +221,9 @@ export function ChannelInfoScreen(): ReactElement {
             foldHeight={foldHeight}
             icon={
               info.isMuted ? (
-                <BellOff size={size} color={foreground} />
+                <BellOffGlyph size={size} color={foreground} />
               ) : (
-                <Bell size={size} color={foreground} />
+                <BellGlyph size={size} color={foreground} />
               )
             }
             label={info.isMuted ? 'Unmute' : 'Mute'}
@@ -238,7 +236,7 @@ export function ChannelInfoScreen(): ReactElement {
           <ChannelInfoAction
             key={id}
             foldHeight={foldHeight}
-            icon={<Plus size={size} color={foreground} />}
+            icon={<PlusGlyph size={size} color={foreground} />}
             label='Add'
             onPress={() => setOpenSheet('add')}
           />
@@ -370,21 +368,21 @@ export function ChannelInfoScreen(): ReactElement {
             <DropdownMenu.Content>
               {info.canStar ? (
                 <DropdownMenu.Item
-                  icon={info.isStarred ? StarOff : Star}
+                  icon={info.isStarred ? StarOffGlyph : StarGlyph}
                   onSelect={info.onToggleStar}
                 >
                   {info.isStarred ? 'Unstar' : 'Star'}
                 </DropdownMenu.Item>
               ) : null}
               {info.section === null ? null : (
-                <DropdownMenu.Item icon={Layers} onSelect={() => setOpenSheet('section')}>
+                <DropdownMenu.Item icon={LayersUpGlyph} onSelect={() => setOpenSheet('section')}>
                   Move to section
                 </DropdownMenu.Item>
               )}
-              <DropdownMenu.Item icon={Copy} onSelect={info.onCopyId}>
+              <DropdownMenu.Item icon={CopyGlyph} onSelect={info.onCopyId}>
                 {info.kind === 'channel' ? 'Copy channel ID' : 'Copy chat ID'}
               </DropdownMenu.Item>
-              <DropdownMenu.Item icon={Settings} onSelect={info.onOpenSettings}>
+              <DropdownMenu.Item icon={SettingsGlyph} onSelect={info.onOpenSettings}>
                 Settings
               </DropdownMenu.Item>
               {info.canPromoteToChannel ? (
@@ -395,7 +393,7 @@ export function ChannelInfoScreen(): ReactElement {
               {info.canLeaveChannel ? (
                 <>
                   <DropdownMenu.Separator />
-                  <DropdownMenu.Item icon={LogOut} destructive onSelect={info.onLeave}>
+                  <DropdownMenu.Item icon={SignOutGlyph} destructive onSelect={info.onLeave}>
                     Leave channel
                   </DropdownMenu.Item>
                 </>
