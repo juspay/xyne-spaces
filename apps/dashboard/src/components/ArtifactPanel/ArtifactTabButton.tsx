@@ -84,6 +84,27 @@ const renderLabel = (tab: ArtifactTab): ReactElement => {
   }
 };
 
+const TAB_MOVES: Readonly<Record<string, (index: number, count: number) => number>> = {
+  ArrowLeft: (index, count) => (index - 1 + count) % count,
+  ArrowRight: (index, count) => (index + 1) % count,
+  Home: () => 0,
+  End: (_index, count) => count - 1,
+};
+
+const moveToSiblingTab = (from: HTMLElement, key: string): boolean => {
+  const move = TAB_MOVES[key];
+  if (!move) return false;
+  const tabs = Array.from(
+    from.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [],
+  );
+  const target = tabs[move(tabs.indexOf(from), tabs.length)];
+  const targetId = target?.dataset['tabId'];
+  if (!target || !targetId || target === from) return true;
+  activateArtifactTab(targetId);
+  target.focus();
+  return true;
+};
+
 interface ArtifactTabButtonProps {
   tab: ArtifactTab;
   isActive: boolean;
@@ -108,6 +129,7 @@ export const ArtifactTabButton = ({ tab, isActive }: ArtifactTabButtonProps): Re
       role='tab'
       aria-selected={isActive}
       tabIndex={isActive ? 0 : -1}
+      data-tab-id={tab.id}
       onClick={() => activateArtifactTab(tab.id)}
       onAuxClick={handleAuxClick}
       data-track-category='ARTIFACT_PANEL'
@@ -116,7 +138,9 @@ export const ArtifactTabButton = ({ tab, isActive }: ArtifactTabButtonProps): Re
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           activateArtifactTab(tab.id);
+          return;
         }
+        if (moveToSiblingTab(event.currentTarget, event.key)) event.preventDefault();
       }}
       style={APP_NO_DRAG_STYLE}
       className={cn(

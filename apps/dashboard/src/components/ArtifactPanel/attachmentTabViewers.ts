@@ -105,6 +105,14 @@ export const ensureAttachmentTabViewer = (
   return viewer;
 };
 
+export const moveAttachmentTabViewer = (tabId: string, position: AttachmentTabPosition): void => {
+  liveViewers.get(tabId)?.viewer.send({
+    type: 'UPDATE',
+    attachments: [...position.attachments],
+    startIndex: position.index,
+  });
+};
+
 export const showAttachmentTabViewer = (tabId: string): void => {
   const live = liveViewers.get(tabId);
   if (!live) return;

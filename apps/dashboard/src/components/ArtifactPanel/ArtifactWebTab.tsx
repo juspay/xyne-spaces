@@ -131,6 +131,18 @@ export const ArtifactWebTab = ({
   useShortcutById('browser.find', find.open, { enabled: keysActive && isWebPage });
   useShortcutById('browser.focusAddress', focusAddress, { enabled: keysActive });
 
+  const openFind = find.open;
+  const canFindFromPage = keysActive && isWebPage;
+  useEffect(() => {
+    if (!canFindFromPage) return undefined;
+    const api = window.electronAPI;
+    return api?.onBrowserFindInPage?.(() => {
+      if (!pageRef.current || pageRef.current !== document.activeElement) return;
+      void api.focusHostWebContents?.();
+      openFind();
+    });
+  }, [canFindFromPage, openFind]);
+
   const go = (target: string): void => {
     const page = pageRef.current;
     if (tab.url && page) {

@@ -8,6 +8,7 @@ import { artifactPanelCanOpen } from '../../utils/artifactOpenMode';
 import {
   disposeAttachmentTabViewer,
   ensureAttachmentTabViewer,
+  moveAttachmentTabViewer,
   type AttachmentTabPosition,
 } from './attachmentTabViewers';
 import { GLOBAL_ARTIFACT_SCOPE } from './conversationChannel';
@@ -144,10 +145,18 @@ export const openAttachmentsInArtifactPanel = (
   const selected = attachments[startIndex] ?? attachments[0];
   if (!selected) return;
   const id = `attachment:${selected.attachmentId}`;
+  const index = attachments.indexOf(selected);
   const existing = activeSession().tabs.find(tab => tab.id === id);
-  showTab(
-    existing ?? { id, kind: 'attachment', attachments, index: attachments.indexOf(selected) },
-  );
+  if (!existing) {
+    showTab({ id, kind: 'attachment', attachments, index });
+    return;
+  }
+  const showing = isAttachmentTab(existing) ? existing.attachments[existing.index] : undefined;
+  if (showing && showing.attachmentId !== selected.attachmentId) {
+    updateTab(id, isAttachmentTab, tab => ({ ...tab, attachments, index }));
+    moveAttachmentTabViewer(id, { attachments, index });
+  }
+  showTab(existing);
 };
 
 export const getAttachmentTabViewer = (tab: AttachmentTab): AttachmentViewerRef =>
@@ -165,12 +174,24 @@ export const openCanvasInArtifactPanel = (canvasId: string): boolean => {
   return true;
 };
 
+const normalizedAddress = (address: string): string => {
+  try {
+    return new URL(address).href;
+  } catch {
+    return address;
+  }
+};
+
 export const openWebTab = (url: string | null = null): void => {
+  const address = url === null ? null : normalizedAddress(url);
   const existing =
-    url === null
+    address === null
       ? undefined
       : activeSession().tabs.find(
-          tab => tab.kind === 'web' && (tab.url === url || tab.location === url),
+          tab =>
+            tab.kind === 'web' &&
+            tab.location !== null &&
+            normalizedAddress(tab.location) === address,
         );
   if (existing) {
     showTab(existing);
