@@ -191,14 +191,6 @@ class CallRecordingService {
     await repositories.callRecordings.setSegmentPrefix(recording.id, paths.segmentPrefix);
 
     try {
-      const encryptedCall = callEncryptionService.isCallEncrypted(call);
-      traceCallE2ee(call.externalId, 'recording.started', 'ok', {
-        recordingId: recording.id,
-        engine: config.callRecording.engine,
-        encryptedCall,
-        viaTemplate: encryptedCall && Boolean(config.callRecording.templateUrl),
-        segmentEncryption: config.callRecording.segmentEncryption,
-      });
       let egressId: string;
       if (config.callRecording.engine === 'recorder') {
         egressId = newRecorderId();
@@ -209,6 +201,16 @@ class CallRecordingService {
         await repositories.callRecordings.setEgressId(recording.id, egressId);
       }
       this.activeEgress.set(recording.id, egressId);
+
+      const encryptedCall = callEncryptionService.isCallEncrypted(call);
+      traceCallE2ee(call.externalId, 'recording.started', 'ok', {
+        recordingId: recording.id,
+        egressId,
+        engine: config.callRecording.engine,
+        encryptedCall,
+        viaTemplate: encryptedCall && Boolean(config.callRecording.templateUrl),
+        segmentEncryption: config.callRecording.segmentEncryption,
+      });
 
       logger.info(`[CallRecording] Started ${recordingType} HLS recording for call ${call.externalId}, recordingId=${recording.id}, egressId=${egressId}, segments=${paths.segmentPrefix}`);
       const withEgress = { ...recording, egressId, segmentPrefix: paths.segmentPrefix };
@@ -228,6 +230,10 @@ class CallRecordingService {
     } catch (error) {
       // Free the single-active lock so the call is immediately recordable again (H1).
       logger.error(`[CallRecording] startEgress failed for call ${call.externalId}, recordingId=${recording.id}:`, error);
+      traceCallE2ee(call.externalId, 'recording.started', 'failed', {
+        recordingId: recording.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
       await repositories.callRecordings.markRecordingFailed(recording.id).catch((e) =>
         logger.error(`[CallRecording] failed to mark recording ${recording.id} RECORDING_FAILED:`, e));
       return null;
@@ -444,7 +450,7 @@ class CallRecordingService {
       if (!(await this.waitForFileExists(paths.mp4Path))) {
         throw new Error(`stitched MP4 not found at ${paths.mp4Path}`);
       }
-      await traceStoredObject(call.externalId, 'recording.stored', this.storageService, paths.mp4Path, { recordingId });
+      void traceStoredObject(call.externalId, 'recording.stored', this.storageService, paths.mp4Path, { recordingId });
 
       // Before markUploaded, so a recording is never reported playable without its attachment.
       if (isRecording(call)) {

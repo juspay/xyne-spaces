@@ -495,10 +495,6 @@ async def entrypoint(ctx: JobContext):
             if stt_shadow_model:
                 multi_user_transcriber.set_stt_shadow_model(stt_shadow_model)
 
-            # Decrypted call audio is streamed to this provider: a plaintext boundary of the call.
-            trace_call_e2ee(call_id, "stt.audio_sent", provider=multi_user_transcriber.effective_stt_model(),
-                            shadow_provider=stt_shadow_model, boundary="plaintext_to_stt_provider")
-
             if config.diarization_enabled:
                 # Fetch voiceprints at runtime from backend (avoids 64 KB LiveKit metadata limit
                 # and always reflects the latest enrollments for large orgs).
@@ -517,6 +513,11 @@ async def entrypoint(ctx: JobContext):
                 logger.info("realtime_identification_skipped | DIARIZATION_ENABLED=false")
     except Exception as e:
         logger.warning(f"room_context_load_failed | error={e}")
+
+    # Decrypted call audio will be streamed to this provider: a plaintext boundary of the call.
+    # Logged for every call (with or without room metadata), once the provider is settled.
+    trace_call_e2ee(call_id, "stt.provider_selected", provider=multi_user_transcriber.effective_stt_model(),
+                    shadow_provider=room_metadata.get("sttShadowModel"), boundary="plaintext_to_stt_provider")
     
     # Build participant name to ID mapping
     participant_map = {}

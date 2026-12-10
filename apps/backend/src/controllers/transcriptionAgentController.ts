@@ -9,7 +9,7 @@ import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
-import { traceCallE2ee } from '@/utils/callE2eeTrace';
+import { isTransitCiphertext, traceCallE2ee } from '@/utils/callE2eeTrace';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider, type CallStorageKey } from '@/services/encryption';
@@ -248,7 +248,7 @@ class TranscriptionAgentController {
         traceCallE2ee(callId, 'agent.key_delivered', 'ok', {
           encrypted: true,
           mode: 'service_transit',
-          locked: encryption.encryptedKey.startsWith('ENC:v1|tk-'),
+          locked: isTransitCiphertext(encryption.encryptedKey),
           transitKeyVersion,
           transcriptSealed: !!transcriptKey,
           dispatchId,

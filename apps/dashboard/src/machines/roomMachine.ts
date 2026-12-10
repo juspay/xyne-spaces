@@ -70,6 +70,7 @@ import {
   shouldConfirmTranscriptionAgentLeft,
 } from '../utils/livekitAgent';
 import { logger, Event } from '../utils/logger';
+import { traceCallE2ee } from '../utils/callE2eeTrace';
 import { createEncryptionErrorReporter } from '../utils/callEncryptionErrors';
 import { getCallJoinSettings } from '../hooks/useCallJoinSettings';
 import {
@@ -680,13 +681,7 @@ export const roomMachine = setup({
           log: fields => logger.error(Event.LIVEKIT_ROOM_EVENT, { callId, ...fields }),
           notify: kind => {
             // Once per call, when decryption keeps failing (not start-up glitches).
-            logger.error(Event.CALL_E2EE_TRACE, {
-              callId,
-              step: 'client.decrypt_failed',
-              status: 'failed',
-              component: 'dashboard',
-              kind,
-            });
+            traceCallE2ee(callId, 'client.decrypt_failed', 'failed', { kind });
             toast.error('Could not decrypt this call', {
               id: `encryption-error-${callId}`,
               description:
@@ -1198,11 +1193,7 @@ export const roomMachine = setup({
           try {
             await applyRoomEncryption(room, encryption, externalId);
           } catch (error) {
-            logger.error(Event.CALL_E2EE_TRACE, {
-              callId: externalId,
-              step: 'client.e2ee_enabled',
-              status: 'failed',
-              component: 'dashboard',
+            traceCallE2ee(externalId, 'client.e2ee_enabled', 'failed', {
               keySource,
               error: error instanceof Error ? error.message : String(error),
             });
@@ -1210,22 +1201,9 @@ export const roomMachine = setup({
           }
           logRoomMachineEvent(externalId, 'encryption_enabled');
           // The key was opened, matched this call and loaded: frames are encrypted on this device.
-          logger.info(Event.CALL_E2EE_TRACE, {
-            callId: externalId,
-            step: 'client.e2ee_enabled',
-            status: 'ok',
-            component: 'dashboard',
-            keySource,
-            locked: true,
-          });
+          traceCallE2ee(externalId, 'client.e2ee_enabled', 'ok', { keySource, locked: true });
         } else {
-          logger.info(Event.CALL_E2EE_TRACE, {
-            callId: externalId,
-            step: 'client.e2ee_enabled',
-            status: 'skipped',
-            component: 'dashboard',
-            encrypted: false,
-          });
+          traceCallE2ee(externalId, 'client.e2ee_enabled', 'skipped', { encrypted: false });
         }
 
         const MAX_RETRIES = 5;

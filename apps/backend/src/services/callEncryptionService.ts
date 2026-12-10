@@ -44,9 +44,6 @@ const LEGACY_KEY_VERSION = 1;
 /** Pinned version meaning "keyed by the encryption service" (derived versions start at 1). */
 export const SERVICE_KEY_VERSION = 0;
 
-/** Transit ciphertext (`ENC:v1|tk-N|…`): what a recipient can open. */
-const TRANSIT_CIPHERTEXT_PREFIX = 'ENC:v1|tk-';
-
 type KeyedCall = Pick<DbCall, 'id' | 'externalId' | 'metadata' | 'status' | 'workspaceId'>;
 
 /**
@@ -267,11 +264,14 @@ class CallEncryptionService {
         const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
         return provider.transformResponse({ encryptedKey: wrappedKey }, { proxyClient: { role: 'recording', version: clientVersion } });
       });
-      if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recording client');
+      if (!isTransitCiphertext(body.encryptedKey)) {
+        traceCallE2ee(roomName, 'key.issued', 'failed', { recipient: 'recording', keySource: 'service', locked: false, reason: 'not_transit_ciphertext', clientVersion });
+        throw new Error('Call key was not re-encrypted to the recording client');
+      }
       traceCallE2ee(roomName, 'key.issued', 'ok', {
         recipient: 'recording',
         keySource: 'service',
-        locked: isTransitCiphertext(body.encryptedKey),
+        locked: true,
         clientVersion,
       });
       return body.encryptedKey;
@@ -364,12 +364,15 @@ class CallEncryptionService {
         return provider.transformResponse({ encryptedKey: wrappedKey }, caller);
       });
       // transformResponse is a no-op with API client encryption off; DEK ciphertext would leave the client silent.
-      if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recipient');
+      if (!isTransitCiphertext(body.encryptedKey)) {
+        traceCallE2ee(roomName, 'key.issued', 'failed', { recipient: recipientName, keySource: 'service', keyVersion, locked: false, reason: 'not_transit_ciphertext' });
+        throw new Error('Call key was not re-encrypted to the recipient');
+      }
       traceCallE2ee(roomName, 'key.issued', 'ok', {
         recipient: recipientName,
         keySource: 'service',
         keyVersion,
-        locked: isTransitCiphertext(body.encryptedKey),
+        locked: true,
         backendHoldsKey: false,
       });
       return { encryptedKey: body.encryptedKey };

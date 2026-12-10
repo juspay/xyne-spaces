@@ -18,7 +18,7 @@ import {
 import type { SummaryModelType } from '@/services/callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { runWithDekPassthrough } from '@/services/encryption';
-import { ciphertextPrefix, traceCallE2ee } from '@/utils/callE2eeTrace';
+import { storedPrefixFields, traceCallE2ee } from '@/utils/callE2eeTrace';
 import {
   callDocumentService,
   INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
@@ -360,13 +360,7 @@ class NoteTakerTranscriptService {
     } else {
       try {
         await runWithDekPassthrough(() => repositories.calls.update(call.id, data));
-        const storedPrefixes = Object.fromEntries(Object.entries(data).map(([field, value]) => [field, ciphertextPrefix(value)]));
-        traceCallE2ee(callId, 'summary.stored', 'ok', {
-          engine: 'gateway',
-          path: 'note_taker',
-          locked: Object.values(storedPrefixes).every((prefix) => prefix.startsWith('ENC:') && !prefix.includes('|tk-')),
-          ...storedPrefixes,
-        });
+        traceCallE2ee(callId, 'summary.stored', 'ok', { ...storedPrefixFields(data), engine: 'gateway', path: 'note_taker' });
         logger.info(`[${callId}] call_record_updated`, {
           fields_updated: Object.keys(data).join(','),
           path: 'note_taker',

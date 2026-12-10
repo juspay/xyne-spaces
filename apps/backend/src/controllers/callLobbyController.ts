@@ -291,10 +291,10 @@ export const callLobbyController = {
       const encryption = callRecord
         ? await callEncryptionService.credentialsForJoin(callRecord, pinCallEncryptionKeyVersion)
         : undefined;
-      traceCallE2ee(call.roomName, 'participant.key_delivered', encryption ? 'ok' : 'skipped', {
+      traceCallE2ee(call.roomName, 'participant.key_delivered', !callRecord ? 'failed' : encryption ? 'ok' : 'skipped', {
         path: 'guest_join',
         participantId: participant.id,
-        encrypted: Boolean(encryption),
+        ...(callRecord ? { encrypted: Boolean(encryption) } : { reason: 'call_not_found' }),
       });
       if (encryption) reply.header('Cache-Control', 'no-store');
       return {

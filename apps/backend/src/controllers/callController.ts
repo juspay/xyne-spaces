@@ -335,12 +335,6 @@ export class CallController {
             clientSupportsEncryption: supportsEncryption === true,
           }),
         );
-        traceCallE2ee(callExternalId, 'call.created', 'ok', {
-          callType: CallType.HEADLESS,
-          encrypted: headlessE2ee?.enabled === true,
-          keyVersion: headlessE2ee?.keyVersion,
-          clientSupportsEncryption: supportsEncryption === true,
-        });
 
         // The Call row is the webhook's only source of truth for this recording.
         // Written PENDING here; noteTakerWebhookController activates it on first join.
@@ -367,6 +361,12 @@ export class CallController {
           },
           ...(headlessE2ee && { e2ee: headlessE2ee }),
           now: new Date(),
+        });
+        traceCallE2ee(callExternalId, 'call.created', 'ok', {
+          callType: CallType.HEADLESS,
+          encrypted: headlessE2ee?.enabled === true,
+          keyVersion: headlessE2ee?.keyVersion,
+          clientSupportsEncryption: supportsEncryption === true,
         });
 
         stage = 'livekit_room_creation';
@@ -666,11 +666,6 @@ export class CallController {
       const e2eeState = callEncryptionService.stateAtActivation(
         callEncryptionService.stateForNewCall({ callType: callType as CallType }),
       );
-      traceCallE2ee(callExternalId, 'call.created', 'ok', {
-        callType,
-        encrypted: e2eeState?.enabled === true,
-        keyVersion: e2eeState?.keyVersion,
-      });
       pendingCallId = uuidv4();
       await repositories.calls.createPendingCall({
         id: pendingCallId,
@@ -695,6 +690,11 @@ export class CallController {
         },
         e2ee: e2eeState,
         now: new Date(),
+      });
+      traceCallE2ee(callExternalId, 'call.created', 'ok', {
+        callType,
+        encrypted: e2eeState?.enabled === true,
+        keyVersion: e2eeState?.keyVersion,
       });
 
       stage = 'livekit_room_creation';

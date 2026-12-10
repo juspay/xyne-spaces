@@ -23,10 +23,26 @@ export type CallE2eeTraceStatus = 'ok' | 'failed' | 'skipped';
 
 export type CallE2eeTraceFields = Record<string, string | number | boolean | null | undefined>;
 
-const formatValue = (value: string | number | boolean | null): string => {
+export const formatValue = (value: string | number | boolean | null): string => {
   const text = String(value);
   return /[\s"]/.test(text) ? JSON.stringify(text) : text;
 };
+
+/**
+ * The call id as it may appear in a trace line: the same rule the encryption service and the
+ * transit proxies apply to `x-xyne-trace-call-id`, so a value from a request can't break or fake a
+ * line, and an id that passes here shows up the same in every component. Else `unknown`.
+ */
+export function safeTraceCallId(value: string | null | undefined): string {
+  return value && /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : 'unknown';
+}
+
+/** A step name (`area.event`) as it may appear in a trace line, else `invalid_step`. */
+export function safeTraceStep(value: string): string {
+  return /^[A-Za-z0-9_.]{1,64}$/.test(value) ? value : 'invalid_step';
+}
+
+const RESERVED_FIELDS = new Set(['event', 'callId', 'step', 'status', 'component']);
 
 export function traceCallE2ee(
   callId: string | null | undefined,
@@ -34,13 +50,15 @@ export function traceCallE2ee(
   status: CallE2eeTraceStatus,
   fields: CallE2eeTraceFields = {},
 ): void {
-  const id = callId || 'unknown';
+  const id = safeTraceCallId(callId);
+  const safeStep = safeTraceStep(step);
+  // Reserved names are the line's own: a caller field can't repeat or override them.
   const defined = Object.entries(fields).filter(
-    (entry): entry is [string, string | number | boolean | null] => entry[1] !== undefined,
+    (entry): entry is [string, string | number | boolean | null] => entry[1] !== undefined && !RESERVED_FIELDS.has(entry[0]),
   );
   const pairs = defined.map(([key, value]) => `${key}=${formatValue(value)}`).join(' ');
-  const message = `[${id}] call_e2ee_trace step=${step} status=${status} component=backend${pairs ? ` ${pairs}` : ''}`;
-  const meta = { event: 'call_e2ee_trace', callId: id, step, status, component: 'backend', ...Object.fromEntries(defined) };
+  const message = `[${id}] call_e2ee_trace step=${safeStep} status=${status} component=backend${pairs ? ` ${pairs}` : ''}`;
+  const meta = { ...Object.fromEntries(defined), event: 'call_e2ee_trace', callId: id, step: safeStep, status, component: 'backend' };
   if (status === 'failed') logger.warn(message, meta);
   else logger.info(message, meta);
 }
@@ -49,6 +67,20 @@ export function traceCallE2ee(
 export function ciphertextPrefix(value: string | null | undefined): string {
   if (!value) return 'EMPTY';
   return /^ENC:v\d+\|[^|]+\|/.exec(value)?.[0] ?? 'NOT_CIPHERTEXT';
+}
+
+/** Whether a ciphertext prefix (see ciphertextPrefix) is workspace-DEK ciphertext, not transit or plaintext. */
+export function isDekCiphertext(prefix: string): boolean {
+  return prefix.startsWith('ENC:') && !prefix.includes('|tk-');
+}
+
+/**
+ * Trace fields for values written to the database: `locked` when every one is DEK ciphertext, and
+ * each value's prefix as `prefix_<field>` (never the value itself).
+ */
+export function storedPrefixFields(data: Record<string, string | null | undefined>): CallE2eeTraceFields {
+  const prefixes = Object.entries(data).map(([field, value]) => [`prefix_${field}`, ciphertextPrefix(value)] as const);
+  return { ...Object.fromEntries(prefixes), locked: prefixes.every(([, prefix]) => isDekCiphertext(prefix)) };
 }
 
 /** Whether a value is transit ciphertext for one recipient (`ENC:v1|tk-N|…`). */
@@ -83,13 +115,13 @@ export async function traceStoredObject(
   try {
     const storedAs = storedEncryptionOf(await storage.headObject(path));
     const locked = storedAs === 'container' || storedAs === 'csek';
-    traceCallE2ee(callId, step, storedAs === 'missing' ? 'failed' : 'ok', { path, storedAs, locked, ...fields });
+    traceCallE2ee(callId, step, storedAs === 'missing' ? 'failed' : 'ok', { ...fields, path, storedAs, locked });
   } catch (error) {
     traceCallE2ee(callId, step, 'failed', {
+      ...fields,
       path,
       storedAs: 'unknown',
       error: error instanceof Error ? error.message : String(error),
-      ...fields,
     });
   }
 }

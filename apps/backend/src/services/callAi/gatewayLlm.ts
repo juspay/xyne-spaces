@@ -198,6 +198,9 @@ const TRACED_EVENTS: Record<string, { step: string; fields: Record<string, strin
   call_ai_gateway_request_sealed: { step: 'llm.request_sealed', fields: { locked: true } },
   call_ai_gateway_reply_sealed: { step: 'llm.reply_stored_as_dek', fields: { locked: true } },
   call_ai_gateway_reply_decrypted: { step: 'llm.reply_decrypted', fields: { locked: false, boundary: 'plaintext_in_backend' } },
+  call_ai_gateway_reply_sealed_canvas: { step: 'llm.reply_sealed_canvas', fields: { locked: true } },
+  // Only bounded values (e.g. the template choice) reach the backend, never the reply text.
+  call_ai_gateway_reply_facts: { step: 'llm.reply_facts', fields: { locked: false, boundary: 'facts_only' } },
 };
 
 function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts' | 'canvas'): GatewayRun {
