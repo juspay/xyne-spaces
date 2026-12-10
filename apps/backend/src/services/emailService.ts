@@ -30,7 +30,7 @@ import { plainMailText, type MailText } from '@/services/email/sealedMail';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { redisService } from './redisService';
 import {
   clearConversationAgentProgress,
@@ -93,7 +93,7 @@ import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/service
 import { tagGenerationPipeline } from '@/tags/pipeline';
 import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { buildDraftEmailClawTask, buildOpeningDraftEmailClawTask } from '@/agents/xyne-ai/prompts/draft';
-import { runScopedClawAgent } from '@/services/clawAgentService';
+import { clawClient } from '@/automations/services/claw-client';
 import { convert as htmlToText } from 'html-to-text';
 import type { UserInfo as AgentUserInfo } from '@/agents/xyne-ai/tools/types';
 import { computeSlaDueDates } from '@/utils/slaCalculator';
@@ -805,24 +805,17 @@ export class EmailService {
             conversationId,
           });
       const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
-      // Same dispatch as the desk report: resolved from the workspace's own roster (an unscoped
-      // slug lookup can pick another org's same-named agent) and run by claw-auth as the agent's
-      // own run, so no person's passkey approval is needed for this background trigger.
-      const workspace = await this.prisma.workspace.findUnique({
-        where: { id: workspaceId },
-        select: { orgId: true },
-      });
-      const dispatched = await runScopedClawAgent({
-        identity: { userId: personaUserId, orgId: workspace?.orgId ?? undefined, workspaceId },
+      // Dispatched like an automation RUN_AGENT step: the agent's own run, no user identity or
+      // user token, so no person's passkey approval is needed for this background trigger.
+      // claw-auth resolves the agent by its install in this workspace.
+      const dispatched = await clawClient.runAgentForAutomation({
+        sessionId: randomUUID(),
         agentSlug: effectiveAgentSlug,
+        workspaceId,
         task: clawTask,
-        userId: personaUserId,
-        userName: userInfo.userName,
-        userEmail: userInfo.userEmail,
+        callbackUrl,
         conversationId,
         channelId,
-        workspaceId,
-        callbackUrl,
       }).then(() => true, (err: unknown) => {
         logger.warn('[AutoDraft] dispatch failed', {
           mode: 'autodraft',

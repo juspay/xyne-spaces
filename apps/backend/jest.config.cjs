@@ -4,9 +4,7 @@ module.exports = {
   roots: ['<rootDir>/src'],
   testMatch: ['**/__tests__/**/*.ts', '**/?(*.)+(spec|test).ts'],
   transform: {
-    // The workspace packages' TS sources are compiled with the backend's tsconfig here, whose
-    // stricter rules (noUnusedLocals) they don't follow; their own builds check them.
-    '^.+\\.ts$': ['ts-jest', { diagnostics: { exclude: ['**/packages/**'] } }],
+    '^.+\\.ts$': 'ts-jest',
   },
   collectCoverageFrom: [
     'src/**/*.ts',
@@ -18,8 +16,6 @@ module.exports = {
   coverageReporters: ['text', 'lcov', 'html'],
   setupFilesAfterEnv: ['<rootDir>/src/test/setup.ts'],
   moduleNameMapper: {
-    // ESM-style relative imports (`./contract/x.js`) in the workspace packages' TS sources.
-    '^(\\.{1,2}/.*)\\.js$': '$1',
     '^@/(.*)$': '<rootDir>/src/$1',
     // @xyne/shared ships ESM in dist/, which jest cannot parse. Point at the TS
     // source so ts-jest transforms it.
