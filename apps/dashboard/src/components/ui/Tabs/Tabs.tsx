@@ -1,5 +1,5 @@
-import { useRef, type KeyboardEvent, type ReactElement } from 'react';
-import { cn } from '@/utils/classNames';
+import { type ReactElement } from 'react';
+import { TabsList, TabsTrigger, Tabs as UiTabs } from '@xyne/ui/components/tabs';
 
 export interface TabItem {
   id: string;
@@ -16,6 +16,13 @@ interface TabsProps {
   idPrefix?: string;
 }
 
+/**
+ * The dashboard's tab row, drawn by the @xyne/ui Tabs `default` variant (soft pill, 32px).
+ * It keeps this component's data-driven API so callers don't change, and adds what is
+ * dashboard-only: analytics attributes on each tab, and ids for callers that render their own
+ * panel (`idPrefix`). Scrolling, keyboard support, the focus ring and the sliding highlight come
+ * from @xyne/ui. Arrow keys select as they move, as before.
+ */
 export function Tabs({
   items,
   activeId,
@@ -25,55 +32,27 @@ export function Tabs({
   className,
   idPrefix,
 }: TabsProps): ReactElement {
-  const listRef = useRef<HTMLDivElement | null>(null);
-
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
-    const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-    const jump = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : -1;
-    if (delta === 0 && jump < 0) return;
-    event.preventDefault();
-    const current = items.findIndex(item => item.id === activeId);
-    const next = jump >= 0 ? jump : (current + delta + items.length) % items.length;
-    const target = items[next];
-    if (!target) return;
-    onSelect(target.id);
-    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-    buttons?.[next]?.focus();
-  };
-
   return (
-    <div
-      ref={listRef}
-      className={cn('no-scrollbar flex items-start gap-1 overflow-x-auto', className)}
-      role='tablist'
+    <UiTabs
+      value={activeId}
+      onValueChange={value => onSelect(String(value))}
+      {...(className ? { className } : {})}
     >
-      {items.map(tab => {
-        const isActive = tab.id === activeId;
-        return (
-          <button
+      <TabsList activateOnFocus>
+        {items.map(tab => (
+          <TabsTrigger
             key={tab.id}
-            type='button'
-            role='tab'
+            value={tab.id}
+            className='flex-none'
             id={idPrefix ? `${idPrefix}-tab-${tab.id}` : undefined}
-            aria-selected={isActive}
-            aria-current={isActive ? 'page' : undefined}
             aria-controls={idPrefix ? `${idPrefix}-panel-${tab.id}` : undefined}
-            tabIndex={isActive ? 0 : -1}
-            onKeyDown={onKeyDown}
-            onClick={() => onSelect(tab.id)}
-            {...(trackCategory ? { 'data-track-category': trackCategory } : {})}
-            {...(trackPrefix ? { 'data-track-name': `${trackPrefix}: ${tab.label}` } : {})}
-            className={cn(
-              'flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg px-3 py-1 text-sm transition-colors',
-              isActive
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-            )}
+            data-track-category={trackCategory}
+            data-track-name={trackPrefix ? `${trackPrefix}: ${tab.label}` : undefined}
           >
             {tab.label}
-          </button>
-        );
-      })}
-    </div>
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </UiTabs>
   );
 }
