@@ -9,6 +9,7 @@ import { GATEWAY_ANSWERS } from './contract/gateway-answers.js';
 import { api, auth } from './contract/api/index.js';
 import { mutatorContracts } from './contract/mutators.js';
 import { requestContractOf, routeContracts } from './core/api-route.js';
+import type { RouteAuth } from './core/api-route.js';
 import type { RequestContract } from './core/define.js';
 import { isUnreadableSchema } from './core/unreadable-string.js';
 
@@ -25,6 +26,23 @@ export type ClientManifestRule = {
    * array level, `*` for any key of a record (`id`, `items[].name`, `byId.*.kind`, `[].id`).
    */
   plaintextFields: string[];
+};
+
+/**
+ * The client manifest of each login: the client that signs in that way is the one that calls the
+ * route. `null`: no client with a manifest calls such a route. Every login is listed, so a new
+ * one does not compile until it is given a manifest or `null` here.
+ */
+const MANIFEST_OF_LOGIN: Record<RouteAuth, ClientManifestTag | null> = {
+  session: 'default',
+  app: 'apps',
+  'slack-app': 'apps',
+  s2s: null,
+  'transcription-agent': null,
+  'internal-service': null,
+  'sam-service': null,
+  'ysweet-token': null,
+  public: null,
 };
 
 /** A route whose answer gets no RESPONSE rule, and why: its answer is handled as without rules. */
@@ -182,11 +200,11 @@ function build(): { rules: Record<ClientManifestTag, ClientManifestRule[]>; gaps
   for (const contract of routeContracts(api)) {
     const request = requestContractOf(contract);
     const login = auth.of(contract);
-    if (login !== 'session' && login !== 'app' && login !== 'slack-app') {
+    const tag = login ? MANIFEST_OF_LOGIN[login] : null;
+    if (!tag) {
       if (request) throw new Error(`[client-manifest] ${contract.key} has an unreadable body field and the login "${login}": no client manifest covers it`);
       continue;
     }
-    const tag: ClientManifestTag = login === 'session' ? 'default' : 'apps';
     if (request) rules[tag].push({ type: 'REQUEST', value: contract.key, plaintextFields: plaintextFields(request) });
     if (!answersJson(contract.response)) continue;
     const answer = answerPlaintext(contract.response);
