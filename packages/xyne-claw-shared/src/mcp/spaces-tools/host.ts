@@ -12,6 +12,11 @@ export interface McpServersHost {
    * elsewhere this throws. A failure carries the HTTP `status` claw-auth would have answered.
    */
   canvas(op: "read" | "edit", body: Record<string, unknown>): Promise<unknown>;
+  /**
+   * A Spaces Claw user envelope of `{ jwt, iat, payload }`, sealed by Claw's data plane (the only
+   * holder of Claw's key). Unset outside claw-auth: Spaces calls then keep the agent's own token.
+   */
+  sealClawUserEnvelope?: (jwt: string, payload?: unknown) => Promise<string>;
 }
 
 const NO_HOST: McpServersHost = {

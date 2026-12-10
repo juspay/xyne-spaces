@@ -14,6 +14,8 @@ import type { LaunchSpec } from "xyne-claw-shared/mcp/protocol";
 import { applySpacesCallAuth } from "xyne-claw-shared/mcp/spaces-call-auth";
 import { setMcpServersHost } from "xyne-claw-shared/mcp/spaces-tools/host";
 import { callSpacesServerTool, listSpacesServerTools, SPACES_SERVERS, type SpacesToolDescriptor } from "xyne-claw-shared/mcp/spaces-tools/servers";
+import { CONFIG } from "../config.js";
+import { sealClawUserEnvelope } from "../lib/data-plane.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { canvasOp } from "../routes/canvas-internal.js";
@@ -22,12 +24,15 @@ setMcpServersHost({
   getWorkspaceIdForUser: (userId, caller, requested) => getWorkspaceIdForUser(userId, (caller ?? "mcp-runner") as never, requested ?? null),
   runtimeAuthHeaders: (method, url) => (serviceCallsConfigured() ? runtimeAuthHeaders(method, url) : null),
   canvas: canvasOp,
+  // Calls to Spaces as the run's user are sealed by the data plane, which alone holds the key.
+  ...(CONFIG.clawDataPlaneUrl ? { sealClawUserEnvelope: (jwt: string, payload?: unknown) => sealClawUserEnvelope(jwt, payload) } : {}),
 });
 
 /** Identity and credentials a call must never take from claw-auth's own environment. */
 const CALL_IDENTITY = [
   "XYNE_SPACES_TOKEN",
   "XYNE_SPACES_AGENT_TOKEN",
+  "XYNE_SPACES_CLAW_USER_TOKEN",
   "XYNE_SPACES_SESSION_ID",
   "XYNE_SPACES_APP_TOKEN",
   "XYNE_SPACES_WORKSPACE_ID",

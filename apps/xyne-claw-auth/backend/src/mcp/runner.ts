@@ -5,6 +5,7 @@ import { STATIC_ADAPTERS } from "./static-adapters.js";
 import { resolveConnectorDefinition, effectiveWriteTools } from "./connector-definitions.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
+import { runClawUserToken } from "../lib/spaces-request-auth.js";
 import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "../lib/spaces-session-server-types.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
@@ -158,8 +159,12 @@ async function resolveSession(
   agentSlug?: string,
   lane?: SessionLane,
   instance?: string,
+  runId?: string,
 ): Promise<{ ref: McpSessionRef; credentials: Record<string, unknown> }> {
   if (SPACES_SESSION_CREDENTIAL_SERVER_TYPES.has(serverType)) {
+    // A Claw user token comes only from the run (below), never from a connection's stored fields.
+    const { clawUserToken: _cut, ...stored } = credentials;
+    credentials = stored;
     // Benchmark lane: the onyx-ask-ai agent ALWAYS routes to the benchmark Vespa
     // cluster, regardless of whether a live login session exists. The agent's
     // bot token is resolved so the spaces tools authenticate via the bot API
@@ -210,6 +215,9 @@ async function resolveSession(
         // hand the child the Spaces id; the Claw-canonical `userId` argument
         // still keys the session cache and every Claw-side lookup.
         const spacesUserId = await spacesUserIdForClawUser(userId, live.workspaceId).catch(() => userId);
+        // The person's own token, when Spaces gave this run one for this user and workspace:
+        // the Spaces tools then call /internal/claw/user/... as them.
+        const clawUserToken = runId ? await runClawUserToken(runId, spacesUserId, live.workspaceId) : undefined;
         const { token: _t, sessionId: _s, ...rest } = credentials;
         credentials = {
           ...rest,
@@ -217,6 +225,7 @@ async function resolveSession(
           agentAppId: live.appId,
           workspaceId: live.workspaceId,
           userId: spacesUserId,
+          ...(clawUserToken ? { clawUserToken } : {}),
         };
       } else {
         // No person behind this userId: if it is the agent's own bot, run the
@@ -551,8 +560,10 @@ export async function callTool(
   agentSlug?: string,
   lane?: SessionLane,
   instance?: string,
+  /** The run making the call (its session id): picks up the run's Claw user token. */
+  runId?: string,
 ): Promise<McpCallResult> {
-  const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane, instance);
+  const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane, instance, runId);
   const callMeta = PER_CALL_AUTH_SERVER_TYPES.has(serverType) ? spacesCallAuthMeta(resolved) : undefined;
   const forgetIfMissing = (message: string) => {
     if (MISSING_TOOL_ERROR.test(message)) forgetToolList(userId, serverType, agentSlug, credentials, lane);

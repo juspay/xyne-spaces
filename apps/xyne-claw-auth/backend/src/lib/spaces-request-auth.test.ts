@@ -1,0 +1,73 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const store = vi.hoisted(() => new Map<string, { value: string; ttl: number }>());
+vi.mock("../redis.js", () => ({
+  redisService: {
+    getConnection: () => ({
+      set: async (k: string, value: string, _ex: string, ttl: number) => void store.set(k, { value, ttl }),
+      get: async (k: string) => store.get(k)?.value ?? null,
+    }),
+  },
+}));
+vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async () => null }));
+vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
+
+const { CLAW_USER_TOKEN_HEADER, clawUserTokenFromRequest, takeEventClawUserToken, rememberRunClawUserToken, runClawUserToken } =
+  await import("./spaces-request-auth.js");
+
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+const now = () => Math.floor(Date.now() / 1000);
+/** An unsigned Claw user token (exp 0: none): claw-auth only reads its claims, Spaces verifies the signature. */
+const userToken = (sub: string, exp = now() + 900) =>
+  `${b64({ alg: "HS256" })}.${b64({ sub, workspaceId: "ws-1", memberId: "m-1", ...(exp ? { exp } : {}) })}.sig`;
+
+beforeEach(() => store.clear());
+
+describe("a run's token on Spaces' request", () => {
+  it("is taken off the request, and kept only for the user Spaces verified", () => {
+    const token = userToken("su-1");
+    const req = (headers: Record<string, string>) => ({ headers: { [CLAW_USER_TOKEN_HEADER]: token, ...headers } });
+    const verified = req({ "x-spaces-user-id": "su-1" });
+    expect(clawUserTokenFromRequest(verified)).toBe(token);
+    expect(verified.headers).not.toHaveProperty(CLAW_USER_TOKEN_HEADER);
+    // No Spaces-verified user (a service call), another user's token, or not a token at all.
+    expect(clawUserTokenFromRequest(req({}))).toBeUndefined();
+    expect(clawUserTokenFromRequest(req({ "x-spaces-user-id": "su-2" }))).toBeUndefined();
+    expect(clawUserTokenFromRequest({ headers: { [CLAW_USER_TOKEN_HEADER]: "garbage", "x-spaces-user-id": "su-1" } })).toBeUndefined();
+  });
+});
+
+describe("a mention's token", () => {
+  it("always leaves the event's payload, and is kept only for a mention by the event's sender", () => {
+    const token = userToken("su-1");
+    const event = (eventType: string) => ({ eventType, payload: { userId: "su-1", cleanContent: "hi", clawUserToken: token } });
+    const mention = event("APP_MENTIONED");
+    expect(takeEventClawUserToken(mention, "su-1")).toBe(token);
+    expect(mention.payload).toEqual({ userId: "su-1", cleanContent: "hi" });
+    for (const [other, sender] of [[event("DIRECT_MESSAGE"), "su-1"], [event("APP_MENTIONED"), "su-2"]] as const) {
+      expect(takeEventClawUserToken(other, sender)).toBeUndefined();
+      expect(other.payload).not.toHaveProperty("clawUserToken");
+    }
+    expect(takeEventClawUserToken({ eventType: "APP_MENTIONED" }, "su-1")).toBeUndefined();
+  });
+});
+
+describe("a run's kept token", () => {
+  it("lasts the run's life, and is given only for its user and workspace", async () => {
+    const token = userToken("su-1", now() + 600);
+    await rememberRunClawUserToken("run-1", token);
+    // Expiry is left for later (Spaces ignores it too): kept as long as a run token lasts.
+    expect(store.get("claw:run-user-token:run-1")?.ttl).toBe(6 * 60 * 60);
+    expect(await runClawUserToken("run-1", "su-1", "ws-1")).toBe(token);
+    expect(await runClawUserToken("run-1", "su-2", "ws-1")).toBeUndefined();
+    expect(await runClawUserToken("run-1", "su-1", "ws-2")).toBeUndefined();
+    expect(await runClawUserToken("run-2", "su-1", "ws-1")).toBeUndefined();
+  });
+
+  it("is kept once expired, but not when absent or not a token", async () => {
+    await rememberRunClawUserToken("run-1", userToken("su-1", now() - 1));
+    await rememberRunClawUserToken("run-2", undefined);
+    await rememberRunClawUserToken("run-3", "garbage");
+    expect([...store.keys()]).toEqual(["claw:run-user-token:run-1"]);
+  });
+});

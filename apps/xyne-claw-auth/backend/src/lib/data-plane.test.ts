@@ -29,7 +29,7 @@ vi.mock("./encryption-scope-token.js", () => ({
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, sealClawUserEnvelope } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -81,6 +81,7 @@ function fakePlane(status = 200) {
         return json({ copied: refs.filter((r) => r !== "r_gone"), missing: refs.filter((r) => r === "r_gone"), failed: [] });
       }
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
+      if (path === "/v1/spaces/envelope") return json({ envelope: "ENC:v1|tk-2|sealed" });
       const items = body["items"] as Array<{ text: string }>;
       return json({
         items: items.map((it) => {
@@ -164,6 +165,21 @@ describe("claimTicketFor", () => {
     await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
     expect(await claimTicketFor("sess-1")).toMatchObject({ runId: "run_1", claimTicket: "ticket-2", expiresAt: 2, platformCredentialRef: "platform", task: { facts: { chars: 1 } } });
     await expect(claimTicketFor("unknown")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("sealClawUserEnvelope", () => {
+  it("has the data plane seal the user token and the call's body, as claw-auth", async () => {
+    fakePlane();
+    expect(await sealClawUserEnvelope("jwt-1", { title: "t" })).toBe("ENC:v1|tk-2|sealed");
+    expect(await sealClawUserEnvelope("jwt-1")).toBe("ENC:v1|tk-2|sealed");
+    expect(calls).toEqual([
+      { path: "/v1/spaces/envelope", headers: expect.objectContaining({ "x-service-assertion": "xyne-claw-data-plane POST /v1/spaces/envelope" }), body: { jwt: "jwt-1", payload: { title: "t" } } },
+      { path: "/v1/spaces/envelope", headers: expect.anything(), body: { jwt: "jwt-1" } },
+    ]);
+    vi.unstubAllGlobals();
+    fakePlane(503);
+    await expect(sealClawUserEnvelope("jwt-1")).rejects.toMatchObject({ status: 503 });
   });
 });
 

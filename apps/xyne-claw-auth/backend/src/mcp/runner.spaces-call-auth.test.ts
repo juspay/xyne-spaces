@@ -7,6 +7,11 @@ const state = vi.hoisted(() => ({
     | { agentToken: string; workspaceId: string }
     | null,
   bot: null as { token: string; botUserId: string; workspaceId: string } | null,
+  // The run's kept Claw user token (lib/spaces-request-auth.ts), and who asked for it.
+  userToken: undefined as string | undefined,
+  tokenLookups: [] as unknown[][],
+  // The credentials each Spaces call was launched with.
+  launches: [] as Array<Record<string, unknown>>,
 }));
 
 const FakeClient = vi.hoisted(() => class {
@@ -46,7 +51,10 @@ vi.mock("./connector-definitions.js", () => ({
   resolveConnectorDefinition: vi.fn(async () => ({
     transport: "stdio",
     writeTools: [],
-    buildStdioCommand: () => ({ cmd: "node", args: [], env: {} }),
+    buildStdioCommand: (credentials: Record<string, unknown>) => {
+      state.launches.push(credentials);
+      return { cmd: "node", args: [], env: {} };
+    },
   })),
 }));
 vi.mock("./static-adapters.js", () => ({ STATIC_ADAPTERS: {} }));
@@ -57,6 +65,12 @@ vi.mock("../lib/spaces-bot.js", () => ({
   getAgentBotAuth: vi.fn(async () => state.bot),
 }));
 vi.mock("../lib/users-jit.js", () => ({ spacesUserIdForClawUser: vi.fn(async () => "spaces-user") }));
+vi.mock("../lib/spaces-request-auth.js", () => ({
+  runClawUserToken: vi.fn(async (...args: unknown[]) => {
+    state.tokenLookups.push(args);
+    return state.userToken;
+  }),
+}));
 vi.mock("../db.js", () => ({
   prisma: { agent: { findFirst: vi.fn(async () => null) } },
 }));
@@ -79,6 +93,9 @@ describe("xyne-spaces per-call auth", () => {
     state.calls = [];
     state.live = { agentToken: "tok-1", workspaceId: "ws-1" };
     state.bot = null;
+    state.userToken = undefined;
+    state.tokenLookups = [];
+    state.launches = [];
   });
 
   it("runs in claw-auth with the current agent token on each call, no child process", async () => {
@@ -101,6 +118,26 @@ describe("xyne-spaces per-call auth", () => {
     expect(inProcess.splice(0).map((c) => c.meta)).toEqual([{ xyneSpacesAuth: { token: "app-tok" } }]);
   });
 
+  it("gives a person's run its Claw user token, for their Spaces id and workspace; never a stored one", async () => {
+    state.userToken = "user-jwt";
+    await callTool(`u-${run}`, "xyne-spaces", { ...CREDS, clawUserToken: "stored" }, "spaces-search", {}, undefined, undefined, undefined, "run-1");
+    expect(state.tokenLookups).toEqual([["run-1", "spaces-user", "ws-1"]]);
+    expect(state.launches).toMatchObject([{ agentToken: "tok-1", clawUserToken: "user-jwt" }]);
+  });
+
+  it("gives no Claw user token to a call outside a run, a run without one, or the agent's bot", async () => {
+    const user = `u-${run}`;
+    await callTool(user, "xyne-spaces", CREDS, "spaces-search", {});
+    await callTool(user, "xyne-spaces", CREDS, "spaces-search", {}, undefined, undefined, undefined, "run-2");
+    state.userToken = "user-jwt";
+    state.live = null;
+    state.bot = { token: "app-tok", botUserId: user, workspaceId: "ws-1" };
+    await callTool(user, "xyne-spaces", { ...CREDS, clawUserToken: "stored" }, "spaces-search", {}, undefined, undefined, undefined, "run-1");
+    expect(state.tokenLookups).toEqual([["run-2", "spaces-user", "ws-1"]]);
+    expect(state.launches.map((c) => c["clawUserToken"])).toEqual([undefined, undefined, undefined]);
+    expect(inProcess.splice(0).at(-1)?.meta).toEqual({ xyneSpacesAuth: { token: "app-tok" } });
+  });
+
   it("does not attach Spaces auth to other servers", async () => {
     const user = `u-${run}`;
     await callTool(user, "bitbucket", { token: "bb-1" }, "list", {});
@@ -113,19 +150,20 @@ describe("applySpacesCallAuth", () => {
   it("swaps the token and session id the Spaces tools read", () => {
     const env: NodeJS.ProcessEnv = { XYNE_SPACES_TOKEN: "old", XYNE_SPACES_SESSION_ID: "old-sess" };
     applySpacesCallAuth({ xyneSpacesAuth: { token: "new", sessionId: "new-sess" } }, env);
-    expect(env).toEqual({ XYNE_SPACES_TOKEN: "new", XYNE_SPACES_SESSION_ID: "new-sess" });
+    // A call's user token is cleared when it carries none (no earlier call's user lingers).
+    expect(env).toEqual({ XYNE_SPACES_TOKEN: "new", XYNE_SPACES_SESSION_ID: "new-sess", XYNE_SPACES_CLAW_USER_TOKEN: "" });
   });
 
   it("swaps the agent token the Spaces tools read", () => {
     const env: NodeJS.ProcessEnv = { XYNE_SPACES_AGENT_TOKEN: "old" };
     applySpacesCallAuth({ xyneSpacesAuth: { agentToken: "new" } }, env);
-    expect(env).toEqual({ XYNE_SPACES_AGENT_TOKEN: "new" });
+    expect(env).toEqual({ XYNE_SPACES_AGENT_TOKEN: "new", XYNE_SPACES_CLAW_USER_TOKEN: "" });
   });
 
   it("keeps the startup token when a call carries no auth", () => {
     const env: NodeJS.ProcessEnv = { XYNE_SPACES_TOKEN: "old" };
     for (const meta of [undefined, {}, { xyneSpacesAuth: { token: "" } }, { other: 1 }]) applySpacesCallAuth(meta, env);
-    expect(env).toEqual({ XYNE_SPACES_TOKEN: "old" });
+    expect(env).toEqual({ XYNE_SPACES_TOKEN: "old", XYNE_SPACES_CLAW_USER_TOKEN: "" });
   });
 });
 

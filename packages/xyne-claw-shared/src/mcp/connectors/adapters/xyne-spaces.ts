@@ -93,6 +93,8 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
         XYNE_SPACES_TOKEN: agentToken ? "" : token,
         XYNE_SPACES_SESSION_ID: agentToken ? "" : sessionId,
         XYNE_SPACES_AGENT_TOKEN: agentToken,
+        // The run's user, for Spaces' Claw user door (xyne-spaces-client.ts): only beside the agent token.
+        XYNE_SPACES_CLAW_USER_TOKEN: agentToken ? ((credentials["clawUserToken"] as string | undefined) ?? "") : "",
         XYNE_SPACES_WORKSPACE_ID: workspaceId,
         // Spaces data this child reads comes back encrypted to Claw's data plane (xyne-claw-shared mcp/spaces-transit-lane.ts).
         ...(agentToken && SPACES_TRANSIT_VERSION ? { XYNE_SPACES_TRANSIT_LANE: SPACES_TRANSIT_VERSION } : {}),

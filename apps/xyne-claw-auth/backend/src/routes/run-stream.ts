@@ -69,7 +69,7 @@ import { createLogger } from "../logger.js";
 import { internalServiceHeaders } from "../lib/internal-service-auth.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
-import { spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
+import { clawUserTokenFromRequest, rememberRunClawUserToken, spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
@@ -1140,6 +1140,9 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         return;
       }
     }
+    // Spaces' token for this user's run, kept by the run id before dispatch so every Spaces
+    // call the run makes can go as them.
+    await rememberRunClawUserToken(runSessionId, clawUserTokenFromRequest(req));
 
     // Branched PI session clone (regenerate / edit-user).
     if (cloneSourcePiConversationId && assistantMsg && cloneOwnerSlug && cloneOwnerSlug !== slug) {
