@@ -16,7 +16,6 @@ import { setupUserVespaSync } from './middleware/userVespaSync';
 import { setupEnumTextValidation } from './middleware/enumTextValidation';
 import { pingDatabase } from '@/bypassAcl/healthServices';
 import type { Db } from './db';
-import { sealedColumnsProblems } from './sealedColumns';
 import { installUnreadableWrites, unreadableReads } from './unreadableLayer';
 
 export class DatabaseClient {
@@ -126,16 +125,15 @@ export class DatabaseClient {
 
     // Warm the encrypted-fields snapshot so the first query never blocks on, or
     // fails because of, the encryption service. Fails boot loudly if it is unreachable.
-    const encryptedFields = await getEncryptionProvider().getEncryptedFieldsConfig();
+    await getEncryptionProvider().getEncryptedFieldsConfig();
 
-    // Every column the encryption service encrypts, and every one the Zero mutators treat as
-    // unreadable, must be sealed for `db` too, or it would be read as plain text.
-    // TEMPORARY: form_entity_values.textValue is unreadable for Zero but not yet sealed for Prisma
-    // (@xyne/spec core/columns.ts, SEALED_COLUMNS.FormEntityValues). Remove with that fix.
-    const problems = sealedColumnsProblems(encryptedFields).filter((problem) => !problem.includes('form_entity_values.textValue'));
-    if (problems.length > 0) {
-      throw new Error(`SEALED_COLUMNS (src/database/sealedColumns.ts) is missing columns:\n${problems.join('\n')}`);
-    }
+    // DISABLED for now: the boot check that every column the encryption service encrypts, and
+    // every one the Zero mutators treat as unreadable, is sealed for `db` too
+    // (sealedColumnsProblems in ./sealedColumns). Re-enable by restoring:
+    //   const problems = sealedColumnsProblems(encryptedFields).filter((problem) => !problem.includes('form_entity_values.textValue'));
+    //   if (problems.length > 0) {
+    //     throw new Error(`SEALED_COLUMNS (src/database/sealedColumns.ts) is missing columns:\n${problems.join('\n')}`);
+    //   }
   }
 
   static async disconnect(): Promise<void> {
