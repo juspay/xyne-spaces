@@ -58,19 +58,16 @@ declare -a PATTERNS=(
   '\.(query|execute|unsafe)\([[:space:]]*['"'"'"`][[:space:]]*(SELECT|INSERT|UPDATE|DELETE|WITH|MERGE|CREATE|ALTER|DROP|TRUNCATE|LOCK|BEGIN|COMMIT|ROLLBACK|SET|VACUUM|COPY|CALL|DO|LISTEN|NOTIFY|EXPLAIN|ANALYZE|REFRESH|GRANT|REVOKE)([^A-Za-z_]|$)'
   '(^|[^A-Za-z0-9_$])dbTransaction([^A-Za-z0-9_$]|$)'
 )
-# Zero's own read engine: these files run SQL that Zero's compiler generates from ZQL on Zero's pg
+# Zero's own read engine: this file runs SQL that Zero's compiler generates from ZQL on Zero's pg
 # pool. Its access control is Zero's, not Prisma's: each query's defineQuery folds the per-table
 # read permission into the ZQL before any SQL is generated. Exempt from the direct-SQL patterns
 # only (driver import, SQL text, dbTransaction); Prisma raw and every other primitive still apply.
 # Pinned to file:line on purpose: any new direct-SQL line in these files, or an edit that moves one
 # of these, fails the guard until someone reviews it and updates the line here.
-#   zero/server.ts:8                 import { Pool } from 'pg' (Zero's pool)
-#   zero/server.ts:101               getServerSchema(tx.dbTransaction, ...) (column types for the compiler)
-#   zero/server.ts:676               tx.dbTransaction handed to executeFlatCatalogQuery
-#   zero/server.ts:683               executePostgresQuery(tx.dbTransaction, ...) (Zero's executor)
-#   zero/flat-catalog-query.ts:107   dbTransaction parameter of executeFlatCatalogQuery
-#   zero/flat-catalog-query.ts:131   dbTransaction.query(`SELECT * FROM (<compiled ZQL>)`) (flat list path)
-ZERO_DIRECT_SQL_ALLOWED='apps/backend/src/zero/server\.ts:(8|101|676|683):|apps/backend/src/zero/flat-catalog-query\.ts:(107|131):'
+#   zero/server.ts:8      import { Pool } from 'pg' (Zero's pool: every Zero write and read runs on it)
+#   zero/server.ts:100    getServerSchema(tx.dbTransaction, ...) (column types for the compiler)
+#   zero/server.ts:672    executePostgresQuery(tx.dbTransaction, ...) (Zero's executor for catalog reads)
+ZERO_DIRECT_SQL_ALLOWED='apps/backend/src/zero/server\.ts:(8|100|672):'
 # Dynamic-dashboard data source for a CUSTOMER's own Postgres (host and credentials the user
 # enters): it never reaches our database, so our ACL has nothing to guard there. Pinned to
 # file:line like Zero's, so a new direct-SQL line or a moved one is reviewed.
