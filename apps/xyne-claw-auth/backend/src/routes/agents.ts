@@ -4805,6 +4805,10 @@ router.post(
           res.status(400).json({ success: false, error: "An org admin rejected this LLM endpoint" });
           return;
         }
+        if (endpointStatus === "disabled") {
+          res.status(400).json({ success: false, error: "Custom LLM endpoints are turned off for this org" });
+          return;
+        }
       }
 
       // Allow model-only / baseUrl-only updates when the credential already
