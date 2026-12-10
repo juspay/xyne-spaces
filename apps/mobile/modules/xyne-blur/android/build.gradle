@@ -13,3 +13,8 @@ android {
     versionName "1.0.0"
   }
 }
+
+dependencies {
+  // A target tells React Native's touch handling to look past it.
+  implementation 'com.facebook.react:react-android'
+}
