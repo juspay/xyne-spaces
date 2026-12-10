@@ -18,6 +18,7 @@ import { getPendingSdkSso, takePendingSdkSso } from '../utils/pendingSdkSso';
 import { AUTH_ERROR_FALLBACK, getAuthErrorMessage } from '../utils/authErrorCopy';
 import { markOrgCreator } from '../utils/onboardingOrgCreator';
 import { clearDynamicHeaders } from '../services/clients/dynamicHeaders';
+import { destroyTransitKeys } from '../services/transitKeyStore';
 
 export interface User {
   id: string;
@@ -295,6 +296,7 @@ export const authMachine = createMachine(
               target: 'authenticated',
               guard: 'hasUserInOutput',
               actions: [
+                'destroyTransitKeys',
                 assign(({ context, event }) => {
                   const output = (event as XStateEvent).output;
                   if (output?.user) {
@@ -440,7 +442,7 @@ export const authMachine = createMachine(
           input: ({ context }) => ({ workspaceId: context.selectedWorkspaceId! }),
           onDone: {
             target: 'authenticated',
-            actions: ['setSignedInUser', 'trackLoginSuccess'],
+            actions: ['destroyTransitKeys', 'setSignedInUser', 'trackLoginSuccess'],
           },
           onError: {
             target: 'selectingWorkspace',
@@ -477,6 +479,7 @@ export const authMachine = createMachine(
           onDone: {
             target: 'authenticated',
             actions: [
+              'destroyTransitKeys',
               assign(({ context, event }) => {
                 const output = (event as XStateEvent).output;
                 if (output?.user) {
@@ -651,15 +654,13 @@ export const authMachine = createMachine(
           },
           SESSION_VALIDATED: {
             target: 'authenticated',
-            actions: {
-              type: 'setAuthenticatedUser',
-            },
+            actions: ['destroyTransitKeys', { type: 'setAuthenticatedUser' }],
           },
           OAUTH_CALLBACK_COMPLETE: [
             {
               guard: 'hasUserInOutput',
               target: 'authenticated',
-              actions: ['setSignedInUser', 'trackLoginSuccess'],
+              actions: ['destroyTransitKeys', 'setSignedInUser', 'trackLoginSuccess'],
             },
             {
               guard: 'hasLastActiveWorkspace',
@@ -727,15 +728,13 @@ export const authMachine = createMachine(
           },
           SESSION_VALIDATED: {
             target: 'authenticated',
-            actions: {
-              type: 'setAuthenticatedUser',
-            },
+            actions: ['destroyTransitKeys', { type: 'setAuthenticatedUser' }],
           },
           OAUTH_CALLBACK_COMPLETE: [
             {
               guard: 'hasUserInOutput',
               target: 'authenticated',
-              actions: ['setSignedInUser', 'trackLoginSuccess'],
+              actions: ['destroyTransitKeys', 'setSignedInUser', 'trackLoginSuccess'],
             },
             {
               // Single-workspace auto-login (e.g. email login with exactly one workspace):
@@ -826,6 +825,7 @@ export const authMachine = createMachine(
           onDone: {
             target: 'authenticated',
             actions: [
+              'destroyTransitKeys',
               assign(({ context, event }) => {
                 const output = (event as XStateEvent).output;
                 if (output?.user) {
@@ -1058,6 +1058,10 @@ export const authMachine = createMachine(
           isNewUser: event.isNewUser ?? context.isNewUser,
         };
       }),
+      // Each sign-in is a new session: the key pairs of any earlier one go before it sets up.
+      destroyTransitKeys: () => {
+        void destroyTransitKeys();
+      },
       /** Signed into a workspace: from login-workspace, or an Electron exchange that already did it. */
       setSignedInUser: assign(({ context, event }) => {
         const output = (event as XStateEvent).output;
@@ -1129,6 +1133,7 @@ export const authMachine = createMachine(
 
         await dropAllDatabases();
         await indexedDBService.dropAllUserDatabases();
+        await destroyTransitKeys();
         clearDynamicHeaders();
       }),
       processOAuthCallback: fromPromise(async () => {

@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const run = vi.fn(async (_params: Record<string, unknown>) => "labels updated");
-const prepareOAuthCustomTool = vi.fn();
 const markUsedUserTokenByConversation = vi.fn(async () => undefined);
 
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
@@ -25,12 +23,22 @@ vi.mock("../mcpgateway/services/execution.js", () => ({ executeTool }));
 vi.mock("../db.js", () => ({ prisma: { user: { findUnique } } }));
 vi.mock("./oauth-custom-tool.js", () => ({
   isOAuthProvider: (s: string) => s === "google" || s === "microsoft",
-  prepareOAuthCustomTool,
 }));
-const loadApprovedWriteCredentials = vi.fn();
-const callTool = vi.fn(async () => ({ content: "payout created" }));
-vi.mock("./credentials-loader.js", () => ({ loadApprovedWriteCredentials }));
-vi.mock("../mcp/runner.js", () => ({ callTool }));
+const { DataPlaneError, NoConnectionError } = vi.hoisted(() => ({
+  DataPlaneError: class extends Error {
+    constructor(readonly status: number, message: string, readonly reason?: string) {
+      super(message);
+    }
+  },
+  NoConnectionError: class extends Error {},
+}));
+vi.mock("./data-plane.js", () => ({ DataPlaneError }));
+const runApprovedMcpWrite = vi.fn(async (_write: Record<string, unknown>) => ({ result: { content: "payout created" }, effective: {} }));
+vi.mock("./mcp-connection-relay.js", () => ({
+  runApprovedMcpWrite,
+  NoConnectionError,
+  agentOrgIdForSpacesApp: async (id: string | undefined) => (id ? "org-of-app" : undefined),
+}));
 vi.mock("../mcp/connector-definitions.js", () => ({ hasConnectorDefinition: async () => true }));
 
 const { executeApprovedWrite } = await import("./approved-write.js");
@@ -46,36 +54,51 @@ const action = {
 
 describe("executeApprovedWrite — Google/Microsoft tools", () => {
   beforeEach(() => {
-    run.mockClear();
-    prepareOAuthCustomTool.mockReset();
+    runApprovedMcpWrite.mockReset();
     markUsedUserTokenByConversation.mockClear();
   });
 
-  it("runs a Google tool approved from a messenger instead of sending it back to Spaces", async () => {
-    prepareOAuthCustomTool.mockResolvedValue({ ok: true, label: "Google", run });
+  it("runs a Google tool approved from a messenger at the data plane, under the WhatsApp delegation", async () => {
+    runApprovedMcpWrite.mockResolvedValue({ result: { content: "labels updated" }, effective: {} });
 
     const outcome = await executeApprovedWrite({ action, approverUserId: "user-1", conversationId: "conv-1" });
 
     expect(outcome).toMatchObject({ ok: true, resultText: "labels updated" });
-    expect(prepareOAuthCustomTool).toHaveBeenCalledWith({ provider: "google", tool: action.tool, userId: "user-1" });
-    expect(run).toHaveBeenCalledWith(action.params);
+    expect(runApprovedMcpWrite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerUserId: "user-1",
+        actorUserId: "user-1",
+        serverType: "google",
+        tool: action.tool,
+        params: action.params,
+        proof: { delegation: { feature: "whatsapp" } },
+      }),
+    );
     expect(markUsedUserTokenByConversation).toHaveBeenCalledWith("conv-1", "ask-ai");
   });
 
-  it("reports a missing connection without running anything", async () => {
-    prepareOAuthCustomTool.mockResolvedValue({ ok: false, message: "No Google connection for user user-1" });
+  it("reports a missing connection", async () => {
+    runApprovedMcpWrite.mockRejectedValue(new NoConnectionError("none"));
 
     const outcome = await executeApprovedWrite({ action, approverUserId: "user-1" });
 
-    expect(outcome).toMatchObject({ ok: false, reason: "no-connection", message: "No Google connection for user user-1" });
-    expect(run).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ ok: false, reason: "no-connection" });
+  });
+
+  it("asks for the WhatsApp permission when the person hasn't given it", async () => {
+    runApprovedMcpWrite.mockRejectedValue(new DataPlaneError(403, "data plane /v1/mcp/execute 403", "delegation-missing"));
+
+    const outcome = await executeApprovedWrite({ action, approverUserId: "user-1" });
+
+    expect(outcome).toMatchObject({ ok: false, reason: "unsupported" });
+    expect(outcome.message).toContain("Allow on WhatsApp");
   });
 
   it("still refuses when someone else approves", async () => {
     const outcome = await executeApprovedWrite({ action, approverUserId: "user-2" });
 
     expect(outcome).toMatchObject({ ok: false, reason: "signature" });
-    expect(prepareOAuthCustomTool).not.toHaveBeenCalled();
+    expect(runApprovedMcpWrite).not.toHaveBeenCalled();
   });
 });
 
@@ -156,51 +179,36 @@ describe("executeApprovedWrite — MCP connector write queued by a subagent", ()
 
   beforeEach(() => {
     verifyActionSignatureAny.mockClear();
-    loadApprovedWriteCredentials.mockReset();
-    callTool.mockClear();
+    runApprovedMcpWrite.mockReset();
   });
 
   it("verifies the subagent id as signed and runs on that subagent's credential", async () => {
-    loadApprovedWriteCredentials.mockResolvedValue({
-      source: "subagent",
-      connectionId: "conn-a",
-      credentials: { apiKey: "KEY-A" },
-      isUserOwned: false,
-      instance: "subagent:conn-a",
-      viaSubagent: "sub-payouts",
-    });
+    runApprovedMcpWrite.mockResolvedValue({ result: { content: "payout created" }, effective: {} });
 
     const outcome = await executeApprovedWrite({ action: subagentAction, approverUserId: "user-1" });
 
     expect(outcome).toMatchObject({ ok: true, resultText: "payout created" });
     const [payloads] = verifyActionSignatureAny.mock.calls[0]!;
     expect(payloads.every((p) => p["subagentId"] === "sub-payouts")).toBe(true);
-    expect(loadApprovedWriteCredentials).toHaveBeenCalledWith({
-      userId: "user-1",
+    expect(runApprovedMcpWrite).toHaveBeenCalledWith({
+      ownerUserId: "user-1",
+      actorUserId: "user-1",
       serverType: "juspay-dashboard-stream",
+      tool: "create_payout_order",
+      params: subagentAction.params,
       agentSlug: "ny-payments",
-      spacesAppId: "app-1",
+      agentOrgId: "org-of-app",
       subagentId: "sub-payouts",
+      proof: { delegation: { feature: "whatsapp" } },
     });
-    expect(callTool).toHaveBeenCalledWith(
-      "user-1",
-      "juspay-dashboard-stream",
-      { apiKey: "KEY-A" },
-      "create_payout_order",
-      subagentAction.params,
-      "ny-payments",
-      undefined,
-      "subagent:conn-a",
-    );
   });
 
   it("reports a missing connection when nothing resolves", async () => {
-    loadApprovedWriteCredentials.mockResolvedValue(null);
+    runApprovedMcpWrite.mockRejectedValue(new NoConnectionError("none"));
 
     const outcome = await executeApprovedWrite({ action: subagentAction, approverUserId: "user-1" });
 
     expect(outcome).toMatchObject({ ok: false, reason: "no-connection" });
-    expect(callTool).not.toHaveBeenCalled();
   });
 });
 

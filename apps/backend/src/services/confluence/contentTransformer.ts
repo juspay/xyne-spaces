@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { parse } from 'node-html-parser';
 
 export interface ConfluenceTransformContext {
@@ -793,3 +796,4 @@ function escapeTableCell(text: string): string {
     .replace(/\n/g, '<br>')
     .replace(/(?:<br>){3,}/g, '<br><br>');
 }
+*/

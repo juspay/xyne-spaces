@@ -1,4 +1,4 @@
-import { Request } from 'express';
+// import { Request } from 'express';
 import { ChannelRole, UserStatus, meetsDeskInsightsAccess } from '@xyne/shared';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -26,14 +26,15 @@ const channelRepo = new ChannelRepository();
 const channelParticipantRepo = new ChannelParticipantRepository();
 const emailChannelPreferenceRepo = new EmailChannelPreferenceRepository();
 
-/**
- * Desk endpoints require unconditional channel participation, which is stricter than
- * ChannelsACL (PUBLIC-or-participant). Callers that also gate on desk ownership pass the
- * granted result to assertDeskOwner.
- */
-export function assertChannelMembership(req: Request, channelId: string): Promise<ChannelAccessResult> {
-  return assertChannelMembershipOf(req.user, channelId);
-}
+// DISABLED: route removed (/api/channels/:channelId/classification, /api/channels/:channelId/priority-classification, /api/channels/:channelId/ai-retrigger, /api/desk-report); kept for reference. Re-enable by uncommenting.
+// /**
+//  * Desk endpoints require unconditional channel participation, which is stricter than
+//  * ChannelsACL (PUBLIC-or-participant). Callers that also gate on desk ownership pass the
+//  * granted result to assertDeskOwner.
+//  */
+// export function assertChannelMembership(req: Request, channelId: string): Promise<ChannelAccessResult> {
+//   return assertChannelMembershipOf(req.user, channelId);
+// }
 
 /** The same check from the logged-in user alone (typed routes get the user, never the request). */
 export async function assertChannelMembershipOf(

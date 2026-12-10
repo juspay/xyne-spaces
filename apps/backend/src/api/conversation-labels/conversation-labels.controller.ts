@@ -66,7 +66,7 @@ export const labelDeleteImpact = controller(api.conversationLabels.deleteImpact,
   }
 });
 
-/** DELETE /conversation-labels/:labelId */
+/** POST /conversation-labels/:labelId */
 export const labelDelete = controller(api.conversationLabels.delete, async (input) => {
   try {
     return labelsAnswer(await conversationLabelLifecycleService.deleteLabel(labelAuth(input.user), input.params.labelId));

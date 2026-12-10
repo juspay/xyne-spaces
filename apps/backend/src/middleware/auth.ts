@@ -207,6 +207,7 @@ export class AuthMiddleware {
         memberId: payload.memberId,
         authProvider: user.authProvider,
         sid: payload.sid,
+        wsa: payload.wsa,
         tokenExpiresAt: payload.exp ? payload.exp * 1000 : undefined,
       };
       req.authToken = token;

@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 const escapeHtml = (value: string): string =>
   value
     .replace(/&/g, '&amp;')
@@ -460,3 +463,4 @@ export const adfToHtmlAsync = async (
       return adfInlineToHtmlAsync(node, resolvers);
   }
 };
+*/

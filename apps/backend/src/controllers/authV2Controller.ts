@@ -641,7 +641,7 @@ export class AuthV2Controller {
           });
         }
       }
-      workspaceId ??= await authSessionService.lastWorkspaceId(session.id);
+      workspaceId ??= (await authSessionService.lastWorkspaceAccess(session.id))?.workspaceId ?? null;
       if (!workspaceId) {
         logger.warn(`[${requestId}] Refresh rejected: no workspace to refresh for`, { authSessionId: session.id });
         throw new ContractError(401, {
@@ -680,8 +680,21 @@ export class AuthV2Controller {
         });
       }
 
-      const minted = issueAccessCookies(reply, { user, sessionId: session.id, refreshTokenExpiry: session.refreshTokenExpiry });
-      await authSessionService.recordWorkspaceAccessById(session.id, workspaceId);
+      const workspaceAccessId = await authSessionService.recordWorkspaceAccess(session.id, workspaceId);
+      if (!workspaceAccessId) {
+        logger.warn(`[${requestId}] Refresh rejected: workspace access revoked`, { authSessionId: session.id, workspaceId });
+        throw new ContractError(401, {
+          error: 'Session expired',
+          code: 'REFRESH_INVALID',
+          message: 'Please re-authenticate',
+        });
+      }
+      const minted = issueAccessCookies(reply, {
+        user,
+        sessionId: session.id,
+        workspaceAccessId,
+        refreshTokenExpiry: session.refreshTokenExpiry,
+      });
 
       logger.info(`[${requestId}] New JWT cookie set`, { authSessionId: session.id, workspaceId, email: user.email });
 
@@ -1813,14 +1826,21 @@ export class AuthV2Controller {
       }
       const { targetUser, selfDmChannelId, workspace } = data;
 
+      const workspaceAccessId = await authSessionService.recordWorkspaceAccess(session.id, workspaceId);
+      if (!workspaceAccessId) {
+        logger.warn(`[SWITCH-WORKSPACE] Workspace access revoked for this auth session`);
+        throw new ContractError(401, {
+          error: 'Session expired',
+          code: 'REFRESH_INVALID',
+          message: 'Please re-authenticate',
+        });
+      }
       const minted = issueAccessCookies(reply, {
         user: { ...targetUser, workspaceId },
         sessionId: session.id,
+        workspaceAccessId,
         refreshTokenExpiry: session.refreshTokenExpiry,
       });
-
-      // Stamp the entered workspace on the auth session; never fails the switch.
-      await authSessionService.recordWorkspaceAccessById(session.id, workspaceId);
 
       logger.info(`[SWITCH-WORKSPACE] User ${currentUser.email} switched to workspace ${workspaceId}`);
 
@@ -2059,12 +2079,21 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
+      const workspaceAccessId = await authSessionService.recordWorkspaceAccess(session.id, workspace.id);
+      if (!workspaceAccessId) {
+        logger.warn('[CREATE-WORKSPACE-AUTH] Workspace access revoked; workspace created but no token issued');
+        throw new ContractError(401, {
+          error: 'Session expired',
+          code: 'REFRESH_INVALID',
+          message: 'Please re-authenticate',
+        });
+      }
       issueAccessCookies(reply, {
         user: { ...workspaceUser, workspaceId: workspace.id },
         sessionId: session.id,
+        workspaceAccessId,
         refreshTokenExpiry: session.refreshTokenExpiry,
       });
-      await authSessionService.recordWorkspaceAccessById(session.id, workspace.id);
 
       const isProduction = config.env === 'production';
       const isNewUser = !(await this.userService.hasCompletedOnboarding(fullUser.email));

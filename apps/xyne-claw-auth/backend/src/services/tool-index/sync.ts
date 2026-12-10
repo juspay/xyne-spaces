@@ -3,7 +3,8 @@ import { prisma } from "../../db.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
 import { getAllCustomTools } from "xyne-claw-shared";
-import { resolveConnectorDefinition } from "../../mcp/connector-definitions.js";
+import { isWriteTool as connectorWriteTool, resolveConnectorDefinition } from "../../mcp/connector-definitions.js";
+import type { ResolvedConnectorDefinition } from "../../mcp/types.js";
 import { readHashTag } from "../agent-index/render.js";
 import { listAllBankEntries } from "../agent-index/sync.js";
 import { ensureToolIndexBank, memory, memoryEnabled } from "./bank.js";
@@ -23,8 +24,8 @@ const TOOL_SELECT = {
 } as const;
 
 interface WriteLookup {
-  /** MCP tools their connector declares as writes, keyed by server type. */
-  byServerType: Map<string, Set<string>>;
+  /** Each connector's definition, keyed by server type: its tool is a write unless listed as a read. */
+  byServerType: Map<string, ResolvedConnectorDefinition>;
   /** Custom tool slugs the shared registry flags as writes. Membership is the
    *  only signal — absence means "not flagged", never "confirmed read". */
   customWrites: Set<string>;
@@ -40,10 +41,10 @@ interface WriteLookup {
  */
 async function writeToolLookup(): Promise<WriteLookup> {
   const servers = await prisma.mcpServer.findMany({ select: { type: true } });
-  const byServerType = new Map<string, Set<string>>();
+  const byServerType = new Map<string, ResolvedConnectorDefinition>();
   for (const server of servers) {
     const definition = await resolveConnectorDefinition(server.type).catch(() => undefined);
-    byServerType.set(server.type, new Set(definition?.writeTools ?? []));
+    if (definition) byServerType.set(server.type, definition);
   }
 
   const customWrites = new Set(
@@ -58,8 +59,8 @@ async function writeToolLookup(): Promise<WriteLookup> {
  *  at which point `classifyToolRisk` falls back to the name, leaning write. */
 function isWriteTool(tool: ToolRow, writes: WriteLookup): boolean | undefined {
   if (tool.source.startsWith("custom:")) return writes.customWrites.has(tool.slug) ? true : undefined;
-  const set = writes.byServerType.get(integrationOf(tool.source)) ?? writes.byServerType.get(tool.source);
-  return set ? set.has(tool.name) : undefined;
+  const definition = writes.byServerType.get(integrationOf(tool.source)) ?? writes.byServerType.get(tool.source);
+  return definition ? connectorWriteTool(definition, tool.name) : undefined;
 }
 
 /** Tags stored per tool slug, so sync can tell what the bank already holds. */

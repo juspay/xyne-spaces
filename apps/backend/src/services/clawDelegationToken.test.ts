@@ -9,10 +9,8 @@ jest.mock('@/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn()
 
 import {
   clawDelegationHeaders,
-  mintClawSessionToken,
   CLAW_DELEGATION_HEADER,
   CLAW_DELEGATION_TYP,
-  CLAW_SESSION_TYP,
 } from './clawDelegationToken';
 
 /** The checks claw-auth makes (lib/spaces-delegation.ts), done with node:crypto. */
@@ -26,7 +24,6 @@ function verifyLikeClawAuth(token: string, publicKey: KeyObject) {
 
 const GET = { method: 'GET', url: 'http://claw-auth.local/claw/api/v1/test' };
 const requestToken = (userId = 'user-1'): string => clawDelegationHeaders(userId, GET)[CLAW_DELEGATION_HEADER]!;
-const session = { spacesUserId: 'user-1', workspaceId: 'ws-1', principalId: 'p-1' };
 
 describe('clawDelegationToken', () => {
   beforeEach(() => {
@@ -44,14 +41,6 @@ describe('clawDelegationToken', () => {
     expect(payload.exp - payload.iat).toBe(300);
   });
 
-  it('mints a session token of another type, addressed to Spaces itself, never to claw-auth', () => {
-    const { ok, header, payload } = verifyLikeClawAuth(mintClawSessionToken(session)!, keys.publicKey);
-    expect(ok).toBe(true);
-    expect(header).toEqual({ alg: 'ES256', typ: CLAW_SESSION_TYP, kid: 'spaces-test' });
-    expect(payload).toMatchObject({ iss: 'xyne-spaces', aud: 'xyne-spaces', sub: 'user-1', ws: 'ws-1', prp: 'session:p-1' });
-    expect(payload.htm).toBeUndefined();
-  });
-
   it('does not verify against a different public key', () => {
     const token = requestToken();
     const other = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -60,14 +49,12 @@ describe('clawDelegationToken', () => {
 
   it('returns no header when no key is configured, so callers fall back to the legacy contract', () => {
     mockConfig.xyneClaw.delegationPrivateKey = '';
-    expect(mintClawSessionToken(session)).toBeUndefined();
     expect(clawDelegationHeaders('user-1', GET)).toEqual({});
   });
 
   it('refuses a non P-256 key', () => {
     mockConfig.xyneClaw.delegationPrivateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
       .privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-    expect(mintClawSessionToken(session)).toBeUndefined();
     expect(clawDelegationHeaders('user-1', GET)).toEqual({});
   });
 

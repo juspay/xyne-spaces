@@ -7,8 +7,8 @@ import { unreadableString } from '../../../core/unreadable-string.js';
 // (brain_folder), in Vespa through vespa-gateway, which hashes their text and keeps its encrypted
 // twins. A caller sees every brain document whose channel they may read (filtered on the channel's
 // permissions in Vespa). Read only: the documents are fed straight through the
-// gateway's document API, not through these routes. The SDK reaches them as direct routes
-// (/api/sdk/v3/brain/...), for the MCP.
+// gateway's document API, not through these routes. Served at /api/brain/... (session login), for
+// the MCP.
 //
 // Reads answer the documents' text as the gateway's ciphertext (marked `unreadableString()`), which
 // the answer step re-encrypts for the caller's transit key; a marked field holding readable text is

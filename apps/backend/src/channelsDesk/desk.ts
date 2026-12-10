@@ -5,7 +5,7 @@
 import { AppPermissionStatus, AppPermissionType, MessageType, TicketPriority, UserType } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
-import { insertChannelsDeskTicket, readChannelsDeskTicketsForThreads, type ChannelsDeskThreadTicket } from '@/bypassAcl/channelsDeskServices';
+import { insertChannelsDeskTicket } from '@/bypassAcl/channelsDeskServices';
 import { db } from '@/database/client';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
@@ -216,16 +216,17 @@ async function afterCreate(ticket: DbTicket, sourceChannelId: string): Promise<v
   }
 }
 
-/**
- * The desk tickets for the caller's own threads (SDK `tickets.forThreads`). The threads are read under
- * the caller's access first; null if any of them isn't one they can open.
- */
-export async function channelsDeskTicketsForThreads(
-  workspaceId: string,
-  conversationIds: string[],
-): Promise<ChannelsDeskThreadTicket[] | null> {
-  const ids = [...new Set(conversationIds)];
-  const visible = await db.conversation.count({ where: { conversationId: { in: ids } } });
-  if (visible !== ids.length) return null;
-  return readChannelsDeskTicketsForThreads(workspaceId, ids);
-}
+// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+// /**
+//  * The desk tickets for the caller's own threads (SDK `tickets.forThreads`). The threads are read under
+//  * the caller's access first; null if any of them isn't one they can open.
+//  */
+// export async function channelsDeskTicketsForThreads(
+//   workspaceId: string,
+//   conversationIds: string[],
+// ): Promise<ChannelsDeskThreadTicket[] | null> {
+//   const ids = [...new Set(conversationIds)];
+//   const visible = await db.conversation.count({ where: { conversationId: { in: ids } } });
+//   if (visible !== ids.length) return null;
+//   return readChannelsDeskTicketsForThreads(workspaceId, ids);
+// }

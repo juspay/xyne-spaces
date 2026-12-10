@@ -50,6 +50,12 @@ export interface GatewayLlmTask {
   model: string;
   /** The call's workspace: the prompt goes out (and the reply comes back) under its DEK. */
   workspaceId: string;
+  /**
+   * A call's sealed transcript, filled in by the encryption service at the prompt's
+   * `{{xyne:transcript:<nonce>}}` / `{{xyne:transcript_numbered:<nonce>}}` placeholders (this
+   * `nonce` only): the backend never has it.
+   */
+  transcript?: { callId: string; sealed: string; nonce: string };
   abortSignal?: AbortSignal;
   canvasRefs?: CanvasRefs;
   replyCanvas?: ReplyCanvas;
@@ -248,7 +254,18 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
     sealedParts,
     egressUrl: config.internal.transitProxyEgressUrl,
     egressKeyVersion: config.internal.transitProxyEgressKeyVersion,
+    sealedTranscript: task.transcript ? task.transcript.sealed.length : 0,
   });
+  if (task.transcript) {
+    const prompt = parts.filter((part): part is string => typeof part === 'string').join('\n');
+    run.log('e2ee: backend_llm_request_sealed', {
+      transcriptInPrompt: 'placeholder_only',
+      placeholders: prompt.split(`:${task.transcript.nonce}}}`).length - 1,
+      sealedObjectBytes: task.transcript.sealed.length,
+      // replyAs (in every line): 'dek' = stored as workspace ciphertext; 'plaintext' = read here
+      // to build the detailed-summary canvas.
+    });
+  }
 
   // 1. Seal the chat-completions request for the proxy: the encryption service adds LiteLLM's URL
   // and key and encrypts it all to the proxy's key, so from here on it is ciphertext.
@@ -259,8 +276,9 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
       proxyClient: proxyClient(),
       body: externalBody({ model: task.model, stream: false, messages }),
       target: { type: 'ai-call', path: LLM_PATH },
-      // Enc checks every ref's workspace against the event's.
-      ...(sealedParts || task.canvasRefs || task.replyCanvas ? { workspaceId: task.workspaceId } : {}),
+      // Enc checks every ref's (and the sealed transcript's) workspace against the event's.
+      ...(sealedParts || task.transcript || task.canvasRefs || task.replyCanvas ? { workspaceId: task.workspaceId } : {}),
+      ...(task.transcript ? { transcript: task.transcript } : {}),
       ...(task.canvasRefs ? { canvasRefs: task.canvasRefs.refs, canvasRefNonce: task.canvasRefs.nonce } : {}),
       ...(task.replyCanvas ? { replyCanvas: task.replyCanvas } : {}),
     }));

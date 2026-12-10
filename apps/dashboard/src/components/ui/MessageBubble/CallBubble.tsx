@@ -10,6 +10,7 @@ import {
 import { AudioPlayer } from '../AudioPlayer/AudioPlayer';
 import { CanvasPreview } from '../../Canvas/CanvasPreview';
 import MessageAttachment from '../../Chat/MessageAttachment/MessageAttachment';
+import { callMessageTitle, sealedTranscriptCallId } from '../../../utils/callMessage';
 import { CallMessageOverlay } from '../../Chat/CallMessageOverlay/CallMessageOverlay';
 import { useGeneratePRD } from '../../../hooks/useGeneratePRD';
 // Disabled (LLM)
@@ -157,13 +158,20 @@ const ChatWithAskAIButton: React.FC<{
   channelId?: string | undefined;
   conversationId?: string | undefined;
   metadata?: MessageMetadata | null | undefined;
+  /** The call message's content: the AI title once it is in (metadata.callEndedText is then set). */
+  content?: string | null | undefined;
   attachments?: readonly AttachmentType[] | undefined;
-}> = ({ channelId, conversationId, metadata, attachments }) => {
+}> = ({ channelId, conversationId, metadata, content, attachments }) => {
   const handleClick = (): void => {
     if (!channelId) return;
 
     // Get call title from metadata if available
-    const callTitle = (metadata?.['callTitle'] as string) || 'Call Transcript';
+    // Once the AI title is in, it is the message's content (callEndedText keeps the call-ended text).
+    // `callTitle` is only on messages from before that.
+    const callTitle =
+      (metadata?.['callTitle'] as string) ||
+      callMessageTitle(metadata as Record<string, unknown> | null, content) ||
+      'Call Transcript';
 
     // Get attachment IDs from the call message (transcript)
     const attachmentIds = attachments?.map(att => att.id) || [];
@@ -213,6 +221,10 @@ export const CallBubble: React.FC<CallBubbleProps> = ({
   attachments,
 }) => {
   const metadata = message.metadata;
+  const callTitleLine = callMessageTitle(
+    metadata as Record<string, unknown> | null,
+    message.content,
+  );
   const speakerIdentificationEnabled = useSpeakerIdentificationEnabled();
   const askAIAvailable = useAskAIAvailable();
 
@@ -255,10 +267,10 @@ export const CallBubble: React.FC<CallBubbleProps> = ({
         <CallMessageOverlay callId={callId} channelId={channelId} />
       ) : (
         <>
-          {/* AI description shown as message body once generated (callEndedText signals the swap happened) */}
-          {metadata?.['callEndedText'] && message.content && (
+          {/* The AI title, under the call-ended header, once it has replaced the message's content. */}
+          {callTitleLine && (
             <div className='jp-message-html text-sm leading-6 whitespace-pre-wrap'>
-              {message.content}
+              {callTitleLine}
             </div>
           )}
 
@@ -320,14 +332,19 @@ export const CallBubble: React.FC<CallBubbleProps> = ({
                                 />
                               )}
                               */}
-                              {askAIAvailable && (
-                                <ChatWithAskAIButton
-                                  channelId={channelId}
-                                  conversationId={conversationId}
-                                  metadata={metadata}
-                                  attachments={attachments}
-                                />
-                              )}
+                              {/* Ask AI reads the file on the server: not a sealed transcript. */}
+                              {askAIAvailable &&
+                                !sealedTranscriptCallId(
+                                  attachment.metadata as Record<string, unknown> | null,
+                                ) && (
+                                  <ChatWithAskAIButton
+                                    channelId={channelId}
+                                    conversationId={conversationId}
+                                    metadata={metadata}
+                                    content={message.content}
+                                    attachments={attachments}
+                                  />
+                                )}
                               {recordingAttachment && (
                                 <AudioPlayer
                                   onLoad={signal =>

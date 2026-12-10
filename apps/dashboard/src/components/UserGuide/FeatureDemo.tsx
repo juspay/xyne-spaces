@@ -16,7 +16,6 @@ import {
   Circle,
   BookOpen,
   CalendarClock,
-  ArrowRightLeft,
   FileText,
   ShieldUser,
   AppWindow,
@@ -1524,7 +1523,6 @@ function genericScenes(visualKey: string): SceneConfig[] {
     forms: 'tickets',
     support: 'tickets',
     workflows: 'tickets',
-    jira: 'tickets',
     agents: 'ai',
     'knowledge-base': 'ai',
     'ai-onboarding': 'ai',
@@ -1608,15 +1606,6 @@ function genericScenes(visualKey: string): SceneConfig[] {
         'SRT-042 · Cannot log in · 2h left ⚠',
         'SRT-041 · Export CSV broken · 5h',
         'SRT-040 · Notification delay',
-      ],
-    },
-    jira: {
-      title: 'Jira Migration',
-      icon: <ArrowRightLeft size={10} />,
-      lines: [
-        'Project: PROJ · Platform Eng',
-        '340 / 500 tickets imported (68%)',
-        'Errors: 2 · Fields mapped: 12/14',
       ],
     },
     agents: {

@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { DatabaseClient } from '@/database/client';
 import { config } from '@/config/env';
 import { TicketRepository } from '@/database/repositories/ticketRepository';
@@ -4139,3 +4142,4 @@ export class JiraMigrationImportService {
 
 export const jiraMigrationImportService = new JiraMigrationImportService();
 
+*/

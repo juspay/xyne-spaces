@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { createReadStream } from 'fs';
 import { mkdir, rm } from 'fs/promises';
 import { join } from 'path';
@@ -319,3 +322,4 @@ class WhatsAppBulkMigrationService {
 }
 
 export const whatsAppBulkMigrationService = new WhatsAppBulkMigrationService();
+*/

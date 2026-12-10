@@ -4,8 +4,7 @@ import { CallRingNotification, MeetingStatus, RecordingType, RingStatus } from '
 import { recordingEmailContext, recordingSendEmail, recordingSharing } from '../recordings/index.js';
 
 // ── One call's actions (/calls/:callId/...) ──
-// Not moved: the downloads (files), the whiteboard (an upload), and initiate/join/leave (shared
-// with the SDK).
+// The downloads (files) and the whiteboard (an upload) are in ../index.ts.
 
 const callParams = z.object({ callId: z.string().min(1) });
 const done = z.object({ success: z.literal(true) });
@@ -221,6 +220,21 @@ export const call = route('', {
     body: z.object({ language: z.string().optional() }),
     response: z.object({ success: z.literal(true), status: z.enum(['ready', 'pending']), text: z.string().optional() }),
   },
+  /**
+   * A call's sealed transcript as an encrypted file download (crypto/sealed-transcript.ts): the
+   * agent's container streamed through the encryption service, re-encrypted from the call's
+   * transcript key to this session's transit key, as every encrypted file is. The client sends
+   * `x-file-encryption: XEF1` and decrypts the answer. Same access as `translateTranscript`. 404
+   * when the call has no sealed transcript (an older plaintext one is read through
+   * `translateTranscript`); 409 `TRANSIT_KEY_REQUIRED` when the request names no transit key.
+   */
+  sealedTranscript: {
+    method: 'GET',
+    path: '/:callId/sealed-transcript',
+    params: callParams,
+    response: z.never(),
+    file: true,
+  },
   /** Its starter renames a recording. */
   renameRecording: {
     method: 'POST',
@@ -253,6 +267,8 @@ export const call = route('', {
   sharing: recordingSharing,
   emailContext: recordingEmailContext,
   sendEmail: recordingSendEmail,
+  /** Legacy leave (older app versions): answers success and does nothing; the LiveKit webhook records the leave. */
+  leave: { method: 'POST', path: '/:callId/leave', params: callParams, response: done },
   /** The host removes a participant; rejoining needs re-admission. */
   removeParticipant: {
     method: 'POST',

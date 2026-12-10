@@ -13,7 +13,7 @@ import type { AuthenticatedUser } from '@/types/express';
 
 /**
  * The second brain (/brain) on the typed framework, read only: Spaces channels' compiled wiki in Vespa, searched and
- * read by the MCP (through the SDK's direct routes, /api/sdk/v3/brain/...). The documents are fed straight through
+ * read by the MCP (at /api/brain/...). The documents are fed straight through
  * vespa-gateway's document API, not through the backend.
  *
  * Every brain document belongs to one channel. Reads are filtered in Vespa on that channel's own access, imported into

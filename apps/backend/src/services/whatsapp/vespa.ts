@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -45,3 +48,4 @@ export const queueWhatsAppChannelVespaJob = (channelId: string, userId: string, 
     }
   });
 };
+*/

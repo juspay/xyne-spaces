@@ -55,7 +55,8 @@ EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.
 # files) fails until the number here is changed, and the change shows up in the owners' review.
 # A use removed fails too, so the number stays exact. This file is owned in .github/CODEOWNERS,
 # so a new allowed file or a new use needs that team's approval.
-RULES=$(cat <<'EOF'
+# Read without $(...): macOS's bash 3.2 parses a heredoc inside $(...) as code.
+IFS= read -r -d '' RULES <<'EOF' || true
 apps/backend/src|reveal|word||Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
 apps/backend/src|openForZeroWrite|name|zero/unreadableTransaction.ts:1|Door 1, a Zero write: write the value through tx.mutate, which opens it.
 apps/backend/src|openForPrismaWrite|name|database/unreadableLayer.ts:1|Door 2, a Prisma write: write the UnreadableString through db, which opens it.
@@ -81,7 +82,6 @@ packages/shared/src|reveal|name||Shared (client) code never holds an UnreadableS
 packages/spec/src|reveal|name|core/unreadable-string.ts:6|reveal() is private to core/unreadable-string.ts: the five doors there are the only way to open a value.
 packages/transform/src|reveal|name||Transform code never reads an UnreadableString: the compose runner gets the unreadable inputs as plain strings.
 EOF
-)
 
 if [ -t 1 ]; then
   RED='\033[1;31m'; GREEN='\033[1;32m'; RESET='\033[0m'

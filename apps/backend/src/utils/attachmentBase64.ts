@@ -162,6 +162,12 @@ export async function convertToBase64(
 ): Promise<Base64AttachmentResult | null> {
     const { preferThumbnail = false, allowedCategories, excludedCategories } = options;
 
+    // A sealed call transcript is the agent's encrypted object: only a viewer's browser opens it.
+    if ((attachment.metadata as { sealed?: unknown } | null)?.sealed === true) {
+        logger.debug(`[AttachmentBase64] Skipping ${attachment.id}: sealed transcript`);
+        return null;
+    }
+
     const mediaCategory = getMediaCategory(attachment.mimetype);
 
     // Check if category is excluded

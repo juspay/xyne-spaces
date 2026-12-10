@@ -1,5 +1,5 @@
 import Joi from 'joi';
-import { RELATED_CONTEXT_MAX_DRAFT_CHARS } from '@xyne/shared';
+// import { RELATED_CONTEXT_MAX_DRAFT_CHARS } from '@xyne/shared';
 import { MATCH_TARGETS } from '@/vespa/src/utils/YqlBuilder';
 
 /**
@@ -471,16 +471,17 @@ export const queryIntentQuerySchema = Joi.object({
   }),
 });
 
-/**
- * Body for the composer's related-context lookup: the draft being typed, and the
- * thread it is being typed in, if any.
- */
-export const relatedContextBodySchema = Joi.object({
-  // The composer never sends more than it uses.
-  text: Joi.string().trim().min(1).max(RELATED_CONTEXT_MAX_DRAFT_CHARS).required().messages({
-    'string.empty': '"text" cannot be empty',
-    'string.max': `Text cannot exceed ${RELATED_CONTEXT_MAX_DRAFT_CHARS} characters`,
-    'any.required': '"text" is required'
-  }),
-  conversationId: Joi.string().max(64).optional(),
-});
+// DISABLED: route removed (POST /api/vespaSearch/related, POST /api/vespaSearch/discussion-title); kept for reference. Re-enable by uncommenting.
+// /**
+//  * Body for the composer's related-context lookup: the draft being typed, and the
+//  * thread it is being typed in, if any.
+//  */
+// export const relatedContextBodySchema = Joi.object({
+//   // The composer never sends more than it uses.
+//   text: Joi.string().trim().min(1).max(RELATED_CONTEXT_MAX_DRAFT_CHARS).required().messages({
+//     'string.empty': '"text" cannot be empty',
+//     'string.max': `Text cannot exceed ${RELATED_CONTEXT_MAX_DRAFT_CHARS} characters`,
+//     'any.required': '"text" is required'
+//   }),
+//   conversationId: Joi.string().max(64).optional(),
+// });

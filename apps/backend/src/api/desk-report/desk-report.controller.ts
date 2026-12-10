@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express';
+import type { Response } from 'express';
 import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { normalizeStoragePath } from '@xyne/storage';
@@ -283,21 +283,22 @@ export const deskReportView = controller(api.deskReport.view, async ({ params, u
   }
 });
 
-/** The SDK's `/desk-report/:channelId/view`: the same page, through its Express controller route. */
-export async function serveDeskReportForSdk(req: Request, res: Response): Promise<void> {
-  const channelId = req.params['channelId'] ?? '';
-  try {
-    const report = await loadDeskReportView(await deskMember(req.user, channelId));
-    sendDeskReportView(res, report, req.query['download'] === '1');
-  } catch (err) {
-    if (err instanceof ContractError) {
-      res.status(err.status).send(refusalText(err));
-      return;
-    }
-    logger.error('[DeskReportPanel] serveReport failed', { channelId, error: err });
-    res.status(500).send('Failed to load desk report');
-  }
-}
+// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+// /** The SDK's `/desk-report/:channelId/view`: the same page, through its Express controller route. */
+// export async function serveDeskReportForSdk(req: Request, res: Response): Promise<void> {
+//   const channelId = req.params['channelId'] ?? '';
+//   try {
+//     const report = await loadDeskReportView(await deskMember(req.user, channelId));
+//     sendDeskReportView(res, report, req.query['download'] === '1');
+//   } catch (err) {
+//     if (err instanceof ContractError) {
+//       res.status(err.status).send(refusalText(err));
+//       return;
+//     }
+//     logger.error('[DeskReportPanel] serveReport failed', { channelId, error: err });
+//     res.status(500).send('Failed to load desk report');
+//   }
+// }
 
 /** POST /desk-report/:channelId/generate: the manual "generate now". Desk owner or channel admin. */
 export const generateDeskReport = controller(api.deskReport.generate, { checks: { desk: deskMemberCheck } }, async ({ access }) => {

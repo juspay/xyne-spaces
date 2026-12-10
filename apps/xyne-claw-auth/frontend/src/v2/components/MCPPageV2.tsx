@@ -3,6 +3,7 @@ import type { UserConnection, McpServer, CredentialField } from "../../lib/types
 import {
   listConnections,
   createConnection,
+  syncConnectionToolsAfterOAuthReturn,
   deleteConnection,
   checkConnectionHealth,
   listServers,
@@ -73,7 +74,7 @@ function ConnectionCard({
   const runHealthCheck = async () => {
     setHealth("loading");
     try {
-      const result = await checkConnectionHealth(userId, conn.id);
+      const result = await checkConnectionHealth(userId, conn.id, conn.mcpServer.type, { approve: true });
       setHealth(result);
     } catch {
       setHealth({ healthy: false, message: "Health check failed", latencyMs: 0 });
@@ -193,6 +194,8 @@ export function MCPPageV2({ userId }: Props) {
 
   // Handle OAuth callback URL params
   useEffect(() => {
+    // Before the params are cleared: the new connection's tools, into the catalog.
+    void syncConnectionToolsAfterOAuthReturn(userId);
     const params = new URLSearchParams(window.location.search);
     if (params.get("google_connected") === "true") {
       setGoogleSuccess(true);
@@ -216,7 +219,7 @@ export function MCPPageV2({ userId }: Props) {
       window.history.replaceState({}, "", window.location.pathname);
       setTimeout(() => setMicrosoftError(null), 8000);
     }
-  }, [loadConnections]);
+  }, [loadConnections, userId]);
 
   const handleAddConnection = async (mcpServerId: string, credentials: Record<string, string>) => {
     try {

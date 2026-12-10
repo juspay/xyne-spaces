@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { callAppTool, appToolsList } from "./app-tools.js";
+import { tools as spacesTools } from "./xyne-spaces-tools.js";
+
+describe("xyne-spaces-app-tools-server", () => {
+  it("hides userOnly tools from the listing and rejects calls to them", async () => {
+    // The server always runs in app mode; a listed userOnly tool could only 401.
+    const listed = new Set(appToolsList().map((t) => t.name));
+    expect(listed.has("user-send-message")).toBe(false);
+    expect(listed.has("apps-send-message")).toBe(true);
+    expect(await callAppTool("user-send-message", {})).toMatchObject({ isError: true });
+  });
+
+  it("marks the tools whose handlers require a human session as userOnly", () => {
+    const userOnly = spacesTools.filter((t) => t.userOnly).map((t) => t.name).sort();
+    expect(userOnly).toEqual([
+      ...["agents", "create", "get", "run", "runs", "schema", "submit", "update", "validate", "variables", "versions", "webhook", "webhook-issue"].map(
+        (t) => `spaces-automation-${t}`,
+      ),
+      // Sends as the desk on a human's behalf through a user-session-only
+      // Spaces route, so an automation run cannot reach it.
+      "spaces-send-ticket-email",
+      "spaces-update-bulk-tickets",
+      "spaces-update-ticket",
+      "spaces-upload-to-kb",
+      "user-send-message",
+    ]);
+  });
+
+  it("keeps every appHandler-bearing tool available in app mode", () => {
+    for (const t of spacesTools.filter((t) => t.appHandler)) {
+      expect(t.userOnly).toBeUndefined();
+    }
+  });
+});

@@ -3,6 +3,8 @@
 import { defineAuth, route } from '../../core/api-route.js';
 import { apps } from './apps/index.js';
 import { appManagement } from './app-management/index.js';
+import { clawAgents } from './claw-agents/index.js';
+import { workflowsV2 } from './workflows-v2/index.js';
 import { activityAliases } from './activity-aliases/index.js';
 import { clientEvents } from './client-events/index.js';
 import { emojis } from './emojis/index.js';
@@ -49,7 +51,6 @@ import { drive } from './drive/index.js';
 import { userContacts } from './user-contacts/index.js';
 import { integrations } from './integrations/index.js';
 import { test } from './test/index.js';
-import { sdk } from './sdk/index.js';
 import { auth as authArea } from './auth/index.js';
 import { authV2 } from './auth-v2/index.js';
 import { channelsDesks } from './channels-desks/index.js';
@@ -75,7 +76,6 @@ import { transit } from './transit/index.js';
 import { encryption } from './encryption/index.js';
 import { encryptionManifest } from './encryption-manifest/index.js';
 import { drafts } from './drafts/index.js';
-import { mettle } from './mettle/index.js';
 import { linkPreview } from './link-preview/index.js';
 import { searchMetrics } from './search-metrics/index.js';
 import { merchants } from './merchants/index.js';
@@ -155,7 +155,6 @@ export const api = route('', {
   userContacts,
   integrations,
   test,
-  sdk,
   auth: authArea,
   authV2,
   channelsDesks,
@@ -180,7 +179,6 @@ export const api = route('', {
   encryption,
   encryptionManifest,
   drafts,
-  mettle,
   linkPreview,
   searchMetrics,
   merchants,
@@ -205,6 +203,8 @@ export const api = route('', {
   formFieldValues,
   officeConversion,
   flow,
+  clawAgents,
+  workflowsV2,
 });
 
 /**
@@ -219,12 +219,23 @@ export const auth = defineAuth(api, {
     calls: 'app',
     channel: 'app',
     chat: 'app',
+    email: 'app',
     files: 'app',
     guests: 'app',
     slack: 'slack-app',
     ticket: 'app',
     user: 'app',
     usergroups: 'app',
+    // Incoming webhooks: no login, the URL's secret is checked against the app's stored webhooks.
+    webhooks: {
+      sentinel: 'public',
+      sns: 'public',
+      pingdom: 'public',
+      gcp: 'public',
+      hubspot: 'public',
+      incoming: 'public',
+    },
+    workflows: 'app',
   },
   // The dashboard side of Xyne Apps: a user's login, never through the transit proxy.
   appManagement: 'session',
@@ -402,13 +413,6 @@ export const auth = defineAuth(api, {
     login: 'public',
     logout: 'public',
   },
-  sdk: {
-    authSso: {
-      approve: 'session',
-      consent: 'public',
-      status: 'session',
-    },
-  },
   auth: {
     createOrg: 'public',
     createWorkspace: 'session',
@@ -460,6 +464,8 @@ export const auth = defineAuth(api, {
     backgrounds: 'session',
     chat: 'session',
     user: 'session',
+    initiate: 'session',
+    join: 'session',
     call: 'session',
     backgroundImage: 'session',
     downloadTranscript: 'session',
@@ -500,14 +506,14 @@ export const auth = defineAuth(api, {
   encryption: 'session',
   encryptionManifest: 'session',
   drafts: 'session',
-  mettle: 'session',
   linkPreview: 'session',
   searchMetrics: 'session',
   merchants: 'session',
-  tickets: { claw: 'app', create: 'session', update: 'session', emails: 'session' },
+  tickets: { claw: 'app', kanban: 'session', flowRunExport: 'session', workflowMetrics: 'session', actions: 'session', create: 'session', update: 'session', emails: 'session', releaseReport: 'session', canvas: 'session' },
   query: { claw: 'app' },
   meet: 'sam-service',
-  externalSourceSync: 'session',
+  // The ingest webhook is called by the providers: no login; the source's own check (ingestSourceAuth) runs instead.
+  externalSourceSync: { sources: 'session', refetch: 'session', ingestCheck: 'public', ingest: 'public' },
   memory: {
     claw: 'app',
     search: 'session',
@@ -520,7 +526,7 @@ export const auth = defineAuth(api, {
     delete: 'session',
   },
   vespaSearch: { claw: 'app', search: 'session', intent: 'session', schema: 'session' },
-  // The caller's own second brain; the SDK reaches it as direct routes.
+  // A channel's second brain, read only, for the MCP.
   brain: 'session',
   sdlc: 'session',
   canvas: {
@@ -555,6 +561,7 @@ export const auth = defineAuth(api, {
   recordingTemplate: {
     egressCallKey: 'public',
     egressStorageKey: 'public',
+    recorderEnded: 'public',
   },
   // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
   joinRequests: {
@@ -573,6 +580,27 @@ export const auth = defineAuth(api, {
   formFieldValues: 'session',
   officeConversion: 'session',
   flow: 'session',
+  // claw-auth's signed service assertion (claw/serviceAuth.ts); the user routes take the session.
+  // The Claw user binding is claw-auth calling on the user's own session: a session login, and the
+  // controller's access check is claw-auth's assertion (clawService).
+  // @xyne/workflow-sdk's routes: the dashboard's session, except the providers' webhooks (no login;
+  // the package checks each webhook's own signature over the raw body).
+  workflowsV2: {
+    workflows: 'session',
+    executions: 'session',
+    analytics: 'session',
+    schema: 'session',
+    credentials: 'session',
+    webhooks: { handshake: 'public', receive: 'public' },
+  },
+  clawAgents: {
+    appToken: 'claw-service',
+    users: 'claw-service',
+    user: 'claw-service',
+    groups: 'claw-service',
+    passkeyVouch: 'session',
+    clawUserBinding: 'session',
+  },
   internal: {
     // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
     sdlc: {
@@ -620,5 +648,6 @@ export const auth = defineAuth(api, {
     workflowClawCallback: 'public',
     callAiClawCallback: 'public',
     clawUserProfile: 'public',
+    deadTransitKeyOwners: 'public',
   },
 });

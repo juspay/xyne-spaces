@@ -121,6 +121,28 @@ export const channel = route('/channel', {
     }),
     response: z.object({ items: z.array(channelSummary), hasMore: z.boolean(), nextCursor: z.string().optional() }),
   },
+  /**
+   * A private channel created by the bot (its admin), with the given admins and members; optional
+   * project, channel fields and the app's Channels desk. 201.
+   */
+  create: {
+    method: 'POST',
+    path: '/create',
+    body: z
+      .object({
+        name: z.string().trim().min(1).max(80),
+        description: z.string().trim().max(250).optional(),
+        adminEmails: z.array(email).max(100).default([]),
+        memberEmails: z.array(email).max(100).default([]),
+        projectName: z.string().trim().min(1).max(120).optional(),
+        /** Channel fields by name, e.g. { "Merchant ID": "M123" }. */
+        fields: z.record(z.string(), z.unknown()).optional(),
+        /** Put it on the app's Channels desk, so its new threads become tickets there. */
+        desk: z.boolean().optional(),
+      })
+      .strict(),
+    response: z.object({ channelId: z.string(), name: z.string(), desk: z.boolean() }),
+  },
   update: {
     method: 'POST',
     path: '/update',

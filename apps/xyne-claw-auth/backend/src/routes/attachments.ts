@@ -13,6 +13,7 @@
 
 import { Router, type Request, type Response } from "express";
 import { CONFIG } from "../config.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 import { createLogger } from "../logger.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 
@@ -27,7 +28,7 @@ const INGEST_TIMEOUT_MS = 120_000;
 attachmentsInternalRouter.post("/ingest", async (req: Request, res: Response) => {
   try {
     const ingestUrl = `${CONFIG.xyneClawUrl}/internal/attachments/ingest`;
-    const clawRes = await fetch(ingestUrl, {
+    const clawRes = await internalFetch(ingestUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

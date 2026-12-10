@@ -1,4 +1,3 @@
-import type { Request, Response } from 'express';
 /**
  * Email Controller
  * Handles email reply operations
@@ -83,22 +82,13 @@ export class EmailController {
   private userRepo = new UserRepository();
 
   /**
-   * POST /api/email/:conversationId/reply
-   * Send email reply (REPLY or REPLY_ALL)
+   * POST /api/email/:conversationId/reply (and the Xyne Apps /api/apps/email/:conversationId/reply):
+   * send an email reply (REPLY or REPLY_ALL). Both routes are typed (api/email/email.controller.ts,
+   * api/apps/email/email.controller.ts) and answer what this returns: the status and JSON body.
    *
    * Allows attachment-only sends (empty body) when at least one
    * `attachmentIds` entry is provided.
-   *
-   * The dashboard's route is typed (api/email/email.controller.ts); this
-   * Express handler serves the Xyne Apps mount (apps/routes/email.ts). Both
-   * answer what sendReply returns.
    */
-  replyToEmail = async (req: Request, res: Response) => {
-    const { status, body } = await this.sendReply(req.params.conversationId, req.body, req.user);
-    return res.status(status).json(body);
-  };
-
-  /** The reply itself: the status and JSON body to answer with. */
   sendReply = async (
     conversationId: string,
     reqBody: ReplyEmailRequest,
@@ -1316,7 +1306,4 @@ export class EmailController {
       });
     }
   });
-
-  /** The Xyne Apps mount (/api/apps/email/:conversationId/reply, untyped) answers through reply(). */
-
 }

@@ -27,3 +27,7 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+# Only for `make agent-checks` / CI; the image installs requirements.txt (no dev group).
+dev = ["pytest==8.4.2"]

@@ -61,14 +61,13 @@ class TranscriptionHandler:
         """
         # 1. Deduplication check
         if self.deduplicator.is_duplicate(data):
-            logger.debug(f"duplicate_transcription_skipped | participant_id={data.get('participant_identity')}, text_hash={hash(data.get('text', '')[:30])}")
+            logger.debug(f"duplicate_transcription_skipped | participant_id={data.get('participant_identity')}")
             return
         
         user = data.get("user", "unknown")
-        text = data.get("text", "")[:50]
         participant_id = data.get('participant_identity')
         logger.info(f"transcription_event_received | participant_id={participant_id}, user={user}, text_length={len(data.get('text', ''))}")
-        logger.debug(f"transcription_processing_started | participant_id={participant_id}, text_preview={text}")
+        logger.debug(f"transcription_processing_started | participant_id={participant_id}")
         
         # 2. Publish to LiveKit room
         await self.publisher.publish(data)

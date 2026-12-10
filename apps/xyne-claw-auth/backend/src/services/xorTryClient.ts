@@ -3,6 +3,7 @@ import { CONFIG } from "../config.js";
 import { errMsg } from "../lib/errors.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { createLogger, createTraceId } from "../logger.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("xor-try-client", createTraceId());
 const TIMEOUT_MS = 30_000;
@@ -26,7 +27,7 @@ export async function tryChecksViaClaw(req: {
   if (!serviceCallsConfigured()) return { ok: false, status: 503, error: "claw is not reachable from this deployment" };
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/xor-decide/try`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
       body: JSON.stringify(req),
@@ -83,7 +84,7 @@ export async function evalChecksViaClaw(req: {
   if (!serviceCallsConfigured()) return { ok: false, status: 503, error: "claw is not reachable from this deployment" };
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/xor-decide/eval`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
       body: JSON.stringify(req),

@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { basename, dirname } from 'path';
 
 export interface ParsedWhatsAppMessage {
@@ -329,3 +332,4 @@ export function parseWhatsAppChat(
     messages,
   };
 }
+*/

@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
 import request from 'supertest';
 import { z } from 'zod';
 import { defineRoute, unreadableString } from '@xyne/spec';
@@ -115,7 +116,7 @@ function makeApp(withGate = true) {
     res.setHeader('x-test-app-ts', '1');
     next();
   });
-  app.post('/api/legacy/ping', express.json(), (req, res) => {
+  app.post('/legacy/ping', express.json(), (req, res) => {
     res.json({ legacy: true, body: req.body });
   });
   return app;
@@ -199,6 +200,16 @@ mountRoute(
   controller(defineRoute({ method: 'GET', path: '/test/boom', response: z.object({}) }), async () => {
     throw new Error('boom');
   }),
+  'public',
+);
+
+/** An upload (in memory, files of up to 4 bytes in the `file` field): its errors are the caller's. */
+mountRoute(
+  controller(
+    defineRoute({ method: 'POST', path: '/test/upload', response: z.object({ size: z.number() }) }),
+    { upload: multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 } }).single('file') },
+    async ({ files }) => ({ size: files?.[0]?.size ?? 0 }),
+  ),
   'public',
 );
 
@@ -306,31 +317,30 @@ describe('contract gate matching', () => {
 });
 
 describe('contract gate', () => {
-  function gated(enforce: boolean) {
+  function gated() {
     const app = express();
-    app.use(contractGate({ enforce }));
+    app.use(contractGate());
     app.use((req, res) => {
       res.json({ contract: req.apiContract?.key ?? null });
     });
     return app;
   }
 
-  it('tags typed requests and lets untyped ones through while not enforcing', async () => {
-    expect((await request(gated(false)).post('/api/test/echo/1')).body).toEqual({ contract: 'POST /test/echo/:id' });
-    expect((await request(gated(false)).get('/api/legacy/thing')).body).toEqual({ contract: null });
+  it('tags typed requests with their contract', async () => {
+    expect((await request(gated()).post('/api/test/echo/1')).body).toEqual({ contract: 'POST /test/echo/:id' });
   });
 
   it('passes OPTIONS (CORS preflight) through untagged', async () => {
-    const res = await request(gated(true)).options('/api/test/echo/1');
+    const res = await request(gated()).options('/api/test/echo/1');
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ contract: null });
   });
 
-  it('when enforcing, answers 404 for untyped /api addresses in any case, and leaves other paths alone', async () => {
-    expect((await request(gated(true)).get('/api/legacy/thing')).status).toBe(404);
-    expect((await request(gated(true)).get('/API/legacy/thing')).status).toBe(404);
-    expect((await request(gated(true)).post('/api/test/echo/1')).status).toBe(200);
-    expect((await request(gated(true)).get('/health')).status).toBe(200);
+  it('answers 404 for untyped /api addresses in any case, and leaves other paths alone', async () => {
+    expect((await request(gated()).get('/api/legacy/thing')).status).toBe(404);
+    expect((await request(gated()).get('/API/legacy/thing')).status).toBe(404);
+    expect((await request(gated()).post('/api/test/echo/1')).status).toBe(200);
+    expect((await request(gated()).get('/health')).status).toBe(200);
   });
 });
 
@@ -578,6 +588,35 @@ describe('Slack-compatible routes', () => {
   });
 });
 
+describe('upload errors', () => {
+  it('answer a file over the limit as 413 with multer\'s message', async () => {
+    const res = await request(makeApp()).post('/api/test/upload').attach('file', Buffer.from('too big'), 'a.txt');
+    expect(res.status).toBe(413);
+    expect(res.body).toMatchObject({ success: false, error: 'File too large' });
+  });
+
+  it('answer an unexpected file field as 400 with multer\'s message', async () => {
+    const res = await request(makeApp()).post('/api/test/upload').attach('other', Buffer.from('ok'), 'a.txt');
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ success: false, error: 'Unexpected file field' });
+  });
+
+  it('answer a broken multipart body as 400 with busboy\'s message', async () => {
+    const res = await request(makeApp())
+      .post('/api/test/upload')
+      .set('Content-Type', 'multipart/form-data; boundary=xyz')
+      .send('--xyz\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n\r\nab');
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ success: false, error: 'Unexpected end of form' });
+  });
+
+  it('still take a file within the limit', async () => {
+    const res = await request(makeApp()).post('/api/test/upload').attach('file', Buffer.from('ok'), 'a.txt');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ size: 2 });
+  });
+});
+
 describe('typed routes depend on nothing app.ts adds', () => {
   it('a typed request gets the common steps and its own, and never reaches what app.ts adds after createApp', async () => {
     const res = await request(makeApp()).post('/api/test/echo/42').set('x-test-user', 'u-1').send({ name: 'Ada' });
@@ -588,7 +627,7 @@ describe('typed routes depend on nothing app.ts adds', () => {
   });
 
   it('an untyped request goes on to what app.ts adds, with the common steps', async () => {
-    const res = await request(makeApp()).post('/api/legacy/ping').send({ a: 1 });
+    const res = await request(makeApp()).post('/legacy/ping').send({ a: 1 });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ legacy: true, body: { a: 1 } });
     expect(res.headers['x-content-type-options']).toBe('nosniff');

@@ -44,12 +44,17 @@ import { classificationApi } from '../../../api/classificationApi';
 import { getIconForFieldType } from '../../Tickets/TicketFilters/fieldTypeIcons';
 import { DeskMetricsDateRangePicker, matchPreset } from './DeskMetricsDateRangePicker';
 import {
+  DISPOSED_HEADERS,
   SUB_ISSUE_COLUMN,
   customFieldColumns,
   customFieldValue,
+  disposedCells,
   formatHms,
+  formatTicketDate,
+  formatTicketTime,
   lastMoveInto,
   movedIntoStages,
+  stageMoveCells,
   stageMoveHeaders,
   subIssueFields,
 } from './ticketColumns';
@@ -81,7 +86,6 @@ import {
   type DeskMetricsDateBasis,
   type DeskMetricsPerDeskRow,
   type DeskMetricsSkippedDesk,
-  type DeskMetricsStageMove,
   type DeskMetricsTicketRow,
 } from '@xyne/shared';
 import type { ResolvedDisplayFormField } from '../../../utils/board/resolveDisplayFormFields';
@@ -253,21 +257,6 @@ export const formatDuration = (seconds: number | null): string => {
 // the two never drift.
 const ageInDays = (createdAtMs: number): number =>
   Math.max(0, Math.floor((Date.now() - createdAtMs) / DAY_MS));
-
-// Created At / Resolved At, likewise shared by the table and its CSV export.
-const formatTicketTimestamp = (epochMs: number): string =>
-  new Date(epochMs).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-
-/** One stage's cells (by, at, duration) from the move into it; dashes if the ticket never entered it. */
-const stageMoveCells = (move: DeskMetricsStageMove | undefined): string[] =>
-  move
-    ? [move.by ?? '—', formatTicketTimestamp(move.at), formatHms(move.seconds)]
-    : ['—', '—', '—'];
 
 const HOUR_S = 3600;
 const DAY_S = 86400;
@@ -463,7 +452,9 @@ const downloadCsv = (
     'Tags',
     'Merged',
     ...customKeys,
-    'Created At',
+    'Created Date',
+    'Created Timestamp',
+    ...DISPOSED_HEADERS,
     ...stageMoveHeaders(moveStages),
     'Age',
   ];
@@ -484,7 +475,9 @@ const downloadCsv = (
       .replace(/"/g, '""')}"`,
     t.hasMergedTickets ? 'Yes' : 'No',
     ...customKeys.map(k => `"${customFieldValue(t.customFields, k).replace(/"/g, '""')}"`),
-    `"${formatTicketTimestamp(t.createdAt)}"`,
+    formatTicketDate(t.createdAt),
+    formatTicketTime(t.createdAt),
+    ...disposedCells(t).map(value => `"${value.replace(/"/g, '""')}"`),
     ...moveStages
       .flatMap(stage => stageMoveCells(lastMoveInto(t.stageMoves, stage)))
       .map(value => `"${value.replace(/"/g, '""')}"`),
@@ -986,7 +979,7 @@ const MetricsTicketTable = ({
             hide('rt') && '[&_td:nth-child(8)]:hidden [&_th:nth-child(8)]:hidden',
             hide('csat') && '[&_td:nth-child(9)]:hidden [&_th:nth-child(9)]:hidden',
             hide('tags') && '[&_td:nth-child(10)]:hidden [&_th:nth-child(10)]:hidden',
-            // Created At onwards hide per cell: the Move N column count varies.
+            // Created Date onwards hide per cell: the stage column count varies.
           )}
         >
           <thead>
@@ -1037,11 +1030,26 @@ const MetricsTicketTable = ({
                 </th>
               ))}
               <th
-                className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
                 hidden={hide('createdAt')}
               >
-                Created At
+                Created Date
               </th>
+              <th
+                className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                hidden={hide('createdAt')}
+              >
+                Created Timestamp
+              </th>
+              {DISPOSED_HEADERS.map(header => (
+                <th
+                  key={`disposed:${header}`}
+                  className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                  hidden={hide('stageMoves')}
+                >
+                  {header}
+                </th>
+              ))}
               {stageMoveHeaders(moveStages).map(header => (
                 <th
                   key={header}
@@ -1188,8 +1196,23 @@ const MetricsTicketTable = ({
                   className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
                   hidden={hide('createdAt')}
                 >
-                  {formatTicketTimestamp(row.createdAt)}
+                  {formatTicketDate(row.createdAt)}
                 </td>
+                <td
+                  className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
+                  hidden={hide('createdAt')}
+                >
+                  {formatTicketTime(row.createdAt)}
+                </td>
+                {disposedCells(row).map((value, c) => (
+                  <td
+                    key={`disposed:${c}`}
+                    className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
+                    hidden={hide('stageMoves')}
+                  >
+                    {value}
+                  </td>
+                ))}
                 {moveStages.flatMap(stage =>
                   stageMoveCells(lastMoveInto(row.stageMoves, stage)).map((value, c) => (
                     <td

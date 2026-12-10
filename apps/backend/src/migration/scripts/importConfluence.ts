@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import fs from 'fs/promises';
 import process from 'process';
 import { ConfluenceImportService, type ConfluenceImportConfig } from '@/services/confluence/confluenceImportService';
@@ -64,3 +67,4 @@ main()
   .finally(async () => {
     await DatabaseClient.disconnect();
   });
+*/

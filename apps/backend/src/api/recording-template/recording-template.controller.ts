@@ -25,3 +25,7 @@ export const egressCallKey = controller(api.recordingTemplate.egressCallKey, { r
 export const egressStorageKey = controller(api.recordingTemplate.egressStorageKey, { rateLimit: webhookLimiter, bodyLimit: '16kb' }, async (input, reply) =>
   answered(reply, await recordingTemplateController.egressStorageKeyAnswer(input.body)) as { encrypt: boolean },
 );
+
+export const recorderEnded = controller(api.recordingTemplate.recorderEnded, { rateLimit: webhookLimiter, bodyLimit: '16kb' }, async (input, reply) =>
+  answered(reply, await recordingTemplateController.recorderEndedAnswer(input.body)) as { success: boolean },
+);

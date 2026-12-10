@@ -81,6 +81,8 @@ export interface ActionRequest {
     conversationId: string;
   };
   applyToDraft?: boolean;
+  /** The clicking browser's device signature over a write card's tool call (Claw agent cards). */
+  deviceSignature?: string;
 }
 
 // ============================================================================

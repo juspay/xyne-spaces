@@ -82,17 +82,19 @@ export interface SaveMappingBody {
   userGroupId: string;
 }
 
-/** Request body for preview */
-export interface ClassificationPreviewBody {
-  emailSubject: string;
-  emailBody: string;
-}
+// DISABLED: route removed (/api/channels/:channelId/classification, /api/channels/:channelId/priority-classification); kept for reference. Re-enable by uncommenting.
+// /** Request body for preview */
+// export interface ClassificationPreviewBody {
+//   emailSubject: string;
+//   emailBody: string;
+// }
 
-/** Request body for priority preview */
-export interface PriorityClassificationPreviewBody {
-  emailSubject: string;
-  emailBody: string;
-}
+// DISABLED: route removed (/api/channels/:channelId/classification, /api/channels/:channelId/priority-classification); kept for reference. Re-enable by uncommenting.
+// /** Request body for priority preview */
+// export interface PriorityClassificationPreviewBody {
+//   emailSubject: string;
+//   emailBody: string;
+// }
 
 /** Request body for saving priority config */
 export interface SavePriorityClassificationConfigBody {

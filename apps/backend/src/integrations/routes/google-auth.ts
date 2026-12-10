@@ -5,7 +5,6 @@
 import { randomUUID } from 'crypto';
 import { WorkspaceRole } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import express from 'express';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { google } from 'googleapis';
 import { logger } from '@/utils/logger';
@@ -29,8 +28,6 @@ import { ContractError, controller, redirect } from '@/framework/api';
 
 const TAG = '[GoogleAuth]';
 
-const router = express.Router();
-router.use(express.json());
 
 export type PendingChannelData = {
   name: string;
@@ -1174,5 +1171,4 @@ export const authCallback = controller(api.integrations.google.authCallback, asy
   }
 });
 
-export default router;
 

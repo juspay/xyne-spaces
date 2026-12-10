@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { redisService } from '@/services/redisService';
 
 const TTL_SECONDS = 60 * 60 * 24 * 7;
@@ -61,3 +64,4 @@ class WhatsAppBulkMigrationStageService {
 }
 
 export const whatsAppBulkMigrationStageService = new WhatsAppBulkMigrationStageService();
+*/

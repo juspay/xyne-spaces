@@ -36,9 +36,11 @@ RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --fi
 COPY apps/backend/prisma apps/backend/prisma
 RUN pnpm --filter xyne-spaces-backend exec prisma generate
 
-# Claw transit's browser side, imported by relative path (and the citation sanitizer it uses).
+# Claw transit's browser side, imported by relative path (and the citation sanitizer and
+# canonical JSON it uses).
 COPY packages/xyne-claw-shared/browser packages/xyne-claw-shared/browser
 COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shared/src/citation-sanitizer.ts
+COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
 
 # Copy source code LAST to maximize caching
 COPY apps/dashboard apps/dashboard
@@ -93,10 +95,6 @@ ENV VITE_POSTHOG_HOST=${VITE_POSTHOG_HOST}
 
 # Default workspace ID
 ENV VITE_DEFAULT_WORKSPACE_ID=6642623f-cca7-43ad-9a6b-5e49c33226b4
-
-# Slack app install URL shown on the self-serve migration page (public; baked into the bundle at build time)
-ARG VITE_SLACK_APP_INSTALL_URL="https://api.slack.com/apps/A09QL5AE5PY/install-on-team"
-ENV VITE_SLACK_APP_INSTALL_URL=${VITE_SLACK_APP_INSTALL_URL}
 
 # Build the Vite React app with increased memory
 ENV NODE_OPTIONS="--max-old-space-size=8192"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SpacesApiError } from "../mcp/servers/xyne-spaces-client.js";
+import { SpacesApiError } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { classifyToolError, extractErrorStatus, extractUpstreamMessage, flowActionError } from "./flow-action-error.js";
 
 describe("classifyToolError (XYNE-66467)", () => {
@@ -100,5 +100,9 @@ describe("helpers", () => {
   it("flowActionError sets retryable from the code", () => {
     expect(flowActionError("MISCONFIGURED")).toMatchObject({ code: "MISCONFIGURED", retryable: false });
     expect(flowActionError("RATE_LIMITED").retryable).toBe(true);
+  });
+  it("treats credentials the provider rejected as a connection to reconnect", () => {
+    const out = classifyToolError(new Error("failed to create issue: POST https://api.github.com/repos/o/r/issues: 401 Bad credentials []"), { tool: "issue_write" });
+    expect(out.code).toBe("CONNECTION_REQUIRED");
   });
 });

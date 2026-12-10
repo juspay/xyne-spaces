@@ -1,4 +1,3 @@
-import { Request, Response } from 'express';
 import { logger } from '../utils/logger';
 import {
   CustomEmojiRepository,
@@ -181,19 +180,20 @@ export class CustomEmojiController {
     return answer;
   });
 
-  /**
-   * The same upload as an Express handler, for the SDK dispatcher (api/sdk/direct.ts), which runs
-   * it after its own uploadSingle step.
-   */
-  createCustomEmoji = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const file = (req as Express.Request & { file?: Express.Multer.File }).file;
-      res.status(201).json(await this.createEmoji(req.user?.id, file, req.body?.name));
-    } catch (error) {
-      if (!(error instanceof ContractError)) throw error;
-      res.status(error.status).json(error.body);
-    }
-  };
+  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+  // /**
+  //  * The same upload as an Express handler, for the SDK dispatcher (api/sdk/direct.ts), which runs
+  //  * it after its own uploadSingle step.
+  //  */
+  // createCustomEmoji = async (req: Request, res: Response): Promise<void> => {
+  //   try {
+  //     const file = (req as Express.Request & { file?: Express.Multer.File }).file;
+  //     res.status(201).json(await this.createEmoji(req.user?.id, file, req.body?.name));
+  //   } catch (error) {
+  //     if (!(error instanceof ContractError)) throw error;
+  //     res.status(error.status).json(error.body);
+  //   }
+  // };
 
   /**
    * Stream emoji image

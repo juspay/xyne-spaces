@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { JiraMigrationClient } from '@/services/jira/client';
 
 export interface JiraMigrationUserOption {
@@ -342,3 +345,4 @@ export class JiraMigrationProjectIndexService {
 }
 
 export const jiraMigrationProjectIndexService = new JiraMigrationProjectIndexService();
+*/

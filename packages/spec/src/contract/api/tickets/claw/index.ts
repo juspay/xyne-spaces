@@ -124,6 +124,13 @@ const oneOrMany = z
   .transform((value) => (Array.isArray(value) ? value : [value]));
 
 /**
+ * The created ticket, passed through whole. Its `description` is the request's own, echoed back:
+ * sealed (UnreadableString), so the response marks it; the framework opens it and the answer step
+ * re-encrypts it for the caller.
+ */
+export const ticketCreateAnswer = z.object({ description: unreadableString() }).catchall(z.unknown());
+
+/**
  * A ticket create's body, JSON or multipart (`files`; there `fileMetadata`, `dynamicFields` and
  * `entityLinkContext` are JSON strings): the dashboard's POST /tickets and Claw's POST
  * /tickets/claw. `description` is encrypted (tickets.description is encrypted at rest); no facts,
@@ -162,8 +169,8 @@ export const ticketCreateBody = z.object({
 });
 
 /**
- * A ticket update's body (TicketController.applyTicketUpdate): the dashboard's PATCH
- * /tickets/:ticketId and Claw's PATCH /tickets/claw/:ticketId. `description` is encrypted; no
+ * A ticket update's body (TicketController.applyTicketUpdate): the dashboard's POST
+ * /tickets/:ticketId and Claw's POST /tickets/claw/:ticketId. `description` is encrypted; no
  * facts, the backend only stores it.
  */
 export const ticketUpdateBody = z.object({
@@ -192,7 +199,7 @@ export const claw = route('/claw', {
     path: '',
     body: ticketCreateBody,
     sourceToDerived: { description: {} },
-    response: z.record(z.string(), z.unknown()),
+    response: ticketCreateAnswer,
   },
   /** Kanban counts for the active view, filters and grouping; a desk view names its channel. */
   kanbanCounts: {
@@ -364,7 +371,7 @@ export const claw = route('/claw', {
    * sends it through the apps transit proxy, which encrypts it). No facts: the backend only stores it.
    */
   update: {
-    method: 'PATCH',
+    method: 'POST',
     path: '/:ticketId',
     params: z.object({ ticketId: z.string().min(1) }),
     body: ticketUpdateBody,

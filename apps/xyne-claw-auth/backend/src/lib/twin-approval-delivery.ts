@@ -1,10 +1,11 @@
 import { CONFIG } from "../config.js";
 import { errMsg } from "./errors.js";
-import { expandSpacesMentions } from "./mention-transform.js";
+import { expandSpacesMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { createLogger } from "../logger.js";
 import { resolveTwinReplyTarget } from "./twin-reply-target.js";
 import { twinDeliveryParts } from "xyne-claw-shared";
 import { serviceAuthHeaders } from "./service-assertion.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("twin-delivery");
 
@@ -78,7 +79,7 @@ export type TwinDeliveryResult =
 /** POST a JSON body to a Spaces internal route as claw-auth (service assertion, 30s timeout). */
 export function spacesInternalPost(path: string, body: unknown): Promise<Response> {
   const url = `${CONFIG.spacesInternalUrl}${path}`;
-  return fetch(url, {
+  return internalFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url) },
     body: JSON.stringify(body),

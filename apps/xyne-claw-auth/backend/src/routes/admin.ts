@@ -1,16 +1,17 @@
 import { Router, type Request, type Response } from "express";
+import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
+import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { openProviderSecret, agentCredentialScope } from "../lib/provider-credential-vault.js";
 import { errMsg } from "../lib/errors.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
-import { requireClawAdmin, getRequesterId, getOrgId, isClawAdmin, hasSearchEvalAccess , requireRequester} from "../middleware/agent-acl.js";
+import { requireClawAdmin, getRequesterId, getOrgId, isClawAdmin, isOrgAdmin, hasSearchEvalAccess , requireRequester} from "../middleware/agent-acl.js";
 import { windowFromDays } from "../lib/time-window.js";
 import { writeAuditLog } from "../lib/audit.js";
+import { LlmCustomEndpointsOffError, orgLlmEndpointPolicy, reviewLlmEndpoint, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
 import { userRoleRepository, userRepository, auditLogRepository, agentRunRepository, agentRepository, sharedProviderCredentialRepository, agentProviderCredentialsRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
 import { encryptionTransferToken } from "../lib/encryption-scope-token.js";
 import { findUserByAnyId } from "../lib/users-jit.js";
-import { encrypt, decrypt } from "../crypto.js";
-import { CONFIG } from "../config.js";
 import { evictSession } from "../mcp/runner.js";
 import { broadcastMcpRestart } from "../lib/mcp-restart-signal.js";
 import { getDoctorBitbucketStats } from "../services/bitbucket-stats.js";
@@ -166,6 +167,60 @@ router.get("/audit-logs", requireClawAdmin, asyncHandler(async (req: Request, re
     const orgId = l.actorUserId ? (actorOrgById.get(l.actorUserId) ?? null) : null;
     return scope.allOrgs ? withOrgLabel({ ...l, orgId }, orgNames) : l;
   }), { total, limit, offset });
+}));
+
+// ── LLM endpoints (custom provider base URLs) awaiting an org admin ──────
+// A credential whose base URL is not the provider's own runs only once its origin is approved in
+// the credential's org (lib/llm-endpoints.ts). Each org's admins see and review their org's only.
+
+/** The requester's org, when they are an admin of it. */
+async function requireOrgAdminOrg(req: Request): Promise<{ userId: string; orgId: string }> {
+  const userId = requireRequester(req);
+  const orgId = getOrgId(req);
+  if (!orgId || !(await isOrgAdmin(userId, orgId))) throw forbidden("Org admin access required");
+  return { userId, orgId };
+}
+
+router.get("/llm-endpoints", asyncHandler(async (req: Request, res: Response) => {
+  const { orgId } = await requireOrgAdminOrg(req);
+  const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
+  const rows = await prisma.llmEndpoint.findMany({
+    where: { orgId, ...(status ? { status } : {}) },
+    orderBy: { requestedAt: "desc" },
+  });
+  ok(res, rows);
+}));
+
+// The org's policy: the deployment's ceiling (CLAW_CUSTOM_LLM_ENDPOINTS, CLAW_ALLOWED_LLM_PROVIDERS)
+// and the org's own switch, which can only tighten it.
+router.get("/llm-endpoints/policy", asyncHandler(async (req: Request, res: Response) => {
+  const { orgId } = await requireOrgAdminOrg(req);
+  ok(res, await orgLlmEndpointPolicy(orgId));
+}));
+
+router.put("/llm-endpoints/policy", asyncHandler(async (req: Request, res: Response) => {
+  const { userId, orgId } = await requireOrgAdminOrg(req);
+  const { customEndpoints } = (req.body ?? {}) as { customEndpoints?: unknown };
+  if (typeof customEndpoints !== "boolean") throw badRequest("customEndpoints must be a boolean");
+  ok(res, await setOrgCustomLlmEndpoints(orgId, customEndpoints, userId));
+}));
+
+router.post("/llm-endpoints/:id/approve", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+  const { userId, orgId } = await requireOrgAdminOrg(req);
+  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, true, userId).catch((err: unknown) => {
+    if (err instanceof LlmCustomEndpointsOffError) throw badRequest(err.message);
+    throw err;
+  });
+  if (!reviewed) throw notFound("LLM endpoint request not found");
+  ok(res, reviewed);
+}));
+
+router.post("/llm-endpoints/:id/reject", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+  const { userId, orgId } = await requireOrgAdminOrg(req);
+  const { note } = (req.body ?? {}) as { note?: string };
+  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, false, userId, typeof note === "string" ? note : undefined);
+  if (!reviewed) throw notFound("LLM endpoint request not found");
+  ok(res, reviewed);
 }));
 
 // Everything below this line is admin-only.
@@ -351,27 +406,23 @@ router.put("/mcp-servers/:type/global-credentials", requireClawAdmin, asyncHandl
   const requesterId = getRequesterId(req)!;
   const { credentials, orgId } = req.body as { credentials?: Record<string, unknown>; orgId?: string };
   if (!credentials || typeof credentials !== "object" || Array.isArray(credentials)) throw badRequest("credentials object is required");
-  // orgId omitted → deployment-wide default row (legacy behavior).
+  // Every row belongs to an org: the vault seals it under that org, and there is no
+  // deployment-wide default any more.
   const credOrgId = typeof orgId === "string" && orgId.trim() ? orgId.trim() : null;
-  if (credOrgId) {
-    const org = await prisma.organization.findUnique({ where: { id: credOrgId } });
-    if (!org) throw notFound("Organization not found");
-  }
+  if (!credOrgId) throw badRequest("orgId is required: global credentials belong to an org");
+  const org = await prisma.organization.findUnique({ where: { id: credOrgId } });
+  if (!org) throw notFound("Organization not found");
   const server = await prisma.mcpServer.findUnique({ where: { type: req.params.type } });
   if (!server) throw notFound("MCP server not found");
 
-  const enc = encrypt(JSON.stringify(credentials), CONFIG.encryptionKey);
+  // Sealed by the vault under the org.
+  const sealed = await sealMcpCredentials({ kind: "global", orgId: credOrgId, mcpServerId: server.id }, credentials);
   // Manual upsert: the composite unique includes a nullable orgId, which
   // Prisma's upsert-where can't address for the NULL default row.
   const existing = await prisma.globalMcpCredentials.findFirst({
     where: { mcpServerId: server.id, orgId: credOrgId },
   });
-  const data = {
-    encryptedCreds: enc.ciphertext,
-    iv: enc.iv,
-    authTag: enc.authTag,
-    setByUserId: requesterId,
-  };
+  const data = { ...sealed, setByUserId: requesterId };
   const row = existing
     ? await prisma.globalMcpCredentials.update({ where: { id: existing.id }, data })
     : await prisma.globalMcpCredentials.create({
@@ -433,15 +484,14 @@ router.get("/mcp-servers/:type/global-credentials", requireClawAdmin, asyncHandl
     ok(res, { type: server.type, orgId: orgIdParam, hasCredentials: false });
     return;
   }
-  const decrypted = decrypt(row.encryptedCreds, row.iv, row.authTag, CONFIG.encryptionKey);
-  const creds = JSON.parse(decrypted) as Record<string, unknown>;
-  // Don't return secret values — only field names so the admin UI can show
-  // "[set]" indicators. Admin sets new creds via PUT.
+  // Field names only, from the connector's credential form, so the admin UI can show "[set]"
+  // indicators: claw-auth never opens the row. Admin sets new creds via PUT.
+  const definition = await resolveConnectorDefinition(server.type).catch(() => undefined);
   ok(res, {
     type: server.type,
     orgId: orgIdParam,
     hasCredentials: true,
-    credentialKeys: Object.keys(creds),
+    credentialKeys: (definition?.credentialFields ?? []).map((field) => field.name),
     updatedAt: row.updatedAt,
     setByUserId: row.setByUserId,
   });

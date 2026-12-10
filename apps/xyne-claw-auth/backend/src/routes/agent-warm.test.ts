@@ -5,8 +5,6 @@ import type { Server } from "node:http";
 
 const state = vi.hoisted(() => ({
   agents: new Map<string, { slug: string; config: Record<string, unknown> | null }>(),
-  claimed: new Set<string>(),
-  warmed: [] as Array<[string, string]>,
 }));
 
 vi.mock("../logger.js", () => ({
@@ -19,24 +17,6 @@ vi.mock("../middleware/agent-acl.js", () => ({
 vi.mock("../repositories/index.js", () => ({
   agentRepository: { findBySlugVisibleTo: vi.fn(async (slug: string) => state.agents.get(slug) ?? null) },
 }));
-vi.mock("../redis.js", () => ({
-  redisService: {
-    getConnection: () => ({
-      set: vi.fn(async (key: string) => {
-        if (state.claimed.has(key)) return null;
-        state.claimed.add(key);
-        return "OK";
-      }),
-    }),
-  },
-}));
-vi.mock("./mcp.js", () => ({
-  warmMcpToolLists: vi.fn(async (userId: string, agentSlug: string) => {
-    state.warmed.push([userId, agentSlug]);
-    return 3;
-  }),
-}));
-
 const { agentWarmRouter } = await import("./agent-warm.js");
 
 let server: Server;
@@ -57,8 +37,6 @@ afterAll(() => {
 
 afterEach(() => {
   state.agents.clear();
-  state.claimed.clear();
-  state.warmed.length = 0;
 });
 
 function warm(slug: string, userId?: string) {
@@ -69,21 +47,10 @@ function warm(slug: string, userId?: string) {
 }
 
 describe("agent warm-up", () => {
-  it("warms the agent's tool lists for the user, in this process", async () => {
+  it("accepts a warm-up for a visible agent without listing anything (only a run lists stored connections)", async () => {
     state.agents.set("ask-ai", { slug: "ask-ai", config: null });
     const res = await warm("ask-ai", "user-1");
     expect(res.status).toBe(202);
-    await vi.waitFor(() => expect(state.warmed).toEqual([["user-1", "ask-ai"]]));
-  });
-
-  it("warms a user and agent at most once per interval", async () => {
-    state.agents.set("ask-ai", { slug: "ask-ai", config: null });
-    await warm("ask-ai", "user-1");
-    await vi.waitFor(() => expect(state.warmed).toHaveLength(1));
-    const again = await warm("ask-ai", "user-1");
-    expect(again.status).toBe(202);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(state.warmed).toHaveLength(1);
   });
 
   it("refuses unknown agents, restricted agents and anonymous callers", async () => {
@@ -91,8 +58,6 @@ describe("agent warm-up", () => {
     expect((await warm("missing", "user-1")).status).toBe(404);
     expect((await warm("locked", "user-1")).status).toBe(404);
     expect((await warm("missing")).status).toBe(401);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(state.warmed).toHaveLength(0);
   });
 
 });

@@ -91,6 +91,25 @@ class AgentTransit:
             raise AgentTransitError("call key payload has no key")
         return key
 
+    def open_call_storage_grant(self, call_id: str, grant: str, key_version: int, wrapped_key: str):
+        """The call's transcript key (an opaque `xyne_object_crypto.ObjectKey`) from the encryption
+        service's `/transcription/storage-key` grant. The private package opens it, with this
+        agent's private key and the pinned server key `key_version`, and refuses it for another
+        call, another wrapped key, or past its expiry. Never log what it returns.
+        """
+        try:
+            import xyne_object_crypto as crypto
+        except ImportError:
+            raise AgentTransitError("xyne_object_crypto is not installed") from None
+        server_point = self._server_points.get(int(key_version))
+        if server_point is None:
+            raise AgentTransitError(f"server key tk-{key_version} is not pinned")
+        scalar = self._private_key.private_numbers().private_value.to_bytes(32, "big")
+        try:
+            return crypto.call_storage_key_from_grant(scalar, server_point, grant, call_id, wrapped_key)
+        except crypto.ObjectCryptoError as e:  # messages carry no key material
+            raise AgentTransitError(str(e)) from None
+
     def __reduce__(self):
         raise TypeError("AgentTransit holds a private key and is never pickled")
 

@@ -2,7 +2,8 @@
  * Access-token minting on top of an auth session.
  *
  * Every login, workspace switch and refresh mints the JWT the same way: claims from the
- * workspace user, `sid` from the auth session, lifetime capped by the session's expiry.
+ * workspace user, `sid` from the auth session, `wsa` from its access row for the workspace,
+ * lifetime capped by the session's expiry.
  * The cookie writers live here too so the nine inline copies in the auth controllers
  * collapse to one: `xyne_ws_<workspaceId>_token` (the JWT, maxAge = its lifetime) and
  * `xyne_last_workspace` (which workspace `/auth/refresh-session` re-mints for).
@@ -27,6 +28,8 @@ export interface MintAccessTokenInput {
   user: AccessTokenSubject;
   /** auth_sessions.id → JWT `sid` claim. */
   sessionId: string;
+  /** auth_session_workspace_access.id of (session, user.workspaceId) → JWT `wsa` claim. */
+  workspaceAccessId: string;
   /** auth_sessions.refreshTokenExpiry: the JWT never outlives the session. */
   refreshTokenExpiry: Date;
 }
@@ -67,7 +70,7 @@ const accessCookieOptions = (overrides?: AccessCookieOverrides) => ({
   path: '/',
 });
 
-export function mintAccessToken({ user, sessionId, refreshTokenExpiry }: MintAccessTokenInput): MintedAccessToken {
+export function mintAccessToken({ user, sessionId, workspaceAccessId, refreshTokenExpiry }: MintAccessTokenInput): MintedAccessToken {
   const lifetimeSeconds = jwtService.getAccessTokenLifetimeSeconds(refreshTokenExpiry);
   const token = jwtService.generateToken(
     {
@@ -78,6 +81,7 @@ export function mintAccessToken({ user, sessionId, refreshTokenExpiry }: MintAcc
       workspaceId: user.workspaceId,
       memberId: user.orgMemberId,
       sid: sessionId,
+      wsa: workspaceAccessId,
     },
     lifetimeSeconds,
   );

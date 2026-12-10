@@ -6,8 +6,28 @@ import {
   verifyProviderCredential,
 } from "./provider-credential-verify.js";
 
+// The network is the stubbed global fetch here; the SSRF helpers hand straight to it
+// (their own policy is covered in lib/safe-fetch.test.ts).
+vi.mock("./safe-fetch.js", async (importOriginal) => {
+  const passThrough = (url: string | URL, init?: RequestInit) => fetch(String(url), init);
+  return {
+    ...(await importOriginal<typeof import("./safe-fetch.js")>()),
+    safeFetch: passThrough,
+    internalFetch: passThrough,
+    callbackFetch: passThrough,
+  };
+});
+
 vi.mock("../mcpgateway/services/http-client.js", () => ({
   assertSafeOutboundUrl: vi.fn().mockResolvedValue(undefined),
+}));
+
+// Which LLM endpoints the org approved (lib/llm-endpoints.ts); every one, unless a test says not.
+const endpointApproved = vi.hoisted(() => ({ value: true }));
+vi.mock("./llm-endpoints.js", () => ({
+  effectiveLlmEndpoint: (_provider: string, baseUrl?: string | null) => baseUrl || "https://grid.example.com",
+  endpointOrigin: (url: string) => new URL(url).origin,
+  isLlmEndpointApproved: vi.fn(async () => endpointApproved.value),
 }));
 
 const LITELLM_BASE = "https://grid.example.com";
@@ -43,10 +63,23 @@ afterEach(() => {
 });
 
 describe("verifyProviderCredential", () => {
+  it("never sends the key to an endpoint its org has not approved", async () => {
+    endpointApproved.value = false;
+    respond(200, { data: [] });
+    const result = await verifyProviderCredential(
+      { orgId: "org-1", provider: "litellm", apiKey: "sk-grid", baseUrl: "https://unapproved.example/" },
+      LITELLM_BASE,
+    );
+    endpointApproved.value = true;
+    expect(result.ok).toBe(false);
+    expect(result.ok ? "" : result.message).toMatch(/waiting for an org admin/);
+    expect(calls).toHaveLength(0);
+  });
+
   it("accepts a key the provider serves models for", async () => {
     respond(200, { data: [{ id: "claude-opus-4-8", display_name: "Opus" }] });
     const result = await verifyProviderCredential(
-      { provider: "claude", apiKey: "sk-real", authType: "api_key" },
+      { orgId: "org-1", provider: "claude", apiKey: "sk-real", authType: "api_key" },
       LITELLM_BASE,
     );
     expect(result).toEqual({ ok: true, models: [{ id: "claude-opus-4-8", name: "Opus" }] });
@@ -57,7 +90,7 @@ describe("verifyProviderCredential", () => {
   it("rejects a key the provider refuses, and quotes the provider", async () => {
     respond(401, { error: { message: "invalid x-api-key" } });
     const result = await verifyProviderCredential(
-      { provider: "claude", apiKey: "sk-typo", authType: "api_key" },
+      { orgId: "org-1", provider: "claude", apiKey: "sk-typo", authType: "api_key" },
       LITELLM_BASE,
     );
     expect(result.ok).toBe(false);
@@ -70,7 +103,7 @@ describe("verifyProviderCredential", () => {
   it("reports a 5xx as unreachable, not as a bad key", async () => {
     respond(503, { error: "upstream unavailable" });
     const result = await verifyProviderCredential(
-      { provider: "claude", apiKey: "sk-real", authType: "api_key" },
+      { orgId: "org-1", provider: "claude", apiKey: "sk-real", authType: "api_key" },
       LITELLM_BASE,
     );
     expect(result.ok).toBe(false);
@@ -86,7 +119,7 @@ describe("verifyProviderCredential", () => {
       }),
     );
     const result = await verifyProviderCredential(
-      { provider: "litellm", apiKey: "sk-real" },
+      { orgId: "org-1", provider: "litellm", apiKey: "sk-real" },
       LITELLM_BASE,
     );
     expect(result.ok).toBe(false);
@@ -97,7 +130,7 @@ describe("verifyProviderCredential", () => {
   it("sends an Anthropic OAuth token as a bearer, not as x-api-key", async () => {
     respond(200, { data: [] });
     await verifyProviderCredential(
-      { provider: "claude", apiKey: "oauth-token", authType: "oauth_token" },
+      { orgId: "org-1", provider: "claude", apiKey: "oauth-token", authType: "oauth_token" },
       LITELLM_BASE,
     );
     expect(calls[0]?.headers["Authorization"]).toBe("Bearer oauth-token");
@@ -107,7 +140,7 @@ describe("verifyProviderCredential", () => {
   it("checks a LiteLLM key against its own gateway", async () => {
     respond(200, { data: [{ id: "kimi-latest" }] });
     const result = await verifyProviderCredential(
-      { provider: "litellm", apiKey: "sk-grid", baseUrl: "https://custom.gateway/" },
+      { orgId: "org-1", provider: "litellm", apiKey: "sk-grid", baseUrl: "https://custom.gateway/" },
       LITELLM_BASE,
     );
     expect(calls[0]?.url).toBe("https://custom.gateway/models");
@@ -116,13 +149,13 @@ describe("verifyProviderCredential", () => {
 
   it("refuses an empty key without calling out", async () => {
     respond(200, { data: [] });
-    const result = await verifyProviderCredential({ provider: "claude", apiKey: "  " }, LITELLM_BASE);
+    const result = await verifyProviderCredential({ orgId: "org-1", provider: "claude", apiKey: "  " }, LITELLM_BASE);
     expect(result.ok).toBe(false);
     expect(calls).toHaveLength(0);
   });
 
   it("has nothing to verify for the keyless platform provider", async () => {
-    const result = await verifyProviderCredential({ provider: "spaces", apiKey: "" }, LITELLM_BASE);
+    const result = await verifyProviderCredential({ orgId: "org-1", provider: "spaces", apiKey: "" }, LITELLM_BASE);
     expect(result).toEqual({ ok: true, models: [] });
     expect(providerNeedsKey("spaces")).toBe(false);
   });

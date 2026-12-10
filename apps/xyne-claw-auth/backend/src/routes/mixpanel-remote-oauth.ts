@@ -1,5 +1,5 @@
 import { createMcpOAuthProvider } from "../lib/mcp-oauth-provider.js";
-import { mixpanelRemoteAdapter } from "../mcp/adapters/mixpanel-remote.js";
+import { mixpanelRemoteAdapter } from "xyne-claw-shared/mcp/connectors/adapters/mixpanel-remote";
 
 const { router, callbackRouter, provider } = createMcpOAuthProvider({
   type: "mixpanel-remote",
