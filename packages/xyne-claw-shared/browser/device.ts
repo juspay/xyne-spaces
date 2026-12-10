@@ -253,6 +253,45 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
 }
 
 /**
+ * The admin's passkey approving one admin action on one target (Touch ID every time; the device
+ * key is not used), for the `x-claw-admin-passkey` header: base64url JSON { challenge, assertion }.
+ * The admin route sends it to the data plane, which checks it and uses it once. Call from a click.
+ */
+async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, action: string, target: string): Promise<string> {
+  if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
+  const ask = () => api("challenge", { purpose: "admin", action, target }, Challenge);
+  try {
+    let c: z.output<typeof Challenge>;
+    try {
+      c = await ask();
+    } catch (err) {
+      if (!(err instanceof HttpError && err.reason === "no-passkey")) throw err;
+      await registerPasskey(api, user, vouch);
+      c = await ask();
+    }
+    const cred = (await navigator.credentials.get({
+      publicKey: {
+        challenge: unb64url(c.challenge),
+        rpId: location.hostname,
+        allowCredentials: c.credentialIds.map((id) => ({ type: "public-key" as const, id: unb64url(id) })),
+        userVerification: "required",
+        timeout: 120_000,
+      },
+    })) as PublicKeyCredential | null;
+    if (!cred) throw new HttpError(400, "passkey-cancelled");
+    const r = cred.response as AuthenticatorAssertionResponse;
+    const proof = {
+      challenge: c.challenge,
+      assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
+    };
+    return b64url(enc.encode(JSON.stringify(proof)));
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "NotAllowedError") throw new HttpError(400, "passkey-cancelled");
+    throw err;
+  }
+}
+
+/**
  * claw-auth's /devices at `baseUrl` (or a proxy of it); `vouch` asks Spaces for a first passkey.
  * `ensure` approves this browser (rejects when it can't); `list`, `revoke` and `delegate` back
  * Settings → Devices.
@@ -263,6 +302,8 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
   return {
     ensure,
     list: () => api("list", {}, DeviceList),
+    /** The `x-claw-admin-passkey` header value for one admin action on one target. */
+    adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
     revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
       await api("revoke", target, z.unknown());
     },

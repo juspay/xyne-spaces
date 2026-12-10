@@ -7,6 +7,7 @@ import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, HttpError 
 import { requireClawAdmin, getRequesterId, getOrgId, isClawAdmin, isOrgAdmin, hasSearchEvalAccess , requireRequester} from "../middleware/agent-acl.js";
 import { windowFromDays } from "../lib/time-window.js";
 import { writeAuditLog } from "../lib/audit.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { LlmCustomEndpointsOffError, orgLlmEndpointPolicy, reviewLlmEndpoint, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
 import { userRoleRepository, userRepository, auditLogRepository, agentRunRepository, agentRepository, sharedProviderCredentialRepository, agentProviderCredentialsRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
@@ -403,13 +404,15 @@ router.put("/mcp-servers/:type/global-fallback", requireClawAdmin, asyncHandler(
 }));
 
 // Kill switch: a switched-off connector resolves no credentials, so no run can call it
-// (lib/credentials-loader.ts). Switching off also restarts its live MCP processes.
+// (lib/credentials-loader.ts). Switching off also restarts its live MCP processes. Either way
+// needs the admin's passkey for this connector (lib/admin-passkey.ts).
 router.put("/mcp-servers/:type/enabled", requireClawAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { enabled } = req.body as { enabled?: boolean };
   if (typeof enabled !== "boolean") throw badRequest("enabled (boolean) is required");
   const server = await prisma.mcpServer.findUnique({ where: { type: req.params.type } });
   if (!server) throw notFound("MCP server not found");
+  await requireAdminPasskey(req, enabled ? "mcp-connector-on" : "mcp-connector-off", server.type);
 
   await prisma.mcpServer.update({ where: { id: server.id }, data: { enabled } });
   const podsNotified = enabled ? 0 : await broadcastMcpRestart(server.type);
@@ -423,12 +426,14 @@ router.put("/mcp-servers/:type/enabled", requireClawAdmin, asyncHandler(async (r
 }));
 
 // Deletes every stored credential for a switched-off connector (people's, agents',
-// subagents' and global rows), so switching it back on needs everyone to reconnect.
+// subagents' and global rows), so switching it back on needs everyone to reconnect. Needs the
+// admin's passkey for this connector.
 router.post("/mcp-servers/:type/revoke-credentials", requireClawAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const server = await prisma.mcpServer.findUnique({ where: { type: req.params.type } });
   if (!server) throw notFound("MCP server not found");
   if (server.enabled) throw conflict("Switch the connector off before revoking its credentials");
+  await requireAdminPasskey(req, "mcp-connector-revoke", server.type);
 
   const where = { mcpServerId: server.id };
   const [users, agents, subagents, globals] = await prisma.$transaction([
