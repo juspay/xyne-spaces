@@ -7,7 +7,7 @@ import { logger } from '@/utils/logger';
 
 /**
  * Keys of the canvas docs y-sweet encrypts itself (its Y_SWEET_STORE_ENCRYPTION), while
- * ENABLE_STORAGE_ENCRYPTION is on. The backend sends a doc's key, sealed to y-sweet, on every call
+ * Y_SWEET_DOC_KEYS_ENABLED is on (unset: ENABLE_STORAGE_ENCRYPTION). The backend sends a doc's key, sealed to y-sweet, on every call
  * that can load the doc (ticket, as-update, update); y-sweet never asks for one. Redis keeps the
  * sealed key so an open does not call the encryption service each time. An entry is useless
  * without y-sweet's private key.
@@ -77,9 +77,9 @@ function sealFromObject(workspaceId: string, docId: string, object: { keySha256?
   });
 }
 
-/** The doc's key sealed to y-sweet, for a call that can load the doc; null with storage encryption off. */
+/** The doc's key sealed to y-sweet, for a call that can load the doc; null with doc keys off. */
 export async function prepareYSweetDocKey(docId: string): Promise<YSweetDocKey | null> {
-  if (!config.enc.enableStorageEncryption) {
+  if (!config.ysweet.docKeys) {
     return null;
   }
   const redisKey = docKeyRedisKey(docId);
@@ -103,7 +103,7 @@ export async function prepareYSweetDocKey(docId: string): Promise<YSweetDocKey |
  * On failure the next call takes the normal lookup.
  */
 export async function createYSweetDocKey(docId: string, knownWorkspaceId?: string): Promise<void> {
-  if (!config.enc.enableStorageEncryption) return;
+  if (!config.ysweet.docKeys) return;
   try {
     const workspaceId = knownWorkspaceId ?? (await resolveYSweetDocWorkspaceId(docId));
     if (!workspaceId) return;
@@ -120,7 +120,7 @@ export async function createYSweetDocKey(docId: string, knownWorkspaceId?: strin
  * It only adds: Enc keeps a key it already has. A dry run records nothing.
  */
 export async function backfillYSweetDocKeys(opts: { dryRun: boolean; cursor: string | null; limit: number }) {
-  if (!config.enc.enableStorageEncryption) throw new Error('ENABLE_STORAGE_ENCRYPTION is off: y-sweet docs have no store keys');
+  if (!config.ysweet.docKeys) throw new Error('Y-Sweet doc keys are off (Y_SWEET_DOC_KEYS_ENABLED / ENABLE_STORAGE_ENCRYPTION): docs have no store keys');
   const canvases = await listCanvasDocIds(opts.cursor, opts.limit);
   const result = { docs: 0, alreadyRecorded: 0, fromObject: 0, newForPlain: 0, noObject: 0, failed: [] as { docId: string; error: string }[] };
   const one = async (workspaceId: string, docId: string) => {

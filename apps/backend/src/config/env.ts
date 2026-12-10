@@ -317,6 +317,10 @@ const envSchema = Joi.object({
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
+  // y-sweet store keys (its Y_SWEET_STORE_ENCRYPTION): send each doc's key, sealed to y-sweet, on every
+  // call that can load the doc. Unset follows ENABLE_STORAGE_ENCRYPTION. A worker that writes canvases
+  // without storage encryption (it reads back plain files outside a request) sets it true.
+  Y_SWEET_DOC_KEYS_ENABLED: Joi.boolean(),
   // Canvas content encryption: new canvases get a key in the encryption service, and Y-Sweet
   // holds their letters and values encrypted. Needs transit encryption.
   // all or nothing: a canvas key needs the transit lane, the workspace canvas DEK and its provisioning.
@@ -1307,6 +1311,7 @@ export const config = {
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
     contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
+    docKeys: (envVars.Y_SWEET_DOC_KEYS_ENABLED ?? envVars.ENABLE_STORAGE_ENCRYPTION) as boolean,
   },
   entityExtraction: {
     enabled: envVars.ENABLE_ENTITY_EXTRACTION,
