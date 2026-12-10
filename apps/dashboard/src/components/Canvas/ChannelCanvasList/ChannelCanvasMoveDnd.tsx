@@ -17,6 +17,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
+import { globalClickTracker } from '../../../services/Analytics/globalClickTracker';
 import type { Canvas } from '../Canvas.types';
 
 const channelCanvasCollisionDetection: CollisionDetection = args => {
@@ -67,6 +68,12 @@ export const ChannelCanvasMoveDndProvider: React.FC<ChannelCanvasMoveDndProvider
     }
 
     isMovingRef.current = true;
+    // Whole rows carry no click label (a click on one isn't a drag), so log the move here.
+    if (dragWholeRow) {
+      globalClickTracker.trackManualEvent('CANVAS', 'DRAG_CHANNEL_CANVAS', undefined, {
+        toFolder: targetFolderId !== null,
+      });
+    }
     void Promise.resolve(onMoveCanvas(canvas, targetFolderId)).finally(() => {
       isMovingRef.current = false;
     });
@@ -196,8 +203,6 @@ export const DraggableCanvasRow: React.FC<DraggableCanvasRowProps> = ({
         event.preventDefault();
         event.stopPropagation();
       }}
-      data-track-category='CANVAS'
-      data-track-name='DRAG_CHANNEL_CANVAS'
     >
       {children}
     </div>

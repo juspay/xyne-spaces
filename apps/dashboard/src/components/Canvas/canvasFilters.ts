@@ -1,5 +1,8 @@
 import type { Canvas } from './Canvas.types';
 
+/** Any row with a canvas's metadata (a full Canvas, or a lighter picker row). */
+type CanvasWithMetadata = { metadata?: Canvas['metadata'] | null | undefined };
+
 const EXCLUDED_CALL_GENERATED_SOURCES = new Set([
   'call_prd',
   'genius_dm_response',
@@ -15,7 +18,7 @@ const EXCLUDED_CALL_GENERATED_SOURCES = new Set([
 
 const RECORDING_GENERATED_SOURCES = new Set(['call_notes', 'call_detailed_summary']);
 
-function getCanvasMetadataSource(canvas: Canvas): string | undefined {
+function getCanvasMetadataSource(canvas: CanvasWithMetadata): string | undefined {
   const metadata = canvas.metadata;
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
     return undefined;
@@ -25,7 +28,7 @@ function getCanvasMetadataSource(canvas: Canvas): string | undefined {
   return typeof source === 'string' ? source : undefined;
 }
 
-export function isExcludedCallGeneratedCanvas(canvas: Canvas): boolean {
+export function isExcludedCallGeneratedCanvas(canvas: CanvasWithMetadata): boolean {
   const source = getCanvasMetadataSource(canvas);
   return source ? EXCLUDED_CALL_GENERATED_SOURCES.has(source) : false;
 }
@@ -41,7 +44,7 @@ export function filterExcludedCallGeneratedCanvases(
   return canvases.filter(canvas => !isExcludedCallGeneratedCanvas(canvas));
 }
 
-export function isExcludedRecordingGeneratedCanvas(canvas: Canvas): boolean {
+export function isExcludedRecordingGeneratedCanvas(canvas: CanvasWithMetadata): boolean {
   const source = getCanvasMetadataSource(canvas);
   return source ? RECORDING_GENERATED_SOURCES.has(source) : false;
 }
@@ -75,6 +78,18 @@ export function filterExcludedRecordingGeneratedCanvases(
   }
 
   return canvases.filter(canvas => !isExcludedRecordingGeneratedCanvas(canvas));
+}
+
+/**
+ * The Filters menu item a channel's Canvas tab needs on to show this canvas; null when the
+ * tab shows it by default. The tab hides these kinds unless their filter is on.
+ */
+export function getCanvasTabHiddenKind(
+  canvas: CanvasWithMetadata,
+): 'System generated' | 'Recording' | null {
+  if (isExcludedRecordingGeneratedCanvas(canvas)) return 'Recording';
+  if (isExcludedCallGeneratedCanvas(canvas)) return 'System generated';
+  return null;
 }
 
 export function isAnyCallGeneratedCanvas(canvas: Canvas): boolean {

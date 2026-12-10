@@ -297,10 +297,18 @@ export const ChannelCanvasList: React.FC<ChannelCanvasListProps> = ({
           ...group,
           canvases: sortByName(group.canvases, canvas => canvas.title || 'Untitled'),
         }))
-        .filter(group => !hasContentFilter || group.canvases.length > 0),
+        // A folder with nothing to show here is hidden, except from those who manage it (so
+        // they can fill or delete it). The folders query also counts canvases this view
+        // hides (archived, Quarto, system generated), so it can't decide this alone.
+        .filter(
+          group =>
+            group.canvases.length > 0 ||
+            (!hasContentFilter &&
+              (canManageAllFolders || group.folder.createdBy === currentUserId)),
+        ),
       rootCanvases: sortByName(root, canvas => canvas.title || 'Untitled'),
     };
-  }, [displayedCanvases, displayedFolders, hasActiveFilter]);
+  }, [canManageAllFolders, currentUserId, displayedCanvases, displayedFolders, hasActiveFilter]);
 
   const isEmpty = folderGroups.length === 0 && rootCanvases.length === 0;
 

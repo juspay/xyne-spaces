@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FilePlus2, FolderInput, FileText, Globe, Loader2, Lock, Plus, Search } from 'lucide-react';
 import { CanvasRole, CanvasVisibility } from '@xyne/shared';
-import type { CanvasFolder } from '../Canvas.types';
+import type { Canvas, CanvasFolder } from '../Canvas.types';
+import { getCanvasTabHiddenKind } from '../canvasFilters';
 import { Popover } from '../../ui/Popover';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
 import { Button } from '../../ui/Button';
@@ -37,6 +38,11 @@ const PICKER_LIMIT = 50;
  * every canvas is loaded, and matches the (decrypted) titles here, as the Canvases page does.
  */
 const PICKER_SEARCH_PAGE = 200;
+/**
+ * How many canvases a search looks through before it stops and asks, so a typo doesn't
+ * load the whole history. "Keep searching" looks through this many more.
+ */
+const PICKER_SEARCH_CAP = 1000;
 /** Picker height bounds (px) and the gap kept from the window edge. */
 const PICKER_MAX_HEIGHT = 560;
 const PICKER_MIN_HEIGHT = 280;
@@ -72,6 +78,7 @@ export interface PickerCanvas {
   participants?: readonly PickerParticipant[];
   folder?: { id: string; name: string; channelId?: string | null } | null;
   channel?: { id: string; name: string } | null;
+  metadata?: Canvas['metadata'];
 }
 
 type RowState =
@@ -120,12 +127,21 @@ const AddExistingCanvasPicker = ({
   // confirm the move before anything is sent.
   const [isConfirmingMove, setIsConfirmingMove] = useState(false);
 
-  // Searching starts at one batch and grows while full batches come back; a new tab starts over.
+  // Searching starts at one batch and grows while full batches come back, up to the cap;
+  // a new tab starts over.
   const isSearching = debouncedSearch.length > 0;
-  const [searchLimit, setSearchLimit] = useState({ tab, limit: PICKER_SEARCH_PAGE });
+  const [searchLimit, setSearchLimit] = useState({
+    tab,
+    limit: PICKER_SEARCH_PAGE,
+    cap: PICKER_SEARCH_CAP,
+  });
   // Clearing the search starts the next one over too, so it doesn't reload every canvas.
-  if (searchLimit.tab !== tab || (!isSearching && searchLimit.limit !== PICKER_SEARCH_PAGE)) {
-    setSearchLimit({ tab, limit: PICKER_SEARCH_PAGE });
+  if (
+    searchLimit.tab !== tab ||
+    (!isSearching &&
+      (searchLimit.limit !== PICKER_SEARCH_PAGE || searchLimit.cap !== PICKER_SEARCH_CAP))
+  ) {
+    setSearchLimit({ tab, limit: PICKER_SEARCH_PAGE, cap: PICKER_SEARCH_CAP });
   }
   const limit = isSearching ? searchLimit.limit : PICKER_LIMIT;
 
@@ -155,15 +171,18 @@ const AddExistingCanvasPicker = ({
         (canvas.title || 'Untitled Canvas').toLowerCase().includes(searchTerm),
       )
     : loaded;
-  const isScanning = isSearching && (!isComplete || mayHaveMore);
+  const reachedCap = limit >= searchLimit.cap;
+  const isScanning = isSearching && (!isComplete || (mayHaveMore && !reachedCap));
+  // Stopped at the cap with older canvases left: the footer offers to keep going.
+  const isCapped = isSearching && isComplete && mayHaveMore && reachedCap;
   useEffect(() => {
-    if (!isSearching || !isComplete || !mayHaveMore) return;
+    if (!isSearching || !isComplete || !mayHaveMore || reachedCap) return;
     setSearchLimit(previous =>
       previous.limit === limit
         ? { ...previous, limit: previous.limit + PICKER_SEARCH_PAGE }
         : previous,
     );
-  }, [isComplete, isSearching, limit, mayHaveMore]);
+  }, [isComplete, isSearching, limit, mayHaveMore, reachedCap]);
   const isLoading = !isComplete && loaded.length === 0;
 
   // Same rule as the server's move check (canvas.update): the creator, a direct Editor or
@@ -307,6 +326,7 @@ const AddExistingCanvasPicker = ({
               const showSection = section !== previousSection;
               previousSection = section;
               const state = rowState(canvas);
+              const hiddenKind = getCanvasTabHiddenKind(canvas);
               const isChecked = selected.has(canvas.id);
               const ownerName = userNameById.get(canvas.createdBy) || 'Unknown';
               const editorId = canvas.lastEditedBy || canvas.createdBy;
@@ -370,6 +390,15 @@ const AddExistingCanvasPicker = ({
                       Edited {formatCanvasEditedTime(getCanvasActivityTime(canvas))} by {editorName}
                     </span>
                   </span>
+                  {/* The Canvas tab hides these kinds until their filter is on. */}
+                  {hiddenKind && (
+                    <span
+                      className='shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground'
+                      data-testid={`add-existing-canvas-kind-${canvas.id}`}
+                    >
+                      {hiddenKind}
+                    </span>
+                  )}
                   {state.pill && (
                     <span className='max-w-[40%] shrink-0 truncate rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground'>
                       {state.pill}
@@ -409,6 +438,27 @@ const AddExistingCanvasPicker = ({
             <Loader2 className='size-3 animate-spin' />
             Searching older canvases…
           </p>
+        )}
+        {isCapped && (
+          <div className='flex items-center justify-between gap-2 px-2 py-2 text-xs text-muted-foreground'>
+            <span>Searched your {limit.toLocaleString()} most recent canvases.</span>
+            <Button
+              variant='ghost'
+              size='sm'
+              onClick={() =>
+                setSearchLimit(previous => ({
+                  ...previous,
+                  cap: previous.cap + PICKER_SEARCH_CAP,
+                  limit: previous.limit + PICKER_SEARCH_PAGE,
+                }))
+              }
+              data-testid='add-existing-canvas-keep-searching'
+              data-track-category='CANVAS'
+              data-track-name='Add_Existing_Canvas_Keep_Searching'
+            >
+              Keep searching
+            </Button>
+          </div>
         )}
       </div>
 

@@ -72,6 +72,7 @@ import {
   isExcludedCallGeneratedCanvas,
   isExcludedRecordingGeneratedCanvas,
   isRecordingCanvas,
+  getCanvasTabHiddenKind,
 } from '../canvasFilters';
 import { usePersistedCanvasPreferences } from '../../../hooks/usePersistedCanvasPreferences';
 import {
@@ -918,11 +919,20 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
           !(target.participants ?? []).some(participant => participant.channelId === channelId),
       ).length;
       const plural = (count: number): string => `${count} canvas${count === 1 ? '' : 'es'}`;
+      // Kinds this tab hides until their filter is on: say which filter shows them.
+      const hiddenByFilter = added.filter(target => getCanvasTabHiddenKind(target) !== null);
+      const hiddenKinds = Array.from(
+        new Set(hiddenByFilter.map(target => `“${getCanvasTabHiddenKind(target)}”`)),
+      );
+      const notes = [
+        hiddenFromChannel > 0 &&
+          `${hiddenFromChannel === 1 ? '1 is' : `${hiddenFromChannel} are`} private: only people with access will see ${hiddenFromChannel === 1 ? 'it' : 'them'}.`,
+        hiddenByFilter.length > 0 &&
+          `Turn on the ${hiddenKinds.join(' and ')} filter${hiddenKinds.length > 1 ? 's' : ''} to see ${hiddenByFilter.length === 1 ? 'it' : `${hiddenByFilter.length} of them`} in the folder.`,
+      ].filter(Boolean);
       if (added.length > 0) {
         toast.success(`Added ${plural(added.length)} to ${folder.name}`, {
-          ...(hiddenFromChannel > 0 && {
-            description: `${hiddenFromChannel === 1 ? '1 is' : `${hiddenFromChannel} are`} private: only people with access will see ${hiddenFromChannel === 1 ? 'it' : 'them'}.`,
-          }),
+          ...(notes.length > 0 && { description: notes.join(' ') }),
         });
       }
       if (failed.length > 0) {
