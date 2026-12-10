@@ -182,6 +182,7 @@ const APP_ROUTE_MOUNTS = [
   "/api/calls/claw",
   "/api/canvas/claw",
   "/api/vespaSearch/claw",
+  "/api/collections/claw",
   "/api/dashboard/claw",
   "/api/desk-metrics/claw",
   "/api/memory/claw",
