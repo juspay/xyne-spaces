@@ -2,7 +2,7 @@ import type { Query } from '@rocicorp/zero';
 import { type Schema, type Context, FormEntityType, WorkspaceRole } from '../../schema';
 import { BaseQueryACL } from '../core/base-acl';
 import { channelAccessWhere } from '../core/channel-access';
-import { guestFormContextMappingWhere, guestTicketAccessWhere, isGuestContext } from '../core/guest-acl-utils';
+import { guestFormWhere, guestTicketAccessWhere, isGuestContext } from '../core/guest-acl-utils';
 
 export class FormEntityValuesACL extends BaseQueryACL<'form_entity_values'> {
   constructor(ctx: Context) {
@@ -17,11 +17,7 @@ export class FormEntityValuesACL extends BaseQueryACL<'form_entity_values'> {
       // ticket (its channel), whichever project the ticket's board belongs to.
       return query.where(({ or, and, cmp, exists }) =>
         or(
-          exists('form', (f) =>
-            f.whereExists('formContextMappings', (fcm) =>
-              fcm.where(guestFormContextMappingWhere(this.ctx))
-            )
-          ),
+          exists('form', (f) => f.where(guestFormWhere(this.ctx))),
           and(
             cmp('entityType', '=', FormEntityType.TICKET),
             exists('ticket', (t) =>
