@@ -276,6 +276,14 @@ export function decryptFile(source: Source, options: { workspaceId: string }): R
   }, (err) => destroySource(source, err));
 }
 
+/** A stored container's header (base64) and all its chunks, for routes that open a whole file in one call. */
+export async function readWholeContainer(source: Source): Promise<{ header: string; chunks: FileChunk[] }> {
+  const container = await readContainer(source);
+  const chunks: FileChunk[] = [];
+  for await (const chunk of container.chunks) chunks.push(chunk);
+  return { header: Buffer.from(container.header.bytes).toString('base64'), chunks };
+}
+
 export type OpenRangeOptions = OpenOptions & {
   /** The stored container's header (`source` holds only chunk bytes). */
   header: FileContainerHeader;

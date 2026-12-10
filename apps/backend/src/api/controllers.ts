@@ -135,6 +135,8 @@ export { emailDemergeController } from '@/controllers/emailDemergeController';
 export { GmailWatchRenewalController } from '@/controllers/gmailWatchRenewalController';
 export { invitationController } from '@/controllers/invitationController';
 export { linkPreviewController } from '@/controllers/linkPreviewController';
+export { canvasMigrationM1Run, canvasMigrationStatus, canvasMigrationRestore, canvasMigrationStop, canvasMigrationResume } from '@/controllers/canvasMigrationM1Controller';
+export { canvasMigrationM2Backfill, canvasMigrationM2Verify, canvasMigrationM2Status, canvasMigrationSweep } from '@/controllers/canvasMigrationM2Controller';
 export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
 export { ingestWebhook, ingestWebhookCheck, listChannelSources, refetchChannelSources } from '@/api/external-source-sync/external-source-sync.controller';
@@ -227,7 +229,7 @@ export { declineCall, deleteCallRecording, endCallForAll, getCallChatHistory, ge
 export { cancelScheduledCall, updateScheduledCall } from '@/api/calls/call/scheduled.controller';
 export { removeCallParticipant, setHostControls, setTranscriptDisposition, setTranscriptionState } from '@/api/calls/call/host-controls.controller';
 export { meetCallback } from '@/api/meet/meet.controller';
-export { addCanvasLabels, canvasLabels, canvasLabelSuggestions, canvasMentions, createCanvas, removeCanvasLabels, uploadCanvasAttachment } from '@/api/canvas/canvas.controller';
+export { addCanvasLabels, canvasLabels, canvasLabelSuggestions, canvasMentions, createCanvas, removeCanvasLabels, uploadCanvasAttachment, saveCanvasVersionRoute, canvasVersionContent } from '@/api/canvas/canvas.controller';
 export { canvasMarkdownRead, canvasMarkdownUpdate } from '@/controllers/canvasController';
 export { listDeskMetricsDesks } from '@/api/desk-metrics/desk-metrics.controller';
 export { sendEmailReply } from '@/api/email/email.controller';

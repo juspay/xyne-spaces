@@ -25,6 +25,7 @@ import {
   collect,
   MAX_HEADER_LENGTH,
   decryptFile,
+  readWholeContainer,
   reencryptFileForClient,
   reencryptFileRangeForClient,
   sealFile,
@@ -49,7 +50,15 @@ type SafeStorageOptions = {
   decryptReads: boolean;
   /** Plaintext bytes per chunk of a newly encrypted file. */
   chunkSize: number;
+  /** A bucket whose whole objects the server reads through its own encryption-service route. */
+  serverReads?: ServerReadBucket;
 };
+
+/**
+ * `canvasVersion`: `{canvasId}/{versionId}.json`, opened only while it holds that canvas's sealed blob.
+ * `migrationBackup`: opened only while the encryption service allows the canvas migration restore.
+ */
+export type ServerReadBucket = 'canvasVersion' | 'migrationBackup';
 
 /** Where an encrypted object's plaintext lies, for range reads. */
 export type EncryptedLayout = {
@@ -150,7 +159,7 @@ export class SafeStorageService implements StorageService {
   async getObject(path: string): Promise<ObjectRead | null> {
     const stored = await this.storedAs(path);
     if (stored.kind !== 'container') return this.inner.getObject(path, csekKey(stored));
-    const reader = containerReader(path);
+    const reader = containerReader(path, this.options.serverReads);
     const read = await this.inner.getObject(path);
     if (!read) return null;
     // The size GCS reports is the stored container's, not the file's.
@@ -225,7 +234,7 @@ export class SafeStorageService implements StorageService {
   }
 
   private async openContainer(path: string): Promise<Readable> {
-    const reader = containerReader(path);
+    const reader = containerReader(path, this.options.serverReads);
     return openForReader((await this.inner.createReadStream(path)) as AsyncIterable<Buffer>, reader);
   }
 
@@ -300,16 +309,20 @@ function readerCaller(path: string): TransitCaller {
 }
 
 /** How a request reads a whole container. */
-type ContainerReader = { as: 'transitContainer'; caller: TransitCaller } | { as: 'plaintext' };
+type ContainerReader =
+  | { as: 'transitContainer'; caller: TransitCaller }
+  | { as: 'plaintext' }
+  | { as: ServerReadBucket; path: string };
 
 /**
- * A clientFileEncryption request reads a container under its transit key. Any other reader gets
- * plaintext while API client encryption is off (clients then send and get files as plaintext),
- * and is refused while it is on.
+ * A clientFileEncryption request reads a container under its transit key. A server read of a
+ * `serverReads` bucket goes through that bucket's route. Any other reader gets plaintext while API
+ * client encryption is off (clients then send and get files as plaintext), and is refused while it is on.
  */
-function containerReader(path: string): ContainerReader {
+function containerReader(path: string, serverReads?: ServerReadBucket): ContainerReader {
   const caller = clientFileCaller();
   if (caller) return { as: 'transitContainer', caller };
+  if (serverReads) return { as: serverReads, path };
   if (!config.enc.apiClientEncryptionEnabled) return { as: 'plaintext' };
   throw new Error(`Encrypted file can only be read by a client that decrypts it: ${path}`);
 }
@@ -317,7 +330,21 @@ function containerReader(path: string): ContainerReader {
 function openForReader(source: AsyncIterable<Buffer>, reader: ContainerReader): Readable {
   const workspaceId = requireWorkspaceId();
   if (reader.as === 'transitContainer') return reencryptFileForClient(source, { workspaceId, caller: reader.caller });
-  return decryptFile(source, { workspaceId });
+  if (reader.as === 'plaintext') return decryptFile(source, { workspaceId });
+  return Readable.from(serverRead(source, workspaceId, reader.as, reader.path));
+}
+
+async function* serverRead(source: AsyncIterable<Buffer>, workspaceId: string, bucket: ServerReadBucket, path: string): AsyncGenerator<Buffer> {
+  const container = await readWholeContainer(source);
+  const provider = getEncryptionProvider();
+  if (bucket === 'migrationBackup') {
+    yield await provider.openMigrationBackupObject({ workspaceId, ...container });
+    return;
+  }
+  const canvasId = path.split('/')[0];
+  if (!canvasId) throw new Error(`Canvas version path has no canvas id: ${path}`);
+  const { content } = await provider.openCanvasVersionObject({ workspaceId, canvasId, ...container });
+  yield Buffer.from(JSON.stringify(content));
 }
 
 /** New files go under their workspace's storage key, so a write without a workspace fails. */

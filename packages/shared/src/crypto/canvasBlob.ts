@@ -6,11 +6,14 @@ import { fromBase64, toBase64 } from './keyring.js';
 /** envelope. `stateHash`, `contentHash` and `apply` sit outside the AES-GCM data. */
 export type CanvasBlob = {
   _enc: 'v1';
-  keyVersion: number;
+  /** @deprecated always 1 and never read: a canvas key has no versions. Kept because stored blobs carry it. */
+  keyVersion?: number;
   data: string;
   stateHash?: string;
-  /** keyed HMAC of the sealed plaintext; only the browser and claw-auth set it, never Enc. */
+  /** keyed HMAC of the sealed plaintext; set by the browser, claw-auth and Enc's seal-version. */
   contentHash?: string;
+  /** a version blob (`{ v: 2, blocks }` inside); plain so SQL can count the unmigrated ones. */
+  v?: 2;
   apply?: 'markdown';
   /** bumped by every DB write; a write sends the rev it read as `baseRev`. */
   rev?: number;
@@ -48,7 +51,6 @@ export const isCanvasChunk = (v: unknown): v is string =>
 export const openCanvasChunk = (keys: CanvasContentKeys, canvasId: string, chunk: string): Promise<string> =>
   openBlob(keys, canvasChunkAad(canvasId), {
     _enc: 'v1',
-    keyVersion: 1,
     data: chunk.slice(CANVAS_CHUNK_PREFIX.length),
   });
 
@@ -74,7 +76,7 @@ export async function sealBlob(
   const data = new Uint8Array(12 + ct.length);
   data.set(iv, 0);
   data.set(ct, 12);
-  return { _enc: 'v1', keyVersion: 1, data: toBase64(data) };
+  return { _enc: 'v1', data: toBase64(data) };
 }
 
 export async function openBlob(keys: CanvasContentKeys, aad: string, blob: CanvasBlob): Promise<string> {
@@ -140,4 +142,39 @@ export async function openCanvasContent(
   blob: CanvasBlob,
 ): Promise<CanvasDbContent> {
   return JSON.parse(await openBlob(keys, canvasContentAad(canvasId), blob)) as CanvasDbContent;
+}
+
+/** plaintext of a version blob: blocks only, same AAD as the head, so `openCanvasContent` reads its `.blocks`. */
+export interface CanvasVersionContent {
+  v: 2;
+  blocks: unknown[];
+}
+
+const versionPlaintextOf = (blocks: unknown[]): string => JSON.stringify({ v: 2, blocks } satisfies CanvasVersionContent);
+
+export const canvasVersionHash = (keys: CanvasContentKeys, blocks: unknown[]): Promise<string> =>
+  contentHash(keys, versionPlaintextOf(blocks));
+
+export async function sealCanvasVersion(
+  keys: CanvasContentKeys,
+  canvasId: string,
+  blocks: unknown[],
+): Promise<CanvasBlob> {
+  const plain = versionPlaintextOf(blocks);
+  const [blob, hash] = await Promise.all([
+    sealBlob(keys, canvasContentAad(canvasId), plain),
+    contentHash(keys, plain),
+  ]);
+  return { ...blob, v: 2, contentHash: hash };
+}
+
+export const isCanvasVersionV2 = (content: unknown): boolean => isEncryptedBlob(content) && content.v === 2;
+
+/** a version blob (v2) or an older head-format version (v1, `blocks` null for a markdown reply). */
+export async function openCanvasVersion(
+  keys: CanvasContentKeys,
+  canvasId: string,
+  blob: CanvasBlob,
+): Promise<CanvasVersionContent | CanvasDbContent> {
+  return JSON.parse(await openBlob(keys, canvasContentAad(canvasId), blob)) as CanvasVersionContent | CanvasDbContent;
 }

@@ -11,6 +11,8 @@ import { randomUUID, createHash } from 'crypto';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';
 import type { DbTx } from '@/database/db';
 import { writeCanvasRowContent, type CanvasContentWrite } from '@/bypassAcl/ysweetServices';
+import { getEncryptionProvider } from '@/services/encryption/provider';
+import { saveCanvasVersion } from '@/services/canvasVersions';
 
 
 export function ensureFolderPathTx(self: SdlcWikiPageStore, parent: string, name: string, scope: WikiScope, actor: { workspaceId: string; userId: string; }) {
@@ -157,26 +159,27 @@ export function moveTx(self: SdlcWikiPageStore, scope: WikiScope, existing: any,
   });
 }
 
-/** A keyed canvas's version is a copy of its content blob. */
+/** A keyed canvas's version is its content blob resealed by Enc as a `{ v: 2 }` version blob. */
 export async function recordVersion(tx: DbTx, scope: WikiScope, canvasId: string, markdown: string, content: CanvasContentWrite, action: string, commitSha: string | undefined): Promise<void> {
-    const blob = isEncryptedBlob(content) ? content : null;
-    // a blob the backend wrote has no `contentHash` (Enc hashes no backend plaintext): a fresh id never dedupes.
-    const contentHash = blob ? (blob.contentHash ?? randomUUID()) : createHash('sha256')
+    const blob = isEncryptedBlob(content)
+      ? (await getEncryptionProvider().sealCanvasVersion({ workspaceId: scope.workspaceId, canvasId, content })).content
+      : null;
+    // its HMAC is not stored: wiki versions never dedupe on content.
+    if (blob) delete blob.contentHash;
+    // a fresh id per keyed version: the unique key never merges wiki versions, as before.
+    const contentHash = blob ? randomUUID() : createHash('sha256')
       .update(`${markdown}\0${commitSha ?? ''}`)
       .digest('hex');
     // Slack Connect: inherit the parent canvas's connectId (null until backfilled).
     const connectId = await resolveCanvasConnectId(tx, canvasId);
-    await tx.canvasVersion.upsert({
-      where: { canvasId_contentHash: { canvasId, contentHash } },
-      create: {
-        workspaceId: scope.workspaceId,
-        canvasId,
-        name: versionName(action, commitSha),
-        content: content as unknown as Prisma.InputJsonValue,
-        contentHash,
-        createdBy: scope.actorUserId,
-        ...(connectId ? { canvasConnectId: connectId } : {}),
-      },
-      update: { name: versionName(action, commitSha) },
-    });
+    await saveCanvasVersion(tx, {
+      id: randomUUID(),
+      workspaceId: scope.workspaceId,
+      canvasId,
+      name: versionName(action, commitSha),
+      content: blob ?? content,
+      contentHash,
+      createdBy: scope.actorUserId,
+      canvasConnectId: connectId,
+    }, { name: versionName(action, commitSha) });
   }

@@ -2,7 +2,7 @@ import { createStorageService, setStorageLogger, type StorageConfig, type Storag
 import { config } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { withRetry } from '../../utils/retry';
-import { SafeStorageService } from './safeStorageService';
+import { SafeStorageService, type ServerReadBucket } from './safeStorageService';
 
 setStorageLogger(logger);
 
@@ -49,6 +49,13 @@ function buildStorageConfig(): StorageConfig {
  */
 const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>([]);
 
+function serverReads(bucketName: string): ServerReadBucket | undefined {
+  if (!bucketName) return undefined;
+  if (bucketName === config.gcs.canvasVersionsBucketName) return 'canvasVersion';
+  if (bucketName === config.gcs.canvasBackupBucketName) return 'migrationBackup';
+  return undefined;
+}
+
 function withEncryption(service: StorageService, bucketName: string): StorageService {
   const { enableStorageEncryption, enableStorageDecryption, storageFileChunkSize } = config.enc;
   if (storageProvider() !== 'gcs' || UNENCRYPTED_BUCKETS.has(bucketName)) return service;
@@ -58,6 +65,7 @@ function withEncryption(service: StorageService, bucketName: string): StorageSer
     // Objects this process encrypts must stay readable by it.
     decryptReads: enableStorageEncryption || enableStorageDecryption,
     chunkSize: storageFileChunkSize,
+    serverReads: serverReads(bucketName),
   });
 }
 
