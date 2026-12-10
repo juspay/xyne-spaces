@@ -7,9 +7,10 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { acquireLock, keepLockAlive, releaseLock } from '@/utils/distributedLock';
 import {
-  SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER,
-  SEALED_TRANSCRIPT_PLACEHOLDER,
   SealedSummaryFailedError,
+  sealedTranscriptInput,
+  sealedTranscriptNumberedPlaceholder,
+  sealedTranscriptPlaceholder,
   transcriptService,
   type SealedTranscript,
   type TranscriptEntry,
@@ -92,7 +93,7 @@ interface DetailedSummaryCanvasResult {
 function sealedSummaryInput(call: DbCall, sealedTranscript: SealedTranscript): SealedSummaryInput {
   return {
     workspaceId: call.workspaceId,
-    transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed },
+    transcript: sealedTranscriptInput(sealedTranscript),
     segmentCount: sealedTranscript.stats.segmentCount ?? sealedTranscript.stats.entryCount,
   };
 }
@@ -298,7 +299,7 @@ class NoteTakerTranscriptService {
       logger.error(`[${callId}] ai_summary_skipped`, { reason: 'sealed_transcript_needs_gateway', path: 'note_taker' });
       return;
     }
-    await this.generateSealedAiOutputs(call, SEALED_TRANSCRIPT_PLACEHOLDER, entryCount, sealedTranscript);
+    await this.generateSealedAiOutputs(call, sealedTranscriptPlaceholder(sealedTranscript), entryCount, sealedTranscript);
     logger.info(`[${callId}] transcript_indexing_skipped`, { reason: 'sealed_transcript', path: 'note_taker' });
   }
 
@@ -311,11 +312,11 @@ class NoteTakerTranscriptService {
     const callId = call.externalId;
     const sealed = {
       workspaceId: call.workspaceId,
-      ...(sealedTranscript ? { transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed } } : {}),
+      ...(sealedTranscript ? { transcript: sealedTranscriptInput(sealedTranscript) } : {}),
     };
     const modelType = await this.getSummaryModelPreference(call);
     // A sealed transcript's numbered form is filled in by the encryption service too.
-    const numbered = sealedTranscript ? SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER : numberTranscriptSegments(formattedTranscript).numbered;
+    const numbered = sealedTranscript ? sealedTranscriptNumberedPlaceholder(sealedTranscript) : numberTranscriptSegments(formattedTranscript).numbered;
     const threw = (event: string) => (error: unknown): null => {
       logger.error(`[${callId}] ${event}`, {
         path: 'note_taker',
@@ -433,7 +434,7 @@ class NoteTakerTranscriptService {
     const formattedTranscript = isTranscriptUnlinked(call)
       ? null
       : sealedTranscript
-        ? SEALED_TRANSCRIPT_PLACEHOLDER
+        ? sealedTranscriptPlaceholder(sealedTranscript)
         : await transcriptService.getTranscriptContent(call.externalId);
     if (!formattedTranscript) {
       // No transcript at all is a terminal 'failed' state — the button offer
@@ -998,9 +999,9 @@ class NoteTakerTranscriptService {
       // (the frontend falls back to initials for unknown speakers).
       // A sealed transcript is never here: the prompts carry its placeholders, and the chips
       // carry segment numbers only, filled in by the viewer's browser.
-      if (sealed) formattedTranscript = SEALED_TRANSCRIPT_PLACEHOLDER;
+      if (sealed) formattedTranscript = sealedTranscriptPlaceholder(sealed.transcript);
       const { numbered: numberedTranscript, segments } = sealed
-        ? { numbered: SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER, segments: [] }
+        ? { numbered: sealedTranscriptNumberedPlaceholder(sealed.transcript), segments: [] }
         : numberTranscriptSegments(formattedTranscript);
       const citationCtx: CitationContext = {
         callId,

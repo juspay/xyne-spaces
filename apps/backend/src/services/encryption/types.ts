@@ -178,10 +178,11 @@ export type SealEventInput = {
    * A call's sealed transcript (`ai-call` only, needs `workspaceId`): the agent's object as
    * stored, base64 (the file container, XEF1, under the call's transcript key, key id
    * `transcript:<callId>`), which the backend cannot open. The encryption service opens it with the call's key
-   * and fills it into `body`'s strings at `{{xyne:transcript}}` (formatted lines) and
-   * `{{xyne:transcript_numbered}}` (numbered for citations).
+   * and fills it into `body`'s strings at `{{xyne:transcript:<nonce>}}` (formatted lines) and
+   * `{{xyne:transcript_numbered:<nonce>}}` (numbered for citations), this `nonce` only, so text
+   * a user typed is never taken for a placeholder.
    */
-  transcript?: { callId: string; sealed: string };
+  transcript?: { callId: string; sealed: string; nonce: string };
 };
 
 /**

@@ -14,7 +14,7 @@ import { activityTrackingService } from '@/services/activityTrackingService';
 import { DatabaseClient, db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { v4 as uuidv4 } from 'uuid';
-import { SEALED_TRANSCRIPT_PLACEHOLDER, transcriptService } from '@/services/transcriptService';
+import { sealedTranscriptInput, sealedTranscriptPlaceholder, transcriptService } from '@/services/transcriptService';
 import { Prisma } from '@prisma/client';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
@@ -1594,7 +1594,7 @@ export class CallController {
       const transcriptContent = isTranscriptUnlinked(call)
         ? null
         : sealedTranscript
-          ? SEALED_TRANSCRIPT_PLACEHOLDER
+          ? sealedTranscriptPlaceholder(sealedTranscript)
           : await transcriptService.getTranscriptContent(call.externalId);
       if (!transcriptContent) {
         res.status(404).json({ success: false, error: 'Transcript not available for this call' });
@@ -1619,7 +1619,7 @@ export class CallController {
             ? {
                 sealed: {
                   workspaceId: call.workspaceId,
-                  transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed },
+                  transcript: sealedTranscriptInput(sealedTranscript),
                   segmentCount: sealedTranscript.stats.segmentCount ?? sealedTranscript.stats.entryCount,
                 },
               }

@@ -31,7 +31,7 @@ export interface CitationContext {
 
 /**
  * A call whose transcript is sealed (python-agent transcription/sealed.py). Prompts carry
- * SEALED_TRANSCRIPT_PLACEHOLDER / SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER, which the encryption
+ * sealedTranscriptPlaceholder / sealedTranscriptNumberedPlaceholder (with the run's nonce), which the encryption
  * service fills in on the gateway; the backend reads only the reply.
  */
 export interface SealedSummaryInput {

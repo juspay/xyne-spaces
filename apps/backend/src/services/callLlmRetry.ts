@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 // import { Agent, LLMClient, createUserMessage } from '@framework'; // framework removed
 import { config } from '@/config/env';
 // import { extractAgentContent } from '@/utils/agentUtils';
@@ -86,8 +87,9 @@ export interface ExecuteStreamingLlmOptions {
   replyCanvas?: SummaryReplyCanvas;
   /**
    * The call's transcript is sealed: the prompt carries only its placeholders, and the
-   * encryption service fills them in on the way to the egress proxy. Gateway only, and only
-   * for the operations whose reply is read here (PLAINTEXT_GATEWAY_OPERATIONS); never direct.
+   * encryption service fills them in on the way to the egress proxy. Gateway only, and only with
+   * `replyCanvas` (a reply to it is never decrypted here); never direct. executeLlmFacts takes it
+   * too: the reply comes back only as its answer contract's bounded facts.
    */
   sealedTranscript?: { workspaceId: string; transcript: SealedTranscriptInput };
 }
@@ -109,16 +111,24 @@ export interface CallLlmOptions {
 
 /**
  * A call's sealed transcript for the prompt: the agent's object as stored, which the backend
- * cannot open. The prompt carries `{{xyne:transcript}}` / `{{xyne:transcript_numbered}}` where it
- * goes, and the encryption service fills them inside the seal (gatewayLlm). Gateway only: there is
- * no plaintext to send LiteLLM directly.
+ * cannot open. The prompt carries sealedTranscriptPlaceholder / sealedTranscriptNumberedPlaceholder
+ * where it goes, and the encryption service fills them inside the seal (gatewayLlm). Gateway only:
+ * there is no plaintext to send LiteLLM directly.
+ *
+ * `nonce` is fresh per run (newSealedTranscriptNonce) and only tokens carrying it are filled in, so
+ * text a user typed (a message, a title, a canvas) can never be taken for a placeholder.
  */
-export type SealedTranscriptInput = { callId: string; sealed: string };
+export type SealedTranscriptInput = { callId: string; sealed: string; nonce: string };
+
+/** A fresh nonce for one run's placeholders, as for canvasRef tokens (utils/canvasRef). */
+export const newSealedTranscriptNonce = (): string => randomBytes(16).toString('base64url');
 
 /** Where the prompt takes a sealed transcript (filled in by the encryption service, never here). */
-export const SEALED_TRANSCRIPT_PLACEHOLDER = '{{xyne:transcript}}';
+export const sealedTranscriptPlaceholder = (t: Pick<SealedTranscriptInput, 'nonce'>): string =>
+  `{{xyne:transcript:${t.nonce}}}`;
 /** Same, numbered `[n] [mm:ss] Speaker: text` for citations (numberTranscriptSegments). */
-export const SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER = '{{xyne:transcript_numbered}}';
+export const sealedTranscriptNumberedPlaceholder = (t: Pick<SealedTranscriptInput, 'nonce'>): string =>
+  `{{xyne:transcript_numbered:${t.nonce}}}`;
 
 const failedResult = (status: string): ExtractedContent =>
   ({
@@ -224,15 +234,14 @@ export async function executeStreamingLlmRequest(
 ): Promise<StreamingLlmResult> {
   const callId = options.callId || 'unknown';
   if (options.sealedTranscript) {
-    // Never direct to LiteLLM: there is no plaintext transcript here to send. With `replyCanvas`
-    // the reply is never read here either (Enc builds and seals the canvas), so any operation goes.
+    // Never direct to LiteLLM (there is no plaintext transcript here to send), and never a reply
+    // decrypted here: a prompt holding the transcript could have the reply repeat it. Only the
+    // summary canvas Enc builds and seals (`replyCanvas`) carries such a reply.
     if (isGatewayLlmEnabled() && options.replyCanvas) return runCanvasOnGateway(options, options.replyCanvas);
-    if (!isGatewayLlmEnabled() || !PLAINTEXT_GATEWAY_OPERATIONS.has(options.operation) || !options.callId) {
-      logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'sealed_transcript_needs_gateway' });
-      logger.warn(`[${sanitizeForLog(callId)}] e2ee: backend_llm_refused`, { operation: options.operation, reason: 'needs_gateway_or_not_allowed' });
-      return { ok: false, reason: 'litellm_credentials_missing' };
-    }
-    return runPlaintextOnGateway(options);
+    const reason = isGatewayLlmEnabled() ? 'sealed_transcript_needs_reply_canvas' : 'sealed_transcript_needs_gateway';
+    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason });
+    logger.warn(`[${sanitizeForLog(callId)}] e2ee: backend_llm_refused`, { operation: options.operation, reason });
+    return { ok: false, reason: 'litellm_credentials_missing' };
   }
   if (isGatewayLlmEnabled()) {
     if (options.replyCanvas) return runCanvasOnGateway(options, options.replyCanvas);
@@ -327,8 +336,7 @@ const PLAINTEXT_GATEWAY_OPERATIONS = new Set(['detailed_summary_generation']);
 async function runPlaintextOnGateway(options: ExecuteStreamingLlmOptions): Promise<StreamingLlmResult> {
   const callId = options.callId || 'unknown';
   try {
-    const workspaceId =
-      options.sealedTranscript?.workspaceId ?? (await repositories.calls.findByExternalId(callId))?.workspaceId;
+    const workspaceId = (await repositories.calls.findByExternalId(callId))?.workspaceId;
     if (!workspaceId) {
       logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'no_workspace' });
       return { ok: false, reason: 'litellm_credentials_missing' };
@@ -340,7 +348,6 @@ async function runPlaintextOnGateway(options: ExecuteStreamingLlmOptions): Promi
       ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
       model: resolveSummaryModel(options.modelType),
       workspaceId,
-      ...(options.sealedTranscript ? { transcript: options.sealedTranscript.transcript } : {}),
       ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
       ...(options.canvasRefs ? { canvasRefs: options.canvasRefs } : {}),
     });

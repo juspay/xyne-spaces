@@ -18,15 +18,30 @@ jest.mock('@/services/encryption', () => ({
     transformRequest: jest.fn().mockResolvedValue({ body: { content: 'ENC:v1|dek-1|reply' } }),
   }),
 }));
+// Both pull in @xyne/shared's ESM build, which jest does not parse. These prompts are plain text
+// (no sealed parts) and the facts path is not exercised here.
+jest.mock('@/services/encryption/facts', () => ({ deriveFactsFromPlaintext: jest.fn() }));
+jest.mock('@/services/llm/sealedPrompt', () => ({ holdsSealed: () => false }));
+jest.mock('@xyne/shared/crypto/canvasBlob', () => ({
+  isEncryptedBlob: (v: unknown) => typeof v === 'object' && v !== null && (v as { _enc?: unknown })._enc === 'v1',
+}));
 const runLlmDirect = jest.fn();
 jest.mock('@/services/callAi/directLlm', () => ({ isDirectLlmConfigured: () => true, runLlmDirect }));
 
 import { runLlmOnGateway } from '@/services/callAi/gatewayLlm';
-import { executeCallLlmWithRetry, executeStreamingLlmRequest } from '@/services/callLlmRetry';
+import {
+  executeCallLlmWithRetry,
+  executeStreamingLlmRequest,
+  newSealedTranscriptNonce,
+  sealedTranscriptNumberedPlaceholder,
+  sealedTranscriptPlaceholder,
+} from '@/services/callLlmRetry';
 
 // The agent's object as the backend relays it: an XEF1 file container, base64 (never opened here).
 const SEALED = Buffer.concat([Buffer.from('XEF1'), Buffer.alloc(40, 7)]).toString('base64');
-const transcript = { callId: 'room-1', sealed: SEALED };
+const transcript = { callId: 'room-1', sealed: SEALED, nonce: 'n0nce-n0nce-n0nce' };
+const TOKEN = '{{xyne:transcript:n0nce-n0nce-n0nce}}';
+const NUMBERED_TOKEN = '{{xyne:transcript_numbered:n0nce-n0nce-n0nce}}';
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -43,7 +58,7 @@ describe('gateway request with a sealed transcript', () => {
     const reply = await runLlmOnGateway({
       operation: 'call_summary',
       callId: 'room-1',
-      userPrompt: 'Summarise:\n{{xyne:transcript}}',
+      userPrompt: `Summarise:\n${TOKEN}`,
       model: 'm',
       workspaceId: 'ws-1',
       transcript,
@@ -53,7 +68,7 @@ describe('gateway request with a sealed transcript', () => {
     expect(input.workspaceId).toBe('ws-1');
     expect(input.transcript).toEqual(transcript);
     expect(input.target).toEqual({ type: 'ai-call', path: '/chat/completions' });
-    expect(JSON.parse(input.body).messages[0].content).toBe('Summarise:\n{{xyne:transcript}}');
+    expect(JSON.parse(input.body).messages[0].content).toBe(`Summarise:\n${TOKEN}`);
     // The egress proxy gets only the sealed request, never the transcript object.
     const delivered = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
     expect(delivered).toEqual({ sealed: 'ENC:v1|tk-1|sealed' });
@@ -68,7 +83,7 @@ describe('gateway request with a sealed transcript', () => {
 
 describe('executeCallLlmWithRetry with a sealed transcript', () => {
   it('runs it on the gateway', async () => {
-    const result = await executeCallLlmWithRetry(() => null, () => '{{xyne:transcript}}', 'call_summary', 'room-1', undefined, {
+    const result = await executeCallLlmWithRetry(() => null, () => TOKEN, 'call_summary', 'room-1', undefined, {
       sealed: { workspaceId: 'ws-1', transcript },
     });
     expect(result.ok).toBe(true);
@@ -77,7 +92,7 @@ describe('executeCallLlmWithRetry with a sealed transcript', () => {
 
   it('never goes to LiteLLM directly: there is no plaintext to send', async () => {
     mockConfig.internal.transitProxyEnabled = false;
-    const result = await executeCallLlmWithRetry(() => null, () => '{{xyne:transcript}}', 'call_summary', 'room-1', undefined, {
+    const result = await executeCallLlmWithRetry(() => null, () => TOKEN, 'call_summary', 'room-1', undefined, {
       sealed: { workspaceId: 'ws-1', transcript },
     });
     expect(result.ok).toBe(false);
@@ -89,28 +104,52 @@ describe('executeCallLlmWithRetry with a sealed transcript', () => {
 describe('executeStreamingLlmRequest with a sealed transcript (detailed summary)', () => {
   const sealedTranscript = { workspaceId: 'ws-1', transcript };
 
-  it('runs on the gateway: the encryption service gets the object, the reply is read here', async () => {
-    const decryptRequest = jest.fn().mockResolvedValue({ content: '## Summary [clf-1]' });
+  it('never decrypts a reply here: without replyCanvas it is refused', async () => {
+    const decryptRequest = jest.fn();
     const provider = jest.requireMock('@/services/encryption').getEncryptionProvider;
     jest.requireMock('@/services/encryption').getEncryptionProvider = () => ({ ...provider(), decryptRequest });
     try {
-      const deltas: string[] = [];
       const result = await executeStreamingLlmRequest({
-        userPrompt: 'Summarise:\n{{xyne:transcript_numbered}}',
+        userPrompt: `Summarise:\n${NUMBERED_TOKEN}`,
         operation: 'detailed_summary_generation',
         callId: 'room-1',
         sealedTranscript,
-        onDelta: d => {
-          deltas.push(d);
-        },
       });
-      expect(result).toEqual({ ok: true, content: '## Summary [clf-1]' });
-      expect(deltas).toEqual(['## Summary [clf-1]']);
+      expect(result.ok).toBe(false);
+      expect(sealEvent).not.toHaveBeenCalled();
+      expect(decryptRequest).not.toHaveBeenCalled();
+      expect(runLlmDirect).not.toHaveBeenCalled();
+    } finally {
+      jest.requireMock('@/services/encryption').getEncryptionProvider = provider;
+    }
+  });
+
+  it('goes through the sealed summary canvas: Enc gets the object, the backend only the sealed canvas', async () => {
+    const buildCanvasReply = jest.fn().mockResolvedValue({
+      content: { _enc: 'v1', keyVersion: 1, data: 'c' },
+      facts: { mentions: [] },
+      markedItems: [],
+    });
+    const provider = jest.requireMock('@/services/encryption').getEncryptionProvider;
+    jest.requireMock('@/services/encryption').getEncryptionProvider = () => ({ ...provider(), buildCanvasReply });
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ status: 200, body: { rawSummary: { _enc: 'v1', keyVersion: 1, data: 'r' } } }),
+    });
+    try {
+      const replyCanvas = { canvasId: 'cnv-1', workspaceId: 'ws-1', compose: { template: 'callSummary' as const, inputs: {} } };
+      const result = await executeStreamingLlmRequest({
+        userPrompt: `Summarise:\n${NUMBERED_TOKEN}`,
+        operation: 'detailed_summary_generation',
+        callId: 'room-1',
+        sealedTranscript,
+        replyCanvas,
+      });
+      expect(result).toEqual({ ok: true, content: '' });
       const input = sealEvent.mock.calls[0][0];
       expect(input.transcript).toEqual(transcript);
-      expect(input.workspaceId).toBe('ws-1');
-      expect(JSON.parse(input.body).messages.at(-1).content).toBe('Summarise:\n{{xyne:transcript_numbered}}');
-      expect(runLlmDirect).not.toHaveBeenCalled();
+      expect(input.replyCanvas).toBeDefined();
+      expect(JSON.parse(input.body).messages.at(-1).content).toBe(`Summarise:\n${NUMBERED_TOKEN}`);
     } finally {
       jest.requireMock('@/services/encryption').getEncryptionProvider = provider;
     }
@@ -129,5 +168,15 @@ describe('executeStreamingLlmRequest with a sealed transcript (detailed summary)
     expect(other.ok).toBe(false);
     expect(runLlmDirect).not.toHaveBeenCalled();
     expect(sealEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('placeholders', () => {
+  it('carry the run nonce, so text a user typed is never taken for one', () => {
+    const nonce = newSealedTranscriptNonce();
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(newSealedTranscriptNonce()).not.toBe(nonce);
+    expect(sealedTranscriptPlaceholder({ nonce })).toBe(`{{xyne:transcript:${nonce}}}`);
+    expect(sealedTranscriptNumberedPlaceholder({ nonce })).toBe(`{{xyne:transcript_numbered:${nonce}}}`);
   });
 });

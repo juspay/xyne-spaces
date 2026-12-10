@@ -109,8 +109,8 @@ import {
 import {
   executeLlmFacts,
   executeStreamingLlmRequest,
-  SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER,
-  SEALED_TRANSCRIPT_PLACEHOLDER,
+  sealedTranscriptNumberedPlaceholder,
+  sealedTranscriptPlaceholder,
   type SummaryModelType,
   type SummaryReplyCanvas,
 } from './callLlmRetry';
@@ -2738,9 +2738,9 @@ A comprehensive detailed summary has been generated from this call.
       // A sealed transcript is never here: its placeholders go in the prompts, and the
       // citation chips carry segment numbers only (CitationContext.sealedSegmentLimit).
       const sealed = options.sealed;
-      if (sealed) transcript = SEALED_TRANSCRIPT_PLACEHOLDER;
+      if (sealed) transcript = sealedTranscriptPlaceholder(sealed.transcript);
       const { numbered: numberedTranscript, segments } = sealed
-        ? { numbered: SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER, segments: [] as CitationSegment[] }
+        ? { numbered: sealedTranscriptNumberedPlaceholder(sealed.transcript), segments: [] as CitationSegment[] }
         : numberTranscriptSegments(transcript);
       // A custom prompt is a deliberate override. A template pinned on the call (e.g. at
       // scheduling) is used as-is with no LLM selection, ahead of the channel's own sections.

@@ -52,9 +52,10 @@ export interface GatewayLlmTask {
   workspaceId: string;
   /**
    * A call's sealed transcript, filled in by the encryption service at the prompt's
-   * `{{xyne:transcript}}` / `{{xyne:transcript_numbered}}` placeholders: the backend never has it.
+   * `{{xyne:transcript:<nonce>}}` / `{{xyne:transcript_numbered:<nonce>}}` placeholders (this
+   * `nonce` only): the backend never has it.
    */
-  transcript?: { callId: string; sealed: string };
+  transcript?: { callId: string; sealed: string; nonce: string };
   abortSignal?: AbortSignal;
   canvasRefs?: CanvasRefs;
   replyCanvas?: ReplyCanvas;
@@ -259,7 +260,7 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
     const prompt = parts.filter((part): part is string => typeof part === 'string').join('\n');
     run.log('e2ee: backend_llm_request_sealed', {
       transcriptInPrompt: 'placeholder_only',
-      placeholders: (prompt.match(/\{\{xyne:transcript(?:_numbered)?\}\}/g) ?? []).length,
+      placeholders: prompt.split(`:${task.transcript.nonce}}}`).length - 1,
       sealedObjectBytes: task.transcript.sealed.length,
       // replyAs (in every line): 'dek' = stored as workspace ciphertext; 'plaintext' = read here
       // to build the detailed-summary canvas.

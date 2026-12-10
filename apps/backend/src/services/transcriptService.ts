@@ -24,12 +24,15 @@ import {
   executeCallLlmOnce,
   executeCallLlmWithRetry,
   executeStreamingLlmRequest,
-  SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER,
-  SEALED_TRANSCRIPT_PLACEHOLDER,
+  newSealedTranscriptNonce,
+  sealedTranscriptNumberedPlaceholder,
+  sealedTranscriptPlaceholder,
   type CallLlmOptions,
+  type SealedTranscriptInput,
   type SummaryModelType,
 } from './callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
+import { boundSealedTranscriptStats, type SealedTranscriptStats } from '@/services/sealedTranscriptStats';
 import { runWithDekPassthrough } from '@/services/encryption';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callLabelService } from '@/services/callLabelService';
@@ -73,23 +76,14 @@ export interface TranscriptAttachmentMetadata {
 // Consolidation gap: if same speaker speaks within this gap, merge into single entry
 const TRANSCRIPT_CONSOLIDATION_GAP_SECONDS = 30;
 
-export { SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER, SEALED_TRANSCRIPT_PLACEHOLDER };
+export { sealedTranscriptNumberedPlaceholder, sealedTranscriptPlaceholder };
 /** The encryption service's file container (XEF1): what a sealed transcript object starts with. */
 const FILE_CONTAINER_MAGIC = 'XEF1';
 /** The sealed object's custom metadata holding its stats (python-agent transcription/sealed.py). */
 const SEALED_STATS_METADATA = 'xyne-transcript-stats';
 
 /** Counts the agent writes in the sealed object's metadata: nothing about what was said. */
-export interface SealedTranscriptStats {
-  entryCount: number;
-  /** Numbered segments (after same-speaker consolidation); absent on objects sealed before it existed. */
-  segmentCount?: number;
-  speakerCount: number;
-  charCount: number;
-  durationSeconds: number;
-  firstTimestamp: number | null;
-  lastTimestamp: number | null;
-}
+export type { SealedTranscriptStats };
 
 /** The entry count of the sealed transcript last processed for a call (`calls.metadata`). */
 export function sealedEntryCountProcessed(call: Pick<DbCall, 'metadata'> | null | undefined): number {
@@ -120,6 +114,13 @@ export interface SealedTranscript {
   /** The stored object, base64. */
   sealed: string;
   stats: SealedTranscriptStats;
+  /** This run's placeholder nonce (newSealedTranscriptNonce): only its tokens are filled in. */
+  nonce: string;
+}
+
+/** What a prompt's LLM call carries for `t`: the object as stored and this run's nonce. */
+export function sealedTranscriptInput(t: SealedTranscript): SealedTranscriptInput {
+  return { callId: t.callId, sealed: t.sealed, nonce: t.nonce };
 }
 
 // AI Summary prompt for call transcripts - Markdown format
@@ -666,27 +667,17 @@ export class TranscriptService {
     }
     // GCS and S3 both put custom metadata under `metadata` (S3 lower-cases the keys; ours are).
     const statsText = (info?.metadata as Record<string, string> | undefined)?.[SEALED_STATS_METADATA];
-    let stats: Partial<SealedTranscriptStats>;
+    let stats: Partial<Record<keyof SealedTranscriptStats, unknown>>;
     try {
-      stats = JSON.parse(statsText ?? '') as Partial<SealedTranscriptStats>;
+      stats = JSON.parse(statsText ?? '') as Partial<Record<keyof SealedTranscriptStats, unknown>>;
     } catch {
       throw new Error(`Sealed transcript has no stats metadata: ${path}`);
     }
-    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-    logger.info(`[${callId}] sealed_transcript_loaded`, { bytes: buffer.length, entry_count: n(stats.entryCount) });
-    return {
-      callId,
-      sealed: buffer.toString('base64'),
-      stats: {
-        entryCount: n(stats.entryCount),
-        ...(typeof stats.segmentCount === 'number' ? { segmentCount: n(stats.segmentCount) } : {}),
-        speakerCount: n(stats.speakerCount),
-        charCount: n(stats.charCount),
-        durationSeconds: n(stats.durationSeconds),
-        firstTimestamp: typeof stats.firstTimestamp === 'number' ? stats.firstTimestamp : null,
-        lastTimestamp: typeof stats.lastTimestamp === 'number' ? stats.lastTimestamp : null,
-      },
-    };
+    // The metadata is not authenticated: its counts are bounded by the object's size.
+    const { stats: bounded, clamped } = boundSealedTranscriptStats(stats, buffer.length);
+    if (clamped) logger.warn(`[${callId}] sealed_transcript_stats_clamped`, { bytes: buffer.length });
+    logger.info(`[${callId}] sealed_transcript_loaded`, { bytes: buffer.length, entry_count: bounded.entryCount });
+    return { callId, sealed: buffer.toString('base64'), nonce: newSealedTranscriptNonce(), stats: bounded };
   }
 
   async transcriptIsSealed(callId: string): Promise<boolean> {
@@ -1603,7 +1594,7 @@ export class TranscriptService {
     // every canvas; its citation chips carry segment numbers, filled in by the viewer's browser.
     const sealed = {
       workspaceId: call.workspaceId,
-      ...(sealedTranscript ? { transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed } } : {}),
+      ...(sealedTranscript ? { transcript: sealedTranscriptInput(sealedTranscript) } : {}),
     };
     const threw = (event: string) => (error: unknown): null => {
       logger.error(`[${callId}] ${event}`, { path: 'live_call', error: error instanceof Error ? error.message : String(error) });
@@ -1624,7 +1615,7 @@ export class TranscriptService {
             ? {
                 sealed: {
                   workspaceId: call.workspaceId,
-                  transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed },
+                  transcript: sealedTranscriptInput(sealedTranscript),
                   segmentCount: sealedTranscript.stats.segmentCount ?? sealedTranscript.stats.entryCount,
                 },
               }
@@ -2150,16 +2141,17 @@ export class TranscriptService {
       return;
     }
 
-    let titleInput = SEALED_TRANSCRIPT_PLACEHOLDER;
+    const transcriptToken = sealedTranscriptPlaceholder(sealedTranscript);
+    let titleInput = transcriptToken;
     if (call.callOrigin === CallOrigin.CONVERSATION && conversationId) {
       const conversationMessages = await this.formatConversationMessagesForTitle(conversationId).catch(() => null);
       if (conversationMessages) {
-        titleInput = `CONVERSATION CONTEXT:\n${conversationMessages}\n\nCALL TRANSCRIPT:\n${SEALED_TRANSCRIPT_PLACEHOLDER}`;
+        titleInput = `CONVERSATION CONTEXT:\n${conversationMessages}\n\nCALL TRANSCRIPT:\n${transcriptToken}`;
       }
     }
     const { summaryOk } = await this.generateSealedCallOutputs(
       call,
-      SEALED_TRANSCRIPT_PLACEHOLDER,
+      transcriptToken,
       titleInput,
       conversationId,
       messageId,
