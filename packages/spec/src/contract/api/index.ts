@@ -4,6 +4,7 @@ import { defineAuth, route } from '../../core/api-route.js';
 import { apps } from './apps/index.js';
 import { appManagement } from './app-management/index.js';
 import { clawAgents } from './claw-agents/index.js';
+import { workflowsV2 } from './workflows-v2/index.js';
 import { activityAliases } from './activity-aliases/index.js';
 import { clientEvents } from './client-events/index.js';
 import { emojis } from './emojis/index.js';
@@ -201,6 +202,7 @@ export const api = route('', {
   officeConversion,
   flow,
   clawAgents,
+  workflowsV2,
 });
 
 /**
@@ -577,6 +579,16 @@ export const auth = defineAuth(api, {
   // claw-auth's signed service assertion (claw/serviceAuth.ts); the user routes take the session.
   // The Claw user binding is claw-auth calling on the user's own session: a session login, and the
   // controller's access check is claw-auth's assertion (clawService).
+  // @xyne/workflow-sdk's routes: the dashboard's session, except the providers' webhooks (no login;
+  // the package checks each webhook's own signature over the raw body).
+  workflowsV2: {
+    workflows: 'session',
+    executions: 'session',
+    analytics: 'session',
+    schema: 'session',
+    credentials: 'session',
+    webhooks: { handshake: 'public', receive: 'public' },
+  },
   clawAgents: {
     appToken: 'claw-service',
     users: 'claw-service',

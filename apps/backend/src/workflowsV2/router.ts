@@ -245,7 +245,7 @@ export const writeRouteStream = async (
   res.end();
 };
 
-const sendRouteResponse = async (
+export const sendRouteResponse = async (
   res: Response,
   response: RouteResponse,
   routePath: string,
@@ -349,6 +349,68 @@ export const routeFailure = (err: unknown, key: string): { status: number; body:
   return { status, body: { error: message } };
 };
 
+/**
+ * The package's routes that are typed routes (api.workflowsV2, src/api/workflows-v2): served by the
+ * typed router, so the Express mounts below must not register them again. A route the package adds
+ * later is still mounted here, and the startup check (legacyRoutes.ts) stops it until it is typed.
+ */
+const TYPED_ROUTES: ReadonlySet<string> = new Set([
+  'DELETE /folders/:id',
+  'GET /analytics/approvals',
+  'GET /analytics/conversations',
+  'GET /analytics/summary',
+  'GET /analytics/top-errors',
+  'GET /attachments',
+  'GET /capabilities',
+  'GET /conversations/:id',
+  'GET /credentials',
+  'GET /events',
+  'GET /executions',
+  'GET /executions/:execId',
+  'GET /executions/:execId/steps/:stepName/events',
+  'GET /executions/:execId/stream',
+  'GET /executions/pending-approvals',
+  'GET /executions/pending-approvals/count',
+  'GET /executions/pending-approvals/facets',
+  'GET /folders',
+  'GET /folders/:id',
+  'GET /schema/credentials',
+  'GET /schema/operators',
+  'GET /schema/steps',
+  'GET /schema/steps/:type',
+  'GET /schema/triggers',
+  'GET /schema/triggers/:type',
+  'GET /webhooks/:workflowId',
+  'GET /workflows',
+  'GET /workflows/:id',
+  'GET /workflows/counts',
+  'GET /workflows/last-runs',
+  'GET /workflows/pending',
+  'POST /conversations',
+  'POST /conversations/:id/end',
+  'POST /credentials',
+  'POST /credentials/:name/revoke',
+  'POST /executions/:execId/cancel',
+  'POST /executions/:execId/rerun',
+  'POST /executions/:execId/resume',
+  'POST /folders',
+  'POST /move-batch',
+  'POST /schema/:kind/:type/options',
+  'POST /schema/available-context',
+  'POST /uploads',
+  'POST /webhooks/:workflowId',
+  'POST /workflows',
+  'POST /workflows/:id/activate',
+  'POST /workflows/:id/approve',
+  'POST /workflows/:id/deactivate',
+  'POST /workflows/:id/reject',
+  'POST /workflows/:id/trigger',
+  'POST /workflows/validate',
+  'PUT /credentials/:name',
+  'PUT /folders/:id',
+  'PUT /workflows/:id',
+]);
+
 const mount = (
   router: Router,
   authenticated: boolean,
@@ -361,6 +423,7 @@ const mount = (
 
     if (needsSession(route.access) !== authenticated) continue;
     if (allow && !allow.has(key)) continue;
+    if (TYPED_ROUTES.has(key)) continue;
 
     const middleware: express.RequestHandler[] = route.multipart
       ? [
