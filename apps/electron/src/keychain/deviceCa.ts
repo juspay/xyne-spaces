@@ -5,13 +5,16 @@ import * as path from 'path';
 import { config } from '../app/config';
 
 /**
- * The CA that issues this build's device client certificates, bundled under certs/.
+ * The CA that issues this build's device client certificates, bundled under certs/
+ * as DEVICE_CA_FILE, which the build file sets (XYNE_DEVICE_CA_FILE in extraMetadata).
  * The device identity is the keychain certificate, with its private key, that this CA
  * issued; its subject belongs to the enrollment server and is not used for lookup.
  */
 export function deviceCaPath(): string {
-    const name = config.USER_DATA_SUFFIX === '-sandbox' ? 'ca.sbx.cert' : 'ca.cert';
-    return path.join(app.getAppPath(), 'certs', name);
+    if (!config.DEVICE_CA_FILE) {
+        throw new Error('XYNE_DEVICE_CA_FILE is not set in the build file (build.*.json extraMetadata)');
+    }
+    return path.join(app.getAppPath(), 'certs', config.DEVICE_CA_FILE);
 }
 
 let deviceCaName: string | null = null;
