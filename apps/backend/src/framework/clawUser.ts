@@ -79,7 +79,7 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
       if (!Number.isFinite(opened.iat) || opened.iat > now + FUTURE_SKEW_MS || now - opened.iat > config.clawUser.requestMaxAgeSeconds * 1000) {
         return refuse(res, 'envelope expired', req);
       }
-      // Claw's: the envelope opened with its pinned key.
+      // Claw's: the envelope opened with its pinned key; the token inside is checked here (signature, audience, issuer).
       const claims = clawUserTokenClaims(opened.jwt);
       if (!claims) return refuse(res, 'token claims invalid', req);
 

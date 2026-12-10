@@ -2384,7 +2384,7 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
     // tokens claw-auth issues, and the data plane's transit lane (set for this request) has
     // Spaces encrypt the result's fields to the data plane, which seals it as any other.
     if (runsInProcess(serverType)) {
-      const result = await callTool(userId, serverType, effective.credentials, tool, effectiveParams, agentSlug, undefined, effective.instance);
+      const result = await callTool(userId, serverType, effective.credentials, tool, effectiveParams, agentSlug, undefined, effective.instance, req.params.sessionId);
       log.info(`[mcp/call] done in-process user=${userId} server=${serverType} tool=${tool}`, {
         event: "mcp_call",
         userId,
