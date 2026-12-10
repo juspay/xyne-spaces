@@ -3,13 +3,25 @@ jest.mock('@/utils/logger', () => ({
 }));
 jest.mock('@xyne/shared', () => ({ AuthProvider: { GOOGLE: 'GOOGLE' } }));
 jest.mock('@/config/env', () => ({ config: { meetTranscripts: { enabled: true } } }));
-jest.mock('@/bypassAcl/meetTranscriptServices', () => ({
+jest.mock('@/services/meetTranscriptQueries', () => ({
   findCalendarMeetCallsStarting: jest.fn(),
   findCalendarMeetCallsEnded: jest.fn(),
   findCalendarMeetCallsLive: jest.fn(),
   findMeetTranscriptUserIds: jest.fn(),
   findGoogleCalendarSourceId: jest.fn(),
   findMeetTranscriptCall: jest.fn(),
+}));
+// The organiser can act; their reads run straight through (the context itself is not under test).
+jest.mock('@/bypassAcl/userServices', () => ({
+  getUserIdentityData: jest.fn(async (id: string, workspaceId: string) => ({ id, workspaceId, role: 'MEMBER', orgRole: 'MEMBER', memberId: 'm1' })),
+  identityRequest: jest.fn(() => ({})),
+}));
+jest.mock('@/database/tenant/context', () => ({ runInRequestContext: jest.fn((_req: unknown, fn: () => unknown) => fn()) }));
+// One workspace: runs the per-workspace reads once, as the real sweep does per workspace.
+jest.mock('@/bypassAcl/tenantUtils', () => ({
+  forEachWorkspace: jest.fn(async (_t: unknown, _r: unknown, _a: unknown, fn: (id: string) => Promise<unknown>) => [await fn('w1')]),
+}));
+jest.mock('@/bypassAcl/meetTranscriptServices', () => ({
   // As the real ones: run the operation (here the mocked services) as the call's owner.
   storeMeetTranscriptAsOwner: jest.fn((call: { externalId: string }, entries: unknown) =>
     jest.requireMock('@/services/transcriptService').transcriptService.storeRawTranscript(call.externalId, entries),
@@ -45,7 +57,7 @@ import {
   findGoogleCalendarSourceId,
   findMeetTranscriptCall,
   findMeetTranscriptUserIds,
-} from '@/bypassAcl/meetTranscriptServices';
+} from '@/services/meetTranscriptQueries';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
 import {
   GoogleMeetApiError,

@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -442,4 +443,13 @@ export function getUserIdentityData(userId: string, workspaceId: string): Promis
       return { id: userId, workspaceId, role: user.role, orgRole: user.orgMember.role, memberId: user.orgMemberId };
     },
   );
+}
+
+/**
+ * The request a worker's queries run under, as `identity` (pass to runInRequestContext): the same
+ * `user` fields auth puts on an HTTP request, which is all the per-table ACLs read. Not an HTTP
+ * request: url/method/headers are blanks so request readers (file encryption) see "no upload".
+ */
+export function identityRequest(identity: UserIdentity): Request {
+  return { user: identity, originalUrl: '', method: 'JOB', headers: {} } as unknown as Request;
 }

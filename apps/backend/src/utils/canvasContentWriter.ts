@@ -7,7 +7,8 @@ import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { AppError } from '@/middleware/errorHandler';
 import { getEncryptionProvider, type CanvasBlobEnvelope } from '@/services/encryption';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
-import { isCanvasRevConflict, readCanvasRowForWrite, resolveWorkspaceOrgId, resolveYSweetDocWorkspaceId, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
+import { isCanvasRevConflict, resolveYSweetDocWorkspaceId, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
+import { db } from '@/database/client';
 import { createYSweetDocKey } from '@/services/ysweetDocKeys';
 import { canvasContentRev, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import {
@@ -20,9 +21,25 @@ import {
 } from '@/utils/ysweetUtils';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 
-/** A new canvas key needs the org: Enc makes the workspace canvas DEK under it when it is missing. */
+/**
+ * A writer's view of the row: its workspace, the DB JSON (for `rev`) and whether it has its key.
+ * A plain query under the caller's Canvas ACL: a reader or writer that reaches it can see the
+ * canvas (its access check read the same row).
+ */
+export function readCanvasRowForWrite(canvasId: string) {
+  return db.canvas.findUnique({
+    where: { id: canvasId },
+    select: { workspaceId: true, content: true, isCollaborative: true, _count: { select: { versions: true } } },
+  });
+}
+
+/**
+ * A new canvas key needs the org: Enc makes the workspace canvas DEK under it when it is missing.
+ * A plain query under the caller's Workspace ACL (guests are denied workspaces; a caller with no
+ * context reads unscoped until enforcement).
+ */
 export async function canvasKeyOrgId(workspaceId: string): Promise<string> {
-  const orgId = await resolveWorkspaceOrgId(workspaceId);
+  const orgId = (await db.workspace.findUnique({ where: { id: workspaceId }, select: { orgId: true } }))?.orgId ?? null;
   if (!orgId) throw new Error(`No org for workspace ${workspaceId}: cannot make its canvas key`);
   return orgId;
 }

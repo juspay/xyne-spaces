@@ -73,7 +73,7 @@ export { approveInvitation, createInvitation, pendingApprovals, rejectInvitation
 export { convertDocument, deleteDocument, getDocument, listDocuments } from '@/api/knowledge/knowledge.controller';
 export { lotusConfig, lotusConfigs } from '@/api/lotus-config/lotus-config.controller';
 export { addReaction, getMessageReactions, getMessagesReactions, removeReaction, toggleReaction } from '@/api/messages/reactions.controller';
-export { dismiss, getPreferences, listNotifications, markAllRead, markRead, queueStats, registerMobilePushToken, sendTest, subscribe, unreadCount, unregisterMobilePushToken, unsubscribe, updatePreferences, workspaceCounts } from '@/api/notifications/notifications.controller';
+export { dismiss, getPreferences, listNotifications, markAllRead, markRead, queueStats, registerMobilePushToken, sendTest, subscribe, unreadCount, unregisterMobilePushToken, unsubscribe, updatePreferences } from '@/api/notifications/notifications.controller';
 export { addMember, getOrganization, listOrganizations, removeMember, updateMemberRole } from '@/api/organizations/organizations.controller';
 export { decisionDrafts, listWorkspaceDecisions, trace, why, xorTry } from '@/api/proactivity/proactivity.controller';
 export { createProject } from '@/api/projects/projects.controller';
@@ -110,7 +110,6 @@ export { chatWithBot, executeBot } from '@/controllers/unifiedBotController';
 export { userManagementController } from '@/controllers/userManagementController';
 export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
 export { zohoUploadController } from '@/controllers/zohoUploadController';
-export { sdlcRepoCredentialBackfillRun, sdlcRepoCredentialBackfillStatus, ysweetDocKeyBackfillRun, emailReadFlagBackfillRun } from '@/api/admin/admin.controller';
 export { backfillProvisionWorkspaces, encryptionManifest } from '@/api/sealing/sealing.controller';
 export { listMerchants } from '@/api/merchants/merchants.controller';
 export { transitConfig, transitRegister, transitServerKeys } from '@/api/transit/transit.controller';
@@ -120,11 +119,9 @@ export { BoardConfigCopyController } from '@/controllers/boardConfigCopyControll
 export { callLobbyController } from '@/controllers/callLobbyController';
 export { ClearqueueManagementController } from '@/controllers/clearqueueManagementController';
 export { emailDemergeController } from '@/controllers/emailDemergeController';
-export { FormEntityValueBackfillController } from '@/controllers/formEntityValueBackfillController';
 export { GmailWatchRenewalController } from '@/controllers/gmailWatchRenewalController';
 export { invitationController } from '@/controllers/invitationController';
 export { linkPreviewController } from '@/controllers/linkPreviewController';
-export { RecordingSummaryPointerBackfillController } from '@/controllers/recordingSummaryPointerBackfillController';
 export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
 export { ingestWebhook, ingestWebhookCheck, listChannelSources, refetchChannelSources } from '@/api/external-source-sync/external-source-sync.controller';
@@ -225,7 +222,7 @@ export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, intern
 export { internalDeadTransitKeyOwners } from '@/api/internal/transitKeyOwners.controller';
 export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalContentComposeBatch, internalContentExtract, internalContentExtractBatch, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
-export { bitbucketWebhook, githubWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
+export { bitbucketWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
 export { livekitWebhook } from '@/api/livekit/livekit.controller';
 export { googleCalendarWebhook, microsoftCalendarWebhook } from '@/api/calendar/webhooks/webhooks.controller';
 export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-webhooks.controller';

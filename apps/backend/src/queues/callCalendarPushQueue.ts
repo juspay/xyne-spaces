@@ -19,22 +19,12 @@
 import Bull from 'bull';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
-import type { Request } from 'express';
-import { getUserIdentityData, type UserIdentity } from '@/bypassAcl/userServices';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
 import { repositories } from '@/database/repositories';
 import { runInRequestContext } from '@/database/tenant/context';
 import { syncCallToGoogleCalendar } from '@/services/callCalendarPushService';
 
 const TAG = '[CALENDAR_PUSH][QUEUE]';
-
-/**
- * The request a job's queries run under, as the member it acts for: the same `user` fields auth
- * puts on an HTTP request, which is all the per-table ACLs read. Not an HTTP request: the
- * url/method/headers are blanks so request readers (file encryption) see "no upload".
- */
-function jobRequest(identity: UserIdentity): Request {
-  return { user: identity, originalUrl: '', method: 'JOB', headers: {} } as unknown as Request;
-}
 
 /** Lets a burst of edits to one call coalesce into a single reconcile. */
 const PUSH_COALESCE_DELAY_MS = 1_500;
@@ -127,7 +117,7 @@ class CallCalendarPushQueue {
         return;
       }
       // Reads run as the creator under the table's own ACL, exactly as their own request would.
-      const asCreator = <R>(fn: () => Promise<R>): Promise<R> => runInRequestContext(jobRequest(identity), fn);
+      const asCreator = <R>(fn: () => Promise<R>): Promise<R> => runInRequestContext(identityRequest(identity), fn);
 
       const reconciledAt = await syncCallToGoogleCalendar(callId, callExternalId, asCreator);
       if (!reconciledAt) return;

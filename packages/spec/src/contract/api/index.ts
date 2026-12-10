@@ -541,7 +541,6 @@ export const auth = defineAuth(api, {
   },
   // Each webhook checks its sender itself (HMAC signature, LiveKit token, URL secret).
   webhooks: {
-    github: 'public',
     githubWorkspace: 'public',
     bitbucket: 'public',
     qaAlerts: 'public',

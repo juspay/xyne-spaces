@@ -139,7 +139,14 @@ export const internal = route('/internal', {
     method: 'POST',
     path: '/workflows-v2/claw-callback/:executionId',
     params: z.object({ executionId: z.string() }),
-    query: z.object({ nodePath: z.unknown().optional(), attempt: z.unknown().optional(), turn: z.unknown().optional() }),
+    query: z.object({
+      nodePath: z.unknown().optional(),
+      attempt: z.unknown().optional(),
+      turn: z.unknown().optional(),
+      // The run's workspace and creator, so the run is read as that user. Absent on older callbacks.
+      workspaceId: z.string().optional(),
+      userId: z.string().optional(),
+    }),
     body,
     response: z.object({ success: z.literal(true), ignored: z.string().optional() }),
   },

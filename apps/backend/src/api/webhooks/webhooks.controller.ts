@@ -35,7 +35,7 @@ function verified(verdict: WebhookVerdict): unknown {
   return verdict.payload;
 }
 
-async function githubEvent(payload: unknown, eventType: string, workspaceId: string | undefined): Promise<Record<string, unknown>> {
+async function githubEvent(payload: unknown, eventType: string, workspaceId: string): Promise<Record<string, unknown>> {
   try {
     if (!payload) {
       throw new ContractError(400, {
@@ -56,12 +56,6 @@ async function githubEvent(payload: unknown, eventType: string, workspaceId: str
     return { success: true, message: 'Acknowledged' };
   }
 }
-
-/** POST /webhooks/github: a GitHub event (legacy address, without a workspace). */
-export const githubWebhook = controller(api.webhooks.github, options, async (input) => {
-  const payload = verified(githubWebhookMiddleware.check(input.headers['x-hub-signature-256'], jsonBody(input.headers, input.rawBody)));
-  return githubEvent(payload, input.headers['x-github-event'] as string, undefined);
-});
 
 /** POST /webhooks/github/:workspaceId: a GitHub event for a workspace. */
 export const githubWorkspaceWebhook = controller(api.webhooks.githubWorkspace, options, async (input) => {

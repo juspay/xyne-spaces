@@ -6,6 +6,7 @@
  */
 import { CONVERSATIONAL_FLOW_KIND, type QueueAdapter } from '@xyne/workflow-sdk';
 import { logger } from '@/utils/logger';
+import { currentWorkspaceId } from '@/database/tenant/context';
 import {
   WORKFLOWS_JOB_NAME,
   workflowsQueue,
@@ -53,7 +54,13 @@ export class BullQueueAdapter implements QueueAdapter {
       : workflowsQueue.getQueue();
     const jobName = conversational ? CONVERSATIONAL_FLOW_JOB_NAME : WORKFLOWS_JOB_NAME;
     const label = conversational ? 'CONVERSATIONAL-FLOW-QUEUE' : 'WORKFLOWS-QUEUE';
-    const jobData: WorkflowsJobData | ConversationalFlowJobData = { executionId: data.executionId };
+    // The job carries its workspace when a context has one, so the worker need not look it up
+    // across workspaces; without one the worker falls back to that lookup.
+    const workspaceId = currentWorkspaceId();
+    const jobData: WorkflowsJobData | ConversationalFlowJobData = {
+      executionId: data.executionId,
+      ...(workspaceId ? { workspaceId } : {}),
+    };
     const jobId = data.singletonKey ?? data.executionId;
     const delay = data.delay !== undefined && data.delay > 0 ? data.delay : undefined;
     if (delay === undefined) {
