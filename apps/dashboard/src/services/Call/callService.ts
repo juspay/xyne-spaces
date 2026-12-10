@@ -690,8 +690,8 @@ export class CallService {
         } catch (error) {
           // A sealed (end-to-end encrypted) transcript is opened here, in this browser session.
           if (isTranscriptSealedError(error)) {
-            const opened = await recordingService.openSealedTranscript(callId);
-            return { data: opened.formatted, contentType: 'text/plain; charset=utf-8' };
+            const text = await recordingService.openSealedTranscript(callId);
+            return { data: text, contentType: 'text/plain; charset=utf-8' };
           }
           if (error instanceof AxiosError && error.response?.data) {
             const errorData = error.response.data as unknown;

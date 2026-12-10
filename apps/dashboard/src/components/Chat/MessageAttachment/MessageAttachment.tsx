@@ -589,7 +589,7 @@ const InlineTextFile: React.FC<{
     const fetchFile = async (): Promise<void> => {
       try {
         const blob = sealedCallId
-          ? new Blob([(await recordingService.openSealedTranscript(sealedCallId)).formatted], {
+          ? new Blob([await recordingService.openSealedTranscript(sealedCallId)], {
               type: 'text/plain',
             })
           : await createPreviewUrl(attachmentId, {
@@ -621,9 +621,7 @@ const InlineTextFile: React.FC<{
     }
     void recordingService
       .openSealedTranscript(sealedCallId)
-      .then(opened =>
-        saveFileLocally(new Blob([opened.formatted], { type: 'text/plain' }), fileName),
-      )
+      .then(text => saveFileLocally(new Blob([text], { type: 'text/plain' }), fileName))
       .catch((err: unknown) =>
         setError(err instanceof Error ? err.message : 'Failed to download file'),
       );
