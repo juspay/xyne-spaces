@@ -8,7 +8,7 @@ import {
 } from '@xyne/shared/crypto/canvasBlob';
 
 /** items the marker's state vector covers that are still alive, i.e. legacy plaintext. */
-function liveLegacyItems(doc: Y.Doc, legacySv: Uint8Array): Y.Item[] {
+export function liveLegacyItems(doc: Y.Doc, legacySv: Uint8Array): Y.Item[] {
   const sv = Y.decodeStateVector(legacySv);
   const live: Y.Item[] = [];
   doc.store.clients.forEach((structs, client) => {

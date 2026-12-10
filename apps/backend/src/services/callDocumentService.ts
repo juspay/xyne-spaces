@@ -34,6 +34,7 @@ import { canvasRefToken, newCanvasRefNonce } from '@/utils/canvasRef';
 import { withServerEditor } from '@/utils/serverBlockNoteEditor';
 import { ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { getCanvasUrl, findExistingDetailedSummaryCanvas } from '@/services/canvasService';
+import { dropCanvasVersionObjects } from '@/services/canvasMigration/sweep';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { CanvasSideEffectHandler } from '@/zero/side-effects/tables/canvas-handler';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -2412,6 +2413,7 @@ A comprehensive detailed summary has been generated from this call.
         prisma.canvasUserStatus.deleteMany({ where: { canvasId } }),
         prisma.canvas.deleteMany({ where: { id: canvasId } }),
       ]);
+      await dropCanvasVersionObjects([canvasId]);
     } catch (error) {
       logger.error('[CallDocumentService] Cleanup: failed to delete canvas database rows:', error);
     }

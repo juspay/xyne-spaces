@@ -667,12 +667,30 @@ export const callSummaryTemplate = declareComposeTemplate({
  */
 export const canvasMarkdownTemplate = declareComposeTemplate({
   name: 'canvasMarkdown',
-  inputs: z.object({ markdown: z.string(), canvasId: z.string() }),
+  // `blocks`: the sealed blob's blocks, when it has them; markdown alone is lossy.
+  inputs: z.object({ markdown: z.string(), canvasId: z.string(), blocks: z.array(z.unknown()).optional() }),
+});
+
+/**
+ * A canvas head from its live doc: the encryption service sets `state` (the doc's Yjs v1 update, decrypted, base64).
+ * Returns `{ blocks, markdown }`; the backend builds it (it holds the editor schema).
+ */
+export const canvasRenderTemplate = declareComposeTemplate({
+  name: 'canvasRender',
+  inputs: z.object({ state: z.string() }),
+});
+
+/** A markdown-only canvas reply's blocks, for a version blob. Returns `{ blocks }`; the backend builds it. */
+export const markdownToBlocksTemplate = declareComposeTemplate({
+  name: 'markdownToBlocks',
+  inputs: z.object({ markdown: z.string() }),
 });
 
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   canvasMarkdown: canvasMarkdownTemplate,
+  canvasRender: canvasRenderTemplate,
+  markdownToBlocks: markdownToBlocksTemplate,
   forwardedMessage: forwardedMessageTemplate,
   forwardedMessageEdit: forwardedMessageEditTemplate,
   initialMessageMd: initialMessageMdTemplate,

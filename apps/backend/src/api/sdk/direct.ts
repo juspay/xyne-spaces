@@ -841,7 +841,7 @@ const ROUTES: readonly DirectRoute[] = [
     // a keyed canvas takes only `content` sealed under the key its GET returned, on that GET's `rev`.
     body: z.union([
       z.object({ markdown: z.string().min(1) }),
-      z.object({ content: z.object({ _enc: z.literal('v1'), keyVersion: z.number().int(), data: z.string().min(1) }), baseRev: z.number().int().min(0) }),
+      z.object({ content: z.object({ _enc: z.literal('v1'), keyVersion: z.number().int().optional(), data: z.string().min(1) }), baseRev: z.number().int().min(0) }),
     ]),
   },
   {
@@ -882,6 +882,13 @@ const ROUTES: readonly DirectRoute[] = [
     typed: { contract: api.canvas.removeLabels },
     body: z.object({ labelIds: z.array(z.string()).min(1) }),
     unwrap: unwrapEnvelope,
+  },
+  {
+    // was the canvasVersion.save mutator: the product route also writes the GCS object. Same reply as the mutator.
+    method: 'post',
+    path: '/canvases/:canvasId/versions',
+    typed: { contract: api.canvas.saveVersion },
+    unwrap: () => ({ success: true }),
   },
 
   /*

@@ -174,7 +174,7 @@ export async function updateCanvasAs(user: CanvasActor, canvasId: string | undef
       return { status: 400, body: { error: 'canvasId is required' } };
     }
 
-    const sealed = isEncryptedBlob(content) && typeof content.data === 'string' && Number.isInteger(content.keyVersion) && Number.isInteger(baseRev);
+    const sealed = isEncryptedBlob(content) && typeof content.data === 'string' && Number.isInteger(baseRev);
     if (!sealed && (!markdown || typeof markdown !== 'string')) {
       return { status: 400, body: { error: 'markdown content, or a sealed content with its baseRev, is required' } };
     }
@@ -197,7 +197,7 @@ export async function updateCanvasAs(user: CanvasActor, canvasId: string | undef
       // the row as it stands under the lock: another server write may have just landed.
       const current = (await getCanvasById(canvas.id)) ?? canvas;
       if (!isCanvasContentKeyed(current)) return { status: 400, body: { error: 'This canvas has no key: send markdown' } };
-      const blob: CanvasBlob = { _enc: 'v1', keyVersion: content.keyVersion, data: content.data };
+      const blob: CanvasBlob = { _enc: 'v1', data: content.data };
       let stored;
       try {
         stored = checkCanvasContentWrite(current, blob, baseRev as number);

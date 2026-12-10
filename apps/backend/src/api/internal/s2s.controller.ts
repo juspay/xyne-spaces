@@ -2,6 +2,7 @@ import { runComposeTemplate, runExtractors } from '@xyne/transform';
 import { isComposeTemplateName } from '@xyne/spec';
 import { api, EXTRACTORS, type ExtractorName } from '@xyne/spec';
 import type { ZodError } from 'zod';
+import * as Y from 'yjs';
 import { ChatController } from '@/apps/controllers/chatController';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
@@ -17,7 +18,8 @@ import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { replaceBlocksDiff } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { getServerEditor, YSweetHttpError } from '@/utils/ysweetUtils';
+import { getServerEditor, YSWEET_XML_FRAGMENT, YSweetHttpError } from '@/utils/ysweetUtils';
+import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { s2sKey } from './sdlc.controller';
 import { clawService } from './clawService';
 
@@ -144,10 +146,30 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
         : `template ${template} cannot be built from these inputs`;
       throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: ${message}`, index });
     }
+    if (template === 'canvasRender' || template === 'markdownToBlocks') {
+      try {
+        built = await buildCanvasTemplate(template, built);
+      } catch {
+        throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: template ${template} cannot be built from these inputs`, index });
+      }
+    }
     results.push(template === 'callSummary' || template === 'canvasMarkdown' ? await withLiveDocUpdate(built, inputs) : built);
   }
   return { results };
 });
+
+/** canvasRender and markdownToBlocks: @xyne/transform passes the inputs through, the editor schema is here. */
+async function buildCanvasTemplate(template: 'canvasRender' | 'markdownToBlocks', built: string): Promise<string> {
+  if (template === 'markdownToBlocks') {
+    const { markdown } = JSON.parse(built) as { markdown: string };
+    return JSON.stringify({ blocks: await getServerEditor().tryParseMarkdownToBlocks(markdown) });
+  }
+  const { state } = JSON.parse(built) as { state: string };
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, Buffer.from(state, 'base64'));
+  const blocks = getServerEditor().yDocToBlocks(doc, YSWEET_XML_FRAGMENT);
+  return JSON.stringify({ blocks, markdown: await convertBlockNoteToMarkdown(blocks) });
+}
 
 /**
  * callSummary's or canvasMarkdown's output plus `update`: the live doc's change to its markdown's blocks (Yjs v1,
@@ -155,11 +177,11 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
  * an editor's browser.
  */
 async function withLiveDocUpdate(built: string, inputs: unknown): Promise<string> {
-  const { canvasId } = inputs as { canvasId?: unknown };
+  const { canvasId, blocks: given } = inputs as { canvasId?: unknown; blocks?: unknown };
   if (typeof canvasId !== 'string') return built;
   try {
     const summary = JSON.parse(built) as { markdown: string };
-    const blocks = await getServerEditor().tryParseMarkdownToBlocks(summary.markdown);
+    const blocks = Array.isArray(given) ? given : await getServerEditor().tryParseMarkdownToBlocks(summary.markdown);
     const { diff } = await replaceBlocksDiff(canvasId, blocks as BlockNoteBlock[]);
     return JSON.stringify({ ...summary, update: Buffer.from(diff).toString('base64') });
   } catch (error) {

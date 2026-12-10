@@ -94,6 +94,8 @@ const envSchema = Joi.object({
   MIGRATION_INGEST_CONTROL: Joi.boolean().default(false), // kill-switch: gates the start/stop-ingestion routes (and the dashboard button). Off = ingestion queue can't be toggled.
   MIGRATION_APP_CREATOR_EMAIL: Joi.string().allow('').default(''), // existing user's email to own bot/app rows created during migration (alert/webhook channels)
   GCS_CANVAS_BUCKET_NAME: Joi.string().allow('').default(''),
+  GCS_CANVAS_VERSIONS_BUCKET_NAME: Joi.string().allow('').default(''),
+  GCS_CANVAS_BACKUP_BUCKET_NAME: Joi.string().allow('').default(''),
   GCS_DOCS_BUCKET_NAME: Joi.string().allow('').default(''),
   GCS_MAX_FILE_SIZE_MB: Joi.number().default(1024),
   FAKE_GCS_HOST: Joi.string().allow('').default('localhost:4443'),
@@ -1108,6 +1110,8 @@ export const config = {
     bucketName: envVars.GCS_BUCKET_NAME,
     migrationBucketName: envVars.MIGRATION_GCS_BUCKET,
     canvasBucketName: envVars.GCS_CANVAS_BUCKET_NAME,
+    canvasVersionsBucketName: envVars.GCS_CANVAS_VERSIONS_BUCKET_NAME as string,
+    canvasBackupBucketName: envVars.GCS_CANVAS_BACKUP_BUCKET_NAME as string,
     docsBucketName: envVars.GCS_DOCS_BUCKET_NAME,
     sessionRecordingBucketName: envVars.GCS_SESSION_RECORDING_BUCKET_NAME,
     maxFileSizeMB: envVars.GCS_MAX_FILE_SIZE_MB,

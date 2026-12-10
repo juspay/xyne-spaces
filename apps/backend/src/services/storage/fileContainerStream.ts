@@ -174,6 +174,7 @@ export type SealOptions = {
   caller: TransitCaller | null;
   /** Plaintext bytes per chunk, for plaintext sources. */
   chunkSize: number;
+  purpose?: 'migrationBackup';
 };
 
 /**
@@ -208,6 +209,7 @@ export function sealFile(source: Source, options: SealOptions): { stream: Readab
         workspaceId: options.workspaceId,
         ...(header ? { header } : { chunkSize: options.chunkSize }),
         ...(sourceHeader ? { sourceHeader } : {}),
+        ...(options.purpose ? { purpose: options.purpose } : {}),
         chunks: batch,
       });
       if (!header) {
@@ -274,6 +276,14 @@ export function decryptFile(source: Source, options: { workspaceId: string }): R
       for (const chunk of opened.chunks) await write(chunk);
     }
   }, (err) => destroySource(source, err));
+}
+
+/** A stored container's header (base64) and all its chunks, for routes that open a whole file in one call. */
+export async function readWholeContainer(source: Source): Promise<{ header: string; chunks: FileChunk[] }> {
+  const container = await readContainer(source);
+  const chunks: FileChunk[] = [];
+  for await (const chunk of container.chunks) chunks.push(chunk);
+  return { header: Buffer.from(container.header.bytes).toString('base64'), chunks };
 }
 
 export type OpenRangeOptions = OpenOptions & {

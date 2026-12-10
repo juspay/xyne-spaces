@@ -13,6 +13,7 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
 import { readCanvasContent, withCanvasWriteLock } from '@/utils/canvasContentWriter';
+import { readCanvasVersionContent } from '@/services/canvasVersions';
 import { ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { SdlcHubService } from '@/sdlc/SdlcHubService';
 import { sdlcWikiPageStore, type PageAction } from '@/sdlc/wiki/SdlcWikiPageStore';
@@ -115,6 +116,7 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
   try {
     const forEdit = query.forEdit === '1';
     const { canvas } = await authorize({ canvasId: params.canvasId, as: query.as, userId: headers['x-user-id'] }, forEdit, sdlcFromQuery(query));
+    if (forEdit && isCanvasMigrating(canvas.content)) throw new AppError('The canvas is being encrypted; try again shortly', 409, 'CANVAS_MIGRATING');
     const versionId = query.versionId;
     const reply: {
       id: string;
@@ -133,10 +135,10 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
     };
 
     if (versionId) {
-      const version = await DatabaseClient.getInstance().canvasVersion.findFirst({ where: { id: versionId, canvasId: canvas.id }, select: { content: true } });
-      if (!version) throw new AppError('Canvas version not found', 404);
-      if (isEncryptedBlob(version.content)) reply.content = version.content;
-      else reply.markdown = await convertBlockNoteToMarkdown(Array.isArray(version.content) ? version.content : []);
+      const content = await readCanvasVersionContent(canvas.workspaceId, canvas.id, versionId);
+      if (content === null) throw new AppError('Canvas version not found', 404);
+      if (isEncryptedBlob(content)) reply.content = content;
+      else reply.markdown = await convertBlockNoteToMarkdown(Array.isArray(content) ? content : []);
     } else {
       const content = await readCanvasContent(canvas, { strict: forEdit });
       if (content.encrypted) reply.content = content.blob;

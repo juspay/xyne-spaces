@@ -6241,7 +6241,6 @@ export const mutators = defineMutators({
           folderId,
           projectId,
           visibility,
-          content,
           timestamp,
           participantId,
           connectId,
@@ -6265,8 +6264,8 @@ export const mutators = defineMutators({
           workspaceId: ctx.workspaceId,
           id,
           title,
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-          content: content || [],
+          // the server writes the content to Y-Sweet and stores what that returns.
+          content: [],
           channelId: resolvedChannelId,
           folderId,
           projectId: resolvedProjectId,
@@ -6274,7 +6273,7 @@ export const mutators = defineMutators({
           visibility: visibility || CanvasVisibility.PRIVATE,
           isTemplate: false,
           isArchived: false,
-          isCollaborative: false,
+          isCollaborative: true,
           docType: DocType.Canvas,
           lastEditedBy: ctx.userID,
           lastEditedAt: now,

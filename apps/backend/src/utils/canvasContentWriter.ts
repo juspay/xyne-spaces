@@ -98,6 +98,30 @@ export async function writeCanvasContent(
   }
 }
 
+function isEmptyDoc(state: Uint8Array): boolean {
+  const doc = new Y.Doc();
+  if (state.length > 0) Y.applyUpdate(doc, state);
+  const sv = Y.encodeStateVector(doc);
+  return sv.length === 1 && sv[0] === 0;
+}
+
+/** A sealed head blob into the canvas's Y-Sweet doc, only while that doc is empty; a doc with items is left as is. */
+export async function writeSealedCanvasContent(canvasId: string, blob: CanvasBlob, opts: { workspaceId: string }): Promise<void> {
+  await withCanvasWriteLock(canvasId, async () => {
+    if (!isEmptyDoc(await ysweetGetAsUpdate(canvasId))) return;
+    const { update } = await getEncryptionProvider().applyCanvasMarkdown({ workspaceId: opts.workspaceId, canvasId, content: blob });
+    await ysweetUpdateDoc(canvasId, Buffer.from(update, 'base64'));
+  });
+}
+
+/** Plain blocks into an empty doc, as writeCanvasContent (which also keys it while the flag is on). */
+export async function writeCanvasContentIfEmpty(canvasId: string, blocks: BlockNoteBlock[]): Promise<void> {
+  await withCanvasWriteLock(canvasId, async () => {
+    if (!isEmptyDoc(await ysweetGetAsUpdate(canvasId))) return;
+    await writeCanvasContent(canvasId, blocks, { locked: true });
+  });
+}
+
 /** The live doc's Yjs v1 change that replaces its blocks with `blocks`, built on `state` (empty: a doc with no items). */
 export async function replaceBlocksDiff(canvasId: string, blocks: BlockNoteBlock[]): Promise<{ state: Uint8Array; diff: Uint8Array; empty: boolean }> {
   const state = await ysweetGetAsUpdate(canvasId);
@@ -128,6 +152,8 @@ async function writeOnce(
   const keyed = row ? isCanvasContentKeyed(row) : false;
 
   const { state, diff, empty } = await replaceBlocksDiff(canvasId, blocks);
+  // no row: a new canvas. A doc with items is another canvas's (a deleted one, or an id reused).
+  if (!row && !empty) throw new Error(`Canvas ${canvasId} has no row but its Y-Sweet doc has items`);
   // only a canvas with no versions gets its key here; versions are re-sealed only in the browser.
   // A retry after a create keeps it: the doc may already hold this key's items. The same key comes back.
   // TODO: non-collaborative canvases move to y-sweet with the DB-to-GCS migration.
