@@ -4709,6 +4709,13 @@ export const formTableRelationships = relationships(formTable, ({ one, many }) =
     destField: ['formId'],
     destSchema: formContextMappingTable,
   }),
+  // Non-linear boards attach a form to a transition (stage_transitions.formId) with no
+  // forms_context_mapping row; guest form ACLs reach such forms through this.
+  stageTransitions: many({
+    sourceField: ['id'],
+    destField: ['formId'],
+    destSchema: stageTransitionTable,
+  }),
 }));
 
 export const formContextMappingTableRelationships = relationships(formContextMappingTable, ({ one, many }) => ({
