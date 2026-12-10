@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { asyncHandler, ok } from "../lib/http.js";
-import { SBX_GIT } from "xyne-claw-shared";
+import { SBX_GIT, internalBuiltinsEnabled } from "xyne-claw-shared";
 import { loadEffectiveRepoConfigs } from "../lib/sandbox-repo-configs.js";
 import { getRequesterId, requireClawAdmin } from "../middleware/agent-acl.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
@@ -53,7 +53,10 @@ router.get("/repos/:key", requireClawAdmin, asyncHandler(async (req, res) => {
  * GET /api/v1/sandbox/sbx-git-repos → { success, data: [{ key, path }] }
  */
 router.get("/sbx-git-repos", (_req, res) => {
-  const data = Object.entries(SBX_GIT.repoPaths).map(([key, path]) => ({ key, path }));
+  // A client stack has no shared read-only sandbox, so it lists none of its repos.
+  const data = internalBuiltinsEnabled()
+    ? Object.entries(SBX_GIT.repoPaths).map(([key, path]) => ({ key, path }))
+    : [];
   ok(res, data);
 });
 

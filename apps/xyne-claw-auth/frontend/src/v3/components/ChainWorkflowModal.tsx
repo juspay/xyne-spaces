@@ -92,7 +92,7 @@ const VCS_TEMPLATE_CONFIG_FIELDS: Record<string, {
       },
       repoName: {
         type: "string",
-        description: "owner/repository, for example juspay/xyne-spaces",
+        description: "owner/repository, for example acme/api-server",
       },
     },
     required: [],
@@ -1476,7 +1476,7 @@ function ChainWorkflowModalInner({
         .filter((u): u is string => Boolean(u));
       if (webhookUrls.length > 0) {
         window.alert(
-          "Trigger submitted for approval — an automations admin will review it. You can ask in the #xyne-spaces channel.\n\n" +
+          "Trigger submitted for approval — an automations admin will review it.\n\n" +
             "Paste this webhook URL into your GitHub/Bitbucket repo's webhook settings:\n\n" +
             webhookUrls.join("\n"),
         );
@@ -1484,7 +1484,7 @@ function ChainWorkflowModalInner({
         showSnackbar({
           variant: "info",
           title: "Trigger submitted for approval",
-          description: "An automations admin will review it — you can ask in the #xyne-spaces channel.",
+          description: "An automations admin will review it.",
           duration: 8000,
         });
       }

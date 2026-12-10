@@ -24,7 +24,7 @@ export const neo4jHttpAdapter: StdioMcpAdapter = {
       name: "url",
       label: "Neo4j HTTP base URL",
       type: "text",
-      placeholder: "https://neo4j.infra.staging.in1.hyperswitch.net",
+      placeholder: "https://neo4j.example.com",
     },
     {
       name: "database",

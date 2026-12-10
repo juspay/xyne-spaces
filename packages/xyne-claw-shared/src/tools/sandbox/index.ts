@@ -26,7 +26,9 @@ export {
   type HealthCheck,
 } from "./tools.js";
 
-export { REPO_CONFIGS as DEFAULT_REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
+export { SBX_GIT } from "./repo-configs.js";
+// Empty on a client stack (XYNE_INTERNAL_BUILTINS=false): see repo-config-source.ts.
+export { BUILTIN_REPO_CONFIGS as DEFAULT_REPO_CONFIGS } from "./repo-config-source.js";
 export { findSandboxKeys, normalizeRepoUrl } from "./repo-url.js";
 export { rotationVariantNames } from "./template-rotation.js";
 export {

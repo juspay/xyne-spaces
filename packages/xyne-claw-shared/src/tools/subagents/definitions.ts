@@ -1,3 +1,4 @@
+import { internalBuiltinsEnabled } from "../../internal-builtins.js";
 import { createLogger } from "../../logger.js";
 import { SPACES_SUBAGENT_PROMPT } from "./spaces-prompt.js";
 import { UI_TESTER_PROMPT } from "./ui-tester-prompt.js";
@@ -61,7 +62,7 @@ export interface SubagentDefinition {
   maxToolCalls?: number;
 }
 
-export const SUBAGENT_DEFINITIONS: SubagentDefinition[] = [
+const ALL_SUBAGENT_DEFINITIONS: SubagentDefinition[] = [
   // ── Spaces ──────────────────────────────────────────────────────
   {
     name: "spaces",
@@ -151,7 +152,7 @@ HARD RULES:
     ],
     description:
       "Look up Bitbucket data — repositories, branches, pull requests, commits, diffs, code search. " +
-      "Example: 'What PRs are open in xyne-spaces?' or 'Get the diff for PR #4917' or 'Find the latest release branch'",
+      "Example: 'What PRs are open in my-repo?' or 'Get the diff for PR #4917' or 'Find the latest release branch'",
     systemPrompt: `You are a Bitbucket specialist. Use your tools to look up repositories, branches, pull requests, commits, and diffs.
 
 IMPORTANT — PR search accuracy:
@@ -179,12 +180,12 @@ Return structured findings with relevant identifiers (PR IDs, branch names, comm
     ],
     description:
       "Look up GitHub data — repositories, issues, pull requests, branches, commits, code search, file contents. " +
-      "Use the bitbucket subagent for internal Juspay repos; use THIS for open-source / external GitHub repos. " +
+      "Use the bitbucket subagent for repos on your Bitbucket Server; use THIS for open-source / external GitHub repos. " +
       "Example: 'Find open issues mentioning OAuth in openai/openai-node' or 'Get PR #1234 details from anthropics/anthropic-sdk-python' or 'Search code for `useEffect cleanup` in facebook/react'",
     systemPrompt: `You are a GitHub specialist. Use your tools to look up repositories, issues, pull requests, branches, commits, diffs, and code on github.com.
 
 ## Scope
-- **github.com only.** Internal Juspay repos live on Bitbucket Server — for those, the parent agent should use the \`bitbucket\` subagent, not this one. If you can't find a repo on github.com, say so explicitly — don't fabricate.
+- **github.com only.** Repos on your Bitbucket Server — for those, the parent agent should use the \`bitbucket\` subagent, not this one. If you can't find a repo on github.com, say so explicitly — don't fabricate.
 - The parent gives you a question; you return findings. You do NOT decide whether to take write actions — anything that mutates state (create_issue, create_pull_request, merge_pull_request, push_files, etc.) is gated by the parent's approval flow and only runs when the parent explicitly dispatches a write task.
 
 ## Tool guide
@@ -1645,6 +1646,15 @@ If a query fails, include the error text and suggest a corrected index or query 
   },
 
 ];
+
+/** Subagents for Xyne's own internal tools. A client stack (XYNE_INTERNAL_BUILTINS=false) does not list or load them. */
+export const INTERNAL_SUBAGENT_NAMES: ReadonlySet<string> = new Set(["juspay-dashboard", "ardra-finops"]);
+
+export function selectSubagentDefinitions(includeInternal: boolean): SubagentDefinition[] {
+  return includeInternal ? ALL_SUBAGENT_DEFINITIONS : ALL_SUBAGENT_DEFINITIONS.filter((d) => !INTERNAL_SUBAGENT_NAMES.has(d.name));
+}
+
+export const SUBAGENT_DEFINITIONS: SubagentDefinition[] = selectSubagentDefinitions(internalBuiltinsEnabled());
 
 /** Helper to get a definition by name */
 export function getSubagentDefinition(name: string): SubagentDefinition | undefined {

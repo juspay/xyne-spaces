@@ -72,7 +72,7 @@ const VCS_TEMPLATE_CONFIG_FIELDS: Record<string, {
       },
       repoName: {
         type: "string",
-        description: "owner/repository, for example juspay/xyne-spaces",
+        description: "owner/repository, for example acme/api-server",
       },
     },
     required: [],
@@ -1131,13 +1131,13 @@ function CreateWorkflowModalInner({ open, onOpenChange, agents, onCreated, editi
         .filter((u): u is string => Boolean(u));
       if (webhookUrls.length > 0) {
         window.alert(
-          "Trigger submitted for approval — an automations admin will review it. You can ask in the #xyne-spaces channel.\n\n" +
+          "Trigger submitted for approval — an automations admin will review it.\n\n" +
             "Paste this webhook URL into your GitHub/Bitbucket repo's webhook settings:\n\n" +
             webhookUrls.join("\n"),
         );
       } else if (triggersPayload.length > 0) {
         window.alert(
-          "Trigger submitted for approval — an automations admin will review it. You can ask in the #xyne-spaces channel.",
+          "Trigger submitted for approval — an automations admin will review it.",
         );
       }
 

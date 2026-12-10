@@ -189,7 +189,7 @@ export function ServiceTokensCard({ userId, org }: { userId: string; org: OrgDet
           <>
             <TextField label="Name" value={name} maxLength={60} placeholder="Production billing worker" onChange={(event) => setName(event.target.value)} hint={`${name.length}/60 characters`} />
             <SelectField label="Run as member" value={boundUserId} options={memberOptions} onValueChange={(value) => setBoundUserId(value ?? "")} />
-            <TextField label="Allowed agents" value={agentSlugsInput} placeholder="euler-doctor, doctor-agent" onChange={(event) => setAgentSlugsInput(event.target.value)} hint="Comma-separated agent slugs this token may invoke. Required — the token can call nothing else." />
+            <TextField label="Allowed agents" value={agentSlugsInput} placeholder="my-agent, another-agent" onChange={(event) => setAgentSlugsInput(event.target.value)} hint="Comma-separated agent slugs this token may invoke. Required — the token can call nothing else." />
             <TextField label="Expiry (optional)" type="datetime-local" value={expiry} onChange={(event) => setExpiry(event.target.value)} hint="Leave blank for no expiry." />
             <div className="mt-1 flex items-start justify-between gap-3 rounded-lg border border-xyne-border-subtle p-3">
               <div className="min-w-0">

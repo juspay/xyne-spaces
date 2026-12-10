@@ -19,19 +19,15 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../db.js";
+import { DEFAULT_ORG_NAME, renameLegacyDefaultOrg } from "./default-org.js";
 import { resolveSurfacePerson } from "./identity-resolution.js";
 import { getSpacesUserById, type SpacesAuthCaller, type SpacesUserProfile } from "./spaces-db.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("users-jit");
 
-/**
- * Phase-1 default org name. MUST stay in sync with
- * `scripts/backfill-default-org.ts` (same literal). New JIT-mirrored users are
- * attached here so they gain org context immediately, without waiting for a
- * backfill re-run.
- */
-const DEFAULT_ORG_NAME = "Juspay";
+// New JIT-mirrored users are attached to the default org (lib/default-org.ts) so
+// they gain org context immediately, without waiting for a backfill re-run.
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -43,7 +39,19 @@ function normalizeEmail(email: string): string {
  * path so a `users` row is NEVER inserted without an `orgId` — which is what
  * lets `users.orgId` be NOT NULL.
  */
+let legacyOrgRename: Promise<void> | null = null;
+
 export async function getDefaultOrgId(): Promise<string | null> {
+  legacyOrgRename ??= renameLegacyDefaultOrg(prisma).then(
+    (renamed) => {
+      if (renamed) log.info(`Renamed the default org to "${DEFAULT_ORG_NAME}"`);
+    },
+    (err: unknown) => {
+      legacyOrgRename = null;
+      log.warn("Could not rename the legacy default org", { error: String(err) });
+    },
+  );
+  await legacyOrgRename;
   const org = await prisma.organization.findFirst({
     where: { name: DEFAULT_ORG_NAME },
     select: { id: true },

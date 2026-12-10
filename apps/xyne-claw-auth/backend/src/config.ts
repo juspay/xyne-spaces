@@ -404,14 +404,18 @@ export const CONFIG = {
      * listing the org itself as an external ORGANISATION, and sharpens ORG vs
      * MERCHANT.
      */
+    // A client stack (XYNE_INTERNAL_BUILTINS=false) gets no framing unless it sets its own.
+    // Read inline: importing xyne-claw-shared this early in startup risks an import cycle.
     orgContext:
       process.env["ENTITY_EXTRACTION_ORG_CONTEXT"] ??
-      "The data belongs to Juspay, a payments orchestration company. Juspay routes and " +
+      ((process.env["XYNE_INTERNAL_BUILTINS"] ?? "").trim().toLowerCase() === "false"
+        ? ""
+        : "The data belongs to Juspay, a payments orchestration company. Juspay routes and " +
         "processes online transactions for its merchant clients across many payment gateways, " +
         "payment methods, card networks and banks. MERCHANTS are Juspay customers who use it to " +
         "accept payments. Payment gateways/PSPs, card networks, banks and regulators such as NPCI " +
         "are external ecosystem entities. Juspay itself is the operator, NOT an external " +
-        "organisation — never classify Juspay (or its own products/teams) as ORGANISATION.",
+        "organisation — never classify Juspay (or its own products/teams) as ORGANISATION."),
   },
   /**
    * BITBOT — Juspay PR-analysis service. The MCP adapter spawns a stdio

@@ -1,5 +1,6 @@
 import type { RepoSetupConfig } from "./tools.js";
 import { REPO_CONFIGS } from "./repo-configs.js";
+import { internalBuiltinsEnabled } from "../../internal-builtins.js";
 
 export type RepoConfigMap = Record<string, RepoSetupConfig>;
 export type RepoConfigLoader = () => Promise<RepoConfigMap>;
@@ -10,6 +11,14 @@ export interface RepoConfigOverride {
   enabled: boolean;
   workspaceId?: string | null;
 }
+
+/** The built-in profiles, or none on a client stack (XYNE_INTERNAL_BUILTINS=false). */
+export function selectBuiltinRepoConfigs(enabled: boolean): RepoConfigMap {
+  return enabled ? REPO_CONFIGS : {};
+}
+
+/** The built-in profiles every workspace sees. Read once, at startup. */
+export const BUILTIN_REPO_CONFIGS: RepoConfigMap = selectBuiltinRepoConfigs(internalBuiltinsEnabled());
 
 const TTL_MS = Math.max(5_000, Number(process.env["SANDBOX_REPO_CONFIG_TTL_MS"] ?? 60_000));
 const ERROR_RETRY_MS = 10_000;
@@ -26,7 +35,7 @@ let inflight: Promise<RepoConfigMap> | null = null;
  */
 export function buildEffectiveRepoConfigs(
   overrides: readonly RepoConfigOverride[],
-  base: RepoConfigMap = REPO_CONFIGS,
+  base: RepoConfigMap = BUILTIN_REPO_CONFIGS,
   workspaceId?: string | null,
 ): RepoConfigMap {
   const merged: RepoConfigMap = { ...base };
@@ -55,7 +64,7 @@ export function setRepoConfigLoader(next: RepoConfigLoader | null): void {
 }
 
 export function getCachedRepoConfigs(): RepoConfigMap {
-  return cached ?? REPO_CONFIGS;
+  return cached ?? BUILTIN_REPO_CONFIGS;
 }
 
 function refresh(): Promise<RepoConfigMap> {
@@ -71,18 +80,18 @@ function refresh(): Promise<RepoConfigMap> {
       })
       .catch(() => {
         if (loader === current) nextFetchAt = Date.now() + ERROR_RETRY_MS;
-        return cached ?? REPO_CONFIGS;
+        return cached ?? BUILTIN_REPO_CONFIGS;
       })
       .finally(() => {
         inflight = null;
       });
   }
-  return inflight ?? Promise.resolve(cached ?? REPO_CONFIGS);
+  return inflight ?? Promise.resolve(cached ?? BUILTIN_REPO_CONFIGS);
 }
 
 export async function getRepoConfigs(): Promise<RepoConfigMap> {
-  if (!loader) return REPO_CONFIGS;
-  if (Date.now() < nextFetchAt) return cached ?? REPO_CONFIGS;
+  if (!loader) return BUILTIN_REPO_CONFIGS;
+  if (Date.now() < nextFetchAt) return cached ?? BUILTIN_REPO_CONFIGS;
   if (cached) {
     void refresh();
     return cached;

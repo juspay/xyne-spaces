@@ -40,7 +40,7 @@ export const jenkinsAdapter: StdioMcpAdapter = {
       name: "jobPath",
       label: "Jenkins Job Path",
       type: "text",
-      placeholder: "/job/xyne/job/xyne-spaces",
+      placeholder: "/job/my-team/job/my-repo",
       optional: true,
     },
   ],

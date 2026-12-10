@@ -1,3 +1,5 @@
+import { internalBuiltinsEnabled } from "../../internal-builtins.js";
+
 /**
  * Golden-snapshot clone-rate spreading via template rotation.
  *
@@ -172,6 +174,8 @@ const cursors: Record<string, number> = {};
  * set configured, returns it unchanged (non-rotated templates are untouched).
  */
 export function rotateTemplate(base: string): string {
+  // The rotation sets name Xyne's own templates; a client stack never rotates.
+  if (!internalBuiltinsEnabled()) return base;
   const variants = ROTATION_SETS[base];
   if (!variants || variants.length === 0) return base;
   // Seed at a random offset rather than 0 — see the note on `cursors` above.
