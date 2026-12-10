@@ -1,7 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
-import { ChannelType } from '@xyne/shared';
-import { asSystem, rawQuery } from './base';
+import { rawQuery } from './base';
 
 /**
  * Resets updatedAt back to createdAt for a batch of activity rows, so activities untouched
@@ -46,63 +45,6 @@ export function stampActivityIsThreadActivity(threadIds: string[], channelIds: s
       }
       return [threadUpdated, channelUpdated];
     },
-  );
-}
-
-/**
- * Same page of tickets the Prisma query builder path fetches, but joined against channels to
- * filter to EMAIL-type channels — a join the typed client cannot express directly. SQL unchanged
- * from the original call site.
- */
-export function vespaBackfillEmailTicketsPage(
-  batchSize: number,
-  skip: number,
-  cutoffTime: Date | null | undefined,
-  fromTime: Date | null | undefined,
-): Promise<Array<{ id: string; workspaceId: string }>> {
-  return rawQuery(
-    ['Ticket', 'Channel'],
-    'admin backfill: vespa reindex page of EMAIL-channel tickets, across every workspace',
-    () => db.$queryRaw<{ id: string; workspaceId: string }[]>(Prisma.sql`
-      SELECT t.id, t."workspaceId"
-      FROM "tickets" t
-      JOIN "channels" ch ON ch.id = t."channelId"
-      WHERE ch.type = ${ChannelType.EMAIL}::"ChannelType"
-      ${cutoffTime && fromTime
-        ? Prisma.sql`AND t."updatedAt" >= ${fromTime} AND t."updatedAt" <= ${cutoffTime}`
-        : cutoffTime
-        ? Prisma.sql`AND t."updatedAt" <= ${cutoffTime}`
-        : Prisma.sql``}
-      ${cutoffTime
-        ? Prisma.sql`ORDER BY t."updatedAt" ASC`
-        : Prisma.sql`ORDER BY t."createdAt" ASC`}
-      LIMIT ${batchSize}
-      OFFSET ${skip};
-    `),
-  );
-}
-
-/**
- * One page of calls for the Vespa transcripts backfill, across every workspace. An admin's
- * request would otherwise narrow it to the calls that admin can read.
- */
-export function vespaBackfillTranscriptCallsPage(
-  where: Prisma.CallWhereInput,
-  take: number,
-  skip: number,
-  orderBy: Prisma.CallOrderByWithRelationInput,
-): Promise<Array<{ id: string; transcript: string | null; workspaceId: string | null }>> {
-  return asSystem(
-    ['Call'],
-    'admin backfill: vespa reindex page of call transcripts, across every workspace',
-    async () =>
-      db.call.findMany({
-        where,
-        take,
-        skip,
-        orderBy,
-        select: { id: true, transcript: true, workspaceId: true },
-      }),
   );
 }
 

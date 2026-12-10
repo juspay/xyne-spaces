@@ -248,7 +248,6 @@ scope apply as they do for the dashboard.
 |---|---|
 | `GET /api/sdk/v3/notifications` | `?page&limit&status` (limit ≤ 100) → `{ notifications, pagination }` |
 | `GET /api/sdk/v3/notifications/unread-count` | → `{ count }` |
-| `GET /api/sdk/v3/notifications/workspace-counts` | → `{ counts }` |
 | `PATCH /api/sdk/v3/notifications/mark-all-read` | → `{}` |
 | `PATCH /api/sdk/v3/notifications/:id/read` | `{ channelId?, conversationId? }` → `{}` |
 | `PATCH /api/sdk/v3/notifications/:id/dismiss` | → `{}` |

@@ -103,11 +103,6 @@ export const notifications = route('/notifications', {
     path: '/unread-count',
     response: z.object({ count: z.number() }),
   },
-  workspaceCounts: {
-    method: 'GET',
-    path: '/workspace-counts',
-    response: z.object({ counts: z.array(z.object({ workspaceId: z.string(), userId: z.string(), count: z.number() })) }),
-  },
   test: {
     method: 'POST',
     path: '/test',

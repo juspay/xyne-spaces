@@ -16,7 +16,7 @@
 import type Bull from 'bull';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { workspaceForExecution } from '@/bypassAcl/workflowServices';
+import { executionVisibleInWorkspace, workspaceForExecution } from '@/bypassAcl/workflowServices';
 import { runExecutionUnderServiceActor } from '@/bypassAcl/workflowOperations';
 import {
   CONVERSATIONAL_FLOW_JOB_NAME,
@@ -38,7 +38,7 @@ class ConversationalFlowWorker {
     conversationalFlowQueue
       .getQueue()
       .process(CONVERSATIONAL_FLOW_JOB_NAME, CONCURRENCY, (job: Bull.Job<ConversationalFlowJobData>) =>
-        this.runExecution(job.data.executionId),
+        this.runExecution(job.data),
       );
 
     this.isStarted = true;
@@ -50,8 +50,11 @@ class ConversationalFlowWorker {
    * the same service-actor context. Nothing about running a pass differs; only
    * where and how many.
    */
-  private async runExecution(executionId: string): Promise<void> {
-    const workspaceId = await workspaceForExecution(executionId);
+  private async runExecution({ executionId, workspaceId: carried }: ConversationalFlowJobData): Promise<void> {
+    // The job's own workspace when it carries one (read in that scope); else the lookup.
+    const workspaceId = carried
+      ? ((await executionVisibleInWorkspace(executionId, carried)) ? carried : null)
+      : await workspaceForExecution(executionId);
     if (!workspaceId) {
       logger.info(
         `[CONVERSATIONAL-FLOW-WORKER] execution ${executionId} not found or not an SDK run — skipping`,

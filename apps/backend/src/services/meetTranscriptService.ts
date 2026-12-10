@@ -1,15 +1,17 @@
 import { AuthProvider } from '@xyne/shared';
+import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { runInRequestContext } from '@/database/tenant/context';
 import {
   type MeetTranscriptCall,
-  processMeetTranscriptAsOwner,
-  storeMeetTranscriptAsOwner,
   findCalendarMeetCallsEnded,
   findCalendarMeetCallsLive,
   findCalendarMeetCallsStarting,
   findGoogleCalendarSourceId,
   findMeetTranscriptCall,
   findMeetTranscriptUserIds,
-} from '@/bypassAcl/meetTranscriptServices';
+} from '@/services/meetTranscriptQueries';
 import { config } from '@/config/env';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
 import {
@@ -183,15 +185,28 @@ class MeetTranscriptService {
   async runOnce(now = new Date()): Promise<{ enabled: number; saved: number }> {
     if (!this.enabled) return { enabled: 0, saved: 0 };
     const time = now.getTime();
-    const [starting, live, ended] = await Promise.all([
-      findCalendarMeetCallsStarting(new Date(time - ENABLE_AFTER_MS), new Date(time + ENABLE_BEFORE_MS)),
-      // From a sitting's earliest start before the event to its latest overrun after it.
-      findCalendarMeetCallsLive(new Date(time - FETCH_UNTIL_MS), new Date(time + EARLY_START_MS)),
-      findCalendarMeetCallsEnded(new Date(time - FETCH_UNTIL_MS), new Date(time - FETCH_FROM_MS)),
-    ]);
-    const optedIn = await findMeetTranscriptUserIds([
-      ...new Set([...starting, ...live, ...ended].map((call) => call.createdByUserId)),
-    ]);
+    // One workspace at a time, each read inside that workspace's scope.
+    const perWorkspace = await forEachWorkspace(
+      ['Call', 'UserPreference'],
+      'meet transcript worker: synced Google Meet events and opted-in organisers, one workspace at a time',
+      'meet-transcript-worker',
+      async () => {
+        const [starting, live, ended] = await Promise.all([
+          findCalendarMeetCallsStarting(new Date(time - ENABLE_AFTER_MS), new Date(time + ENABLE_BEFORE_MS)),
+          // From a sitting's earliest start before the event to its latest overrun after it.
+          findCalendarMeetCallsLive(new Date(time - FETCH_UNTIL_MS), new Date(time + EARLY_START_MS)),
+          findCalendarMeetCallsEnded(new Date(time - FETCH_UNTIL_MS), new Date(time - FETCH_FROM_MS)),
+        ]);
+        const optedIn = await findMeetTranscriptUserIds([
+          ...new Set([...starting, ...live, ...ended].map((call) => call.createdByUserId)),
+        ]);
+        return { starting, live, ended, optedIn };
+      },
+    );
+    const starting = perWorkspace.flatMap((w) => w.starting);
+    const live = perWorkspace.flatMap((w) => w.live);
+    const ended = perWorkspace.flatMap((w) => w.ended);
+    const optedIn = new Set(perWorkspace.flatMap((w) => [...w.optedIn]));
     const pick = (calls: MeetTranscriptCall[], organiser: boolean | null) =>
       calls
         .filter((call) => optedIn.has(call.createdByUserId) && (organiser === null || organisesMeeting(call) === organiser))
@@ -211,8 +226,18 @@ class MeetTranscriptService {
     return { enabled, saved };
   }
 
-  private async accessTokenFor(userId: string): Promise<string | null> {
-    const sourceId = await findGoogleCalendarSourceId(userId);
+  /**
+   * `fn` as the call's organiser, under the table ACLs, the same as their own request would be.
+   * Null when the organiser can no longer act in the call's workspace (missing, deactivated, left).
+   */
+  private async asOrganiser<T>(call: Pick<MeetTranscriptCall, 'createdByUserId' | 'workspaceId'>, fn: () => Promise<T>): Promise<T | null> {
+    const identity = await getUserIdentityData(call.createdByUserId, call.workspaceId);
+    if (!identity) return null;
+    return runInRequestContext(identityRequest(identity), fn);
+  }
+
+  private async accessTokenFor(call: Pick<MeetTranscriptCall, 'createdByUserId' | 'workspaceId'>): Promise<string | null> {
+    const sourceId = await this.asOrganiser(call, () => findGoogleCalendarSourceId(call.createdByUserId));
     if (!sourceId) return null;
     const credentials = await getCalendarCredentialsBySourceId(sourceId, AuthProvider.GOOGLE);
     return credentials?.accessToken ?? null;
@@ -226,7 +251,7 @@ class MeetTranscriptService {
     if (!(await redisService.set(enableKey(call.id), 'trying', 5 * 60, true))) return false;
     const log = { callId: call.id, userId: call.createdByUserId, meetingCode: code };
     try {
-      const accessToken = await this.accessTokenFor(call.createdByUserId);
+      const accessToken = await this.accessTokenFor(call);
       if (!accessToken) {
         logger.warn(`${TAG} enable_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
@@ -268,7 +293,7 @@ class MeetTranscriptService {
     if (!(await redisService.set(captureKey(call.id), 'checking', CAPTURE_EVERY_SECONDS, true))) return false;
     const log = { callId: call.id, userId: call.createdByUserId, meetingCode: code, role: 'attendee' };
     try {
-      const accessToken = await this.accessTokenFor(call.createdByUserId);
+      const accessToken = await this.accessTokenFor(call);
       if (!accessToken) {
         logger.warn(`${TAG} capture_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
@@ -305,7 +330,7 @@ class MeetTranscriptService {
 
     const log = { callId: call.id, userId: call.createdByUserId, meetingCode: code, tries: tries + 1, role: organiser ? 'organiser' : 'attendee' };
     try {
-      const accessToken = await this.accessTokenFor(call.createdByUserId);
+      const accessToken = await this.accessTokenFor(call);
       if (!accessToken) {
         logger.warn(`${TAG} fetch_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
@@ -317,7 +342,7 @@ class MeetTranscriptService {
         logger.info(`${TAG} not_ready`, { ...log, reason: result.reason });
         return false;
       }
-      const full = await findMeetTranscriptCall(call.id);
+      const full = await this.asOrganiser(call, () => findMeetTranscriptCall(call.id));
       if (!full || full.transcript) return false;
       await storeMeetTranscriptAsOwner(full, result.entries);
       // Not awaited: the pipeline's AI outputs run on Claw and can take many

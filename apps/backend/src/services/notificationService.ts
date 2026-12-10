@@ -1,5 +1,4 @@
 import { logger } from '@/utils/logger';
-import { getWorkspaceNotificationCountsQuery } from '@/bypassAcl/notificationServices';
 import { repositories } from '@/database/repositories';
 import { websocketService } from './websocketService';
 import { notificationService as realTimeNotificationService } from '@/notification-service';
@@ -1357,16 +1356,6 @@ class NotificationService {
 
   async getUnreadCount(userId: string): Promise<number> {
     return repositories.notifications.countByUserId(userId, 'UNREAD');
-  }
-
-  async getWorkspaceNotificationCounts(memberId: string): Promise<
-    Array<{
-      workspaceId: string;
-      userId: string;
-      count: number;
-    }>
-  > {
-    return getWorkspaceNotificationCountsQuery(memberId);
   }
 
   async getUserPreferences(userId: string): Promise<UserPreferences> {

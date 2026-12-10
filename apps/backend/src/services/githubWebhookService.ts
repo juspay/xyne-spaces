@@ -109,7 +109,7 @@ export class GitHubWebhookService {
   async handleWebhookEvent(
     eventType: string,
     payload: unknown,
-    workspaceId?: string,
+    workspaceId: string,
   ): Promise<{ success: boolean; message: string }> {
     return runGitHubWebhook(this, eventType, payload, workspaceId);
   }

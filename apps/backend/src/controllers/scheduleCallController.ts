@@ -527,7 +527,7 @@ export class ScheduleCallController {
 
       // Put the call on the organizer's Google Calendar (and, as attendees, on
       // every participant's) so it is visible to people who never open Xyne.
-      queueCallCalendarPush(callId, externalId, 'scheduleCall');
+      queueCallCalendarPush({ id: callId, externalId, workspaceId: user.workspaceId!, createdByUserId: userId }, 'scheduleCall');
 
       // Send immediate notifications + create activities for all participants (excluding organizer)
       try {
@@ -769,7 +769,7 @@ export class ScheduleCallController {
         }
       }
 
-      queueCallCalendarPush(call.id, call.externalId, 'updateScheduledCall');
+      queueCallCalendarPush(call, 'updateScheduledCall');
 
       if (newlyAddedExternalInvitees.length > 0) {
         const inviteStartsAt = updatedCall.startsAt ?? call.startsAt;

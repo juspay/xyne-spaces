@@ -1,9 +1,40 @@
 import { ChannelType } from '@xyne/shared';
 import { sdlcSectionForCanvas, type SdlcNavTarget, type SdlcSection } from '@xyne/shared/sdlc';
 import { db } from '@/database/client';
-import { memoizeAsSystem as memoize } from '@/bypassAcl/tenantUtils';
-import { isTrackReachableInChannel, ticketChannelIdForNavTarget } from '@/bypassAcl/sdlcServices';
+import { currentWorkspaceScope } from '@/database/tenant/context';
+import { isTrackInChannel } from './sdlcChannelMembership';
 import { resolveFolderTrackId, resolveItemTrackId, resolveInheritedOwner } from './entityLinkService';
+
+/**
+ * A 60s in-process cache of a lookup, per caller: keyed on the current user + workspace as well
+ * as the entity id, because the load is a plain query under the caller's table ACLs, so the same
+ * id can answer differently per user. A null is dropped rather than cached — it usually means a
+ * row that has not been written yet (or one this caller cannot see).
+ */
+function memoize<A, T>(keyOf: (arg: A) => string, load: (arg: A) => Promise<T>): (arg: A) => Promise<T> {
+  const TTL_MS = 60_000;
+  const MAX_ENTRIES = 5_000;
+  const entries = new Map<string, { at: number; value: Promise<T> }>();
+  return arg => {
+    const scope = currentWorkspaceScope();
+    const key = `${scope?.workspaceId ?? ''}|${scope?.userId ?? ''}|${keyOf(arg)}`;
+    const hit = entries.get(key);
+    if (hit && Date.now() - hit.at <= TTL_MS) return hit.value;
+    if (entries.size >= MAX_ENTRIES) entries.clear();
+    const value = load(arg).then(
+      resolved => {
+        if (resolved == null) entries.delete(key);
+        return resolved;
+      },
+      (error: unknown) => {
+        entries.delete(key);
+        throw error;
+      },
+    );
+    entries.set(key, { at: Date.now(), value });
+    return value;
+  };
+}
 
 export interface SdlcNavIds {
   channelId?: string | null;
@@ -31,8 +62,6 @@ interface CanvasInfo {
 }
 
 export const isSdlcChannel = memoize(
-  ['Channel'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (channelId: string) => channelId,
   async (channelId: string): Promise<boolean> => {
     const channel = await db.channel.findUnique({
@@ -44,8 +73,6 @@ export const isSdlcChannel = memoize(
 );
 
 const canvasInfo = memoize(
-  ['Canvas'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (canvasId: string) => canvasId,
   async (canvasId: string): Promise<CanvasInfo | null> => {
     const canvas = await db.canvas.findUnique({
@@ -68,30 +95,22 @@ async function canvasLocation(canvasId: string): Promise<SdlcLocation | null> {
 }
 
 export const sdlcConversationOwner = memoize(
-  ['SdlcEntityLink'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (conversationId: string) => conversationId,
   (conversationId: string) => resolveInheritedOwner(db, conversationId),
 );
 
 export const sdlcFolderTrackId = memoize(
-  ['SdlcEntityLink'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (folderId: string) => folderId,
   (folderId: string) => resolveFolderTrackId(db, folderId),
 );
 
 export const sdlcConversationTicket = memoize(
-  ['Ticket'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (conversationId: string) => conversationId,
   async (conversationId: string): Promise<string | null> =>
     (await db.ticket.findFirst({ where: { conversationId }, select: { id: true } }))?.id ?? null,
 );
 
 export const sdlcTicketConversation = memoize(
-  ['Ticket'],
-  'keyed on entity id alone — same id must answer identically for every caller, not per-user',
   (ticketId: string) => ticketId,
   async (ticketId: string): Promise<string | null> =>
     (await db.ticket.findUnique({ where: { id: ticketId }, select: { conversationId: true } }))
@@ -128,8 +147,6 @@ async function ticketLocation(ticketId: string): Promise<SdlcLocation> {
 }
 
 const locationOf = memoize(
-  ['Canvas', 'SdlcEntityLink', 'Ticket'],
-  'composes canvasLocation/conversationLocation/ticketLocation, keyed on entity id alone',
   (ids: SdlcNavIds) =>
     `${ids.canvasId ?? ''}|${ids.ticketId ?? ''}|${ids.conversationId ?? ''}`,
   async (ids: SdlcNavIds): Promise<SdlcLocation | null> =>
@@ -165,9 +182,9 @@ async function resolveChannelId(ids: SdlcNavIds): Promise<string | null> {
 async function placeInChannel(place: SdlcLocation, channelId: string): Promise<boolean> {
   const { canvasId, trackId, ticketId } = place;
   if (canvasId) return (await canvasInfo(canvasId))?.channelId === channelId;
-  if (trackId) return isTrackReachableInChannel(trackId, channelId);
+  if (trackId) return isTrackInChannel(db, trackId, channelId);
   if (ticketId) {
-    const ticket = await ticketChannelIdForNavTarget(ticketId);
+    const ticket = await db.ticket.findUnique({ where: { id: ticketId }, select: { channelId: true } });
     return ticket?.channelId === channelId;
   }
   return true;

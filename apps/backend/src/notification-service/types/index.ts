@@ -60,6 +60,8 @@ export interface MobilePushJobData {
   platform: string;
   appVersion?: string;
   payload: MobilePushPayload;
+  /** The recipient's workspace, from the context the push was queued in. Absent when none was open (or queued before this field): delivery then runs unscoped and looks the recipient up. */
+  workspaceId?: string;
 }
 
 // Union type for all job data

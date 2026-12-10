@@ -4,7 +4,6 @@ import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { CreateAppInput } from '@/database/repositories/appsRepository';
 import { ContractError, controller } from '@/framework/api';
-import { promoteAppToGlobal } from '@/bypassAcl/appServices';
 import { findOrgNamesByIds } from '@/bypassAcl/workspace/api';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ClawAgentLookupError } from '@/services/clawAgentService';
@@ -120,10 +119,8 @@ export const promoteApp = controller(api.appManagement.promote, { checks: xyneAp
     if (!workspace?.orgId || workspace.orgId !== app.orgId) {
       throw new ContractError(403, { error: 'You can only promote apps owned by your organization', code: 'FORBIDDEN' });
     }
-    // Promotion is authorised by org ownership above, not by who created the app: the app row
-    // carries its creating workspace's id, which for a sibling workspace in the same org is not
-    // the caller's. Both checks that matter (XYNE-APPS admin, same owning org) have run above.
-    return await promoteAppToGlobal(appId);
+    // A plain update: the Apps ACL lets an XYNE-APPS admin write any app of their org.
+    return await repositories.apps.update(appId, { scope: 'GLOBAL' });
   } catch (error) {
     throw internal(error, 'Error promoting app:');
   }
