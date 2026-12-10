@@ -275,7 +275,7 @@ export const internalDeskReportCallback = controller(api.internal.deskReportCall
 );
 
 /** POST /internal/desk-canvas/callback/:canvasId: Claw's desk thread canvas result. */
-export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, options, async ({ params, body }) =>
+export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, body }) =>
   handleDeskThreadCanvasCallback(params, body),
 );
 
