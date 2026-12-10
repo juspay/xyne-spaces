@@ -93,7 +93,7 @@ import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/service
 import { tagGenerationPipeline } from '@/tags/pipeline';
 import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { buildDraftEmailClawTask, buildOpeningDraftEmailClawTask } from '@/agents/xyne-ai/prompts/draft';
-import { runClawAgent } from '@/services/clawAgentService';
+import { runScopedClawAgent } from '@/services/clawAgentService';
 import { convert as htmlToText } from 'html-to-text';
 import type { UserInfo as AgentUserInfo } from '@/agents/xyne-ai/tools/types';
 import { computeSlaDueDates } from '@/utils/slaCalculator';
@@ -805,15 +805,32 @@ export class EmailService {
             conversationId,
           });
       const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
-      const { dispatched } = await runClawAgent({
+      // Same dispatch as the desk report: resolved from the workspace's own roster (an unscoped
+      // slug lookup can pick another org's same-named agent) and run by claw-auth as the agent's
+      // own run, so no person's passkey approval is needed for this background trigger.
+      const workspace = await this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { orgId: true },
+      });
+      const dispatched = await runScopedClawAgent({
+        identity: { userId: personaUserId, orgId: workspace?.orgId ?? undefined, workspaceId },
         agentSlug: effectiveAgentSlug,
         task: clawTask,
         userId: personaUserId,
         userName: userInfo.userName,
+        userEmail: userInfo.userEmail,
         conversationId,
         channelId,
         workspaceId,
-        resultForwardUrl: callbackUrl,
+        callbackUrl,
+      }).then(() => true, (err: unknown) => {
+        logger.warn('[AutoDraft] dispatch failed', {
+          mode: 'autodraft',
+          ticketId,
+          agentSlug: effectiveAgentSlug,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return false;
       });
       if (!dispatched) {
         logger.warn('[AutoDraft] no installed-app webhook for agent — skipping', {
