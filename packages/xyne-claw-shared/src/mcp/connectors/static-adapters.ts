@@ -41,6 +41,7 @@ import { notionRemoteAdapter } from "./adapters/notion-remote.js";
 import { sentryRemoteAdapter } from "./adapters/sentry-remote.js";
 import { mixpanelRemoteAdapter } from "./adapters/mixpanel-remote.js";
 import { firefliesRemoteAdapter } from "./adapters/fireflies-remote.js";
+import { flooAdapter } from "./adapters/floo.js";
 import { atlassianRemoteAdapter } from "./adapters/atlassian-remote.js";
 import { googleAdapter } from "./adapters/google.js";
 import { microsoftAdapter } from "./adapters/microsoft.js";
@@ -110,6 +111,7 @@ export const STATIC_ADAPTERS: Record<string, McpAdapter> = {
   "sentry-remote": sentryRemoteAdapter,
   "mixpanel-remote": mixpanelRemoteAdapter,
   "fireflies-remote": firefliesRemoteAdapter,
+  floo: flooAdapter,
   "atlassian-remote": atlassianRemoteAdapter,
   sentry: sentryAdapter,
   "sentry-mcp": sentryAdapter,
