@@ -17,7 +17,7 @@ import { useChannelDisplayName } from '../../../hooks/useChannelDisplayName';
 import { getTargetUserIdForCall } from '../ConversationHeader/ConversationHeader.utils';
 import { isOneToOneDMChannel, isGroupDMChannel } from '../ChatDirectory/ChatDirectory.utils';
 import Button from '../../ui/Button';
-import * as Tabs from '@radix-ui/react-tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../../utils/classNames';
 import { useChannelBoards } from '../../../hooks/useChannelBoards';
 import Input from '../../ui/Input';
@@ -283,13 +283,6 @@ const Info = ({
     'flex items-center flex-col gap-y-2 border border-border p-[12px] min-w-[98px] rounded-[10px] cursor-pointer flex-1 text-muted-foreground';
 
   // Pill-style tab trigger, matching the ConversationHeader channel tabs.
-  const tabTriggerClass = (value: ChannelTab): string =>
-    cn(
-      'flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg text-sm font-medium tracking-[-0.28px] transition-colors duration-100 cursor-pointer whitespace-nowrap',
-      activeTab === value
-        ? 'bg-muted text-foreground'
-        : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-    );
 
   return (
     <div
@@ -434,57 +427,57 @@ const Info = ({
           </button>
         )}
       </div>
-      <Tabs.Root
+      <Tabs
         value={activeTab}
         onValueChange={value => setActiveTab(value as ChannelTab)}
+        animatePanels={false}
         className='flex-1 min-h-0 flex flex-col'
       >
-        <Tabs.List className='flex items-center justify-start gap-0.5 px-4 py-2 shrink-0 overflow-x-auto no-scrollbar'>
-          <Tabs.Trigger value='about' className={tabTriggerClass('about')}>
-            About
-          </Tabs.Trigger>
-          {!isDM && (
-            <Tabs.Trigger
-              value='members'
-              data-testid='channel-info-members-tab'
-              className={tabTriggerClass('members')}
-            >
-              Members {humanMemberCount}
-            </Tabs.Trigger>
-          )}
-          {!isDM && (
-            <Tabs.Trigger value='agents-apps' className={tabTriggerClass('agents-apps')}>
-              Agents & Apps {agentAppCount}
-            </Tabs.Trigger>
-          )}
-          {isParticipant && !isSelfDM && (isDM || isGroupDM || !!channelUserStatus) && (
-            <Tabs.Trigger value='notifications' className={tabTriggerClass('notifications')}>
-              Notifications
-            </Tabs.Trigger>
-          )}
+        <div className='shrink-0 px-4 py-2'>
+          <TabsList aria-label='Channel info'>
+            <TabsTrigger value='about' className='flex-none'>
+              About
+            </TabsTrigger>
+            {!isDM && (
+              <TabsTrigger
+                value='members'
+                data-testid='channel-info-members-tab'
+                className='flex-none'
+              >
+                Members {humanMemberCount}
+              </TabsTrigger>
+            )}
+            {!isDM && (
+              <TabsTrigger value='agents-apps' className='flex-none'>
+                Agents & Apps {agentAppCount}
+              </TabsTrigger>
+            )}
+            {isParticipant && !isSelfDM && (isDM || isGroupDM || !!channelUserStatus) && (
+              <TabsTrigger value='notifications' className='flex-none'>
+                Notifications
+              </TabsTrigger>
+            )}
+            {isDefaultChannel && (
+              <TabsTrigger value='settings' className='flex-none'>
+                Settings
+              </TabsTrigger>
+            )}
+            {/* Disabled (LLM) */}
+            {/*
           {isDefaultChannel && (
-            <Tabs.Trigger value='settings' className={tabTriggerClass('settings')}>
-              Settings
-            </Tabs.Trigger>
-          )}
-          {/* Disabled (LLM) */}
-          {/*
-          {isDefaultChannel && (
-            <Tabs.Trigger value='ai-features' className={tabTriggerClass('ai-features')}>
+            <TabsTrigger value='ai-features' className='flex-none'>
               AI Preference
-            </Tabs.Trigger>
+            </TabsTrigger>
           )}
           */}
-          {canManageScheduledMessages && (
-            <Tabs.Trigger
-              value='scheduled-messages'
-              className={tabTriggerClass('scheduled-messages')}
-            >
-              Scheduled Messages
-            </Tabs.Trigger>
-          )}
-        </Tabs.List>
-        <Tabs.Content
+            {canManageScheduledMessages && (
+              <TabsTrigger value='scheduled-messages' className='flex-none'>
+                Scheduled Messages
+              </TabsTrigger>
+            )}
+          </TabsList>
+        </div>
+        <TabsContent
           value='about'
           className='outline-hidden flex-1 min-h-0 rounded-b-lg overflow-hidden'
         >
@@ -497,9 +490,9 @@ const Info = ({
             isDM={isDM}
             dmUserId={targetUserId}
           />
-        </Tabs.Content>
+        </TabsContent>
         {!isDM && (
-          <Tabs.Content
+          <TabsContent
             value='members'
             className='outline-hidden flex-1 min-h-0 rounded-b-lg overflow-hidden'
           >
@@ -511,10 +504,10 @@ const Info = ({
               allParticipants={participants}
               appParticipants={appParticipantsForCount}
             />
-          </Tabs.Content>
+          </TabsContent>
         )}
         {!isDM && (
-          <Tabs.Content
+          <TabsContent
             value='agents-apps'
             className='outline-hidden flex-1 min-h-0 rounded-b-lg overflow-hidden'
           >
@@ -526,10 +519,10 @@ const Info = ({
               allParticipants={participants}
               appParticipants={appParticipantsForCount}
             />
-          </Tabs.Content>
+          </TabsContent>
         )}
         {isDefaultChannel && (
-          <Tabs.Content value='settings' className='outline-hidden flex-1 min-h-0 overflow-y-auto'>
+          <TabsContent value='settings' className='outline-hidden flex-1 min-h-0 overflow-y-auto'>
             <ChannelSettings
               channel={channel}
               isAdmin={currentUserParticipant?.role === ChannelRole.ADMIN}
@@ -537,12 +530,12 @@ const Info = ({
               previousChannelId={previousChannelId}
               {...(onClose && { onClose })}
             />
-          </Tabs.Content>
+          </TabsContent>
         )}
         {/* Disabled (LLM) */}
         {
           // {isDefaultChannel && (
-          //   <Tabs.Content value='ai-features' className='outline-hidden flex-1 min-h-0 overflow-y-auto'>
+          //   <TabsContent value='ai-features' className='outline-hidden flex-1 min-h-0 overflow-y-auto'>
           //     <div className='flex flex-col gap-3 p-4'>
           //       <div className='flex flex-col gap-0.5'>
           //         <div className='text-[15px] font-semibold text-foreground'>Call settings</div>
@@ -561,26 +554,26 @@ const Info = ({
           //         />
           //       </div>
           //     </div>
-          //   </Tabs.Content>
+          //   </TabsContent>
           // )}
         }
         {isParticipant && !isSelfDM && (isDM || isGroupDM || !!channelUserStatus) && (
-          <Tabs.Content
+          <TabsContent
             value='notifications'
             className='outline-hidden flex-1 min-h-0 overflow-y-auto'
           >
             <NotificationsTab channel={channel} isParticipant={isParticipant} />
-          </Tabs.Content>
+          </TabsContent>
         )}
         {canManageScheduledMessages && (
-          <Tabs.Content
+          <TabsContent
             value='scheduled-messages'
             className='outline-hidden flex-1 min-h-0 overflow-hidden'
           >
             <ScheduledMessagesTab channelId={channel.id} />
-          </Tabs.Content>
+          </TabsContent>
         )}
-      </Tabs.Root>
+      </Tabs>
 
       <AddPeopleDialog
         channelId={channel.id}

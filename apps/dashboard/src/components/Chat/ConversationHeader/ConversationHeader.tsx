@@ -23,7 +23,7 @@ import {
 import CompactActionsMenu, { ActionMenuItem } from '../../ui/CompactActionsMenu';
 import { useChannelDisplayName } from '../../../hooks/useChannelDisplayName';
 import Dialog from '../../ui/Dialog';
-import * as Tabs from '@radix-ui/react-tabs';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../../utils/classNames';
 import { ShortcutTooltip } from '../../ui/ShortcutTooltip';
 import { mutators } from '../../../zero/mutators';
@@ -83,7 +83,6 @@ import { channelTrackingMetadata } from '../../../services/Analytics/channelTrac
 
 interface ChannelTabTriggerProps {
   tab: ConversationTabListType;
-  isActive: boolean;
   keyShortcuts?: string;
   globeAsControl?: boolean;
   onSelect: (tab: string, e?: React.MouseEvent) => void;
@@ -92,45 +91,36 @@ interface ChannelTabTriggerProps {
 /** One tab button, identical whether or not the strip can be edited. */
 const ChannelTabTrigger = ({
   tab,
-  isActive,
   keyShortcuts,
   globeAsControl = false,
   onSelect,
 }: ChannelTabTriggerProps): JSX.Element => {
   const trigger = (
-    <Tabs.Trigger value={tab.value} aria-description={tab.description} asChild>
-      <button
-        data-tab-face=''
-        aria-keyshortcuts={keyShortcuts}
-        data-testid={`channel-tab-${tab.value}`}
-        data-track-category='CHANNELS'
-        data-track-name='SWITCH_TAB'
-        data-track-metadata={JSON.stringify({ tabValue: tab.value })}
-        onClick={e => onSelect(tab.value || '', e)}
-        className={cn(
-          'flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors duration-100 cursor-pointer',
-          globeAsControl && 'pr-[30px]',
-          isActive
-            ? 'bg-muted text-foreground'
-            : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-        )}
-      >
-        <span data-tab-glyph='' className='shrink-0'>
-          {cloneElement(tab.icon, { color: 'currentColor' } as { color: string })}
-        </span>
-        <span data-tab-text='' className={cn('text-sm font-medium tracking-[-0.28px]')}>
-          {tab.label}
-        </span>
-        {tab.published && !globeAsControl && (
-          <Globe
-            data-tab-badge=''
-            size={12}
-            className='shrink-0 text-muted-foreground'
-            aria-label='Published to this channel'
-          />
-        )}
-      </button>
-    </Tabs.Trigger>
+    <TabsTrigger
+      value={tab.value}
+      aria-description={tab.description}
+      data-tab-face=''
+      aria-keyshortcuts={keyShortcuts}
+      data-testid={`channel-tab-${tab.value}`}
+      data-track-category='CHANNELS'
+      data-track-name='SWITCH_TAB'
+      data-track-metadata={JSON.stringify({ tabValue: tab.value })}
+      onClick={e => onSelect(tab.value || '', e)}
+      className={cn('flex-none', globeAsControl && 'pr-[30px]')}
+    >
+      <span data-tab-glyph='' data-icon='inline-start' className='inline-flex shrink-0'>
+        {cloneElement(tab.icon, { color: 'currentColor' } as { color: string })}
+      </span>
+      <span data-tab-text=''>{tab.label}</span>
+      {tab.published && !globeAsControl && (
+        <Globe
+          data-tab-badge=''
+          size={12}
+          className='shrink-0 text-muted-foreground'
+          aria-label='Published to this channel'
+        />
+      )}
+    </TabsTrigger>
   );
 
   return tab.value !== 'canvas' ? (
@@ -759,12 +749,8 @@ const ConversationHeader = ({
           )}
         </div>
       </div>
-      <Tabs.Root value={activeTab || 'chat'}>
-        <Tabs.List
-          ref={tabDrag.listRef}
-          className='relative flex items-center justify-start gap-0.5 px-0.5 overflow-x-auto no-scrollbar'
-          style={APP_NO_DRAG_STYLE}
-        >
+      <Tabs value={activeTab || 'chat'}>
+        <TabsList ref={tabDrag.listRef} aria-label='Channel tabs' style={APP_NO_DRAG_STYLE}>
           {channelTabs?.map(tab => (
             <span
               key={tab.value}
@@ -782,7 +768,6 @@ const ConversationHeader = ({
               {tabsStore && <span data-bar-socket aria-hidden className={TAB_SOCKET_CLASS} />}
               <ChannelTabTrigger
                 tab={tab}
-                isActive={activeTab === tab.value}
                 {...(tabsStore && {
                   keyShortcuts: tabsStore.locked.includes(tab.value)
                     ? 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight'
@@ -819,8 +804,8 @@ const ConversationHeader = ({
               />
             </>
           )}
-        </Tabs.List>
-      </Tabs.Root>
+        </TabsList>
+      </Tabs>
       {tabDrag.layer}
 
       <Dialog

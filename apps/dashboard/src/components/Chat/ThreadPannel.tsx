@@ -66,7 +66,7 @@ import { useChannelSubscription } from '../../hooks/useChannelSubscription';
 import { insertDateSeparatorsForThreadMessages } from '../../utils/chatUtils';
 import { htmlToPlainText } from '../../utils/sanitizer';
 import { QueryResultType } from '@rocicorp/zero';
-import * as Tabs from '@radix-ui/react-tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../utils/classNames';
 import JoinChannel from './JoinChannel/JoinChannel';
 import { BotBubble } from './BotBubble';
@@ -1202,111 +1202,85 @@ export const ThreadMessages = ({
       >
         {/* Drag and Drop Overlay */}
         <DragAndDropOverlay isVisible={isDragging} />
-        <Tabs.Root
+        <Tabs
           value={underTicketActiveTab}
           onValueChange={value => setUnderTicketActiveTab(value as UnderTicketTabType)}
+          animatePanels={false}
           className='flex-1 flex flex-col h-full overflow-hidden'
         >
           {/* Tab Header */}
           {!hideTabBar && (
             <div className='w-full pl-2 pr-3 py-3 bg-background'>
-              <div>
-                <Tabs.List className='flex items-center justify-between'>
-                  <div className='flex items-center gap-0.5 px-0.5'>
-                    {/* Replies Tab */}
-                    <Tabs.Trigger asChild value='replies'>
-                      <button
-                        className={cn(
-                          'flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg whitespace-nowrap transition-colors duration-100 cursor-pointer',
-                          underTicketActiveTab === 'replies'
-                            ? 'bg-muted text-foreground'
-                            : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                        )}
-                      >
-                        <span className='shrink-0'>
-                          <ChatDefault size={14} />
-                        </span>
-                        <span className='text-sm font-medium tracking-[-0.28px]'>Messages</span>
-                      </button>
-                    </Tabs.Trigger>
+              <div className='flex items-center justify-between gap-2'>
+                <TabsList aria-label='Thread' className='min-w-0'>
+                  {/* Replies Tab */}
+                  <TabsTrigger value='replies' className='flex-none'>
+                    <ChatDefault size={14} data-icon='inline-start' />
+                    Messages
+                  </TabsTrigger>
 
-                    {/* RCA Tab */}
-                    {isFixTicket && (
-                      <Tabs.Trigger asChild value='rca'>
-                        <button
-                          className={cn(
-                            'flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg whitespace-nowrap transition-colors duration-100 cursor-pointer',
-                            underTicketActiveTab === 'rca'
-                              ? 'bg-muted text-foreground'
-                              : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                          )}
-                        >
-                          <span className='shrink-0'>
-                            <ClipboardCheckIcon size={14} />
-                          </span>
-                          <span className='text-sm font-medium tracking-[-0.28px]'>RCA</span>
-                        </button>
-                      </Tabs.Trigger>
-                    )}
-                  </div>
-                  <div className='flex items-center gap-2'>
-                    {!isDmReadOnly && (
-                      <>
-                        {/* Subscription Button */}
-                        {derivedConversationId && (
-                          <Tooltip content='Toggle notification subscription'>
-                            <div className='flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-muted'>
-                              <ConversationSubscription
-                                conversationId={derivedConversationId}
-                                {...(conversation && { conversation })}
-                                variant='icon-only'
-                                className='flex items-center justify-center'
-                              />
-                            </div>
-                          </Tooltip>
-                        )}
-                        {/* Initiate Call Button */}
-                        {derivedConversationId && (
-                          <ThreadCallButton
-                            onStartCall={handleInitiateCall}
-                            onScheduleCall={() => setIsScheduleCallModalOpen(true)}
-                            hasActiveCall={hasActiveCallForConversation}
-                            trackCategory='THREAD_PANEL'
-                            trackName='INITIATE_CALL_FROM_THREAD'
-                            trackMetadata={{
-                              channelId: channel?.id,
-                              conversationId: derivedConversationId,
-                            }}
-                          />
-                        )}
-                        {/* Start Recording (Take Notes) Button */}
-                        {derivedConversationId && (
-                          <ThreadRecordingButton
-                            onStartRecording={handleStartRecordingFromThread}
-                            hasActiveRecording={
-                              recordingStatus !== 'idle' && recordingStatus !== 'error'
-                            }
-                            trackCategory='THREAD_PANEL'
-                            trackName='START_RECORDING_FROM_THREAD'
-                            trackMetadata={{
-                              channelId: channel?.id,
-                              conversationId: derivedConversationId,
-                            }}
-                          />
-                        )}
-                      </>
-                    )}
-                  </div>
-                </Tabs.List>
+                  {/* RCA Tab */}
+                  {isFixTicket && (
+                    <TabsTrigger value='rca' className='flex-none'>
+                      <ClipboardCheckIcon size={14} data-icon='inline-start' />
+                      RCA
+                    </TabsTrigger>
+                  )}
+                </TabsList>
+                <div className='flex items-center gap-2'>
+                  {!isDmReadOnly && (
+                    <>
+                      {/* Subscription Button */}
+                      {derivedConversationId && (
+                        <Tooltip content='Toggle notification subscription'>
+                          <div className='flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-muted'>
+                            <ConversationSubscription
+                              conversationId={derivedConversationId}
+                              {...(conversation && { conversation })}
+                              variant='icon-only'
+                              className='flex items-center justify-center'
+                            />
+                          </div>
+                        </Tooltip>
+                      )}
+                      {/* Initiate Call Button */}
+                      {derivedConversationId && (
+                        <ThreadCallButton
+                          onStartCall={handleInitiateCall}
+                          onScheduleCall={() => setIsScheduleCallModalOpen(true)}
+                          hasActiveCall={hasActiveCallForConversation}
+                          trackCategory='THREAD_PANEL'
+                          trackName='INITIATE_CALL_FROM_THREAD'
+                          trackMetadata={{
+                            channelId: channel?.id,
+                            conversationId: derivedConversationId,
+                          }}
+                        />
+                      )}
+                      {/* Start Recording (Take Notes) Button */}
+                      {derivedConversationId && (
+                        <ThreadRecordingButton
+                          onStartRecording={handleStartRecordingFromThread}
+                          hasActiveRecording={
+                            recordingStatus !== 'idle' && recordingStatus !== 'error'
+                          }
+                          trackCategory='THREAD_PANEL'
+                          trackName='START_RECORDING_FROM_THREAD'
+                          trackMetadata={{
+                            channelId: channel?.id,
+                            conversationId: derivedConversationId,
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           )}
 
           {/* Replies Tab Content */}
-          <Tabs.Content
-            value='replies'
-            className='flex-1 flex flex-col overflow-hidden data-[state=inactive]:hidden'
-          >
+          <TabsContent value='replies' className='flex-1 flex flex-col overflow-hidden'>
             <ThreadList
               inspectedTag={inspectedTag}
               channelId={derivedChannelId || ''}
@@ -1348,14 +1322,11 @@ export const ThreadMessages = ({
                 {...(channel?.name && { channelTitle: channel.name })}
               />
             )}
-          </Tabs.Content>
+          </TabsContent>
 
           {/* RCA Tab Content */}
           {isFixTicket && (
-            <Tabs.Content
-              value='rca'
-              className='flex-1 overflow-hidden bg-background data-[state=inactive]:hidden'
-            >
+            <TabsContent value='rca' className='flex-1 overflow-hidden bg-background'>
               {derivedTicketId ? (
                 <RCAPanelView ticketId={derivedTicketId} />
               ) : (
@@ -1364,9 +1335,9 @@ export const ThreadMessages = ({
                   <p>Ticket ID not found</p>
                 </div>
               )}
-            </Tabs.Content>
+            </TabsContent>
           )}
-        </Tabs.Root>
+        </Tabs>
         {/* Call Participants Selection Modal */}
         {derivedConversationId && (
           <CallParticipantsSelectionModal
@@ -1867,15 +1838,16 @@ export const ThreadMessages = ({
             the same layout still carries Messages and Files. */}
         {!simpleView && (derivedTicketId || tabbedView) ? (
           /* Ticket Thread: Header with Tabs */
-          <Tabs.Root
+          <Tabs
             value={currentTab}
+            animatePanels={false}
             onValueChange={value => {
               setActiveTab(value as TabType);
               // Mirror it back, or re-opening the same tab from outside is a no-op.
               // Not on a desk ticket: the URL's tab belongs to the desk's own panel.
               if (deskView || !searchParams.has('selectedTab')) return;
               const next = new URLSearchParams(searchParams);
-              next.set('selectedTab', value);
+              next.set('selectedTab', String(value));
               setSearchParams(next, { replace: true });
             }}
             className='flex-1 flex flex-col h-full overflow-hidden'
@@ -1890,31 +1862,24 @@ export const ThreadMessages = ({
             <div className={cn('w-full pl-2 pr-3', hideHeader ? 'pb-1 pt-1.5' : 'py-3')}>
               <div className='relative flex justify-between w-full'>
                 {/* Tabs List */}
-                <div className='overflow-x-auto no-scrollbar'>
-                  <Tabs.List className='flex items-center justify-start gap-0.5 px-0.5'>
+                <div className='min-w-0'>
+                  <TabsList aria-label='Ticket thread'>
                     {tabs.map(tab => (
-                      <Tabs.Trigger asChild key={tab.value} value={tab.value}>
-                        <button
-                          className={cn(
-                            'flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg whitespace-nowrap transition-colors duration-100 cursor-pointer',
-                            currentTab === tab.value
-                              ? 'bg-muted text-foreground'
-                              : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                          )}
-                        >
-                          {tab.icon && <span className='shrink-0'>{tab.icon}</span>}
-                          <span className='text-sm font-medium tracking-[-0.28px]'>
-                            {tab.label}
+                      <TabsTrigger key={tab.value} value={tab.value} className='flex-none'>
+                        {tab.icon && (
+                          <span data-icon='inline-start' className='inline-flex shrink-0'>
+                            {tab.icon}
                           </span>
-                          {tab.count !== undefined && tab.count > 0 && (
-                            <span className='text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded-full'>
-                              {tab.count}
-                            </span>
-                          )}
-                        </button>
-                      </Tabs.Trigger>
+                        )}
+                        {tab.label}
+                        {tab.count !== undefined && tab.count > 0 && (
+                          <span className='text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded-full'>
+                            {tab.count}
+                          </span>
+                        )}
+                      </TabsTrigger>
                     ))}
-                  </Tabs.List>
+                  </TabsList>
                 </div>
                 {/* Action Buttons */}
                 <div className='flex items-center justify-end gap-1'>
@@ -1951,10 +1916,7 @@ export const ThreadMessages = ({
             </div>
 
             {/* Thread Tab Content */}
-            <Tabs.Content
-              value='thread'
-              className='flex-1 flex flex-col h-full overflow-hidden data-[state=inactive]:hidden'
-            >
+            <TabsContent value='thread' className='flex-1 flex flex-col h-full overflow-hidden'>
               {isMessagesLoaded && !conversation && !!derivedConversationId ? (
                 <div className='flex flex-col items-center justify-center flex-1 text-muted-foreground'>
                   <ChatDefault size={48} className='mb-2 opacity-40' />
@@ -2016,53 +1978,41 @@ export const ThreadMessages = ({
                   )}
                 </>
               )}
-            </Tabs.Content>
+            </TabsContent>
 
             {/* Details Tab Content */}
             {derivedTicketId && (
-              <Tabs.Content
-                value='details'
-                className='flex-1 min-h-0 bg-background overflow-hidden data-[state=inactive]:hidden'
-              >
+              <TabsContent value='details' className='flex-1 min-h-0 bg-background overflow-hidden'>
                 <TicketDetails ticketId={derivedTicketId} onFillRCA={() => setActiveTab('rca')} />
-              </Tabs.Content>
+              </TabsContent>
             )}
 
             {/* Relationships Tab Content */}
             {showRelationshipsTab && (
-              <Tabs.Content
+              <TabsContent
                 value='relationships'
-                className='flex-1 min-h-0 bg-background overflow-hidden data-[state=inactive]:hidden'
+                className='flex-1 min-h-0 bg-background overflow-hidden'
               >
                 <TicketDetails ticketId={derivedTicketId} relationshipsOnly />
-              </Tabs.Content>
+              </TabsContent>
             )}
 
             {/* RCA Tab Content */}
             {isFixTicket && (
-              <Tabs.Content
-                value='rca'
-                className='flex-1 overflow-hidden bg-background data-[state=inactive]:hidden'
-              >
+              <TabsContent value='rca' className='flex-1 overflow-hidden bg-background'>
                 <RCAPanelView ticketId={derivedTicketId} />
-              </Tabs.Content>
+              </TabsContent>
             )}
 
             {/* Release Tab Content */}
             {isReleaseDevTicket && (
-              <Tabs.Content
-                value='release'
-                className='flex-1 overflow-hidden bg-background data-[state=inactive]:hidden'
-              >
+              <TabsContent value='release' className='flex-1 overflow-hidden bg-background'>
                 <ReleasePanelView ticketId={derivedTicketId} />
-              </Tabs.Content>
+              </TabsContent>
             )}
 
             {/* Files Tab Content */}
-            <Tabs.Content
-              value='files'
-              className='flex-1 overflow-auto bg-background p-4 data-[state=inactive]:hidden'
-            >
+            <TabsContent value='files' className='flex-1 overflow-auto bg-background p-4'>
               {files.length === 0 ? (
                 <div className='flex flex-col items-center justify-center h-full text-muted-foreground'>
                   <FileText size={48} className='mb-2 text-muted-foreground' />
@@ -2081,8 +2031,8 @@ export const ThreadMessages = ({
                   ))}
                 </div>
               )}
-            </Tabs.Content>
-          </Tabs.Root>
+            </TabsContent>
+          </Tabs>
         ) : (
           /* Regular Thread or Simple View */
           <>

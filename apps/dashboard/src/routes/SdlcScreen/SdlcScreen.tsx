@@ -81,7 +81,8 @@ import { FolderDefault, PhoneDefault, TicketToken } from '@xyne/icons';
 import { IconPicker } from '../../components/AppIcon/IconPicker';
 import { AppIcon } from '../../components/AppIcon/AppIcon';
 import { TRACK_ICON_GROUPS } from './trackIcons';
-import * as TabsPrimitive from '@radix-ui/react-tabs';
+// Aliased: this file also uses the dashboard's own Tabs (add-item dialog)
+import { TabsList, TabsTrigger, Tabs as UiTabs } from '@xyne/ui/components/tabs';
 import { CreateTicketModal } from '../../components/Tickets/CreateTicketModal/CreateTicketModal';
 import { Dialog } from '../../components/ui/Dialog/Dialog';
 import Input from '../../components/ui/Input';
@@ -3412,31 +3413,27 @@ export default function SdlcScreen(): ReactElement {
 
   /** The track's tabs, drawn as a channel's are: an icon and a label, the open one filled. */
   const renderTrackTabs = (): ReactElement => (
-    <TabsPrimitive.Root
+    <UiTabs
       value={trackTab}
       onValueChange={value => {
         const tab = TRACK_TABS.find(item => item.value === value);
         if (tab) openTrackTab(tab.value);
       }}
-      activationMode='manual'
     >
-      <TabsPrimitive.List aria-label='Track' className='flex items-center gap-0.5'>
+      <TabsList aria-label='Track'>
         {TRACK_TABS.map(tab => (
-          <TabsPrimitive.Trigger
+          <TabsTrigger
             key={tab.value}
             value={tab.value}
-            className={cn(
-              'flex items-center justify-center gap-2 rounded-lg px-2.5 py-1.5 transition-colors duration-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-              trackTab === tab.value
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-            )}
+            className='flex-none'
             data-track-category='SdlcHub'
             data-track-name='TrackTabOpened'
             data-track-metadata={JSON.stringify({ tab: tab.value })}
           >
-            <span className='shrink-0'>{tab.icon}</span>
-            <span className='text-sm font-medium tracking-[-0.28px]'>{tab.label}</span>
+            <span data-icon='inline-start' className='inline-flex shrink-0'>
+              {tab.icon}
+            </span>
+            {tab.label}
             {/* Every call going on in the track, as its sidebar row counts them. */}
             {tab.value === 'calls' && selectedTrack && (
               <ActivityPill
@@ -3446,10 +3443,10 @@ export default function SdlcScreen(): ReactElement {
                 size='sm'
               />
             )}
-          </TabsPrimitive.Trigger>
+          </TabsTrigger>
         ))}
-      </TabsPrimitive.List>
-    </TabsPrimitive.Root>
+      </TabsList>
+    </UiTabs>
   );
 
   const renderTrack = (): ReactElement | null => {
