@@ -6,11 +6,15 @@ import type { DbCall } from '@/database/db';
 import {
   createMeetBotCarrier,
   findCalendarCopiesOfMeeting,
+  createMeetLinkCall,
   findCalendarMeetsStarting,
+  findLiveMeetBotCarrierForMeeting,
   findMeetBotCarrier,
   findMeetBotCarrierByExternalId,
+  findMeetLinkCalls,
   findOpenMeetBotCarriers,
   findXyneAutomaticUserId,
+  mirrorMeetBotOnLinkCalls,
   updateMeetBotCarrier,
   type MeetBotCalendarCall,
   type MeetOccurrence,
@@ -22,7 +26,6 @@ import {
   storeMeetTranscriptAsOwner,
 } from '@/bypassAcl/meetTranscriptServices';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
-import { meetCodeFrom } from '@/services/googleMeetApi';
 import { LIVEKIT_ROOM_MAX_PARTICIPANTS, livekitService } from '@/services/liveKitService';
 import type { TranscriptEntry } from '@/services/transcriptService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
@@ -104,6 +107,7 @@ const BOT_IDENTITY_PREFIX = 'meet-bot-';
 const DEFAULT_PARTICIPANT_NAME = 'Google Meet';
 const BOT_TOKEN_TTL = '1h';
 const BOT_REQUEST_TIMEOUT_MS = 15_000;
+const MEET_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
 const LIVE_CARRIER = [CallStatus.PENDING, CallStatus.ACTIVE];
 const isTerminal = (status: MeetBotStatus) => status === 'ended' || status === 'failed';
@@ -127,9 +131,30 @@ export function publicState(meetBot: MeetBotMetadata): MeetBotState {
 
 /** The meeting occurrence a calendar copy stands for, or null when it isn't a Google Meet the bot can join. */
 export function occurrenceOf(call: Pick<MeetBotCalendarCall, 'workspaceId' | 'roomLink' | 'startsAt'>): MeetOccurrence | null {
-  const meetCode = call.roomLink ? meetCodeFrom(call.roomLink) : null;
-  if (!meetCode || !call.startsAt || !call.workspaceId || !call.roomLink?.includes('meet.google.com/')) return null;
+  // A real https://meet.google.com/<code> link only (not any URL mentioning one).
+  const meetCode = call.roomLink ? meetCodeFromLink(call.roomLink) : null;
+  if (!meetCode || !call.startsAt || !call.workspaceId) return null;
   return { workspaceId: call.workspaceId, meetCode, startsAt: call.startsAt };
+}
+
+/**
+ * The meeting code of a Google Meet link someone pasted (`https://meet.google.com/abc-defg-hij`,
+ * with or without the scheme, query or a trailing slash) or of a bare code; null for anything
+ * else, so the bot is only ever sent to Google Meet.
+ */
+export function meetCodeFromLink(input: string): string | null {
+  const text = input.trim();
+  if (MEET_CODE.test(text.toLowerCase())) return text.toLowerCase();
+  let url: URL;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (url.hostname.toLowerCase() !== 'meet.google.com' || url.username || url.password || url.port) return null;
+  const code = url.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  return MEET_CODE.test(code) ? code : null;
 }
 
 /** When the meeting is over, for deciding whether the bot can still go. */
@@ -209,6 +234,13 @@ export function speakerName(name: string | null | undefined): string {
 
 // ── The service ──
 
+/** The meeting occurrence a carrier Call stands for. */
+function carrierOccurrence(carrier: DbCall): MeetOccurrence | null {
+  const meetBot = meetBotOf(carrier);
+  if (!meetBot || !carrier.workspaceId || !carrier.startsAt) return null;
+  return { workspaceId: carrier.workspaceId, meetCode: meetBot.meetCode, startsAt: carrier.startsAt };
+}
+
 function withMeetBot(call: Pick<DbCall, 'metadata'>, patch: Partial<MeetBotMetadata>): Prisma.InputJsonValue {
   const current = meetBotOf(call);
   return {
@@ -241,6 +273,55 @@ class MeetBotService {
     if (refusal) throw refusal;
     const carrier = await this.dispatch(occurrenceOf(calendarCall)!, calendarCall, { requestedBy: userId });
     return publicState(meetBotOf(carrier)!);
+  }
+
+  /**
+   * Sends the bot into a Google Meet by its link. The user gets a Call of their own for it
+   * (MEET_LINK), at the top of Calls with the bot's progress, where the transcript lands;
+   * when the bot is already on its way to or in that meeting, they join that session.
+   */
+  async sendToLink(
+    user: { id: string; workspaceId: string },
+    meetingUrl: string,
+    now = new Date(),
+  ): Promise<{ callId: string; externalId: string; joined: boolean; bot: MeetBotState }> {
+    this.assertEnabled();
+    const meetCode = meetCodeFromLink(meetingUrl);
+    if (!meetCode) throw new MeetBotError(400, 'not_a_google_meet', 'Paste a Google Meet link, like https://meet.google.com/abc-defg-hij');
+
+    // One at a time per meeting: two people pasting the same link at once get one bot.
+    const lock = await acquireLock(`lock:meet-bot:link:${user.workspaceId}:${meetCode}`, { ttlSeconds: 60, waitTimeoutMs: 20_000 });
+    if (!lock) throw new MeetBotError(409, 'busy', 'Xyne Automatic is already being sent to this meeting');
+    try {
+      return await this.sendToLinkLocked(user, meetCode, now);
+    } finally {
+      await releaseLock(lock);
+    }
+  }
+
+  private async sendToLinkLocked(
+    user: { id: string; workspaceId: string },
+    meetCode: string,
+    now: Date,
+  ): Promise<{ callId: string; externalId: string; joined: boolean; bot: MeetBotState }> {
+    const live = await findLiveMeetBotCarrierForMeeting(user.workspaceId, meetCode);
+    // Whole seconds: the occurrence is matched on startsAt exactly.
+    const startsAt = live?.startsAt ?? new Date(Math.floor(now.getTime() / 1000) * 1000);
+    const occurrence: MeetOccurrence = { workspaceId: user.workspaceId, meetCode, startsAt };
+    const liveBot = live ? meetBotOf(live) : null;
+    const own = live ? (await findMeetLinkCalls(occurrence)).find((call) => call.createdByUserId === user.id) : undefined;
+    const call =
+      own ??
+      (await createMeetLinkCall({
+        userId: user.id,
+        workspaceId: user.workspaceId,
+        meetCode,
+        startsAt,
+        meetBot: { meetCode, status: liveBot?.status ?? 'requested', reason: null, updatedAt: now.toISOString() },
+      }));
+    logger.info('[MEET-BOT] link_send_requested', { callId: call.externalId, meetCode, joinsLive: !!live, userId: user.id });
+    const carrier = await this.dispatch(occurrence, call, { requestedBy: user.id });
+    return { callId: call.id, externalId: call.externalId, joined: !!live, bot: publicState(meetBotOf(carrier)!) };
   }
 
   /** Asks the bot to leave the meeting of the user's own calendar Call. */
@@ -426,10 +507,20 @@ class MeetBotService {
       await this.finish(carrier, event.status, event.reason ?? null, event.message ?? null);
       return;
     }
-    await updateMeetBotCarrier(
+    const updated = await updateMeetBotCarrier(
       carrier.id,
       { metadata: withMeetBot(carrier, { status: event.status, reason: event.reason ?? null, message: event.message ?? null }) },
       LIVE_CARRIER,
+    );
+    if (updated) await this.mirrorOnLinkCalls(carrier, { status: event.status, reason: event.reason ?? null });
+  }
+
+  /** The bot's progress on the Calls of people who sent it by link; never fails the caller. */
+  private async mirrorOnLinkCalls(carrier: DbCall, meetBot: { status: MeetBotStatus; reason: string | null }): Promise<void> {
+    const occurrence = carrierOccurrence(carrier);
+    if (!occurrence) return;
+    await mirrorMeetBotOnLinkCalls(occurrence, meetBot).catch((error) =>
+      logger.error('[MEET-BOT] link_calls_update_failed', { callId: carrier.externalId, error }),
     );
   }
 
@@ -494,6 +585,7 @@ class MeetBotService {
   private async finish(carrier: DbCall, status: 'ended' | 'failed', reason: string | null, message: string | null = null): Promise<void> {
     const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
     const updated = await updateMeetBotCarrier(latest.id, { metadata: withMeetBot(latest, { status, reason, message }) });
+    await this.mirrorOnLinkCalls(latest, { status, reason });
     if (meetBotOf(latest)?.roomCreated) {
       try {
         await livekitService.deleteRoom(latest.externalId);
@@ -519,21 +611,23 @@ class MeetBotService {
    */
   async deliverTranscript(carrier: DbCall, entries: TranscriptEntry[]): Promise<void> {
     const meetBot = meetBotOf(carrier);
-    const occurrence = meetBot && carrier.workspaceId && carrier.startsAt
-      ? { workspaceId: carrier.workspaceId, meetCode: meetBot.meetCode, startsAt: carrier.startsAt }
-      : null;
+    const occurrence = carrierOccurrence(carrier);
     if (!meetBot || !occurrence) {
       logger.error('[MEET-BOT] deliver_skipped', { callId: carrier.externalId, reason: 'not_a_carrier' });
       return;
     }
     const copies = await findCalendarCopiesOfMeeting(occurrence);
     const optedIn = await findMeetTranscriptUserIds(copies.map((copy) => copy.createdByUserId));
-    const recipients = copies.filter((copy) => optedIn.has(copy.createdByUserId) || meetBot.requestedBy.includes(copy.createdByUserId));
+    const recipients = [
+      ...copies.filter((copy) => optedIn.has(copy.createdByUserId) || meetBot.requestedBy.includes(copy.createdByUserId)),
+      // Everyone who sent the bot by link has a Call of their own for the meeting.
+      ...(await findMeetLinkCalls(occurrence)),
+    ];
     logger.info('[MEET-BOT] transcript_delivering', {
       callId: carrier.externalId,
       entries: entries.length,
       recipients: recipients.length,
-      copies: copies.length,
+      calendarCopies: copies.length,
     });
     for (const copy of recipients) {
       try {

@@ -84,4 +84,23 @@ export const calendarSync = route('/sync', {
     params: z.object({ callId: z.string().uuid() }),
     response: z.object({ success: z.literal(true), bot: meetBotState }),
   },
+  /**
+   * Sends the bot into a Google Meet by its link, for a meeting that isn't on the caller's
+   * calendar. The caller gets a calendar Call for it (`callId`, usable with the routes above),
+   * where the transcript lands; when the bot is already in that meeting it is reused.
+   */
+  sendMeetBotToLink: {
+    method: 'POST',
+    path: '/meet-bot/link',
+    body: z.object({ meetingUrl: z.string().trim().min(1).max(512) }),
+    response: z.object({
+      success: z.literal(true),
+      callId: z.string().uuid(),
+      /** For the call's detail page: /calls/<externalId>/detail. */
+      externalId: z.string(),
+      /** True when the bot was already in this meeting and the user joined that session. */
+      joined: z.boolean(),
+      bot: meetBotState,
+    }),
+  },
 });

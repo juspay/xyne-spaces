@@ -11,12 +11,16 @@ jest.mock('@/config/env', () => ({
 }));
 jest.mock('@/bypassAcl/meetBotServices', () => ({
   createMeetBotCarrier: jest.fn(),
+  createMeetLinkCall: jest.fn(),
   findCalendarCopiesOfMeeting: jest.fn(),
   findCalendarMeetsStarting: jest.fn(),
+  findLiveMeetBotCarrierForMeeting: jest.fn(),
   findMeetBotCarrier: jest.fn(),
   findMeetBotCarrierByExternalId: jest.fn(),
+  findMeetLinkCalls: jest.fn(),
   findOpenMeetBotCarriers: jest.fn(),
   findXyneAutomaticUserId: jest.fn(),
+  mirrorMeetBotOnLinkCalls: jest.fn(),
   updateMeetBotCarrier: jest.fn(),
 }));
 jest.mock('@/bypassAcl/meetTranscriptServices', () => ({
@@ -44,12 +48,16 @@ jest.mock('@/utils/distributedLock', () => ({
 
 import {
   createMeetBotCarrier,
+  createMeetLinkCall,
   findCalendarCopiesOfMeeting,
   findCalendarMeetsStarting,
+  findLiveMeetBotCarrierForMeeting,
   findMeetBotCarrier,
   findMeetBotCarrierByExternalId,
+  findMeetLinkCalls,
   findOpenMeetBotCarriers,
   findXyneAutomaticUserId,
+  mirrorMeetBotOnLinkCalls,
   updateMeetBotCarrier,
   type MeetBotCalendarCall,
 } from '@/bypassAcl/meetBotServices';
@@ -69,6 +77,7 @@ import {
   isAutoJoinCandidate,
   manualSendRefusal,
   meetBotService,
+  meetCodeFromLink,
   occurrenceOf,
   speakerName,
   tokenMatches,
@@ -126,6 +135,8 @@ global.fetch = fetchMock as unknown as typeof fetch;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  (findMeetLinkCalls as jest.Mock).mockResolvedValue([]);
+  (mirrorMeetBotOnLinkCalls as jest.Mock).mockResolvedValue(undefined);
   (updateMeetBotCarrier as jest.Mock).mockImplementation(async (id: string, data: { metadata?: unknown }) => ({
     ...carrier('PENDING'),
     id,
@@ -249,6 +260,73 @@ describe('sending the bot', () => {
   });
 });
 
+describe('sending the bot to a link', () => {
+  it.each([
+    ['https://meet.google.com/abc-defg-hij', 'abc-defg-hij'],
+    ['https://meet.google.com/ABC-DEFG-HIJ?authuser=1&hs=122', 'abc-defg-hij'],
+    ['meet.google.com/abc-defg-hij/', 'abc-defg-hij'],
+    ['  abc-defg-hij  ', 'abc-defg-hij'],
+  ])('reads the meeting code of %s', (input, code) => {
+    expect(meetCodeFromLink(input)).toBe(code);
+  });
+
+  it.each([
+    'https://evil.example/meet.google.com/abc-defg-hij',
+    'https://meet.google.com.evil.example/abc-defg-hij',
+    'https://user@meet.google.com/abc-defg-hij',
+    'https://meet.google.com:8443/abc-defg-hij',
+    'javascript://meet.google.com/abc-defg-hij',
+    'https://meet.google.com/lookup/abc-defg-hij',
+    'https://zoom.us/j/123456789',
+    'not a link',
+  ])('refuses %s', (input) => {
+    expect(meetCodeFromLink(input)).toBeNull();
+  });
+
+  it("makes the user's own call for the meeting, listed with the bot's progress, and sends the bot", async () => {
+    (findLiveMeetBotCarrierForMeeting as jest.Mock).mockResolvedValue(null);
+    (createMeetLinkCall as jest.Mock).mockImplementation(async (data) =>
+      calendarCall({ id: 'link-call', externalId: 'link-room', createdByUserId: data.userId, startsAt: data.startsAt, endsAt: null }),
+    );
+    (findMeetBotCarrier as jest.Mock).mockResolvedValue(null);
+    (findXyneAutomaticUserId as jest.Mock).mockResolvedValue('bot-user');
+    (createMeetBotCarrier as jest.Mock).mockImplementation(async (data) => ({ ...data, status: 'PENDING' }));
+    fetchMock.mockResolvedValue(new Response('{}', { status: 202 }));
+
+    const result = await meetBotService.sendToLink({ id: 'u1', workspaceId: 'w1' }, 'https://meet.google.com/abc-defg-hij', NOW);
+
+    expect(result).toMatchObject({ callId: 'link-call', externalId: 'link-room', joined: false, bot: { status: 'requested' } });
+    expect(createMeetLinkCall).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'u1', workspaceId: 'w1', meetCode: 'abc-defg-hij', meetBot: expect.objectContaining({ status: 'requested' }) }),
+    );
+    const created = (createMeetBotCarrier as jest.Mock).mock.calls[0][0];
+    expect(created.metadata.meetBot.requestedBy).toEqual(['u1']);
+    expect(created.startsAt).toEqual((createMeetLinkCall as jest.Mock).mock.calls[0][0].startsAt);
+  });
+
+  it('joins the bot already in that meeting, reusing the call the user has for it', async () => {
+    const live = carrier('ACTIVE', { status: 'in_call', requestedBy: ['u9'] });
+    (findLiveMeetBotCarrierForMeeting as jest.Mock).mockResolvedValue(live);
+    (findMeetLinkCalls as jest.Mock).mockResolvedValue([calendarCall({ id: 'mine', createdByUserId: 'u1', startsAt: live.startsAt })]);
+    (findMeetBotCarrier as jest.Mock).mockResolvedValue(live);
+
+    const result = await meetBotService.sendToLink({ id: 'u1', workspaceId: 'w1' }, 'abc-defg-hij', NOW);
+
+    expect(result).toMatchObject({ callId: 'mine', joined: true });
+    expect(createMeetLinkCall).not.toHaveBeenCalled();
+    expect(createMeetBotCarrier).not.toHaveBeenCalled();
+    expect((updateMeetBotCarrier as jest.Mock).mock.calls[0][1].metadata.meetBot.requestedBy).toEqual(['u9', 'u1']);
+  });
+
+  it('refuses a link that is not a Google Meet', async () => {
+    await expect(meetBotService.sendToLink({ id: 'u1', workspaceId: 'w1' }, 'https://zoom.us/j/1', NOW)).rejects.toMatchObject({
+      status: 400,
+      code: 'not_a_google_meet',
+    });
+    expect(createMeetLinkCall).not.toHaveBeenCalled();
+  });
+});
+
 describe("the bot's callbacks", () => {
   it('accepts only the bot key together with that session token', async () => {
     (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(carrier('PENDING'));
@@ -298,6 +376,15 @@ describe("the bot's callbacks", () => {
     expect((updateMeetBotCarrier as jest.Mock).mock.calls[1][1]).toMatchObject({ status: 'CANCELLED' });
   });
 
+  it("shows the bot's progress on the calls of people who sent it by link", async () => {
+    const bot = carrier('PENDING', { status: 'joining' });
+    await meetBotService.reportStatus(bot, { status: 'waiting_room' });
+    expect(mirrorMeetBotOnLinkCalls).toHaveBeenCalledWith(
+      { workspaceId: bot.workspaceId, meetCode: 'abc-defg-hij', startsAt: bot.startsAt },
+      { status: 'waiting_room', reason: null },
+    );
+  });
+
   it('ignores reports after the session is over', async () => {
     await meetBotService.reportStatus(carrier('ENDED', { status: 'ended' }), { status: 'in_call' });
     expect(updateMeetBotCarrier).not.toHaveBeenCalled();
@@ -321,6 +408,20 @@ describe('delivering the transcript', () => {
 
     expect((storeMeetTranscriptAsOwner as jest.Mock).mock.calls.map(([call]) => call.id)).toEqual(['a', 'c']);
     expect((processMeetTranscriptAsOwner as jest.Mock).mock.calls.map(([call]) => call.id)).toEqual(['a', 'c']);
+  });
+
+  it('also goes to the call of everyone who sent the bot by link', async () => {
+    const bot = carrier('ENDED', { status: 'ended', requestedBy: ['u4'] });
+    (findCalendarCopiesOfMeeting as jest.Mock).mockResolvedValue([]);
+    (findMeetLinkCalls as jest.Mock).mockResolvedValue([calendarCall({ id: 'link', createdByUserId: 'u4' })]);
+    (findMeetTranscriptUserIds as jest.Mock).mockResolvedValue(new Set());
+    (findMeetTranscriptCall as jest.Mock).mockImplementation(async (id: string) => ({ id }));
+    (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(bot);
+    const entries = [{ user: 'Ana', text: 'hi', timestamp: 1, participant_identity: 'meet-bot-x' }];
+
+    await meetBotService.deliverTranscript(bot, entries as never);
+
+    expect((storeMeetTranscriptAsOwner as jest.Mock).mock.calls.map(([call]) => call.id)).toEqual(['link']);
     const lastUpdate = (updateMeetBotCarrier as jest.Mock).mock.calls.at(-1)[1];
     expect(lastUpdate.metadata.transcriptEntryCount).toBe(1);
   });

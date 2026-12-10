@@ -284,6 +284,11 @@ export enum CallOrigin {
   MICROSOFT_CALENDAR = 'MICROSOFT_CALENDAR',
   /** The Xyne Automatic Meet bot's own recording of a Google Meet (services/meetBotService.ts). */
   MEET_BOT = 'MEET_BOT',
+  /**
+   * A Google Meet someone sent Xyne Automatic into by pasting its link: their own call for
+   * it, listed in Calls with the bot's progress, where the notes land.
+   */
+  MEET_LINK = 'MEET_LINK',
 }
 
 // @ts-ignore TS1294

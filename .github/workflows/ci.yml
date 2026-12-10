@@ -453,10 +453,13 @@ jobs:
         if: steps.affected.outputs.run == 'true'
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-        run: >-
-          pnpm install ${{ env.PNPM_FLAGS }}
-          ${{ vars.USE_SELF_HOSTED_CI == 'true' && '--network-concurrency 64' || '' }}
-          --filter meet-bot...
+          SELF_HOSTED: ${{ vars.USE_SELF_HOSTED_CI }}
+        # Values reach the shell as environment variables, never pasted into the script.
+        run: |
+          extra=""
+          if [ "$SELF_HOSTED" = "true" ]; then extra="--network-concurrency 64"; fi
+          # shellcheck disable=SC2086
+          pnpm install $PNPM_FLAGS $extra --filter meet-bot...
 
       - name: Typecheck meet-bot
         if: steps.affected.outputs.run == 'true'

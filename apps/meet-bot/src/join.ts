@@ -10,7 +10,7 @@ import { openBrowser } from "./browser.js";
 import { loadConfig } from "./config.js";
 import { log } from "./log.js";
 import { parseMeetingUrl } from "./meetingUrl.js";
-import { CAPTURE_SCRIPT, joinMeeting, leaveMeeting, readState, waitUntilInCall } from "./meetPage.js";
+import { captureScript, joinMeeting, leaveMeeting, readState, waitUntilInCall } from "./meetPage.js";
 import { installSsoResponder, signInWithSso } from "./sso.js";
 
 const [link, minutes = "2"] = process.argv.slice(2);
@@ -34,7 +34,7 @@ process.on("SIGINT", () => {
 const context = await openBrowser(config);
 let ok = false;
 try {
-  await context.addInitScript({ content: CAPTURE_SCRIPT });
+  await context.addInitScript({ content: captureScript(config.botDisplayName) });
   const page = await context.newPage();
   page.on("crash", () => log.error("join_page_crashed"));
   page.on("close", () => log.warn("join_page_closed", { cancelled }));

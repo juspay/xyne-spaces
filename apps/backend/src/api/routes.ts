@@ -576,6 +576,7 @@ import {
   setInstalledPermissions,
   setManualTags,
   sendMeetBot,
+  sendMeetBotToLink,
   setMeetTranscripts,
   stopMeetBot,
   setMeta,
@@ -1094,6 +1095,7 @@ export const routes = implement(api, {
       meetBot,
       sendMeetBot,
       stopMeetBot,
+      sendMeetBotToLink,
     },
     watch: {
       status: watchStatus,

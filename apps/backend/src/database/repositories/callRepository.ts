@@ -401,6 +401,9 @@ export class CallRepository {
     const result = await DatabaseClient.getInstance().call.findMany({
       where: {
         status: CallStatus.ACTIVE,
+        // A Meet someone sent the bot to by link has no LiveKit room of its own (the bot's
+        // carrier call carries the audio); meetBotService ends it with the bot's session.
+        callOrigin: { not: CallOrigin.MEET_LINK },
       },
       take,
     });

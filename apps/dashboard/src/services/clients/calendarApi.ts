@@ -83,6 +83,24 @@ export async function sendMeetBot(callId: string): Promise<MeetBotState> {
   return response.data.bot;
 }
 
+export type MeetBotLinkResult = {
+  /** My call for that meeting, at the top of Calls with the bot's progress. */
+  callId: string;
+  externalId: string;
+  /** The bot was already in this meeting and I joined its session. */
+  joined: boolean;
+  bot: MeetBotState;
+};
+
+/** Sends Xyne Automatic into a Google Meet by its link; my own call for it holds the notes. */
+export async function sendMeetBotToLink(meetingUrl: string): Promise<MeetBotLinkResult> {
+  const response = await apiInstance.post<MeetBotLinkResult>('/calendar/sync/meet-bot/link', {
+    meetingUrl,
+  });
+  const { callId, externalId, joined, bot } = response.data;
+  return { callId, externalId, joined: joined === true, bot };
+}
+
 /** Asks Xyne Automatic to leave that meeting. */
 export async function stopMeetBot(callId: string): Promise<MeetBotState> {
   const response = await apiInstance.delete<{ bot: MeetBotState }>(meetBotPath(callId));

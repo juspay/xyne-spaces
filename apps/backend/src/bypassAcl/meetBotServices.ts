@@ -1,5 +1,6 @@
+import { randomUUID } from 'crypto';
 import type { Prisma } from '@prisma/client';
-import { CallOrigin, CallStatus } from '@xyne/shared';
+import { CallOrigin, CallStatus, CallType, InvitationResponse } from '@xyne/shared';
 import { db } from '@/database/client';
 import type { DbCall } from '@/database/db';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
@@ -94,6 +95,140 @@ export function findMeetBotCarrier(occurrence: MeetOccurrence): Promise<DbCall |
         },
         orderBy: { createdAt: 'desc' },
       }),
+  );
+}
+
+/** The live carrier Call for a meeting (any occurrence), when the bot is on its way or in it. */
+export function findLiveMeetBotCarrierForMeeting(workspaceId: string, meetCode: string): Promise<DbCall | null> {
+  return asSystem(
+    ['Call'],
+    'meet bot has no user context; finds whether the bot is already in a meeting someone sent it to by link',
+    async () =>
+      await db.call.findFirst({
+        where: {
+          workspaceId,
+          callOrigin: CallOrigin.MEET_BOT,
+          roomLink: `https://meet.google.com/${meetCode}`,
+          status: { in: [CallStatus.PENDING, CallStatus.ACTIVE] },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+  );
+}
+
+/** A user's own Calls for a Google Meet they sent the bot to by link, for one occurrence. */
+export function findMeetLinkCalls(occurrence: MeetOccurrence): Promise<MeetBotCalendarCall[]> {
+  return asSystem(
+    ['Call'],
+    'meet bot has no user context; finds the calls of people who sent it to this meeting by link',
+    async () =>
+      await db.call.findMany({
+        where: {
+          workspaceId: occurrence.workspaceId,
+          callOrigin: CallOrigin.MEET_LINK,
+          roomLink: `https://meet.google.com/${occurrence.meetCode}`,
+          startsAt: occurrence.startsAt,
+        },
+        select: CALENDAR_CALL_FIELDS,
+      }),
+  );
+}
+
+/**
+ * The user's own Call for a Google Meet they sent the bot to by link, with them as its
+ * participant (the Calls lists show calls the viewer is in). ACTIVE from the start, so it
+ * is at the top of Calls straight away with the bot's progress; it ends with the bot's
+ * session. It has no LiveKit room of its own: the bot's carrier Call carries the audio.
+ */
+export async function createMeetLinkCall(data: {
+  userId: string;
+  workspaceId: string;
+  meetCode: string;
+  startsAt: Date;
+  meetBot: Record<string, unknown>;
+}): Promise<MeetBotCalendarCall> {
+  const id = randomUUID();
+  const now = new Date();
+  return asSystem(
+    ['Call', 'CallParticipant'],
+    'the user sent the bot to a Meet by link; creates their own call for it, with them as its participant',
+    async () =>
+      await db.call.create({
+        data: {
+          id,
+          externalId: randomUUID(),
+          workspaceId: data.workspaceId,
+          createdByUserId: data.userId,
+          channelId: null,
+          callType: CallType.VIDEO,
+          callOrigin: CallOrigin.MEET_LINK,
+          status: CallStatus.ACTIVE,
+          title: `Google Meet (${data.meetCode})`,
+          roomLink: `https://meet.google.com/${data.meetCode}`,
+          startsAt: data.startsAt,
+          startedAt: now,
+          timezone: 'UTC',
+          isRecurring: false,
+          recordingEnabled: false,
+          lastActivityAt: now,
+          metadata: { meetBot: data.meetBot } as Prisma.InputJsonValue,
+          participants: {
+            create: {
+              id: randomUUID(),
+              workspaceId: data.workspaceId,
+              userId: data.userId,
+              invitedBy: data.userId,
+              invitedAt: now,
+              response: InvitationResponse.ACCEPTED,
+              respondedAt: now,
+            },
+          },
+        },
+        select: CALENDAR_CALL_FIELDS,
+      }),
+  );
+}
+
+/**
+ * Shows the bot's progress on the link Calls of its meeting: `meetBot` on each one's
+ * metadata, and the Call ENDED once the bot is done.
+ */
+export async function mirrorMeetBotOnLinkCalls(
+  occurrence: MeetOccurrence,
+  meetBot: { status: string; reason: string | null },
+): Promise<void> {
+  const done = meetBot.status === 'ended' || meetBot.status === 'failed';
+  const now = new Date();
+  await asSystem(
+    ['Call'],
+    "meet bot has no user context; shows its progress on the calls of people who sent it by link",
+    async () => {
+      const calls = await db.call.findMany({
+        where: {
+          workspaceId: occurrence.workspaceId,
+          callOrigin: CallOrigin.MEET_LINK,
+          roomLink: `https://meet.google.com/${occurrence.meetCode}`,
+          startsAt: occurrence.startsAt,
+          status: CallStatus.ACTIVE,
+        },
+        select: { id: true, metadata: true },
+      });
+      for (const call of calls) {
+        const metadata = call.metadata && typeof call.metadata === 'object' && !Array.isArray(call.metadata) ? call.metadata : {};
+        const previous = (metadata as Record<string, unknown>).meetBot;
+        await db.call.updateMany({
+          where: { id: call.id, status: CallStatus.ACTIVE },
+          data: {
+            metadata: {
+              ...metadata,
+              meetBot: { ...(previous && typeof previous === 'object' ? previous : {}), ...meetBot, updatedAt: now.toISOString() },
+            } as Prisma.InputJsonValue,
+            lastActivityAt: now,
+            ...(done && { status: CallStatus.ENDED, endedAt: now }),
+          },
+        });
+      }
+    },
   );
 }
 

@@ -73,7 +73,11 @@
     tile: '[data-participant-id]',
     tileId: (tile) => tile.getAttribute('data-participant-id'),
     speaking: ['.Oaajhc', '.HX2H7', '.wEsLMd', '.OgVli'],
-    isSelfTile: (tile) => !!tile.querySelector('[data-self-name]'),
+    // Only the bot's own tile has its camera controls (Meet no longer marks it otherwise).
+    isSelfTile: (tile) =>
+      !!tile.querySelector(
+        '[data-self-name], [aria-label="Backgrounds and effects"], [aria-label^="Reframe"], [aria-label="Apply visual effects"]',
+      ),
     tileName: (tile) => {
       for (const el of tile.querySelectorAll('.notranslate')) {
         if (isIcon(el)) continue;
@@ -117,6 +121,16 @@
   const MIN_ACTIVITY = 3;
   const activity = new Map();
   const tileNames = new Map();
+  // The bot's own tile. Right after joining it looks like anyone else's tile (and its
+  // video starting up looks like talking), so its id and name are remembered whenever it
+  // is recognised, and nobody is credited until it is known.
+  const selfTileIds = new Set();
+  const selfNames = new Set();
+  // How Meet names the bot's own account (set by the bot before this script).
+  const BOT_NAME = (window.__xyneBotName || '').trim().toLowerCase();
+  // Credit no one until the bot's own tile is known, or this long after joining.
+  const SELF_GRACE_MS = 4000;
+  let inCallSince = null;
   let observer = null;
 
   function watchTiles() {
@@ -154,12 +168,49 @@
     return tiles;
   }
 
+  /** Remembers the tiles Meet marks as the bot's own, for good. */
+  function rememberMarkedSelfTiles(tiles) {
+    for (const [id, tile] of tiles) {
+      if (!MEET.isSelfTile(tile) && !isBotNamed(tile)) continue;
+      selfTileIds.add(id);
+      const name = MEET.tileName(tile);
+      if (name) selfNames.add(name);
+    }
+  }
+
+  function isBotNamed(tile) {
+    const name = (MEET.tileName(tile) || '').trim().toLowerCase();
+    return !!BOT_NAME && name === BOT_NAME;
+  }
+
+  function isSelf(id, tile) {
+    if (MEET.isSelfTile(tile) || isBotNamed(tile)) return true;
+    if (selfTileIds.has(id)) return true;
+    const name = MEET.tileName(tile);
+    return !!name && selfNames.has(name);
+  }
+
   function currentSpeaker() {
-    const tiles = new Map([...participantTiles()].filter(([, tile]) => !MEET.isSelfTile(tile)));
+    // Before the bot is in the call the page shows its own preview tile, and nobody in the
+    // meeting is heard yet: no one to credit.
+    if (!MEET.inCall()) return null;
+    const now = performance.now();
+    if (inCallSince === null) inCallSince = now;
+    const all = participantTiles();
+    rememberMarkedSelfTiles(all);
+    // Until the bot knows its own tile, any tile could be it: credit no one (the audio is
+    // held for the first real speaker).
+    if (selfTileIds.size === 0 && now - inCallSince < SELF_GRACE_MS) return null;
+    const tiles = new Map([...all].filter(([id, tile]) => !isSelf(id, tile)));
+    // Just the bot and one other person: whoever is heard is them.
+    if (selfTileIds.size > 0 && tiles.size === 1) {
+      const [[id, tile]] = tiles;
+      const name = tileName(tile, id);
+      if (name) return { id, name };
+    }
     for (const [id, tile] of tiles) {
       if (MEET.speaking.some((selector) => tile.querySelector(selector))) return { id, name: tileName(tile, id) };
     }
-    const now = performance.now();
     let best = null;
     let bestCount = MIN_ACTIVITY - 1;
     for (const [id, tile] of tiles) {

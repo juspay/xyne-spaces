@@ -39,6 +39,7 @@ import { usePlatform } from '../../../hooks/usePlatform';
 import Tooltip from '../../../components/ui/Tooltip/Tooltip';
 import { useSelector } from '@xstate/react';
 import { roomActor } from '../../../machines/roomMachine';
+import { isMeetNotetakerCall, meetNotetakerStatusText } from '../../../utils/meetNotetaker';
 
 interface CallHistoryItemProps {
   call: Call;
@@ -279,7 +280,9 @@ export const CallCard = ({
           </div>
           <div className={cn('flex items-center shrink-0', isMobile ? 'gap-1.5' : 'gap-2.5')}>
             {isActiveState ? (
-              <span className='shrink-0 text-xs font-medium text-status-success'>Ongoing</span>
+              <span className='shrink-0 text-xs font-medium text-status-success'>
+                {meetNotetakerStatusText(call) ?? 'Ongoing'}
+              </span>
             ) : (
               formattedDuration && (
                 <span className='shrink-0 font-mono text-xs text-muted-foreground'>
@@ -420,39 +423,42 @@ export const CallCard = ({
                 </DropdownMenu>
               </div>
             )}
-            {isUserInvited && !isUserInThisDevice && (isActiveState || isCallJoinable) && (
-              <Button
-                onClick={e => {
-                  e.stopPropagation();
-                  onCallClick();
-                }}
-                data-track-category='CALLS'
-                data-track-name='OPEN_CALL'
-                variant='outline'
-                data-testid='call-join-button'
-                className={cn(
-                  isActiveState
-                    ? 'bg-background ring-1 ring-border border-status-success hover:bg-card rounded-lg h-8'
-                    : isCallJoinable
-                      ? 'bg-background border-border hover:bg-card rounded-lg h-8'
-                      : 'size-7',
-                  'gap-1.5 items-center',
-                )}
-              >
-                {(isActiveState || isCallJoinable) && (
-                  <span
-                    className={cn(
-                      'font-medium text-sm',
-                      isActiveState
-                        ? 'text-status-success hover:text-status-success'
-                        : 'text-foreground',
-                    )}
-                  >
-                    {hasCurrentUserJoined ? 'Switch' : 'Join Now'}
-                  </span>
-                )}
-              </Button>
-            )}
+            {isUserInvited &&
+              !isUserInThisDevice &&
+              !isMeetNotetakerCall(call) &&
+              (isActiveState || isCallJoinable) && (
+                <Button
+                  onClick={e => {
+                    e.stopPropagation();
+                    onCallClick();
+                  }}
+                  data-track-category='CALLS'
+                  data-track-name='OPEN_CALL'
+                  variant='outline'
+                  data-testid='call-join-button'
+                  className={cn(
+                    isActiveState
+                      ? 'bg-background ring-1 ring-border border-status-success hover:bg-card rounded-lg h-8'
+                      : isCallJoinable
+                        ? 'bg-background border-border hover:bg-card rounded-lg h-8'
+                        : 'size-7',
+                    'gap-1.5 items-center',
+                  )}
+                >
+                  {(isActiveState || isCallJoinable) && (
+                    <span
+                      className={cn(
+                        'font-medium text-sm',
+                        isActiveState
+                          ? 'text-status-success hover:text-status-success'
+                          : 'text-foreground',
+                      )}
+                    >
+                      {hasCurrentUserJoined ? 'Switch' : 'Join Now'}
+                    </span>
+                  )}
+                </Button>
+              )}
           </div>
         </div>
       </div>

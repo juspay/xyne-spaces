@@ -86,6 +86,11 @@ export interface Config {
   backendUrl: string;
   /** How the bot signs its Google account in (src/sso.ts); null when SSO_EMAIL isn't set. */
   sso: SsoConfig | null;
+  /**
+   * The name Meet shows for the bot's own account (BOT_DISPLAY_NAME, else BOT_NAME): its
+   * tile is never credited as a speaker.
+   */
+  botDisplayName: string;
   chromePath: string | undefined;
   browserChannel: string | undefined;
   muteAudio: boolean;
@@ -107,6 +112,7 @@ export function loadConfig(): Config {
     apiKey: process.env.MEET_BOT_API_KEY?.trim() ?? "",
     backendUrl: (process.env.BACKEND_URL?.trim() ?? "").replace(/\/+$/, ""),
     sso: loadSso(),
+    botDisplayName: (process.env.BOT_DISPLAY_NAME ?? process.env.BOT_NAME ?? "Xyne Automatic").trim(),
     chromePath,
     // Real Google Chrome looks like any desktop browser to Google; bundled Chromium is a fallback.
     browserChannel: chromePath ? undefined : process.env.BROWSER_CHANNEL?.trim() || "chrome",

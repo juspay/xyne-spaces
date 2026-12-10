@@ -13,8 +13,15 @@ export interface Speaker {
   name: string;
 }
 
-/** Runs in the Meet page before Meet's own code: see inpage/meet-capture.js. */
-export const CAPTURE_SCRIPT = readFileSync(path.join(here, "inpage", "meet-capture.js"), "utf8");
+const CAPTURE_SOURCE = readFileSync(path.join(here, "inpage", "meet-capture.js"), "utf8");
+
+/**
+ * Runs in the Meet page before Meet's own code: see inpage/meet-capture.js. `botName` is
+ * how Meet names the bot's own account, so its tile is never taken for a speaker.
+ */
+export function captureScript(botName: string): string {
+  return `window.__xyneBotName = ${JSON.stringify(botName)};\n${CAPTURE_SOURCE}`;
+}
 
 /** What the meeting UI currently shows; produced by `state()` in inpage/meet-capture.js. */
 export interface MeetState {
@@ -131,18 +138,28 @@ export async function waitUntilInCall(page: Page, timeoutMs: number, isCancelled
 }
 
 /**
+ * The speaker an audio chunk from the page is tagged with, or null when there is no one
+ * to credit yet. A tile with no name shown yet counts as no one: speakers are matched by
+ * tile id, so the first name a speaker gets is theirs for the whole meeting, and a stand-in
+ * like "Participant" would stick to them.
+ */
+export function speakerFromPage(key: unknown, name: unknown): Speaker | null {
+  if (typeof key !== "string" || !key || typeof name !== "string") return null;
+  const trimmed = name.trim();
+  return trimmed ? { key, name: trimmed } : null;
+}
+
+/**
  * Starts handing the meeting's mixed audio to `onAudio`: base64 16-bit mono PCM at
- * 48 kHz, tagged with who Meet shows as speaking (null when nobody).
+ * 48 kHz, tagged with who Meet shows as speaking (null when nobody, or when their name
+ * isn't shown yet).
  */
 export async function startCapture(
   page: Page,
   onAudio: (base64Pcm: string, speaker: Speaker | null) => void,
 ): Promise<void> {
   await page.exposeFunction("__xyneAudio", (base64Pcm: string, key: unknown, name: unknown) =>
-    onAudio(
-      base64Pcm,
-      typeof key === "string" && key ? { key, name: typeof name === "string" && name ? name : "Participant" } : null,
-    ),
+    onAudio(base64Pcm, speakerFromPage(key, name)),
   );
   await page.evaluate("window.__xyneMeetBot.startCapture()");
 }

@@ -31,11 +31,7 @@ import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { cn } from '../../utils/classNames';
 import Tooltip from '../../components/ui/Tooltip/Tooltip';
-import {
-  hasCallEnded,
-  isExternalCalendarEvent,
-  type Call,
-} from '../CallHistoryScreen/callHistoryItem.utils';
+import { hasCallEnded, type Call } from '../CallHistoryScreen/callHistoryItem.utils';
 import { xyneAIActor } from '../../machines/xyneAIMachine';
 import { usePlatform } from '../../hooks/usePlatform';
 import { useTranscriptTranslation } from '../../hooks/useTranscriptTranslation';
@@ -955,6 +951,9 @@ export default function CallDetailScreen(): ReactElement {
         {showTranscriptPanel && (
           <TranscriptSidePanel
             transcript={transcript.text ?? ''}
+            // A call is a meeting: name the speaker on every line, even when only one
+            // person spoke. (Recordings open elsewhere and keep the panel's default.)
+            showSpeakers
             isLoading={transcript.isLoading}
             error={transcript.error ?? null}
             onRetry={transcript.retry}
@@ -965,8 +964,6 @@ export default function CallDetailScreen(): ReactElement {
             // Disabled (LLM)
             // onLanguageChange={setSelectedTranscriptLanguage}
             isTranslating={transcript.isTranslating}
-            // A calendar meeting's transcript is Google Meet's own, which names each speaker.
-            {...(call && isExternalCalendarEvent(call) ? { showSpeakers: true } : {})}
             onClose={(): void => {
               setShowTranscriptPanel(false);
               setCitationRef(null);

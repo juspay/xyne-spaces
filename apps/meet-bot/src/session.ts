@@ -4,7 +4,7 @@ import type { Config } from "./config.js";
 import { LivekitPublisher, decodePcm } from "./livekitPublisher.js";
 import { log } from "./log.js";
 import {
-  CAPTURE_SCRIPT,
+  captureScript,
   MeetError,
   joinMeeting,
   leaveMeeting,
@@ -121,7 +121,7 @@ export class MeetSession {
       const sso = this.config.sso;
       if (!sso) throw new MeetError("sso_failed", "SSO is not configured (SSO_EMAIL)");
       context = await openBrowser(this.config);
-      await context.addInitScript({ content: CAPTURE_SCRIPT });
+      await context.addInitScript({ content: captureScript(this.config.botDisplayName) });
       page = await context.newPage();
 
       // Each meeting signs in afresh in its own browser: nothing to keep or expire.

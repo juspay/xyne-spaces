@@ -198,13 +198,20 @@ export const setMeetTranscripts = controller(api.calendar.sync.setMeetTranscript
 // ─── Xyne Automatic, the Meet bot, in one of the caller's meetings (services/meetBotService.ts) ───
 
 /**
- * The caller's own synced Google Calendar copy of a meeting. Only someone with the event
- * on their calendar (organizer or attendee) may see, send or stop the bot there.
+ * The caller's own synced Google Calendar copy of a meeting, or their own Call for a Meet
+ * they sent the bot to by link. Only someone with the event on their calendar (organizer
+ * or attendee), or who sent the bot there, may see, send or stop it.
  */
-async function ownCalendarMeeting(user: AuthenticatedUser | undefined, callId: string) {
+async function ownCalendarMeeting(
+  user: AuthenticatedUser | undefined,
+  callId: string,
+  // Sending again is from the calendar only: a link Call ends with its session, and a new
+  // paste makes a new one.
+  origins: CallOrigin[] = [CallOrigin.GOOGLE_CALENDAR, CallOrigin.MEET_LINK],
+) {
   if (!user) throw new ContractError(401, { success: false, error: 'Unauthorized' });
   const call = await db.call.findFirst({
-    where: { id: callId, createdByUserId: user.id, callOrigin: CallOrigin.GOOGLE_CALENDAR },
+    where: { id: callId, createdByUserId: user.id, callOrigin: { in: origins } },
     select: {
       id: true,
       externalId: true,
@@ -247,7 +254,7 @@ export const meetBot = controller(api.calendar.sync.meetBot, async ({ params, us
 
 /** POST /calendar/sync/calls/:callId/meet-bot: sends the bot into that meeting now. */
 export const sendMeetBot = controller(api.calendar.sync.sendMeetBot, async ({ params, user }) => {
-  const { user: caller, call } = await ownCalendarMeeting(user, params.callId);
+  const { user: caller, call } = await ownCalendarMeeting(user, params.callId, [CallOrigin.GOOGLE_CALENDAR]);
   return meetBotAnswer('send', async () => ({ success: true as const, bot: await meetBotService.sendFor(caller.id, call) }));
 });
 
@@ -255,4 +262,14 @@ export const sendMeetBot = controller(api.calendar.sync.sendMeetBot, async ({ pa
 export const stopMeetBot = controller(api.calendar.sync.stopMeetBot, async ({ params, user }) => {
   const { user: caller, call } = await ownCalendarMeeting(user, params.callId);
   return meetBotAnswer('stop', async () => ({ success: true as const, bot: await meetBotService.stopFor(caller.id, call) }));
+});
+
+/** POST /calendar/sync/meet-bot/link: sends the bot into a Google Meet by its link. */
+export const sendMeetBotToLink = controller(api.calendar.sync.sendMeetBotToLink, async ({ body, user }) => {
+  if (!user?.workspaceId) throw new ContractError(401, { success: false, error: 'Unauthorized' });
+  const caller = { id: user.id, workspaceId: user.workspaceId };
+  return meetBotAnswer('send_link', async () => ({
+    success: true as const,
+    ...(await meetBotService.sendToLink(caller, body.meetingUrl)),
+  }));
 });
