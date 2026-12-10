@@ -5,8 +5,9 @@ import { REQUIRED_TOKENS } from "../tokens/contract"
 
 import { Button, buttonVariants } from "./button"
 
-// button.tsx is shadcn's generated file, unmodified. These tests pin the
-// behavior hosts rely on and check its colors against the token contract.
+// button.tsx is shadcn's generated file with one documented edit: classes
+// read tokens through --theme(), never var(). These tests pin the behavior
+// hosts rely on and check its colors against the token contract.
 
 const VARIANTS = ["default", "outline", "secondary", "ghost", "destructive", "link"] as const
 const SIZES = ["default", "xs", "sm", "lg", "icon", "icon-xs", "icon-sm", "icon-lg"] as const
@@ -36,6 +37,14 @@ describe("Button (shadcn base-nova)", () => {
     ["link", "text-primary"],
   ] as const)("applies the %s variant", (variant, cls) => {
     expect(buttonVariants({ variant })).toContain(cls)
+  })
+
+  it("reads tokens through --theme(), never var(), so any host's token format works", () => {
+    // var(--x) resolves at runtime, so it breaks in hosts that store tokens as bare numbers
+    // (`--secondary: 240 5% 96%`) or declare theme variables with `@theme reference`.
+    expect(allClasses().filter((c) => c.includes("var(--"))).toEqual([])
+    expect(buttonVariants({ variant: "secondary" })).toContain("--theme(--color-secondary)")
+    expect(buttonVariants({ size: "xs" })).toContain("--theme(--radius-md)")
   })
 
   it("merges a host className last", () => {

@@ -46,16 +46,18 @@ A host that already defines these names in its own format (the dashboard's `--co
 pnpm dlx shadcn@4.24.1 add <component> -c packages/xyne-ui
 ```
 
-Keep the generated file exactly as shadcn writes it. To take a shadcn update, re-run with `--overwrite`.
+Keep the generated file as shadcn writes it, with one edit: any class that reads a token through `var(--…)` reads it through `--theme(--…)` instead (see below). To take a shadcn update, re-run with `--overwrite` and re-apply that edit; the Button's tests fail if a `var(--…)` class comes back.
 
 ### What belongs in the package, and what doesn't
 
-- **In the package:** shadcn's components as generated, `cn`, and the default token set (`tokens.css`, `contract.ts`, `check-tokens`). Components read colors only through token names (`bg-primary`), so each host's own values apply.
+- **In the package:** shadcn's components as generated (plus the `--theme()` edit below), `cn`, and the default token set (`tokens.css`, `contract.ts`, `check-tokens`). Components read colors only through token names (`bg-primary`), so each host's own values apply.
 - **In each host app:** anything specific to that app, built from the package's variants: a solid destructive look, an inverted or overlay look, sizing that differs from shadcn's (corners, padding, gaps), loading spinners, shapes like pill, analytics. A host does this in its own wrapper that adds classes on top of the package Button.
 
-### Known gap in shadcn's generated Button
+### Edit to generated files: `--theme()` instead of `var()`
 
-Two classes read a variable directly: the `secondary` hover (`var(--secondary)`) and the corners of the `xs`/`sm` sizes (`var(--radius-md)`). Hosts that store bare numbers (`--secondary: 240 5% 96%`) or declare their mapping with `@theme reference`, like the dashboard, should override those classes in their wrapper.
+shadcn writes a few classes that read a token directly, like `hover:bg-[color-mix(in_oklch,var(--secondary),…)]` and `rounded-[min(var(--radius-md),10px)]`. `var()` resolves in the browser, so it breaks in hosts whose tokens are bare numbers (`--secondary: 240 5% 96%`) or whose theme variables are declared with `@theme reference` and never reach the page; the dashboard has both. `--theme()` is replaced by Tailwind with the host's own theme value when it builds the host's CSS, so the same class works in every host and compiles to exactly shadcn's CSS in a standard shadcn setup.
+
+Edited in `button.tsx`: the `secondary` hover (`--theme(--color-secondary)`, `--theme(--color-foreground)`) and the corners of `xs`, `sm`, `icon-xs` and `icon-sm` (`--theme(--radius-md)`).
 
 ## Rules for code built on top (host wrappers)
 
