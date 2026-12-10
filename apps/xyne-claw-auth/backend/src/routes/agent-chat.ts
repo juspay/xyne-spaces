@@ -1982,8 +1982,11 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const fastModeEnabled = await resolveFastMode(conversationId, slug, effectiveAgentConfig);
 
     const aiScreenCommand = applyAiScreenCommand(message);
-    // The browser's transit key and device signature for this run (lib/transit.ts).
-    const browser = browserRunFromRequest(req);
+    // The browser's transit key and device signature for this run (lib/transit.ts). The signature
+    // names the SHA-256 of `message` as sent: the run starts with exactly that text, and the task
+    // below adds only its command (`/design`) or context (a /compact prompt).
+    const requestBrowser = browserRunFromRequest(req);
+    const browser: BrowserRun = requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task: message } } : requestBrowser;
     const forwardBody: Record<string, unknown> = {
       // Pre-minted above and already persisted as an AgentRun row. prepareRun
       // honours it because this is an internal run, so the row, the dispatch and

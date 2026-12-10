@@ -4,6 +4,7 @@ import {
   DESIGN_SYSTEM_MAX_CHARS,
   SPEC_QUESTION_OUTLINE,
   buildDesignSystemPromptInjection,
+  expandedCommandTask,
   taskCommandNamed,
   resolveTaskCommandMode,
 } from "../src/task-commands.js";
@@ -335,5 +336,26 @@ describe("skill isolation between /brand and /design", () => {
       "brand-skills",
       "design-skills",
     ]);
+  });
+});
+
+describe("expandedCommandTask", () => {
+  const marker = "⟦ref:r_000000000000000000000001⟧";
+
+  it("wraps /compact around the user's request, which stays as approved", () => {
+    const out = expandedCommandTask("/compact", marker);
+    expect(out).toMatch(/^The user ran \/compact\. Summarize the conversation/);
+    expect(out).toContain(`The user's request: ${marker}`);
+  });
+
+  it("starts a /goal loop with the condition from the user's request", () => {
+    const out = expandedCommandTask("/goal", marker);
+    expect(out).toMatch(/^You are in an autonomous \/goal loop/);
+    expect(out).toContain(marker);
+  });
+
+  it("leaves every other task as it is", () => {
+    expect(expandedCommandTask("/design", marker)).toBe(marker);
+    expect(expandedCommandTask(undefined, marker)).toBe(marker);
   });
 });

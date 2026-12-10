@@ -32,6 +32,7 @@ import { redisService } from "../redis.js";
 import { errMsg } from "./errors.js";
 import { createLogger } from "../logger.js";
 import { twinScopedKey } from "./twin-scope.js";
+import type { CardClick } from "./transit.js";
 
 const log = createLogger("message-queue");
 
@@ -78,6 +79,13 @@ export interface QueuedMessage {
   workspaceId?: string;
   task: string;
   eventType: string;
+  /** The sender's device signature for this message's run (it names `eventId`, the Spaces
+   *  message id): a queued message is the person's own, so it starts with their approval. */
+  runApproval?: string;
+  /** What else `runApproval` names, for a queued click on an agent's card (routes/flow-action.ts):
+   *  the card's message (instead of `eventId`) and the click. */
+  runMessage?: string;
+  runCard?: CardClick;
   context?: string;
   resultForwardUrl?: string;
   resolveMentions?: boolean;

@@ -42,9 +42,9 @@ import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
 import { mintSessionToken } from "./session-tokens.js";
 import { runEncryptionScopeToken } from "./encryption-scope-token.js";
-import type { BrowserRun } from "./transit.js";
+import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
-import { handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type DataPlaneRun, type RunTokenScope } from "./data-plane.js";
+import { approvedRunIn, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
 import { resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
   resolveAgentProviderConfigs,
@@ -412,6 +412,15 @@ export interface StartRunInput {
   /** What the user's browser sent with this turn; only claw-auth's chat routes have one, and
    *  they leave out the transit key when the reply is read elsewhere. */
   browser?: BrowserRun | undefined;
+  /**
+   * A /goal loop turn after the first: no browser and no task. It continues the run the user last
+   * approved with their device in this conversation (data-plane.ts approvedRunIn), and the data
+   * plane writes the turn's text from `turn`. `body.task` is then only claw-auth's own label for
+   * its records; it is not sent. Never for a message a person sent.
+   */
+  goalTurn?: GoalTurn | undefined;
+  /** The command the runtime expands for this run when the task doesn't start with it (autoGoal). */
+  taskCommand?: string | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
@@ -1208,8 +1217,14 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
 
     // A transit run (lib/transit.ts) when the chat route passed the browser's key; the user's
     // approval is the browser's device signature, or else a delegation the user signed.
-    const transitKey = input.browser?.transitKey;
     const deviceSignature = input.browser?.deviceSignature;
+    const signed = deviceSignature ? input.browser?.signed : undefined;
+    // A /goal loop turn: the run the user approved in this conversation, if there is one. Its
+    // reply goes to that run's browser key, which the data plane requires of a continuation.
+    const approvedRun =
+      !deviceSignature && input.goalTurn && conversationId ? await approvedRunIn(resolved.userId, conversationId) : undefined;
+    const continues = approvedRun && input.goalTurn ? { continues: approvedRun.runId, ...input.goalTurn } : undefined;
+    const transitKey = approvedRun ? approvedRun.transitKey : input.browser?.transitKey;
     // A scheduled job's fire runs under the delegation its owner signed for it (the worker names it).
     const scheduledJobId =
       eventType === "scheduled_job" && typeof (body as { scheduledJobId?: unknown }).scheduledJobId === "string"
@@ -1247,6 +1262,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         scopeToken: encryptionScopeToken,
         tokenScope,
         task: task.trim(),
+        ...(signed && "task" in signed ? { signedTask: signed.task } : {}),
+        ...(input.taskCommand ? { command: input.taskCommand } : {}),
         context: mergedContext,
         providerConfigs: effectiveProviderConfigs,
         progress: progressTargetOf({ progressUrl, conversationId, agentSlug }),
@@ -1256,13 +1273,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         // the delegation they signed for that job (the data plane checks its task, context and
         // conversation). A run the agent owns needs none (lib/agent-owned-run.ts). Without
         // either, the data plane refuses the run.
-        ...(isAgentRunUser(resolved.userId)
-          ? {}
-          : deviceSignature
-            ? { approval: { deviceSignature } }
-            : scheduledJobId
-              ? { approval: { delegation: { job: scheduledJobId } } }
-              : {}),
+        ...(isAgentRunUser(resolved.userId) ? {} : runApprovalFor({ deviceSignature, signed, scheduledJobId, continues })),
       });
       sealedCallableAgents = callableAgentsWithSession.map((spec, i) => {
         const configs = callableConfigs[i];
@@ -1271,7 +1282,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     } catch (err) {
       log.error(`[run] data plane: could not start session=${sessionId}: ${errMsg(err)}`);
       // No (valid) approval from the user's browser: say so, so the surface can ask for their passkey.
-      if (/\/v1\/runs\/start 403: (device|signature)/.test(errMsg(err))) {
+      if (/\/v1\/runs\/start 403: (device|signature|continues)/.test(errMsg(err))) {
         return { ok: false, status: 403, error: RUN_APPROVAL_REQUIRED };
       }
       return { ok: false, status: 503, error: "Could not start the run" };
@@ -1657,6 +1668,33 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       },
     };
   }
+}
+
+/**
+ * The user's approval runs/start gets: the browser's device signature (with the message and the
+ * card click it names), a scheduled job's delegation, or the approved run a /goal loop turn
+ * continues.
+ */
+export function runApprovalFor(a: {
+  deviceSignature?: string | undefined;
+  signed?: RunSigned | undefined;
+  scheduledJobId?: string | undefined;
+  continues?: (GoalTurn & { continues: string }) | undefined;
+}): { approval?: RunApproval } {
+  if (a.deviceSignature) {
+    const message = a.signed && "message" in a.signed ? a.signed : undefined;
+    return {
+      approval: {
+        deviceSignature: a.deviceSignature,
+        ...(message ? { message: message.message } : {}),
+        // A card click: the data plane words the run from it (no task is sent).
+        ...(message?.card ? { card: message.card } : {}),
+      },
+    };
+  }
+  if (a.scheduledJobId) return { approval: { delegation: { job: a.scheduledJobId } } };
+  if (a.continues) return { approval: a.continues };
+  return {};
 }
 
 export async function startRun(input: StartRunInput): Promise<StartRunResult> {

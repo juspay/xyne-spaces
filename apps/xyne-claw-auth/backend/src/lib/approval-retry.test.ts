@@ -15,10 +15,10 @@ vi.mock("../redis.js", () => ({
   },
 }));
 
-import { keepApprovalRetry, returnApprovalRetry, takeApprovalRetry } from "./approval-retry.js";
+import { keepApprovalRetry, returnApprovalRetry, runApprovalNotice, takeApprovalRetry } from "./approval-retry.js";
 import type { SessionContext } from "./session-context.js";
 
-const mention = { userId: "claw-user-1", task: "hi", agentSlug: "a", orgId: "o", conversationId: "c-1", channelId: "ch" };
+const mention = { userId: "claw-user-1", task: "hi", agentSlug: "a", orgId: "o", conversationId: "c-1", channelId: "ch", message: "msg-1" };
 
 describe("approval retry", () => {
   beforeEach(() => store.clear());
@@ -41,5 +41,19 @@ describe("approval retry", () => {
     const taken = await takeApprovalRetry(token, "claw-user-1");
     await returnApprovalRetry(token, taken!);
     expect(await takeApprovalRetry(token, "claw-user-1")).toEqual({ retry: mention, context });
+  });
+});
+
+describe("runApprovalNotice", () => {
+  const settingsUrl = "https://claw.example/v3/settings";
+
+  it("asks someone with a passkey only to approve the run", () => {
+    expect(runApprovalNotice({ passkey: true, retry: true, settingsUrl })).toBe("Approve this run from your browser and I'll pick up your message.");
+    expect(runApprovalNotice({ passkey: true, retry: false, settingsUrl })).toMatch(/^Approve this run from your browser/);
+  });
+
+  it("asks someone without a passkey to set one up", () => {
+    expect(runApprovalNotice({ passkey: false, retry: true, settingsUrl })).toMatch(/^A passkey is required/);
+    expect(runApprovalNotice({ passkey: false, retry: false, settingsUrl })).toContain(settingsUrl);
   });
 });

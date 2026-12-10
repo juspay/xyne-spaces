@@ -1,5 +1,4 @@
 import { parseSlashCommand } from "./parseSlashCommand.js";
-import { buildCompactTask } from "./webhook-commands/compact.js";
 
 export interface AiScreenCommandResult {
   task: string;
@@ -7,10 +6,12 @@ export interface AiScreenCommandResult {
   compactBeforeRun?: true;
 }
 
+/**
+ * A chat turn's task: the user's message as they wrote it (trimmed for claw-auth's own records;
+ * the run starts with the exact text the browser signed). `/compact` stays as typed: the runtime
+ * expands it into the summary prompt (xyne-claw task-commands.ts), and claw compacts first.
+ */
 export function applyAiScreenCommand(message: string): AiScreenCommandResult {
-  const slash = parseSlashCommand(message);
-  if (slash?.kind === "compact") {
-    return { task: buildCompactTask(slash), compactBeforeRun: true };
-  }
-  return { task: message.trim() };
+  const task = message.trim();
+  return parseSlashCommand(message)?.kind === "compact" ? { task, compactBeforeRun: true } : { task };
 }

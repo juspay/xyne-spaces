@@ -14,7 +14,6 @@ import { applyFastTaskCommand, handleFastModeToggle, handleFastModeUsage } from 
 import { handleClear } from "./clear.js";
 import { handleStop } from "./stop.js";
 import { announceGoalStart, replyGoalControl, runGoalIntercept } from "./goal.js";
-import { buildCompactTask } from "./compact.js";
 import { stripLeadingAgentMention } from "../strip-agent-mention.js";
 import { preDispatchSessionKey } from "../../surfaces/spaces/agent-progress.js";
 import type { CommandOutcome, PendingGoalStart, WebhookCommandCtx } from "./context.js";
@@ -169,6 +168,7 @@ export async function handleWebhookCommands(ctx: WebhookCommandCtx): Promise<Com
   const intercept = await runGoalIntercept(ctx, slash);
   let pendingGoalStart: PendingGoalStart | null = null;
   let task: string;
+  let taskCommand: string | undefined;
   if (intercept.kind === "goalStatusReply" || intercept.kind === "goalCleared") {
     await replyGoalControl(ctx, intercept.replyToUser);
     return { kind: "handled" };
@@ -178,13 +178,21 @@ export async function handleWebhookCommands(ctx: WebhookCommandCtx): Promise<Com
     // active run; if nothing is active we just run the message now.
     task = slash.message;
   } else if (compactBeforeRun) {
-    task = buildCompactTask(slash);
+    // As typed: the runtime expands /compact into its summary prompt (xyne-claw task-commands.ts).
+    task = ctx.taskCommandText;
   } else if (intercept.kind === "goalStarted") {
     pendingGoalStart = {
       condition: intercept.condition,
       ...(intercept.providerOverride ? { providerOverride: intercept.providerOverride } : {}),
     };
-    task = intercept.firstTurnTask;
+    // The first turn is the user's own message. A typed `/goal …` names its command; under
+    // autoGoal the message is plain text and the run's command is /goal (the runtime expands it).
+    if (/^\/goal(?:\s|$)/i.test(ctx.taskCommandText.trim())) {
+      task = ctx.taskCommandText;
+    } else {
+      task = ctx.userText;
+      taskCommand = "/goal";
+    }
     // Pre-dispatch: the run has no sessionId yet, so the pill is keyed on the
     // conversation. The dispatch below re-lights it with the real one.
     await announceGoalStart(ctx, intercept.replyToUser, preDispatchSessionKey(ctx.payload.conversationId));
@@ -201,5 +209,6 @@ export async function handleWebhookCommands(ctx: WebhookCommandCtx): Promise<Com
     compactBeforeRun,
     explicitQueueOnly,
     pendingGoalStart,
+    ...(taskCommand ? { taskCommand } : {}),
   };
 }

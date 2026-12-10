@@ -1137,11 +1137,11 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
               ...(a.width !== null && { width: a.width }),
               ...(a.height !== null && { height: a.height }),
             }));
-            // Tagging a Claw agent starts its run: this browser approves it (clawAgentApproval.ts).
+            // A message that reaches a Claw agent starts its run: this browser approves it, for
+            // this thread and this message (clawAgentApproval.ts).
             const clawRunApproval = await agentRunApproval(
               zero as Parameters<typeof agentRunApproval>[0],
-              processedHtml,
-              conversationId,
+              { html: processedHtml, channelId, conversationId, messageId: newMessageId },
             );
             sendMessage(zero as Parameters<typeof sendMessage>[0], threadRef, {
               content: processedHtml,
@@ -1219,8 +1219,12 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
             }));
             const clawRunApproval = await agentRunApproval(
               zero as Parameters<typeof agentRunApproval>[0],
-              processedHtml,
-              newConversationId,
+              {
+                html: processedHtml,
+                channelId,
+                conversationId: newConversationId,
+                messageId: newMessageId,
+              },
             );
             sendMessage(zero as Parameters<typeof sendMessage>[0], channelRef, {
               content: processedHtml,

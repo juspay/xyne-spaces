@@ -1,4 +1,5 @@
 import { createLogger } from "../../logger.js";
+import type { GoalTurn } from "../../lib/data-plane.js";
 import { errMsg } from "../../lib/errors.js";
 import { claimOrQueue } from "../../lib/conversation-gate.js";
 import { attachSlotSession, releaseSlot } from "../../lib/message-queue.js";
@@ -130,7 +131,8 @@ export async function dispatchGoalTurn(input: {
   target: ChannelDeliveryTarget;
   userId: string;
   agentSlug: string;
-  task: string;
+  /** Which loop turn: the data plane writes its text. */
+  turn: GoalTurn;
   idempotencyKey: string;
 }): Promise<string | null> {
   const { target } = input;
@@ -140,17 +142,19 @@ export async function dispatchGoalTurn(input: {
   const agent = await findOrgAgentBySlug(input.agentSlug, account.orgId);
   if (!agent || !agent.enabled) return null;
   const conversationId = channelConversationId(account.channel, account.accountKey, agent.slug, target.chatId);
-  const sessionId = await postChannelRun(
-    await buildChannelRun({
+  const sessionId = await postChannelRun({
+    ...(await buildChannelRun({
       agent,
       userId: input.userId,
-      task: input.task,
+      // Only claw-auth's label for its records: a loop turn carries no task.
+      task: `/goal ${input.turn.turn}`,
       conversationId,
       eventType: target.isGroup ? "APP_MENTIONED" : "DIRECT_MESSAGE",
       idempotencyKey: `${account.channel}:${account.id}:${input.idempotencyKey}`,
       target,
-    }),
-  );
+    })),
+    goalTurn: input.turn,
+  });
   await attachSlotSession(conversationId, agent.slug, sessionId).catch(() => undefined);
   await rememberActiveRun(account.id, target.chatId, { sessionId, agentSlug: agent.slug, startedAt: Date.now() });
   if (getChannel(account.channel)?.capabilities.typing) {
