@@ -1,4 +1,5 @@
 import { transaction } from '../base';
+import { readLockedTicket } from '@/bypassAcl/utils/lockedTicketRead';
 import { prismaClient } from '@/apps/controllers/ticketController';
 import { resolveInheritedOwner, linkCreatedEntities } from '@/sdlc/entityLinkService';
 import { TicketController, prisma } from '@/controllers/ticketController';
@@ -21,7 +22,6 @@ import { UploadedFileResult } from '@/services/fileUploadService';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { logger } from '@/utils/logger';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
-import { lockTicketMetadataAndEta } from '@/bypassAcl/rowLockServices';
 import type { DbMessageAttachment, DbTicket, DbTx } from '@/database/db';
 
 export function transferTicketToBoardTx(targetBoardId: string, ticketId: string, now: Date, updatedBy: string, currentTicket: any, systemActorId: string) {
@@ -101,7 +101,7 @@ export function transferTicketToBoardTx(targetBoardId: string, ticketId: string,
     // FOR UPDATE locks the row so that can't happen. Both locked values feed evaluateEta:
     // eta is the extend-only baseline and a fingerprint input, so a stale one could decide
     // against - and then overwrite - a due date someone else just moved.
-    const lockedTicket = await lockTicketMetadataAndEta(tx, ticketId);
+    const lockedTicket = await readLockedTicket(tx, ticketId, ['metadata', 'eta']);
     const lockedEta = lockedTicket?.eta ?? null;
     const boardEtaCtx = await loadBoardEtaContext(tx, targetBoardId);
     const currentTicketEtaManagement = parseTicketEtaManagement(lockedTicket?.metadata);

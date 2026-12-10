@@ -118,7 +118,7 @@ export async function executeFlatCatalogQuery(
   if (!conversions) return NOT_FLAT;
   const { numberColumns, floatColumns } = conversions;
 
-  // @ts-ignore - z2s internal types; same call as handleQueriesZqlToSql
+  // @ts-ignore - z2s internal types
   const compiled = formatPgInternalConvert(compile(serverSchema, zqlSchema, ast, format));
   const inner = ZQL_WRAPPER.exec(compiled.text)?.[1];
   // The wrapper must carry no bound parameter, otherwise removing it would shift $N.

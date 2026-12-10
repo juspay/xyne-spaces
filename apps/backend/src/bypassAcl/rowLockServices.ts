@@ -1,4 +1,3 @@
-import type { TicketStatusV2 } from '@xyne/shared';
 import { rawQuery } from './base';
 import type { Db, DbTx } from '@/database/db';
 
@@ -13,69 +12,22 @@ export type RawQueryMethod = '$queryRaw';
 export type RawCapableClient = Pick<Db, RawQueryMethod> | DbTx;
 
 /**
- * Relocated from ticketRepository / ticketController / ticketStageTransitionService, which each
- * inlined the identical `SELECT "metadata", "eta" ... FOR UPDATE`. The row lock is needed because
- * eta is the extend-only baseline and a fingerprint input, so a stale read could decide against —
- * and then overwrite — a due date someone else just moved. SQL unchanged.
+ * Locks one ticket row (`FOR UPDATE`) until the surrounding transaction ends, so a concurrent writer
+ * waits instead of being overwritten by a decision made on stale values. Returns only 1 (locked) or
+ * 0 (no such ticket): the caller reads the columns it needs with a plain query after the lock.
  */
-export async function lockTicketMetadataAndEta(
-  tx: DbTx,
-  ticketId: string,
-): Promise<{ metadata: unknown; eta: Date | null } | undefined> {
+export async function lockTicketRow(tx: DbTx, ticketId: string): Promise<0 | 1> {
   const rows = await rawQuery(
     ['Ticket'],
-    'ticket eta planning: FOR UPDATE row lock so a concurrent write cannot be overwritten with a stale eta',
-    () => tx.$queryRaw<{ metadata: unknown; eta: Date | null }[]>`
-        SELECT "metadata", "eta"
+    'ticket row lock: FOR UPDATE so a concurrent write cannot be overwritten; returns 0/1 only',
+    () => tx.$queryRaw<Array<{ locked: number }>>`
+        SELECT 1 AS "locked"
         FROM "tickets"
         WHERE "id" = ${ticketId}
         FOR UPDATE
       `,
   );
-  return rows[0];
-}
-
-/**
- * Relocated from stageEtaDeadlineWorker: same row lock, metadata only — the worker re-reads the
- * planning-risk fingerprint under the lock before acting on it. SQL unchanged.
- */
-export async function lockTicketMetadata(
-  tx: DbTx,
-  ticketId: string,
-): Promise<{ metadata: unknown } | undefined> {
-  const rows = await rawQuery(
-    ['Ticket'],
-    'stage eta deadline worker: FOR UPDATE row lock to re-read the planning-risk fingerprint',
-    () => tx.$queryRaw<{ metadata: unknown }[]>`
-        SELECT "metadata"
-        FROM "tickets"
-        WHERE "id" = ${ticketId}
-        FOR UPDATE
-      `,
-  );
-  return rows[0];
-}
-
-/**
- * Relocated from ticketRepository and flowCascadeService, which both inlined the identical
- * `SELECT "statusV2" ... FOR UPDATE` on a flow root ticket to confirm the run is still active
- * before cascading. SQL unchanged.
- */
-export async function lockTicketStatusV2(
-  tx: DbTx,
-  ticketId: string,
-): Promise<{ statusV2: TicketStatusV2 } | undefined> {
-  const rows = await rawQuery(
-    ['Ticket'],
-    'flow cascade: FOR UPDATE row lock on the flow root so its status cannot change mid-cascade',
-    () => tx.$queryRaw<{ statusV2: TicketStatusV2 }[]>`
-        SELECT "statusV2"
-        FROM "tickets"
-        WHERE "id" = ${ticketId}
-        FOR UPDATE
-      `,
-  );
-  return rows[0];
+  return rows.length > 0 ? 1 : 0;
 }
 
 /**
@@ -89,25 +41,28 @@ export async function lockExternalSourceRow(
   await rawQuery(
     ['ExternalSource'],
     'sdlc vcs credentials: FOR UPDATE row lock so concurrent credential saves serialize',
-    () => client.$queryRaw`SELECT "id" FROM "workflow"."external_sources" WHERE "id" = ${credentialId} FOR UPDATE`,
+    () => client.$queryRaw<Array<{ locked: number }>>`SELECT 1 AS "locked" FROM "workflow"."external_sources" WHERE "id" = ${credentialId} FOR UPDATE`,
   );
 }
 
+
+/** Zero's server transaction handle: a raw pg connection, outside Prisma. */
+export type ZeroDbTransaction = {
+  query: (sql: string, params: unknown[]) => Promise<Iterable<unknown>> | Iterable<unknown>;
+};
+
 /**
- * Relocated from stageTransition/stageEntryApproval: locks the ticket row and re-reads the stage
- * it is actually on, so two concurrent stage-entry approvals cannot both believe they won.
- * SQL unchanged.
+ * Relocated from zero/mutators.ts `canvas.update`: locks one canvas row (`FOR UPDATE`) on Zero's own
+ * transaction until it ends, so a content save's rev check and its write see the same content and
+ * a concurrent save waits instead of overwriting it. Returns only 1 (locked) or 0 (no such canvas).
  */
-export async function lockTicketStageName(
-  tx: DbTx,
-  ticketId: string,
-): Promise<{ stageName: string } | undefined> {
-  const rows = await rawQuery(
-    ['Ticket'],
-    'stage entry approval: FOR UPDATE row lock so only one concurrent approval can win the stage',
-    () => tx.$queryRaw<{ stageName: string }[]>`
-    SELECT "stageName" FROM "tickets" WHERE "id" = ${ticketId} FOR UPDATE
-  `,
+export async function lockCanvasRow(dbTransaction: ZeroDbTransaction, canvasId: string): Promise<0 | 1> {
+  const locked = await rawQuery(
+    ['Canvas'],
+    'canvas content save: FOR UPDATE so the rev check and the write see the same content; returns 0/1 only',
+    async () =>
+      [...(await dbTransaction.query('SELECT 1 AS "locked" FROM "canvases" WHERE "id" = $1 FOR UPDATE', [canvasId]))]
+        .length,
   );
-  return rows[0];
+  return locked > 0 ? 1 : 0;
 }

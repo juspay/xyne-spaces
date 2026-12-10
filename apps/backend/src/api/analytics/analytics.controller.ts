@@ -105,7 +105,3 @@ export const usersOnboarded = controller(api.analytics.usersOnboarded, (input) =
   answer<number | { date: string; value: number }[]>('users onboarded', () =>
     input.query.groupBy === 'day' ? repo.getUsersOnboardedTimeSeries(filtersOf(input)) : repo.getUsersOnboarded(filtersOf(input)),
   ));
-
-export const topUsersByMessages = controller(api.analytics.topUsersByMessages, (input) =>
-  answer('top users by messages', () =>
-    repo.getTopUsersByMessages(filtersOf(input), input.query.limit ? parseInt(input.query.limit, 10) : 10), ''));

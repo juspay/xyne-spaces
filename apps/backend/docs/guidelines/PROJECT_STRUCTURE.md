@@ -84,7 +84,7 @@ BullMQ job queue definitions with Redis. Each queue handles a specific type of b
 Process jobs from queues. Workers run in a separate process (`worker.ts`) and handle async tasks like indexing, cleanup, and sync operations.
 
 ### Agents (`src/agents/`)
-AI agents for automated tasks. Includes `xyne-ai/` (main AI), `summariser/`, `ticket-duplicate/` (detection), `ticket-cleaning-and-themes/`, and `activity-classification/`.
+AI agents for automated tasks. Includes `xyne-ai/` (main AI), `summariser/`, `ticket-duplicate/` (detection), and `ticket-cleaning-and-themes/`.
 
 ### Integrations (`src/integrations/`)
 External platform adapters using adapter pattern. Each integration has: authenticator, transformer, and optional flow.

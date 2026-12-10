@@ -48,10 +48,6 @@ export const analytics = route('/analytics', {
   ),
   totalCallsDuration: analyticsContract('total-calls-duration', countOrSeries),
   usersOnboarded: analyticsContract('users-onboarded', countOrSeries),
-  topUsersByMessages: analyticsContract(
-    'top-users-by-messages',
-    z.array(z.object({ userId: z.string(), userName: z.string(), messageCount: z.number() })),
-  ),
   /**
    * The pull requests of the configured Bitbucket repositories from the last `days` (1 to 30,
    * default 3; parsed as the controller always did). Each pull request passes through as
