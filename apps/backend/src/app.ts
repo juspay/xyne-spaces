@@ -65,7 +65,7 @@ import { initStorage } from '@/services/storage';
 
 import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
 import { createApp } from '@/framework/createApp';
-import { checkLegacyRoutes } from '@/framework/legacyRoutes';
+import { checkNoExpressRoutes } from '@/framework/legacyRoutes';
 import { mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
@@ -89,8 +89,8 @@ export class App {
     mountInternalApi(internalRoutes);
     this.httpServer = createServer(this.app);
     this.initializeRoutes();
-    // Every route is mounted now: an Express route with no contract must be one LEGACY_ROUTES lists.
-    checkLegacyRoutes(this.app);
+    // Every route is mounted now: there must be no Express route (every route is a typed route).
+    checkNoExpressRoutes(this.app);
     this.initializeErrorHandling();
   }
 

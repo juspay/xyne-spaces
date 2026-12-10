@@ -1397,7 +1397,7 @@ export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth
   mount(build(ctrl.contract, implOf(ctrl as unknown as Controller<AnyRouteContract>, auth, {})));
 }
 
-/** Whether `router` is one of the typed routers, whose every route has its contract: checkLegacyRoutes skips them. */
+/** Whether `router` is one of the typed routers, whose every route has its contract: checkNoExpressRoutes skips them. */
 export function isTypedRouter(router: unknown): boolean {
   return router === typedRouter || router === internalTypedRouter || router === clawUserRouter;
 }
