@@ -12,6 +12,7 @@ import {
   findMeetBotCarrier,
   findMeetBotCarrierByExternalId,
   findMeetLinkCalls,
+  findClosedCarriersWithLiveBot,
   findOpenMeetBotCarriers,
   findXyneAutomaticUserId,
   mirrorMeetBotOnLinkCalls,
@@ -102,6 +103,8 @@ const MAX_MEETING_MS = 12 * 60 * 60_000;
 const RETRYABLE_REASONS = new Set(['bot_busy', 'bot_unreachable']);
 /** The bot reports within seconds of a session starting; past this a silent one is lost. */
 const LOST_AFTER_MS = 3 * 60_000;
+/** How far back the sweep looks for carriers closed while their bot still looked live. */
+const CLOSED_SWEEP_MS = 24 * 60 * 60_000;
 /** Bot participants' LiveKit identities. Never `agent-…`: the note-taker pipeline skips those. */
 const BOT_IDENTITY_PREFIX = 'meet-bot-';
 const DEFAULT_PARTICIPANT_NAME = 'Google Meet';
@@ -387,6 +390,28 @@ class MeetBotService {
       logger.warn('[MEET-BOT] session_lost', { callId: carrier.externalId, status: meetBot.status });
       await this.finish(carrier, 'failed', 'bot_lost');
     }
+    // Carriers already closed by the note-taker pipeline while the bot never said it was
+    // done: without this the senders' own Calls would stay live.
+    for (const carrier of await findClosedCarriersWithLiveBot(new Date(now.getTime() - CLOSED_SWEEP_MS))) {
+      logger.warn('[MEET-BOT] session_closed_without_bot', { callId: carrier.externalId, status: meetBotOf(carrier)?.status });
+      await this.markBotDone(carrier);
+    }
+  }
+
+  /**
+   * The carrier's room is over (the bot left it), so whatever the bot last said, it is
+   * done: record that and close the senders' own Calls. A later report from the bot is
+   * ignored, as for any finished session.
+   */
+  private async markBotDone(carrier: DbCall): Promise<void> {
+    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
+    const meetBot = meetBotOf(latest);
+    if (!meetBot || isTerminal(meetBot.status)) return;
+    // Only ever joined people get notes; one that never got in couldn't take any.
+    const status = meetBot.status === 'in_call' ? 'ended' : 'failed';
+    const reason = status === 'ended' ? null : 'bot_lost';
+    await updateMeetBotCarrier(latest.id, { metadata: withMeetBot(latest, { status, reason, message: null }) });
+    await this.mirrorOnLinkCalls(latest, { status, reason });
   }
 
   /**
@@ -644,6 +669,9 @@ class MeetBotService {
     await updateMeetBotCarrier(latest.id, {
       metadata: { ...metadataObject(latest), transcriptEntryCount: entries.length } as Prisma.InputJsonValue,
     });
+    // The pipeline runs once the bot has left the room, so the notes are done even if the
+    // bot never reported it (it crashed or restarted): the senders' Calls stop showing live.
+    await this.markBotDone(latest);
   }
 
   private assertEnabled(): void {

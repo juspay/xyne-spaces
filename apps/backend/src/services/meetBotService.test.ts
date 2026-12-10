@@ -18,6 +18,7 @@ jest.mock('@/bypassAcl/meetBotServices', () => ({
   findMeetBotCarrier: jest.fn(),
   findMeetBotCarrierByExternalId: jest.fn(),
   findMeetLinkCalls: jest.fn(),
+  findClosedCarriersWithLiveBot: jest.fn(),
   findOpenMeetBotCarriers: jest.fn(),
   findXyneAutomaticUserId: jest.fn(),
   mirrorMeetBotOnLinkCalls: jest.fn(),
@@ -55,6 +56,7 @@ import {
   findMeetBotCarrier,
   findMeetBotCarrierByExternalId,
   findMeetLinkCalls,
+  findClosedCarriersWithLiveBot,
   findOpenMeetBotCarriers,
   findXyneAutomaticUserId,
   mirrorMeetBotOnLinkCalls,
@@ -136,6 +138,7 @@ global.fetch = fetchMock as unknown as typeof fetch;
 beforeEach(() => {
   jest.clearAllMocks();
   (findMeetLinkCalls as jest.Mock).mockResolvedValue([]);
+  (findClosedCarriersWithLiveBot as jest.Mock).mockResolvedValue([]);
   (mirrorMeetBotOnLinkCalls as jest.Mock).mockResolvedValue(undefined);
   (updateMeetBotCarrier as jest.Mock).mockImplementation(async (id: string, data: { metadata?: unknown }) => ({
     ...carrier('PENDING'),
@@ -425,4 +428,56 @@ describe('delivering the transcript', () => {
     const lastUpdate = (updateMeetBotCarrier as jest.Mock).mock.calls.at(-1)[1];
     expect(lastUpdate.metadata.transcriptEntryCount).toBe(1);
   });
+
+  it("ends the senders' calls when the bot left without saying it was done", async () => {
+    // The bot crashed or restarted mid-meeting: its last word was in_call.
+    const bot = carrier('ENDED', { status: 'in_call' });
+    (findCalendarCopiesOfMeeting as jest.Mock).mockResolvedValue([]);
+    (findMeetTranscriptUserIds as jest.Mock).mockResolvedValue(new Set());
+    (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(bot);
+
+    await meetBotService.deliverTranscript(bot, [] as never);
+
+    expect(mirrorMeetBotOnLinkCalls).toHaveBeenCalledWith(expect.objectContaining({ meetCode: 'abc-defg-hij' }), {
+      status: 'ended',
+      reason: null,
+    });
+    const lastUpdate = (updateMeetBotCarrier as jest.Mock).mock.calls.at(-1)[1];
+    expect(lastUpdate.metadata.meetBot.status).toBe('ended');
+  });
+
+  it("leaves a finished bot's state alone", async () => {
+    const bot = carrier('ENDED', { status: 'ended', reason: 'alone' });
+    (findCalendarCopiesOfMeeting as jest.Mock).mockResolvedValue([]);
+    (findMeetTranscriptUserIds as jest.Mock).mockResolvedValue(new Set());
+    (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(bot);
+
+    await meetBotService.deliverTranscript(bot, [] as never);
+
+    expect(mirrorMeetBotOnLinkCalls).not.toHaveBeenCalled();
+  });
 });
+
+describe('the sweep', () => {
+  beforeEach(() => {
+    (findCalendarMeetsStarting as jest.Mock).mockResolvedValue([]);
+    (findOpenMeetBotCarriers as jest.Mock).mockResolvedValue([]);
+  });
+
+  it("finishes carriers closed while their bot still looked live, and the senders' calls with them", async () => {
+    const inCall = { ...carrier('ENDED', { status: 'in_call' }), externalId: 'room-a' } as DbCall;
+    const neverIn = { ...carrier('CANCELLED', { status: 'waiting_room' }), externalId: 'room-b' } as DbCall;
+    (findClosedCarriersWithLiveBot as jest.Mock).mockResolvedValue([inCall, neverIn]);
+    (findMeetBotCarrierByExternalId as jest.Mock).mockImplementation(async (id: string) =>
+      id === 'room-a' ? inCall : neverIn,
+    );
+
+    await meetBotService.runOnce(NOW);
+
+    expect((mirrorMeetBotOnLinkCalls as jest.Mock).mock.calls.map(([, state]) => state)).toEqual([
+      { status: 'ended', reason: null },
+      { status: 'failed', reason: 'bot_lost' },
+    ]);
+    // No call to the bot: the room is already over.
+    expect(fetchMock).not.toHaveBeenCalled();
+  });});

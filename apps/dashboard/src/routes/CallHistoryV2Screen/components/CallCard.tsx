@@ -137,10 +137,11 @@ export const CallCard = ({
   const isMissedCall = isUserInvited ? callStatus.isMissedCall : false;
 
   // "Prerna, Samit & 2 others" — shared by the title fallback and the recents meta line.
-  const participantSummary = buildParticipantSummary(
-    participantDisplayNames,
-    otherParticipantCount,
-  );
+  // A notetaker call has only its sender as a participant (the people in the Meet aren't
+  // Xyne participants), so it says what the bot did instead of naming nobody as "Unknown".
+  const participantSummary = isMeetNotetakerCall(call)
+    ? (meetNotetakerStatusText(call) ?? 'Xyne Automatic')
+    : buildParticipantSummary(participantDisplayNames, otherParticipantCount);
 
   const getCallTitle = () => {
     if (call.title) {

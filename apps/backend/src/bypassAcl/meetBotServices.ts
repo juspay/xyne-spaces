@@ -259,6 +259,31 @@ export function findOpenMeetBotCarriers(before: Date): Promise<DbCall[]> {
   );
 }
 
+/**
+ * Carrier Calls that are closed (the note-taker pipeline ends them when the bot leaves the
+ * room) while the bot's own state never reached ended or failed: the bot stopped without
+ * saying so (crashed, restarted). Only recent ones, since `since`.
+ */
+export function findClosedCarriersWithLiveBot(since: Date): Promise<DbCall[]> {
+  return asSystem(
+    ['Call'],
+    'meet bot worker has no user context; finishes the bot state of carriers closed without it',
+    async () =>
+      await db.call.findMany({
+        where: {
+          callOrigin: CallOrigin.MEET_BOT,
+          status: { in: [CallStatus.ENDED, CallStatus.CANCELLED] },
+          createdAt: { gte: since },
+          AND: [
+            { NOT: { metadata: { path: ['meetBot', 'status'], equals: 'ended' } } },
+            { NOT: { metadata: { path: ['meetBot', 'status'], equals: 'failed' } } },
+          ],
+        },
+        take: 100,
+      }),
+  );
+}
+
 export function createMeetBotCarrier(data: {
   id: string;
   externalId: string;
