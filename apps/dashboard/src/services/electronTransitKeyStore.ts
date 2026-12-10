@@ -1,12 +1,12 @@
-import { TransitKeyUnavailableError } from '@xyne/shared';
+import { isTransitKeyScope, TransitKeyUnavailableError } from '@xyne/shared';
 import type { TransitKeyPair, TransitKeyStore } from '@xyne/shared';
 import type { ElectronAPI } from '../types/electron';
 
 /**
- * The desktop app's transit key. The private key stays in the main process (Secure Enclave, TPM,
- * or the platform's software store); this page only receives the public key and ECDH results.
- * Nothing is stored in IndexedDB. Rejects with TransitKeyUnavailableError when the main process
- * cannot reach its key; see EncryptionBootstrapProvider.
+ * The desktop app's transit keys, one per workspace. The private keys stay in the main process
+ * (Secure Enclave, TPM, or the platform's software store); this page only receives public keys
+ * and ECDH results. Nothing is stored in IndexedDB. Rejects with TransitKeyUnavailableError when
+ * the main process cannot reach a key; see EncryptionBootstrapProvider.
  */
 
 /** The main process gives up on the Secure Enclave well before this; it is a backstop. */
@@ -47,25 +47,47 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return Promise.race([promise, timedOut]).finally(() => clearTimeout(timer));
 }
 
+function keyPair(
+  publicKey: Uint8Array,
+  derive: (serverPoint: Uint8Array) => Promise<Uint8Array>,
+): TransitKeyPair {
+  return {
+    publicKey: toBase64(publicKey),
+    async deriveSharedSecret(serverPoint): Promise<ArrayBuffer> {
+      try {
+        const secret = await withTimeout(derive(serverPoint), DERIVE_TIMEOUT_MS);
+        return secret.slice().buffer;
+      } catch (error: unknown) {
+        throw toUnavailable(error);
+      }
+    },
+  };
+}
+
 export const electronTransitKeyStore: TransitKeyStore = {
-  async getOrCreate(): Promise<TransitKeyPair> {
+  async getOrCreate(scope: string): Promise<TransitKeyPair> {
     try {
+      if (!isTransitKeyScope(scope)) throw new Error('Transit key scope must be a workspace id');
       const api = transitKeyApi();
-      const publicKey = await api.getPublicKey();
-      return {
-        publicKey: toBase64(publicKey),
-        async deriveSharedSecret(serverPoint): Promise<ArrayBuffer> {
-          try {
-            const secret = await withTimeout(
-              api.deriveSharedSecret(serverPoint),
-              DERIVE_TIMEOUT_MS,
-            );
-            return secret.slice().buffer;
-          } catch (error: unknown) {
-            throw toUnavailable(error);
-          }
-        },
-      };
+      const { getScopedPublicKey, deriveScopedSharedSecret } = api;
+      if (getScopedPublicKey && deriveScopedSharedSecret) {
+        return keyPair(await getScopedPublicKey(scope), serverPoint =>
+          deriveScopedSharedSecret(scope, serverPoint),
+        );
+      }
+      // Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
+      return keyPair(await api.getPublicKey(), api.deriveSharedSecret);
+    } catch (error: unknown) {
+      throw toUnavailable(error);
+    }
+  },
+
+  async clear(): Promise<void> {
+    try {
+      const { clearScopedKeys } = transitKeyApi();
+      // Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
+      if (!clearScopedKeys) return;
+      await clearScopedKeys();
     } catch (error: unknown) {
       throw toUnavailable(error);
     }

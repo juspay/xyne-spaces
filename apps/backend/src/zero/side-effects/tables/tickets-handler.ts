@@ -2,7 +2,7 @@ import { BaseSideEffectHandler } from '../base-handler';
 import { ActivityClassification, TicketStatusV2 } from '@xyne/shared';
 import type { SideEffectJobConfig, TicketPreviousValue } from '../types';
 import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findSubscribedConversationParticipants } from '@/bypassAcl/workspace/zero';
 import { buildKanbanCountsSnapshot } from '@/services/tickets/kanbanCountsSnapshotService';
 import { activityService } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
@@ -323,15 +323,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     if (ticket.conversationId) {
       try {
         // Fans out to every subscriber, so it runs above the caller's own scope.
-        const participants = await withWorkspaceScope(() =>
-          db.conversationParticipant.findMany({
-            where: {
-              conversationId: ticket.conversationId,
-              isSubscribed: true,
-            },
-            select: { userId: true },
-          }),
-        );
+        const participants = await findSubscribedConversationParticipants(ticket.conversationId);
         subscribedParticipants = participants.map(p => p.userId);
       } catch (error) {
         logger.warn(`[TicketsSideEffectHandler] Failed to fetch conversation participants for ticket ${ticketId}:`, error);

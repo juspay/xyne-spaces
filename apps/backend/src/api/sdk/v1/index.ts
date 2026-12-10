@@ -167,7 +167,7 @@ function operationHandler(version: SdkVersion, endpoint: Extract<V1Kind, 'query'
  * path, with the parsed arguments as its body, so the route's own middleware and
  * response shaping apply unchanged. It is the request itself that is rewritten,
  * not a copy: the tenant scope holds this object, and route middleware such as
- * `workspaceScopedRoute` marks it. Settles when the route has answered, or
+ * `inWorkspaceRoute` marks it. Settles when the route has answered, or
  * rejects with whatever it failed with.
  */
 function runDirect(

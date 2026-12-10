@@ -1,7 +1,7 @@
 import { DatabaseClient } from '../client';
 import { Email } from '@prisma/client';
 import { EmailType } from '@xyne/shared';
-import { withWorkspaceScope } from '../tenant/context';
+import { findEmailExternalIdsInChannel } from '@/bypassAcl/workspace/repositories';
 import { syncTicketEmailCount } from '../syncTicketEmailCount';
 import { normalizeRfcMessageId, normalizeRfcMessageIds } from '@/utils/emailRfcMessageId';
 import type { DbTx } from '@/database/db';
@@ -106,15 +106,7 @@ export class EmailRepository {
   ): Promise<string[]> {
     if (externalMessageIds.length === 0) return [];
     // Ingestion dedupe: keyed on the target channel, not on the triggering user.
-    const emails = await withWorkspaceScope(() =>
-      this.db.email.findMany({
-        where: {
-          externalMessageId: { in: externalMessageIds },
-          channelId,
-        },
-        select: { externalMessageId: true },
-      }),
-    );
+    const emails = await findEmailExternalIdsInChannel(this.db, externalMessageIds, channelId);
     return emails.map(e => e.externalMessageId);
   }
 

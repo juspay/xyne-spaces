@@ -35,7 +35,10 @@ function isMissingHealthToolError(err: unknown): boolean {
 }
 
 /**
- * Health check: call a lightweight tool to verify credentials work end-to-end.
+ * Health check: call a lightweight tool to verify credentials work end-to-end. Only for
+ * credentials claw-auth holds: the ones a person just typed, before they are sealed
+ * (lib/mcp-credential-verify.ts). A stored connection's health check runs at the data plane
+ * (lib/mcp-connection-relay.ts storedConnectionHealth).
  */
 export async function checkHealth(
   userId: string,

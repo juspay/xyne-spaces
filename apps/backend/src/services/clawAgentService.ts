@@ -642,11 +642,28 @@ async function runTextValue(text: string | SealedText, workspaceId: string | und
 /** Forwarded from the browser to claw-auth: its transit key, and its device's signature approving the run. */
 const CLAW_TRANSIT_KEY_HEADER = 'x-claw-transit-key';
 const CLAW_DEVICE_SIGNATURE_HEADER = 'x-claw-device-signature';
+/** One header value of sane size (claw-auth's lib/transit.ts parses it fully). */
+const BrowserRunHeaderValue = z.string().min(1).max(4096).optional().catch(undefined);
 /** The browser's transit headers: each forwarded when it is one non-empty value. */
 const TransitRequestHeaders = z.object({
-  [CLAW_TRANSIT_KEY_HEADER]: z.string().min(1).optional().catch(undefined),
-  [CLAW_DEVICE_SIGNATURE_HEADER]: z.string().min(1).optional().catch(undefined),
+  [CLAW_TRANSIT_KEY_HEADER]: BrowserRunHeaderValue,
+  [CLAW_DEVICE_SIGNATURE_HEADER]: BrowserRunHeaderValue,
 });
+
+/**
+ * The browser's transit key and device signature from an incoming request, to relay with a run
+ * start: claw-auth hands the signature to its data plane, which starts the run only with it.
+ * Only these two headers, each a single string of sane length.
+ */
+export function browserRunHeaders(
+  headers: Record<string, string | string[] | undefined> | undefined
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(TransitRequestHeaders.parse(headers ?? {})).filter(
+      (e): e is [string, string] => e[1] !== undefined
+    )
+  );
+}
 /** claw-auth's `meta` event, as a transit browser needs it to open history. */
 const ClawMetaEvent = z.object({ agentSlug: z.string(), conversationId: z.string() });
 /** A transit run's citation tokens on claw-auth's `done` event. */
@@ -787,11 +804,7 @@ export async function runClawAgentStream(
   }
 
   // Transit: deltas and tool cards then pass through here as ciphertext and markers.
-  const transitHeader = Object.fromEntries(
-    Object.entries(TransitRequestHeaders.parse(req.headers ?? {})).filter(
-      (e): e is [string, string] => e[1] !== undefined
-    )
-  );
+  const transitHeader = browserRunHeaders(req.headers);
   const transitKey = transitHeader[CLAW_TRANSIT_KEY_HEADER];
   const response = await clawFetch(clawAuthUrl, {
     method: 'POST',
@@ -2049,6 +2062,17 @@ export async function getClawDebugArtifacts(
 // Actions
 // ============================================================================
 
+/** A refusal claw-auth answered with a 4xx (proof missing or rejected, action invalid): its status stays. */
+export class ClawActionRefusedError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = 'ClawActionRefusedError';
+  }
+}
+
 export async function approveClawAction(
   req: { headers?: { cookie?: string }; userId: string },
   payload: {
@@ -2059,15 +2083,26 @@ export async function approveClawAction(
     serverType?: string;
     tool?: string;
     signature?: string;
+    /** The Claw user the action was issued for, as claw-auth signed it (not the Spaces id). */
+    issuedUserId?: string;
+    /** The agent that proposed the action; its approve route runs the write. Defaults to Ask AI. */
+    agentSlug?: string;
+    subagentId?: string;
+    /** The browser's device signature over the tool call (packages/xyne-claw-shared/browser/device.ts toolSignature). */
+    deviceSignature?: string;
   }
 ): Promise<ClawActionApprovalResult> {
-  const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/ask-ai/chat/approve-action`;
+  const agentSlug = payload.agentSlug || 'ask-ai';
+  const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat/approve-action`;
   const pendingAction: Record<string, unknown> = {
     serverType: payload.serverType || 'xyne-spaces',
     tool: payload.tool || 'unknown',
     params: payload.params || {},
-    userId: req.userId,
+    // As claw-auth issued it: the HMAC covers it, and claw-auth matches it to this session's Claw
+    // user (or recovers it from the stored action when the client did not carry it).
+    ...(payload.issuedUserId ? { userId: payload.issuedUserId } : {}),
     signature: payload.signature || '',
+    ...(payload.subagentId ? { subagentId: payload.subagentId } : {}),
   };
 
   const response = await clawFetch(url, {
@@ -2077,7 +2112,12 @@ export async function approveClawAction(
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
     },
-    body: JSON.stringify({ pendingAction, conversationId: payload.sessionId, approved: payload.approved !== false }),
+    body: JSON.stringify({
+      pendingAction,
+      conversationId: payload.sessionId,
+      approved: payload.approved !== false,
+      ...(payload.deviceSignature ? { deviceSignature: payload.deviceSignature } : {}),
+    }),
   });
 
   if (!response.ok) {
@@ -2092,6 +2132,7 @@ export async function approveClawAction(
       errorMessage = errorText.length > 200 ? `${errorText.slice(0, 200)}...` : errorText;
     }
 
+    if (response.status >= 400 && response.status < 500) throw new ClawActionRefusedError(errorMessage, response.status);
     throw new Error(errorMessage);
   }
 

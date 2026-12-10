@@ -35,6 +35,7 @@ import {
 } from "./digitalTwinPipelineEvents.js";
 import { ensureTwinBank, retainTwinMemory, subsystemOfTags } from "./twinMemoryBank.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("user-memory-curator-client", createTraceId());
 // claw's /distill runs its OWN retry ladder internally: up to
@@ -98,7 +99,7 @@ async function distillUserMemoryViaClaw(
     onAttempt?.(attempt, DISTILL_CLIENT_ATTEMPTS, prevError);
     const tStart = Date.now();
     try {
-      const res = await fetch(url, {
+      const res = await internalFetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   TransitKeyring,
   generateTransitKeyPair,
+  isTransitKeyScope,
   parseTransitKeyId,
   transitKeyId,
 } from '../dist/crypto/keyring.js';
@@ -99,4 +100,13 @@ test('key ids round-trip', () => {
   assert.equal(parseTransitKeyId('tk-'), null);
   assert.equal(parseTransitKeyId('tk-x'), null);
   assert.equal(parseTransitKeyId('cm123'), null);
+});
+
+test('a key scope is a workspace id: 1 to 48 letters, digits, - or _', () => {
+  for (const scope of ['ws1', '7f9c2a4e-1b2d-4c3e-9f8a-0b1c2d3e4f5a', 'a', 'A_b-C', 'x'.repeat(48)]) {
+    assert.equal(isTransitKeyScope(scope), true, scope);
+  }
+  for (const scope of ['', 'x'.repeat(49), 'ws/1', 'ws 1', 'ws.1', '../pair', 'wś', null, undefined, 42]) {
+    assert.equal(isTransitKeyScope(scope), false, String(scope));
+  }
 });

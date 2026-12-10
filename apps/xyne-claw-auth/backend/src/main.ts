@@ -17,9 +17,13 @@ import { redisService } from "./redis.js";
 import { agentRunRepository, settleRunStatsWrites } from "./repositories/agentRunRepository.js";
 import { closeMessagingAccountManager } from "./surfaces/messaging/bootstrap.js";
 import { startEventLoopMonitor } from "./lib/event-loop-monitor.js";
+import { setCanvasChunkOpener } from "xyne-claw-shared/mcp/vespa-direct";
+import { openCanvasChunks } from "./services/canvasContent.js";
 
 // Fail at boot, not on the first request, when ENCRYPTION_KEY is missing or malformed.
 encryptionKeys();
+// Canvas hits in Vespa search carry chunks sealed to each canvas's key; open them here (Spaces tools, evals).
+setCanvasChunkOpener((res, workspaceId) => openCanvasChunks(res, workspaceId));
 
 const app = express();
 // How many reverse proxies sit in front of this process. Without it Express

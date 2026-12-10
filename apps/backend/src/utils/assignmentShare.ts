@@ -1,10 +1,7 @@
-import { DatabaseClient } from '@/database/client';
 import { TicketStatusV2 } from '@xyne/shared';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findRecentAssignmentRows } from '@/bypassAcl/workspace/utils';
 import { logger } from './logger';
 import type { AssignmentCandidate } from './assignmentEngine';
-
-const db = DatabaseClient.getInstance();
 
 /** Which tickets received in the window count toward a member's share. */
 export type PercentageShareBasis = 'ALL' | 'OPEN';
@@ -88,34 +85,7 @@ export async function countRecentAssignmentsByUser(
   const pool = new Set(userIds);
   const ticketsByUser = new Map<string, Set<string>>(userIds.map(id => [id, new Set<string>()]));
 
-  const [activities, tickets] = await Promise.all([
-    withWorkspaceScope(() =>
-      db.ticketActivity.findMany({
-        where: {
-          activityType: 'ASSIGNED_TO',
-          timestamp: { gte: since },
-          ticket: {
-            boardId,
-            userGroupId,
-            ...openFilter,
-          },
-        },
-        select: { ticketId: true, value: true },
-      }),
-    ),
-    withWorkspaceScope(() =>
-      db.ticket.findMany({
-        where: {
-          boardId,
-          userGroupId,
-          createdAt: { gte: since },
-          assignedTo: { in: userIds },
-          ...openFilter,
-        },
-        select: { id: true, assignedTo: true },
-      }),
-    ),
-  ]);
+  const [activities, tickets] = await findRecentAssignmentRows(boardId, userGroupId, userIds, since, openFilter);
 
   for (const activity of activities) {
     const newValue = (activity.value as { newValue?: unknown } | null)?.newValue;

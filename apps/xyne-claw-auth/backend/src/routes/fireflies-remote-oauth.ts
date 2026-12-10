@@ -1,5 +1,5 @@
 import { createMcpOAuthProvider } from "../lib/mcp-oauth-provider.js";
-import { firefliesRemoteAdapter } from "../mcp/adapters/fireflies-remote.js";
+import { firefliesRemoteAdapter } from "xyne-claw-shared/mcp/connectors/adapters/fireflies-remote";
 
 const { router, callbackRouter, provider } = createMcpOAuthProvider({
   type: "fireflies-remote",

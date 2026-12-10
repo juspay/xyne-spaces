@@ -1,9 +1,10 @@
 import { Router, type Request, type Response } from "express";
-import { interact, spacesFetch, type SpacesAuthContext } from "../mcp/servers/xyne-spaces-client.js";
+import { interact, spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { spacesAppFetchGet } from "../lib/spaces-api.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 
@@ -377,7 +378,7 @@ router.get("/automations-schema/triggers", async (req: Request, res: Response) =
 
   try {
     const url = `${userAuth.baseUrl}/api/automations/schema/triggers`;
-    const spacesRes = await fetch(url, {
+    const spacesRes = await internalFetch(url, {
       headers: { Authorization: `Bearer ${userAuth.token}` },
       signal: AbortSignal.timeout(10_000),
     });
@@ -417,7 +418,7 @@ router.get("/automations-schema/triggers/:type", async (req: Request, res: Respo
   try {
     const triggerType = req.params.type as string;
     const url = `${userAuth.baseUrl}/api/automations/schema/triggers/${encodeURIComponent(triggerType)}`;
-    const spacesRes = await fetch(url, {
+    const spacesRes = await internalFetch(url, {
       headers: { Authorization: `Bearer ${userAuth.token}` },
       signal: AbortSignal.timeout(10_000),
     });

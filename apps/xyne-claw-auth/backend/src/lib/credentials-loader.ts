@@ -15,35 +15,30 @@
  *               the oldest instance — matches single-instance behaviour.
  *   2. user   — UserMcpConnection. Per-user creds, classic fallback.
  *   3. global — GlobalMcpCredentials when McpServer.allowGlobalFallback.
- *               Org-scoped: an orgId row (agent's org, else the user's org)
- *               beats the deployment-wide default row (orgId NULL).
+ *               Org-scoped: the row of the agent's org, else the user's org.
  *
  * Most callers should use
  *   `loadEffectiveCredentials(userId, serverType, agentSlug?, instanceSlug?)`
  * instead of querying connection tables directly. The returned `connectionId`
  * is a stable string usable for cache keys / logging — `agent:<connId>`,
- * `<userConn cuid>`, or `global:<mcpServerId>:<orgId|default>` depending on
+ * `<userConn cuid>`, or `global:<mcpServerId>:<orgId>` depending on
  * the hit.
  *
- * Token refresh (OAuth) only runs for the user-level path: we don't try to
- * refresh agent or global creds because there's no per-row writer to persist
- * a new token, and these are typically API keys / static secrets anyway.
+ * A stored row always comes back by handle (`sealed`), never opened: claw-auth never opens a
+ * person's MCP connection (lib/mcp-credential-vault.ts). The data plane opens it for the call it
+ * makes and refreshes an expiring OAuth token there. Only the credentials claw-auth issues
+ * itself (Spaces agent and bot tokens, deployment env connectors) come back in `credentials`.
  */
 
+import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { prisma } from "../db.js";
 import { errMsg } from "./errors.js";
-import { decrypt } from "../crypto.js";
+import { sealedMcpCredential, type McpRowRef, type SealedMcpCredential } from "./mcp-credential-vault.js";
 import { CONFIG } from "../config.js";
-import { getFreshCredentials, hasDedicatedRefresh } from "./credentials-refresh.js";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
 import { clawAgentIdForSlug, resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
-import { resolveFreshOAuthCreds, TokenRefreshError, type OAuthTokenProvider } from "./oauth-token-endpoint.js";
-import { getOAuthProvider } from "../routes/oauth-token.js";
 
-// OAuth connectors whose tools run as claw-auth-hosted stdio MCP servers. Their
-// stored creds are an access/refresh-token pair, so resolution must hand back a
-// FRESH access token (refresh + persist when stale) for the spawned server's
-// env — not the raw encrypted blob. Same refresh path as /oauth/:provider/token.
+// google / microsoft: per-user OAuth connectors, never agent-pinned or global.
 import { OAUTH_SERVER_TYPES as STDIO_OAUTH_SERVER_TYPES } from "./oauth-server-types.js";
 
 import { createLogger } from "../logger.js";
@@ -65,6 +60,25 @@ export interface EffectiveCredentials {
    *  it binds this id into its signature, so the approval resolves the same
    *  identity instead of falling back to the parent agent's. */
   viaSubagent?: string;
+  /**
+   * A stored row by handle, for the data plane to open; `credentials` is then empty. Unset
+   * for the credentials claw-auth issues itself.
+   */
+  sealed?: SealedMcpCredential & { ref: McpRowRef };
+}
+
+/**
+ * A stored row by handle. Null for a row still on claw-auth's own key (written before the
+ * vault): nothing here opens one; the person reconnects.
+ */
+async function rowCredentials(
+  ref: McpRowRef,
+  row: { id: string; encryptedCreds: string; iv: string | null; authTag: string | null },
+): Promise<Pick<EffectiveCredentials, "credentials" | "sealed"> | null> {
+  const sealed = await sealedMcpCredential(ref, row);
+  if (sealed) return { credentials: {}, sealed: { ...sealed, ref } };
+  log.error(`[creds-loader] ${ref.kind} connection ${row.id} is not vault-sealed; it must be reconnected`);
+  return null;
 }
 
 async function subagentInstanceFor(
@@ -103,21 +117,6 @@ export const AMBIENT_USER_CREDENTIAL_SERVER_TYPES = new Set([
  */
 export function isPrivateUserCredential(serverType: string, source: EffectiveCredentials["source"]): boolean {
   return source === "user" && !AMBIENT_USER_CREDENTIAL_SERVER_TYPES.has(serverType);
-}
-
-async function ensureSpacesWorkspaceCredential(
-  userId: string,
-  credentials: Record<string, unknown>,
-  workspaceHint?: string | null,
-): Promise<Record<string, unknown>> {
-  const existing = credentials["workspaceId"];
-  if (typeof existing === "string" && existing.trim()) return credentials;
-
-  const workspaceId = await getWorkspaceIdForUser(userId, "mcp-runner", workspaceHint);
-  if (!workspaceId) return credentials;
-
-  log.info(`[creds-loader] xyne-spaces userId=${userId} → resolved workspaceId=${workspaceId} for cached credentials`);
-  return { ...credentials, workspaceId };
 }
 
 async function resolveSpacesAppToolsWorkspaceId(
@@ -186,29 +185,6 @@ async function liveSpacesCredentials(
   };
 }
 
-/**
- * User-row creds for an OAuth connector that has a registered provider but no
- * hand-written refresh in credentials-refresh.ts (notion-remote, clickup,
- * mailerlite, sentry-remote, mixpanel-remote, …). Refreshes through the
- * provider — the same path as GET /oauth/:provider/token — so an expired access
- * token isn't handed to the MCP server. A failed refresh keeps the stored creds,
- * like getFreshCredentials: the upstream 401 is what prompts a reconnect.
- */
-async function freshProviderCredentials(
-  provider: OAuthTokenProvider,
-  userId: string,
-  userConn: { encryptedCreds: string; iv: string; authTag: string },
-): Promise<Record<string, unknown>> {
-  try {
-    const fresh = await resolveFreshOAuthCreds(provider, userId);
-    if (fresh) return fresh;
-  } catch (err) {
-    const detail = err instanceof TokenRefreshError ? err.message : errMsg(err);
-    log.error(`[creds-loader] ${provider.serverType} userId=${userId} → token refresh failed: ${detail}`);
-  }
-  return JSON.parse(decrypt(userConn.encryptedCreds, userConn.iv, userConn.authTag, CONFIG.encryptionKey)) as Record<string, unknown>;
-}
-
 export async function loadEffectiveCredentials(
   userId: string,
   serverType: string,
@@ -218,31 +194,17 @@ export async function loadEffectiveCredentials(
   subagentId?: string,
   workspaceHint?: string | null,
 ): Promise<EffectiveCredentials | null> {
-  // google / microsoft: per-user OAuth connectors (never agent-pinned or
-  // global), executed as claw-auth-hosted stdio MCP servers. Resolve a fresh
-  // access token up front so the runner injects a live token into the spawned
-  // server's env. Short-circuits before the agent/user/global cascade since
-  // these creds only ever live on the user's OAuth connection row.
+  // google / microsoft: per-user OAuth connectors, never agent-pinned or global.
+  // Short-circuits before the agent/user/global cascade since these creds only
+  // ever live on the user's OAuth connection row (the data plane refreshes them).
   if (STDIO_OAUTH_SERVER_TYPES.has(serverType)) {
-    const provider = getOAuthProvider(serverType);
-    if (!provider) return null;
-    try {
-      const fresh = await resolveFreshOAuthCreds(provider, userId);
-      if (!fresh) {
-        log.info(`[creds-loader] ${serverType} userId=${userId} → no OAuth connection`);
-        return null;
-      }
-      return {
-        source: "user",
-        connectionId: `oauth:${serverType}:${userId}`,
-        credentials: { accessToken: fresh.accessToken },
-        isUserOwned: true,
-      };
-    } catch (err) {
-      const detail = err instanceof TokenRefreshError ? err.message : errMsg(err);
-      log.error(`[creds-loader] ${serverType} userId=${userId} → token refresh failed: ${detail}`);
+    const userConn = await prisma.userMcpConnection.findFirst({ where: { userId, mcpServer: { type: serverType } } });
+    if (!userConn) {
+      log.info(`[creds-loader] ${serverType} userId=${userId} → no OAuth connection`);
       return null;
     }
+    const loaded = await rowCredentials({ kind: "user", userId, mcpServerId: userConn.mcpServerId }, userConn);
+    return loaded ? { source: "user", connectionId: userConn.id, ...loaded, isUserOwned: true } : null;
   }
 
   // xyne-dashboard: the dashboard-ai agent's dedicated server. Same
@@ -353,24 +315,28 @@ export async function loadEffectiveCredentials(
     }
     if (subConn) {
       try {
-        const decrypted = decrypt(subConn.encryptedCreds, subConn.iv, subConn.authTag, CONFIG.encryptionKey);
+        const loaded = await rowCredentials(
+          { kind: "subagent", subagentDefinitionId: subConn.subagentDefinitionId, mcpServerId: subConn.mcpServerId, slug: subConn.slug },
+          subConn,
+        );
+        if (!loaded) throw new Error("not vault-sealed");
         log.info(
           `[creds-loader] ${serverType} userId=${userId} subagent=${subagentId} instance=${subConn.slug} nonOverridable=${subConn.nonOverridable} → subagent hit (connId=${subConn.id})`,
         );
         return {
           source: "subagent",
           connectionId: subConn.id,
-          credentials: JSON.parse(decrypted) as Record<string, unknown>,
+          ...loaded,
           isUserOwned: false,
           instance: `subagent:${subConn.id}`,
           viaSubagent: subagentId,
         };
       } catch (err) {
-        // A pinned-but-undecryptable credential is a config error. When the pin
+        // A pinned-but-unusable credential is a config error. When the pin
         // is non-overridable we must NOT fall through to a weaker identity —
         // that would silently defeat the "cannot be overridden" contract — so
         // we fail the resolution. A soft pin falls through to the cascade.
-        log.error(`[creds-loader] ${serverType} subagent=${subagentId} → decrypt failed: ${errMsg(err)}`);
+        log.error(`[creds-loader] ${serverType} subagent=${subagentId} → unusable: ${errMsg(err)}`);
         if (subConn.nonOverridable) return null;
       }
     }
@@ -421,19 +387,18 @@ export async function loadEffectiveCredentials(
       }
     }
     if (agentConn) {
-      const decrypted = decrypt(
-        agentConn.encryptedCreds,
-        agentConn.iv,
-        agentConn.authTag,
-        CONFIG.encryptionKey,
+      const loaded = await rowCredentials(
+        { kind: "agent", agentId: agentConn.agentId, mcpServerId: agentConn.mcpServerId, slug: agentConn.slug },
+        agentConn,
       );
+      if (!loaded) return null;
       log.info(
         `[creds-loader] ${serverType} userId=${userId} agent=${agentSlug} instance=${agentConn.slug} → agent hit (connId=${agentConn.id})`,
       );
       return {
         source: "agent",
         connectionId: agentConn.id,
-        credentials: JSON.parse(decrypted) as Record<string, unknown>,
+        ...loaded,
         isUserOwned: false,
         instance: agentConn.slug,
         ...(instanceFromSubagent && subagentId ? { viaSubagent: subagentId } : {}),
@@ -462,36 +427,15 @@ export async function loadEffectiveCredentials(
     return null;
   }
 
-  // heisenberg: shared/global stdio proxy with no per-user secret. The base
-  // URL comes from deployment config (HEISENBERG_BASE_URL or a code default).
-  if (serverType === "heisenberg") {
-    log.info(`[creds-loader] heisenberg userId=${userId} → global env/default URL`);
-    return {
-      source: "global",
-      connectionId: "env:heisenberg",
-      credentials: { baseUrl: CONFIG.heisenbergBaseUrl },
-      isUserOwned: false,
-    };
-  }
-
-  // research-agent-mcp: shared/global stdio proxy configured entirely by
-  // environment. There is no user OAuth/login flow and no per-user secret; the
-  // spawned MCP child receives RESEARCH_AGENT_MCP_API_KEY from CONFIG.
-  if (serverType === "research-agent-mcp") {
-    if (!CONFIG.researchAgentMcpApiKey) {
-      log.info(`[creds-loader] research-agent-mcp userId=${userId} → RESEARCH_AGENT_MCP_API_KEY not set`);
+  // Connectors whose credentials come from deployment env (mcp/extra-connectors.ts).
+  const envCreds = EXTRA_CONNECTORS.envCredentials(serverType);
+  if (envCreds !== undefined) {
+    if (!envCreds) {
+      log.info(`[creds-loader] ${serverType} userId=${userId} → not configured in this deployment`);
       return null;
     }
-    log.info(`[creds-loader] research-agent-mcp userId=${userId} → env hit`);
-    return {
-      source: "global",
-      connectionId: "env:research-agent-mcp",
-      credentials: {
-        apiKey: CONFIG.researchAgentMcpApiKey,
-        serverUrl: CONFIG.researchAgentBaseUrl,
-      },
-      isUserOwned: false,
-    };
+    log.info(`[creds-loader] ${serverType} userId=${userId} → global env`);
+    return { source: "global", connectionId: envCreds.connectionId, credentials: envCreds.credentials, isUserOwned: false };
   }
 
   const userConn = await prisma.userMcpConnection.findFirst({
@@ -502,22 +446,10 @@ export async function loadEffectiveCredentials(
   log.info(`[creds-loader] enter ${serverType} userId=${userId} userConnFound=${!!userConn}`);
 
   if (userConn) {
-    const oauthProvider = hasDedicatedRefresh(serverType) ? undefined : getOAuthProvider(serverType);
-    let credentials = oauthProvider
-      ? await freshProviderCredentials(oauthProvider, userId, userConn)
-      : await getFreshCredentials(
-          userConn.id,
-          userId,
-          serverType,
-          userConn.encryptedCreds,
-          userConn.iv,
-          userConn.authTag,
-        );
-    if (serverType === "xyne-spaces") {
-      credentials = await ensureSpacesWorkspaceCredential(userId, credentials, workspaceHint);
-    }
+    const loaded = await rowCredentials({ kind: "user", userId, mcpServerId: userConn.mcpServerId }, userConn);
+    if (!loaded) return null;
     log.info(`[creds-loader] ${serverType} userId=${userId} → user-row hit (connId=${userConn.id})`);
-    return { source: "user", connectionId: userConn.id, credentials, isUserOwned: true };
+    return { source: "user", connectionId: userConn.id, ...loaded, isUserOwned: true };
   }
 
   const server = await prisma.mcpServer.findUnique({
@@ -531,67 +463,26 @@ export async function loadEffectiveCredentials(
     return null;
   }
 
-  // Global creds are org-scoped: an org-specific row (keyed by the agent's
-  // org, falling back to the calling user's org) beats the deployment-wide
-  // default row (orgId NULL). Lets two orgs run the same server type with
-  // different shared credentials (e.g. per-org GitHub bot PATs).
+  // Global creds are org-scoped: the row of the agent's org, falling back to
+  // the calling user's org. Lets two orgs run the same server type with
+  // different shared credentials (e.g. per-org GitHub bot PATs). Every row
+  // belongs to an org (the old deployment-wide default was copied per org).
   const credOrgId = agentOrgId
     ?? (await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } }))?.orgId
     ?? null;
-  const globalCreds =
-    (credOrgId
-      ? await prisma.globalMcpCredentials.findFirst({
-          where: { mcpServerId: server.id, orgId: credOrgId },
-        })
-      : null)
-    ?? (await prisma.globalMcpCredentials.findFirst({
-      where: { mcpServerId: server.id, orgId: null },
-    }));
+  const globalCreds = credOrgId
+    ? await prisma.globalMcpCredentials.findFirst({ where: { mcpServerId: server.id, orgId: credOrgId } })
+    : null;
 
   if (!globalCreds) return null;
 
-  const decrypted = decrypt(
-    globalCreds.encryptedCreds,
-    globalCreds.iv,
-    globalCreds.authTag,
-    CONFIG.encryptionKey,
-  );
-  log.info(
-    `[creds-loader] ${serverType} userId=${userId} → global hit (${globalCreds.orgId ? `org=${globalCreds.orgId}` : "default"})`,
-  );
+  const loaded = await rowCredentials({ kind: "global", orgId: globalCreds.orgId, mcpServerId: server.id }, globalCreds);
+  if (!loaded) return null;
+  log.info(`[creds-loader] ${serverType} userId=${userId} → global hit (org=${credOrgId})`);
   return {
     source: "global",
-    connectionId: `global:${server.id}:${globalCreds.orgId ?? "default"}`,
-    credentials: JSON.parse(decrypted) as Record<string, unknown>,
+    connectionId: `global:${server.id}:${credOrgId}`,
+    ...loaded,
     isUserOwned: false,
   };
-}
-
-/**
- * Credentials for running a write a human approved. The approval must land on
- * the identity /mcp/call resolved when it queued the write: the subagent pin
- * (bound into the signed action as `subagentId`), then the session agent,
- * user, global. Anything less and an approved payout runs on the parent
- * agent's account instead of the subagent's. `spacesAppId` scopes the agent
- * and subagent lookups to the agent's org, as resolveSessionAgentOrgId does
- * for the run itself.
- */
-export async function loadApprovedWriteCredentials(args: {
-  userId: string;
-  serverType: string;
-  agentSlug?: string | undefined;
-  spacesAppId?: string | undefined;
-  subagentId?: string | undefined;
-}): Promise<EffectiveCredentials | null> {
-  const agentOrgId = args.spacesAppId
-    ? (await prisma.agent.findUnique({ where: { spacesAppId: args.spacesAppId }, select: { orgId: true } }))?.orgId ?? undefined
-    : undefined;
-  return loadEffectiveCredentials(
-    args.userId,
-    args.serverType,
-    args.agentSlug || undefined,
-    undefined,
-    agentOrgId,
-    args.subagentId || undefined,
-  );
 }

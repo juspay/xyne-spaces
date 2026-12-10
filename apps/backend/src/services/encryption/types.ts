@@ -192,6 +192,15 @@ export type SealedCanvasReply = {
   update?: string;
 };
 
+/**
+ * Whose registered transit key: a workspace login (auth_session_workspace_access.id, the JWT
+ * `wsa` claim), or an auth session (the JWT `sid`).
+ */
+export type TransitKeyOwner =
+  | { workspaceAccessId: string }
+  // Legacy (token without wsa): remove once every access token carries it.
+  | { sessionId: string };
+
 /** Whom a transit operation is for: `authToken` names the auth session whose registered key the encryption service uses. */
 export type TransitCaller = {
   /**
@@ -412,12 +421,14 @@ export interface EncryptionProvider {
   /** The encryption service's public keys; the client derives its transit keys from them. */
   getTransitServerKeys(): Promise<TransitServerKeys>;
   /**
-   * Keeps the client's transit public key for its auth session (the encryption service
+   * Keeps the client's transit public key for its workspace login (the encryption service
    * stores it, for pushes that carry no key) and returns the service's public keys.
    */
-  registerTransitClientKey(sessionId: string, clientKey: string): Promise<TransitServerKeys>;
-  /** The transit public key the auth session's client registered; `undefined` when none. */
-  transitClientKey(sessionId: string): Promise<string | undefined>;
+  registerTransitClientKey(owner: TransitKeyOwner, clientKey: string): Promise<TransitServerKeys>;
+  /** The transit public key registered for `owner`; `undefined` when none. */
+  transitClientKey(owner: TransitKeyOwner): Promise<string | undefined>;
+  /** Forget the transit keys registered for these workspace logins and auth sessions (they were revoked). */
+  deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void>;
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
   decryptBatch(values: string[]): Promise<string[]>;
   /**

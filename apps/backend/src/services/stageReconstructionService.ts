@@ -1,11 +1,11 @@
 import { applyReconstructedStateTx } from '@/bypassAcl/transactions/stageReconstructionService';
 import { Prisma } from '@prisma/client';
-import { ActivityType, ExternalEntityType, MessageType, TicketStatusV2 } from '@xyne/shared';
+import { ActivityType, ExternalEntityType, TicketStatusV2 } from '@xyne/shared';
 import { derive, type UnreadableString } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { randomUUID } from 'crypto';
 import { DatabaseClient } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findStageReconstructionSystemMessages } from '@/bypassAcl/workspace/services';
 import { logger } from '@/utils/logger';
 import type { Db } from '@/database/db';
 
@@ -277,22 +277,7 @@ export class StageReconstructionService {
         },
         orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
       }),
-      withWorkspaceScope(() => this.db.message.findMany({
-        where: {
-          conversationId: { in: conversationIds },
-          msgType: MessageType.SYSTEM,
-          createdAt: { gt: cutoff },
-        },
-        select: {
-          messageId: true,
-          conversationId: true,
-          createdAt: true,
-          content: true,
-          metadata: true,
-          workspaceId: true,
-        },
-        orderBy: [{ createdAt: 'asc' }, { messageId: 'asc' }],
-      })).then(withStageMoveTo),
+      findStageReconstructionSystemMessages(this.db, conversationIds, cutoff).then(withStageMoveTo),
       this.db.stage.findMany({
         where: { boardId: { in: boardIds } },
         select: {

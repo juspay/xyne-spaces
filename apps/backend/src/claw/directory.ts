@@ -1,6 +1,6 @@
 /**
  * Read-only directory lookups for claw-auth (/api/claw-agents/service/users, /service/groups,
- * claw/routes.ts). They run as the agent's bot that claw-auth names (asAgentBot), so every read
+ * claw/routes.ts). They run for the agent's bot that claw-auth names (bypassAcl/workspace/claw.ts), so every read
  * is scoped to that bot's workspace: nothing in other workspaces.
  *
  * Minimal fields only. Mention lookups return active HUMAN users (never bots,

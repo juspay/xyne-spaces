@@ -548,6 +548,7 @@ export const auth = defineAuth(api, {
   recordingTemplate: {
     egressCallKey: 'public',
     egressStorageKey: 'public',
+    recorderEnded: 'public',
   },
   // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
   joinRequests: {
@@ -613,5 +614,6 @@ export const auth = defineAuth(api, {
     workflowClawCallback: 'public',
     callAiClawCallback: 'public',
     clawUserProfile: 'public',
+    deadTransitKeyOwners: 'public',
   },
 });

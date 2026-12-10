@@ -10,11 +10,16 @@ export interface JwtPayload {
   workspaceId: string;
   memberId: string;
   /**
-   * auth_sessions.id the token was minted under; encryption, push tokens and activity key on it.
+   * auth_sessions.id the token was minted under; push tokens, activity and logout revocation key on it.
    * Absent only on the JWT handed to an SDK at device-flow approval (routes/sdk-sso.ts), which
    * has no auth session of its own until the SDK's first refresh.
    */
   sid?: string;
+  /**
+   * auth_session_workspace_access.id: the session's login to this workspace; the client's
+   * transit key is registered under it. Absent whenever `sid` is.
+   */
+  wsa?: string;
   providerUserId?: string;
   provider?: string;
   iat?: number;
@@ -68,6 +73,7 @@ export class JwtService {
           workspaceId: payload.workspaceId,
           memberId: payload.memberId,
           sid: payload.sid,
+          wsa: payload.wsa,
           providerUserId: payload.providerUserId,
           provider: payload.provider,
         },

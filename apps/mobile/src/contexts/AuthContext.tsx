@@ -4,7 +4,7 @@ import Constants from 'expo-constants';
 import CookieManager from '@react-native-cookies/cookies';
 import { clearAllAuthCookies } from '@/src/utils/clearAllAuthCookies';
 import { isRestoredFromAnotherInstall } from '@/src/services/authDeviceId';
-import { clearTransitBootstrapSnapshot } from '@/src/services/encryption/bootstrapCache';
+import { clearTransitSession } from '@/src/services/encryption/transitSession';
 import {
   runBestEffortCleanup,
   summarizeAuthCleanup,
@@ -512,8 +512,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           run: (): void => deleteKeys([USER_CACHE_KEY]),
         },
         {
-          stage: 'delete_transit_bootstrap_snapshot',
-          run: clearTransitBootstrapSnapshot,
+          stage: 'delete_transit_session',
+          run: clearTransitSession,
         },
         {
           stage: 'delete_protected_auth_token',
@@ -1034,12 +1034,17 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       return false;
     }
     await persistUserCache(nextUser, generation, committedOperation);
+    // The new session has registered no transit key yet, so its first setup must start from
+    // neither a saved setup nor an earlier session's key pair (say, left by a sign-out the app
+    // was killed during). Awaited before the user is set below, which starts that setup.
+    try {
+      await clearTransitSession();
+    } catch (error) {
+      logger.error(Event.LOTUS_AUTH_CHECK, { stage: 'delete_transit_session_failed', error });
+    }
     if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(committedOperation)) {
       return false;
     }
-    // The new session has registered no transit key yet, so the next setup must not start from
-    // a saved one (say, left by a sign-out the app was killed during).
-    clearTransitBootstrapSnapshot();
     commitAuthSession();
     updateCachedAuthSnapshot(nextUser, nextToken);
     setString(USER_ID_KEY, nextUser.user_id);

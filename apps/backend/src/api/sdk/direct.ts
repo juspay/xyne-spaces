@@ -32,7 +32,7 @@ import { callTyped, ContractError, typedRateLimit, type TypedAnswer } from '@/fr
 import { customEmojiController } from '@/controllers/customEmojiController';
 import { CanvasController } from '@/controllers/canvasController';
 import { serveDeskReportForSdk } from '@/api/desk-report/desk-report.controller';
-import { workspaceScopedRoute } from '@/database/tenant/context';
+import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { repositories } from '@/database/repositories/index';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { authorize } from '@/middleware/authorize';
@@ -56,6 +56,7 @@ import {
   listConnectorTools,
   listConnectors,
   startConnectorConnect,
+  type ConnectorViewer,
   ConnectorNotConnectedError,
   ConnectorNotFoundError,
   ConnectorValidationError,
@@ -266,6 +267,11 @@ function defaultReturnTo(req: Request): string {
 }
 
 /** The dashboard's connector page, where credential-form connectors are set up. */
+/** The viewer, as Spaces knows them; claw-auth maps this to their Claw user. */
+function connectorViewer(authData: AuthData): ConnectorViewer {
+  return { spacesUserId: authData.sub, ...(authData.workspaceId ? { workspaceId: authData.workspaceId } : {}) };
+}
+
 function connectorSettingsUrl(authData: AuthData, type: string): string {
   const base = config.frontendUrl.replace(/\/+$/, '');
   return `${base}/${encodeURIComponent(authData.workspaceId)}/ai/library/mcp/${encodeURIComponent(type)}`;
@@ -358,7 +364,7 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/calls/join',
     // As on the product route: the call link is the invitation, so the handler's
     // lookups run at workspace scope and joinCall checks the workspace itself.
-    middleware: [workspaceScopedRoute],
+    middleware: [inWorkspaceRoute('SDK calls/join: the call link is the invitation, lookups at workspace scope')],
     controller: callsController.joinCall,
     unwrap: unwrapEnvelope,
   },
@@ -444,13 +450,13 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/connectors',
-    service: async (_req, authData) => ({ connectors: await listConnectors(authData.sub) }),
+    service: async (_req, authData) => ({ connectors: await listConnectors(connectorViewer(authData)) }),
   },
   {
     method: 'get',
     path: '/connectors/:type/tools',
     service: async (req, authData) => ({
-      tools: await listConnectorTools(authData.sub, connectorType(req)),
+      tools: await listConnectorTools(connectorViewer(authData), connectorType(req)),
     }),
   },
   {
@@ -460,7 +466,7 @@ const ROUTES: readonly DirectRoute[] = [
     service: async (req, authData) => {
       const type = connectorType(req);
       const input = connectorCallBody.parse(req.body);
-      return callConnectorTool(authData.sub, type, input.tool, input.args ?? {});
+      return callConnectorTool(connectorViewer(authData), type, input.tool, input.args ?? {});
     },
   },
   {
@@ -470,7 +476,7 @@ const ROUTES: readonly DirectRoute[] = [
     service: async (req, authData) => {
       const type = connectorType(req);
       const input = connectorConnectBody.parse(req.body);
-      return startConnectorConnect(authData.sub, type, {
+      return startConnectorConnect(connectorViewer(authData), type, {
         returnTo: input.returnTo ?? defaultReturnTo(req),
         settingsUrl: connectorSettingsUrl(authData, type),
       });

@@ -4,6 +4,7 @@ import { openProviderKey, type CredentialScope } from "./provider-credential-vau
 import { getValidClaudeBearer } from "./claude-oauth-refresh.js";
 import { getValidCodexBearer } from "./codex-oauth-refresh.js";
 import { createLogger } from "../logger.js";
+import { effectiveLlmEndpoint, isLlmEndpointApproved } from "./llm-endpoints.js";
 
 const log = createLogger("agent-provider-config");
 
@@ -235,6 +236,12 @@ export function userCredRefreshTarget(
  */
 export async function buildProviderConfig(provider: string, row: CredRow): Promise<ProviderConfig | null> {
   if (!row.encryptedKey) return null;
+  // A custom base URL its org's admins have not approved: the credential is not used (lib/llm-endpoints.ts).
+  const endpoint = effectiveLlmEndpoint(provider, row.baseUrl, row.authType);
+  if (!(await isLlmEndpointApproved(row.vaultScope.org, endpoint))) {
+    log.warn(`Skipping ${provider} credential: its LLM endpoint is not approved`, { endpoint });
+    return null;
+  }
   try {
     // Codex & Claude OAuth-mode store a JSON bundle; this is the bare access_token.
     const apiKey = await openProviderKey(provider, { vaultScope: row.vaultScope, encryptedKey: row.encryptedKey });

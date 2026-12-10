@@ -237,11 +237,25 @@ describe("safeFetch", () => {
   it("refuses to connect when the injected lookup returns a private address", async () => {
     await expect(
       safeFetch(
-        `http://rebind.example.com:${port}/echo`,
+        `https://rebind.example.com:${port}/echo`,
         {},
         { lookup: async () => [{ address: "169.254.169.254", family: 4 }] },
       ),
     ).rejects.toMatchObject({ code: "blocked-address" });
+  });
+
+  it("streams the body when asked, instead of buffering it", async () => {
+    const res = await safeFetch(`http://127.0.0.1:${port}/echo`, {}, { ...devLoopback, stream: true });
+    expect(res.status).toBe(200);
+    expect(res.body).toBeTruthy();
+    const body = (await res.json()) as { host: string };
+    expect(body.host).toBe(`127.0.0.1:${port}`);
+  });
+
+  it("refuses plain http to a public host", async () => {
+    await expect(
+      safeFetch("http://api.example.com/v1", {}, { lookup: async () => [{ address: "93.184.216.34", family: 4 }] }),
+    ).rejects.toMatchObject({ code: "blocked-scheme" });
   });
 
   it("rejects a 302 to the metadata endpoint", async () => {

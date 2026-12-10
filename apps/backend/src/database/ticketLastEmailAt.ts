@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { flagTicketUnreadForReaders } from '@/bypassAcl/emailReadServices';
 import type { DbTx } from '@/database/db';
 
 /**
@@ -26,17 +26,6 @@ export async function advanceLastEmailAt(
 
   await client.ticket.updateMany({ where: ticketWhere, data: { lastEmailAt } });
 
-  // Workspace scope: the email_reads ACL limits writes to the caller's own row, but a
-  // new email makes the ticket unread for every member who had read it.
-  await withWorkspaceScope(async () => {
-    await client.emailRead.updateMany({
-      // hasNewEmail is nullable (no DB default): flag both computed-false and NULL rows.
-      where: {
-        ticket: ticketWhere,
-        lastReadEmailAt: { lt: lastEmailAt },
-        OR: [{ hasNewEmail: false }, { hasNewEmail: null }],
-      },
-      data: { hasNewEmail: true },
-    });
-  });
+  // Every member's read row, not only the caller's (bypassAcl/emailReadServices.ts).
+  await flagTicketUnreadForReaders(client, ticketWhere, lastEmailAt);
 }

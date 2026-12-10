@@ -309,6 +309,7 @@ import {
   internalAutomationClawCallback,
   internalCallAiClawCallback,
   internalClawUserProfile,
+  internalDeadTransitKeyOwners,
   internalDeskCanvasCallback,
   internalDeskReportCallback,
   internalGetOrCreateDm,
@@ -461,6 +462,7 @@ import {
   reconnectInit,
   reconnectInstagramAccount,
   reconnectInstagramDesk,
+  recorderEnded,
   recordingEmailContext,
   RecordingSummaryPointerBackfillController,
   refetchChannelSources,
@@ -1863,6 +1865,7 @@ export const routes = implement(api, {
   recordingTemplate: {
     egressCallKey,
     egressStorageKey,
+    recorderEnded,
   },
   joinRequests: {
     list: listJoinRequests,
@@ -1933,6 +1936,7 @@ export const routes = implement(api, {
     workflowClawCallback: internalWorkflowClawCallback,
     callAiClawCallback: internalCallAiClawCallback,
     clawUserProfile: internalClawUserProfile,
+    deadTransitKeyOwners: internalDeadTransitKeyOwners,
   },
   externalSourceSync: {
     sources: listChannelSources,

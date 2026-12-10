@@ -10,6 +10,7 @@
  */
 import { CONFIG } from "../config.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const JUDGE_TIMEOUT_MS = Number(process.env["EVAL_JUDGE_TIMEOUT_MS"] ?? 300_000);
 
@@ -33,7 +34,7 @@ export async function judgeEvalTurn(req: EvalJudgeRequest): Promise<EvalJudgeRes
   }
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/eval-judge`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
       body: JSON.stringify(req),
@@ -72,7 +73,7 @@ export async function extractEvalPairs(
   if (!serviceCallsConfigured()) return [];
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/eval-extract`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
       body: JSON.stringify({ messages, kind, ...(model ? { model } : {}), ...(copilot ? { copilot } : {}) }),
@@ -107,7 +108,7 @@ export async function listEvalModels(): Promise<EvalModelList> {
   if (!serviceCallsConfigured()) return { ...NO_EVAL_MODELS };
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/eval-models`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       headers: runtimeAuthHeaders("GET", url),
       signal: AbortSignal.timeout(15_000),
     });

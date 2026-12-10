@@ -22,8 +22,9 @@ import { fileSchema, SubApp } from '@/vespa/src/types';
  */
 /** A page of canvases by id across every workspace, for the store key backfill. */
 export function listCanvasDocIds(cursor: string | null, take: number) {
-  return asSystem(['Canvas'], 'y-sweet store key backfill: walks the canvases of every workspace', () =>
-    db.canvas.findMany({
+  // async + await: a Prisma query runs when awaited, so it must be awaited inside the system scope.
+  return asSystem(['Canvas'], 'y-sweet store key backfill: walks the canvases of every workspace', async () =>
+    await db.canvas.findMany({
       where: cursor ? { id: { gt: cursor } } : {},
       orderBy: { id: 'asc' },
       take,
@@ -62,8 +63,8 @@ export function resolveWorkspaceOrgId(workspaceId: string): Promise<string | nul
 
 /** A writer's view of the row: its workspace, the DB JSON (for `rev`) and whether it has its key. */
 export function readCanvasRowForWrite(canvasId: string) {
-  return asSystem(['Canvas', 'CanvasVersion'], 'canvas content writer: rev and key state before a write, access checked by the caller', () =>
-    db.canvas.findUnique({
+  return asSystem(['Canvas', 'CanvasVersion'], 'canvas content writer: rev and key state before a write, access checked by the caller', async () =>
+    await db.canvas.findUnique({
       where: { id: canvasId },
       select: { workspaceId: true, content: true, isCollaborative: true, _count: { select: { versions: true } } },
     }),

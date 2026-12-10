@@ -33,7 +33,7 @@ import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
 import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
-import { workspaceScopedRoute } from '@/database/tenant/context';
+import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { getEncryptionProvider } from '@/services/encryption';
@@ -376,7 +376,7 @@ export type ControllerOptions<C, A extends AccessChecks> = {
   /**
    * The route acts FOR the workspace (admin sweeps, group and call administration): after login,
    * database access is scoped to the workspace instead of the caller's own rows, while the caller
-   * stays the actor (database/tenant/context.ts workspaceScopedRoute).
+   * stays the actor (bypassAcl/base.ts inWorkspaceRoute).
    */
   workspaceScoped?: boolean;
   invalidRequest?: InvalidRequest;
@@ -974,7 +974,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     ...(auth === 'session' && requestContractOf(contract) ? [deferBodyDecrypt] : []),
     ...(auth === 'claw-user' ? [clawUserLogin(requestContractOf(contract)?.unreadableFields ?? [])] : AUTH_STEPS[auth]),
     ...(impl.rateLimit ? [impl.rateLimit] : []),
-    ...(impl.workspaceScoped ? [workspaceScopedRoute] : []),
+    ...(impl.workspaceScoped ? [inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)] : []),
     ...(impl.upload ? [impl.upload] : []),
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
@@ -1098,7 +1098,7 @@ async function callTypedRoute(
     throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
   }
   if (impl.rawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
-  if (impl.workspaceScoped) workspaceScopedRoute(req, undefined as never, () => undefined);
+  if (impl.workspaceScoped) inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)(req, undefined as never, () => undefined);
 
   const parts = checkRequest(contract, raw, impl.invalidRequest);
   const input: CheckInput<AnyRouteContract> = {
