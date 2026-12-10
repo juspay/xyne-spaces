@@ -1,7 +1,7 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Search, X } from 'lucide-react-native';
-import { memo, ReactElement, useCallback, useMemo, useState } from 'react';
+import { lazy, memo, ReactElement, Suspense, useCallback, useMemo, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
@@ -29,6 +29,14 @@ import { useUser, useUsers } from '@/src/hooks/useUsers';
 import { getActiveUserStatus } from '@/src/utils/channel-utils';
 import { getActiveUserStatusEmoji } from '@/src/utils/statusUtils';
 import { queries } from '@/src/zero/queries';
+import { useConversationUi } from '@/src/features/conversation/flag';
+
+// Loaded only when the redesign is on, so a classic start never evaluates it.
+const RedesignedMembersScreen = lazy(() =>
+  import('@/src/features/conversation/components/channel-lists/members/members-screen').then(m => ({
+    default: m.MembersScreen,
+  })),
+);
 
 type MemberRowData = {
   userId: string;
@@ -365,4 +373,16 @@ const MembersScreen = (): ReactElement => {
   );
 };
 
-export default MembersScreen;
+/** The redesigned members screen comes with the redesigned room, as the info screen does. */
+const MembersRoute = (): ReactElement => {
+  const conversation = useConversationUi();
+  return conversation ? (
+    <Suspense fallback={null}>
+      <RedesignedMembersScreen />
+    </Suspense>
+  ) : (
+    <MembersScreen />
+  );
+};
+
+export default MembersRoute;
