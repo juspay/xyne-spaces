@@ -1,5 +1,6 @@
 import { ReactElement, useEffect, useId, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { customEndpointsOffNote, useLlmEndpointPolicy } from '@/services/claw/llmEndpointPolicy';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -589,6 +590,7 @@ const GenericProviderConfigForm = ({
   const isClaude = provider === 'claude';
   const isCodex = provider === 'codex';
   const isLitellm = provider === 'litellm';
+  const endpointsOffNote = customEndpointsOffNote(useLlmEndpointPolicy());
   // Only these two have an OAuth flow and a fetchable model catalogue; the rest
   // are plain API-key providers. LiteLLM additionally has no reasoning knob —
   // the same rules credentialForm.ts encodes for the agent-level form.
@@ -677,7 +679,8 @@ const GenericProviderConfigForm = ({
     try {
       await upsertProviderCredential(userId, provider, {
         model,
-        baseUrl,
+        // With custom endpoints off the field is disabled: clear it, so the provider's own endpoint is used.
+        baseUrl: endpointsOffNote ? '' : baseUrl,
         ...(isLitellm ? {} : { authType, reasoningEffort }),
         ...(apiKey ? { apiKey } : {}),
       });
@@ -986,9 +989,14 @@ const GenericProviderConfigForm = ({
 
       <LabeledInput
         label='Base URL'
-        value={baseUrl}
+        value={endpointsOffNote ? '' : baseUrl}
         onChange={setBaseUrl}
-        {...(isLitellm ? { hint: 'Leave blank to use the platform LiteLLM proxy' } : {})}
+        disabled={Boolean(endpointsOffNote)}
+        {...(endpointsOffNote
+          ? { hint: endpointsOffNote }
+          : isLitellm
+            ? { hint: 'Leave blank to use the platform LiteLLM proxy' }
+            : {})}
       />
 
       {!isLitellm && (
@@ -1077,6 +1085,7 @@ const LabeledInput = ({
   type = 'text',
   placeholder,
   hint,
+  disabled = false,
 }: {
   label: string;
   value: string;
@@ -1084,6 +1093,7 @@ const LabeledInput = ({
   type?: string;
   placeholder?: string;
   hint?: string | undefined;
+  disabled?: boolean;
 }): ReactElement => (
   <LabeledInputInner
     label={label}
@@ -1092,6 +1102,7 @@ const LabeledInput = ({
     type={type}
     placeholder={placeholder}
     hint={hint}
+    disabled={disabled}
   />
 );
 
@@ -1102,6 +1113,7 @@ const LabeledInputInner = ({
   type,
   placeholder,
   hint,
+  disabled,
 }: {
   label: string;
   value: string;
@@ -1109,6 +1121,7 @@ const LabeledInputInner = ({
   type: string;
   placeholder?: string | undefined;
   hint?: string | undefined;
+  disabled: boolean;
 }): ReactElement => {
   const id = useId();
   return (
@@ -1122,8 +1135,14 @@ const LabeledInputInner = ({
         value={value}
         onChange={event => onChange(event.target.value)}
         placeholder={placeholder}
+        disabled={disabled}
+        aria-describedby={hint ? `${id}-hint` : undefined}
       />
-      {hint && <p className='mt-1 text-xs text-muted-foreground'>{hint}</p>}
+      {hint && (
+        <p id={`${id}-hint`} className='mt-1 text-xs text-muted-foreground'>
+          {hint}
+        </p>
+      )}
     </div>
   );
 };

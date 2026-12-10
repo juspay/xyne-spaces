@@ -25,7 +25,7 @@ import {
 } from "../lib/provider-credential-verify.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
 import { safeFetch } from "../lib/safe-fetch.js";
-import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, memberLlmEndpointPolicy, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("settings");
@@ -46,6 +46,12 @@ async function userOrgId(userId: string): Promise<string> {
   if (!user?.orgId) throw badRequest("No org context");
   return user.orgId;
 }
+
+// GET /settings/llm-endpoint-policy — whether the user's org allows custom LLM base URLs (lib/llm-endpoints.ts)
+router.get("/llm-endpoint-policy", asyncHandler(async (req: Request, res: Response) => {
+  const userId = requireRequester(req);
+  ok(res, await memberLlmEndpointPolicy(await userOrgId(userId)));
+}));
 
 // GET /settings/provider-credentials — list user's credentials (without raw keys)
 router.get("/provider-credentials", asyncHandler(async (req: Request, res: Response) => {

@@ -208,3 +208,13 @@ export async function orgLlmEndpointPolicy(orgId: string): Promise<{ org: boolea
     effective: await customLlmEndpointsAllowed(orgId),
   };
 }
+
+/**
+ * What a member's credential form needs: whether a custom base URL can be saved, and if not,
+ * whether the deployment or the org turned it off.
+ */
+export async function memberLlmEndpointPolicy(orgId: string): Promise<{ customEndpoints: boolean; offBy: "deployment" | "org" | null; providers: string[] }> {
+  const customEndpoints = await customLlmEndpointsAllowed(orgId);
+  const offBy = customEndpoints ? null : CONFIG.customLlmEndpoints === "off" ? "deployment" : "org";
+  return { customEndpoints, offBy, providers: CONFIG.allowedLlmProviders };
+}

@@ -97,3 +97,23 @@ describe("the provider allow-list", () => {
     expect(m.isLlmProviderAllowed("LiteLLM")).toBe(true);
   });
 });
+
+describe("what a member's form is told", () => {
+  it("names the deployment when it is off there", async () => {
+    CONFIG.customLlmEndpoints = "off";
+    const m = await load();
+    expect(await m.memberLlmEndpointPolicy(`org${org}`)).toEqual({ customEndpoints: false, offBy: "deployment", providers: [] });
+  });
+
+  it("names the org when only the org turned it off", async () => {
+    orgWith(false, []);
+    const m = await load();
+    expect((await m.memberLlmEndpointPolicy(`org${org}`)).offBy).toBe("org");
+  });
+
+  it("allows custom endpoints when both allow them", async () => {
+    orgWith(true, []);
+    const m = await load();
+    expect(await m.memberLlmEndpointPolicy(`org${org}`)).toEqual({ customEndpoints: true, offBy: null, providers: [] });
+  });
+});
