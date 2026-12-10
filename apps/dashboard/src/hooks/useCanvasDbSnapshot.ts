@@ -24,6 +24,7 @@ import { mutators } from '../zero/mutators';
 import { queries } from '../zero/queries';
 import { canvasService } from '../services/Canvas/canvasService';
 import {
+  liveLegacyItems,
   parseSealedText,
   rebuildWithoutLegacy,
   registerCanvasWriter,
@@ -39,6 +40,8 @@ const AUTHORITATIVE_POLL_MS = 250;
 const AUTHORITATIVE_WAIT_MS = 15_000;
 const YSWEET_ACK_MS = 30_000;
 const MIGRATION_TAKEOVER_MS = 60_000;
+// the server fills a new copy's doc right after its commit; a tab that opens it sooner waits this long for that.
+const COPY_FILL_WAIT_MS = 30_000;
 // the `data` prefix (its random IV) of the reply this doc already holds, so one tab applies it.
 const APPLIED = 'canvasDb';
 
@@ -64,6 +67,21 @@ interface UseCanvasDbSnapshotOptions {
   ready: boolean;
   replaceBlocks: (blocks: unknown[]) => void;
 }
+
+/** True when the doc got an update from `origin` (the socket) before `ms` passed. */
+const docUpdatedWithin = (doc: Y.Doc, origin: unknown, ms: number): Promise<boolean> =>
+  new Promise(resolve => {
+    const done = (updated: boolean): void => {
+      clearTimeout(timer);
+      doc.off('update', onUpdate);
+      resolve(updated);
+    };
+    const onUpdate = (_update: Uint8Array, from: unknown): void => {
+      if (from === origin) done(true);
+    };
+    const timer = setTimeout(() => done(false), ms);
+    doc.on('update', onUpdate);
+  });
 
 export const isDocumentEmpty = (blocks: unknown[]): boolean => {
   const first = blocks[0] as { type?: string; content?: unknown } | undefined;
@@ -290,8 +308,15 @@ export function useCanvasDbSnapshot({
       const shown =
         migratedHereRef.current ||
         (cipher?.legacySv !== undefined && toBase64(cipher.legacySv) === marker.legacySv);
-      rebuildWithoutLegacy(doc, fromBase64(marker.legacySv));
-      if (!shown) replaceBlocks(marker.legacy);
+      const legacySv = fromBase64(marker.legacySv);
+      // already rebuilt (by M1, or a tab that stopped before its write): the keyed edits made since stay.
+      const rebuilt =
+        doc.getXmlFragment('document-store').length > 0 &&
+        liveLegacyItems(doc, legacySv).length === 0;
+      if (!rebuilt) {
+        rebuildWithoutLegacy(doc, legacySv);
+        if (!shown) replaceBlocks(marker.legacy);
+      }
       await ySweetConfirmed(provider);
       await resealVersions(keys);
       await write(keys, true);
@@ -324,7 +349,12 @@ export function useCanvasDbSnapshot({
       const opened = blob ? await openCanvasContent(keys, docId, blob) : null;
       // A copy or duplicate arrives as DB content only.
       const source = opened?.blocks ?? (Array.isArray(row) ? row : null);
-      if (source?.length && isDocumentEmpty(editor.document)) replaceBlocks(source);
+      if (source?.length && isDocumentEmpty(editor.document)) {
+        // a new copy's doc is filled by the server after commit: filling it here too doubles every block.
+        const wait =
+          revOf(row) <= 2 ? COPY_FILL_WAIT_MS - (Date.now() - (await readUpdatedAt())) : 0;
+        if (!(wait > 0 && (await docUpdatedWithin(doc, provider, wait)))) replaceBlocks(source);
+      }
       if (!blob) return write(keys);
       // a tab closed before its debounced write. Yjs history alone (type, then delete) is no change.
       if (blob.contentHash && blob.stateHash === (await stateHash(doc))) return;
@@ -336,7 +366,17 @@ export function useCanvasDbSnapshot({
       );
       if (blob.contentHash !== now) await write(keys);
     },
-    [doc, docId, editor, finishMigration, readUpdatedAt, replaceBlocks, resealVersions, write],
+    [
+      doc,
+      docId,
+      editor,
+      finishMigration,
+      provider,
+      readUpdatedAt,
+      replaceBlocks,
+      resealVersions,
+      write,
+    ],
   );
 
   useEffect(() => {

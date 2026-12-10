@@ -18,6 +18,7 @@ export const canvasMigrationM2Backfill = controller(api.admin.canvasMigration.m2
   const opts = z
     .object({ ...page, dryRun: z.boolean().default(true), concurrency: z.number().int().min(1).max(20).default(1) })
     .parse(input.body ?? {});
+  logger.info('[canvas-migration] m2 backfill called', { actorId: input.user?.id, ...opts });
   const result = await backfillM2(opts);
   logger.info('[canvas-migration] m2 backfill page', { ...opts, ...result, failures: result.failures.length });
   return { success: true as const, ...result };
@@ -37,6 +38,7 @@ export const canvasMigrationM2Status = controller(api.admin.canvasMigration.m2St
 
 export const canvasMigrationSweep = controller(api.admin.canvasMigration.sweep, { checks: backfillAdmin }, async (input) => {
   const { dryRun } = z.object({ dryRun: z.boolean().default(true) }).parse(input.body ?? {});
+  logger.info('[canvas-migration] sweep called', { actorId: input.user?.id, dryRun });
   const result = await sweepCanvasVersionObjects({ dryRun });
   logger.info('[canvas-migration] sweep', { dryRun, scanned: result.scanned, orphanObjects: result.orphanObjects });
   return { success: true as const, ...result };

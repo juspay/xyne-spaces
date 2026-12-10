@@ -41,7 +41,7 @@ export async function deleteCanvasVersion(canvasId: string, versionId: string): 
   await store().deleteFile(versionObjectKey(canvasId, versionId));
 }
 
-/** Deletes every version object of the canvas. Call before the rows go: after a cascade the ids are gone. */
+/** Deletes every version object of the canvas. Lists by the canvas prefix, so it works before or after the rows are gone. */
 export async function deleteCanvasVersions(canvasId: string): Promise<number> {
   const s = store();
   const files = await s.listFiles(`${canvasId}/`);

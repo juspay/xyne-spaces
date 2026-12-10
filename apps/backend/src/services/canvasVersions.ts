@@ -3,14 +3,8 @@ import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import type { DbTx } from '@/database/db';
-import { deleteCanvasVersion, getCanvasVersion, putCanvasVersion } from '@/services/canvasVersionStore';
 import { logger } from '@/utils/logger';
-import { inWorkspace } from '@/bypassAcl/base';
-import { SYSTEM_USER_ID } from '@/database/tenant/context';
-
-// the object is sealed under the canvas workspace's storage key, whoever the caller is.
-const inCanvasWorkspace = <T>(workspaceId: string, fn: () => Promise<T>): Promise<T> =>
-  inWorkspace(['CanvasVersion'], 'canvas version GCS object: the canvas workspace storage key', { userId: SYSTEM_USER_ID, workspaceId, auditUserId: null }, fn);
+import { deleteCanvasVersionObject, getCanvasVersionObject, putCanvasVersionObject } from '@/bypassAcl/canvasVersionServices';
 
 export type CanvasVersionRow = {
   id: string;
@@ -42,14 +36,14 @@ export async function saveCanvasVersion(
   }
   // plain versions (unkeyed canvases) stay in the row until they are sealed.
   const toGcs = !!config.gcs.canvasVersionsBucketName && isEncryptedBlob(row.content);
-  if (toGcs) await inCanvasWorkspace(row.workspaceId, () => putCanvasVersion(row.canvasId, row.id, row.content as Parameters<typeof putCanvasVersion>[2]));
+  if (toGcs) await putCanvasVersionObject(row.workspaceId, row.canvasId, row.id, row.content as Parameters<typeof putCanvasVersionObject>[3]);
   try {
     await db.canvasVersion.create({
       data: { ...row, content: row.content as Prisma.InputJsonValue, canvasConnectId: row.canvasConnectId ?? null },
     });
   } catch (error) {
     if (toGcs && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      await inCanvasWorkspace(row.workspaceId, () => deleteCanvasVersion(row.canvasId, row.id));
+      await deleteCanvasVersionObject(row.workspaceId, row.canvasId, row.id);
     }
     throw error;
   }
@@ -65,7 +59,7 @@ export async function readCanvasVersionContent(workspaceId: string, canvasId: st
   if (!row) return null;
   if (!config.gcs.canvasVersionsBucketName || !isEncryptedBlob(row.content)) return row.content;
   try {
-    const blob = await inCanvasWorkspace(workspaceId, () => getCanvasVersion(canvasId, versionId));
+    const blob = await getCanvasVersionObject(workspaceId, canvasId, versionId);
     if (blob) return blob;
     logger.warn('[CanvasVersion] no GCS object, read the row', { canvasId, versionId });
   } catch (error) {

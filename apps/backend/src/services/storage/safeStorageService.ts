@@ -56,7 +56,7 @@ type SafeStorageOptions = {
 
 /**
  * `canvasVersion`: `{canvasId}/{versionId}.json`, opened only while it holds that canvas's sealed blob.
- * `migrationBackup`: opened only while the encryption service allows the canvas migration restore.
+ * `migrationBackup`: written under the workspace's migration backup key, which only the canvas migration restore opens.
  */
 export type ServerReadBucket = 'canvasVersion' | 'migrationBackup';
 
@@ -224,6 +224,7 @@ export class SafeStorageService implements StorageService {
       workspaceId: requireWorkspaceId(),
       caller: clientFileCaller(),
       chunkSize: this.options.chunkSize,
+      ...(this.options.serverReads === 'migrationBackup' ? { purpose: 'migrationBackup' as const } : {}),
     });
   }
 

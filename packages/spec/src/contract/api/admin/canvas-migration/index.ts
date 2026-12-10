@@ -18,6 +18,8 @@ export const canvasMigration = route('/canvas-migration', {
       dryRun: z.boolean(),
       processed: z.number(),
       skipped: z.number(),
+      /** edited in the last 15 min and passed by the cursor: rerun them later */
+      skippedIds: z.array(z.string()),
       clean: z.number(),
       byState: z.record(z.string(), z.number()),
       failures: z.array(z.object({ canvasId: z.string(), step: z.string(), error: z.string() })),
