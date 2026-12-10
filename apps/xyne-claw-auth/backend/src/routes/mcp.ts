@@ -49,6 +49,7 @@ import {
 import { ORCHESTRATOR_TOOLS, ORCHESTRATOR_TOOL_NAMES } from "../mcp/adapters/orchestrator.js";
 import {
   loadEffectiveCredentials,
+  isConnectorSwitchedOff,
   isPrivateUserCredential,
   type EffectiveCredentials,
 } from "../lib/credentials-loader.js";
@@ -1009,6 +1010,9 @@ async function loadEffectiveCredentialsWithSpacesFallback(
   // credential identity above the agent/user/global cascade.
   subagentId?: string,
 ): Promise<EffectiveCredentials | null> {
+  // The Slack surface bot and the Spaces app token below skip the loader, so check here too.
+  if (await isConnectorSwitchedOff(serverType)) return null;
+
   // A Slack-surface run must use the bot installed in the workspace that
   // dispatched it. Do this before user/agent/global credential resolution so
   // an unrelated personal Slack connection cannot cross workspace boundaries.
