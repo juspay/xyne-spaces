@@ -44,7 +44,7 @@ type ChannelSubRoute =
   | '/(protected)/chat/[channelId]/files'
   | '/(protected)/chat/[channelId]/members'
   | '/(protected)/chat/[channelId]/pinned-messages'
-  | '/(protected)/chat/[channelId]/canvas'
+  | '/(protected)/chat/[channelId]/canvases'
   | '/(protected)/chat/[channelId]/links'
   | '/(protected)/chat/[channelId]/tickets'
   | '/(protected)/chat/[channelId]/settings';
@@ -53,7 +53,7 @@ const CONTENT_ROUTES: Readonly<Record<ChannelInfoContentRowId, ChannelSubRoute>>
   files: '/(protected)/chat/[channelId]/files',
   tickets: '/(protected)/chat/[channelId]/tickets',
   pinned: '/(protected)/chat/[channelId]/pinned-messages',
-  canvas: '/(protected)/chat/[channelId]/canvas',
+  canvas: '/(protected)/chat/[channelId]/canvases',
   links: '/(protected)/chat/[channelId]/links',
 };
 
