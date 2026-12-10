@@ -91,7 +91,8 @@ describe("Tabs (shadcn base-nova)", () => {
 
   it("matches the dashboard Tabs at the default size: 12px padding, 14px text, 8px corners", () => {
     const list = tabsListVariants({})
-    for (const v of ["[--tabs-px:0.75rem]", "[--tabs-text:0.875rem]", "[--tabs-radius:--theme(--radius-lg)]"])
+    // icon rows in the dashboard use 14px icons with an 8px gap
+    for (const v of ["[--tabs-px:0.75rem]", "[--tabs-text:0.875rem]", "[--tabs-radius:--theme(--radius-lg)]", "[--tabs-icon:0.875rem]", "[--tabs-gap:0.5rem]"])
       expect(list).toContain(v)
     const classes = allClasses()
     for (const c of ["h-(--tabs-h)", "px-(--tabs-px)", "text-(length:--tabs-text)", "rounded-(--tabs-radius)", "gap-(--tabs-gap)"])
@@ -147,11 +148,11 @@ describe("Tabs (shadcn base-nova)", () => {
 
   it("slides panels from the side the user moved towards, faster on exit", () => {
     const classes = allClasses()
-    expect(classes).toContain("group-data-animated/tabs:motion-safe:data-starting-style:data-[activation-direction=right]:translate-x-3")
-    expect(classes).toContain("group-data-animated/tabs:motion-safe:data-ending-style:data-[activation-direction=right]:-translate-x-3")
-    expect(classes).toContain("group-data-animated/tabs:motion-safe:data-starting-style:opacity-0")
-    expect(classes).toContain("group-data-animated/tabs:motion-safe:data-ending-style:duration-150")
-    expect(classes).toContain("group-data-animated/tabs:row-start-2")
+    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-starting-style:data-[activation-direction=right]:translate-x-3")
+    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-ending-style:data-[activation-direction=right]:-translate-x-3")
+    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-starting-style:opacity-0")
+    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-ending-style:duration-150")
+    expect(classes).toContain("group-data-animate-panels/tabs:row-start-2")
   })
 
   it("turns motion off for prefers-reduced-motion", () => {
@@ -173,6 +174,20 @@ describe("Tabs (shadcn base-nova)", () => {
     )
     expect(html).toContain("rounded-full bg-primary shadow-none")
     expect(html).not.toMatch(/tabs-indicator[^>]*bg-background/)
+  })
+
+  it("animatePanels={false} keeps the sliding indicator but no panel motion", () => {
+    const html = renderToStaticMarkup(
+      <Tabs defaultValue="a" animatePanels={false}>
+        <TabsList>
+          <TabsTrigger value="a">A</TabsTrigger>
+        </TabsList>
+        <TabsContent value="a">Panel</TabsContent>
+      </Tabs>,
+    )
+    expect(html).toContain('data-animated=""')
+    expect(html).toContain('data-slot="tabs-indicator"')
+    expect(html).not.toContain('data-animate-panels=""')
   })
 
   it("animated={false} renders no indicator and keeps the static active styles", () => {

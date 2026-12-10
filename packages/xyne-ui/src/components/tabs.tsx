@@ -5,7 +5,8 @@ import { cn } from "cn"
 
 // Motion (Xyne edit). With `animated` (the default), one Base UI Tabs.Indicator per list slides
 // to the active tab and draws its look (fill, raised pill or underline), and panels slide in from
-// the side the user moved towards. `animated={false}` keeps the static active styles on the tabs.
+// the side the user moved towards. `animated={false}` keeps the static active styles on the tabs;
+// `animatePanels={false}` keeps the sliding indicator but swaps panels instantly.
 // prefers-reduced-motion turns every transition off.
 const TabsAnimatedContext = React.createContext(true)
 
@@ -13,10 +14,13 @@ function Tabs({
   className,
   orientation = "horizontal",
   animated = true,
+  animatePanels = true,
   ...props
 }: TabsPrimitive.Root.Props & {
   /** Slide the active indicator and the panels. Off: static active styles, no motion. */
   animated?: boolean
+  /** With `animated`, also slide the panels. Off: only the indicator moves; panels swap instantly. */
+  animatePanels?: boolean
 }) {
   return (
     <TabsAnimatedContext.Provider value={animated}>
@@ -24,8 +28,9 @@ function Tabs({
         data-slot="tabs"
         data-orientation={orientation}
         data-animated={animated ? "" : undefined}
+        data-animate-panels={animated && animatePanels ? "" : undefined}
         className={cn(
-          "group/tabs flex gap-2 data-horizontal:flex-col data-animated:grid data-animated:data-horizontal:grid-rows-[auto_1fr] data-animated:data-vertical:grid-cols-[auto_1fr]",
+          "group/tabs flex gap-2 data-horizontal:flex-col data-animate-panels:grid data-animate-panels:data-horizontal:grid-rows-[auto_1fr] data-animate-panels:data-vertical:grid-cols-[auto_1fr]",
           className
         )}
         {...props}
@@ -51,10 +56,10 @@ const tabsListVariants = cva(
       },
       size: {
         xs: "[--tabs-h:1.5rem] [--tabs-inner-h:1.125rem] [--tabs-px:0.5rem] [--tabs-px-icon:0.375rem] [--tabs-text:0.75rem] [--tabs-gap:0.25rem] [--tabs-icon:0.75rem] [--tabs-radius:--theme(--radius-md)]",
-        sm: "[--tabs-h:1.75rem] [--tabs-inner-h:1.375rem] [--tabs-px:0.625rem] [--tabs-px-icon:0.5rem] [--tabs-text:0.8rem] [--tabs-gap:0.25rem] [--tabs-icon:0.875rem] [--tabs-radius:--theme(--radius-md)]",
+        sm: "[--tabs-h:1.75rem] [--tabs-inner-h:1.375rem] [--tabs-px:0.625rem] [--tabs-px-icon:0.5rem] [--tabs-text:0.8rem] [--tabs-gap:0.375rem] [--tabs-icon:0.875rem] [--tabs-radius:--theme(--radius-md)]",
         default:
-          "[--tabs-h:2rem] [--tabs-inner-h:1.625rem] [--tabs-px:0.75rem] [--tabs-px-icon:0.625rem] [--tabs-text:0.875rem] [--tabs-gap:0.375rem] [--tabs-icon:1rem] [--tabs-radius:--theme(--radius-lg)]",
-        lg: "[--tabs-h:2.25rem] [--tabs-inner-h:1.875rem] [--tabs-px:0.875rem] [--tabs-px-icon:0.75rem] [--tabs-text:0.875rem] [--tabs-gap:0.375rem] [--tabs-icon:1rem] [--tabs-radius:--theme(--radius-lg)]",
+          "[--tabs-h:2rem] [--tabs-inner-h:1.625rem] [--tabs-px:0.75rem] [--tabs-px-icon:0.625rem] [--tabs-text:0.875rem] [--tabs-gap:0.5rem] [--tabs-icon:0.875rem] [--tabs-radius:--theme(--radius-lg)]",
+        lg: "[--tabs-h:2.25rem] [--tabs-inner-h:1.875rem] [--tabs-px:0.875rem] [--tabs-px-icon:0.75rem] [--tabs-text:0.875rem] [--tabs-gap:0.5rem] [--tabs-icon:1rem] [--tabs-radius:--theme(--radius-lg)]",
         xl: "[--tabs-h:2.5rem] [--tabs-inner-h:2.125rem] [--tabs-px:1rem] [--tabs-px-icon:0.875rem] [--tabs-text:0.875rem] [--tabs-gap:0.5rem] [--tabs-icon:1rem] [--tabs-radius:--theme(--radius-lg)]",
       },
     },
@@ -144,11 +149,11 @@ function TabsContent({ className, ...props }: TabsPrimitive.Panel.Props) {
         "flex-1 text-sm outline-none",
         // animated: panels share one grid cell, so the outgoing and incoming panel overlap while
         // they slide (Base UI keeps the outgoing one mounted until its transition ends)
-        "group-data-animated/tabs:col-start-1 group-data-animated/tabs:row-start-2 group-data-animated/tabs:data-vertical:col-start-2 group-data-animated/tabs:data-vertical:row-start-1",
-        "group-data-animated/tabs:motion-safe:transition-[opacity,translate] group-data-animated/tabs:motion-safe:duration-200 group-data-animated/tabs:motion-safe:ease-out group-data-animated/tabs:motion-safe:data-ending-style:duration-150 group-data-animated/tabs:motion-safe:data-ending-style:ease-in",
-        "group-data-animated/tabs:motion-safe:data-starting-style:opacity-0 group-data-animated/tabs:motion-safe:data-ending-style:opacity-0",
-        "group-data-animated/tabs:motion-safe:data-starting-style:data-[activation-direction=right]:translate-x-3 group-data-animated/tabs:motion-safe:data-starting-style:data-[activation-direction=left]:-translate-x-3 group-data-animated/tabs:motion-safe:data-starting-style:data-[activation-direction=down]:translate-y-3 group-data-animated/tabs:motion-safe:data-starting-style:data-[activation-direction=up]:-translate-y-3",
-        "group-data-animated/tabs:motion-safe:data-ending-style:data-[activation-direction=right]:-translate-x-3 group-data-animated/tabs:motion-safe:data-ending-style:data-[activation-direction=left]:translate-x-3 group-data-animated/tabs:motion-safe:data-ending-style:data-[activation-direction=down]:-translate-y-3 group-data-animated/tabs:motion-safe:data-ending-style:data-[activation-direction=up]:translate-y-3",
+        "group-data-animate-panels/tabs:col-start-1 group-data-animate-panels/tabs:row-start-2 group-data-animate-panels/tabs:data-vertical:col-start-2 group-data-animate-panels/tabs:data-vertical:row-start-1",
+        "group-data-animate-panels/tabs:motion-safe:transition-[opacity,translate] group-data-animate-panels/tabs:motion-safe:duration-200 group-data-animate-panels/tabs:motion-safe:ease-out group-data-animate-panels/tabs:motion-safe:data-ending-style:duration-150 group-data-animate-panels/tabs:motion-safe:data-ending-style:ease-in",
+        "group-data-animate-panels/tabs:motion-safe:data-starting-style:opacity-0 group-data-animate-panels/tabs:motion-safe:data-ending-style:opacity-0",
+        "group-data-animate-panels/tabs:motion-safe:data-starting-style:data-[activation-direction=right]:translate-x-3 group-data-animate-panels/tabs:motion-safe:data-starting-style:data-[activation-direction=left]:-translate-x-3 group-data-animate-panels/tabs:motion-safe:data-starting-style:data-[activation-direction=down]:translate-y-3 group-data-animate-panels/tabs:motion-safe:data-starting-style:data-[activation-direction=up]:-translate-y-3",
+        "group-data-animate-panels/tabs:motion-safe:data-ending-style:data-[activation-direction=right]:-translate-x-3 group-data-animate-panels/tabs:motion-safe:data-ending-style:data-[activation-direction=left]:translate-x-3 group-data-animate-panels/tabs:motion-safe:data-ending-style:data-[activation-direction=down]:-translate-y-3 group-data-animate-panels/tabs:motion-safe:data-ending-style:data-[activation-direction=up]:translate-y-3",
         className
       )}
       {...props}
