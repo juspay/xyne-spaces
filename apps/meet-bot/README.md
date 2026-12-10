@@ -1,7 +1,54 @@
 # meet-bot: Xyne Automatic
 
-The Xyne Automatic notetaker bot. So far this is only its Google sign-in: joining
-meetings and streaming audio come next.
+The Xyne Automatic notetaker bot. The backend sends it into a Google Meet; it signs its
+own Google account in with SSO, joins (or waits in the lobby), streams the meeting's
+audio into the call's LiveKit room one participant per speaker, and leaves when the
+meeting is over. The transcription agent and the note-taker pipeline do the rest, and
+the transcript lands on each opted-in attendee's calendar call (backend:
+`services/meetBotService.ts`).
+
+```
+backend worker / "Send Xyne Automatic"  →  POST /sessions {sessionId, meetingUrl, callbackToken}
+bot: fresh Chrome → SSO sign-in → Meet → join or lobby
+  → POST {BACKEND_URL}/api/meet-bot/sessions/<id>/status   joining | waiting_room | in_call | ended | failed
+  → POST …/livekit {speaker?}   once in: the backend makes the room, sends the agent, returns a token
+  → one LiveKit participant per speaker, named after them
+meeting over / alone / removed → leave → backend closes the room → transcript delivered
+```
+
+## API
+
+| | |
+|---|---|
+| `GET /health` | `{ ok, activeSessions, maxSessions }` (no key) |
+| `POST /sessions` | `{ sessionId, meetingUrl, callbackToken }` → 202; 409 if running, 503 at capacity |
+| `GET /sessions/:id` | current status; 404 once forgotten (the backend then ends the session) |
+| `DELETE /sessions/:id` | leave the meeting |
+
+All but `/health` need `x-meet-bot-key: MEET_BOT_API_KEY`. Callbacks carry the same key and
+`Authorization: Bearer <callbackToken>`: a token is good for its own session only, and
+callbacks go only to `BACKEND_URL`, never to a URL a request names.
+
+## Run it locally
+
+```bash
+cp apps/meet-bot/.env.example apps/meet-bot/.env   # MEET_BOT_API_KEY, BACKEND_URL, the SSO values below
+pnpm --filter meet-bot dev                         # Chrome opens as a window you can watch
+```
+
+Backend `.env.local`: `MEET_BOT_URL=http://localhost:3010` and the same `MEET_BOT_API_KEY`.
+With those set the worker sends the bot (instead of using the Meet REST API) to the Google
+Meets of people who turned on "Google Meet transcripts" in Preferences, and a calendar
+meeting's details offer "Send Xyne Automatic to take notes".
+
+`pnpm --filter meet-bot join <link>` joins one Meet without the backend (no audio).
+
+## The image
+
+`Dockerfile`: Google Chrome (Chromium on arm64: Google ships no Linux arm64 Chrome) on
+Xvfb (Meet and Google sign-in refuse headless Chrome), PulseAudio with a null sink (Chrome
+needs an audio device to decode the meeting), non-root. Each meeting is one Chrome:
+~0.25–1 CPU, ~1 GB memory, `shm_size` ≥ 1 GB. Nothing is kept on disk.
 
 ## Google sign-in (SSO)
 
