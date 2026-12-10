@@ -3,3 +3,24 @@
  * Import it from the host's global CSS, after `@import "tailwindcss";`.
  */
 @source "../components";
+
+/*
+ * Orientation variants, copied verbatim from shadcn@4.24.1 dist/tailwind.css.
+ * base-nova components (Tabs) style orientation with `data-horizontal:` and
+ * `data-vertical:`; `shadcn init` would normally add them through
+ * `@import "shadcn/tailwind.css"`. Only these two are copied: shadcn's other
+ * custom variants (data-active, data-disabled, data-selected, ...) reuse names
+ * hosts already use with Tailwind's built-in meaning. Add one when a component
+ * needs it, after checking its impact on hosts.
+ */
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
+}
