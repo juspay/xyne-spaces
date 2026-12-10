@@ -63,14 +63,7 @@ export function buildCatalogDigest(catalog: AvailableTools | null | undefined): 
   ];
 }
 
-export function buildSeedQuery(draft: WizardState, intent: string): string {
-  const name = draft.name.trim();
-  const subject = name || 'this agent';
-  const purpose = intent.trim() ? ` — ${intent.trim()}` : '';
-  return `Set up “${subject}”${purpose}`;
-}
-
-function draftSummary(draft: WizardState, intent: string): string[] {
+function draftSummary(draft: WizardState): string[] {
   const tools = [
     ...draft.tools.subagents,
     ...draft.tools.direct,
@@ -79,7 +72,6 @@ function draftSummary(draft: WizardState, intent: string): string[] {
   ];
   return [
     '[Agent draft — the user is building this right now. It has NOT been created.]',
-    `What the user asked for: ${intent.trim() || '(not given)'}`,
     `Name: ${draft.name.trim() || '(unset)'}`,
     `Handle: @${effectiveSlug(draft) || '(unset)'}`,
     `Description: ${draft.description.trim() || '(unset)'}`,
@@ -107,11 +99,10 @@ function unsavedFields(saved: WizardState, draft: WizardState): string[] {
   return changed;
 }
 
-function savedSummary(saved: WizardState, draft: WizardState, intent: string): string[] {
+function savedSummary(saved: WizardState, draft: WizardState): string[] {
   const unsaved = unsavedFields(saved, draft);
   return [
     '[Agent saved — this is what is stored right now.]',
-    `What the user asked for: ${intent.trim() || '(not given)'}`,
     `Name: ${saved.name.trim() || '(unset)'}`,
     `Handle: @${effectiveSlug(saved) || '(unset)'}`,
     `Description: ${saved.description.trim() || '(unset)'}`,
@@ -128,11 +119,13 @@ function savedSummary(saved: WizardState, draft: WizardState, intent: string): s
 }
 
 const STANDING_TASK = [
-  'Your standing task: write the instructions and choose the tools this agent',
-  'needs, working from what the user asked for. Instructions start EMPTY on',
-  'purpose — the one line above is the brief, not a draft prompt, and it is',
-  'yours to turn into a real one. Do not describe the setup as a placeholder',
-  'or ask the user to write it for you.',
+  'Your standing task: help the user set up this agent. Work from what they',
+  'say in this chat and what is already in the setup on the left — they can',
+  'fill that in themselves too, so build on it rather than replacing it, and',
+  'say so when you change something they wrote. Once you know what the agent',
+  'is for, write its instructions and choose the tools it needs; until then,',
+  'ask one short question about the job instead of guessing. Many users are',
+  'new to agents: use plain words and never ask them to write the setup for you.',
 ];
 
 const HOW_TO_NAME_TOOLS = [
@@ -243,13 +236,12 @@ const STAY_IN_CHARACTER = [
 
 export function buildHiddenContext(
   draft: WizardState,
-  intent: string,
   catalog?: AvailableTools | null,
   createdSlug?: string | null,
   saved?: WizardState | null,
 ): string {
   return [
-    ...(saved ? savedSummary(saved, draft, intent) : draftSummary(draft, intent)),
+    ...(saved ? savedSummary(saved, draft) : draftSummary(draft)),
     '',
     ...STANDING_TASK,
     '',

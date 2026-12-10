@@ -3,6 +3,7 @@ import { logger, Event as LogEvent } from '../../../utils/logger';
 import {
   Fragment,
   ReactElement,
+  type ReactNode,
   useState,
   useRef,
   useEffect,
@@ -216,6 +217,8 @@ interface XyneAISidebarProps {
   onInterceptPendingAction?: (action: PendingAction, approved: boolean) => boolean;
   hiddenContext?: () => string;
   composerPlaceholder?: string;
+  /** Replaces the default empty state (before the first message), e.g. a host's own welcome. */
+  emptyState?: ReactNode;
 }
 
 const XyneAISidebar = ({
@@ -261,6 +264,7 @@ const XyneAISidebar = ({
   onInterceptPendingAction,
   hiddenContext,
   composerPlaceholder,
+  emptyState,
 }: XyneAISidebarProps): ReactElement => {
   const isFullscreen = variant === 'fullscreen';
   const [inputValue, setInputValue] = useState('');
@@ -2762,11 +2766,13 @@ const XyneAISidebar = ({
                       </div>
                     </div>
                   ) : (
-                    <XyneAIEmptyState
-                      hideSuggestions={hideEmptyStateSuggestions}
-                      starters={openedForOnboarding ? assistant.starters : []}
-                      onSelectStarter={assistant.choose}
-                    />
+                    (emptyState ?? (
+                      <XyneAIEmptyState
+                        hideSuggestions={hideEmptyStateSuggestions}
+                        starters={openedForOnboarding ? assistant.starters : []}
+                        onSelectStarter={assistant.choose}
+                      />
+                    ))
                   )
                 ) : (
                   <div className={cn(isFullscreen ? 'flex justify-center' : '')}>

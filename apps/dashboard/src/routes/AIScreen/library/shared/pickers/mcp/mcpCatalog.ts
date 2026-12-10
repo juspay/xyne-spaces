@@ -233,5 +233,5 @@ export function disableEntry(
 }
 
 export function humanizeToolName(name: string): string {
-  return name.replace(/_/g, ' ').replace(/^[a-z]/, char => char.toUpperCase());
+  return name.replace(/[_-]+/g, ' ').replace(/^[a-z]/, char => char.toUpperCase());
 }

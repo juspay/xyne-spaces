@@ -6,8 +6,8 @@ import { AIShell } from '../../../components/AIScreen/AIShell';
 import ClawAgentCreateV2 from '../library/agents/create/ClawAgentCreateV2';
 import { AgentDraftBuilderPanel } from '../library/agents/create/AgentDraftBuilderPanel';
 import {
+  COLORS,
   INITIAL_WIZARD_STATE,
-  slugify,
   type WizardState,
 } from '../../ClawAgentsScreen/create/wizardState';
 import { useAIChatHandoff } from '../useAIChatHandoff';
@@ -18,28 +18,22 @@ import { wizardStateFromAgent } from '../library/agents/create/agentDraft';
 
 const AUTOSAVE_DELAY_MS = 1200;
 
-export interface AgentDraftSeed {
-  name?: string;
-  intent?: string;
-  color?: string;
+/** Set by the Agent Hub inside an SDLC hub: what happens to the agent there. */
+export interface AgentCreateState {
+  hubNote?: string;
 }
 
-function seededDraft(seed: AgentDraftSeed | undefined): WizardState {
-  if (!seed) return INITIAL_WIZARD_STATE;
-  const name = seed.name?.trim() ?? '';
-  return {
-    ...INITIAL_WIZARD_STATE,
-    ...(name ? { name, slug: slugify(name) } : {}),
-    ...(seed.color ? { color: seed.color } : {}),
-  };
-}
+const freshDraft = (): WizardState => ({
+  ...INITIAL_WIZARD_STATE,
+  color: COLORS[Math.floor(Math.random() * COLORS.length)] ?? INITIAL_WIZARD_STATE.color,
+});
 
 const AIAgentCreateScreen = (): ReactElement => {
   const { onCreateChat, onSelectSession } = useAIChatHandoff();
   const location = useLocation();
-  const seed = (location.state as { draftSeed?: AgentDraftSeed } | null)?.draftSeed;
+  const hubNote = (location.state as AgentCreateState | null)?.hubNote;
 
-  const [draft, setDraft] = useState<WizardState>(() => seededDraft(seed));
+  const [draft, setDraft] = useState<WizardState>(freshDraft);
 
   const saveRef = useRef<((options?: { quiet?: boolean }) => Promise<void>) | null>(null);
   const createdRef = useRef(false);
@@ -59,6 +53,9 @@ const AIAgentCreateScreen = (): ReactElement => {
   const [instructionsPatchNonce, setInstructionsPatchNonce] = useState(0);
 
   const [aiBusy, setAiBusy] = useState(false);
+  // One message channel into the chat, for its welcome picks and the form's AI buttons.
+  const [aiAsk, setAiAsk] = useState<{ query: string; nonce: number } | null>(null);
+  const askAi = useCallback((query: string) => setAiAsk({ query, nonce: Date.now() }), []);
 
   const [createdSlug, setCreatedSlug] = useState<string | null>(null);
   const {
@@ -114,7 +111,8 @@ const AIAgentCreateScreen = (): ReactElement => {
       workspacePanel={
         <AgentDraftBuilderPanel
           draft={draft}
-          intent={seed?.intent ?? ''}
+          ask={aiAsk}
+          onAsk={askAi}
           onApplyPatch={applyAiPatch}
           onBusyChange={setAiBusy}
           onAgentCreated={setCreatedSlug}
@@ -150,8 +148,14 @@ const AIAgentCreateScreen = (): ReactElement => {
           onDraftChange={applyPatch}
           busy={aiBusy}
           instructionsPatchNonce={instructionsPatchNonce}
-          hideSubmit
           registerSave={registerSave}
+          onAskAi={askAi}
+          pageBar={{
+            title: createdAgent ? createdAgent.name : 'Create agent',
+            hint: createdAgent
+              ? 'Created. Changes you or Xyne AI make here save automatically.'
+              : hubNote,
+          }}
           {...(createdAgent ? { agent: createdAgent } : {})}
         />
       </main>

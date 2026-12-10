@@ -1,10 +1,23 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { Ai01, PlusDefault } from '@xyne/icons';
+import { Ai01, Tools } from '@xyne/icons';
 import { Tooltip } from '@/components/ui/Tooltip/Tooltip';
 import { DotGridLoader } from '../mcp/DotGridLoader';
 import { BrowseBuiltinToolsDialog } from './BrowseBuiltinToolsDialog';
 import { BuiltinChip } from './BuiltinChip';
-import { disableEntry, enableEntry, isEntryEnabled, type BuiltinSelection } from './builtinCatalog';
+import {
+  CapabilitySection,
+  SuggestedRow,
+  toolCountMeta,
+  type CapabilityItem,
+} from '../CapabilitySection';
+import { humanizeToolName } from '../mcp/mcpCatalog';
+import {
+  disableEntry,
+  enableEntry,
+  isEntryEnabled,
+  selectedTools,
+  type BuiltinSelection,
+} from './builtinCatalog';
 import { useBuiltinCatalog } from './useBuiltinCatalog';
 import { useBuiltinSuggestions } from './useBuiltinSuggestions';
 
@@ -13,6 +26,8 @@ interface BuiltinCapabilityRowProps {
   onSelectionChange: (next: BuiltinSelection) => void;
   suggestContext: { systemPrompt: string; description: string };
   showSuggestions?: boolean;
+  shown?: boolean;
+  openSignal?: number;
 }
 
 export function BuiltinCapabilityRow({
@@ -20,6 +35,8 @@ export function BuiltinCapabilityRow({
   onSelectionChange,
   suggestContext,
   showSuggestions = true,
+  shown,
+  openSignal,
 }: BuiltinCapabilityRowProps): ReactElement {
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseSource, setBrowseSource] = useState<string | null>(null);
@@ -89,64 +106,63 @@ export function BuiltinCapabilityRow({
     );
   };
 
+  const openBrowse = (source: string | null): void => {
+    setBrowseSource(source);
+    setBrowseOpen(true);
+  };
+
+  const items = selectedEntries.map((entry): CapabilityItem => {
+    const picked = selectedTools(selection, entry);
+    return {
+      key: entry.source,
+      name: entry.label,
+      meta: toolCountMeta(picked.length, entry.tools.length),
+      tools: picked.map(tool => ({
+        key: tool.slug,
+        name: humanizeToolName(tool.name),
+        description: tool.description,
+      })),
+      edit: { label: 'Change tools', onClick: () => openBrowse(entry.source) },
+    };
+  });
+
+  const suggestionNote =
+    suggestedChips.length > 0 ? (
+      <SuggestedRow>
+        {suggestedChips.map(match => (
+          <BuiltinChip
+            key={`suggested-${match.entry.source}`}
+            label={match.entry.label}
+            selected={false}
+            onToggle={() => onSelectionChange(enableEntry(selection, match.entry, match.tools))}
+          />
+        ))}
+      </SuggestedRow>
+    ) : suggestions.status === 'ready' && suggestions.suggested.length === 0 ? (
+      <p className='text-xs text-muted-foreground'>
+        No built-in tool matched this agent — add one yourself from the full list.
+      </p>
+    ) : null;
+
   return (
-    <div className='flex w-full flex-col gap-1.5'>
-      <div className='flex w-full items-center justify-between gap-4'>
-        <div className='flex min-w-0 items-center gap-4'>
-          <div className='flex shrink-0 items-center gap-2'>
-            <span className='text-sm leading-[1.2] tracking-[-0.1px] text-foreground'>
-              Built in tools
-            </span>
-          </div>
-          {showSuggestions && renderSuggestAction()}
-        </div>
-
-        <button
-          type='button'
-          onClick={() => {
-            setBrowseSource(null);
-            setBrowseOpen(true);
-          }}
-          aria-label='Browse built in tools'
-          data-track-category='Claw Agents'
-          data-track-name='Create agent v2: browse built-in tools'
-          className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-        >
-          <PlusDefault className='size-4' aria-hidden />
-        </button>
-      </div>
-
-      {(selectedEntries.length > 0 || suggestedChips.length > 0) && (
-        <div className='flex flex-wrap items-start gap-2 pt-1'>
-          {selectedEntries.map(entry => (
-            <BuiltinChip
-              key={`selected-${entry.source}`}
-              label={entry.label}
-              selected
-              onOpen={() => {
-                setBrowseSource(entry.source);
-                setBrowseOpen(true);
-              }}
-              onToggle={() => onSelectionChange(disableEntry(selection, entry))}
-            />
-          ))}
-          {suggestedChips.map(match => (
-            <BuiltinChip
-              key={`suggested-${match.entry.source}`}
-              label={match.entry.label}
-              selected={false}
-              onToggle={() => onSelectionChange(enableEntry(selection, match.entry, match.tools))}
-            />
-          ))}
-        </div>
-      )}
-
-      {suggestions.status === 'ready' && suggestions.suggested.length === 0 && (
-        <p className='text-xs text-muted-foreground'>
-          No built-in tool matched this agent — browse the full list to pick one yourself.
-        </p>
-      )}
-
+    <CapabilitySection
+      icon={<Tools className='size-4' />}
+      title='Built-in tools'
+      hint='Tools that come with Xyne and need no setup, like reading and writing files.'
+      addLabel='Add built-in tools'
+      onAdd={() => openBrowse(null)}
+      trackName='Create agent v2: browse built-in tools'
+      emptyLabel='Choose built-in tools'
+      items={items}
+      onRemove={item => {
+        const entry = entries.find(candidate => candidate.source === item.key);
+        if (entry) onSelectionChange(disableEntry(selection, entry));
+      }}
+      shown={shown}
+      openSignal={openSignal}
+      {...(showSuggestions ? { headerAction: renderSuggestAction() } : {})}
+      below={suggestionNote}
+    >
       <BrowseBuiltinToolsDialog
         open={browseOpen}
         onOpenChange={next => {
@@ -162,6 +178,6 @@ export function BuiltinCapabilityRow({
         onSelectionChange={onSelectionChange}
         suggested={suggestions.suggested}
       />
-    </div>
+    </CapabilitySection>
   );
 }
