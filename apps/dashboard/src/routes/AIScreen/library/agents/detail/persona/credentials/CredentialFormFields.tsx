@@ -16,6 +16,7 @@ import {
   type CredentialForm,
 } from './credentialForm';
 import { CredentialOauthFlow } from './CredentialOauthFlow';
+import { customEndpointsOffNote, useLlmEndpointPolicy } from '@/services/claw/llmEndpointPolicy';
 import type { CredentialScope } from './credentialScope';
 
 const FIELD =
@@ -56,6 +57,7 @@ export function CredentialFormFields({
 }: CredentialFormFieldsProps): ReactElement {
   const set = <K extends keyof CredentialForm>(key: K, value: CredentialForm[K]): void =>
     onChange({ ...form, [key]: value });
+  const endpointsOffNote = customEndpointsOffNote(useLlmEndpointPolicy());
 
   // OAuth stores the token bundle server-side through its own exchange, so the
   // key field would have nothing to collect.
@@ -126,15 +128,24 @@ export function CredentialFormFields({
       </Field>
 
       <Field label='Base URL' optional>
-        <input
-          value={form.baseUrl}
-          onChange={e => set('baseUrl', e.target.value)}
-          placeholder={baseUrlPlaceholder(form.provider)}
-          aria-label='Base URL'
-          data-track-category='Claw Agents'
-          data-track-name='Agent detail v2: credential base url'
-          className={FIELD}
-        />
+        <div className='flex flex-col gap-1'>
+          <input
+            value={endpointsOffNote ? '' : form.baseUrl}
+            onChange={e => set('baseUrl', e.target.value)}
+            placeholder={baseUrlPlaceholder(form.provider)}
+            disabled={Boolean(endpointsOffNote)}
+            aria-label='Base URL'
+            aria-describedby={endpointsOffNote ? 'credential-base-url-off' : undefined}
+            data-track-category='Claw Agents'
+            data-track-name='Agent detail v2: credential base url'
+            className={`${FIELD} disabled:cursor-not-allowed disabled:opacity-60`}
+          />
+          {endpointsOffNote && (
+            <p id='credential-base-url-off' className='text-xs text-muted-foreground'>
+              {endpointsOffNote}
+            </p>
+          )}
+        </div>
       </Field>
 
       {supportsReasoning(form.provider) && (

@@ -407,7 +407,6 @@ import {
   memoryUpdate,
   messagesExchanged,
   messagesToday,
-  mettleEmployeeDetailsController,
   meV2,
   microsoftAuthController,
   microsoftCalendarWebhook,
@@ -462,6 +461,7 @@ import {
   reconnectInit,
   reconnectInstagramAccount,
   reconnectInstagramDesk,
+  recorderEnded,
   recordingEmailContext,
   RecordingSummaryPointerBackfillController,
   refetchChannelSources,
@@ -1679,11 +1679,6 @@ export const routes = implement(api, {
       backfillProvision: backfillProvisionWorkspaces,
     },
   },
-  mettle: {
-    employee: {
-      details: mettleEmployeeDetailsController.getEmployeeDetails,
-    },
-  },
   linkPreview: {
     fetch: linkPreviewController.fetchPreview,
   },
@@ -1869,6 +1864,7 @@ export const routes = implement(api, {
   recordingTemplate: {
     egressCallKey,
     egressStorageKey,
+    recorderEnded,
   },
   joinRequests: {
     list: listJoinRequests,

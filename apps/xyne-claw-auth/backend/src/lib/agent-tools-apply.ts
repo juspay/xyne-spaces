@@ -411,6 +411,16 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
       transport: "http",
       ...(cfg.description ? { description: cfg.description } : {}),
       enabled: true,
+      // A publish request, not a live connector: it runs for no one until a Claw
+      // admin approves it (/servers/publish-requests, lib/connector-visibility.ts).
+      connectorMeta: {
+        ownerType: "user",
+        ownerUserId: userId,
+        scope: "personal",
+        publishStatus: "pending",
+        publishRequestedAt: new Date().toISOString(),
+        mode: "self-serve",
+      },
       ...(credentialForm.length > 0
         ? {
             credentialForm,
@@ -432,16 +442,20 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
     actorUserId: userId,
     eventType: "MCP_SERVER_CREATED",
     targetId: created.id,
-    description: `agent-proposed MCP server "${cfg.name}" (${type}) approved from a create-mcp card`,
+    description: `agent-proposed MCP server "${cfg.name}" (${type}) submitted for admin approval from a create-mcp card`,
     metadata: { url: cfg.url, headerNames: cfg.headerNames },
   }).catch(() => {});
-  log.info(`[create-mcp] registered ${type} url=${cfg.url} by=${userId} headers=${cfg.headerNames.length}`);
+  log.info(`[create-mcp] submitted ${type} url=${cfg.url} by=${userId} headers=${cfg.headerNames.length} for admin approval`);
 
   const note =
     cfg.headerNames.length > 0
-      ? `Add your credentials for ${cfg.headerNames.join(", ")} in Connections — the agent was never given them.`
+      ? `Once it is approved, add your credentials for ${cfg.headerNames.join(", ")} in Connections — the agent was never given them.`
       : undefined;
-  return { ok: true, message: `MCP server "${cfg.name}" registered.`, ...(note ? { note } : {}) };
+  return {
+    ok: true,
+    message: `MCP server "${cfg.name}" submitted for admin approval. It can't be used until a Claw admin approves it.`,
+    ...(note ? { note } : {}),
+  };
 }
 
 // ── Entry point ──────────────────────────────────────────────────────────────

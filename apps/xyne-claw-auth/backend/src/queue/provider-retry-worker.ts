@@ -24,6 +24,7 @@ import { createLogger } from "../logger.js";
 import { getAgentBotAuth, spacesBotUrl } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const log = createLogger("provider-retry");
 
@@ -164,7 +165,7 @@ async function isCancelled(retryToken: string): Promise<boolean> {
 async function probe(job: ProviderRetryJob): Promise<"available" | "capacity" | "permanent"> {
   try {
     const probeUrl = `${CONFIG.xyneClawUrl}/internal/provider-probe`;
-    const res = await fetch(probeUrl, {
+    const res = await internalFetch(probeUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -238,7 +239,7 @@ async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted"
     phase,
   });
   try {
-    await fetch(spacesBotUrl("/chat/updateMessage"), {
+    await internalFetch(spacesBotUrl("/chat/updateMessage"), {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${botAuth.token}` },
       body: JSON.stringify({

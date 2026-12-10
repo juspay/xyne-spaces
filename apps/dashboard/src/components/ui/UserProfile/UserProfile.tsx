@@ -13,7 +13,6 @@ import {
   User as UserIcon,
   Copy,
   Hash,
-  MapPin,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Avatar from '../Avatar/Avatar';
@@ -44,7 +43,6 @@ import { uploadProfilePicture } from '../../../services/userProfile/userProfileS
 import { RemoveProfilePictureButton } from './RemoveProfilePictureButton';
 import { queryClient } from '../../../services/clients/queryClient';
 import { usePlatform } from '../../../hooks/usePlatform';
-import { useMettleEmployeeDetails } from '../../../hooks/useMettleEmployeeDetails';
 import { PhoneDefault } from '@xyne/icons';
 
 interface UserProfileProps {
@@ -74,7 +72,6 @@ export const UserProfile: React.FC<UserProfileProps> = ({
 
   const [userProfile] = useCachedQuery(queries.getUserProfile({ userId }));
   const user = useUser(userId);
-  const { data: employeeLocationDetailsViaMettle } = useMettleEmployeeDetails(user?.email);
   // Get live presence status from Socket.IO (not stale Zero data)
   const { status: livePresenceStatus } = useUserPresence(userId);
   const users = useUsers();
@@ -1003,31 +1000,6 @@ export const UserProfile: React.FC<UserProfileProps> = ({
               </div>
             </div>
           ) : null}
-
-          {/* Current Location */}
-          {(employeeLocationDetailsViaMettle?.current_location ||
-            employeeLocationDetailsViaMettle?.current_landmark) && (
-            <div className='flex items-start gap-3'>
-              <div className='p-2 bg-muted rounded-lg shrink-0'>
-                <MapPin className='size-4 text-muted-foreground' />
-              </div>
-              <div className='flex-1'>
-                <div className='text-sm font-semibold text-foreground leading-tight'>
-                  Current Location
-                </div>
-                {employeeLocationDetailsViaMettle?.current_location && (
-                  <div className='text-sm text-foreground mt-1'>
-                    {employeeLocationDetailsViaMettle.current_location}
-                  </div>
-                )}
-                {employeeLocationDetailsViaMettle?.current_landmark && (
-                  <div className='text-xs text-muted-foreground mt-1'>
-                    Landmark: {employeeLocationDetailsViaMettle.current_landmark}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
         </div>
       </div>
 

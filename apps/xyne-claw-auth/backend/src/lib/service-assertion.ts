@@ -20,7 +20,7 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("service-assertion");
 
-export type ServiceName = "xyne-spaces" | "xyne-claw-auth" | "xyne-claw" | "xyne-claw-data-plane";
+export type ServiceName = "xyne-spaces" | "xyne-claw-auth" | "xyne-claw" | "xyne-claw-data-plane" | "xyne-claw-mcp";
 /** Services claw-auth may sign for. The vault only receives from it. */
 export type Audience = ServiceName | "xyne-claw-encryption";
 export const SELF: ServiceName = "xyne-claw-auth";
@@ -80,8 +80,16 @@ export function signWithServiceKey(typ: string, payload: Record<string, unknown>
   return `${input}.${b64url(sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }))}`;
 }
 
-/** One-shot assertion from claw-auth to `aud` for `method path` (query string ignored). */
-export function signServiceAssertion(aud: Audience, method: string, path: string): string {
+/**
+ * One-shot assertion from claw-auth to `aud` for `method path` (query string ignored).
+ * `extra` adds claims, e.g. `bh` (request body hash) for the MCP service.
+ */
+export function signServiceAssertion(
+  aud: Audience,
+  method: string,
+  path: string,
+  extra: Record<string, string> = {},
+): string {
   const now = Math.floor(Date.now() / 1000);
   return signWithServiceKey(SERVICE_ASSERTION_TYP, {
     iss: SELF,
@@ -91,6 +99,7 @@ export function signServiceAssertion(aud: Audience, method: string, path: string
     jti: randomUUID(),
     htm: method.toUpperCase(),
     htu: path.split("?")[0],
+    ...extra,
   });
 }
 
@@ -131,6 +140,8 @@ function issuerKey(iss: ServiceName, kid: string): KeyObject | null {
     const pem = CONFIG.clawDataPlanePublicKeys[kid];
     return pem ? toPublicKey(pem) : null;
   }
+  // The MCP service only receives from claw-auth.
+  if (iss === "xyne-claw-mcp") return null;
   // claw-auth calling itself (callbacks it hands to the runtime come back elsewhere).
   const own = signingKey();
   return own && kid === CONFIG.clawServiceKeyId ? createPublicKey(own) : null;

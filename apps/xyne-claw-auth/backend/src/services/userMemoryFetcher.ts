@@ -36,7 +36,7 @@ import {
   search,
   spacesFetch,
   type SpacesAuthContext,
-} from "../mcp/servers/xyne-spaces-client.js";
+} from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { loadEffectiveCredentials } from "../lib/credentials-loader.js";
 import { createLogger, createTraceId } from "../logger.js";
 

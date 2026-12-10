@@ -5,20 +5,16 @@ const mocks = vi.hoisted(() => ({
   warn: vi.fn(),
   error: vi.fn(),
   info: vi.fn(),
-  resolveUnboundMentions: vi.fn(async (text: string) => `${text}|resolved`),
   expandSpacesMentions: vi.fn((text: string) => `${text}|expanded`),
-  buildLookups: vi.fn((workspaceId?: string) => ({ workspaceId })),
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: { spacesInternalUrl: "http://spaces.test" } }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: mocks.info, warn: mocks.warn, error: mocks.error }),
 }));
-vi.mock("./mention-transform.js", () => ({
-  resolveUnboundMentions: mocks.resolveUnboundMentions,
+vi.mock("xyne-claw-shared/mcp/mention-transform", () => ({
   expandSpacesMentions: mocks.expandSpacesMentions,
 }));
-vi.mock("./mention-lookups.js", () => ({ buildSpacesMentionLookupsDb: mocks.buildLookups }));
 
 import { executeTwinApprovalDelivery, type TwinDeliveryContext } from "./twin-approval-delivery.js";
 
@@ -130,7 +126,7 @@ describe("executeTwinApprovalDelivery — reply", () => {
       JSON.stringify({
         channelId: "ch_origin",
         conversationId: "conv_origin",
-        markdownText: "hello there|resolved|expanded",
+        markdownText: "hello there|expanded",
         userId: "u_owner",
         workspaceId: "ws_1",
         metadata: { contentFormat: "markdown" },
@@ -139,21 +135,10 @@ describe("executeTwinApprovalDelivery — reply", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it("resolves mentions scoped to the delivery workspace before expanding them", async () => {
+  it("expands only bracketed mentions: bare names are not looked up", async () => {
     await executeTwinApprovalDelivery(ctx());
 
-    expect(mocks.buildLookups).toHaveBeenCalledWith("ws_1");
-    expect(mocks.resolveUnboundMentions).toHaveBeenCalledWith("hello there", { workspaceId: "ws_1" });
-    expect(mocks.expandSpacesMentions).toHaveBeenCalledWith("hello there|resolved");
-  });
-
-  it("posts the text unchanged (expanded only) when mention resolution throws", async () => {
-    mocks.resolveUnboundMentions.mockRejectedValueOnce(new Error("lookup down"));
-    const result = await executeTwinApprovalDelivery(ctx());
-
-    expect(result.ok).toBe(true);
-    expect(bodyOf("postAsUser")["markdownText"]).toBe("hello there|expanded");
-    expect(mocks.warn).toHaveBeenCalledWith("[twin-delivery] mention resolution failed — posting raw: lookup down");
+    expect(mocks.expandSpacesMentions).toHaveBeenCalledWith("hello there");
   });
 
   it("origin_channel posts a new top-level message (no conversationId key)", async () => {
@@ -197,7 +182,7 @@ describe("executeTwinApprovalDelivery — edits", () => {
     const result = await executeTwinApprovalDelivery(ctx(), { editedContent: "  better words  " });
 
     expect(result).toMatchObject({ ok: true, wasEdited: true, finalContent: "better words" });
-    expect(mocks.resolveUnboundMentions).toHaveBeenCalledWith("better words", expect.anything());
+    expect(mocks.expandSpacesMentions).toHaveBeenCalledWith("better words");
   });
 
   it("a blank edit falls back to the original (trimmed) and is not an edit", async () => {

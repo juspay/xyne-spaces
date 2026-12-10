@@ -1,4 +1,11 @@
 import { spawn } from 'child_process';
+import { promises as fs } from 'fs';
+
+export async function closeHlsPlaylist(playlistPath: string): Promise<void> {
+  const playlist = await fs.readFile(playlistPath, 'utf8');
+  if (playlist.includes('#EXT-X-ENDLIST')) return;
+  await fs.writeFile(playlistPath, `${playlist.endsWith('\n') ? playlist : `${playlist}\n`}#EXT-X-ENDLIST\n`);
+}
 
 /**
  * Remux a local HLS playlist into a single MP4. `-c copy` means no re-encode

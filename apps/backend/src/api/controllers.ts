@@ -118,7 +118,6 @@ export { FormEntityValueBackfillController } from '@/controllers/formEntityValue
 export { GmailWatchRenewalController } from '@/controllers/gmailWatchRenewalController';
 export { invitationController } from '@/controllers/invitationController';
 export { linkPreviewController } from '@/controllers/linkPreviewController';
-export { mettleEmployeeDetailsController } from '@/controllers/mettleEmployeeDetailsController';
 export { RecordingSummaryPointerBackfillController } from '@/controllers/recordingSummaryPointerBackfillController';
 export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
@@ -219,7 +218,7 @@ export { livekitWebhook } from '@/api/livekit/livekit.controller';
 export { googleCalendarWebhook, microsoftCalendarWebhook } from '@/api/calendar/webhooks/webhooks.controller';
 export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-webhooks.controller';
 export { samTranscript } from '@/api/sam/sam.controller';
-export { egressCallKey, egressStorageKey } from '@/api/recording-template/recording-template.controller';
+export { egressCallKey, egressStorageKey, recorderEnded } from '@/api/recording-template/recording-template.controller';
 export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
 export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';

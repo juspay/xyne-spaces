@@ -44,7 +44,7 @@ def _is_person(p: rtc.RemoteParticipant) -> bool:
 
 class ColleagueSession:
     def __init__(self, ctx: JobContext, vad: agents_vad.VAD, ming_url: str, ming_model: str,
-                 ming_voice: Optional[str], memory: Optional[redis.Redis]):
+                 ming_voice: Optional[str], memory: Optional[redis.Redis], ming_api_key: Optional[str] = None):
         self.ctx = ctx
         self.room = ctx.room
         self.vad = vad
@@ -56,7 +56,7 @@ class ColleagueSession:
         self.listen_task: Optional[asyncio.Task] = None
         self.play_generation = 0
         self.play_buffer = b""
-        self.ming = MingVoice(ming_url, ming_model, ming_voice, self._play, lambda: None)
+        self.ming = MingVoice(ming_url, ming_model, ming_voice, self._play, lambda: None, ming_api_key)
         self.speaking_until = 0.0
 
     @property

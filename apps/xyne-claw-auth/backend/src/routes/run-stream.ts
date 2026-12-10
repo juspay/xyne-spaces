@@ -75,6 +75,7 @@ import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
 import { browserRunFromRequest, type BrowserRun } from "../lib/transit.js";
 import { transitCitationTokens } from "../lib/data-plane.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 const log = createLogger("run-stream");
 const SESSION_LOCKED_MESSAGE = "Still finishing your previous answer - try again in a few seconds.";
 
@@ -2812,6 +2813,10 @@ internalRouter.post(
 // HTTP handlers run. Downstream (frontend SSE) sees the same events in the
 // same order — only the wire to claw changes.
 
+// The /callback replay finalizes and persists the run before it answers, so it
+// gets far longer than safeFetch's 15 s default.
+const CALLBACK_TIMEOUT_MS = 120_000;
+
 interface RunViaSseOpts {
   streamId: string;
   convId: string;
@@ -3014,7 +3019,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     );
 
     try {
-      const cbRes = await fetch(internalCallbackUrl, {
+      const cbRes = await internalFetch(internalCallbackUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -3029,7 +3034,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
           status: terminalStatus,
           error: userFacingError,
         }),
-      });
+      }, { timeoutMs: CALLBACK_TIMEOUT_MS });
       if (!cbRes.ok) {
         const text = await cbRes.text().catch(() => "");
         log.warn(`[run-stream/sse] failed-callback returned ${cbRes.status}: ${text.slice(0, 300)}`);
@@ -3047,7 +3052,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
   // stream.resolve(...) wiring runs in exactly the same place it always has.
   // The outer await resultPromise then unblocks naturally.
   const r = consumeResult.result as Record<string, unknown>;
-  const cbRes = await fetch(internalCallbackUrl, {
+  const cbRes = await internalFetch(internalCallbackUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -3059,7 +3064,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
       conversationId: convId,
       agentSlug: slug,
     })),
-  });
+  }, { timeoutMs: CALLBACK_TIMEOUT_MS });
   if (!cbRes.ok) {
     const text = await cbRes.text().catch(() => "");
     log.warn(`[run-stream/sse] /callback returned ${cbRes.status}: ${text.slice(0, 300)}`);
