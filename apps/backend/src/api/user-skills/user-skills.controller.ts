@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { getSystemSkills } from '@/agents/xyne-ai/langfuse/system-skills';

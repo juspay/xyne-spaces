@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { Prisma } from '@prisma/client';
 import { ACLFactory } from '@/database/acl';
 import { readReplicaDb } from '@/database/client';

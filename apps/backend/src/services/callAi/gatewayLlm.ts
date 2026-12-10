@@ -2,8 +2,12 @@ import { randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { chatMessages, externalBody, type ExternalResponse, type SealedChatMessage, type SealedPart, type SealedText } from '@/services/encryption/egress';
-import { GATEWAY_ANSWERS, UnreadableString, deriveFactsFromPlaintext, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/shared';
+import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
+import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { holdsSealed } from '@/services/llm/sealedPrompt';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
+import type { CanvasRefs } from '@/utils/canvasRef';
 import { logger } from '@/utils/logger';
 
 /**
@@ -19,7 +23,8 @@ import { logger } from '@/utils/logger';
  * (scripts/validate-unreadable-boundaries.sh).
  *
  * runLlmOnGatewayForPlaintext is the same call for outputs the backend has to process (the
- * detailed-summary canvas): the reply is decrypted here instead.
+ * detailed-summary canvas of a legacy canvas): the reply is decrypted here instead.
+ * runLlmOnGatewayForCanvas: Enc builds and seals the summary canvas; only its blob comes back.
  *
  * Logs (`call_ai_gateway_*`) share one `gatewayCallId` per call. They carry sizes, key ids,
  * statuses and timings, never prompt or reply text.
@@ -51,6 +56,8 @@ export interface GatewayLlmTask {
    */
   transcript?: { callId: string; sealed: string };
   abortSignal?: AbortSignal;
+  canvasRefs?: CanvasRefs;
+  replyCanvas?: ReplyCanvas;
 }
 
 interface GatewayRun {
@@ -131,6 +138,40 @@ export async function runLlmOnGatewayForFacts(task: GatewayLlmTask, answer: Gate
   return facts.content ?? {};
 }
 
+/** the summary canvas Enc built from the reply, sealed for `replyCanvas`. Throws like runLlmOnGateway. */
+export async function runLlmOnGatewayForCanvas(task: GatewayLlmTask & { replyCanvas: ReplyCanvas }): Promise<SealedCanvasReply> {
+  const run = begin(task, 'canvas');
+  const delivered = (await deliver(task, run)) as { rawSummary?: unknown } | null | undefined;
+  if (!isEncryptedBlob(delivered?.rawSummary)) {
+    // A legacy canvas (no key) comes back as a plain call-AI answer.
+    throw run.fail('gateway_response', 'Reply is not a sealed canvas', { canvasId: task.replyCanvas.canvasId });
+  }
+  let answer: Omit<SealedCanvasReply, 'rawSummary'>;
+  try {
+    // the proxy sealed the reply under the canvas key; only Enc opens it and calls the transformer.
+    answer = await getEncryptionProvider().buildCanvasReply({
+      ...task.replyCanvas,
+      reply: delivered.rawSummary as SealedCanvasReply['rawSummary'],
+    });
+  } catch (error) {
+    throw run.fail('canvas_reply', errorMessage(error), { canvasId: task.replyCanvas.canvasId });
+  }
+  const mentions = answer.facts?.mentions;
+  const markedItems = answer.markedItems;
+  if (!isEncryptedBlob(answer.content) || !Array.isArray(mentions) || !Array.isArray(markedItems)) {
+    throw run.fail('canvas_reply', 'Enc reply is not a sealed canvas', { canvasId: task.replyCanvas.canvasId });
+  }
+  run.log('call_ai_gateway_reply_sealed_canvas', { canvasId: task.replyCanvas.canvasId, mentions: mentions.length, markedItems: markedItems.length });
+  run.log('call_ai_gateway_completed', { totalMs: Date.now() - run.started });
+  return {
+    content: answer.content as SealedCanvasReply['content'],
+    facts: { mentions: mentions.filter((m): m is string => typeof m === 'string') },
+    markedItems: markedItems.filter(i => isEncryptedBlob(i?.text) && typeof i.timestampSeconds === 'number' && typeof i.id === 'number'),
+    rawSummary: delivered.rawSummary as SealedCanvasReply['rawSummary'],
+    update: answer.update,
+  };
+}
+
 /** The reply as plaintext, for outputs the backend processes. Throws like runLlmOnGateway. */
 export async function runLlmOnGatewayForPlaintext(task: GatewayLlmTask): Promise<string> {
   const run = begin(task, 'plaintext');
@@ -150,7 +191,7 @@ export async function runLlmOnGatewayForPlaintext(task: GatewayLlmTask): Promise
   return plain;
 }
 
-function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts'): GatewayRun {
+function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts' | 'canvas'): GatewayRun {
   const id = `${task.callId}:${task.operation}:${randomUUID().slice(0, 8)}`;
   const base = { gatewayCallId: id, operation: task.operation, workspaceId: task.workspaceId, replyAs };
   const started = Date.now();
@@ -173,6 +214,29 @@ function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts'): Ga
 
 /** The egress proxy's `POST /deliver` with a sealed ai-call request (the encryption service's LiteLLM URL and key); the reply content as the proxy encrypted it (CEK). */
 async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<string> {
+  const stepStarted = Date.now();
+  const answer = (await deliver(task, run)) as
+    | { choices?: { message?: { content?: unknown } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } }
+    | undefined;
+  const content = answer?.choices?.[0]?.message?.content;
+  if (typeof content !== 'string' || keyIdOf(content) === 'not_ciphertext') {
+    throw run.fail('gateway_response', 'Reply content is missing or not transit ciphertext', {
+      choices: answer?.choices?.length ?? 0,
+      replyKeyId: keyIdOf(content),
+    });
+  }
+  run.log('call_ai_gateway_llm_answered', {
+    choices: answer?.choices?.length ?? 0,
+    replyKeyId: keyIdOf(content),
+    promptTokens: answer?.usage?.prompt_tokens,
+    completionTokens: answer?.usage?.completion_tokens,
+    ms: Date.now() - stepStarted,
+  });
+  return content;
+}
+
+/** Seals the request, posts it to the egress proxy's `POST /deliver`, and returns the LLM answer's body after a 2xx. */
+async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> {
   const prompts: SealedChatMessage[] = [
     ...(task.systemPrompt ? [{ role: 'system' as const, content: task.systemPrompt }] : []),
     { role: 'user', content: task.userPrompt },
@@ -210,9 +274,12 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
     ({ sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: proxyClient(),
       body: externalBody({ model: task.model, stream: false, messages }),
-      ...(sealedParts || task.transcript ? { workspaceId: task.workspaceId } : {}),
-      ...(task.transcript ? { transcript: task.transcript } : {}),
       target: { type: 'ai-call', path: LLM_PATH },
+      // Enc checks every ref's (and the sealed transcript's) workspace against the event's.
+      ...(sealedParts || task.transcript || task.canvasRefs || task.replyCanvas ? { workspaceId: task.workspaceId } : {}),
+      ...(task.transcript ? { transcript: task.transcript } : {}),
+      ...(task.canvasRefs ? { canvasRefs: task.canvasRefs.refs, canvasRefNonce: task.canvasRefs.nonce } : {}),
+      ...(task.replyCanvas ? { replyCanvas: task.replyCanvas } : {}),
     }));
   } catch (error) {
     throw run.fail('seal_request', errorMessage(error), {
@@ -245,10 +312,7 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
       ms: Date.now() - stepStarted,
     });
   }
-  let delivered: {
-    status?: number;
-    body?: { choices?: { message?: { content?: unknown } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
-  };
+  let delivered: { status?: number; body?: unknown };
   try {
     delivered = (await response.json()) as typeof delivered;
   } catch (error) {
@@ -261,22 +325,7 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
     // LiteLLM's error body comes back encrypted, so only its status is logged.
     throw run.fail('gateway_response', `LiteLLM answered ${status}`, { status, ms: Date.now() - stepStarted });
   }
-  const content = answer?.choices?.[0]?.message?.content;
-  if (typeof content !== 'string' || keyIdOf(content) === 'not_ciphertext') {
-    throw run.fail('gateway_response', 'Reply content is missing or not transit ciphertext', {
-      choices: answer?.choices?.length ?? 0,
-      replyKeyId: keyIdOf(content),
-    });
-  }
-  run.log('call_ai_gateway_llm_answered', {
-    status,
-    choices: answer?.choices?.length ?? 0,
-    replyKeyId: keyIdOf(content),
-    promptTokens: answer?.usage?.prompt_tokens,
-    completionTokens: answer?.usage?.completion_tokens,
-    ms: Date.now() - stepStarted,
-  });
-  return content;
+  return answer;
 }
 
 /**

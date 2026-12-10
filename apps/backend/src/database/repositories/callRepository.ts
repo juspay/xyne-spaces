@@ -11,7 +11,8 @@ import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { callEncryptionService } from '@/services/callEncryptionService';
-import type { CallParticipantMetadata, UnreadableString } from '@xyne/shared';
+import type { CallParticipantMetadata } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { normalizeEmailList } from '@/utils/email';
 import { CALENDAR_CALL_ORIGINS } from '@/utils/callTypeUtils';
 import { CallVespaFeedSource, queueCallVespaDelete, queueCallVespaFeed } from '@/services/callVespaQueue';
@@ -1685,10 +1686,10 @@ export class CallRepository {
   async findSummaryCanvas(
     canvasId: string,
     workspaceId: string | null
-  ): Promise<{ id: string; content: Prisma.JsonValue } | null> {
+  ): Promise<{ id: string; workspaceId: string; content: Prisma.JsonValue } | null> {
     return DatabaseClient.getInstance().canvas.findFirst({
       where: { id: canvasId, ...(workspaceId ? { workspaceId } : {}) },
-      select: { id: true, content: true },
+      select: { id: true, workspaceId: true, content: true },
     });
   }
 

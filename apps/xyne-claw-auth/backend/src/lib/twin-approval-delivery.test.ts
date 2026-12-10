@@ -1,23 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: (aud: string, method: string) => ({ "x-service-assertion": `test:${aud}:${method}` }), serviceSigningConfigured: () => true }));
 
 const mocks = vi.hoisted(() => ({
   warn: vi.fn(),
   error: vi.fn(),
   info: vi.fn(),
-  resolveUnboundMentions: vi.fn(async (text: string) => `${text}|resolved`),
   expandSpacesMentions: vi.fn((text: string) => `${text}|expanded`),
-  buildLookups: vi.fn((workspaceId?: string) => ({ workspaceId })),
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: { spacesInternalUrl: "http://spaces.test" } }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: mocks.info, warn: mocks.warn, error: mocks.error }),
 }));
-vi.mock("./mention-transform.js", () => ({
-  resolveUnboundMentions: mocks.resolveUnboundMentions,
+vi.mock("xyne-claw-shared/mcp/mention-transform", () => ({
   expandSpacesMentions: mocks.expandSpacesMentions,
 }));
-vi.mock("./mention-lookups.js", () => ({ buildSpacesMentionLookupsDb: mocks.buildLookups }));
 
 import { executeTwinApprovalDelivery, type TwinDeliveryContext } from "./twin-approval-delivery.js";
 
@@ -49,7 +46,6 @@ const callTo = (path: string) => calls().find(([url]) => url === `${BASE}/${path
 const bodyOf = (path: string) => JSON.parse(callTo(path)![1].body as string) as Record<string, unknown>;
 
 beforeEach(() => {
-  vi.stubEnv("INTERNAL_S2S_KEY", "k");
   replies = {};
   fetchMock = vi.fn(async (url: string) => {
     const r = replies[url.slice(`${BASE}/`.length)] ?? {};
@@ -73,7 +69,7 @@ describe("executeTwinApprovalDelivery — react", () => {
     const [url, init] = calls()[0]!;
     expect(url).toBe(`${BASE}/reactAsUser`);
     expect(init.method).toBe("POST");
-    expect(init.headers).toEqual({ "Content-Type": "application/json", "x-s2s-key": "k" });
+    expect(init.headers).toEqual({ "Content-Type": "application/json", "x-service-assertion": "test:xyne-spaces:POST" });
     expect(init.body).toBe(JSON.stringify({ messageId: "msg_1", emojiName: "thumbsup", userId: "u_owner" }));
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
@@ -125,12 +121,12 @@ describe("executeTwinApprovalDelivery — reply", () => {
     const [url, init] = calls()[0]!;
     expect(url).toBe(`${BASE}/postAsUser`);
     expect(init.method).toBe("POST");
-    expect(init.headers).toEqual({ "Content-Type": "application/json", "x-s2s-key": "k" });
+    expect(init.headers).toEqual({ "Content-Type": "application/json", "x-service-assertion": "test:xyne-spaces:POST" });
     expect(init.body).toBe(
       JSON.stringify({
         channelId: "ch_origin",
         conversationId: "conv_origin",
-        markdownText: "hello there|resolved|expanded",
+        markdownText: "hello there|expanded",
         userId: "u_owner",
         workspaceId: "ws_1",
         metadata: { contentFormat: "markdown" },
@@ -139,21 +135,10 @@ describe("executeTwinApprovalDelivery — reply", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it("resolves mentions scoped to the delivery workspace before expanding them", async () => {
+  it("expands only bracketed mentions: bare names are not looked up", async () => {
     await executeTwinApprovalDelivery(ctx());
 
-    expect(mocks.buildLookups).toHaveBeenCalledWith("ws_1");
-    expect(mocks.resolveUnboundMentions).toHaveBeenCalledWith("hello there", { workspaceId: "ws_1" });
-    expect(mocks.expandSpacesMentions).toHaveBeenCalledWith("hello there|resolved");
-  });
-
-  it("posts the text unchanged (expanded only) when mention resolution throws", async () => {
-    mocks.resolveUnboundMentions.mockRejectedValueOnce(new Error("lookup down"));
-    const result = await executeTwinApprovalDelivery(ctx());
-
-    expect(result.ok).toBe(true);
-    expect(bodyOf("postAsUser")["markdownText"]).toBe("hello there|expanded");
-    expect(mocks.warn).toHaveBeenCalledWith("[twin-delivery] mention resolution failed — posting raw: lookup down");
+    expect(mocks.expandSpacesMentions).toHaveBeenCalledWith("hello there");
   });
 
   it("origin_channel posts a new top-level message (no conversationId key)", async () => {
@@ -197,7 +182,7 @@ describe("executeTwinApprovalDelivery — edits", () => {
     const result = await executeTwinApprovalDelivery(ctx(), { editedContent: "  better words  " });
 
     expect(result).toMatchObject({ ok: true, wasEdited: true, finalContent: "better words" });
-    expect(mocks.resolveUnboundMentions).toHaveBeenCalledWith("better words", expect.anything());
+    expect(mocks.expandSpacesMentions).toHaveBeenCalledWith("better words");
   });
 
   it("a blank edit falls back to the original (trimmed) and is not an edit", async () => {
@@ -242,7 +227,7 @@ describe("executeTwinApprovalDelivery — DM destinations", () => {
     expect(calls().map(([url]) => url)).toEqual([`${BASE}/getOrCreateDm`, `${BASE}/postAsUser`]);
     const [, init] = callTo("getOrCreateDm")!;
     expect(init.method).toBe("POST");
-    expect(init.headers).toEqual({ "Content-Type": "application/json", "x-s2s-key": "k" });
+    expect(init.headers).toEqual({ "Content-Type": "application/json", "x-service-assertion": "test:xyne-spaces:POST" });
     expect(init.body).toBe(JSON.stringify({ userId: "u_owner", targetUserId: "u_sender", workspaceId: "ws_1" }));
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(bodyOf("postAsUser")).toMatchObject({ channelId: "ch_dm", userId: "u_owner", workspaceId: "ws_1" });

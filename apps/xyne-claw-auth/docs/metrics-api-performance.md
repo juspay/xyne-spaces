@@ -89,7 +89,7 @@ Symbols are in §2. "Cold" is the first request for a fresh cache key (range ove
 
 ## 3. Per-API reference
 
-All routes live under `/claw/api/v1/metrics`, mounted as `requireAuth`, `requireNoAccessToken`, `metricsRouter`, `metricsToolsRouter` (`src/http/routes.ts`).
+All routes live under `/claw/api/v1/metrics`, mounted as `requireAuth`, `metricsRouter`, `metricsToolsRouter` (`src/http/routes.ts`).
 
 **Common start of every v2 GET** (`resolveRequestWindow`, `lib/metrics-core.ts`): `isClawAdmin` (`user_roles` unique `(userId, role)`, about 0.2 ms); a `users` pkey lookup for the org only when `x-org-id` is missing (prod's `requireAuth` stamps it); then the window: `completedAt` in `[windowEnd − D days, windowEnd)` with `windowEnd` = now floored to the minute, plus `orgId =` (admin) or `userId =` (non-admin), the agent filter and the orphan exclusion `("error" IS NULL OR "error" <> 'interrupted (orphaned run)')`.
 

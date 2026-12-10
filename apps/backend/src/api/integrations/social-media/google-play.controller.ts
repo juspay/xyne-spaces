@@ -3,7 +3,8 @@
 
  */
 import { Prisma } from '@prisma/client';
-import { api, ANDROID_PACKAGE_NAME_PATTERN, ChannelType } from '@xyne/shared';
+import { ANDROID_PACKAGE_NAME_PATTERN, ChannelType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { z } from 'zod';
 import { db } from '@/database/client';
 import { encrypt } from '@/services/encryptionService';

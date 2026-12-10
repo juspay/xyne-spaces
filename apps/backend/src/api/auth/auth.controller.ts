@@ -1,5 +1,6 @@
 import { controller } from '@/framework/api';
-import { api, AccessType } from '@xyne/shared';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { AuthV2Controller } from '@/controllers/authV2Controller';
 import { EmailAuthController } from '@/controllers/emailAuthController';
@@ -80,5 +81,6 @@ export const providers = controller(api.authV2.providers, async (_input) => {
     google: Boolean(config.email.clientId && config.email.clientSecret),
     microsoft: Boolean(config.microsoft.clientId && config.microsoft.clientSecret),
     email: true as const,
+    orgCreationEnabled: config.enableOrgCreation,
   };
 });

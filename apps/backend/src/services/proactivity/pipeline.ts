@@ -1,8 +1,15 @@
 import { randomUUID } from 'crypto';
 import type { Prisma } from '@prisma/client';
-import { ChannelScopeType, ChannelType, MessageType, UserType, derive } from '@xyne/shared';
+import { ChannelScopeType, ChannelType, MessageType, UserType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { db } from '@/database/client';
-import { runWithContext } from '@/database/tenant/context';
+import {
+  handleEpisodeEventInWorkspace,
+  postAnswerAsAgentInWorkspace,
+  reactAgreementAsAgentInWorkspace,
+  runDueEpisodeInWorkspace,
+  watchMessageInWorkspace,
+} from '@/bypassAcl/workspace/proactivity';
 import { logger } from '@/utils/logger';
 import { readRowFacts } from '@/database/readFacts';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
@@ -29,7 +36,6 @@ import {
   routingTextOf,
 } from './agents';
 import { requestDraft, type DraftRequest, type DraftResult } from './dispatch';
-import { postAnswer, reactAgreement } from './delivery';
 import { saveXorCalls, xorClientFor, XorRecorder, type XorCall, type XorStep } from './trace';
 import {
   isProactivityMode,
@@ -212,15 +218,10 @@ async function exchangeIn(conversationId: string): Promise<Exchange | null> {
   };
 }
 
-/**
- * The message hook. Fire-and-forget from the message side effect; never throws, so it
- * can't slow down or fail sending.
- */
-export async function onMessage(messageId: string): Promise<void> {
-  try {
-    const message = await db.message.findUnique({
-      where: { messageId },
-      select: {
+const hookMessageOf = (messageId: string) =>
+  db.message.findUnique({
+    where: { messageId },
+    select: {
         messageId: true,
         conversationId: true,
         senderId: true,
@@ -234,6 +235,18 @@ export async function onMessage(messageId: string): Promise<void> {
         conversation: { select: { channelId: true, initialMessageId: true, createdBy: true } },
       },
     });
+
+type HookMessage = NonNullable<Awaited<ReturnType<typeof hookMessageOf>>>;
+/** A message the hook watches: not deleted, not ephemeral, in a conversation. */
+export type WatchedMessage = HookMessage & { conversation: NonNullable<HookMessage['conversation']> };
+
+/**
+ * The message hook. Fire-and-forget from the message side effect; never throws, so it
+ * can't slow down or fail sending.
+ */
+export async function onMessage(messageId: string): Promise<void> {
+  try {
+    const message = await hookMessageOf(messageId);
     if (!message || message.isDeleted || message.visibleTo || !message.conversation) return;
     const { channelId } = message.conversation;
     const isReply = message.conversation.initialMessageId !== message.messageId;
@@ -243,111 +256,119 @@ export async function onMessage(messageId: string): Promise<void> {
       message.sender?.userType !== UserType.AGENT &&
       message.sender?.userType !== UserType.BOT;
 
-    await runWithContext(
-      { userId: message.senderId, workspaceId: message.workspaceId },
-      async () => {
-        const config = await loadProactivityConfig(message.workspaceId);
-        const policy = policyFor(config, message.workspaceId);
-        const channel = await db.channel.findUnique({
-          where: { id: channelId },
-          select: { scopeType: true, type: true, agentProactivityMode: true },
-        });
-        if (!channel) return;
-
-        // The content is sealed: whether it has text, and whom it mentions, come as facts.
-        const facts = await readRowFacts(
-          'Message',
-          message,
-          { content: { textIsEmpty: derive.textIsEmpty, spanMentionUserIds: derive.spanMentionUserIds } },
-          message.workspaceId
-        );
-        const newMessage: NewMessage = {
-          messageId: message.messageId,
-          conversationId: message.conversationId,
-          channelId,
-          workspaceId: message.workspaceId,
-          senderId: message.senderId,
-          fromPerson,
-          isReply,
-          tagsAgent: false,
-          mentionsPeople: false,
-          hasText: facts.content?.textIsEmpty === false,
-          createdAt: message.createdAt.getTime(),
-        };
-        const room: Room = {
-          channelId,
-          mode: isProactivityMode(channel.agentProactivityMode)
-            ? channel.agentProactivityMode
-            : 'OFF',
-          isDirect: channel.scopeType !== ChannelScopeType.DEFAULT,
-          customerFacing: false,
-          exchange: null,
-          ownQuietThread: true,
-        };
-
-        // First with what the row already says, and the most permissive guess for the rest,
-        // which can only narrow it (to an ignore, or an episode into a follow-up). So an
-        // ignore here is final, and most messages stop without more queries.
-        let watch = policy.watch(newMessage, room);
-        if (watch.kind !== 'ignore') {
-          const mentioned = facts.content?.spanMentionUserIds ?? [];
-          const [customerFacing, tagsAgent, exchange, ownQuietThread, mentionsPeople] =
-            await Promise.all([
-              isCustomerFacing(channelId, channel.type),
-              includesAgent(mentioned),
-              isReply ? exchangeIn(message.conversationId) : Promise.resolve(null),
-              isReply && message.conversation.createdBy === message.senderId
-                ? db.message
-                    .count({
-                      where: {
-                        conversationId: message.conversationId,
-                        senderId: { not: message.senderId },
-                        isDeleted: false,
-                        msgType: { not: MessageType.SYSTEM },
-                      },
-                    })
-                    .then((others) => others === 0)
-                : Promise.resolve(!isReply),
-              mentioned.length > 0
-                ? db.user
-                    .count({ where: { id: { in: mentioned }, userType: UserType.USER } })
-                    .then((people) => people > 0)
-                : Promise.resolve(false),
-            ]);
-          newMessage.tagsAgent = tagsAgent;
-          newMessage.mentionsPeople = mentionsPeople;
-          Object.assign(room, {
-            customerFacing,
-            exchange,
-            ownQuietThread,
-          });
-          watch = policy.watch(newMessage, room);
-        }
-        count('watch', watch.reason);
-        if (watch.kind === 'episode') {
-          const inConversation = isReply && !room.ownQuietThread;
-          // Top-level messages group by sender, so a different question must not join.
-          // Replies already wait per thread.
-          await addToEpisode(
-            newMessage,
-            policy,
-            inConversation,
-            inConversation
-              ? undefined
-              : async (current) =>
-                  policy.sameTopic(
-                    await burstTexts(current.messageIds, message.workspaceId),
-                    (await burstTexts([newMessage.messageId], message.workspaceId))[0] ?? ''
-                  )
-          );
-        }
-        if (watch.kind === 'followUp' && room.exchange) {
-          await runFollowUp(newMessage, room.exchange, room.mode, config, policy);
-        }
-      }
-    );
+    await watchMessageInWorkspace({ ...message, conversation: message.conversation }, channelId, isReply, fromPerson);
   } catch (error) {
     logger.error('[Proactivity] message hook failed', { messageId, error });
+  }
+}
+
+/**
+ * What the hook does with a watched message, in the sender's workspace
+ * (watchMessageInWorkspace): the policy's watch, then an episode or a follow-up.
+ */
+export async function watchMessage(
+  message: WatchedMessage,
+  channelId: string,
+  isReply: boolean,
+  fromPerson: boolean
+): Promise<void> {
+  const config = await loadProactivityConfig(message.workspaceId);
+  const policy = policyFor(config, message.workspaceId);
+  const channel = await db.channel.findUnique({
+    where: { id: channelId },
+    select: { scopeType: true, type: true, agentProactivityMode: true },
+  });
+  if (!channel) return;
+
+  // The content is sealed: whether it has text, and whom it mentions, come as facts.
+  const facts = await readRowFacts(
+    'Message',
+    message,
+    { content: { textIsEmpty: derive.textIsEmpty, spanMentionUserIds: derive.spanMentionUserIds } },
+    message.workspaceId
+  );
+  const newMessage: NewMessage = {
+    messageId: message.messageId,
+    conversationId: message.conversationId,
+    channelId,
+    workspaceId: message.workspaceId,
+    senderId: message.senderId,
+    fromPerson,
+    isReply,
+    tagsAgent: false,
+    mentionsPeople: false,
+    hasText: facts.content?.textIsEmpty === false,
+    createdAt: message.createdAt.getTime(),
+  };
+  const room: Room = {
+    channelId,
+    mode: isProactivityMode(channel.agentProactivityMode)
+      ? channel.agentProactivityMode
+      : 'OFF',
+    isDirect: channel.scopeType !== ChannelScopeType.DEFAULT,
+    customerFacing: false,
+    exchange: null,
+    ownQuietThread: true,
+  };
+
+  // First with what the row already says, and the most permissive guess for the rest,
+  // which can only narrow it (to an ignore, or an episode into a follow-up). So an
+  // ignore here is final, and most messages stop without more queries.
+  let watch = policy.watch(newMessage, room);
+  if (watch.kind !== 'ignore') {
+    const mentioned = facts.content?.spanMentionUserIds ?? [];
+    const [customerFacing, tagsAgent, exchange, ownQuietThread, mentionsPeople] =
+      await Promise.all([
+        isCustomerFacing(channelId, channel.type),
+        includesAgent(mentioned),
+        isReply ? exchangeIn(message.conversationId) : Promise.resolve(null),
+        isReply && message.conversation.createdBy === message.senderId
+          ? db.message
+              .count({
+                where: {
+                  conversationId: message.conversationId,
+                  senderId: { not: message.senderId },
+                  isDeleted: false,
+                  msgType: { not: MessageType.SYSTEM },
+                },
+              })
+              .then((others) => others === 0)
+          : Promise.resolve(!isReply),
+        mentioned.length > 0
+          ? db.user
+              .count({ where: { id: { in: mentioned }, userType: UserType.USER } })
+              .then((people) => people > 0)
+          : Promise.resolve(false),
+      ]);
+    newMessage.tagsAgent = tagsAgent;
+    newMessage.mentionsPeople = mentionsPeople;
+    Object.assign(room, {
+      customerFacing,
+      exchange,
+      ownQuietThread,
+    });
+    watch = policy.watch(newMessage, room);
+  }
+  count('watch', watch.reason);
+  if (watch.kind === 'episode') {
+    const inConversation = isReply && !room.ownQuietThread;
+    // Top-level messages group by sender, so a different question must not join.
+    // Replies already wait per thread.
+    await addToEpisode(
+      newMessage,
+      policy,
+      inConversation,
+      inConversation
+        ? undefined
+        : async (current) =>
+            policy.sameTopic(
+              await burstTexts(current.messageIds, message.workspaceId),
+              (await burstTexts([newMessage.messageId], message.workspaceId))[0] ?? ''
+            )
+    );
+  }
+  if (watch.kind === 'followUp' && room.exchange) {
+    await runFollowUp(newMessage, room.exchange, room.mode, config, policy);
   }
 }
 
@@ -378,14 +399,17 @@ const othersTypingIn = async (episode: Episode): Promise<boolean> => {
   return typing.flat().some((user) => user.userId !== episode.senderId);
 };
 
+/** A deadline job of the episode worker. */
+export type DeadlineJob = {
+  channelId: string;
+  senderId: string;
+  scope?: string;
+  episodeId: string;
+};
+
 /** The episode worker's entry: a deadline job fired. */
 export async function onDeadline(
-  job: {
-    channelId: string;
-    senderId: string;
-    scope?: string;
-    episodeId: string;
-  },
+  job: DeadlineJob,
   /** No retry follows: a failure is recorded rather than thrown. */
   lastTry = true
 ): Promise<void> {
@@ -396,27 +420,35 @@ export async function onDeadline(
   if (!workspace) return;
   const config = await loadProactivityConfig(workspace.workspaceId);
   const policy = policyFor(config, workspace.workspaceId);
-  await runWithContext({ userId: job.senderId, workspaceId: workspace.workspaceId }, async () => {
-    const episode = await takeIfDue(
-      job.channelId,
-      job.senderId,
-      // Jobs queued before reply episodes existed carry no scope.
-      job.scope ?? job.senderId,
-      job.episodeId,
-      policy,
-      othersTypingIn
-    );
-    if (!episode) return;
-    try {
-      await runEpisode(episode, config, policy);
-    } catch (error) {
-      if (!lastTry) throw error;
-      logger.error('[Proactivity] episode failed', { episodeId: episode.id, error });
-      count('episode', 'failed');
-      await recordFailed(episode);
-    }
-    await finishRunning(episode.id);
-  });
+  await runDueEpisodeInWorkspace(job, workspace.workspaceId, config, policy, lastTry);
+}
+
+/** Take the job's episode if it is due and run it, as the asker (runDueEpisodeInWorkspace). */
+export async function runDueEpisode(
+  job: DeadlineJob,
+  config: ProactivityConfig,
+  policy: ProactivityPolicy,
+  lastTry: boolean
+): Promise<void> {
+  const episode = await takeIfDue(
+    job.channelId,
+    job.senderId,
+    // Jobs queued before reply episodes existed carry no scope.
+    job.scope ?? job.senderId,
+    job.episodeId,
+    policy,
+    othersTypingIn
+  );
+  if (!episode) return;
+  try {
+    await runEpisode(episode, config, policy);
+  } catch (error) {
+    if (!lastTry) throw error;
+    logger.error('[Proactivity] episode failed', { episodeId: episode.id, error });
+    count('episode', 'failed');
+    await recordFailed(episode);
+  }
+  await finishRunning(episode.id);
 }
 
 /** A run that failed on its last try still gets a row, so it can be looked up. */
@@ -709,7 +741,7 @@ const episodeOf = (episodeId: string) =>
     },
   });
 
-type EpisodeRow = NonNullable<Awaited<ReturnType<typeof episodeOf>>>;
+export type EpisodeRow = NonNullable<Awaited<ReturnType<typeof episodeOf>>>;
 
 /** Record one draft's result, unless another agent's draft already did better. Under the episode lock. */
 async function settle(
@@ -753,16 +785,51 @@ async function withEpisodeLock<T>(episodeId: string, fn: () => Promise<T>): Prom
   }
 }
 
-/** Run `fn` as the asker, under the episode lock. */
-async function onEpisode(
-  episodeId: string,
-  fn: (episode: EpisodeRow) => Promise<void>
-): Promise<void> {
+/** What happened to an episode's draft: handled as the asker, under the episode lock. */
+export type EpisodeEvent =
+  | { kind: 'draft'; agentSlug: string; result: DraftResult; context: DraftContext }
+  | { kind: 'recheck'; agentSlug: string; content: DraftContent; context: DraftContext }
+  | { kind: 'held'; reason: string };
+
+/** Handle `event` as the asker (handleEpisodeEventInWorkspace), under the episode lock. */
+async function onEpisode(episodeId: string, event: EpisodeEvent): Promise<void> {
   const episode = await episodeOf(episodeId);
   if (!episode) return;
-  await runWithContext({ userId: episode.senderId, workspaceId: episode.workspaceId }, () =>
-    withEpisodeLock(episodeId, () => fn(episode))
-  );
+  await handleEpisodeEventInWorkspace(episodeId, episode, event);
+}
+
+/** One episode event, under the episode lock. Runs in the asker's workspace (handleEpisodeEventInWorkspace). */
+export async function handleEpisodeEvent(
+  episodeId: string,
+  episode: EpisodeRow,
+  event: EpisodeEvent
+): Promise<void> {
+  await withEpisodeLock(episodeId, async () => {
+    switch (event.kind) {
+      case 'draft': {
+        const { agentSlug, result, context } = event;
+        if (result.status === 'failed') {
+          count('draft', 'failed');
+          return settle(episodeId, { outcome: 'held', reason: 'draft_failed' });
+        }
+        count('draft', 'returned');
+        await check(
+          episode,
+          agentSlug,
+          {
+            text: (result.result ?? '').trim(),
+            toolsUsed: result.toolsUsed ?? [],
+          },
+          context
+        );
+        return;
+      }
+      case 'recheck':
+        return check(episode, event.agentSlug, event.content, event.context);
+      case 'held':
+        return settle(episodeId, { outcome: 'held', reason: event.reason });
+    }
+  });
 }
 
 /** The draft callback from claw-auth. */
@@ -784,22 +851,7 @@ export async function onDraft(
   // Late (timed out) or a duplicate delivery.
   if (!(await claimDraft(episodeId, agentSlug, context.redrafts))) return;
   try {
-    await onEpisode(episodeId, async (episode) => {
-      if (result.status === 'failed') {
-        count('draft', 'failed');
-        return settle(episodeId, { outcome: 'held', reason: 'draft_failed' });
-      }
-      count('draft', 'returned');
-      await check(
-        episode,
-        agentSlug,
-        {
-          text: (result.result ?? '').trim(),
-          toolsUsed: result.toolsUsed ?? [],
-        },
-        context
-      );
-    });
+    await onEpisode(episodeId, { kind: 'draft', agentSlug, result, context });
   } catch (error) {
     // Handed back, so the job's retry checks this draft again instead of skipping it.
     await redisService.del(handledKey(episodeId, agentSlug, context.redrafts));
@@ -818,7 +870,7 @@ export function onRecheck(
   content: DraftContent,
   context: DraftContext
 ): Promise<void> {
-  return onEpisode(episodeId, (episode) => check(episode, agentSlug, content, context));
+  return onEpisode(episodeId, { kind: 'recheck', agentSlug, content, context });
 }
 
 /** An agent's draft still out after the limit is dropped. */
@@ -834,7 +886,7 @@ export async function onDraftTimeout(
   // and settle leaves it be.
   const reason = (await claimDraft(episodeId, agentSlug, attempt)) ? 'draft_timeout' : 'draft_lost';
   count('draft', reason);
-  await onEpisode(episodeId, () => settle(episodeId, { outcome: 'held', reason }));
+  await onEpisode(episodeId, { kind: 'held', reason });
 }
 
 /** The check before posting for one draft, and carrying out what it decides. Under the episode lock. */
@@ -961,9 +1013,7 @@ async function check(
       if (!shows) return settle(episode.id, { outcome: 'shadow', ...decided });
       if (!(await claimDelivery(episode.id, agentSlug))) return;
       // Written as the agent's bot: the reaction and the message are its own.
-      await runWithContext({ userId: agentUserId, workspaceId: episode.workspaceId }, () =>
-        reactAgreement(agentUserId, send.messageId)
-      );
+      await reactAgreementAsAgentInWorkspace(agentUserId, episode.workspaceId, send.messageId);
       return settle(episode.id, { outcome: 'reacted', ...decided });
     }
     case 'post': {
@@ -973,15 +1023,13 @@ async function check(
       const conversationId = asked[asked.length - 1]?.conversationId ?? episode.conversationId;
       const agents = await agentUserIds();
       // Written as the agent's bot: the message is its own.
-      await runWithContext({ userId: agentUserId, workspaceId: episode.workspaceId }, () =>
-        postAnswer({
-          channelId: episode.channelId,
-          conversationId,
-          agentUserId,
-          text: content.text,
-          agentUserIds: agents,
-        })
-      );
+      await postAnswerAsAgentInWorkspace(episode.workspaceId, {
+        channelId: episode.channelId,
+        conversationId,
+        agentUserId,
+        text: content.text,
+        agentUserIds: agents,
+      });
       return settle(episode.id, { outcome: 'posted', ...decided, conversationId });
     }
   }

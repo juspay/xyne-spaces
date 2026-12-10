@@ -1,6 +1,5 @@
 import { CallType } from '@xyne/shared';
-import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findCallForTranscriptRefresh } from '@/bypassAcl/workspace/callServices';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { logger } from '@/utils/logger';
 import { callSchema, fileSchema, SubApp } from '@/vespa/src/types';
@@ -156,9 +155,7 @@ export const queueRecordingTranscriptRefresh = async (
   fields: TranscriptDocField[],
 ): Promise<void> => {
   try {
-    const call = await withWorkspaceScope(() =>
-      db.call.findUnique({ where, select: { id: true, workspaceId: true, callType: true } }),
-    );
+    const call = await findCallForTranscriptRefresh(where);
     if (!call || call.callType !== CallType.HEADLESS) return;
     await queueTranscriptFieldsUpdate(call, fields);
   } catch (error) {

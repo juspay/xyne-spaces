@@ -3,7 +3,7 @@
  * (timestamps as epoch ms, same as @xyne/shared schema).
  */
 import type { SurfaceNudgeCount } from '@prisma/client';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import type { DbConversation, DbMessageAttachment } from '@/database/db';
 
 function toEpochMs(d: Date): number {
@@ -46,7 +46,7 @@ export interface SerializedNudgeCount {
   updatedAt: number;
 }
 
-export interface SerializedConversationV3Row {
+export type SerializedConversationV3Row = {
   conversationId: string;
   channelId: string;
   createdBy: string;
@@ -65,7 +65,7 @@ export interface SerializedConversationV3Row {
   createdAt: number;
   initialMessageAttachments: SerializedAttachment[];
   initialMessageNudgeCounts: SerializedNudgeCount[];
-}
+};
 
 export function serializeConversationV3Row(
   conversation: DbConversation,

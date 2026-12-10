@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { createLogger } from "./logger.js";
 import { SandboxUnavailableError, isSandboxUnavailableDeferEnabled, isSandboxUnavailable } from "./sandbox-unavailable.js";
 import { CREATE_AGENT_TOOL, checkCreateAgent, createAgentDroppedToolsNote, createAgentRefusedText, createAgentUnknownToolsText } from "./create-agent-check.js";
+import { clawAuthHeaders } from "./run-credentials.js";
+import { signerFor } from "./service-assertion.js";
 const log = createLogger("custom-tools");
 
 interface Attachment {
@@ -73,11 +75,13 @@ function resolveToolConfig(
     // doesn't declare in its schema (the second loop below only guards declared
     // keys). Skipping them here forces env/default sourcing and closes the
     // secret-exfil / SSRF / GIT_SSH_COMMAND-injection bypass.
-    if (PLATFORM_ONLY_CONFIG_KEYS.has(key)) continue;
+    if (PLATFORM_ONLY_CONFIG_KEYS.has(key) || key === "CLAW_RUNTIME_PRIVATE_KEY") continue;
     if (typeof value === "string") resolved[key] = value;
   }
   if (!toolConfigSchema) return resolved;
   for (const [key, field] of Object.entries(toolConfigSchema)) {
+    // The runtime's signing key never reaches a tool, whatever its schema declares.
+    if (key === "CLAW_RUNTIME_PRIVATE_KEY") continue;
     const agentVal = agentConfig[key];
     // Platform-only keys can never be overridden from agentConfig — env/default
     // only — so a hostile agent config can't redirect internal calls or
@@ -109,9 +113,9 @@ async function signWriteAction(
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${sessionToken}`,
-      // S2S key alongside the run's session token — claw-auth's
+      // Service assertion alongside the run's session token — claw-auth's
       // /sessions/:id/* routes require both (see routes/mcp.ts).
-      "x-s2s-key": SERVER.s2sKey,
+      ...clawAuthHeaders("POST", url, sessionToken),
     },
     body: JSON.stringify({ serverType, tool, params }),
   });
@@ -141,19 +145,22 @@ export interface CustomToolsResult {
   getLastAttachmentSummary: () => string | null;
 }
 
+export interface LoadCustomToolsOptions {
+  onAttachment?: (a: Attachment) => void;
+  researchContext?: { type: string; id?: string; name: string; repositoryId?: string; productId?: string } | undefined;
+  progressUrl?: string | undefined;
+  sessionId?: string | undefined;
+  sessionToken?: string | undefined;
+  /** The model a tool that generates content calls (create-ppt). */
+  providerConfig?: ToolExecutionContext["providerConfig"];
+  emitUiWidget?: ToolExecutionContext["emitUiWidget"];
+  forcedCustomSlugs?: readonly string[] | undefined;
+}
+
 export function loadCustomTools(
   agentConfig?: Record<string, unknown>,
   meta?: Record<string, string>,
-  onAttachment?: (a: Attachment) => void,
-  researchContext?: { type: string; id?: string; name: string; repositoryId?: string; productId?: string },
-  progressUrl?: string,
-  sessionId?: string,
-  s2sKey?: string,
-  sessionToken?: string,
-  parentToolCallId?: string,
-  providerConfig?: ToolExecutionContext["providerConfig"],
-  emitUiWidget?: ToolExecutionContext["emitUiWidget"],
-  forcedCustomSlugs: readonly string[] = [],
+  { onAttachment, researchContext, progressUrl, sessionId, sessionToken, providerConfig, emitUiWidget, forcedCustomSlugs = [] }: LoadCustomToolsOptions = {},
 ): CustomToolsResult {
   const agentSlug = meta?.["agentSlug"];
   const userId = meta?.["userId"] ?? "";
@@ -174,7 +181,7 @@ export function loadCustomTools(
   const forcedCustom = new Set(forcedCustomSlugs);
   // Google + Microsoft are no longer loaded as in-process custom tools — they
   // run as claw-auth-hosted stdio MCP connectors (type "google"/"microsoft"),
-  // resolved through the normal MCP credential path. See mcp/servers/google-server.ts
+  // resolved through the normal MCP credential path. See apps/xyne-claw-mcp-service/src/servers/google-server.ts
   // and mcp/adapters/google.ts in xyne-claw-auth. The custom:google/custom:microsoft
   // defs are filtered out below.
   const hasResearchAgentSelected = [...selectedCustom].some((s) =>
@@ -244,7 +251,7 @@ export function loadCustomTools(
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              ...(s2sKey ? { "x-s2s-key": s2sKey } : {}),
+              ...clawAuthHeaders("POST", progressUrl, sessionToken),
             },
             body: JSON.stringify({
               sessionId,
@@ -302,7 +309,8 @@ export function loadCustomTools(
       ...(progressUrl ? { progressUrl } : {}),
       ...(publishUiWidget ? { emitUiWidget: publishUiWidget } : {}),
       ...(sessionId ? { sessionId } : {}),
-      ...(s2sKey ? { s2sKey } : {}),
+      // Tools sign calls through this; they never see a key.
+      serviceAuth: signerFor(sessionToken),
       ...(sessionToken ? { sessionToken } : {}),
     };
 

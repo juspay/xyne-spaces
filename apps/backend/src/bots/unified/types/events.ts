@@ -6,7 +6,7 @@
  */
 
 import type { ToolOutput, FlowJson } from './unified-bot.js';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 
 // ============================================================================
 // Event Types

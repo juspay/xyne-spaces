@@ -126,7 +126,6 @@ type CanvasCardMenuItem = {
 
 const CANVAS_PAGE_SIZE = 25;
 const CANVAS_FILTERED_PAGE_SIZE = 200;
-const CANVAS_PREFETCH_COUNT = 3;
 const CANVAS_FILTERED_AUTO_PAGINATION_THRESHOLD = 8;
 const MONTH_SECTION_FORMATTER = new Intl.DateTimeFormat(undefined, { month: 'long' });
 const WEEKDAY_FORMATTER = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
@@ -448,25 +447,6 @@ const getCanvasLabelsKey = (canvas: Canvas): string =>
     .map(label => `${label.id}:${label.name}`)
     .join('|');
 
-const mergeCanvasLabelSnapshot = (
-  canvas: Canvas,
-  selectedCanvasLabelSnapshot: Canvas | null | undefined,
-): Canvas => {
-  if (!selectedCanvasLabelSnapshot || selectedCanvasLabelSnapshot.id !== canvas.id) {
-    return canvas;
-  }
-
-  return {
-    ...canvas,
-    ...(selectedCanvasLabelSnapshot.labels !== undefined && {
-      labels: selectedCanvasLabelSnapshot.labels,
-    }),
-    ...(selectedCanvasLabelSnapshot.userStatuses !== undefined && {
-      userStatuses: selectedCanvasLabelSnapshot.userStatuses,
-    }),
-  };
-};
-
 const areCanvasItemsEqual = (left: Canvas, right: Canvas | undefined): boolean => {
   if (!right) return false;
   return (
@@ -601,7 +581,6 @@ const getFilteredCanvasItems = ({
 
 type CanvasListOptions = {
   locallyDeletedCanvasIds: ReadonlySet<string>;
-  selectedCanvasLabelSnapshot: Canvas | null;
   labelsByCanvasId: CanvasLabelMap;
   includeArchived: boolean;
   onlyArchived: boolean;
@@ -613,12 +592,7 @@ type CanvasListOptions = {
 const prepareCanvasListItems = (canvases: Canvas[], options: CanvasListOptions) => {
   const rawItems = canvases
     .filter(canvas => !options.locallyDeletedCanvasIds.has(canvas.id))
-    .map(canvas =>
-      mergeCanvasRestLabels(
-        mergeCanvasLabelSnapshot(canvas, options.selectedCanvasLabelSnapshot),
-        options.labelsByCanvasId,
-      ),
-    );
+    .map(canvas => mergeCanvasRestLabels(canvas, options.labelsByCanvasId));
   const itemsWithStarState = withStarredCanvasState(filterArchivedCanvases(rawItems, options));
   const filteredItems = options.isLabelFilterLoading
     ? []
@@ -681,7 +655,6 @@ const ChannelScopeFolderGroupSection: React.FC<{
   onToggleFolder: (folderId: string) => void;
   onVisibleCanvasCountChange: (folderId: string, count: number | null) => void;
   onAvailableLabelsChange: (folderId: string, labels: CanvasLabelCount[] | null) => void;
-  selectedCanvasLabelSnapshot?: Canvas | undefined;
   renderCanvasItem: (canvas: Canvas) => React.ReactNode;
   onCreateCanvasInFolder?: (folder: CanvasFolder) => void | Promise<void>;
   onMoveCanvas?: (canvas: Canvas, folderId: string | null) => void | Promise<void>;
@@ -705,7 +678,6 @@ const ChannelScopeFolderGroupSection: React.FC<{
   onToggleFolder,
   onVisibleCanvasCountChange,
   onAvailableLabelsChange,
-  selectedCanvasLabelSnapshot,
   renderCanvasItem,
   onCreateCanvasInFolder,
   onMoveCanvas,
@@ -720,13 +692,8 @@ const ChannelScopeFolderGroupSection: React.FC<{
     { enabled: true },
   );
   const folderCanvases = useMemo(
-    () =>
-      withStarredCanvasState(
-        toCanvasArray<Canvas>(folderCanvasesResult).map(canvas =>
-          mergeCanvasLabelSnapshot(canvas, selectedCanvasLabelSnapshot),
-        ),
-      ),
-    [folderCanvasesResult, selectedCanvasLabelSnapshot],
+    () => withStarredCanvasState(toCanvasArray<Canvas>(folderCanvasesResult)),
+    [folderCanvasesResult],
   );
   const folderCanvasIds = useMemo(() => folderCanvases.map(canvas => canvas.id), [folderCanvases]);
   const { labelsByCanvasId: folderLabelsByCanvasId, isLoading: isFolderLabelsLoading } =
@@ -900,7 +867,18 @@ const ChannelScopeFolderGroupSection: React.FC<{
   );
 };
 
-export const CanvasList: React.FC<CanvasListProps> = ({
+const CANVAS_VIRTUOSO_COMPONENTS = {
+  Footer: ({ context }: { context?: { showSpinner: boolean } }): React.ReactElement | null =>
+    context?.showSpinner ? (
+      <div className='flex items-center justify-center py-4'>
+        <div className='animate-spin rounded-full h-5 w-5 border-b-2 border-blue-600' />
+      </div>
+    ) : null,
+};
+
+const MemoChannelScopeFolderGroupSection = React.memo(ChannelScopeFolderGroupSection);
+
+const CanvasListComponent: React.FC<CanvasListProps> = ({
   onSelect,
   onDelete,
   onDuplicate,
@@ -972,7 +950,7 @@ export const CanvasList: React.FC<CanvasListProps> = ({
   // Rows currently on screen; the hover label refresh only re-fetches these.
   const visibleCanvasIdsRef = useRef<string[]>([]);
 
-  const { prefetchTopCanvases, handleMouseEnter, handleMouseLeave } = useCanvasPrefetch();
+  const { handleMouseEnter, handleMouseLeave } = useCanvasPrefetch();
 
   // Use external filter if provided, otherwise use internal state
   const activeFilter = externalActiveFilter ?? internalActiveFilter;
@@ -1085,14 +1063,6 @@ export const CanvasList: React.FC<CanvasListProps> = ({
     isLoading: isCanvasLabelsLoading,
     refreshIfStale: refreshCanvasLabelsIfStale,
   } = useCanvasLabelMapResult(canvasLabelIds);
-  const [selectedCanvasLabelSnapshotResult] = useCachedQuery(
-    queries.getCanvas({ canvasId: selectedCanvasId ?? '' }),
-    { enabled: Boolean(selectedCanvasId && selectedCanvasId !== 'new') },
-  );
-  const selectedCanvasLabelSnapshot = useMemo(() => {
-    const snapshot = (selectedCanvasLabelSnapshotResult as Canvas | undefined) ?? null;
-    return snapshot ? mergeCanvasRestLabels(snapshot, labelsByCanvasId) : null;
-  }, [labelsByCanvasId, selectedCanvasLabelSnapshotResult]);
 
   // Public canvases in the viewer's regular channels used to come from one
   // channelCanvasesPaginated subscription per channel (~140 for heavy users). They now come
@@ -1123,7 +1093,6 @@ export const CanvasList: React.FC<CanvasListProps> = ({
   const canvasListOptions = useMemo<CanvasListOptions>(
     () => ({
       locallyDeletedCanvasIds,
-      selectedCanvasLabelSnapshot,
       labelsByCanvasId,
       includeArchived,
       onlyArchived,
@@ -1145,7 +1114,6 @@ export const CanvasList: React.FC<CanvasListProps> = ({
     }),
     [
       locallyDeletedCanvasIds,
-      selectedCanvasLabelSnapshot,
       labelsByCanvasId,
       includeArchived,
       onlyArchived,
@@ -1404,36 +1372,11 @@ export const CanvasList: React.FC<CanvasListProps> = ({
     }
   };
 
-  // Prefetch the top 3 collaborative canvases. rawItems changes on every Zero update, so
-  // key the effect on the top-3 ids: it only runs when they change. The open canvas is
-  // skipped because its editor already holds a live connection.
-  const prefetchCandidates = useMemo(
-    () =>
-      rawItems
-        .filter(canvas => canvas.isCollaborative !== false && canvas.id !== selectedCanvasId)
-        .slice(0, CANVAS_PREFETCH_COUNT)
-        .map(canvas => ({
-          id: canvas.id,
-          ...(canvas.channelId ? { channelId: canvas.channelId } : {}),
-          ...(canvas.isCollaborative !== undefined
-            ? { isCollaborative: canvas.isCollaborative }
-            : {}),
-          title: canvas.title,
-        })),
-    [rawItems, selectedCanvasId],
-  );
-  const prefetchCandidatesKey = prefetchCandidates.map(canvas => canvas.id).join(',');
-  const prefetchCandidatesRef = useRef(prefetchCandidates);
-  prefetchCandidatesRef.current = prefetchCandidates;
-
-  useEffect(() => {
-    if (!prefetchCandidatesKey) return;
-    void prefetchTopCanvases(prefetchCandidatesRef.current, CANVAS_PREFETCH_COUNT);
-  }, [prefetchCandidatesKey, prefetchTopCanvases]);
-
   useEffect(() => {
     if (isMobile) return;
     const rafId = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
       searchInputRef.current?.focus({ preventScroll: true });
     });
     return (): void => cancelAnimationFrame(rafId);
@@ -1554,10 +1497,7 @@ export const CanvasList: React.FC<CanvasListProps> = ({
       canvases: withStarredCanvasState(
         filterArchivedCanvases(
           selectedChannelRootCanvasItems.map(canvas =>
-            mergeCanvasRestLabels(
-              mergeCanvasLabelSnapshot(canvas, selectedCanvasLabelSnapshot),
-              labelsByCanvasId,
-            ),
+            mergeCanvasRestLabels(canvas, labelsByCanvasId),
           ),
           {
             includeArchived,
@@ -1594,7 +1534,6 @@ export const CanvasList: React.FC<CanvasListProps> = ({
     onlyRecordingGeneratedCanvases,
     debouncedSearchQuery,
     selectedChannelRootCanvasItems,
-    selectedCanvasLabelSnapshot,
     selectedLabel,
     selectedSharedByUserId,
     showStarredOnly,
@@ -1685,14 +1624,10 @@ export const CanvasList: React.FC<CanvasListProps> = ({
   const selectedChannelRootAvailableLabels = useMemo(
     () =>
       getAvailableCanvasLabelsFromMap(
-        withStarredCanvasState(
-          selectedChannelRootCanvasItems.map(canvas =>
-            mergeCanvasLabelSnapshot(canvas, selectedCanvasLabelSnapshot),
-          ),
-        ),
+        withStarredCanvasState(selectedChannelRootCanvasItems),
         labelsByCanvasId,
       ),
-    [labelsByCanvasId, selectedCanvasLabelSnapshot, selectedChannelRootCanvasItems],
+    [labelsByCanvasId, selectedChannelRootCanvasItems],
   );
   const loadedAvailableLabels = useMemo(() => {
     if (!shouldRenderChannelFolderGroups) {
@@ -1867,276 +1802,294 @@ export const CanvasList: React.FC<CanvasListProps> = ({
     window.open(isElectronApp() ? toStandalonePath(canvasPath) : canvasPath, '_blank');
   }, []);
 
-  const renderCanvasItem = (canvasItem: Canvas): React.ReactNode => {
-    const canvas = mergeCanvasLabelSnapshot(canvasItem, selectedCanvasLabelSnapshot);
-    const isSelected = selectedCanvasId === canvas.id;
-    const isMenuOpen = openCanvasMenuId === canvas.id;
-    const activityTime = getCanvasActivityTime(canvas);
-    const ownerName = userNameById.get(canvas.createdBy) || 'Unknown';
-    const ownerInitials = getInitials(ownerName);
-    const ownerBadgeClassName = getUserBadgeClassName(canvas.createdBy);
-    const editorUserId = canvas.lastEditedBy || canvas.createdBy;
-    const editorName =
-      editorUserId === currentUserId
-        ? 'you'
-        : userNameById.get(editorUserId) || (editorUserId ? 'Unknown' : 'someone');
-    const labels = getCanvasLabels(canvas);
-    const isBotGeneratedCanvas = isAnyCallGeneratedCanvas(canvas);
-    const isCanvasCreator = canvas.createdBy === currentUserId;
-    const menuItems: CanvasCardMenuItem[] = [
-      ...(onToggleStar
-        ? [
-            {
-              key: 'star',
-              label: canvas.isStarred ? 'Unstar' : 'Star',
-              icon: (
-                <Star
-                  className={cn('size-3.5', canvas.isStarred && 'fill-current')}
-                  strokeWidth={2.2}
-                />
-              ),
-              onSelect: () => handleToggleCanvasStar(canvas),
-              trackName: 'TOGGLE_CANVAS_STAR',
-              trackMetadata: {
-                canvasId: canvas.id,
-                isStarred: canvas.isStarred,
-                source: 'card_context_menu',
+  const renderCanvasItem = useCallback(
+    (canvas: Canvas): React.ReactNode => {
+      const isSelected = selectedCanvasId === canvas.id;
+      const isMenuOpen = openCanvasMenuId === canvas.id;
+      const activityTime = getCanvasActivityTime(canvas);
+      const ownerName = userNameById.get(canvas.createdBy) || 'Unknown';
+      const ownerInitials = getInitials(ownerName);
+      const ownerBadgeClassName = getUserBadgeClassName(canvas.createdBy);
+      const editorUserId = canvas.lastEditedBy || canvas.createdBy;
+      const editorName =
+        editorUserId === currentUserId
+          ? 'you'
+          : userNameById.get(editorUserId) || (editorUserId ? 'Unknown' : 'someone');
+      const labels = getCanvasLabels(canvas);
+      const isBotGeneratedCanvas = isAnyCallGeneratedCanvas(canvas);
+      const isCanvasCreator = canvas.createdBy === currentUserId;
+      const menuItems: CanvasCardMenuItem[] = [
+        ...(onToggleStar
+          ? [
+              {
+                key: 'star',
+                label: canvas.isStarred ? 'Unstar' : 'Star',
+                icon: (
+                  <Star
+                    className={cn('size-3.5', canvas.isStarred && 'fill-current')}
+                    strokeWidth={2.2}
+                  />
+                ),
+                onSelect: () => handleToggleCanvasStar(canvas),
+                trackName: 'TOGGLE_CANVAS_STAR',
+                trackMetadata: {
+                  canvasId: canvas.id,
+                  isStarred: canvas.isStarred,
+                  source: 'card_context_menu',
+                },
               },
-            },
-          ]
-        : []),
-      ...(onDuplicate
-        ? [
-            {
-              key: 'duplicate',
-              label: 'Duplicate',
-              icon: <Copy className='size-3.5' strokeWidth={2.1} />,
-              onSelect: () => onDuplicate(canvas.id, canvas),
-              trackName: 'Duplicate_Canvas',
-              trackMetadata: {
-                canvasId: canvas.id,
-                title: canvas.title,
-                source: 'card_context_menu',
+            ]
+          : []),
+        ...(onDuplicate
+          ? [
+              {
+                key: 'duplicate',
+                label: 'Duplicate',
+                icon: <Copy className='size-3.5' strokeWidth={2.1} />,
+                onSelect: () => onDuplicate(canvas.id, canvas),
+                trackName: 'Duplicate_Canvas',
+                trackMetadata: {
+                  canvasId: canvas.id,
+                  source: 'card_context_menu',
+                },
               },
-            },
-          ]
-        : []),
-      {
-        key: 'open-new-tab',
-        label: 'Open in new tab',
-        icon: <ExternalLink className='size-3.5' strokeWidth={2.2} />,
-        onSelect: () => handleOpenCanvasInNewTab(canvas),
-        trackName: 'OPEN_CANVAS_IN_NEW_TAB',
-        trackMetadata: {
-          canvasId: canvas.id,
-          source: 'card_context_menu',
+            ]
+          : []),
+        {
+          key: 'open-new-tab',
+          label: 'Open in new tab',
+          icon: <ExternalLink className='size-3.5' strokeWidth={2.2} />,
+          onSelect: () => handleOpenCanvasInNewTab(canvas),
+          trackName: 'OPEN_CANVAS_IN_NEW_TAB',
+          trackMetadata: {
+            canvasId: canvas.id,
+            source: 'card_context_menu',
+          },
         },
-      },
-      ...(onArchiveToggle && isCanvasCreator
-        ? [
-            {
-              key: canvas.isArchived ? 'unarchive' : 'archive',
-              label: canvas.isArchived ? 'Unarchive' : 'Archive',
-              icon: canvas.isArchived ? (
-                <ArchiveRestore className='size-3.5' strokeWidth={2.1} />
-              ) : (
-                <Archive className='size-3.5' strokeWidth={2.1} />
-              ),
-              onSelect: () => onArchiveToggle(canvas),
-              separatorBefore: true,
-              trackName: canvas.isArchived ? 'UNARCHIVE_CANVAS' : 'ARCHIVE_CANVAS',
-              trackMetadata: {
-                canvasId: canvas.id,
-                source: 'card_context_menu',
+        ...(onArchiveToggle && isCanvasCreator
+          ? [
+              {
+                key: canvas.isArchived ? 'unarchive' : 'archive',
+                label: canvas.isArchived ? 'Unarchive' : 'Archive',
+                icon: canvas.isArchived ? (
+                  <ArchiveRestore className='size-3.5' strokeWidth={2.1} />
+                ) : (
+                  <Archive className='size-3.5' strokeWidth={2.1} />
+                ),
+                onSelect: () => onArchiveToggle(canvas),
+                separatorBefore: true,
+                trackName: canvas.isArchived ? 'UNARCHIVE_CANVAS' : 'ARCHIVE_CANVAS',
+                trackMetadata: {
+                  canvasId: canvas.id,
+                  source: 'card_context_menu',
+                },
               },
-            },
-          ]
-        : []),
-      ...(onDelete && isCanvasCreator
-        ? [
-            {
-              key: 'delete',
-              label: 'Delete',
-              icon: <Trash2 className='size-3.5' strokeWidth={2.1} />,
-              onSelect: () => {
-                setLocallyDeletedCanvasIds(previous => new Set(previous).add(canvas.id));
-                onDelete(canvas.id);
+            ]
+          : []),
+        ...(onDelete && isCanvasCreator
+          ? [
+              {
+                key: 'delete',
+                label: 'Delete',
+                icon: <Trash2 className='size-3.5' strokeWidth={2.1} />,
+                onSelect: () => {
+                  setLocallyDeletedCanvasIds(previous => new Set(previous).add(canvas.id));
+                  onDelete(canvas.id);
+                },
+                variant: 'destructive' as const,
+                separatorBefore: !onArchiveToggle,
+                testId: 'canvas-delete-button',
+                trackName: 'DELETE_CANVAS',
+                trackMetadata: {
+                  canvasId: canvas.id,
+                  source: 'card_context_menu',
+                },
               },
-              variant: 'destructive' as const,
-              separatorBefore: !onArchiveToggle,
-              testId: 'canvas-delete-button',
-              trackName: 'DELETE_CANVAS',
-              trackMetadata: {
-                canvasId: canvas.id,
-                source: 'card_context_menu',
-              },
-            },
-          ]
-        : []),
-    ];
+            ]
+          : []),
+      ];
 
-    return (
-      <div
-        role='button'
-        tabIndex={0}
-        className={cn(
-          'group relative flex min-h-[50px] cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-background hover:text-sidebar-accent-foreground hover:shadow-xs',
-          isMenuOpen || isSelected
-            ? 'bg-background text-sidebar-accent-foreground shadow-xs'
-            : 'text-sidebar-foreground',
-        )}
-        onClick={e => onSelect(e, canvas)}
-        aria-label={canvas.title || 'Untitled Canvas'}
-        aria-current={isSelected ? 'true' : undefined}
-        data-track-category='CANVAS'
-        data-track-name='Open_Canvas'
-        data-track-metadata={JSON.stringify({
-          canvasId: canvas.id,
-          title: canvas.title,
-        })}
-        data-testid={`canvas-item-${canvas.id}`}
-        onMouseEnter={() => {
-          if (canvas.isCollaborative !== false) {
-            handleMouseEnter({
-              id: canvas.id,
-              ...(canvas.channelId ? { channelId: canvas.channelId } : {}),
-              ...(canvas.isCollaborative !== undefined
-                ? { isCollaborative: canvas.isCollaborative }
-                : {}),
-              title: canvas.title,
-            });
-          }
-        }}
-        onMouseLeave={handleMouseLeave}
-        onKeyDown={(e: React.KeyboardEvent) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelect(e as unknown as KeyboardEvent, canvas);
-          }
-        }}
-      >
-        <div className='relative mt-1 flex size-6 shrink-0 items-start justify-center'>
-          <Tooltip
-            content={
-              isBotGeneratedCanvas
-                ? 'Bot-generated canvas'
-                : canvas.visibility === CanvasVisibility.PUBLIC
-                  ? 'Anyone with the link can view'
-                  : 'Private'
+      return (
+        <div
+          role='button'
+          tabIndex={0}
+          className={cn(
+            'group relative flex min-h-[50px] cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-background hover:text-sidebar-accent-foreground hover:shadow-xs',
+            isMenuOpen || isSelected
+              ? 'bg-background text-sidebar-accent-foreground shadow-xs'
+              : 'text-sidebar-foreground',
+          )}
+          onClick={e => onSelect(e, canvas)}
+          aria-label={canvas.title || 'Untitled Canvas'}
+          aria-current={isSelected ? 'true' : undefined}
+          data-track-label='Open canvas'
+          data-track-category='CANVAS'
+          data-track-name='Open_Canvas'
+          data-track-metadata={JSON.stringify({
+            canvasId: canvas.id,
+          })}
+          data-testid={`canvas-item-${canvas.id}`}
+          onMouseEnter={() => {
+            if (canvas.isCollaborative !== false && !isSelected) {
+              handleMouseEnter({
+                id: canvas.id,
+                ...(canvas.channelId ? { channelId: canvas.channelId } : {}),
+                ...(canvas.isCollaborative !== undefined
+                  ? { isCollaborative: canvas.isCollaborative }
+                  : {}),
+                title: canvas.title,
+              });
             }
-            side='top'
-            align='start'
-          >
-            <div className='flex size-5 items-center justify-center'>
-              {isBotGeneratedCanvas ? (
-                <Bot className='size-4' strokeWidth={2.1} />
-              ) : canvas.visibility === CanvasVisibility.PUBLIC ? (
-                <Globe className='size-4' strokeWidth={2.1} />
-              ) : (
-                <FileText className='size-4' strokeWidth={2.1} />
-              )}
-            </div>
-          </Tooltip>
-          <Tooltip content={ownerName} side='top' delayDuration={400}>
-            <span
-              className={cn(
-                'absolute -bottom-1 -right-0.5 flex size-3.5 items-center justify-center rounded-full border border-sidebar text-[8px] font-bold leading-none',
-                ownerBadgeClassName,
-              )}
-            >
-              {ownerInitials.slice(0, 1)}
-            </span>
-          </Tooltip>
-        </div>
-
-        <div className='min-w-0 flex-1 pr-10'>
-          <div className='flex min-w-0 items-center gap-1 pt-0.5'>
+          }}
+          onMouseLeave={handleMouseLeave}
+          onKeyDown={(e: React.KeyboardEvent) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onSelect(e as unknown as KeyboardEvent, canvas);
+            }
+          }}
+        >
+          <div className='relative mt-1 flex size-6 shrink-0 items-start justify-center'>
             <Tooltip
-              content={canvas.title || 'Untitled Canvas'}
+              content={
+                isBotGeneratedCanvas
+                  ? 'Bot-generated canvas'
+                  : canvas.visibility === CanvasVisibility.PUBLIC
+                    ? 'Anyone with the link can view'
+                    : 'Private'
+              }
               side='top'
               align='start'
-              delayDuration={400}
-              className='max-w-xs wrap-break-word'
             >
-              <h3
+              <div className='flex size-5 items-center justify-center'>
+                {isBotGeneratedCanvas ? (
+                  <Bot className='size-4' strokeWidth={2.1} />
+                ) : canvas.visibility === CanvasVisibility.PUBLIC ? (
+                  <Globe className='size-4' strokeWidth={2.1} />
+                ) : (
+                  <FileText className='size-4' strokeWidth={2.1} />
+                )}
+              </div>
+            </Tooltip>
+            <Tooltip content={ownerName} side='top' delayDuration={400}>
+              <span
                 className={cn(
-                  'truncate text-[13px] font-semibold leading-4',
-                  isSelected
-                    ? 'text-sidebar-accent-foreground'
-                    : 'group-hover:text-sidebar-accent-foreground',
+                  'absolute -bottom-1 -right-0.5 flex size-3.5 items-center justify-center rounded-full border border-sidebar text-[8px] font-bold leading-none',
+                  ownerBadgeClassName,
                 )}
               >
-                {canvas.title || 'Untitled Canvas'}
-              </h3>
-            </Tooltip>
-            {canvas.visibility !== CanvasVisibility.PUBLIC && (
-              <Lock className='size-3 shrink-0' strokeWidth={2.1} />
-            )}
-            {canvas.isArchived && (
-              <span className='inline-flex h-4 shrink-0 items-center rounded border border-amber-200 bg-amber-50 px-1 text-[10px] font-medium leading-none text-amber-700'>
-                Archived
+                {ownerInitials.slice(0, 1)}
               </span>
+            </Tooltip>
+          </div>
+
+          <div className='min-w-0 flex-1 pr-10'>
+            <div className='flex min-w-0 items-center gap-1 pt-0.5'>
+              <Tooltip
+                content={canvas.title || 'Untitled Canvas'}
+                side='top'
+                align='start'
+                delayDuration={400}
+                className='max-w-xs wrap-break-word'
+              >
+                <h3
+                  className={cn(
+                    'truncate text-[13px] font-semibold leading-4',
+                    isSelected
+                      ? 'text-sidebar-accent-foreground'
+                      : 'group-hover:text-sidebar-accent-foreground',
+                  )}
+                >
+                  {canvas.title || 'Untitled Canvas'}
+                </h3>
+              </Tooltip>
+              {canvas.visibility !== CanvasVisibility.PUBLIC && (
+                <Lock className='size-3 shrink-0' strokeWidth={2.1} />
+              )}
+              {canvas.isArchived && (
+                <span className='inline-flex h-4 shrink-0 items-center rounded border border-amber-200 bg-amber-50 px-1 text-[10px] font-medium leading-none text-amber-700'>
+                  Archived
+                </span>
+              )}
+            </div>
+
+            <div className='truncate text-[12px] leading-4'>
+              Edited {formatCanvasEditedTime(activityTime)} by {editorName}
+            </div>
+
+            {labels.length > 0 && (
+              <div className='mt-1 flex min-w-0 flex-wrap items-center gap-1'>
+                {labels.slice(0, 3).map(label => (
+                  <span
+                    key={label.id}
+                    className='inline-flex h-5 max-w-full items-center gap-1 rounded-md border border-sidebar-border-muted bg-sidebar px-1.5 text-[11px] leading-none'
+                  >
+                    <span
+                      className={`size-1.5 shrink-0 rounded-full ${getCanvasLabelDotClassName(
+                        label.name,
+                      )}`}
+                    />
+                    <span className='truncate'>{label.name}</span>
+                  </span>
+                ))}
+              </div>
             )}
           </div>
 
-          <div className='truncate text-[12px] leading-4'>
-            Edited {formatCanvasEditedTime(activityTime)} by {editorName}
-          </div>
-
-          {labels.length > 0 && (
-            <div className='mt-1 flex min-w-0 flex-wrap items-center gap-1'>
-              {labels.slice(0, 3).map(label => (
-                <span
-                  key={label.id}
-                  className='inline-flex h-5 max-w-full items-center gap-1 rounded-md border border-sidebar-border-muted bg-sidebar px-1.5 text-[11px] leading-none'
-                >
-                  <span
-                    className={`size-1.5 shrink-0 rounded-full ${getCanvasLabelDotClassName(
-                      label.name,
-                    )}`}
-                  />
-                  <span className='truncate'>{label.name}</span>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div
-          className={cn(
-            'absolute right-1 top-1.5 flex items-center gap-0.5 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100',
-            isMenuOpen ? 'opacity-100' : 'opacity-0',
-          )}
-        >
-          <DropdownMenu
-            modal={false}
-            open={isMenuOpen}
-            onOpenChange={open => setOpenCanvasMenuId(open ? canvas.id : null)}
+          <div
+            className={cn(
+              'absolute right-1 top-1.5 flex items-center gap-0.5 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100',
+              isMenuOpen ? 'opacity-100' : 'opacity-0',
+            )}
           >
-            <DropdownMenuTrigger asChild>
-              <button
-                onClick={e => e.stopPropagation()}
-                className='flex size-6 items-center justify-center rounded-md hover:bg-sidebar hover:text-sidebar-accent-foreground'
-                data-track-category='CANVAS'
-                data-track-name='Open_Canvas_Menu'
-                data-track-metadata={JSON.stringify({ canvasId: canvas.id })}
-                aria-label={`More actions for ${canvas.title || 'Untitled Canvas'}`}
-              >
-                <MoreVertical className='size-3.5' strokeWidth={2.5} />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align='end'
-              sideOffset={6}
-              className='w-[168px] max-w-[calc(100vw-2rem)] rounded-lg border-sidebar-border bg-popover p-1 shadow-xl'
+            <DropdownMenu
+              modal={false}
+              open={isMenuOpen}
+              onOpenChange={open => setOpenCanvasMenuId(open ? canvas.id : null)}
             >
-              {menuItems.map(renderCanvasCardMenuItem)}
-            </DropdownMenuContent>
-          </DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  onClick={e => e.stopPropagation()}
+                  className='flex size-6 items-center justify-center rounded-md hover:bg-sidebar hover:text-sidebar-accent-foreground'
+                  data-track-category='CANVAS'
+                  data-track-name='Open_Canvas_Menu'
+                  data-track-metadata={JSON.stringify({ canvasId: canvas.id })}
+                  aria-label={`More actions for ${canvas.title || 'Untitled Canvas'}`}
+                  data-track-label='Canvas actions'
+                >
+                  <MoreVertical className='size-3.5' strokeWidth={2.5} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align='end'
+                sideOffset={6}
+                onClick={event => event.stopPropagation()}
+                onKeyDown={event => event.stopPropagation()}
+                className='w-[168px] max-w-[calc(100vw-2rem)] rounded-lg border-sidebar-border bg-popover p-1 shadow-xl'
+              >
+                {menuItems.map(renderCanvasCardMenuItem)}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
-      </div>
-    );
-  };
+      );
+    },
+    [
+      currentUserId,
+      handleMouseEnter,
+      handleMouseLeave,
+      handleOpenCanvasInNewTab,
+      handleToggleCanvasStar,
+      onArchiveToggle,
+      onDelete,
+      onDuplicate,
+      onSelect,
+      onToggleStar,
+      openCanvasMenuId,
+      selectedCanvasId,
+      userNameById,
+    ],
+  );
 
   const renderListItem = (index: number, canvas: Canvas): React.ReactNode => {
     const section = getCanvasDateSection(canvas);
@@ -2178,7 +2131,7 @@ export const CanvasList: React.FC<CanvasListProps> = ({
           {channelFolderGroups.map(folderGroup => {
             const isCollapsed = collapsedChannelFolderIds.has(folderGroup.folder.id);
             return (
-              <ChannelScopeFolderGroupSection
+              <MemoChannelScopeFolderGroupSection
                 key={folderGroup.folder.id}
                 folder={folderGroup.folder}
                 isCollapsed={isCollapsed}
@@ -2199,7 +2152,6 @@ export const CanvasList: React.FC<CanvasListProps> = ({
                 onToggleFolder={toggleChannelFolder}
                 onVisibleCanvasCountChange={handleChannelFolderVisibleCanvasCountChange}
                 onAvailableLabelsChange={handleChannelFolderAvailableLabelsChange}
-                selectedCanvasLabelSnapshot={selectedCanvasLabelSnapshot ?? undefined}
                 renderCanvasItem={renderCanvasItem}
                 {...(onCreateCanvasInFolder ? { onCreateCanvasInFolder } : {})}
                 {...(onMoveCanvas ? { onMoveCanvas } : {})}
@@ -2779,17 +2731,15 @@ export const CanvasList: React.FC<CanvasListProps> = ({
             }}
             rangeChanged={handleVisibleRangeChanged}
             itemContent={(index, canvas) => renderListItem(index, canvas)}
-            components={{
-              Footer: () =>
-                (isLoadingNext && shouldLoadMoreOnListEnd) || isFilteredScanIncomplete ? (
-                  <div className='flex items-center justify-center py-4'>
-                    <div className='animate-spin rounded-full h-5 w-5 border-b-2 border-blue-600' />
-                  </div>
-                ) : null,
+            context={{
+              showSpinner: (isLoadingNext && shouldLoadMoreOnListEnd) || isFilteredScanIncomplete,
             }}
+            components={CANVAS_VIRTUOSO_COMPONENTS}
           />
         )}
       </div>
     </div>
   );
 };
+
+export const CanvasList = React.memo(CanvasListComponent);

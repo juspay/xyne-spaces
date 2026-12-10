@@ -18,7 +18,7 @@ import {
   isInternalBot,
 } from '../types/index.js';
 import {logger} from '@/utils/logger';
-import { UnreadableString } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 
 
 /**

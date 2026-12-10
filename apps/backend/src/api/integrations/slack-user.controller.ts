@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 /**
  * Slack User OAuth routes — per-agent "send as user" token management.
  *

@@ -5,7 +5,9 @@
 import { Router, type Request, type Response } from "express";
 import { evalRepository } from "../../repositories/index.js";
 import { getRequesterId } from "../../middleware/agent-acl.js";
-import { getSpacesAuthForUser, requestWorkspaceHint } from "../../lib/spaces-db.js";
+import { requestWorkspaceHint } from "../../lib/spaces-db.js";
+import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { CONFIG } from "../../config.js";
 import { listSpacesChannels, type ImportKind } from "../../services/spacesEvalImport.js";
 import {
   enqueueEvalImport,
@@ -15,9 +17,22 @@ import {
 } from "../../queue/eval-import-queue.js";
 
 import { createLogger } from "../../logger.js";
+
 const log = createLogger("import");
 
 const router = Router();
+
+/**
+ * Spaces auth for a request where the user is present in their browser: forward
+ * THEIR Spaces cookie from this request (Spaces validates it). Null when the
+ * request carries no cookie — callers treat that as "no Spaces session".
+ */
+function spacesAuthFromRequest(req: Request): SpacesAuthContext | null {
+  const cookie = req.headers.cookie;
+  if (typeof cookie !== "string" || !cookie.trim()) return null;
+  const workspaceId = requestWorkspaceHint(req);
+  return { cookie, baseUrl: CONFIG.spacesInternalUrl, ...(workspaceId ? { workspaceId } : {}) };
+}
 
 // GET /evals/spaces-channels — list the user's Spaces channels for the import
 // picker (ACL-scoped). Returns [] if the user has no active Spaces session.
@@ -28,16 +43,12 @@ router.get("/spaces-channels", async (req: Request, res: Response) => {
     return;
   }
   try {
-    const spacesAuth = await getSpacesAuthForUser(userId, "unknown", requestWorkspaceHint(req));
+    const spacesAuth = spacesAuthFromRequest(req);
     if (!spacesAuth) {
       res.json({ success: true, channels: [], spacesAuth: false });
       return;
     }
-    const channels = await listSpacesChannels({
-      token: spacesAuth.token,
-      sessionId: spacesAuth.sessionId,
-      workspaceId: spacesAuth.workspaceId,
-    });
+    const channels = await listSpacesChannels(spacesAuth);
     res.json({ success: true, channels, spacesAuth: true });
   } catch (err) {
     log.error("[evals] spaces-channels error:", err);
@@ -86,11 +97,11 @@ router.post("/folders/:id/import-from-spaces", async (req: Request<{ id: string 
     return;
   }
   // Fail fast if there's no Spaces session — better than a job that errors later.
-  const spacesAuth = await getSpacesAuthForUser(userId, "scheduled-job", requestWorkspaceHint(req));
+  const spacesAuth = spacesAuthFromRequest(req);
   if (!spacesAuth) {
     res.status(400).json({
       success: false,
-      error: "No active Spaces session for this user (log into Spaces, or SPACES_DB_URL is not configured).",
+      error: "No active Spaces session on this request (log into Spaces).",
     });
     return;
   }
@@ -142,21 +153,17 @@ router.post("/import-from-channel", async (req: Request, res: Response) => {
     res.status(401).json({ success: false, error: "Unauthenticated" });
     return;
   }
-  const spacesAuth = await getSpacesAuthForUser(userId, "scheduled-job", requestWorkspaceHint(req));
+  const spacesAuth = spacesAuthFromRequest(req);
   if (!spacesAuth) {
     res.status(400).json({
       success: false,
-      error: "No active Spaces session for this user (log into Spaces, or SPACES_DB_URL is not configured).",
+      error: "No active Spaces session on this request (log into Spaces).",
     });
     return;
   }
   try {
     // Resolve the channel's display name for the folder label (best-effort).
-    const channels = await listSpacesChannels({
-      token: spacesAuth.token,
-      sessionId: spacesAuth.sessionId,
-      workspaceId: spacesAuth.workspaceId,
-    });
+    const channels = await listSpacesChannels(spacesAuth);
     const name = channels.find((c) => c.id === channelId)?.name?.trim() || channelId;
     const folder = await evalRepository.findOrCreateChannelFolder({ channelId, name, sourceKind: kind, createdBy: userId });
 

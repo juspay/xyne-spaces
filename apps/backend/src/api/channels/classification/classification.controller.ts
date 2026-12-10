@@ -1,10 +1,11 @@
 import type { z } from 'zod';
-import { api, AutoDraftMode } from '@xyne/shared';
+import { AutoDraftMode } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { AgentsConfig } from '@/agents/config';
 import { DatabaseClient } from '@/database/client';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
 import { EmailClassificationRepository } from '@/database/repositories/emailClassificationRepository';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { listTeamDraftConversations } from '@/bypassAcl/workspace/api';
 import { type AccessCheck, ContractError, controller } from '@/framework/api';
 import { autoDraftQueue } from '@/queues/autoDraftQueue';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
@@ -296,14 +297,7 @@ export const aiRetrigger = controller(
         const existingDraftConvIds =
           conversationIds.length > 0
             ? new Set(
-                (
-                  await withWorkspaceScope(() =>
-                    prisma.emailDraft.findMany({
-                      where: { conversationId: { in: conversationIds }, userId: null },
-                      select: { conversationId: true },
-                    }),
-                  )
-                ).map(d => d.conversationId),
+                (await listTeamDraftConversations(conversationIds)).map(d => d.conversationId),
               )
             : new Set<string>();
 

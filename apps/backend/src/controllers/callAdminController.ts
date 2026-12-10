@@ -1,5 +1,6 @@
 import { ZodError } from 'zod';
-import { WorkspaceRole, api } from '@xyne/shared';
+import { WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { ContractError, controller, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
@@ -53,7 +54,7 @@ function logAdminDenial(
 
 // The panel acts on calls the caller may not be on (SCRIBE:ADMIN sees the whole workspace), so the
 // whole area runs workspace-scoped: `workspaceScoped: true` on its group in api/routes.ts, as the
-// Express router's router.use(workspaceScopedRoute) did.
+// Express router's router.use(inWorkspaceRoute(...)) did.
 
 /**
  * /api/calls/admin — the calls admin panel. Workspace-scoped, so the per-user call ACL

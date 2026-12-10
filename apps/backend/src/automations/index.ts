@@ -39,7 +39,6 @@ import { triggerWebhookStep } from './steps/trigger-webhook.step';
 import { runAgentStep } from './steps/run-agent.step';
 import { createEmailDraftStep } from './steps/create-email-draft.step';
 import { replyOnMessageStep } from './steps/reply-on-message.step';
-import { promoteMessageToTicketStep } from './steps/promote-message-to-ticket.step';
 import { updateFormFieldsStep } from './steps/update-form-fields.step';
 import { sendCsatRequestStep } from './steps/send-csat-request.step';
 import { makeCallStep } from './steps/make-call.step';
@@ -93,7 +92,6 @@ export async function initializeAutomations(): Promise<void> {
   stepRegistry.register(runAgentStep);
   stepRegistry.register(createEmailDraftStep);
   stepRegistry.register(replyOnMessageStep);
-  stepRegistry.register(promoteMessageToTicketStep);
   stepRegistry.register(updateFormFieldsStep);
   stepRegistry.register(sendCsatRequestStep);
   stepRegistry.register(makeCallStep);

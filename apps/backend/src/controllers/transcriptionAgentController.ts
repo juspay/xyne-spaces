@@ -3,7 +3,7 @@ import { CallStatus, CallType } from '@xyne/shared';
 import { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
-import { runWithContext } from '@/database/tenant/context';
+import { answerTranscriptionAgentInCallWorkspace, type TranscriptionAgentRequest } from '@/bypassAcl/workspace/transcriptionAgent';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
@@ -64,16 +64,16 @@ class TranscriptionAgentController {
   }
 
   /**
-   * The agent's key is shared across tenants, so scope every query in `handler` to the
-   * workspace of the call named in the URL.
+   * The agent's key is shared across tenants, so answer `request` in the workspace of the call
+   * named in the URL.
    */
-  inCallWorkspace = async (callId: string, handler: () => Promise<AgentAnswer>): Promise<AgentAnswer> => {
+  inCallWorkspace = async (callId: string, request: TranscriptionAgentRequest): Promise<AgentAnswer> => {
     try {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
         return { status: 404, body: { success: false, error: 'Call not found' } };
       }
-      return await runWithContext({ userId: call.createdByUserId, workspaceId: call.workspaceId }, handler);
+      return await answerTranscriptionAgentInCallWorkspace(call, request);
     } catch (error) {
       logger.error(`[TranscriptionAgent] Failed to resolve call ${callId}:`, error);
       return { status: 500, body: { success: false, error: 'Internal error' } };
@@ -188,11 +188,16 @@ class TranscriptionAgentController {
         return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
+      // Xyne Colleague's dispatches get the call key on its own pinned key (role voice-agent).
+      const isVoiceAgent = (await redisService.agentDispatchRole(dispatchId)) === 'voice-agent';
+
       // Sealed transcripts: the call's transcript key, as a grant only the agent's pinned key
       // opens. Without it the agent would store plaintext, so a session that should carry one
       // and can't is refused (409: misconfigured, final) or retried (503: service unavailable).
+      // Xyne Colleague stores no transcript, and the grant is for the transcription agent's key
+      // (role transcription), which the colleague's own key could not open: it gets none.
       let transcriptKey: CallStorageKey | undefined;
-      if (config.internal.transcriptSealingEnabled) {
+      if (config.internal.transcriptSealingEnabled && !isVoiceAgent) {
         if (!transitKeyVersion) {
           logger.error(`[${callId}] agent_call_session_refused | reason=no_agent_transit_key, transcript_sealing=true`);
           return { status: 409, body: { success: false, error: 'Transcript sealing needs the agent transit key', reason: 'transcript_key_unavailable' } };
@@ -227,7 +232,9 @@ class TranscriptionAgentController {
         backendHoldsKey: false,
       });
 
-      const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
+      const encryption = isVoiceAgent
+        ? await callEncryptionService.credentialsForVoiceAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion)
+        : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
         return { status: 200, body: { success: true, encrypted: false, ...sealing } };

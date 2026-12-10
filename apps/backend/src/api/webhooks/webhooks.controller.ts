@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { bitbucketWebhookService } from '@/services/bitbucketWebhookService';
 import { bitbucketWebhookMiddleware } from '@/middleware/bitbucketWebhookValidator';

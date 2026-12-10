@@ -13,13 +13,22 @@ import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { getStorageService } from '@/services/storage';
 import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
-import { stitchHlsToMp4 } from '@/utils/ffmpeg';
+import { closeHlsPlaylist, stitchHlsToMp4 } from '@/utils/ffmpeg';
+import {
+  callRecorderJobs,
+  isRecorderId,
+  newRecorderId,
+  RECORDER_JOB_TOKEN_TTL_SECONDS,
+  type RecorderJob,
+} from '@/services/callRecorderJobs';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
-import { MessageType, AttachmentEntityType, RecordingType, joinTextTemplate, type UnreadableString } from '@xyne/shared';
+import { MessageType, AttachmentEntityType, RecordingType } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { isRecording } from '@/utils/callTypeUtils';
 import type { CreateMessageAttachmentInput } from '@/database/repositories/messageAttachmentRepository';
 import type { DbCall } from '@/database/db';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /**
  * A recording attachment's filename, "<call title> - <recording name>.mp4" (or the recording name
@@ -44,6 +53,28 @@ const SEGMENT_DURATION_SECONDS = 6;
 
 const recordingMimetype = (recordingType: string): string =>
   recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
+
+const RECORDER_SWEEP_AFTER_MS = 2 * 60 * 1000;
+const RECORDER_UNSTARTED_LIMIT_MS = (RECORDER_JOB_TOKEN_TTL_SECONDS + 5 * 60) * 1000;
+
+function recorderJob(
+  room: string,
+  recorderId: string,
+  recordingType: RecordingType,
+  paths: { filenamePrefix: string; playlistPath: string },
+): RecorderJob {
+  const layout =
+    recordingType === RecordingType.AUDIO_ONLY ? undefined
+      : recordingType === RecordingType.AUDIO_SCREEN ? 'speaker-dark' : 'grid-dark';
+  return {
+    room,
+    recorderId,
+    filenamePrefix: paths.filenamePrefix,
+    playlistPath: paths.playlistPath,
+    ...(layout && { layout }),
+    trackFiles: 'none',
+  };
+}
 
 type RecordingAttachmentTarget = Pick<
   CreateMessageAttachmentInput,
@@ -159,40 +190,19 @@ class CallRecordingService {
     await repositories.callRecordings.setSegmentPrefix(recording.id, paths.segmentPrefix);
 
     try {
-      const output = new SegmentedFileOutput({
-        protocol: SegmentedFileProtocol.HLS_PROTOCOL,
-        filenamePrefix: paths.filenamePrefix,
-        playlistName: paths.playlistPath,
-        segmentDuration: SEGMENT_DURATION_SECONDS,
-        output: this.buildUploadOutput(),
-      });
-
-      // An end-to-end encrypted call is recorded through our template page, which joins with
-      // the call key (it fetches it with egress's recorder token), so egress records decrypted
-      // media. The controller refuses encrypted calls when no template is configured.
-      const customBaseUrl = callEncryptionService.isCallEncrypted(call) ? config.callRecording.templateUrl : undefined;
-      let info: EgressInfo;
-      if (recordingType === RecordingType.AUDIO_ONLY) {
-        info = await this.egressClient.startRoomCompositeEgress(call.externalId, output, {
-          audioOnly: true,
-          ...(customBaseUrl ? { customBaseUrl } : {}),
-        });
+      let egressId: string;
+      if (config.callRecording.engine === 'recorder') {
+        egressId = newRecorderId();
+        await repositories.callRecordings.setEgressId(recording.id, egressId);
+        await callRecorderJobs.start(recorderJob(call.externalId, egressId, recordingType, paths));
       } else {
-        // AUDIO_SCREEN: speaker-dark keeps the active screen-share large.
-        // AUDIO_VIDEO: grid-dark shows all camera tiles equally.
-        const layout = recordingType === RecordingType.AUDIO_SCREEN ? 'speaker-dark' : 'grid-dark';
-        info = await this.egressClient.startRoomCompositeEgress(call.externalId, output, {
-          layout,
-          audioOnly: false,
-          ...(customBaseUrl ? { customBaseUrl } : {}),
-        });
+        egressId = await this.startEgress(call, recordingType, paths);
+        await repositories.callRecordings.setEgressId(recording.id, egressId);
       }
+      this.activeEgress.set(recording.id, egressId);
 
-      this.activeEgress.set(recording.id, info.egressId);
-      await repositories.callRecordings.setEgressId(recording.id, info.egressId);
-
-      logger.info(`[CallRecording] Started ${recordingType} HLS egress for call ${call.externalId}, recordingId=${recording.id}, egressId=${info.egressId}, segments=${paths.segmentPrefix}`);
-      const withEgress = { ...recording, egressId: info.egressId, segmentPrefix: paths.segmentPrefix };
+      logger.info(`[CallRecording] Started ${recordingType} HLS recording for call ${call.externalId}, recordingId=${recording.id}, egressId=${egressId}, segments=${paths.segmentPrefix}`);
+      const withEgress = { ...recording, egressId, segmentPrefix: paths.segmentPrefix };
 
       // Publish active-recording state to room metadata so all clients (incl. late
       // joiners) show the indicator (H4). Non-blocking; the DB row is authoritative.
@@ -213,6 +223,42 @@ class CallRecordingService {
         logger.error(`[CallRecording] failed to mark recording ${recording.id} RECORDING_FAILED:`, e));
       return null;
     }
+  }
+
+  private async startEgress(
+    call: DbCall,
+    recordingType: RecordingType,
+    paths: { filenamePrefix: string; playlistPath: string },
+  ): Promise<string> {
+    const output = new SegmentedFileOutput({
+      protocol: SegmentedFileProtocol.HLS_PROTOCOL,
+      filenamePrefix: paths.filenamePrefix,
+      playlistName: paths.playlistPath,
+      segmentDuration: SEGMENT_DURATION_SECONDS,
+      output: this.buildUploadOutput(),
+    });
+
+    // An end-to-end encrypted call is recorded through our template page, which joins with
+    // the call key (it fetches it with egress's recorder token), so egress records decrypted
+    // media. The controller refuses encrypted calls when no template is configured.
+    const customBaseUrl = callEncryptionService.isCallEncrypted(call) ? config.callRecording.templateUrl : undefined;
+    let info: EgressInfo;
+    if (recordingType === RecordingType.AUDIO_ONLY) {
+      info = await this.egressClient.startRoomCompositeEgress(call.externalId, output, {
+        audioOnly: true,
+        ...(customBaseUrl ? { customBaseUrl } : {}),
+      });
+    } else {
+      // AUDIO_SCREEN: speaker-dark keeps the active screen-share large.
+      // AUDIO_VIDEO: grid-dark shows all camera tiles equally.
+      const layout = recordingType === RecordingType.AUDIO_SCREEN ? 'speaker-dark' : 'grid-dark';
+      info = await this.egressClient.startRoomCompositeEgress(call.externalId, output, {
+        layout,
+        audioOnly: false,
+        ...(customBaseUrl ? { customBaseUrl } : {}),
+      });
+    }
+    return info.egressId;
   }
 
   /**
@@ -251,6 +297,15 @@ class CallRecordingService {
       return;
     }
     this.activeEgress.delete(recording.id);
+    if (isRecorderId(egressId)) {
+      try {
+        await callRecorderJobs.stop(egressId);
+        logger.info(`[CallRecording] Asked the recorder to stop ${egressId} for recording ${recording.id}`);
+      } catch (err) {
+        logger.error(`[CallRecording] Failed to stop recorder ${egressId} for recording ${recording.id}:`, err);
+      }
+      return;
+    }
     try {
       const [egressInfo] = await this.egressClient.listEgress({ egressId });
       const stoppable =
@@ -356,7 +411,9 @@ class CallRecordingService {
         await this.decryptEgressSegments(call, recording, workDir);
       }
       const localOut = path.join(workDir, 'out.mp4');
-      await stitchHlsToMp4(path.join(workDir, path.basename(paths.playlistPath)), localOut);
+      const localPlaylist = path.join(workDir, path.basename(paths.playlistPath));
+      await closeHlsPlaylist(localPlaylist);
+      await stitchHlsToMp4(localPlaylist, localOut);
 
       const mimetype = recordingMimetype(recording.recordingType);
       const buffer = await fs.readFile(localOut);
@@ -395,6 +452,30 @@ class CallRecordingService {
       throw err;
     } finally {
       await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  async sweepRecorderJobs(): Promise<void> {
+    const recordings = await repositories.callRecordings.findAwaitingRecorder(new Date(Date.now() - RECORDER_SWEEP_AFTER_MS));
+    for (const recording of recordings) {
+      const recorderId = recording.egressId;
+      if (!isRecorderId(recorderId)) continue;
+      try {
+        const state = await callRecorderJobs.state(recorderId);
+        if (state === 'failed' || state === 'completed' || state === 'unknown') {
+          logger.warn('[CallRecording] recorder_job_ended_unreported', { recording: recording.id, recorderId, state });
+          await this.handleEgressEnded(recorderId, false);
+          continue;
+        }
+        const waitedMs = Date.now() - new Date(recording.startedAt).getTime();
+        const unstarted = state === 'waiting' || state === 'prioritized' || state === 'delayed';
+        if (unstarted && waitedMs > RECORDER_UNSTARTED_LIMIT_MS && (await callRecorderJobs.removeUnstarted(recorderId))) {
+          logger.warn('[CallRecording] recorder_job_never_started', { recording: recording.id, recorderId, waitedMs });
+          await this.handleEgressEnded(recorderId, false);
+        }
+      } catch (err) {
+        logger.error(`[CallRecording] recorder sweep failed for recording ${recording.id}:`, err);
+      }
     }
   }
 

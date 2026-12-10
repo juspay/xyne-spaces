@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { revokeClawDevices } from '@/services/clawAgentService';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { signPendingAuthToken, verifyPendingAuthToken } from '@/utils/pendingAuthToken';
 import { logger } from '../utils/logger';
@@ -8,7 +9,8 @@ import { completeLogin, deviceKeyRequiredAnswer, respondDeviceKeyRequired, track
 import { oauthStateServiceV2 } from '../services/oauthStateServiceV2';
 import { pkceServiceV2 } from '../services/pkceServiceV2';
 import { MicrosoftAuthController } from './microsoftAuthController';
-import { AccessType, api, AuthProvider, OrgRole, UserStatus, WorkspaceType } from '@xyne/shared';
+import { AccessType, AuthProvider, OrgRole, UserStatus, WorkspaceType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 
 import '../types/express';
 import { config } from '@/config/env';
@@ -46,7 +48,6 @@ import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { ContractError, controller, type CookieWriter, redirect } from '@/framework/api';
 import { orgCreationEnabled, resourceAccess } from '@/framework/dashboardAccess';
 
-const orgCreationIsEnabled = orgCreationEnabled();
 const canCreateWorkspace = resourceAccess('WORKSPACE', AccessType.WRITE);
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
@@ -640,7 +641,7 @@ export class AuthV2Controller {
           });
         }
       }
-      workspaceId ??= await authSessionService.lastWorkspaceId(session.id);
+      workspaceId ??= (await authSessionService.lastWorkspaceAccess(session.id))?.workspaceId ?? null;
       if (!workspaceId) {
         logger.warn(`[${requestId}] Refresh rejected: no workspace to refresh for`, { authSessionId: session.id });
         throw new ContractError(401, {
@@ -679,8 +680,21 @@ export class AuthV2Controller {
         });
       }
 
-      const minted = issueAccessCookies(reply, { user, sessionId: session.id, refreshTokenExpiry: session.refreshTokenExpiry });
-      await authSessionService.recordWorkspaceAccessById(session.id, workspaceId);
+      const workspaceAccessId = await authSessionService.recordWorkspaceAccess(session.id, workspaceId);
+      if (!workspaceAccessId) {
+        logger.warn(`[${requestId}] Refresh rejected: workspace access revoked`, { authSessionId: session.id, workspaceId });
+        throw new ContractError(401, {
+          error: 'Session expired',
+          code: 'REFRESH_INVALID',
+          message: 'Please re-authenticate',
+        });
+      }
+      const minted = issueAccessCookies(reply, {
+        user,
+        sessionId: session.id,
+        workspaceAccessId,
+        refreshTokenExpiry: session.refreshTokenExpiry,
+      });
 
       logger.info(`[${requestId}] New JWT cookie set`, { authSessionId: session.id, workspaceId, email: user.email });
 
@@ -1337,6 +1351,10 @@ export class AuthV2Controller {
       if (input.user && sessionId) {
         logger.info(`[${requestId}] Ending auth session for user ${input.user.email}`);
         trackLogout(input, input.user.id, sessionId, 'USER_LOGOUT');
+        // Claw device keys approved with the user's passkey stop working too.
+        await revokeClawDevices(input.user.id, input.user.workspaceId).catch((err) =>
+          logger.warn(`[${requestId}] Claw device revoke failed`, { error: err instanceof Error ? err.message : String(err) })
+        );
       }
 
       // Revoke the device's org-scoped auth session (by sid and/or member + device) and clear xs.
@@ -1606,7 +1624,7 @@ export class AuthV2Controller {
    * Create a new organization and workspace
    * POST /api/auth/create-org
    */
-  createOrg = controller(api.auth.createOrg, { checks: { orgCreation: orgCreationIsEnabled } }, async (input, reply) => {
+  createOrg = controller(api.auth.createOrg, async (input, reply) => {
     try {
       const { orgName, workspaceName } = input.body as { orgName: string; workspaceName: string };
 
@@ -1629,6 +1647,8 @@ export class AuthV2Controller {
         });
       }
       const { oauthUserData, provider, pendingRefreshToken, pendingTokenKey } = parsedAuth;
+
+      await orgCreationEnabled()(input);
 
       if (!oauthUserData?.email) {
         throw new ContractError(401, {
@@ -1806,14 +1826,21 @@ export class AuthV2Controller {
       }
       const { targetUser, selfDmChannelId, workspace } = data;
 
+      const workspaceAccessId = await authSessionService.recordWorkspaceAccess(session.id, workspaceId);
+      if (!workspaceAccessId) {
+        logger.warn(`[SWITCH-WORKSPACE] Workspace access revoked for this auth session`);
+        throw new ContractError(401, {
+          error: 'Session expired',
+          code: 'REFRESH_INVALID',
+          message: 'Please re-authenticate',
+        });
+      }
       const minted = issueAccessCookies(reply, {
         user: { ...targetUser, workspaceId },
         sessionId: session.id,
+        workspaceAccessId,
         refreshTokenExpiry: session.refreshTokenExpiry,
       });
-
-      // Stamp the entered workspace on the auth session; never fails the switch.
-      await authSessionService.recordWorkspaceAccessById(session.id, workspaceId);
 
       logger.info(`[SWITCH-WORKSPACE] User ${currentUser.email} switched to workspace ${workspaceId}`);
 
@@ -2052,12 +2079,21 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
+      const workspaceAccessId = await authSessionService.recordWorkspaceAccess(session.id, workspace.id);
+      if (!workspaceAccessId) {
+        logger.warn('[CREATE-WORKSPACE-AUTH] Workspace access revoked; workspace created but no token issued');
+        throw new ContractError(401, {
+          error: 'Session expired',
+          code: 'REFRESH_INVALID',
+          message: 'Please re-authenticate',
+        });
+      }
       issueAccessCookies(reply, {
         user: { ...workspaceUser, workspaceId: workspace.id },
         sessionId: session.id,
+        workspaceAccessId,
         refreshTokenExpiry: session.refreshTokenExpiry,
       });
-      await authSessionService.recordWorkspaceAccessById(session.id, workspace.id);
 
       const isProduction = config.env === 'production';
       const isNewUser = !(await this.userService.hasCompletedOnboarding(fullUser.email));

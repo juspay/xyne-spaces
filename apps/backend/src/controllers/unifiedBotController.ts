@@ -6,7 +6,8 @@
  */
 
 import { Request, Response } from 'express';
-import { api, MessageType } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import {
   executionOrchestrator,

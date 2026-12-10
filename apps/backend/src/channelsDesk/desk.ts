@@ -2,14 +2,15 @@
 // channels added to it (from those the app is in). The ticket and a stub thread live on the desk;
 // the thread stays in its channel, named by an email row on the stub, so reading it still needs
 // access to that channel. A ticket the merchant opens on their own thread is separate.
-import { AppPermissionStatus, AppPermissionType, MessageType, TicketPriority, UserType, joinTextTemplate } from '@xyne/shared';
+import { AppPermissionStatus, AppPermissionType, MessageType, TicketPriority, UserType } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
 import { insertChannelsDeskTicket, readChannelsDeskTicketsForThreads, type ChannelsDeskThreadTicket } from '@/bypassAcl/channelsDeskServices';
 import { db } from '@/database/client';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { vespaQueue } from '@/queues/vespaQueue';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import type { DbTicket } from '@/database/db';

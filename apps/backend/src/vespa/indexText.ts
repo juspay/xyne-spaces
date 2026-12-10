@@ -3,11 +3,11 @@
  * URL hashes and encrypts what it is sent, so it needs the text: the documents the Vespa mapper
  * builds take a sealed column through here, and only here, right before indexing.
  */
-import { UnreadableString, reveal } from '@xyne/shared';
+import { UnreadableString, openForEgress } from '@xyne/spec';
 
 /** The text a sealed value holds, for a search document field; plain strings pass through. */
 export function textForIndex(value: string | UnreadableString): string;
 export function textForIndex(value: string | UnreadableString | null | undefined): string | null | undefined;
 export function textForIndex(value: string | UnreadableString | null | undefined): string | null | undefined {
-  return value instanceof UnreadableString ? reveal(value) : value;
+  return value instanceof UnreadableString ? openForEgress(value) : value;
 }

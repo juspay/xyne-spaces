@@ -18,8 +18,10 @@
  * Raw SQL queries are not models and pass through untouched.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { UnreadableString } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
+import { openForPrismaWrite } from '@xyne/spec';
+import { recordApiReadWrapped } from '@/services/otel/apiMetrics';
 import { SEALED_COLUMNS, SEALED_ON_ROW, type SealedColumn, type SealedModel, boxableColumnsOf } from './sealedColumns';
 
 type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']['scalars'];
@@ -53,9 +55,11 @@ type ReadHooks = OnRowHooks & {
  * transaction clients) can run it again on the row it already computed. A box inside a box
  * would not open (reveal gives the inner box), so compose and the response would fail on it.
  */
-function seal(value: string | UnreadableString | null): UnreadableString | null {
+function seal(value: string | UnreadableString | null, model: string, column: string): UnreadableString | null {
   if (value === null || value === undefined) return value;
-  return value instanceof UnreadableString ? value : UnreadableString.make(value);
+  if (value instanceof UnreadableString) return value;
+  recordApiReadWrapped(model, column);
+  return UnreadableString.make(value);
 }
 
 function readHooks(): ReadHooks {
@@ -64,7 +68,7 @@ function readHooks(): ReadHooks {
     hooks[model.charAt(0).toLowerCase() + model.slice(1)] = Object.fromEntries(
       columns.map((column: string) => [
         column,
-        { needs: { [column]: true }, compute: (row: Record<string, string | null>) => seal(row[column]) },
+        { needs: { [column]: true }, compute: (row: Record<string, string | null>) => seal(row[column], model, column) },
       ]),
     );
   }
@@ -77,7 +81,7 @@ function readHooks(): ReadHooks {
         compute: (row: Record<string, unknown>) => {
           const sealedRow = Object.entries(when).every(([field, value]) => row[field] === value);
           const stored = row[column];
-          return sealedRow && typeof stored === 'string' ? UnreadableString.make(stored) : stored;
+          return sealedRow && typeof stored === 'string' ? seal(stored, model, column) : stored;
         },
       },
     };
@@ -124,7 +128,7 @@ function unwrapRecord(modelName: string, data: unknown): unknown {
     }
   }
   const columns = boxableColumnsOf(modelName);
-  return unwrapColumns(modelName, columns, withoutSet(columns, record));
+  return unwrapColumns(modelName, columns, withoutSet(columns, record), openForPrismaWrite);
 }
 
 /** A nested relation write: `{ create, createMany, connectOrCreate, update, updateMany, upsert, ... }`. */

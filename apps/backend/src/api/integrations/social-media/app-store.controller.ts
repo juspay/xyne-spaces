@@ -2,7 +2,8 @@
  * Typed routes (integrations/routes/social-media/app-store.ts before): no req/res, same answers.
 
  */
-import { api, APP_STORE_KEY_ID_PATTERN, IOS_BUNDLE_ID_PATTERN } from '@xyne/shared';
+import { APP_STORE_KEY_ID_PATTERN, IOS_BUNDLE_ID_PATTERN } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { z } from 'zod';
 import { db } from '@/database/client';
 import { encrypt } from '@/services/encryptionService';

@@ -1,5 +1,4 @@
 import {
-  api,
   CallOrigin,
   CallStatus,
   CallType,
@@ -11,6 +10,7 @@ import {
   RingStatus,
   SUPPORTED_TRANSCRIPT_LANGUAGES,
 } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { TrackSource } from 'livekit-server-sdk';
 import { v4 as uuidv4 } from 'uuid';
 import { hideCallTx } from '@/bypassAcl/transactions/callController';
@@ -114,6 +114,7 @@ export const inviteUsers = controller(
     const { callId } = params;
     const { userIds } = body;
     const userId = user!.id;
+    if (user!.role === 'GUEST') throw new ContractError(403, { success: false, error: 'Guests cannot invite people to a call' });
     try {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });

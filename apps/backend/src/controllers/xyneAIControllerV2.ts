@@ -1,6 +1,7 @@
 import type { Response } from 'express';
 import { z } from 'zod';
-import { api, SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, file, stream } from '@/framework/api';
 import { config } from '@/config/env';
 import { chatProjectsLimiter, designSharesLimiter } from '@/middleware/rateLimiters';
@@ -14,6 +15,7 @@ import {
   getAskAIFeedbackTotal,
 } from '@/services/otel';
 import {
+  browserRunHeaders,
   runClawAgentStream,
   cancelClawAgentRun,
   listClawConversations,
@@ -28,6 +30,7 @@ import {
   streamClawConversationLive,
   getClawDebugArtifacts,
   approveClawAction,
+  ClawActionRefusedError,
   downloadClawAttachment,
   listAccessibleClawAgents,
   listClawAgentModels,
@@ -456,8 +459,9 @@ export class XyneAIControllerV2 {
       }
     }
 
-    // The client's cookie is forwarded to claw-auth with the run.
-    const clientHeaders = { cookie: input.headers.cookie };
+    // The client's cookie, transit key and device signature (which approves the run on the
+    // data plane) are forwarded to claw-auth with the run.
+    const clientHeaders = { cookie: input.headers.cookie, ...browserRunHeaders(input.headers) };
 
     return stream(async (res) => {
       try {
@@ -896,9 +900,26 @@ export class XyneAIControllerV2 {
         tool?: string;
         signature?: string;
       };
+      const text = (value: unknown): string | undefined =>
+        typeof value === 'string' && value ? value : undefined;
+      // The agent that proposed the action (the one whose tool runs), the subagent whose
+      // connection queued it, and the browser's device signature over the call: claw-auth hands
+      // the signature to its data plane, which runs the write only if it matches.
+      const agentSlug = text(input.body.agentSlug);
+      const subagentId = text(input.body.subagentId);
+      const deviceSignature = text(input.body.deviceSignature);
+      // The Claw user claw-auth issued (and HMAC-signed) the action for, forwarded as issued:
+      // claw-auth checks it against this session's Claw user.
+      const issuedUserId = text(input.body.userId);
 
       if (!sessionId || !actionId) {
         throw new ContractError(400, { success: false, error: 'sessionId and actionId are required' });
+      }
+      if (agentSlug && !/^[\w-]{1,128}$/.test(agentSlug)) {
+        throw new ContractError(400, { success: false, error: 'Invalid agentSlug' });
+      }
+      if (issuedUserId && !/^[\w.:@-]{1,256}$/.test(issuedUserId)) {
+        throw new ContractError(400, { success: false, error: 'Invalid userId' });
       }
 
       return await approveClawAction(
@@ -911,13 +932,18 @@ export class XyneAIControllerV2 {
           serverType,
           tool,
           signature,
+          ...(issuedUserId ? { issuedUserId } : {}),
+          ...(agentSlug ? { agentSlug } : {}),
+          ...(subagentId ? { subagentId } : {}),
+          ...(deviceSignature ? { deviceSignature } : {}),
         }
       );
     } catch (error) {
       if (error instanceof ContractError) throw error;
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] approve-action error:', error);
-      throw new ContractError(500, { success: false, error: message });
+      // claw-auth's refusals (proof missing or rejected) keep their 4xx; anything else is ours.
+      throw new ContractError(error instanceof ClawActionRefusedError ? error.status : 500, { success: false, error: message });
     }
   });
 

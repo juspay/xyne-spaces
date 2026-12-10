@@ -1,5 +1,5 @@
 import type { DbDynamicDashboard } from '@/database/db';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { Prisma } from '@prisma/client';
 import {
   defaultSizeFor,

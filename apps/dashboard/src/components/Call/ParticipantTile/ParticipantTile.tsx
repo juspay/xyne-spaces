@@ -13,6 +13,7 @@ import { getAvatarColors } from '../ParticipantAvatar/avatarColors';
 import { cn } from '../../../utils/classNames';
 import { useProfilePictureUrl } from '../../../hooks/useProfilePicture';
 import { isScreenShareActive } from '../../../utils/livekitScreenShare';
+import { isTranscriptionAgentIdentity } from '../../../utils/livekitAgent';
 import CompactActionsMenu from '../../ui/CompactActionsMenu';
 import { SlashedBot } from '../CallPrivacyIndicator/CallPrivacyIndicator';
 import { BackgroundPicker } from '../BackgroundPicker/BackgroundPicker';
@@ -82,9 +83,15 @@ export function ParticipantTile({
   const cornerHasControl =
     showBlurToggle || (participant.isLocal && !isScreenShare && !!onToggleHandRaise);
 
-  // Check if this is the AI agent participant
-  const isAIAgent = participant.identity.startsWith('agent-');
-  const isControlled = isAIAgent && aiController;
+  // Check if this is the transcription agent (voice agents get an ordinary tile)
+  const isAIAgent = isTranscriptionAgentIdentity(participant.identity);
+  // A voice agent (e.g. Xyne Colleague) shows who talks to it the way Xyne Automatic's tile does.
+  const voiceAgentController = useSelector(
+    roomActor,
+    state => state.context.voiceAgents[participant.identity]?.controller ?? null,
+  );
+  const controlledBy = isAIAgent ? aiController : voiceAgentController;
+  const isControlled = (isAIAgent && aiController) || !!voiceAgentController;
   const canPin = !!onExpand && !isScreenShare && !compact && !isAIAgent;
 
   // Host detection + host name for the agent-tile menu: the backend stamps the
@@ -563,9 +570,9 @@ export function ParticipantTile({
               : 'top-1 right-1 sm:top-2 sm:right-2 text-[9px] sm:text-[10px]',
           )}
         >
-          {requestedAiController
+          {isAIAgent && requestedAiController
             ? `Requested control from ${aiController?.name}`
-            : `Acquired by ${aiController?.name}`}
+            : `Acquired by ${controlledBy?.name}`}
         </div>
       )}
 

@@ -8,9 +8,10 @@
  * (webhook, scheduled job, MCP call resolved purely from the Spaces session
  * cookie) failed if the user had never opened the dashboard.
  *
- * `ensureUserExists(userId, caller)` plugs that gap: when a request lands
- * for a `userId` we don't have a row for, we look the profile up in the
- * Spaces DB and upsert it locally. Idempotent — repeat calls are cheap.
+ * `ensureUserExists(userId, caller, orgHint, via)` plugs that gap: when a request
+ * lands for a `userId` we don't have a row for, we look the profile up in Spaces
+ * (a signed service call read as the agent's bot `via` names, in its workspace)
+ * and upsert it locally. Idempotent — repeat calls are cheap.
  * Returns true if the local row is present after the call, false if Spaces
  * doesn't know this user either (caller should treat that as a hard miss
  * and surface a normal 4xx).
@@ -21,6 +22,7 @@ import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../db.js";
 import { resolveSurfacePerson } from "./identity-resolution.js";
 import { getSpacesUserById, type SpacesAuthCaller, type SpacesUserProfile } from "./spaces-db.js";
+import type { DirectoryAuth } from "./spaces-agent-client.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("users-jit");
@@ -376,6 +378,9 @@ export async function ensureUserExists(
   userId: string,
   caller: SpacesAuthCaller = "unknown",
   orgHint?: string,
+  /** The agent install the request came through: Spaces reads the profile as that agent's bot,
+   *  in its workspace. Without one, only users Spaces already synced are found. */
+  via?: DirectoryAuth,
 ): Promise<boolean> {
   if (!userId) return false;
 
@@ -398,7 +403,7 @@ export async function ensureUserExists(
     // Spaces DB round-trip on every subsequent authenticated request.
     if (identity) return true;
   }
-  const spacesUser = await getSpacesUserById(userId, caller);
+  const spacesUser = await getSpacesUserById(userId, caller, via);
   if (!spacesUser) return Boolean(existing);
 
   // The user row must carry an orgId at INSERT time (orgId is NOT NULL). Resolve
@@ -504,10 +509,11 @@ export async function orgIdForSpacesUser(
   userId: string | undefined | null,
   caller: SpacesAuthCaller = "unknown",
   orgHint?: string,
+  via?: DirectoryAuth,
 ): Promise<string | undefined> {
   const id = (userId ?? "").trim();
   if (!id) return undefined;
-  const ok = await ensureUserExists(id, caller, orgHint);
+  const ok = await ensureUserExists(id, caller, orgHint, via);
   if (!ok) return undefined;
   const clawUserId = await resolveClawUserIdForSpacesIdentity(id);
   const row = clawUserId

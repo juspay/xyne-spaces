@@ -1,12 +1,21 @@
 import { execFileSync } from 'child_process';
-import { createECDH } from 'crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { createECDH, createHash } from 'crypto';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * The macOS transit key, end to end in the main process: the real Secure Enclave through the real
+ * The macOS transit keys, end to end in the main process: the real Secure Enclave through the real
  * helper (native/transit-key, built with build.sh), and a stand-in helper for a Mac without one.
  * Only Electron is faked: userData is a temp dir and safeStorage seals in the clear.
  */
@@ -69,7 +78,28 @@ async function expectWorkingKey(transitKey: TransitKey): Promise<Buffer> {
   return publicKey;
 }
 
+/** ECDH with a throwaway server key on a scope's key, checked from the server's side. */
+async function expectWorkingScopedKey(transitKey: TransitKey, scope: string): Promise<Buffer> {
+  const publicKey = Buffer.from(await transitKey.getScopedTransitPublicKey(scope));
+  const server = createECDH('prime256v1');
+  server.generateKeys();
+  const secret = await transitKey.deriveScopedTransitSharedSecret(
+    scope,
+    new Uint8Array(server.getPublicKey())
+  );
+  expect(Buffer.from(secret).equals(server.computeSecret(publicKey))).toBe(true);
+  return publicKey;
+}
+
 const userDataFile = (name: string): string => path.join(env.userData, name);
+const scopeId = (scope: string): string =>
+  createHash('sha256').update(scope).digest('hex').slice(0, 32);
+const scopedFile = (scope: string, storage: string): string =>
+  userDataFile(path.join('transit-keys', `${scopeId(scope)}.${storage}`));
+const scopedFiles = (): string[] => {
+  const dir = userDataFile('transit-keys');
+  return existsSync(dir) ? readdirSync(dir).sort() : [];
+};
 const seal = (bytes: Buffer): Buffer => Buffer.from(`sealed:${bytes.toString('base64')}`);
 
 /** An app dir whose transit-key helper is this shell script, for a Mac without an Enclave. */
@@ -164,6 +194,123 @@ describe.skipIf(!realEnclaveAvailable())('macOS with a Secure Enclave', () => {
   });
 });
 
+describe.skipIf(!realEnclaveAvailable())('macOS with a Secure Enclave, scoped keys', () => {
+  it('keeps one Enclave key per scope, apart from the device key and from each other', async () => {
+    const transitKey = await launch();
+    const device = await expectWorkingKey(transitKey);
+    const first = await expectWorkingScopedKey(transitKey, 'workspace-1');
+    const second = await expectWorkingScopedKey(transitKey, 'workspace_2');
+
+    expect(first.equals(device)).toBe(false);
+    expect(second.equals(first)).toBe(false);
+    expect(scopedFiles()).toEqual(
+      [
+        `${scopeId('workspace-1')}.secure_enclave`,
+        `${scopeId('workspace_2')}.secure_enclave`,
+      ].sort()
+    );
+    expect(existsSync(userDataFile(KEYRING_FILE))).toBe(false);
+  });
+
+  it('keeps the same scoped key across launches', async () => {
+    const first = await expectWorkingScopedKey(await launch(), 'workspace-1');
+    const second = await expectWorkingScopedKey(await launch(), 'workspace-1');
+    expect(second.equals(first)).toBe(true);
+  });
+
+  it('creates one key for a scope that several windows ask for at once', async () => {
+    const transitKey = await launch();
+    const keys = await Promise.all(
+      Array.from({ length: 4 }, () => transitKey.getScopedTransitPublicKey('workspace-1'))
+    );
+    for (const key of keys) expect(Buffer.from(key).equals(Buffer.from(keys[0]))).toBe(true);
+    expect(scopedFiles()).toEqual([`${scopeId('workspace-1')}.secure_enclave`]);
+    expect(
+      (await expectWorkingScopedKey(await launch(), 'workspace-1')).equals(Buffer.from(keys[0]))
+    ).toBe(true);
+  });
+
+  it('replaces a broken scoped key with a new Enclave key, leaving other scopes alone', async () => {
+    const other = await expectWorkingScopedKey(await launch(), 'workspace-2');
+    const original = await expectWorkingScopedKey(await launch(), 'workspace-1');
+    writeFileSync(
+      scopedFile('workspace-1', 'secure_enclave'),
+      seal(Buffer.from('not an Enclave handle'))
+    );
+
+    const transitKey = await launch();
+    expect((await expectWorkingScopedKey(transitKey, 'workspace-1')).equals(original)).toBe(false);
+    expect((await expectWorkingScopedKey(transitKey, 'workspace-2')).equals(other)).toBe(true);
+    expect(scopedFiles().some((name) => name.endsWith('.os_keyring'))).toBe(false);
+  });
+
+  it('fails loudly, keeping the scoped key, when the Keychain cannot decrypt it', async () => {
+    const original = await expectWorkingScopedKey(await launch(), 'workspace-1');
+    const sealed = readFileSync(scopedFile('workspace-1', 'secure_enclave'));
+
+    env.decryptFails = true;
+    const transitKey = await launch();
+    await expect(transitKey.getScopedTransitPublicKey('workspace-1')).rejects.toThrow(
+      'Transit key unavailable (secure_enclave): Keychain cannot decrypt right now'
+    );
+    expect(readFileSync(scopedFile('workspace-1', 'secure_enclave')).equals(sealed)).toBe(true);
+
+    env.decryptFails = false;
+    expect((await expectWorkingScopedKey(transitKey, 'workspace-1')).equals(original)).toBe(true);
+  });
+});
+
+describe.skipIf(!realEnclaveAvailable())('macOS with a Secure Enclave, clearing scoped keys', () => {
+  it('deletes every scoped key and keeps the device key', async () => {
+    const transitKey = await launch();
+    const device = await expectWorkingKey(transitKey);
+    const first = await expectWorkingScopedKey(transitKey, 'workspace-1');
+    await expectWorkingScopedKey(transitKey, 'workspace-2');
+
+    await transitKey.clearScopedTransitKeys();
+    expect(scopedFiles()).toEqual([]);
+    expect(existsSync(userDataFile(ENCLAVE_FILE))).toBe(true);
+
+    // The same launch creates a new key for the scope; the device key is the same.
+    expect((await expectWorkingScopedKey(transitKey, 'workspace-1')).equals(first)).toBe(false);
+    expect((await expectWorkingKey(transitKey)).equals(device)).toBe(true);
+  });
+
+  it('lets a key agreement already running finish, then deletes its key for good', async () => {
+    const transitKey = await launch();
+    const first = await expectWorkingScopedKey(transitKey, 'workspace-1');
+    const server = createECDH('prime256v1');
+    server.generateKeys();
+
+    const deriving = transitKey.deriveScopedTransitSharedSecret(
+      'workspace-1',
+      new Uint8Array(server.getPublicKey())
+    );
+    const cleared = transitKey.clearScopedTransitKeys();
+    const asking = transitKey.getScopedTransitPublicKey('workspace-1');
+
+    expect(Buffer.from(await deriving).equals(server.computeSecret(first))).toBe(true);
+    await cleared;
+    // A call made during the clear waited for it, and got a new key.
+    expect(Buffer.from(await asking).equals(first)).toBe(false);
+    expect(scopedFiles()).toEqual([`${scopeId('workspace-1')}.secure_enclave`]);
+  });
+
+  it('waits for a key still being created, then deletes it', async () => {
+    const transitKey = await launch();
+    const creating = transitKey.getScopedTransitPublicKey('workspace-1');
+    await transitKey.clearScopedTransitKeys();
+
+    await creating;
+    expect(scopedFiles()).toEqual([]);
+  });
+
+  it('succeeds with no scoped keys', async () => {
+    await (await launch()).clearScopedTransitKeys();
+    expect(scopedFiles()).toEqual([]);
+  });
+});
+
 describe.runIf(process.platform === 'darwin')('macOS without a Secure Enclave', () => {
   it('uses the OS keyring store and keeps its key across launches', async () => {
     env.appPath = fakeHelper(NO_ENCLAVE);
@@ -217,5 +364,76 @@ describe.runIf(process.platform === 'darwin')('macOS without a Secure Enclave', 
 
     await expectWorkingKey(await launch());
     expect(existsSync(userDataFile(KEYRING_FILE))).toBe(true);
+  });
+
+  it('keeps one OS keyring key per scope across launches', async () => {
+    env.appPath = fakeHelper(NO_ENCLAVE);
+    tempDirs.push(env.appPath);
+
+    const first = await expectWorkingScopedKey(await launch(), 'workspace-1');
+    const second = await expectWorkingScopedKey(await launch(), 'workspace-2');
+    expect(second.equals(first)).toBe(false);
+    expect(scopedFiles()).toEqual(
+      [`${scopeId('workspace-1')}.os_keyring`, `${scopeId('workspace-2')}.os_keyring`].sort()
+    );
+    expect((await expectWorkingScopedKey(await launch(), 'workspace-1')).equals(first)).toBe(true);
+  });
+
+  it('keeps scopes that differ only in case apart', async () => {
+    env.appPath = fakeHelper(NO_ENCLAVE);
+    tempDirs.push(env.appPath);
+
+    const transitKey = await launch();
+    const upper = await expectWorkingScopedKey(transitKey, 'Workspace');
+    const lower = await expectWorkingScopedKey(transitKey, 'workspace');
+    expect(upper.equals(lower)).toBe(false);
+    expect(scopedFiles()).toHaveLength(2);
+  });
+
+  it('refuses a scope that is not a workspace id, touching nothing', async () => {
+    env.appPath = fakeHelper(NO_ENCLAVE);
+    tempDirs.push(env.appPath);
+    const transitKey = await launch();
+    const point = new Uint8Array(createECDH('prime256v1').generateKeys());
+
+    for (const scope of ['', '../escape', 'a/b', 'a.b', 'a b', 'a'.repeat(49), 'é']) {
+      expect(transitKey.isTransitKeyScope(scope)).toBe(false);
+      await expect(transitKey.getScopedTransitPublicKey(scope)).rejects.toThrow(
+        'Transit key scope must be a workspace id'
+      );
+      await expect(transitKey.deriveScopedTransitSharedSecret(scope, point)).rejects.toThrow(
+        'Transit key scope must be a workspace id'
+      );
+    }
+    expect(transitKey.isTransitKeyScope('a'.repeat(48))).toBe(true);
+    expect(existsSync(userDataFile('transit-keys'))).toBe(false);
+  });
+
+  it('fails loudly when it holds a scoped Enclave key but reports no Enclave', async () => {
+    env.appPath = fakeHelper(NO_ENCLAVE);
+    tempDirs.push(env.appPath);
+    mkdirSync(userDataFile('transit-keys'));
+    writeFileSync(scopedFile('workspace-1', 'secure_enclave'), seal(Buffer.from('a handle')));
+
+    await expect((await launch()).getScopedTransitPublicKey('workspace-2')).rejects.toThrow(
+      /Transit key unavailable \(secure_enclave\): this Mac holds a Secure Enclave key .* but reports no Secure Enclave/
+    );
+    expect(scopedFiles()).toEqual([`${scopeId('workspace-1')}.secure_enclave`]);
+  });
+
+  it('clears every OS keyring scoped key', async () => {
+    env.appPath = fakeHelper(NO_ENCLAVE);
+    tempDirs.push(env.appPath);
+
+    const transitKey = await launch();
+    const device = await expectWorkingKey(transitKey);
+    const first = await expectWorkingScopedKey(transitKey, 'workspace-1');
+    await expectWorkingScopedKey(transitKey, 'workspace-2');
+
+    await transitKey.clearScopedTransitKeys();
+    expect(scopedFiles()).toEqual([]);
+    expect(existsSync(userDataFile(KEYRING_FILE))).toBe(true);
+    expect((await expectWorkingScopedKey(await launch(), 'workspace-1')).equals(first)).toBe(false);
+    expect((await expectWorkingKey(await launch())).equals(device)).toBe(true);
   });
 });

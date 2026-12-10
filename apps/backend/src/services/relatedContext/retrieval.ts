@@ -1,4 +1,4 @@
-import { UnreadableString } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import type { ACLContext } from '@/database/acl/base-acl';
 import { logger } from '@/utils/logger';

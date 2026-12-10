@@ -4,10 +4,12 @@ import {
   sdlcSectionForCanvas,
   SDLC_CONTAINMENT_RELATION,
   SDLC_TRACK_FLAT_RELATION,
-  type UnreadableString,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { readCanvasContent } from '@/utils/canvasContentWriter';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { requireSdlcHubReader } from './sdlcChannelMembership';
@@ -130,10 +132,10 @@ export class SdlcArtifactVersionStore {
       select: { content: true },
     });
     if (!canvas) throw new AppError('SDLC artifact not found', 404);
-    const blocks = Array.isArray(canvas.content)
-      ? canvas.content as unknown as BlockNoteBlock[]
-      : [];
-    const markdown = await convertBlockNoteToMarkdown(blocks);
+    // a keyed canvas goes out as its blob, with no hash of its plaintext.
+    const content = await readCanvasContent({ id: artifact.canvasId, content: canvas.content });
+    if (content.encrypted) return { artifact, markdown: null, content: content.blob };
+    const markdown = await convertBlockNoteToMarkdown(content.blocks);
     return {
       artifact,
       markdown,
@@ -187,6 +189,11 @@ export class SdlcArtifactVersionStore {
       },
     });
     if (!version) throw new AppError('SDLC artifact version not found', 404);
+    if (isEncryptedBlob(version.content)) {
+      const summary: Partial<ReturnType<typeof versionSummary>> = versionSummary(version);
+      delete summary.contentHash;
+      return { artifact, version: { ...summary, markdown: null, content: version.content } };
+    }
     const blocks = Array.isArray(version.content)
       ? version.content as unknown as BlockNoteBlock[]
       : [];

@@ -11,16 +11,10 @@ import {
   SDLC_WIKI_FOLDER,
   SDLC_TRACK_FLAT_RELATION,
   SDLC_STRUCTURAL_RELATIONS,
-  
   sdlcRepoIds,
-  
-  
   CanvasRole,
   ChannelRole,
-  
   ChannelType,
-  UnreadableString,
-  derive,
   type AttachSdlcRepositoryInput,
   type CreateSdlcChannelInput,
   type CreateSdlcClawArtifactInput,
@@ -35,6 +29,7 @@ import {
   type MoveSdlcClawArtifactInput,
   type ArchiveSdlcClawArtifactInput,
 } from '@xyne/shared';
+import { UnreadableString, derive } from '@xyne/spec';
 import type { SdlcNavTarget } from '@xyne/shared/sdlc';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { readFacts } from '@/database/readFacts';
@@ -44,9 +39,8 @@ import { convertMarkdownToBlockNote } from '@/services/canvasService';
 import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
-import { syncToYSweet } from '@/utils/ysweetUtils';
-import { commitAndSyncCanvasArtifact, readCanvasMarkdown } from './sdlcCanvasSync';
-import { mutateMarkdownSection } from './markdownSection';
+import { commitThenWriteCanvas, readCanvasMarkdown, writeCanvasThenCommit } from './sdlcCanvasSync';
+import { mutateMarkdownSection } from '@xyne/shared/canvas/markdownSection';
 import { requireSdlcProjectAccess } from './sdlcProjectAccess';
 import {
   isRepositoryInChannel,
@@ -527,10 +521,9 @@ export class SdlcHubService implements SdlcHub {
 
     // No file/line verification: code links are free markdown, so a wrong path or range shows up as a broken link, not an error.
     const content = await convertMarkdownToBlockNote(input.markdown);
-    const artifact = await commitAndSyncCanvasArtifact(
-      () => createArtifactFromClawTx(this, actor, input, content, channelId, folder, projectId, repo, hubKnowledge, trackFolderId, repoIds),
-      syncToYSweet,
-      actor.userId
+    const { artifact } = await commitThenWriteCanvas(
+      () => createArtifactFromClawTx(this, actor, input, channelId, folder, projectId, repo, hubKnowledge, trackFolderId, repoIds),
+      content,
     );
     this.enqueueCanvasIndexing(artifact.canvasId, actor.workspaceId, actor.userId);
     return artifact;
@@ -607,10 +600,8 @@ export class SdlcHubService implements SdlcHub {
     extra: { title?: string | undefined; repoId?: string | undefined; relatedCanvasIds?: string[] | undefined } = {}
   ): Promise<SdlcArtifact> {
     const content = await convertMarkdownToBlockNote(markdown);
-    return commitAndSyncCanvasArtifact(
-      () => writeArtifactContentTx(this, actor, channelId, canvasId, content, extra),
-      syncToYSweet,
-      actor.userId
+    return writeCanvasThenCommit(canvasId, content, async (written) =>
+      (await writeArtifactContentTx(this, actor, channelId, canvasId, written.content, written.baseRev, extra)).artifact,
     );
   }
 
@@ -619,12 +610,18 @@ export class SdlcHubService implements SdlcHub {
     input: EditSdlcClawArtifactSectionInput
   ): Promise<SdlcArtifact> {
     const existing = await this.requireClawArtifact(actor, input.canvasId);
-    const markdown = mutateMarkdownSection({
-      markdown: await readCanvasMarkdown(existing),
-      action: input.action,
-      heading: input.heading,
-      ...(input.action === 'remove_section' ? {} : { sectionMarkdown: input.markdown }),
-    });
+    const current = await readCanvasMarkdown(existing);
+    let markdown: string;
+    try {
+      markdown = mutateMarkdownSection({
+        markdown: current,
+        action: input.action,
+        heading: input.heading,
+        ...(input.action === 'remove_section' ? {} : { sectionMarkdown: input.markdown }),
+      });
+    } catch (error) {
+      throw new AppError((error as Error).message, (error as { status: number }).status);
+    }
     return this.writeArtifactContent(actor, existing.channelId, existing.id, markdown);
   }
 
@@ -792,7 +789,8 @@ export class SdlcHubService implements SdlcHub {
     return { canvasId: input.canvasId, archived: input.archived };
   }
 
-  private async requireClawArtifact(actor: SdlcActor, canvasId: string, generation?: { generationCommit?: string; repoId?: string }) {
+  /** Also the `sdlc=artifact` check (claw-auth section edits). */
+  async requireClawArtifact(actor: SdlcActor, canvasId: string, generation?: { generationCommit?: string; repoId?: string }) {
     const channelId = await this.hubOf('canvas', canvasId);
     if (!channelId) throw new AppError('SDLC artifact not found', 404);
     await this.requireChannelRole(actor, channelId, false);

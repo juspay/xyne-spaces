@@ -7,9 +7,9 @@
  * dropping only what scored low. User and assistant text is never rewritten.
  *
  * Dropping a tool result is safe here in a way it would not be elsewhere:
- * oversized results are already spilled to `.context/tool-results/` and the
- * model is handed the path, so a dropped result is recoverable by reading the
- * file rather than lost.
+ * oversized results are already saved by name at the data plane and the model
+ * is handed the name, so a dropped result is recoverable with saved_result_read
+ * rather than lost.
  *
  * Returns null whenever it cannot do the job, so the caller keeps pi's path.
  */

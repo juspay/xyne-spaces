@@ -43,7 +43,3 @@ export function packSdlcRunMeta(sdlcContext: unknown): Record<string, string> {
 
   return meta;
 }
-
-export function hasSdlcRepositoryMeta(meta: Record<string, string | undefined>): boolean {
-  return Boolean(meta[SDLC_META_KEYS.repositoryId]);
-}

@@ -9,7 +9,7 @@ import type { SealedTranscriptInput } from './callLlmRetry';
 // the segment's metadata, so a citation survives canvas regeneration and the
 // frontend chip can open the transcript at that moment.
 const CITATION_TOKEN_RE = /\[clf-(\d+)\]/g;
-const MAX_CITATION_SNIPPET = 300;
+export const MAX_CITATION_SNIPPET = 300;
 
 export interface CitationSegment {
   n: number;

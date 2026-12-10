@@ -4,11 +4,14 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
-import { getSpacesAuthForUser } from "./spaces-db.js";
+import { resolveSpacesAccess, type SpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { spacesUserIdForClawUser } from "./users-jit.js";
-import { SpacesApiError, spacesFetch } from "../mcp/servers/xyne-spaces-client.js";
+import { SpacesApiError, spacesFetch } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { agentRequestRepository } from "../repositories/index.js";
 import { writeAuditLog } from "./audit.js";
+import { serviceAuthHeaders, serviceSigningConfigured } from "./service-assertion.js";
+import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/shared/crypto/canvasBlob";
+import { decryptCanvasBlob } from "../services/canvasContent.js";
 
 const log = createLogger("sdlc-repository-context");
 
@@ -25,6 +28,8 @@ export interface ResearchRepositoryContext {
   id?: unknown;
 }
 
+export type SdlcSpacesAccess = SpacesAccess;
+
 export type SdlcRepositoryResolution =
   | { ok: true; repository?: SdlcRepositoryContext }
   | { ok: false; status: number; error: string };
@@ -34,12 +39,13 @@ export async function resolveSdlcRepositoryForUser(
   researchContext: ResearchRepositoryContext | null | undefined,
   conversationId: string,
   workspaceId?: string,
+  access: SdlcSpacesAccess = {},
 ): Promise<SdlcRepositoryResolution> {
   if (researchContext?.type !== "repository" || typeof researchContext.id !== "string" || !researchContext.id.trim()) {
     return { ok: true };
   }
 
-  const auth = await getSpacesAuthForUser(userId, "agent-chat", workspaceId);
+  const auth = await resolveSpacesAccess(userId, workspaceId, access, "agent-chat");
   if (!auth) {
     return { ok: false, status: 401, error: "Spaces credentials are required to resolve the SDLC repository" };
   }
@@ -48,7 +54,7 @@ export async function resolveSdlcRepositoryForUser(
     const response = await spacesFetch(
       `/api/sdlc/repositories/${encodeURIComponent(researchContext.id.trim())}/context?conversationId=${encodeURIComponent(conversationId)}`,
       undefined,
-      { ...auth, baseUrl: CONFIG.spacesInternalUrl },
+      auth,
     ) as {
       success?: boolean;
       context?: {
@@ -102,9 +108,10 @@ export async function resolveSdlcHubContextForUser(
   workspaceId?: string,
   threadConversationId?: string,
   onFailure?: (reason: string) => void,
+  access: SdlcSpacesAccess = {},
 ): Promise<Record<string, unknown> | undefined> {
   if (!channelId || !conversationId) return undefined;
-  const auth = await getSpacesAuthForUser(userId, "agent-chat", workspaceId);
+  const auth = await resolveSpacesAccess(userId, workspaceId, access, "agent-chat");
   if (!auth) return undefined;
   try {
     const response = (await spacesFetch(
@@ -113,7 +120,7 @@ export async function resolveSdlcHubContextForUser(
       }`,
       // Runs at the start of every channel run, which the 30 s default would stall.
       { signal: AbortSignal.timeout(5_000) },
-      { ...auth, baseUrl: CONFIG.spacesInternalUrl },
+      auth,
     )) as { context?: Record<string, unknown> | null };
     return response.context ?? undefined;
   } catch (err) {
@@ -128,10 +135,14 @@ export async function resolveSdlcHubContextForUser(
   }
 }
 
-function s2sAuth(): { s2sKey: string; baseUrl: string } | undefined {
-  const s2sKey = process.env["INTERNAL_S2S_KEY"] ?? process.env["XYNE_CLAW_S2S_KEY"] ?? "";
-  return s2sKey ? { s2sKey, baseUrl: CONFIG.spacesInternalUrl } : undefined;
+/** claw-auth calling Spaces' internal SDLC routes as itself (a signed service assertion per request). */
+function spacesServiceAuth(): { serviceSigner: (method: string, path: string) => Record<string, string>; baseUrl: string } | undefined {
+  if (!serviceSigningConfigured()) return undefined;
+  return { serviceSigner: (method, path) => serviceAuthHeaders("xyne-spaces", method, path), baseUrl: CONFIG.spacesInternalUrl };
 }
+
+/** Document: legacy markdown, or a content blob of a keyed canvas. */
+interface HubKnowledgeDocument { title: string; canvasId?: string; workspaceId?: string; markdown?: string; content?: CanvasStoredContent | null }
 
 export interface SdlcHubKnowledge {
   /** Pinned Knowledge Files, in full. */
@@ -143,20 +154,37 @@ export interface SdlcHubKnowledge {
 }
 
 export async function loadSdlcHubKnowledge(channelId: string, userId: string): Promise<SdlcHubKnowledge | undefined> {
-  const auth = s2sAuth();
+  const auth = spacesServiceAuth();
   if (!auth) return undefined;
   const response = (await spacesFetch(
     "/api/internal/sdlc/agent/hub-knowledge",
     // Runs at every SDLC run start, which the 30 s default would stall.
     { method: "POST", body: JSON.stringify({ channelId, actorUserId: userId }), signal: AbortSignal.timeout(5_000) },
     auth,
-  )) as Partial<SdlcHubKnowledge>;
+  )) as Omit<Partial<SdlcHubKnowledge>, "documents"> & { documents?: HubKnowledgeDocument[] };
   return {
-    documents: response.documents ?? [],
+    documents: await openHubDocuments(response.documents ?? []),
     files: response.files ?? [],
     skills: response.skills ?? [],
     ...(typeof response.isHubAdmin === "boolean" ? { isHubAdmin: response.isHubAdmin } : {}),
   };
+}
+
+// TODO(claw-enc): move to the claw encryption service
+async function openHubDocuments(documents: HubKnowledgeDocument[]): Promise<Array<{ title: string; markdown: string }>> {
+  const opened = await Promise.all(
+    documents.map(async (d) => {
+      if (!isEncryptedBlob(d.content)) return { title: d.title, markdown: d.markdown ?? "" };
+      if (!d.canvasId || !d.workspaceId) return null;
+      try {
+        return { title: d.title, markdown: (await decryptCanvasBlob(d.workspaceId, d.canvasId, d.content)).markdown };
+      } catch (err) {
+        log.warn("[sdlc-hub-knowledge] document decrypt failed", { canvasId: d.canvasId, error: errMsg(err) });
+        return null;
+      }
+    }),
+  );
+  return opened.filter((d): d is { title: string; markdown: string } => d !== null);
 }
 
 // Every listed file is a prompt line in every hub run.
@@ -234,7 +262,7 @@ export async function loadHubRunContext(
  * no hub run loads it. A non-admin's skill, or one made outside a hub, stays personal with no request.
  */
 export async function linkSdlcHubSkill(channelId: string, userId: string, skillId: string): Promise<void> {
-  const auth = s2sAuth();
+  const auth = spacesServiceAuth();
   if (!auth) return;
   // Spaces checks hub membership by the Spaces user id. Callers pass it when they have it; a Claw id is converted.
   const actorUserId = await spacesUserIdForClawUser(userId);
@@ -265,15 +293,4 @@ export async function linkSdlcHubSkill(channelId: string, userId: string, skillI
     targetId: skill.id,
     description: `push_to_global request for skill "${skill.name}"`,
   });
-}
-
-/** Tells Spaces an agent got its bot user, so an SDLC hub it was created in adds it right away. */
-export async function notifySdlcAgentRegistered(agentId: string, botUserId: string): Promise<void> {
-  const auth = s2sAuth();
-  if (!auth) return;
-  await spacesFetch(
-    "/api/internal/sdlc/agent/registered",
-    { method: "POST", body: JSON.stringify({ agentId, botUserId }), signal: AbortSignal.timeout(5_000) },
-    auth,
-  );
 }

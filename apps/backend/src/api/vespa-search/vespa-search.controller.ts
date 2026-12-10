@@ -1,7 +1,7 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type Joi from 'joi';
 import type { z } from 'zod';
-import { ContractError, controller, file, stream } from '@/framework/api';
+import { ContractError, controller, file, stream, type Reply } from '@/framework/api';
 import { AppError } from '@/middleware/errorHandler';
 import { checkSearchFilters } from '@/middleware/validation';
 import { searchVespa } from '@/services/vespaSearch';
@@ -58,10 +58,11 @@ export const vespaSearchIntent = controller(api.vespaSearch.intent, async ({ que
 });
 
 /**
- * GET /vespaSearch/schema?schema= : the raw .sd schema as text/plain. A config server failure
- * keeps its plain-text answer with its status (written on the response, as a refusal is JSON).
+ * GET /vespaSearch/schema?schema= (and Claw's /vespaSearch/claw/schema): the raw .sd schema as
+ * text/plain. A config server failure keeps its plain-text answer with its status (written on the
+ * response, as a refusal is JSON).
  */
-export const vespaSchema = controller(api.vespaSearch.schema, async ({ query }, reply) => {
+export async function vespaSchemaFor(query: Record<string, unknown>, reply: Reply) {
   const checked = checkQuery(vespaSchemaQuerySchema, query);
   const result = await fetchVespaSchema(checked.schema as string);
   if (!result.ok) {
@@ -71,4 +72,6 @@ export const vespaSchema = controller(api.vespaSearch.schema, async ({ query }, 
   }
   reply.header('Content-Type', 'text/plain; charset=utf-8');
   return file(Buffer.from(result.text));
-});
+}
+
+export const vespaSchema = controller(api.vespaSearch.schema, async ({ query }, reply) => vespaSchemaFor(query, reply));

@@ -1,4 +1,5 @@
-import { api, DashboardToolCallSchema, type DashboardToolCall, type UnreadableString } from '@xyne/shared';
+import { DashboardToolCallSchema, type DashboardToolCall } from '@xyne/shared';
+import { api, type UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -27,6 +28,7 @@ import { logger } from '@/utils/logger';
 // never applies tool calls, it refetches the dashboard).
 
 const LIST_SCHEMA_PAGE_SIZE = 100;
+const MAX_EXPLORATION_ROWS = 50;
 
 type ClawContext = { userId: string; workspaceId: string };
 type EmitTool = Exclude<DashboardToolCall['tool'], 'suggest_components'>;
@@ -193,6 +195,37 @@ export const getTableSchema = controller(api.dashboard.claw.getTableSchema, { in
     }
   }
   return { text: out.join('\n') };
+});
+
+/**
+ * POST /dashboard/claw/run-query: an exploration query, capped at MAX_EXPLORATION_ROWS rows. A
+ * query that fails is answered in `text` (the model reads it and retries), not refused.
+ */
+export const dashboardRunQuery = controller(api.dashboard.claw.runQuery, { invalidRequest }, async ({ body, user }) => {
+  const ctx = clawContext(user);
+  const { dataSourceId, queryPlan } = body;
+  // QueryExecutor.execute repeats this check; pinning here returns a 404 rather than a
+  // 200 carrying an error string.
+  await requireDataSource(ctx, dataSourceId);
+
+  const plan = { ...queryPlan, dataSourceId, take: MAX_EXPLORATION_ROWS };
+  try {
+    const result = await executeQueryPlan(plan, {
+      workspaceId: ctx.workspaceId,
+      bypassCache: true,
+    });
+    if (result.rowCount === 0) {
+      return { text: 'Query returned 0 rows.' };
+    }
+    return {
+      text: `Returned ${result.rowCount} row(s) (capped at ${MAX_EXPLORATION_ROWS}):\n${JSON.stringify(result.rows, null, 2)}`,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown query error';
+    return {
+      text: `Error executing query: ${message}. Re-check table/column names against get_table_schema and try again.`,
+    };
+  }
 });
 
 /**

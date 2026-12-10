@@ -11,11 +11,11 @@
  *   client_id: 9d1c250a-e61b-44d9-88ed-5944d1962f5e
  */
 
-import { decrypt, encrypt } from "../crypto.js";
 import { errMsg } from "./errors.js";
-import { CONFIG } from "../config.js";
 import { OAuthRefreshBusyError, refreshUnderLock } from "./oauth-refresh-lock.js";
+import { openProviderSecret, type CredentialScope } from "./provider-credential-vault.js";
 import { parseClaudeCred, type ClaudeOAuthBundle } from "./claude-creds.js";
+import { safeFetch } from "./safe-fetch.js";
 
 export const CLAUDE_OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
 export const CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -33,13 +33,10 @@ export class ClaudeAuthError extends Error {
 
 export interface ClaudeCredRow {
   encryptedKey: string | null;
-  iv: string | null;
-  authTag: string | null;
   authType: string | null;
+  /** The key's vault scope (provider-credential-vault.ts). */
+  vaultScope: CredentialScope;
 }
-
-/** Re-encrypted bundle to persist back to the cred row. */
-export type EncryptedCred = { encryptedKey: string; iv: string; authTag: string };
 
 // One in-flight refresh per credential key, so an expiry-storm of concurrent
 // runs triggers exactly one token refresh instead of N.
@@ -50,18 +47,18 @@ const inflight = new Map<string, Promise<string>>();
  *
  * @param credKey  stable dedupe key for this credential (e.g. `user:<id>:claude`).
  * @param cred     the stored credential row (encrypted).
- * @param persist  writes the rotated, re-encrypted bundle back to the row.
+ * @param persist  writes the rotated bundle back to the row (its repository seals it).
  */
 export async function getValidClaudeBearer(
   credKey: string,
   cred: ClaudeCredRow,
-  persist: (enc: EncryptedCred) => Promise<void>,
+  persist: (bundle: string) => Promise<void>,
   reload?: () => Promise<ClaudeCredRow | null>,
 ): Promise<string> {
-  if (!cred.encryptedKey || !cred.iv || !cred.authTag) {
+  if (!cred.encryptedKey) {
     throw new ClaudeAuthError("Claude credential is missing");
   }
-  const bundle = parseClaudeCred(decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey));
+  const bundle = parseClaudeCred(await openProviderSecret(cred.vaultScope, cred.encryptedKey));
 
   // Not an OAuth token, or a legacy/oauth bundle with no refresh token → use
   // as-is (it'll work until it expires; a reconnect upgrades it to refreshable).
@@ -76,14 +73,14 @@ export async function getValidClaudeBearer(
   const refreshToken = bundle.refresh_token;
   const alreadyRefreshed = async (): Promise<string | null> => {
     const row = reload ? await reload().catch(() => null) : null;
-    if (!row?.encryptedKey || !row.iv || !row.authTag) return null;
-    const latest = parseClaudeCred(decrypt(row.encryptedKey, row.iv, row.authTag, CONFIG.encryptionKey));
+    if (!row?.encryptedKey) return null;
+    const latest = parseClaudeCred(await openProviderSecret(row.vaultScope, row.encryptedKey));
     return latest.refresh_token && latest.refresh_token !== refreshToken ? latest.access_token : null;
   };
   const doRefresh = async (): Promise<string> => {
     let res: Response;
     try {
-      res = await fetch(CLAUDE_OAUTH_TOKEN_URL, {
+      res = await safeFetch(CLAUDE_OAUTH_TOKEN_URL, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -108,8 +105,7 @@ export async function getValidClaudeBearer(
       refresh_token: data.refresh_token ?? refreshToken,
       expires_at: Date.now() + (data.expires_in ?? 3600) * 1000 - SKEW_MS,
     };
-    const enc = encrypt(JSON.stringify(next), CONFIG.encryptionKey);
-    await persist({ encryptedKey: enc.ciphertext, iv: enc.iv, authTag: enc.authTag });
+    await persist(JSON.stringify(next));
     return next.access_token;
   };
   const p = refreshUnderLock(credKey, alreadyRefreshed, doRefresh)

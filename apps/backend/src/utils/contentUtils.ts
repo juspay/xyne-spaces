@@ -65,7 +65,7 @@ export function encodeHtmlAttr(value: unknown): string {
 
 // Sanitizes message content for storage (XSS through rehype-raw on the client). In @xyne/shared so
 // the encryption extractor runs the same rules on decrypted content (compose markdownContent).
-import { sanitizeMessageContent } from '@xyne/shared';
+import { sanitizeMessageContent } from '@xyne/transform';
 export { sanitizeMessageContent };
 
 const SCRIPT_CAPABLE_TAGS = new Set([

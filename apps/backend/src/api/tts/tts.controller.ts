@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { ttsLimiter } from '@/middleware/rateLimiters';
 import { synthesizeSpeech } from '@/services/clawAgentService';

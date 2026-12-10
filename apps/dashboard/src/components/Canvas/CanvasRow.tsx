@@ -213,6 +213,7 @@ export const CanvasRow: React.FC<CanvasRowProps> = ({
                 )}
                 onClick={event => event.stopPropagation()}
                 aria-label={`More actions for ${canvas.title || 'Untitled'}`}
+                data-track-label='Canvas actions'
                 data-track-category='CANVAS'
                 data-track-name={trackNames.actionsMenu}
               >

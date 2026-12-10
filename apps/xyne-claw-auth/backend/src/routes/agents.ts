@@ -1,8 +1,12 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
+import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-vault.js";
+import { DataPlaneError } from "../lib/data-plane.js";
+import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
+import { recordServerTools } from "../tool-sync.js";
+import { bearerOf, openProviderSecret, agentCredentialScope } from "../lib/provider-credential-vault.js";
 import { errMsg } from "../lib/errors.js";
-import { notifySdlcAgentRegistered } from "../lib/sdlc-repository-context.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
-import { safeFetch } from "../lib/safe-fetch.js";
+import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
 import {
   extractProviderMessage,
   modelServedBy,
@@ -23,10 +27,8 @@ import { prisma } from "../db.js";
 import { DEFAULT_NEW_AGENT_TOOL_SOURCES, mergeNewAgentToolDefaults } from "../lib/new-agent-tool-defaults.js";
 import { CONFIG } from "../config.js";
 import { encrypt, decrypt } from "../crypto.js";
-import { checkHealth } from "../health.js";
 import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
 import { validateCredentials } from "../validation.js";
-import { fetchAndStoreSigningSecretFromSpacesApi } from "../lib/spaces-app-secret.js";
 import { extractCodexBearer } from "../lib/codex-creds.js";
 import { extractClaudeBearer } from "../lib/claude-creds.js";
 import { resolveClaudeModelsCredential } from "../lib/claude-models-credential.js";
@@ -39,12 +41,13 @@ import {
   getRequesterId,
   getOrgId,
   isClawAdmin,
+  isOrgAdmin,
   requireRequester,
 } from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId, pinUserIdParam } from "../middleware/pin-user-id-param.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
-import { s2sKeyMatches } from "../middleware/require-auth.js";
 import { writeAuditLog } from "../lib/audit.js";
+import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { buildAvailableToolsCatalog } from "./tools.js";
 import { validateAgentModelConfig, validateAwakeningConfig } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
@@ -59,15 +62,13 @@ import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, confli
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
 
 import { createLogger } from "../logger.js";
+import { requestWorkspaceHint } from "../lib/spaces-db.js";
+import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
+import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
 const log = createLogger("agents");
 
 const router = Router();
-
-function decryptStoredToken(stored: string): string | null {
-  const [ciphertext, iv, authTag] = stored.split(":");
-  if (!ciphertext || !iv || !authTag) return null;
-  return decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey);
-}
 
 function logAgentScopedMiss(req: Request, routeName: string, slug: string | undefined, orgId?: string | null): void {
   log.warn(`[${routeName}] agent org-scoped miss slug=${slug ?? "none"} orgId=${orgId ?? getOrgId(req) ?? "none"} userId=${getRequesterId(req) ?? "none"}`);
@@ -253,11 +254,12 @@ async function normalizeGatewayServicesInConfig(config: Record<string, unknown> 
 
 router.post("/generate-prompt", async (req: Request, res: Response) => {
   try {
-    const clawRes = await fetch(`${CONFIG.xyneClawUrl}/generate-prompt`, {
+    const clawUrl = `${CONFIG.xyneClawUrl}/generate-prompt`;
+    const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
+        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
         ...usageHeaders({ userId: getRequesterId(req) }),
       },
       body: JSON.stringify(req.body),
@@ -278,11 +280,12 @@ router.post("/generate-prompt", async (req: Request, res: Response) => {
 
 router.post("/generate-output-format", async (req: Request, res: Response) => {
   try {
-    const clawRes = await fetch(`${CONFIG.xyneClawUrl}/generate-output-format`, {
+    const clawUrl = `${CONFIG.xyneClawUrl}/generate-output-format`;
+    const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
+        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
         ...usageHeaders({ userId: getRequesterId(req) }),
       },
       body: JSON.stringify(req.body),
@@ -344,11 +347,12 @@ router.post("/suggest-tools", async (req: Request, res: Response) => {
       })),
     };
 
-    const clawRes = await fetch(`${CONFIG.xyneClawUrl}/suggest-tools`, {
+    const clawUrl = `${CONFIG.xyneClawUrl}/suggest-tools`;
+    const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
+        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
         ...usageHeaders({ userId: getRequesterId(req) }),
       },
       body: JSON.stringify({ intent, catalog }),
@@ -618,6 +622,20 @@ router.post("/draft-requests/:requestId/decision", asyncHandler(async (req: Requ
   });
 }));
 
+/**
+ * Which of the org's Claw agents are added to the person's current Spaces workspace (the installs
+ * claw-auth recorded when they were added). Must stay above GET /:slug.
+ */
+router.get("/spaces-registrations", asyncHandler(async (req: Request, res: Response) => {
+  const workspaceId = extractWorkspaceId(req as Request<{ slug: string }>);
+  if (!workspaceId) { res.status(401).json({ success: false, error: "Sign in to Spaces first" }); return; }
+  const orgId = getOrgId(req);
+  const rows = orgId
+    ? await prisma.agentSpacesInstall.findMany({ where: { workspaceId, agent: { orgId } }, select: { agentId: true } })
+    : [];
+  res.json({ success: true, data: { agentIds: rows.map((r) => r.agentId) } });
+}));
+
 router.get("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
   // Phase-2: org-scope this un-ACL'd read so agent metadata can't be read
   // across orgs by slug. For S2S callers with no derivable org (Spaces'
@@ -636,7 +654,8 @@ router.get("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Re
 
   const record = agent as unknown as Record<string, unknown>;
   const viewerId = getRequesterId(req);
-  const isS2S = s2sKeyMatches(req.headers["x-s2s-key"]);
+  // A verified service (the runtime loading the agent for a run, Spaces) reads the full agent.
+  const isS2S = callerService(req) !== undefined;
   let canEdit = isS2S;
   if (!canEdit && viewerId) {
     const access = await getAgentEditAccess(viewerId, req.params.slug, getOrgId(req)).catch(() => null);
@@ -779,7 +798,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
     knowledgeBase.length > 0 &&
     requesterId
   ) {
-    const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase);
+    const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, { cookie: req.headers.cookie }, requestWorkspaceHint(req));
     rejectedKb = rejected;
     if (accepted.length > 0) {
       await agentRepository.replaceCollections(agent.id, accepted);
@@ -1059,7 +1078,7 @@ router.put("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
     //     UI sends `knowledgeBase[]` (mirrors skills' replace semantics).
     let rejectedKb: Array<{ collectionId: string; fileId: string | null; reason: string }> = [];
     if (effectiveKbScope === "COLLECTIONS" && knowledgeBase !== undefined && Array.isArray(knowledgeBase) && requesterId) {
-      const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase);
+      const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, { cookie: req.headers.cookie }, requestWorkspaceHint(req));
       rejectedKb = rejected;
       await agentRepository.replaceCollections(existing.id, accepted);
     }
@@ -1201,11 +1220,9 @@ router.post(
 // like agent config routes; no cross-org grants.
 async function postDelegationDmWithCalleeIdentity(args: {
   callee: {
+    id: string;
     slug: string;
     name: string;
-    spacesAppId: string | null;
-    spacesAppToken: string | null;
-    spacesAppUserId: string | null;
   };
   targetUserId: string | null;
   text: string;
@@ -1213,18 +1230,15 @@ async function postDelegationDmWithCalleeIdentity(args: {
 }): Promise<void> {
   const { callee, targetUserId, text, logContext } = args;
   if (!targetUserId) return;
-  if (!callee.spacesAppId || !callee.spacesAppToken || !callee.spacesAppUserId) {
-    log.info(`[agents/delegation] DM skipped ${logContext}: callee agent ${callee.slug} not Spaces-registered`);
-    return;
-  }
-  const token = decryptStoredToken(callee.spacesAppToken);
-  if (!token) {
-    log.warn(`[agents/delegation] DM skipped ${logContext}: invalid app token for callee agent ${callee.slug}`);
-    return;
-  }
   const workspaceId = await getWorkspaceIdForUser(targetUserId, "clone-owner-dm");
   if (!workspaceId) {
     log.warn(`[agents/delegation] DM skipped ${logContext}: no workspaceId for user ${targetUserId}`);
+    return;
+  }
+  const bot: BotRef = { clawAgentId: callee.id, workspaceId };
+  const botAuth = await getAgentBotAuth(bot.clawAgentId, workspaceId);
+  if (!botAuth) {
+    log.info(`[agents/delegation] DM skipped ${logContext}: callee agent ${callee.slug} not added to workspace ${workspaceId}`);
     return;
   }
 
@@ -1234,27 +1248,25 @@ async function postDelegationDmWithCalleeIdentity(args: {
   const dm = (await spacesAppFetch("/channel/openDm", {
     targetUserId: spacesTargetUserId,
     workspaceId,
-  }, token)) as { channelId: string };
+  }, bot)) as { channelId: string };
 
   await spacesAppFetch("/chat/postMessage", {
     channelId: dm.channelId,
     markdownText: text,
-    userId: callee.spacesAppUserId,
+    userId: botAuth.botUserId,
     workspaceId,
     metadata: { contentFormat: "markdown" },
-  }, token);
+  }, bot);
 }
 
 async function notifyOwnerOfDelegationRequestInSpaces(args: {
   caller: { slug: string; name: string; ownerUserId: string | null };
   requestReason?: string | null;
   callee: {
+    id: string;
     slug: string;
     name: string;
     ownerUserId: string | null;
-    spacesAppId: string | null;
-    spacesAppToken: string | null;
-    spacesAppUserId: string | null;
   };
 }): Promise<void> {
   const { caller, callee, requestReason } = args;
@@ -1274,11 +1286,9 @@ async function notifyDelegationRequesterOfDecisionInSpaces(args: {
   grant: { createdByUserId: string | null; status: string };
   caller: { slug: string; name: string };
   callee: {
+    id: string;
     slug: string;
     name: string;
-    spacesAppId: string | null;
-    spacesAppToken: string | null;
-    spacesAppUserId: string | null;
   };
   deciderUserId: string;
 }): Promise<void> {
@@ -1431,7 +1441,7 @@ router.post(
           // Owner display name — the caller-side UI names who must approve.
           owner: { select: { name: true, email: true } },
           spacesAppId: true,
-          spacesAppToken: true,
+         
           spacesAppUserId: true,
         },
       });
@@ -1671,7 +1681,7 @@ router.post(
             }),
             prisma.agent.findUnique({
               where: { id: grant.calleeAgentId },
-              select: { id: true, slug: true, name: true, spacesAppId: true, spacesAppToken: true, spacesAppUserId: true },
+              select: { id: true, slug: true, name: true, spacesAppId: true, spacesAppUserId: true },
             }),
           ]);
           if (!callerAgent || !calleeAgent) return;
@@ -1727,7 +1737,7 @@ router.post(
             }),
             prisma.agent.findUnique({
               where: { id: grant.calleeAgentId },
-              select: { id: true, slug: true, name: true, spacesAppId: true, spacesAppToken: true, spacesAppUserId: true },
+              select: { id: true, slug: true, name: true, spacesAppId: true, spacesAppUserId: true },
             }),
           ]);
           if (!callerAgent || !calleeAgent) return;
@@ -2015,26 +2025,25 @@ function describeCloneError(err: unknown): string {
  * surface, so notification failure must never fail the clone request.
  */
 async function notifyOwnerOfCloneRequestInSpaces(args: {
-  agent: { slug: string; name: string; ownerUserId: string | null; spacesAppId: string | null; spacesAppToken: string | null; spacesAppUserId: string | null };
+  agent: { id: string; slug: string; name: string; ownerUserId: string | null };
   requestId: string;
   requesterName: string;
 }): Promise<void> {
   const { agent, requestId, requesterName } = args;
   if (!agent.ownerUserId) return;
-  if (!agent.spacesAppId || !agent.spacesAppToken || !agent.spacesAppUserId) {
-    log.info(`[agents/clone] owner DM skipped for ${agent.slug}: source agent not Spaces-registered`);
-    return;
-  }
   try {
-    const [ciphertext, iv, authTag] = agent.spacesAppToken.split(":");
-    if (!ciphertext || !iv || !authTag) return;
-    const token = decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey);
     // openDm requires the owner's own workspace. Resolve from the Spaces user
     // row (or the claw SurfaceTenantLink fallback inside getWorkspaceIdForUser);
     // never pin a per-user DM to the deployment-wide default workspace.
     const workspaceId = (await getWorkspaceIdForUser(agent.ownerUserId, "clone-owner-dm")) ?? "";
     if (!workspaceId) {
       log.warn(`[agents/clone] owner DM skipped for ${agent.slug}: no workspaceId for owner ${agent.ownerUserId}`);
+      return;
+    }
+    const bot: BotRef = { clawAgentId: agent.id, workspaceId };
+    const botAuth = await getAgentBotAuth(agent.id, workspaceId);
+    if (!botAuth) {
+      log.info(`[agents/clone] owner DM skipped for ${agent.slug}: source agent not added to workspace ${workspaceId}`);
       return;
     }
 
@@ -2044,7 +2053,7 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
     const dm = (await spacesAppFetch("/channel/openDm", {
       targetUserId: spacesOwnerUserId,
       workspaceId,
-    }, token)) as { channelId: string };
+    }, bot)) as { channelId: string };
 
     const flow = buildCloneApprovalFlow({
       requestId,
@@ -2058,8 +2067,8 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
     await spacesAppFetch("/chat/postMessage", {
       channelId: dm.channelId,
       flow,
-      userId: agent.spacesAppUserId,
-    }, token);
+      userId: botAuth.botUserId,
+    }, bot);
 
     log.info(`[agents/clone] sent clone-approval DM to owner ${agent.ownerUserId} for agent ${agent.slug}`);
   } catch (err) {
@@ -2841,218 +2850,19 @@ function resolveSpacesUserAuth(req: Request): {
   return { ...(explicitWorkspace ? { workspaceId: explicitWorkspace } : {}) };
 }
 
-function extractUserToken(req: Request): string | undefined {
-  return resolveSpacesUserAuth(req).token;
-}
-
-function extractSessionId(req: Request): string | undefined {
-  const header = req.headers["x-session-id"];
-  if (typeof header === "string" && header) return header;
-  return getCookieValue(req, "xyne_session") ?? getCookieValue(req, "user_session_id");
-}
-
 function extractWorkspaceId(req: Request): string | undefined {
   // Derived from the SAME resolution as the bearer token, so the two can never
   // point at different workspaces. See resolveSpacesUserAuth.
   return resolveSpacesUserAuth(req).workspaceId ?? getCookieValue(req, "xyne_last_workspace");
 }
 
-// Spaces' `authenticate` reads the user JWT ONLY from the
-// `xyne_ws_<workspaceId>_token` cookie (workspace from `x-workspace-id`) and
-// never reads Authorization, so without that cookie every /api/app-management/* call
-// here is a 401 TOKEN_MISSING. The Bearer header, `xyne_session` and
-// `xyne_last_workspace` stay for Spaces routes that still read them.
-export function spacesUserAuthHeaders(
-  userToken: string,
-  sessionId: string | undefined,
-  workspaceId: string | undefined,
-): Record<string, string> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${userToken}` };
-  if (sessionId) headers["x-session-id"] = sessionId;
-  if (workspaceId) headers["x-workspace-id"] = workspaceId;
-  const cookieParts: string[] = [];
-  if (sessionId) cookieParts.push(`xyne_session=${sessionId}`);
-  if (workspaceId) {
-    cookieParts.push(`xyne_last_workspace=${workspaceId}`);
-    cookieParts.push(`xyne_ws_${workspaceId}_token=${userToken}`);
-  }
-  if (cookieParts.length > 0) headers["Cookie"] = cookieParts.join("; ");
-  return headers;
-}
+// ── Add the agent to a Spaces workspace (one step) ───────────────────
 
-// ── Step-by-step Spaces App registration (3 separate buttons) ────────
-
-router.post("/:slug/create-app", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
-  try {
-    const userToken = extractUserToken(req);
-    if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
-
-    const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
-    if (!agent) { logAgentScopedMiss(req, "agents/create-app", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
-    if (agent.spacesAppId) { res.status(400).json({ success: false, error: "Agent already has a Spaces App" }); return; }
-
-    const spacesUrl = CONFIG.spacesInternalUrl;
-    const sessionId = extractSessionId(req);
-    const workspaceId = extractWorkspaceId(req);
-    const createRes = await fetch(`${spacesUrl}/api/app-management/create`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...spacesUserAuthHeaders(userToken, sessionId, workspaceId) },
-      body: JSON.stringify({ name: agent.name, description: agent.description }),
-    });
-
-    if (!createRes.ok) {
-      const text = await createRes.text().catch(() => "");
-      // ORG_REQUIRED from Spaces means it could not resolve an org for
-      // `req.user.workspaceId` — which, when the workspace itself is healthy,
-      // means the principal it resolved is not the one we think we sent. Say so
-      // here: chasing this from the Spaces-side message alone leads through the
-      // workspace, its orgId and the org mapping, all of which look fine.
-      if (text.includes("ORG_REQUIRED")) {
-        const auth = resolveSpacesUserAuth(req);
-        log.warn(
-          `[agents] create-app ORG_REQUIRED slug=${req.params.slug} ` +
-          `forwardedSub=${auth.sub ?? "unknown"} forwardedWorkspace=${auth.workspaceId ?? "none"} ` +
-          `sessionId=${sessionId ? "present" : "MISSING"}`,
-        );
-        res.status(400).json({
-          success: false,
-          error:
-            `Spaces could not resolve an organization for workspace ${auth.workspaceId ?? "(none sent)"}. ` +
-            `This usually means the workspace token and the login session belong to different Spaces users. ` +
-            `Switch to the workspace you normally work in and retry.`,
-        });
-        return;
-      }
-      res.status(createRes.status).json({ success: false, error: `Spaces: ${text.slice(0, 300)}` });
-      return;
-    }
-
-    const body = (await createRes.json()) as { id?: string };
-    if (!body.id) { res.status(500).json({ success: false, error: "Spaces did not return app ID" }); return; }
-
-    await agentRepository.update(req.params.slug, agent.orgId, { spacesAppId: body.id });
-
-    log.info(`[agents] Created Spaces App ${body.id} for ${req.params.slug}`);
-    res.json({ success: true, data: { spacesAppId: body.id } });
-  } catch (err) {
-    log.error("[agents] create-app error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
-  }
-});
-
-router.post("/:slug/install-app", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
-  try {
-    const userToken = extractUserToken(req);
-    if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
-
-    const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
-    if (!agent) { logAgentScopedMiss(req, "agents/install-app", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
-    if (!agent.spacesAppId) { res.status(400).json({ success: false, error: "Create app first" }); return; }
-    if (agent.spacesAppToken) { res.status(400).json({ success: false, error: "App already installed" }); return; }
-
-    const spacesUrl = CONFIG.spacesInternalUrl;
-    const sessionId = extractSessionId(req);
-    const workspaceId = extractWorkspaceId(req);
-    const installRes = await fetch(`${spacesUrl}/api/app-management/install/${agent.spacesAppId}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...spacesUserAuthHeaders(userToken, sessionId, workspaceId) },
-    });
-
-    if (!installRes.ok) {
-      const text = await installRes.text().catch(() => "");
-      res.status(installRes.status).json({ success: false, error: `Spaces: ${text.slice(0, 300)}` });
-      return;
-    }
-
-    const body = (await installRes.json()) as { jwtToken?: string };
-    if (!body.jwtToken) { res.status(500).json({ success: false, error: "Spaces did not return JWT token" }); return; }
-
-    // Decode JWT to extract appUserId
-    let appUserId: string | null = null;
-    const jwtParts = body.jwtToken.split(".");
-    if (jwtParts[1]) {
-      try {
-        const decoded = JSON.parse(Buffer.from(jwtParts[1], "base64url").toString()) as { userId?: string };
-        appUserId = decoded.userId ?? null;
-      } catch { /* ignore */ }
-    }
-
-    const encToken = encrypt(body.jwtToken, CONFIG.encryptionKey);
-    await agentRepository.update(req.params.slug, agent.orgId, {
-      spacesAppUserId: appUserId,
-      spacesAppToken: `${encToken.ciphertext}:${encToken.iv}:${encToken.authTag}`,
-    });
-
-    log.info(`[agents] Installed Spaces App ${agent.spacesAppId} for ${req.params.slug} (botUser=${appUserId})`);
-    // The hub's Agents page also promotes on read, so a failed notice only delays the join.
-    if (appUserId) {
-      notifySdlcAgentRegistered(agent.id, appUserId).catch((err) =>
-        log.warn(`[agents] install-app: SDLC hub notice failed for ${req.params.slug} — ${errMsg(err)}`),
-      );
-    }
-    res.json({ success: true, data: { spacesAppUserId: appUserId } });
-  } catch (err) {
-    log.error("[agents] install-app error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
-  }
-});
-
-router.post("/:slug/configure-webhook", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
-  try {
-    const userToken = extractUserToken(req);
-    if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
-
-    const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
-    if (!agent) { logAgentScopedMiss(req, "agents/configure-webhook", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
-    if (!agent.spacesAppId) { res.status(400).json({ success: false, error: "Create app first" }); return; }
-
-    const spacesUrl = CONFIG.spacesInternalUrl;
-    const sessionId = extractSessionId(req);
-    const workspaceId = extractWorkspaceId(req);
-    const webhookUrl = `${CONFIG.selfUrl}/claw/api/v1/webhook/app/${agent.spacesAppId}`;
-
-    const configRes = await fetch(`${spacesUrl}/api/app-management/configureWebhook/${agent.spacesAppId}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...spacesUserAuthHeaders(userToken, sessionId, workspaceId) },
-      body: JSON.stringify({ webhookUrl }),
-    });
-
-    if (!configRes.ok) {
-      const text = await configRes.text().catch(() => "");
-      res.status(configRes.status).json({ success: false, error: `Spaces: ${text.slice(0, 300)}` });
-      return;
-    }
-
-    log.info(`[agents] Configured webhook for ${req.params.slug}: ${webhookUrl}`);
-
-    // Fetch + persist the per-app signingSecret so verify-spaces-signature can
-    // HMAC-check inbound webhook bodies. Best-effort — if Spaces is reachable
-    // for configureWebhook (just succeeded above) it's almost certainly
-    // reachable for signing-secret too. On failure we log and leave the
-    // signature column null; fail-closed verification rejects this agent's
-    // webhooks until a future call (or the backfill script) succeeds.
-    await fetchAndStoreSigningSecretFromSpacesApi({
-      agentId: agent.id,
-      spacesAppId: agent.spacesAppId,
-      userAuthHeaders: spacesUserAuthHeaders(userToken, sessionId, workspaceId),
-    }).catch((err) => {
-      log.warn(`[agents] signing-secret fetch swallowed for ${req.params.slug}: ${errMsg(err)}`);
-      return false;
-    });
-
-    res.json({ success: true, data: { webhookUrl } });
-  } catch (err) {
-    log.error("[agents] configure-webhook error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
-  }
-});
-
-// Full app-permission set a Claw agent bot needs to operate against Spaces'
-// /api/apps/* routes (mirrors the `requirePermission(...)` gates: chat:write
-// for posting results/progress, channels/users/usergroups reads for resolving
-// mentions, tickets + files + im + email for the spaces tools). Granted as ONE
-// set so every spaces tool works; tighten per-agent later if needed.
-const CLAW_APP_PERMISSIONS = [
+// Scopes an agent asks for when it is added to a workspace: what its bot needs
+// on the bot API (post, cards, DMs, files, tickets) plus what its tools need
+// when acting for a user (each user's own permissions still apply). Spaces drops
+// any it doesn't know. A workspace admin approves them by adding the agent.
+const CLAW_AGENT_SCOPES = [
   "chat:write",
   "channels:read",
   "users:read",
@@ -3063,109 +2873,135 @@ const CLAW_APP_PERMISSIONS = [
   "files:write",
   "im:write",
   "email:read",
+  "email:write",
+  "search:read",
+  "kb:read",
+  "kb:write",
+  "canvas:read",
+  "canvas:write",
+  "workflows:read",
+  "automations:read",
+  "automations:write",
+  "sdlc:read",
+  "sdlc:write",
+  "activity:read",
 ];
 
-// Final registration step: grant the bot its app permissions and re-install so
-// they take effect. Spaces loads an app's permissions per-request from
-// installed_app_permissions (NOT from the JWT), and a post-install setPermissions
-// lands as UNAPPROVED until the app is re-installed — so we must setPermissions
-// THEN install (the existing-installation branch re-approves + re-issues the JWT).
-// Without this the bot 403s with `missing_permission required:chat:write granted:[]`
-// the moment it tries to post a result back to the thread.
-router.post("/:slug/grant-permissions", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+const SPACES_APP_MANAGEMENT_PATH = "/api/app-management";
+
+/** Spaces call as the signed-in person (their Spaces session cookie), with the workspace hint. */
+function spacesSessionHeaders(req: Request<{ slug: string }>): Record<string, string> | null {
+  const cookie = req.headers.cookie;
+  if (!cookie) return null;
+  const workspaceId = extractWorkspaceId(req);
+  return { Cookie: cookie, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) };
+}
+
+async function spacesErrorText(r: globalThis.Response): Promise<string> {
+  const text = await r.text().catch(() => "");
   try {
-    const userToken = extractUserToken(req);
-    if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
+    const j = JSON.parse(text) as { error?: string; message?: string };
+    return (j.error ?? j.message ?? text).slice(0, 300);
+  } catch {
+    return text.slice(0, 300);
+  }
+}
+
+/** The bot user an app install's JWT names (its `userId` claim), read without verifying. */
+function installedBotUserId(jwtToken: string | undefined): string | null {
+  const payload = jwtToken?.split(".")[1];
+  if (!payload) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { userId?: unknown };
+    return typeof claims.userId === "string" && claims.userId ? claims.userId : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One app-management call as the signed-in person; throws SpacesAgentError with Spaces' answer. */
+async function appManagementCall<T>(session: Record<string, string>, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  const r = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}${path}`, {
+    method,
+    headers: { ...session, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!r.ok) {
+    const error = r.status === 403 ? "Only a Spaces workspace admin can add an agent" : `Spaces: ${await spacesErrorText(r)}`;
+    throw new SpacesAgentError(error, r.status === 401 || r.status === 403 ? r.status : 502);
+  }
+  return (await r.json().catch(() => ({}))) as T;
+}
+
+/**
+ * Add this agent to the person's current Spaces workspace with the normal app routes: create the
+ * agent's app once, set its scopes (those Spaces knows), install it. Spaces' install asks claw-auth
+ * whether the app is one of its agents (agents-internal by-spaces-app) and makes the bot AGENT.
+ * Claw checks the person owns or administers the agent (requireAgentOwnerOrAdmin); Spaces checks
+ * their app rights. Safe to repeat: a second install re-syncs the scopes.
+ */
+router.post("/:slug/register-in-spaces", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+  try {
+    const session = spacesSessionHeaders(req);
+    const workspaceId = extractWorkspaceId(req);
+    if (!session || !workspaceId) { res.status(401).json({ success: false, error: "Sign in to Spaces first" }); return; }
 
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
-    if (!agent) { logAgentScopedMiss(req, "agents/grant-permissions", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
-    if (!agent.spacesAppId) { res.status(400).json({ success: false, error: "Create app first" }); return; }
+    if (!agent) { logAgentScopedMiss(req, "agents/register-in-spaces", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
 
-    const spacesUrl = CONFIG.spacesInternalUrl;
-    const sessionId = extractSessionId(req);
-    const workspaceId = extractWorkspaceId(req);
-    const headers = { "Content-Type": "application/json", ...spacesUserAuthHeaders(userToken, sessionId, workspaceId) };
-
-    // 1. Grant the bot its permissions. The set of AVAILABLE permissions is
-    //    environment-specific — the Spaces `availableAppPermission` registry may
-    //    be only partially seeded (e.g. local has 5 of the 10). setPermissions
-    //    400s with "Unknown permissions: …" if we send a scope the registry
-    //    doesn't know, so fetch the registry and grant only the intersection of
-    //    what we want and what exists. Robust across local / staging / prod.
-    let grantScopes = CLAW_APP_PERMISSIONS;
-    try {
-      const availRes = await fetch(`${spacesUrl}/api/app-management/permissions`, { method: "GET", headers });
-      if (availRes.ok) {
-        const availBody = (await availRes.json()) as { permissions?: Array<{ name?: string; type?: string }> };
-        const available = new Set(
-          (availBody.permissions ?? [])
-            .filter((p) => p?.name && p?.type)
-            .map((p) => `${p.name}:${String(p.type).toLowerCase()}`),
-        );
-        if (available.size > 0) {
-          grantScopes = CLAW_APP_PERMISSIONS.filter((s) => available.has(s));
-        }
-      }
-    } catch (err) {
-      log.warn(`[agents] grant-permissions: registry fetch failed for ${req.params.slug}; using full desired set — ${errMsg(err)}`);
+    // The agent's Spaces app: one per agent, installed in each workspace it's added to.
+    let appId = agent.spacesAppId;
+    if (!appId) {
+      const app = await appManagementCall<{ id?: string }>(session, "POST", "/create", { name: agent.name || agent.slug, description: "Claw agent" });
+      if (!app.id) { res.status(502).json({ success: false, error: "Spaces did not return the app" }); return; }
+      appId = app.id;
+      await prisma.agent.update({ where: { id: agent.id }, data: { spacesAppId: appId } });
     }
-    if (grantScopes.length === 0) {
-      res.status(400).json({ success: false, error: "No grantable permissions — the Spaces permission registry has none of the bot's scopes." });
+
+    const known = await appManagementCall<{ permissions?: Array<{ name?: string; type?: string }> }>(session, "GET", "/permissions");
+    const knownScopes = new Set((known.permissions ?? []).map((p) => `${p.name}:${p.type}`.toLowerCase()));
+    const granted = CLAW_AGENT_SCOPES.filter((x) => knownScopes.has(x));
+    const skipped = CLAW_AGENT_SCOPES.filter((x) => !knownScopes.has(x));
+    await appManagementCall(session, "POST", `/permissions/${encodeURIComponent(appId)}`, { permissions: granted });
+    // The install's JWT names the bot it made; Spaces refuses that JWT itself for an AGENT bot
+    // (agents get 10-minute tokens), so it is read for the bot id and dropped.
+    const installed = await appManagementCall<{ jwtToken?: string }>(session, "POST", `/install/${encodeURIComponent(appId)}`);
+    const botUserId = installedBotUserId(installed.jwtToken);
+    if (!botUserId) { res.status(502).json({ success: false, error: "Spaces did not return the agent's bot" }); return; }
+    const install = { appId, workspaceId, botUserId };
+    await recordAgentInstall(agent.id, install);
+    // The app token proves Spaces made this bot an AGENT install here (a 404 forgets the row).
+    if (!(await getSpacesAuthForAgent({ clawAgentId: agent.id, workspaceId }))) {
+      res.status(502).json({ success: false, error: "Spaces installed the app but not as a Claw agent" });
       return;
     }
-
-    // Replace the app's permission set with the grantable scopes.
-    const permRes = await fetch(`${spacesUrl}/api/app-management/permissions/${agent.spacesAppId}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ permissions: grantScopes }),
-    });
-    if (!permRes.ok) {
-      const text = await permRes.text().catch(() => "");
-      res.status(permRes.status).json({ success: false, error: `Spaces (setPermissions): ${text.slice(0, 300)}` });
-      return;
-    }
-
-    // 2. Re-install to APPROVE the just-granted permissions + re-issue the JWT.
-    const installRes = await fetch(`${spacesUrl}/api/app-management/install/${agent.spacesAppId}`, {
-      method: "POST",
-      headers,
-    });
-    if (!installRes.ok) {
-      const text = await installRes.text().catch(() => "");
-      res.status(installRes.status).json({ success: false, error: `Spaces (reinstall): ${text.slice(0, 300)}` });
-      return;
-    }
-
-    // 3. Persist the refreshed token (re-signed with the same secret). Permissions
-    //    are read from the DB per request, but re-storing keeps the bot token fresh
-    //    and mirrors install-app's persistence.
-    const body = (await installRes.json()) as { jwtToken?: string };
-    if (body.jwtToken) {
-      let appUserId: string | null = agent.spacesAppUserId ?? null;
-      const jwtParts = body.jwtToken.split(".");
-      if (jwtParts[1]) {
-        try {
-          const decoded = JSON.parse(Buffer.from(jwtParts[1], "base64url").toString()) as { userId?: string };
-          appUserId = decoded.userId ?? appUserId;
-        } catch { /* keep prior appUserId */ }
-      }
-      const encToken = encrypt(body.jwtToken, CONFIG.encryptionKey);
-      await agentRepository.update(req.params.slug, agent.orgId, {
-        spacesAppToken: `${encToken.ciphertext}:${encToken.iv}:${encToken.authTag}`,
-        ...(appUserId ? { spacesAppUserId: appUserId } : {}),
-      });
-    }
-
-    log.info(`[agents] Granted ${grantScopes.length} permissions (${grantScopes.join(", ")}) + reinstalled ${agent.spacesAppId} for ${req.params.slug}`);
-    res.json({ success: true, data: { permissions: grantScopes } });
+    log.info(
+      `[agents] ${req.params.slug} added to Spaces workspace ${workspaceId} app=${appId} granted=${granted.length} skipped=${skipped.join(",") || "none"}`,
+    );
+    res.json({ success: true, data: { appId, workspaceId, botUserId: install.botUserId, granted, skipped } });
   } catch (err) {
-    log.error("[agents] grant-permissions error:", err);
+    if (err instanceof SpacesAgentError) { res.status(err.status).json({ success: false, error: err.message }); return; }
+    log.error("[agents] register-in-spaces error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
 });
 
-// ── Upload bot picture (proxies to spaces /api/app-management/upload-picture/:appId) ──────────
+/** Is this agent added to the person's current Spaces workspace? */
+router.get("/:slug/spaces-registration", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+  try {
+    const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
+    if (!agent) { res.status(404).json({ success: false, error: "Agent not found" }); return; }
+    const workspaceId = extractWorkspaceId(req);
+    const install = workspaceId ? await findAgentInstall(agent.id, workspaceId) : (await findAgentInstalls(agent.id))[0] ?? null;
+    res.json({ success: true, data: { registered: !!install, workspaceId: install?.workspaceId ?? workspaceId ?? null } });
+  } catch (err) {
+    log.error("[agents] spaces-registration error:", err);
+    res.status(500).json({ success: false, error: "Internal server error" });
+  }
+});
+
+// ── Agent bot picture (the agent's bot user in this workspace) ──────────
 const pictureUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
@@ -3177,38 +3013,37 @@ router.post(
   pictureUpload.single("picture") as unknown as RequestHandler<{ slug: string }>,
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
-      const userToken = extractUserToken(req);
-      if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
+      const session = spacesSessionHeaders(req);
+      if (!session) { res.status(401).json({ success: false, error: "Sign in to Spaces first" }); return; }
 
       const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
       if (!agent) { logAgentScopedMiss(req, "agents/upload-picture", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
-      if (!agent.spacesAppId) { res.status(400).json({ success: false, error: "Create app first" }); return; }
 
       const file = req.file;
       if (!file) { res.status(400).json({ success: false, error: "picture file is required" }); return; }
 
-      const form = new FormData();
-      const blob = new Blob([new Uint8Array(file.buffer)], { type: file.mimetype });
-      form.append("picture", blob, file.originalname);
-
-      const spacesUrl = CONFIG.spacesInternalUrl;
-      const sessionId = extractSessionId(req);
       const workspaceId = extractWorkspaceId(req);
-      const uploadRes = await fetch(`${spacesUrl}/api/app-management/upload-picture/${agent.spacesAppId}`, {
-        method: "POST",
-        headers: spacesUserAuthHeaders(userToken, sessionId, workspaceId),
-        body: form,
-      });
-
-      if (!uploadRes.ok) {
-        const text = await uploadRes.text().catch(() => "");
-        res.status(uploadRes.status).json({ success: false, error: `Spaces: ${text.slice(0, 300)}` });
+      const install = workspaceId ? await findAgentInstall(agent.id, workspaceId) : (await findAgentInstalls(agent.id))[0] ?? null;
+      if (!install) {
+        res.status(400).json({ success: false, error: "Add the agent to this Spaces workspace first" });
         return;
       }
 
-      const body = await uploadRes.json().catch(() => ({})) as { pictureUrl?: string };
-      log.info(`[agents] Uploaded picture for ${req.params.slug}`);
-      res.json({ success: true, data: body });
+      const form = new FormData();
+      form.append("picture", new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname);
+      const uploadRes = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}/upload-picture/${encodeURIComponent(install.appId)}`, {
+        method: "POST",
+        headers: session,
+        body: form,
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!uploadRes.ok) {
+        res.status(uploadRes.status).json({ success: false, error: `Spaces: ${await spacesErrorText(uploadRes)}` });
+        return;
+      }
+      const body = (await uploadRes.json().catch(() => ({}))) as { picture?: string };
+      log.info(`[agents] Uploaded picture for ${req.params.slug} app=${install.appId}`);
+      res.json({ success: true, data: { picture: body.picture } });
     } catch (err) {
       log.error("[agents] upload-picture error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
@@ -3368,7 +3203,7 @@ export async function fetchAnthropicModels(apiKey: string, baseUrl?: string, aut
 
 router.post("/:slug/user-config/:userId/github-login", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
-    const ghRes = await fetch(GITHUB_DEVICE_CODE_URL, {
+    const ghRes = await safeFetch(GITHUB_DEVICE_CODE_URL, {
       method: "POST",
       headers: { Accept: "application/json" },
       body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, scope: "read:user" }),
@@ -3424,7 +3259,7 @@ router.post("/:slug/user-config/:userId/github-poll", pinUserIdParam, async (req
 
     const { device_code } = JSON.parse(raw) as { device_code: string; interval: number };
 
-    const ghRes = await fetch(GITHUB_ACCESS_TOKEN_URL, {
+    const ghRes = await safeFetch(GITHUB_ACCESS_TOKEN_URL, {
       method: "POST",
       headers: { Accept: "application/json" },
       body: new URLSearchParams({
@@ -3442,18 +3277,14 @@ router.post("/:slug/user-config/:userId/github-poll", pinUserIdParam, async (req
 
     if (data.access_token) {
       // Success — encrypt and store the token at user-level
-      const encrypted = encrypt(data.access_token, CONFIG.encryptionKey);
 
       // Credential + config rows key on Claw's canonical id; the URL param is
       // pinned to the caller but may carry their raw Spaces alias.
       const canonicalUserId = await resolveCanonicalUserIdOrSelf(req.params.userId);
       await userProviderCredentialsRepository.upsert(canonicalUserId, "copilot", {
-        encryptedKey: encrypted.ciphertext,
-        iv: encrypted.iv,
-        authTag: encrypted.authTag,
         model: "gpt-4o",
         baseUrl: "https://api.githubcopilot.com",
-      });
+      }, data.access_token);
       // Also flip this agent's provider to copilot
       const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
       if (!agent) { logAgentScopedMiss(req, "agents/copilot-login-poll", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
@@ -3504,6 +3335,8 @@ router.post("/:slug/user-config/:userId/claude-models", pinUserIdParam, async (r
       return;
     }
 
+    // Never send the key to an endpoint the org's admins have not approved (lib/llm-endpoints.ts).
+    await assertLlmEndpointUsable(getOrgId(req) ?? "", "claude", cred.baseUrl, cred.authType);
     const models = await fetchAnthropicModels(cred.apiKey, cred.baseUrl, cred.authType);
     res.json({ success: true, data: models });
   } catch (err) {
@@ -3712,7 +3545,10 @@ router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async
       return;
     }
 
-    const { ciphertext, iv, authTag } = encrypt(JSON.stringify(credentials), CONFIG.encryptionKey);
+    const sealed = await sealMcpCredentials(
+      { kind: "agent", agentId: agent.id, mcpServerId: server.id, slug: instanceSlug },
+      credentials as Record<string, unknown>,
+    );
     const cleanDisplayName = typeof displayName === "string" && displayName.trim().length > 0
       ? displayName.trim()
       : null;
@@ -3724,15 +3560,11 @@ router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async
         mcpServerId: server.id,
         slug: instanceSlug,
         displayName: cleanDisplayName,
-        encryptedCreds: ciphertext,
-        iv,
-        authTag,
+        ...sealed,
         ...(requesterId ? { createdByUserId: requesterId } : {}),
       },
       update: {
-        encryptedCreds: ciphertext,
-        iv,
-        authTag,
+        ...sealed,
         // Only overwrite displayName when caller explicitly sent one.
         // Stops a creds-only update from blowing away a previously-set label.
         ...(cleanDisplayName !== null ? { displayName: cleanDisplayName } : {}),
@@ -3802,106 +3634,111 @@ router.delete(
   },
 );
 
-// Health-check a single agent-pinned MCP instance. Mirrors the global
-// connection health route (routes/connections.ts) but loads credentials
-// from agentMcpConnection instead of userMcpConnection, so an agent owner
-// can see whether a pinned token (e.g. an expired Grafana token) is
-// actually reachable. The agent MCP tab previously showed a hardcoded
-// "connected" badge that never reflected reality.
+// Health check and tool list on a single agent-pinned MCP instance. Mirror
+// the user connection routes (routes/connections.ts): the data plane runs
+// them under the requesting person's device signature (header
+// x-claw-device-signature) over { op: "connection", server,
+// owner: "agent:<slug>:<instance>", action: "health" | "list" }. These routes
+// vouch that the person may use the row (agent owner, contributor or admin);
+// claw-auth never opens it.
 //
-// The first arg to checkHealth() is used purely as an MCP session-cache
-// key. We pass a synthetic `agent:<agentId>:<slug>` id (NEVER a real
+// The session key is a synthetic `agent:<agentId>:<slug>` id (NEVER a real
 // userId) so probing an agent connection cannot evict or rebuild the
-// requesting user's own GLOBAL MCP session for the same server type.
+// requesting user's own MCP session for the same server type.
+
+/**
+ * The agent's stored connection for the route's server type and instance, with the requester
+ * and their device signature. Sends the error response and returns null when any is missing.
+ */
+async function agentStoredConnectionFor(
+  req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>,
+  res: Response,
+): Promise<{ requesterId: string; deviceSignature: string; connection: StoredConnection } | null> {
+  const agent = req.agentContext!.agent;
+  const { mcpServerType, instanceSlug } = req.params;
+  if (!isValidSlug(instanceSlug)) {
+    res.status(400).json({ success: false, error: "Invalid instance slug" });
+    return null;
+  }
+  const requesterId = getRequesterId(req);
+  if (!requesterId) {
+    res.status(401).json({ success: false, error: "Authenticated user is required" });
+    return null;
+  }
+  const deviceSignature = deviceSignatureOf(req.headers);
+  if (!deviceSignature) {
+    res.status(403).json({ success: false, error: "device-signature-required" });
+    return null;
+  }
+  const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+  if (!server) {
+    res.status(404).json({ success: false, error: `Unknown mcpServerType: ${mcpServerType}` });
+    return null;
+  }
+  const row = await prisma.agentMcpConnection.findUnique({
+    where: { agentId_mcpServerId_slug: { agentId: agent.id, mcpServerId: server.id, slug: instanceSlug } },
+  });
+  const sealed = row
+    ? await sealedMcpCredential({ kind: "agent", agentId: agent.id, mcpServerId: server.id, slug: instanceSlug }, row)
+    : null;
+  if (!sealed) {
+    res.status(404).json({ success: false, error: "Connection not found" });
+    return null;
+  }
+  return {
+    requesterId,
+    deviceSignature,
+    connection: {
+      sessionUserId: `agent:${agent.id}:${instanceSlug}`,
+      serverType: server.type,
+      sealed,
+      owner: `agent:${agent.slug}:${instanceSlug}`,
+      instance: instanceSlug,
+    },
+  };
+}
+
+/** The data plane refused (its reason, so the browser signs again) or failed (500). */
+function sendAgentConnectionFailure(res: Response, err: unknown, label: string): void {
+  if (err instanceof DataPlaneError && err.status < 500) {
+    res.status(err.status).json({ success: false, error: err.reason ?? "refused" });
+    return;
+  }
+  log.error(`[agents] agent mcp ${label} error:`, err);
+  res.status(500).json({ success: false, error: "Internal server error" });
+}
+
 router.get(
   "/:slug/mcp/connections/:mcpServerType/:instanceSlug/health",
   requireAgentOwnerContributorOrAdmin,
   async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
     try {
-      const agent = req.agentContext!.agent;
-      const { mcpServerType, instanceSlug } = req.params;
-      if (!isValidSlug(instanceSlug)) {
-        res.status(400).json({ success: false, error: "Invalid instance slug" });
-        return;
-      }
-      const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
-      if (!server) {
-        res.status(404).json({ success: false, error: `Unknown mcpServerType: ${mcpServerType}` });
-        return;
-      }
-      const connection = await prisma.agentMcpConnection.findUnique({
-        where: { agentId_mcpServerId_slug: { agentId: agent.id, mcpServerId: server.id, slug: instanceSlug } },
-      });
-      if (!connection) {
-        res.status(404).json({ success: false, error: "Connection not found" });
-        return;
-      }
-
-      const decrypted = decrypt(connection.encryptedCreds, connection.iv, connection.authTag, CONFIG.encryptionKey);
-      const credentials = JSON.parse(decrypted) as Record<string, unknown>;
-
-      // Isolated session key - never a real userId (see note above).
-      const healthSessionId = `agent:${agent.id}:${instanceSlug}`;
-
-      // Google / Microsoft are OAuth-token connectors, not MCP adapters -
-      // check them directly, mirroring the global connection health route.
-      if (server.type === "google") {
-        const start = Date.now();
-        const token = (credentials as { accessToken?: string }).accessToken;
-        if (!token) {
-          res.json({ success: true, data: { healthy: false, message: "No access token stored", latencyMs: 0 } });
-          return;
-        }
-        try {
-          const gRes = await fetch("https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=" + encodeURIComponent(token));
-          const latencyMs = Date.now() - start;
-          if (gRes.ok) {
-            const info = (await gRes.json()) as { email?: string; expires_in?: number };
-            res.json({ success: true, data: { healthy: true, message: `Connected as ${info.email ?? "unknown"} (expires in ${info.expires_in ?? "?"}s)`, latencyMs } });
-          } else {
-            const refreshToken = (credentials as { refreshToken?: string }).refreshToken;
-            res.json({ success: true, data: refreshToken
-              ? { healthy: true, message: "Token expired but refresh token available - will auto-refresh on next use", latencyMs }
-              : { healthy: false, message: "Token expired and no refresh token", latencyMs } });
-          }
-        } catch (err) {
-          res.json({ success: true, data: { healthy: false, message: err instanceof Error ? err.message : "Health check failed", latencyMs: Date.now() - start } });
-        }
-        return;
-      }
-
-      if (server.type === "microsoft") {
-        const start = Date.now();
-        const token = (credentials as { accessToken?: string }).accessToken;
-        if (!token) {
-          res.json({ success: true, data: { healthy: false, message: "No access token stored", latencyMs: 0 } });
-          return;
-        }
-        try {
-          const msRes = await fetch("https://graph.microsoft.com/v1.0/me", { headers: { Authorization: `Bearer ${token}` } });
-          const latencyMs = Date.now() - start;
-          if (msRes.ok) {
-            const info = (await msRes.json()) as { displayName?: string; mail?: string };
-            res.json({ success: true, data: { healthy: true, message: `Connected as ${info.displayName ?? info.mail ?? "unknown"}`, latencyMs } });
-          } else if (msRes.status === 401) {
-            const refreshToken = (credentials as { refreshToken?: string }).refreshToken;
-            res.json({ success: true, data: refreshToken
-              ? { healthy: true, message: "Token expired but refresh token available - will auto-refresh on next use", latencyMs }
-              : { healthy: false, message: "Token expired and no refresh token", latencyMs } });
-          } else {
-            res.json({ success: true, data: { healthy: false, message: `Health check failed (HTTP ${msRes.status})`, latencyMs } });
-          }
-        } catch (err) {
-          res.json({ success: true, data: { healthy: false, message: err instanceof Error ? err.message : "Health check failed", latencyMs: Date.now() - start } });
-        }
-        return;
-      }
-
-      const result = await checkHealth(healthSessionId, server.type, server.name, credentials);
+      const found = await agentStoredConnectionFor(req, res);
+      if (!found) return;
+      const result = await storedConnectionHealth(found.requesterId, found.connection, { deviceSignature: found.deviceSignature });
       res.json({ success: true, data: result });
     } catch (err) {
-      log.error("[agents] agent mcp health check error:", err);
-      res.status(500).json({ success: false, error: "Internal server error" });
+      sendAgentConnectionFailure(res, err, "health check");
+    }
+  },
+);
+
+// The agent connect screen calls this right after connecting: the listed tools fill the
+// catalog (tool-sync.ts) for the agent-config picker.
+router.post(
+  "/:slug/mcp/connections/:mcpServerType/:instanceSlug/tools",
+  requireAgentOwnerContributorOrAdmin,
+  async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
+    try {
+      const found = await agentStoredConnectionFor(req, res);
+      if (!found) return;
+      const tools = await storedConnectionTools(found.requesterId, found.connection, { deviceSignature: found.deviceSignature });
+      await recordServerTools(found.connection.serverType, tools, { prune: true }).catch((err: unknown) =>
+        log.error(`[agents] catalog record failed for ${found.connection.serverType}:`, err),
+      );
+      res.json({ success: true, data: { tools } });
+    } catch (err) {
+      sendAgentConnectionFailure(res, err, "tool list");
     }
   },
 );
@@ -4254,7 +4091,7 @@ router.post(
       }
       await redis.del(key);
 
-      const tokRes = await fetch(AGENT_CODEX_TOKEN_URL, {
+      const tokRes = await safeFetch(AGENT_CODEX_TOKEN_URL, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -4285,16 +4122,12 @@ router.post(
         refresh_token: tokens.refresh_token,
         expires_at: Date.now() + (tokens.expires_in ?? 600) * 1000,
       });
-      const enc = encrypt(bundle, CONFIG.encryptionKey);
 
       await agentProviderCredentialsRepository.upsert(agent.id, "codex", {
-        encryptedKey: enc.ciphertext,
-        iv: enc.iv,
-        authTag: enc.authTag,
         authType: "oauth_token",
         baseUrl: "https://api.openai.com/v1",
         ...(requesterId ? { createdByUserId: requesterId } : {}),
-      });
+      }, bundle);
 
       await writeAuditLog({
         ...(requesterId ? { actorUserId: requesterId } : {}),
@@ -4396,7 +4229,7 @@ router.post(
       }
       await redis.del(key);
 
-      const tokRes = await fetch(AGENT_CLAUDE_TOKEN_URL, {
+      const tokRes = await safeFetch(AGENT_CLAUDE_TOKEN_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({
@@ -4425,15 +4258,11 @@ router.post(
         refresh_token: tokens.refresh_token,
         expires_at: Date.now() + (tokens.expires_in ?? 3600) * 1000,
       });
-      const enc = encrypt(bundle, CONFIG.encryptionKey);
       await agentProviderCredentialsRepository.upsert(agent.id, "claude", {
-        encryptedKey: enc.ciphertext,
-        iv: enc.iv,
-        authTag: enc.authTag,
         authType: "oauth_token",
         baseUrl: "https://api.anthropic.com",
         ...(requesterId ? { createdByUserId: requesterId } : {}),
-      });
+      }, bundle);
 
       res.json({ success: true, data: { connected: true } });
     } catch (err) {
@@ -4461,7 +4290,7 @@ router.post(
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
-      const ghRes = await fetch(GITHUB_DEVICE_CODE_URL, {
+      const ghRes = await safeFetch(GITHUB_DEVICE_CODE_URL, {
         method: "POST",
         headers: { Accept: "application/json" },
         body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, scope: "read:user" }),
@@ -4517,7 +4346,7 @@ router.post(
       }
       const { device_code } = JSON.parse(raw) as { device_code: string };
 
-      const ghRes = await fetch(GITHUB_ACCESS_TOKEN_URL, {
+      const ghRes = await safeFetch(GITHUB_ACCESS_TOKEN_URL, {
         method: "POST",
         headers: { Accept: "application/json" },
         body: new URLSearchParams({
@@ -4533,15 +4362,11 @@ router.post(
       };
 
       if (data.access_token) {
-        const encrypted = encrypt(data.access_token, CONFIG.encryptionKey);
         await agentProviderCredentialsRepository.upsert(agent.id, "copilot", {
-          encryptedKey: encrypted.ciphertext,
-          iv: encrypted.iv,
-          authTag: encrypted.authTag,
           authType: "oauth_token",
           baseUrl: "https://api.githubcopilot.com",
           ...(requesterId ? { createdByUserId: requesterId } : {}),
-        });
+        }, data.access_token);
         await redis.del(key);
         res.json({ success: true, data: { status: "approved" } });
         return;
@@ -4605,12 +4430,12 @@ router.get(
     try {
       const agent = req.agentContext!.agent;
       const cred = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, "codex");
-      if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+      if (!cred?.encryptedKey) {
         res.status(400).json({ success: false, error: "Codex is not configured on this agent. Sign in or save an API key first." });
         return;
       }
 
-      const decrypted = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
+      const decrypted = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
       const apiKey = extractCodexBearer(decrypted);
       const isOauth = cred.authType === "oauth_token";
 
@@ -4684,14 +4509,21 @@ router.post(
       if (!apiKey) {
         // No key in the body → list against the already-saved credential.
         const cred = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, "litellm");
-        if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+        if (!cred?.encryptedKey) {
           res.status(400).json({ success: false, error: "LiteLLM is not configured on this agent. Enter an API key first." });
           return;
         }
-        apiKey = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
+        apiKey = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
         if (!baseUrl) baseUrl = cred.baseUrl ?? "";
       }
 
+      try {
+        await assertLlmEndpointUsable(agent.orgId, "litellm", baseUrl || null);
+      } catch (err) {
+        if (!(err instanceof LlmEndpointNotApprovedError)) throw err;
+        res.status(400).json({ success: false, error: err.message });
+        return;
+      }
       const root = (baseUrl || CONFIG.litellmBaseUrl).replace(/\/+$/, "");
       log.info(`[agents] litellm/models fetching ${root}/v1/models (keyLen=${apiKey.length}, source=${typedKey ? "typed" : "saved-cred"})`);
       const upstream = await safeFetch(
@@ -4770,7 +4602,7 @@ router.get(
             baseUrl: r.baseUrl ?? null,
             authType: r.authType ?? null,
             reasoningEffort: r.reasoningEffort ?? null,
-            configured: Boolean(r.encryptedKey && r.iv && r.authTag),
+            configured: Boolean(r.encryptedKey),
             createdByUserId: r.createdByUserId ?? null,
             sharedCredentialId: r.sharedCredentialId ?? null,
             sharedCredentialName: r.sharedCredentialId ? (sharedNames.get(r.sharedCredentialId) ?? null) : null,
@@ -4813,11 +4645,11 @@ router.post(
         res.status(400).json({ success: false, error: "agentIds (non-empty array of other agents) is required" });
         return;
       }
-      const admin = await isClawAdmin(requesterId);
-      if (platform && !admin) {
-        res.status(403).json({ success: false, error: "Only CLAW_ADMIN can create platform-wide (cross-org) shared credentials" });
+      if (platform) {
+        res.status(400).json({ success: false, error: "A shared credential belongs to one org" });
         return;
       }
+      const admin = await isClawAdmin(requesterId);
 
       // RAW row (not materialized) — sharing an existing binding reuses its
       // shared credential instead of duplicating the bundle.
@@ -4835,21 +4667,18 @@ router.post(
           res.status(400).json({ success: false, error: `Agent's ${provider} credential has no key material — reconnect it first` });
           return;
         }
+        // Sealed for the agent; opened and sealed again for the shared row.
+        const secret = await openProviderSecret(agentCredentialScope(agent.orgId, agent.id, provider), raw.encryptedKey);
         const shared = await sharedProviderCredentialRepository.create({
-          // platform:true (admin-only, checked above) → orgId NULL: bindable
-          // by agents of ANY org — e.g. one Codex account for Juspay + NY.
-          orgId: platform ? null : agent.orgId,
+          orgId: agent.orgId,
           provider,
           name: name?.trim() || `${provider} (shared from ${agent.slug})`,
-          encryptedKey: raw.encryptedKey,
-          iv: raw.iv,
-          authTag: raw.authTag,
           model: raw.model,
           baseUrl: raw.baseUrl,
           authType: raw.authType,
           reasoningEffort: raw.reasoningEffort,
           ownerUserId: requesterId,
-        });
+        }, secret);
         sharedId = shared.id;
         // Convert the source agent's row into a binding (keeping its model/
         // effort as overrides) so no dedicated copy of the session survives.
@@ -4866,7 +4695,7 @@ router.post(
       }
 
       // Scope check depends on the SHARED credential (it may be a reused
-      // platform-wide one), not the source agent's org.
+      // one), not the source agent's org.
       const sharedRow = await sharedProviderCredentialRepository.findById(sharedId);
       const sharedOrgId = sharedRow?.orgId ?? null;
 
@@ -4876,9 +4705,8 @@ router.post(
           where: { id: targetId },
           select: { id: true, slug: true, orgId: true, ownerUserId: true },
         });
-        // Platform-wide (orgId NULL) creds bind across orgs; org-scoped creds
-        // only within their org.
-        if (!target || (sharedOrgId !== null && target.orgId !== sharedOrgId)) {
+        // A shared credential binds only within its org.
+        if (!target || target.orgId !== sharedOrgId) {
           results.push({ agentId: targetId, ok: false, error: "Agent not found in the credential's org" });
           continue;
         }
@@ -4961,6 +4789,24 @@ router.post(
 
       const existing = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, provider);
 
+      // A custom endpoint needs an admin of the agent's org to approve it: saving files the request,
+      // and the key is not sent there (no verification) until it is approved (lib/llm-endpoints.ts).
+      let endpointStatus: LlmEndpointStatus = "approved";
+      if (baseUrl) {
+        endpointStatus = await requestLlmEndpoint(
+          agent.orgId,
+          provider,
+          baseUrl,
+          authType ?? existing?.authType,
+          requesterId ?? "",
+          requesterId ? await isOrgAdmin(requesterId, agent.orgId) : false,
+        );
+        if (endpointStatus === "rejected") {
+          res.status(400).json({ success: false, error: "An org admin rejected this LLM endpoint" });
+          return;
+        }
+      }
+
       // Allow model-only / baseUrl-only updates when the credential already
       // exists (no apiKey supplied). The OAuth flow saves the bundle first
       // with no model, then the UI calls back with the chosen model from the
@@ -4970,9 +4816,10 @@ router.post(
         return;
       }
 
-      if (apiKey && providerNeedsKey(provider)) {
+      if (apiKey && providerNeedsKey(provider) && endpointStatus === "approved") {
         const verification = await verifyProviderCredential(
           {
+            orgId: agent.orgId,
             provider,
             apiKey,
             baseUrl: baseUrl ?? existing?.baseUrl ?? null,
@@ -4996,25 +4843,19 @@ router.post(
       }
 
       if (apiKey) {
-        const { ciphertext, iv, authTag } = encrypt(apiKey, CONFIG.encryptionKey);
+        // Sealed by the vault for this agent (the repository; provider-credential-vault.ts).
         await agentProviderCredentialsRepository.upsert(agent.id, provider, {
-          encryptedKey: ciphertext,
-          iv,
-          authTag,
           model,
           baseUrl,
           authType,
           reasoningEffort,
           ...(requesterId ? { createdByUserId: requesterId } : {}),
-        });
+        }, apiKey);
       } else {
-        // Update metadata only — preserve the existing encrypted bundle, iv,
-        // authTag, and (where unspecified) authType. Useful for: pick model
-        // from dropdown after OAuth, rename baseUrl, etc.
+        // Update metadata only — the stored key is kept (sealed again by the
+        // repository when baseUrl or authType change, both sealed with it).
+        // Useful for: pick model from dropdown after OAuth, rename baseUrl, etc.
         await agentProviderCredentialsRepository.upsert(agent.id, provider, {
-          encryptedKey: existing!.encryptedKey,
-          iv: existing!.iv,
-          authTag: existing!.authTag,
           model,
           baseUrl: baseUrl ?? existing!.baseUrl,
           authType: authType ?? existing!.authType,
@@ -5039,6 +4880,8 @@ router.post(
           authType,
           reasoningEffort: rawEffort === undefined ? existing?.reasoningEffort ?? null : reasoningEffort,
           configured: true,
+          baseUrlStatus: endpointStatus,
+          ...(endpointStatus === "pending" ? { message: "Saved. This endpoint is used once an admin of your org approves it." } : {}),
         },
       });
     } catch (err) {
@@ -5061,18 +4904,15 @@ router.post(
       }
 
       const cred = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, provider);
-      if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+      if (!cred?.encryptedKey) {
         res.json({ success: true, data: { provider, status: "missing", message: "No key saved for this provider." } });
         return;
       }
 
-      const stored = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
-      const apiKey =
-        provider === "claude" ? extractClaudeBearer(stored) :
-        provider === "codex" ? extractCodexBearer(stored) :
-        stored;
+      const stored = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
+      const apiKey = bearerOf(provider, stored);
       const verification = await verifyProviderCredential(
-        { provider, apiKey, baseUrl: cred.baseUrl, authType: cred.authType },
+        { orgId: cred.vaultScope.org, provider, apiKey, baseUrl: cred.baseUrl, authType: cred.authType },
         CONFIG.litellmBaseUrl,
       );
 

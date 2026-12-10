@@ -1,4 +1,5 @@
-import { REPEAT_SEGMENT_PREFIX, isCiphertextValue, reveal, UnreadableString, unreadableResponsePaths, type AnyRouteContract, type ResponseFieldPath } from '@xyne/shared';
+import { isCiphertextValue } from '@xyne/shared';
+import { REPEAT_SEGMENT_PREFIX, UnreadableString, openForClient, unreadableResponsePaths, type AnyRouteContract, type ResponseFieldPath } from '@xyne/spec';
 
 /**
  * The response boundary, as unreadableTransaction.ts is the database write's: the one place an
@@ -49,7 +50,7 @@ function openAt(value: unknown, path: ResponseFieldPath, at: number, where: (str
     return opened;
   }
   if (at === path.length) {
-    if (value instanceof UnreadableString) return reveal(value);
+    if (value instanceof UnreadableString) return openForClient(value);
     // Ciphertext as it was read (a read replica row): sent as it is, and the answer step
     // re-encrypts it for the caller. Only readable text is refused.
     if (typeof value === 'string' && !isCiphertextValue(value)) throw new UnreadableResponseError(fieldName(where), 'is encrypted in the contract but holds readable text');
@@ -106,7 +107,7 @@ export function openResponseFields(contract: AnyRouteContract, answer: unknown, 
 export function openEventField<E extends Record<string, unknown>>(event: E, field: keyof E & string): Record<string, unknown> {
   const opened: Record<string, unknown> = { ...event };
   const value = event[field];
-  if (value instanceof UnreadableString) opened[field] = reveal(value);
+  if (value instanceof UnreadableString) opened[field] = openForClient(value);
   else if (value !== undefined && value !== null) throw new UnreadableResponseError(field, 'expected an UnreadableString');
   const stray = strayBox({ ...opened, [field]: null }, []);
   if (stray) throw new UnreadableResponseError(stray, 'an UnreadableString outside the sealed field');

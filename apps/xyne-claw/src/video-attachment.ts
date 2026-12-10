@@ -31,7 +31,9 @@ import { promisify } from "node:util";
 import { mkdtemp, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LITELLM, litellmEndpoint } from "./config.js";
+import { LITELLM } from "./config.js";
+import { chatCompletionsEndpoint } from "./data-plane.js";
+import { sliceOutsideMarkers } from "./markers.js";
 import { matchesAttachmentType, VIDEO_ATTACHMENT, VIDEO_MIME_PREFIX } from "xyne-claw-shared";
 
 import { createLogger } from "./logger.js";
@@ -51,7 +53,6 @@ const FFMPEG_TIMEOUT_MS = 120_000;  // 2 min per ffmpeg invocation
 const MODEL_TIMEOUT_MS = 60_000;    // per rolling-state model call
 
 export { VIDEO_MIME_PREFIX };
-export const VIDEO_EXTENSIONS = VIDEO_ATTACHMENT.extensions;
 
 export function isVideoAttachment(fileName: string, mimeType?: string | null): boolean {
   return matchesAttachmentType(fileName, mimeType, VIDEO_ATTACHMENT.mimeTypes, VIDEO_ATTACHMENT.extensions);
@@ -148,8 +149,8 @@ async function extractFrames(inputPath: string, outDir: string): Promise<string[
   return frames.slice(0, MAX_FRAMES);
 }
 
-/** One vision-model call: prior state + this window's frames → updated state. */
-async function rollWindow(
+/** One vision-model call: prior state + this window's frames → updated state. Exported for tests. */
+export async function rollWindow(
   priorState: string,
   windowFrames: VideoKeyframe[],
   windowIndex: number,
@@ -173,12 +174,20 @@ async function rollWindow(
     `${priorState || "(nothing yet — these are the first frames)"}\n\n` +
     `Here are the next ${windowFrames.length} frame(s) in order. Update the description.`;
 
+  // In a data-plane run the call goes through the data plane with the run's platform key (claw
+  // can't reach model providers), and the description comes back as a reference; the next
+  // window's prompt carries it as a marker, which the data plane fills. Outside a run, LiteLLM.
+  const endpoint = chatCompletionsEndpoint();
+  if (!endpoint) {
+    log.warn(`[video] rollWindow ${windowIndex}/${totalWindows} skipped: no model credential`);
+    return priorState;
+  }
   const startedAt = Date.now();
-  const res = await fetch(litellmEndpoint("/v1/chat/completions"), {
+  const res = await fetch(endpoint.url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${LITELLM.apiKey}`,
+      Authorization: `Bearer ${endpoint.key}`,
     },
     body: JSON.stringify({
       // Gateway's primary model (LITELLM_MODEL). MUST be vision-capable —
@@ -260,7 +269,7 @@ export async function videoBufferToContext(buf: Buffer, fileName: string): Promi
     let narrativeBody = state.trim() || "(the model produced no description — the video may have no discernible content)";
     let truncated = false;
     if (narrativeBody.length > MAX_NARRATIVE_CHARS) {
-      narrativeBody = narrativeBody.slice(0, MAX_NARRATIVE_CHARS);
+      narrativeBody = sliceOutsideMarkers(narrativeBody, 0, MAX_NARRATIVE_CHARS);
       truncated = true;
     }
 

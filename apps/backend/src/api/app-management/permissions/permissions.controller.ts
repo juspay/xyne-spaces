@@ -1,5 +1,6 @@
 import { xyneApps } from '@/api/app-management/xyne-apps.access';
-import { AccessType, api } from '@xyne/shared';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
 import { permissionsFailure } from '../dashboard.helpers';

@@ -1,9 +1,11 @@
 import { DatabaseClient, db } from '@/database/client';
 import { typingService } from '@/services/typingService';
 import { redisService } from '@/services/redisService';
-import { MessageType, UserType, proactivityTextTemplate, derive, type UnreadableString } from '@xyne/shared';
+import { MessageType, UserType } from '@xyne/shared';
+import { proactivityTextTemplate } from '@xyne/spec';
+import { derive, type UnreadableString } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import type { ProactivityConfig } from './config';
 import type { MessageText, ProactivityMode, Snapshot, SnapshotMessage } from './types';
 

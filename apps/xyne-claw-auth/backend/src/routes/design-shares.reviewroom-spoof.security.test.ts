@@ -1,24 +1,15 @@
 /**
- * SECURITY REGRESSION TEST — review_room design-share org gate must not trust
- * a client-supplied `x-user-id` header on the PUBLIC design-share endpoints.
+ * SECURITY REGRESSION TEST — the shared-design viewer must not trust a
+ * client-supplied `x-user-id` header.
  *
- * Wiring under test (exact copy of http/routes.ts:120):
- *   app.use(`${BASE}/public/design-shares`, optionalAuth, publicDesignSharesRouter);
+ * Wiring under test (copy of http/routes.ts):
+ *   app.use(`${BASE}/public/design-shares`, requireUserAuth, publicDesignSharesRouter);
  *
- * The attack this test pins down: `optionalAuth` never rejects. With no cookie
- * session it PRESERVES a client-supplied `x-user-id` (and even attaches that
- * user's org context). `authorizePublicShare` then gates review_room shares on
- * `isOrgMember(getRequesterId(req), share.orgId)` — a pure DB lookup — so an
- * unauthenticated caller holding only the share token can pass the org gate by
- * sending `x-user-id: <any org member id>`.
- *
- * These tests assert the SECURE behavior:
- *   - an unauthenticated caller with a spoofed member header must be refused
- *   - anonymous `design`-kind shares must keep working (no identity required)
- *
- * On the vulnerable code the first test FAILS (the spoof returns 200 + content).
- * After the fix in require-auth.ts optionalAuth (delete unverified x-user-id),
- * all tests pass.
+ * `authorizePublicShare` gates review_room shares on
+ * `isOrgMember(getRequesterId(req), share.orgId)`, a pure DB lookup. If a
+ * spoofed `x-user-id` reached it, anyone holding the share token could pass the
+ * org gate. Every share needs a verified Spaces session, so a caller with no
+ * cookie is refused before the router runs, whatever headers it sends.
  */
 import { beforeEach, afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import express from "express";
@@ -37,8 +28,6 @@ vi.mock("../config.js", () => ({
     encryptionKey: Buffer.alloc(32, 9),
     spacesAppUrl: "https://app.example.org/claw",
     spacesInternalUrl: "http://spaces.internal.test",
-    xyneClawS2sKey: "test-s2s-key",
-    cliTokensEnabled: false,
   },
 }));
 vi.mock("../logger.js", () => ({
@@ -46,7 +35,6 @@ vi.mock("../logger.js", () => ({
 }));
 vi.mock("../lib/users-jit.js", () => ({ ensureUserExists: vi.fn(async () => undefined) }));
 vi.mock("../lib/session-tokens.js", () => ({ checkResultCallbackToken: vi.fn() }));
-vi.mock("../lib/cli-tokens.js", () => ({ verify: vi.fn(async () => null) }));
 vi.mock("../repositories/index.js", () => ({
   userRoleRepository: { findByUserAndRole: vi.fn(async () => null) },
   agentShareRepository: {},
@@ -91,11 +79,11 @@ vi.mock("../middleware/rate-limiters.js", () => ({
 }));
 
 async function startApp(): Promise<{ server: Server; port: number }> {
-  const { optionalAuth } = await import("../middleware/require-auth.js");
+  const { requireUserAuth } = await import("../middleware/require-auth.js");
   const { publicDesignSharesRouter } = await import("./design-shares.js");
   const app = express();
-  // EXACT wiring of http/routes.ts:120
-  app.use("/claw/api/v1/public/design-shares", optionalAuth, publicDesignSharesRouter);
+  // Same wiring as http/routes.ts
+  app.use("/claw/api/v1/public/design-shares", requireUserAuth, publicDesignSharesRouter);
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.on("listening", resolve));
   const address = server.address();
@@ -122,7 +110,7 @@ function seedShare(kind: "design" | "review_room"): { rawToken: string } {
   return { rawToken };
 }
 
-describe("public design-shares: review_room org gate vs spoofed x-user-id (optionalAuth)", () => {
+describe("public design-shares: review_room org gate vs spoofed x-user-id (requireUserAuth)", () => {
   let port: number;
   let server: Server;
 
@@ -143,7 +131,7 @@ describe("public design-shares: review_room org gate vs spoofed x-user-id (optio
       headers: { "x-design-share-token": rawToken, "x-user-id": "user-1" }, // no cookies, no token auth
     });
     const body = (await res.json()) as Record<string, unknown>;
-    // SECURE: identity was never verified → auth_required. VULNERABLE: 200 + metadata.
+    // SECURE: identity was never verified → 401. VULNERABLE: 200 + metadata.
     expect(
       `status=${res.status} body=${JSON.stringify(body)}`,
       "spoofed x-user-id must not satisfy the review_room org gate",
@@ -159,7 +147,7 @@ describe("public design-shares: review_room org gate vs spoofed x-user-id (optio
     expect(
       `status=${res.status} body=${text.slice(0, 80)}`,
       "spoofed x-user-id must not unlock review_room content",
-    ).toMatch(/^status=(401|404)/);
+    ).toMatch(/^status=401/);
     expect(text).not.toContain("CONFIDENTIAL REVIEW ROOM DESIGN");
   });
 
@@ -168,24 +156,20 @@ describe("public design-shares: review_room org gate vs spoofed x-user-id (optio
     const nonMember = await fetch(`http://127.0.0.1:${port}/claw/api/v1/public/design-shares/metadata`, {
       headers: { "x-design-share-token": rawToken, "x-user-id": "user-2" }, // real user, NOT an org member
     });
-    // Pre-fix: spoofed non-member identity → 404 (masked not_found).
-    // Post-fix: any unauthenticated caller → 401 auth_required. Both are refusals.
-    expect([401, 404]).toContain(nonMember.status);
+    expect(nonMember.status).toBe(401);
     const headerless = await fetch(`http://127.0.0.1:${port}/claw/api/v1/public/design-shares/metadata`, {
       headers: { "x-design-share-token": rawToken },
     });
     expect(headerless.status).toBe(401);
   });
 
-  it("does NOT break anonymous viewing of design-kind shares (no identity required)", async () => {
+  it("refuses an anonymous caller on design-kind shares too: the link alone is not enough", async () => {
     const { rawToken } = seedShare("design");
-    const meta = await fetch(`http://127.0.0.1:${port}/claw/api/v1/public/design-shares/metadata`, {
-      headers: { "x-design-share-token": rawToken },
-    });
-    expect(meta.status).toBe(200);
-    const content = await fetch(`http://127.0.0.1:${port}/claw/api/v1/public/design-shares/content`, {
-      headers: { "x-design-share-token": rawToken },
-    });
-    expect(content.status).toBe(200);
+    for (const path of ["metadata", "content"]) {
+      const res = await fetch(`http://127.0.0.1:${port}/claw/api/v1/public/design-shares/${path}`, {
+        headers: { "x-design-share-token": rawToken, "x-user-id": "user-1" },
+      });
+      expect(res.status, path).toBe(401);
+    }
   });
 });

@@ -5,7 +5,9 @@ import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { v4 as uuidv4 } from 'uuid';
 import { type Prisma } from '@prisma/client';
-import { api, CallOrigin, CallStatus, ChannelScopeType, derive, extractTextDigest, type RouteBody, type RouteQuery, type RouteResponse } from '@xyne/shared';
+import { CallOrigin, CallStatus, ChannelScopeType } from '@xyne/shared';
+import { extractTextDigest } from '@xyne/transform';
+import { api, derive, type RouteBody, type RouteQuery, type RouteResponse } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { concatMailText, type MailText } from '@/services/email/sealedMail';
 import { z } from 'zod';
@@ -158,6 +160,12 @@ export class ScheduleCallController {
         internalUserIds: addedInternal,
       });
     }
+  }
+
+  /** A call belongs to its channel, so putting one there takes being in it. */
+  private async assertInCallChannel(channelId: string, userId: string): Promise<void> {
+    if (await repositories.channelParticipants.isParticipant(channelId, userId)) return;
+    throw new ContractError(403, { success: false, error: 'Join this channel to schedule a call' });
   }
 
   /**
@@ -330,7 +338,9 @@ export class ScheduleCallController {
       // selective channel call can also post its updates to a different channel.
       let finalChannelId = channelId;
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
-      if (!channelId) {
+      if (channelId) {
+        await this.assertInCallChannel(channelId, userId);
+      } else {
         // No channel supplied → direct group call, create a GROUP_DM for the participants
         // (the organizer's self-DM for a guest-only series).
         finalChannelId = await repositories.channels.findOrCreateDMChannel(
@@ -459,7 +469,9 @@ export class ScheduleCallController {
       let finalChannelId = channelId;
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
 
-      if (!channelId) {
+      if (channelId) {
+        await this.assertInCallChannel(channelId, userId);
+      } else {
         if (conversationId && !targetUserIds?.length) {
           throw new ContractError(400, { success: false, error: 'channelId is required for a thread-linked call' });
         }
@@ -690,6 +702,7 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the participant delta below, not by switching channels.
+          if (reqChannelId !== call.channelId) await this.assertInCallChannel(reqChannelId, userId);
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
           logger.info(`[updateScheduledCall] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);
@@ -1023,6 +1036,7 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the per-instance participant delta below, not by switching channels.
+          if (reqChannelId !== series.channelId) await this.assertInCallChannel(reqChannelId, userId);
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
           logger.info(`[updateRecurringSeries] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);

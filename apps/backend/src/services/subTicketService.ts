@@ -1,4 +1,5 @@
-import { BoardType, type UnreadableString } from '@xyne/shared';
+import { BoardType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';

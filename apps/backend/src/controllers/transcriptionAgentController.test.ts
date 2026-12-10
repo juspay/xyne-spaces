@@ -1,6 +1,8 @@
 const findByExternalId = jest.fn();
 const claimAgentDispatch = jest.fn();
 const credentialsForAgent = jest.fn();
+const credentialsForVoiceAgent = jest.fn();
+const agentDispatchRole = jest.fn();
 const sealKeyForAgent = jest.fn();
 const sealCallStorageKey = jest.fn();
 const mockConfig = { internal: { transcriptSealingEnabled: false } };
@@ -13,15 +15,15 @@ jest.mock('@/database/repositories', () => ({
   repositories: { calls: { findByExternalId, update: updateCall }, messages: { findHeadMessageByCallId } },
 }));
 jest.mock('@/queues/transcriptReadyQueue', () => ({ transcriptReadyQueue: { enqueue } }));
-jest.mock('@/database/tenant/context', () => ({ runWithContext: jest.fn() }));
+jest.mock('@/bypassAcl/workspace/transcriptionAgent', () => ({ answerTranscriptionAgentInCallWorkspace: jest.fn() }));
 jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
 jest.mock('@/utils/channelDefaultBoard', () => ({ resolveChannelDefaultBoard: jest.fn() }));
-jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch } }));
+jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch, agentDispatchRole } }));
 jest.mock('@/queues/warmUserRegistryQueue', () => ({ computeSttHintNames: jest.fn(), STT_HINT_NAMES_REDIS_KEY: 'k' }));
 jest.mock('@/services/callEncryptionService', () => ({
-  callEncryptionService: { credentialsForAgent, sealKeyForAgent, isUsableAgentPublicKey: () => true },
+  callEncryptionService: { credentialsForAgent, credentialsForVoiceAgent, sealKeyForAgent, isUsableAgentPublicKey: () => true },
 }));
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
@@ -43,6 +45,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   findByExternalId.mockResolvedValue({ externalId: 'room-1', workspaceId: 'ws-1', status: 'ACTIVE' });
   claimAgentDispatch.mockResolvedValue('claimed_by_caller');
+  agentDispatchRole.mockResolvedValue('transcription');
   mockConfig.internal.transcriptSealingEnabled = false;
 });
 
@@ -125,6 +128,16 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
     const res = await session(body);
     expect(res.status).toBe(503);
     expect(credentialsForAgent).not.toHaveBeenCalled();
+  });
+
+  it("sends Xyne Colleague no transcript key: it stores none, and its own key could not open the grant", async () => {
+    agentDispatchRole.mockResolvedValue('voice-agent');
+    credentialsForVoiceAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-9|xyz' });
+    const res = await session(body);
+    expect(sealCallStorageKey).not.toHaveBeenCalled();
+    expect(credentialsForAgent).not.toHaveBeenCalled();
+    expect(credentialsForVoiceAgent).toHaveBeenCalledWith(expect.anything(), expect.any(Function), 2);
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-9|xyz' } });
   });
 
   it('sends no transcript key with the flag off', async () => {

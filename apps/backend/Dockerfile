@@ -21,7 +21,10 @@ ENV NODE_OPTIONS="--max-old-space-size=8192"
 
 # Manifests + lockfile first so the install layer caches independently of source.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches ./patches
 COPY packages/shared/package.json           packages/shared/
+COPY packages/spec/package.json        packages/spec/
+COPY packages/transform/package.json        packages/transform/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
 COPY packages/litellm-client/package.json   packages/litellm-client/
@@ -41,6 +44,8 @@ RUN pnpm --filter xyne-spaces-backend add -O @napi-rs/canvas-linux-arm64-gnu || 
 RUN npm install -g @xyne/xyne-cli@latest || echo "xyne-cli installation failed, continuing..."
 
 COPY packages/shared        packages/shared
+COPY packages/spec     packages/spec
+COPY packages/transform     packages/transform
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
 COPY packages/litellm-client packages/litellm-client
@@ -49,7 +54,7 @@ COPY apps/backend           apps/backend
 COPY scripts                scripts
 
 # backend consumes both from their built dist/
-RUN pnpm --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/litellm-client --filter @xyne/secrets-vault run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/litellm-client --filter @xyne/secrets-vault run build
 
 # Cache-busting argument to ensure db:generate always runs
 ARG CACHEBUST=1
@@ -73,7 +78,8 @@ RUN pnpm --filter xyne-spaces-backend run build
 #                      deploy's flat node_modules/.prisma (@prisma/client reads it)
 #   - common schema -> custom output prisma-common/generated/client (source tree);
 #                      copied back (deploy drops gitignored dirs)
-RUN pnpm --filter xyne-spaces-backend --prod --legacy deploy /app && \
+# The root's @y-sweet/client patch is dashboard-only, so it is unused here; allowed for this deploy only.
+RUN pnpm --filter xyne-spaces-backend --prod --legacy deploy --config.allow-unused-patches=true /app && \
     cp -r "$(find node_modules/.pnpm -path '*@prisma+client@5.22.0_prisma@5.22.0/node_modules/.prisma' -type d | head -1)" /app/node_modules/.prisma && \
     cp -r apps/backend/prisma-common/generated /app/prisma-common/generated
 

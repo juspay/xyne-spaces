@@ -1,4 +1,5 @@
-import { api, GuestEntity, WorkspaceRole } from '@xyne/shared';
+import { GuestEntity, WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { UserManagementService } from '@/services/userManagementService';
 import { vespaService } from '@/services/vespaSearch';

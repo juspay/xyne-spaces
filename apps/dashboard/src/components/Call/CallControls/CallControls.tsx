@@ -42,6 +42,7 @@ import { useShortcutById, useShortcut } from '../../../shortcuts';
 import { InvitationResponse, type Call, type RecordingType } from '@xyne/shared';
 import { RecordingButton } from './RecordingButton';
 import { MarkMomentButton } from './MarkMomentButton';
+import { ColleagueControl } from './ColleagueControl';
 import {
   buildCallInviteText,
   // Disabled (LLM)
@@ -889,6 +890,7 @@ export function CallControls({
         {micControl}
         {cameraControl}
         {screenShareControl}
+        <ColleagueControl sizing={sizing} callId={callId} />
         {recordingControl}
         {markMomentControl}
         {annotateControl}
@@ -1079,6 +1081,7 @@ export function CallControls({
         {micControl}
         {cameraControl}
         {screenShareControl}
+        <ColleagueControl sizing={sizing} callId={callId} />
         <div className='hidden items-center gap-2 sm:flex sm:gap-3'>
           {recordingControl}
           {reactionsControl}

@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import request from 'supertest';
 import { z } from 'zod';
-import { defineRoute, unreadableString } from '@xyne/shared';
+import { defineRoute, unreadableString } from '@xyne/spec';
 
 const mockConfig = {
   env: 'test',
@@ -43,6 +43,8 @@ jest.mock('@/middleware/decryptionMiddleware', () => ({
     res.setHeader('x-test-response-encryption', '1');
     next();
   },
+  // Every typed request's input names its transit caller (the login's access token).
+  transitCaller: (req: Request) => (req.authToken ? { authToken: req.authToken } : {}),
 }));
 jest.mock('@/apps/middelware/authenticator', () => ({
   TRANSIT_PROXY_HEADER: 'x-xyne-transit-proxy',

@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 
 // Message API Response Types
 // These types define the structure of API responses from the message endpoints

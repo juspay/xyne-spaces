@@ -1,5 +1,6 @@
 import type { Prisma, SummaryTemplate } from '@prisma/client';
-import { SUMMARY_TEMPLATE_SELECTION_MAX_TRANSCRIPT_CHARS, UnreadableString } from '@xyne/shared';
+import { SUMMARY_TEMPLATE_SELECTION_MAX_TRANSCRIPT_CHARS } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import type { SealedText } from './encryption/egress';
 import { sealedTextValue } from './llm/sealedPrompt';
 import { getEnabledSummaryTemplateSections } from './summaryTemplateSections';

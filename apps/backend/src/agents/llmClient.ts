@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import { fetchLiteLLM } from '@xyne/litellm-client';
-import { OrgLLMServiceAccountPurpose, UnreadableString } from '@xyne/shared';
+import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { logger } from '@/utils/logger';
 

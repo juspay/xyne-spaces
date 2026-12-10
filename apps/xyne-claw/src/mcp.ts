@@ -2,36 +2,33 @@ import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Attachment } from "./agent.js";
 import { SERVER } from "./config.js";
-import { promoteIfOversized } from "./tool-output.js";
+import { dataPlaneResultText, TOOL_RESULT_INLINE_CAP_BYTES, TOOL_RESULT_PREVIEW_BYTES } from "./tool-output.js";
+import { callTool, requireRun, sealArgsFor, ToolCallRefused, type ToolCallResult } from "./data-plane.js";
+import { recordAutoCitations } from "./auto-citations.js";
+import { currentToolCall } from "./tool-call-context.js";
 import { currentSubagentMcpId } from "./subagent-mcp-context.js";
 import { writeAttachmentToContext } from "./attachment-write.js";
 import { readFile, realpath } from "node:fs/promises";
-import { resolve as resolvePath, isAbsolute, sep } from "node:path";
+import { basename, resolve as resolvePath, isAbsolute, sep } from "node:path";
 import crypto from "node:crypto";
-import { Agent } from "undici";
 
 import { createLogger } from "./logger.js";
 const log = createLogger("mcp");
 
 /**
- * `spaces-fetch-attachment` returns a `[SPACES_ATTACHMENT:fileName:mimeType]\n<base64>`
- * marker. Decode the base64 and hand it to the same `writeAttachmentToContext`
- * helper the webhook flow uses — so xlsx/pdf get the same auto-extraction
- * (multi-sheet markdown / unpdf), text gets utf-8 decoded, images and
- * unknown binaries are written as-is. Returns null if no marker is found.
+ * `spaces-fetch-attachment`'s file (the data plane takes it out of the result): decode it
+ * and hand it to the same `writeAttachmentToContext` helper the webhook flow uses — so
+ * xlsx/pdf get the same auto-extraction (multi-sheet markdown / unpdf), text gets utf-8
+ * decoded, images and unknown binaries are written as-is. The file sits in the workspace
+ * for the sandbox, like any sandbox file.
  */
-export async function persistSpacesAttachmentIfMarker(
+export async function persistAttachmentFile(
   workspaceDir: string,
-  content: string,
-): Promise<string | null> {
-  // Match the first line as the marker; everything after the newline is base64.
-  const match = /^\[SPACES_ATTACHMENT:([^:]+):([^\]]+)\]\n([\s\S]*)$/.exec(content);
-  if (!match) return null;
-  const fileName = match[1]!;
-  const mimeType = match[2]!;
-  const base64 = match[3]!.trim();
+  file: { fileName: string; mimeType: string; data: string },
+): Promise<string> {
+  const { fileName, mimeType } = file;
   try {
-    const buf = Buffer.from(base64, "base64");
+    const buf = Buffer.from(file.data, "base64");
     const { relPath, kind, byteSize } = await writeAttachmentToContext(
       workspaceDir,
       fileName,
@@ -40,7 +37,7 @@ export async function persistSpacesAttachmentIfMarker(
     );
     const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     return [
-      `Saved attachment to \`${relPath}\` (${kind}, ${byteSize} bytes). Use the read tool to view it.`,
+      `Saved attachment as \`${basename(relPath)}\` (${kind}, ${byteSize} bytes) for the sandbox: copy it in with sandbox-copy-in, attachment "${basename(relPath)}".`,
       `Workspace file marker: {{file:${relPath}}}`,
       `Attachment metadata: ${JSON.stringify({ fileName, mimeType, sha256 })}`,
     ].join("\n");
@@ -103,6 +100,7 @@ export function applyTrustedMcpBindings(
 }
 
 import type { DeploymentConnectorMatch, DeploymentSearchResult, DeploymentToolMatch, UnresolvedConfiguredServer } from "./tool-catalog.js";
+import { clawAuthHeaders } from "./run-credentials.js";
 
 export class McpAuthServiceError extends Error {
   readonly status: number;
@@ -113,21 +111,13 @@ export class McpAuthServiceError extends Error {
   }
 }
 
-const MCP_CALL_TIMEOUT_MS = 660_000;
-
-const mcpCallDispatcher = new Agent({
-  headersTimeout: MCP_CALL_TIMEOUT_MS,
-  bodyTimeout: MCP_CALL_TIMEOUT_MS,
-  connectTimeout: 10_000,
-});
 
 async function authFetch<T>(
   path: string,
   sessionToken: string,
   init?: RequestInit,
-  dispatcher?: Agent,
 ): Promise<T> {
-  return (await authFetchEnvelope<T>(path, sessionToken, init, dispatcher)).data;
+  return (await authFetchEnvelope<T>(path, sessionToken, init)).data;
 }
 
 /** Like authFetch, but keeps the envelope's sibling fields (e.g. the
@@ -136,29 +126,22 @@ async function authFetchEnvelope<T, Extra extends object = Record<string, unknow
   path: string,
   sessionToken: string,
   init?: RequestInit,
-  dispatcher?: Agent,
 ): Promise<{ data: T } & Partial<Extra>> {
   const url = `${SERVER.authServiceUrl}${path}`;
   const res = await fetch(url, {
     ...init,
-    ...(dispatcher ? { dispatcher } : {}),
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${sessionToken}`,
-      "x-s2s-key": SERVER.s2sKey,
+      ...clawAuthHeaders(init?.method ?? "GET", url, sessionToken),
       ...init?.headers,
     },
-  } as unknown as RequestInit);
+  });
   const body = (await res.json()) as AuthResponse<T> & Partial<Extra>;
   if (!body.success || body.data === undefined) {
     throw new McpAuthServiceError(body.error ?? `Auth service error: ${res.status}`, res.status);
   }
   return body as { data: T } & Partial<Extra>;
-}
-
-function injectToolCallIdIntoClawCitations(content: string, toolCallId: string): string {
-  if (!content || !toolCallId) return content;
-  return content.split("__TOOL_CALL_ID__").join(toolCallId);
 }
 
 /** A group of MCP tools from one server, with write tool info preserved */
@@ -283,23 +266,6 @@ function clawUserHeaders(clawUserId: string | undefined): Record<string, string>
   return clawUserId ? { [CLAW_USER_HEADER]: clawUserId } : {};
 }
 
-async function callMcpWithBlockedCapture<T>(
-  path: string,
-  sessionToken: string,
-  init: RequestInit,
-  serverType: string,
-  onConnectorBlocked?: (serverType: string, status: number) => void,
-): Promise<T> {
-  try {
-    return await authFetch<T>(path, sessionToken, init, mcpCallDispatcher);
-  } catch (err) {
-    if (err instanceof McpAuthServiceError && isCredentialRejection(err.status)) {
-      onConnectorBlocked?.(serverType, err.status);
-    }
-    throw err;
-  }
-}
-
 function isCredentialRejection(status: number): boolean {
   return status === 401 || status === 403;
 }
@@ -397,6 +363,11 @@ export async function loadMcpToolsForUser(
       const safeName = `${server.serverName}__${mcpTool.name}`.replace(/[^a-zA-Z0-9_\-]/g, "_");
       const acceptsFiles = isFileInputForwardingServer(server.serverType);
       const trustedBindings = trustedToolBindings?.[mcpTool.name];
+      const parameters = schemaWithTrustedMcpBindings(mcpTool.inputSchema, trustedBindings);
+      // What the model writes in free-text arguments is sealed at the data plane; `callTool`
+      // fills it there. Not for file-forwarding servers: their `{{file:…}}` markers are
+      // replaced here, before the call.
+      if (!acceptsFiles) sealArgsFor(safeName, parameters);
       const baseDescription = mcpTool.description || `Tool ${mcpTool.name} from ${displayName}`;
       const definition: ToolDefinition & { serviceName?: string; backendId?: string; selectionKey?: string; mcpToolName?: string; serverToolKey?: string; isWriteTool?: boolean } = {
         name: safeName,
@@ -425,7 +396,7 @@ export async function loadMcpToolsForUser(
           (trustedBindings
             ? ` Trusted SDLC fields (${Object.keys(trustedBindings).join(", ")}) are bound by the server; do not supply them.`
             : ""),
-        parameters: Type.Unsafe(schemaWithTrustedMcpBindings(mcpTool.inputSchema, trustedBindings)),
+        parameters: Type.Unsafe(parameters),
         async execute(_toolCallId, params) {
           // For allowlisted servers, replace any `{{file:<relpath>}}` markers in
           // the params with the base64 content of the referenced workspace file
@@ -447,33 +418,35 @@ export async function loadMcpToolsForUser(
             }
           }
           callParams = applyTrustedMcpBindings(callParams, trustedBindings);
-          const result = await callMcpWithBlockedCapture<{
-            content: string;
-            citations?: import("xyne-claw-shared").Citation[];
-            pendingAction?: Record<string, unknown>;
-            attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
-            /** Out-of-band debug payload (currently the Vespa YQL from kb-search /
-             *  spaces-search). Stashed via recordDebug for tool_execution_end
-             *  to attach to the persisted ToolInvocation — never reaches the LLM. */
-            debug?: Record<string, unknown>;
-          }>(
-            `/claw/api/v1/sessions/${encodeURIComponent(sessionId)}/mcp/call`,
-            sessionToken,
-            {
-              method: "POST",
-              headers: clawUserHeaders(clawUserId),
-              body: JSON.stringify({
+          // The call runs at the data plane (claw-auth takes /mcp/call only from there): the
+          // result comes back as references, never as text.
+          const run = requireRun();
+          const subagent = subagentId ?? currentSubagentMcpId();
+          let result: ToolCallResult;
+          try {
+            result = await callTool(run, {
+              sessionToken,
+              toolCallId: _toolCallId,
+              call: {
                 serverType: server.serverType,
                 tool: mcpTool.name,
                 params: callParams,
                 permission,
                 agentSlug,
-                ...((subagentId ?? currentSubagentMcpId()) ? { subagentId: subagentId ?? currentSubagentMcpId() } : {}),
-              }),
-            },
-            server.serverType,
-            onConnectorBlocked,
-          );
+                ...(subagent ? { subagentId: subagent } : {}),
+              },
+              cap: TOOL_RESULT_INLINE_CAP_BYTES,
+              previewBytes: TOOL_RESULT_PREVIEW_BYTES,
+              cite: run.autoCite === true,
+              sift: currentToolCall()?.sift === true,
+            });
+          } catch (err) {
+            if (err instanceof ToolCallRefused) {
+              if (isCredentialRejection(err.status)) onConnectorBlocked?.(server.serverType, err.status);
+              throw new McpAuthServiceError(err.message, err.status);
+            }
+            throw err;
+          }
 
           if (result.pendingAction) {
             pendingActions.push(result.pendingAction);
@@ -498,8 +471,11 @@ export async function loadMcpToolsForUser(
           // attach them to the recorded ToolInvocation in tool_execution_end.
           if (result.citations && result.citations.length > 0) {
             const { recordCitations } = await import("./citations.js");
-            recordCitations(_toolCallId, result.citations);
+            recordCitations(_toolCallId, result.citations as import("xyne-claw-shared").Citation[]);
           }
+          // Inline citation tokens the data plane added (autoToolCitations): one generic
+          // citation per chunk, as auto-citations.ts records them.
+          if (result.citeChunks) recordAutoCitations(_toolCallId, mcpTool.name, result.citeChunks);
 
           // Stash MCP debug metadata (currently the Vespa YQL from kb-search /
           // spaces-search). Same lifecycle as citations — recorded here on
@@ -510,35 +486,15 @@ export async function loadMcpToolsForUser(
             recordDebug(_toolCallId, result.debug);
           }
 
-          // Spaces attachment marker: when spaces-fetch-attachment returns,
-          // decode the base64 payload and write the binary to .context/<file>
-          // so the agent can `read` it normally. Replaces the giant base64
-          // blob with a short status line, which also keeps it well under
-          // promoteIfOversized's cap.
-          const persistedAttachmentText =
-            mcpTool.name === "spaces-fetch-attachment"
-              ? await persistSpacesAttachmentIfMarker(workspaceDir, result.content)
-              : null;
-
-          const renderedContent = injectToolCallIdIntoClawCitations(result.content, _toolCallId);
-
-          // Mirror pi-coding-agent's bash-tool pattern for over-large output:
-          // dump to a file under .context/, embed the relative path in the
-          // result, return a small preview. Without this, MCP tools that
-          // return tens-of-MB blobs (iswitch_list_resources, etc.) blow
-          // through the LLM's context window in a single turn.
-          // forceFile: always keep the raw MCP result on disk so the agent can forward the whole file to a sandbox instead of retyping it.
-          const promotedText = await promoteIfOversized(
-            toolOutputDir,
-            server.serverType,
-            mcpTool.name,
-            persistedAttachmentText ?? renderedContent,
-            undefined,
-            true,
-          );
+          // spaces-fetch-attachment: the file goes to the workspace (.context/<file>) for the
+          // sandbox; the model gets a short status line.
+          const text = result.attachmentFile
+            ? await persistAttachmentFile(workspaceDir, result.attachmentFile)
+            : await dataPlaneResultText(toolOutputDir, server.serverType, mcpTool.name, result);
           return {
-            content: [{ type: "text" as const, text: promotedText }],
-            details: {},
+            content: [{ type: "text" as const, text }],
+            // The result's citation tokens, readable in the history (see sealToolResult).
+            details: result.clfTokens && result.clfTokens.length > 0 ? { clfTokens: result.clfTokens } : {},
           };
         },
       };

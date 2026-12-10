@@ -3,7 +3,7 @@ import { CallType } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { repositories } from '@/database/repositories';
-import { runWithContext } from '@/database/tenant/context';
+import { inTranscriptReadyCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
 
 export interface TranscriptReadyJobData {
   /** The call's room name (Call.externalId). */
@@ -115,7 +115,7 @@ export async function processTranscriptReady({ callId, hasTranscript }: Transcri
     logger.warn(`${TAG} skipped | call_id=${callId}, reason=call_not_found`);
     return;
   }
-  await runWithContext({ userId: call.createdByUserId, workspaceId: call.workspaceId }, async () => {
+  await inTranscriptReadyCallWorkspace(call, async () => {
     // Imported here: both services pull in most of the backend, which the queue module should not.
     if (call.callType === CallType.HEADLESS) {
       const { noteTakerTranscriptService } = await import('@/services/noteTakerTranscriptService');

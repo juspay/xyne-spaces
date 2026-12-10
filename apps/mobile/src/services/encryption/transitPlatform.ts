@@ -7,7 +7,7 @@ import { isMtlsRequestError, mtlsRequestJson } from '../MtlsApiService';
 
 /**
  * React Native has no WebCrypto, so HKDF and AES-GCM run in JS here. The derived AES key is in
- * JS memory; the ECDH private key stays in the Keystore (see transitKeyStores.ts).
+ * JS memory; the ECDH private keys stay in the OS key store (see transitKeyStores.ts).
  */
 const nobleTransitCrypto: TransitCrypto = {
   deriveKey: async (secret, salt, info) => hkdf(sha256, new Uint8Array(secret), salt, info, 32),

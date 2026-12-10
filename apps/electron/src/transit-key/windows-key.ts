@@ -3,16 +3,26 @@ import { availableField, base64Field, runHelper } from './helper-process';
 
 /**
  * Talks to the bundled C helper (native/transit-key/windows-key.c → transit-key.exe) that keeps
- * the transit key in Windows CNG: the TPM, or on a PC without one the software key storage
- * provider. Windows keeps the key by name per Windows user, so nothing is stored by the app.
+ * transit keys in Windows CNG: the TPM, or on a PC without one the software key storage
+ * provider. Windows keeps each key by name per Windows user.
  */
 
 const HELPER = 'transit-key.exe';
+
 /**
- * One key per app flavor (XyneTransitKey, XyneTransitKey-dev, XyneTransitKey-sandbox), as on
- * macOS where each flavor keeps its own Enclave handle in its own userData.
+ * Keys are named per app flavor (XyneTransitKey, XyneTransitKey-dev, XyneTransitKey-sandbox), as
+ * on macOS where each flavor keeps its own Enclave handles in its own userData.
  */
-const KEY_NAME = `XyneTransitKey${config.USER_DATA_SUFFIX}`;
+// Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
+export const DEVICE_KEY_NAME = `XyneTransitKey${config.USER_DATA_SUFFIX}`;
+
+/**
+ * A scope's key: the flavor's name and the scope's 32-hex-digit id, at most 55 characters, within
+ * the helper's 64 and its letters, digits and '-'.
+ */
+export function scopedKeyName(scopeId: string): string {
+  return `XyneTransitKey${config.USER_DATA_SUFFIX}-${scopeId}`;
+}
 
 export type WindowsKeyProvider = 'tpm' | 'software';
 
@@ -24,17 +34,21 @@ export async function hasTpm(): Promise<boolean> {
 /** ECDH with the provider's key (created on first use) and a server's uncompressed P-256 point. */
 export async function windowsAgree(
   provider: WindowsKeyProvider,
+  keyName: string,
   serverPoint: Uint8Array
 ): Promise<{ secret: Buffer; publicKey: Buffer }> {
   const output = await runHelper(
     HELPER,
-    ['agree', provider, KEY_NAME],
+    ['agree', provider, keyName],
     Buffer.from(serverPoint).toString('base64')
   );
   return { secret: base64Field(output, 'secret'), publicKey: base64Field(output, 'publicKey') };
 }
 
-/** Removes the provider's key, so the next agree creates a fresh one. */
-export async function deleteWindowsKey(provider: WindowsKeyProvider): Promise<void> {
-  await runHelper(HELPER, ['delete', provider, KEY_NAME], '');
+/** Removes the provider's key if it has one, so the next agree creates a fresh one. */
+export async function deleteWindowsKey(
+  provider: WindowsKeyProvider,
+  keyName: string
+): Promise<void> {
+  await runHelper(HELPER, ['delete', provider, keyName], '');
 }

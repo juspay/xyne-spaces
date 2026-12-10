@@ -1,10 +1,11 @@
 import type { Tag } from '@prisma/client';
-import { ActivityClassification, api, AttachmentEntityType, CanvasRole, SDLC_TRACK_FLAT_RELATION, TagMethod } from '@xyne/shared';
+import { ActivityClassification, AttachmentEntityType, CanvasRole, SDLC_TRACK_FLAT_RELATION, TagMethod } from '@xyne/shared';
+import { api, type RouteResponse } from '@xyne/spec';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { ContractError, controller } from '@/framework/api';
 import { DatabaseClient } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { checkMentionedUserCanvasAccess } from '@/bypassAcl/workspace/api';
 import { fileTrackItemsTx } from '@/bypassAcl/transactions/sdlcTrackItemFiling';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
@@ -20,7 +21,7 @@ import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { cleanupProxiedFile } from '@/utils/attachmentUtils';
 import { uploadFiles } from '@/services/fileUploadService';
 import { config } from '@/config/env';
-import { initializeYSweetDoc } from '@/utils/ysweetUtils';
+import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { uploadSingle } from '@/middleware/upload';
 
@@ -132,8 +133,8 @@ async function assertCanvasAccess(user: AuthenticatedUser | undefined, canvasId:
   return canvas.id;
 }
 
-/** GET /canvas/labels/suggestions */
-export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, async ({ query: input, user }) => {
+/** GET /canvas/labels/suggestions (and Claw's /canvas/claw/labels/suggestions) */
+export async function suggestCanvasLabels(user: AuthenticatedUser | undefined, input: { query?: unknown; offset?: unknown; limit?: unknown }): Promise<RouteResponse<typeof api.canvas.labelSuggestions>> {
   try {
     const workspaceId = user?.workspaceId;
     if (!workspaceId) {
@@ -172,10 +173,12 @@ export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, as
       error: 'Failed to fetch canvas label suggestions',
     });
   }
-});
+}
+
+export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, async ({ query, user }) => suggestCanvasLabels(user, query));
 
 /** GET /canvas/labels?canvasIds=a,b: labels of the canvases the caller can view, keyed by the id asked for. */
-export const canvasLabels = controller(api.canvas.labels, async ({ query, user }) => {
+export async function labelsOfCanvases(user: AuthenticatedUser | undefined, query: { canvasIds?: unknown }): Promise<RouteResponse<typeof api.canvas.labels>> {
   try {
     const userId = user?.id;
     const workspaceId = user?.workspaceId;
@@ -448,10 +451,12 @@ export const canvasLabels = controller(api.canvas.labels, async ({ query, user }
   } catch (error) {
     throw canvasFailure(error, '[CANVAS-LABELS] Failed to fetch labels:', { error: 'Failed to fetch canvas labels' });
   }
-});
+}
+
+export const canvasLabels = controller(api.canvas.labels, async ({ query, user }) => labelsOfCanvases(user, query));
 
 /** POST /canvas/:canvasId/labels: the body is checked after the access check, as it always was. */
-export const addCanvasLabels = controller(api.canvas.addLabels, async ({ params, body, user }) => {
+export async function addCanvasLabelsFor(user: AuthenticatedUser | undefined, params: { canvasId: string }, body: unknown): Promise<RouteResponse<typeof api.canvas.addLabels>> {
   try {
     const { canvasId } = params;
     if (!canvasId) {
@@ -523,10 +528,12 @@ export const addCanvasLabels = controller(api.canvas.addLabels, async ({ params,
   } catch (error) {
     throw canvasFailure(error, '[CANVAS-LABELS] Failed to add label:', { error: 'Failed to add canvas label' });
   }
-});
+}
+
+export const addCanvasLabels = controller(api.canvas.addLabels, async ({ params, body, user }) => addCanvasLabelsFor(user, params, body));
 
 /** DELETE /canvas/:canvasId/labels: the body is checked after the access check, as it always was. */
-export const removeCanvasLabels = controller(api.canvas.removeLabels, async ({ params, body, user }) => {
+export async function removeCanvasLabelsFor(user: AuthenticatedUser | undefined, params: { canvasId: string }, body: unknown): Promise<RouteResponse<typeof api.canvas.removeLabels>> {
   try {
     const { canvasId } = params;
     if (!canvasId) {
@@ -560,7 +567,9 @@ export const removeCanvasLabels = controller(api.canvas.removeLabels, async ({ p
   } catch (error) {
     throw canvasFailure(error, '[CANVAS-LABELS] Failed to remove label:', { error: 'Failed to remove canvas label' });
   }
-});
+}
+
+export const removeCanvasLabels = controller(api.canvas.removeLabels, async ({ params, body, user }) => removeCanvasLabelsFor(user, params, body));
 
 // ─── Canvas mentions ────────────────────────────────────────────────────────
 
@@ -581,7 +590,7 @@ const CanvasMentionSchema = z.object({
  *
  * One API call per mention selection. No counting/deduplication - react to events.
  */
-export const canvasMentions = controller(api.canvas.mentions, async ({ params, body, user }) => {
+export async function notifyCanvasMention(user: AuthenticatedUser | undefined, params: { canvasId: string }, body: unknown): Promise<RouteResponse<typeof api.canvas.mentions>> {
   try {
     const { canvasId } = params;
     const validatedBody = CanvasMentionSchema.safeParse(body);
@@ -673,7 +682,7 @@ export const canvasMentions = controller(api.canvas.mentions, async ({ params, b
     // Direct comment mentions use the same access rules as opening the canvas.
     const isDirectCommentMention = mentionContext === 'comment' && mentionType === 'user';
     if (isDirectCommentMention) {
-      const access = await withWorkspaceScope(() => canvasAuthService.checkCanvasAccess(canvasId, mentionId));
+      const access = await checkMentionedUserCanvasAccess(canvasId, mentionId);
       if (!access.canView) {
         return { success: true as const, notified: 0, skippedReason: 'no_canvas_access' as const };
       }
@@ -750,7 +759,9 @@ export const canvasMentions = controller(api.canvas.mentions, async ({ params, b
       message: 'An unexpected error occurred.',
     });
   }
-});
+}
+
+export const canvasMentions = controller(api.canvas.mentions, async ({ params, body, user }) => notifyCanvasMention(user, params, body));
 
 // ─── Canvas create ──────────────────────────────────────────────────────────
 
@@ -765,11 +776,12 @@ export type CreatedCanvas = {
   url: string;
   visibility: 'PUBLIC' | 'PRIVATE';
   channelId: string | null;
+  viewAccessId: string;
 };
 
 /**
  * A new canvas from `title` and `markdown`, owned by `user`; refusals and failures are
- * ContractErrors (403 no user, 400 missing title or markdown, 500). The typed session route's
+ * ContractErrors (403 no user, 400 missing title or a non-string markdown, 500). The typed session route's
  * and the Claw Express copy's (`POST /api/canvas/claw/create`, CanvasController.createCanvas)
  * shared step, and the SDK's through that copy.
  */
@@ -780,16 +792,16 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
       throw new ContractError(403, { error: 'Unauthorized' });
     }
 
-    // Unchecked fields, as the route has always read them.
+    // Unchecked fields, as the route has always read them. claw-auth sends no markdown: it writes the content itself, after this call.
     const { title, markdown, visibility, channelId, sdlcFolderId } = body as {
       title: string;
-      markdown: string;
+      markdown?: unknown;
       visibility?: unknown;
       channelId?: string;
       sdlcFolderId?: unknown;
     };
-    if (!title || !markdown) {
-      throw new ContractError(400, { error: 'Title and markdown are required' });
+    if (!title || (markdown !== undefined && typeof markdown !== 'string')) {
+      throw new ContractError(400, { error: 'Title is required and markdown must be a string' });
     }
     const prisma = DatabaseClient.getInstance();
     const now = new Date();
@@ -801,7 +813,7 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
     const participantId = uuidv4();
     const connectId = newConnectId();
 
-    const blocks = await convertMarkdownToBlockNote(markdown);
+    const blocks = markdown ? await convertMarkdownToBlockNote(markdown) : [];
 
     await prisma.$transaction([
       prisma.canvas.create({
@@ -820,6 +832,21 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
           createdAt: now,
           updatedAt: now,
           connectId,
+          ...(channelId
+            ? {
+                participants: {
+                  create: {
+                    id: uuidv4(),
+                    workspaceId: user!.workspaceId!,
+                    channelId,
+                    role: CanvasRole.VIEWER,
+                    joinedAt: now,
+                    updatedAt: now,
+                    canvasConnectId: connectId,
+                  },
+                },
+              }
+            : {}),
         },
       }),
       prisma.connectGroup.create({
@@ -885,8 +912,9 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
       }
     }
 
-    const ysweetInitialized = await initializeYSweetDoc(canvasId, blocks, creatorId);
-    if (!ysweetInitialized) {
+    await keyNewCanvas(canvasId);
+    // also the key, while the doc is empty, so claw-auth never writes a keyless new canvas.
+    if (!(await writeCanvasContent(canvasId, blocks, markdown ? { markdown } : {}))) {
       throw new ContractError(500, { error: 'Failed to initialize canvas content' });
     }
 
@@ -898,6 +926,8 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
       url: canvasUrl,
       visibility: visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE',
       channelId: channelId || null,
+      // the canonical id opens the canvas wherever an access id does.
+      viewAccessId: canvasId,
     };
   } catch (error) {
     throw canvasFailure(error, '[CANVAS-CREATE] Error:', { error: 'Failed to create canvas' });
@@ -1002,6 +1032,7 @@ export async function uploadCanvasFile(
       originalFilename: uploadedFile.originalName,
       size: uploadedFile.fileSize,
       mimetype: uploadedFile.mimeType,
+      ...(uploadedFile.attachmentId && { id: uploadedFile.attachmentId }),
       url: uploadedFile.fileUrl,
       thumbnailUrl: uploadedFile.thumbnailUrl,
       width: finalWidth,
@@ -1043,6 +1074,6 @@ export async function uploadCanvasFile(
 }
 
 /** POST /canvas/upload: one file (multipart field `file`) for a canvas. */
-export const uploadCanvasAttachment = controller(api.canvas.upload, { upload: uploadSingle() }, async ({ body, user, files }) =>
+export const uploadCanvasAttachment = controller(api.canvas.upload, { upload: uploadSingle({ nameAfterNewRow: true }) }, async ({ body, user, files }) =>
   uploadCanvasFile(user, body, files?.[0]),
 );

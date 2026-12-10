@@ -13,7 +13,8 @@ import {
   REQUIRED_SPEC_SECTIONS,
   validateSpecSections,
 } from '@/utils/specValidation';
-import { sanitizeProjectCode, isValidProjectCode, VCSProviderType, type UnreadableString } from '@xyne/shared';
+import { sanitizeProjectCode, isValidProjectCode, VCSProviderType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { config as appConfig } from '@/config/env';
 
 // PR validation constants (shared by the Bitbucket and GitHub webhook paths)

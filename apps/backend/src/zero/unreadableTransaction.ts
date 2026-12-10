@@ -10,13 +10,12 @@ import type {
   UpdateValue,
   UpsertValue,
 } from '@rocicorp/zero';
-import { UnreadableString, isCiphertextValue, reveal, runExtractors } from '@xyne/shared';
-import type { DerivedSpec, ExtractorName, FieldDerived, FieldFacts } from '@xyne/shared';
-import { config } from '@/config/env';
-import { getEncryptionProvider } from '@/services/encryption';
-import { logger } from '@/utils/logger';
+import { isCiphertextValue } from '@xyne/shared';
+import { UnreadableString, openForZeroWrite, type Door } from '@xyne/spec';
+import type { DerivedSpec, FieldDerived, FieldFacts } from '@xyne/spec';
 import { UNREADABLE_ON_ROW, type UnreadableColumn, unreadableColumnsOf, unreadableOnRowColumn } from './unreadableColumns';
-import { recordFactsDerived, recordFactsError, recordUnreadableWrapped } from './zeroMetrics';
+import { recordUnreadableWrapped } from './zeroMetrics';
+import { deriveFactsFor } from '@/services/encryption/facts';
 
 type Tx = Transaction<DefaultSchema, DefaultWrappedTransaction>;
 type TableName = keyof DefaultSchema['tables'] & string;
@@ -141,13 +140,6 @@ function assertNoUnreadableRelated(ast: QueryAst): void {
   }
 }
 
-/** Logs that a read got its derived facts and where they came from. */
-type FactsSource = 'local' | 'encryption-service';
-
-function logDerivedFacts(table: string, source: FactsSource): void {
-  logger.info(`[unreadableTransaction] ${table}: derived facts extracted via ${source}`);
-}
-
 /**
  * A write's value with each `UnreadableString` replaced by the value it holds, right before it
  * goes to the database. This module is the one place that unwraps one. An `UnreadableString`
@@ -174,16 +166,16 @@ function nestedUnreadablePath(value: unknown, path: string, seen = new Set<objec
  */
 export function unwrapForWrite(table: string, value: unknown): unknown {
   const onRow = UNREADABLE_ON_ROW[table]?.column;
-  return unwrapColumns(table, new Set(onRow ? [...unreadableColumnsOf(table), onRow] : unreadableColumnsOf(table)), value);
+  return unwrapColumns(table, new Set(onRow ? [...unreadableColumnsOf(table), onRow] : unreadableColumnsOf(table)), value, openForZeroWrite);
 }
 
 /**
  * unwrapForWrite's rule for any list: `value` (one record about to be written; `name`, its table
  * or model, is for errors) with each UnreadableString in `columns` replaced by the value it holds.
  * The Prisma unreadableLayer (database/unreadableLayer.ts) calls it with SEALED_COLUMNS, so this
- * module stays the one place that unwraps.
+ * module stays the one place that unwraps; `open` is the door of the write (@xyne/spec).
  */
-export function unwrapColumns(name: string, columns: ReadonlySet<string>, value: unknown): unknown {
+export function unwrapColumns(name: string, columns: ReadonlySet<string>, value: unknown, open: Door): unknown {
   if (!value || typeof value !== 'object') return value;
   let unwrapped: Record<string, unknown> | undefined;
   for (const [column, field] of Object.entries(value as Record<string, unknown>)) {
@@ -197,7 +189,7 @@ export function unwrapColumns(name: string, columns: ReadonlySet<string>, value:
       throw new Error(`${name}.${column} is not an unreadable column; it cannot be written from an UnreadableString`);
     }
     unwrapped ??= { ...(value as Record<string, unknown>) };
-    unwrapped[column] = reveal(field);
+    unwrapped[column] = open(field);
   }
   return unwrapped ?? value;
 }
@@ -236,70 +228,6 @@ export async function deriveRowFacts(
   workspaceId: string,
 ): Promise<Record<string, FieldFacts>[]> {
   return deriveFactsFor(table, unreadableColumnsOf(table), rows, spec, workspaceId);
-}
-
-/**
- * deriveRowFacts for any list of unreadable columns (`name`, the table or model, is for errors and
- * metrics). A row's value may be the stored string or an `UnreadableString` holding it (a row read
- * through `db`, see database/readFacts.ts); either way it goes to the extractors as stored.
- */
-export async function deriveFactsFor(
-  table: string,
-  columns: readonly string[] | ReadonlySet<string>,
-  rows: unknown[],
-  spec: Record<string, DerivedSpec | undefined>,
-  workspaceId: string,
-): Promise<Record<string, FieldFacts>[]> {
-  const isUnreadable = (column: string) => (Array.isArray(columns) ? columns.includes(column) : (columns as ReadonlySet<string>).has(column));
-  const wanted: [string, ExtractorName[]][] = [];
-  for (const [column, derived] of Object.entries(spec)) {
-    if (!isUnreadable(column)) throw new Error(`tx.read: ${table}.${column} is not an unreadable column`);
-    const names = Object.values(derived ?? {}).flatMap(d => (d ? [d.name] : []));
-    if (names.length > 0) wanted.push([column, names]);
-  }
-
-  const items: { row: number; column: string; value: string; derive: ExtractorName[] }[] = [];
-  rows.forEach((row, index) => {
-    for (const [column, names] of wanted) {
-      const stored = (row as Record<string, unknown>)[column];
-      const value = stored instanceof UnreadableString ? reveal(stored) : stored;
-      if (typeof value === 'string') items.push({ row: index, column, value, derive: names });
-    }
-  });
-
-  const facts: Record<string, FieldFacts>[] = rows.map(() => ({}));
-  if (items.length === 0) return facts;
-
-  let results: FieldFacts[];
-  const source: FactsSource = config.enc.apiClientEncryptionEnabled ? 'encryption-service' : 'local';
-  const metricSource = source === 'local' ? 'local' : 'enc-rust';
-  try {
-    if (source === 'encryption-service') {
-      results = await getEncryptionProvider().deriveFacts({
-        items: items.map(({ value, derive }) => ({ value, derive })),
-        entityId: workspaceId,
-        entityType: 'WORKSPACE',
-      });
-      if (results.length !== items.length) {
-        throw new Error('tx.read: the encryption service returned facts for a different number of values');
-      }
-    } else {
-      results = items.map(({ column, value, derive }) => {
-        if (isCiphertextValue(value)) throw new Error(`tx.read: ${table}.${column} is ciphertext and client encryption is off`);
-        return runExtractors(value, derive);
-      });
-    }
-  } catch (error) {
-    recordFactsError({ side: 'db_read', source: metricSource });
-    throw error;
-  }
-  logDerivedFacts(table, source);
-
-  items.forEach(({ row, column }, index) => {
-    facts[row][column] = results[index];
-  });
-  recordFactsDerived({ side: 'db_read', source: metricSource, table, columns: items.map(({ column }) => column) });
-  return facts;
 }
 
 /** `tx` with unreadable reads: see `UnreadableTransaction`. `workspaceId` owns the rows read. */

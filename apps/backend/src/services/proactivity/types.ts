@@ -3,7 +3,7 @@
  * pipeline from the database and Redis, so the policy itself never reads either.
  */
 
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 
 /**
  * A message's sealed text, in the forms the policy reads, each built by compose next to the

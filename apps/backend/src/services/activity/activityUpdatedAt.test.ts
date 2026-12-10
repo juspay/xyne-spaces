@@ -20,8 +20,11 @@ const SRC = join(__dirname, '..', '..');
  */
 const INTENTIONAL_BUMPS: Record<string, string> = {
   'services/activity/activityService.ts':
-    'upsertReactionActivityV2 and upsertReplyActivityV2 — a new reaction or reply must ' +
-    'lift the batched row back to the top of the feed.',
+    'upsertReactionActivityV2 — a new reaction must lift the batched row back to the top ' +
+    'of the feed.',
+  'bypassAcl/workspace/activityServices.ts':
+    'upsertReplyActivityV2InWorkspace — a new reply must lift the batched row back to the ' +
+    'top of the feed.',
   'services/noteTakerTranscriptService.ts':
     'a regenerated recording summary re-surfaces the existing row instead of stacking a ' +
     'second entry for the same recording.',

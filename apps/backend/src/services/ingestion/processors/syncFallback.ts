@@ -13,7 +13,7 @@
  */
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { derive } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import vespaClient from '@/vespa/client';
 import { fileSchema, type InsertDocument } from '@/vespa/src/types';

@@ -18,7 +18,7 @@ export { agentProgress, deleteMessage, postEphemeral, postMessage, updateMessage
 export { channelHistory as appsChatChannelHistory, conversationReplies as appsChatConversationReplies, conversationAttachments as appsChatConversationAttachments } from '@/api/apps/chat/chat.controller';
 export { createAppCommand, deleteAppCommand, listAppCommands, updateAppCommand } from '@/api/app-management/commands.controller';
 export { fileInfo } from '@/api/apps/files/files.controller';
-export { appGuestToken, createAppGuest, listAppGuests, updateAppGuest } from '@/api/apps/guests/guests.controller';
+export { appGuestToken, listAppGuests } from '@/api/apps/guests/guests.controller';
 export { createIncomingWebhook, listIncomingWebhooks, revokeIncomingWebhook, updateIncomingWebhook } from '@/api/app-management/incoming-webhooks/incoming-webhooks.controller';
 export { activateInstalledPermissions, deleteFetchConfig, getFetchConfig, getInstalledPermissions, listAttachedResources, listInstalledCommands, setAttachedResources, setInstalledPermissions, updateInstalledApp } from '@/api/app-management/installed/installed.controller';
 export { getAppPermissions, listAvailablePermissions, setAppPermissions } from '@/api/app-management/permissions/permissions.controller';
@@ -63,7 +63,7 @@ export { addGooglePlayApps, connectGooglePlayDesk, disconnectGooglePlayApp, reco
 export { addInstagramAccount, customerHistory, dataDeletionStatus, disconnectInstagramAccount, disconnectInstagramDesk, handleInstagramDataDeletion, instagramDataDeletionStatus, oauthCallback as instagramOAuthCallback, oauthStart as instagramOAuthStart, reconnectInstagramAccount, reconnectInstagramDesk } from '@/api/integrations/social-media/instagram.controller';
 export { xAccountDisconnect, xAccountReconnect, xAccounts, xAddAccount, xAppKeys, xchatDisable, xchatEnable, xOAuthCallback, xOAuthCallbackUrl, xOAuthStart } from '@/api/integrations/social-media/x.controller';
 export { channelEmailStatus, disconnectWorkspaceDesk, getWorkspaceDeskStatus } from '@/api/integrations/workspace-desk.controller';
-export { approveInvitation, createInvitation, pendingApprovals, provisionOrg, rejectInvitation, verifyInvitation } from '@/api/invitations/invitations.controller';
+export { approveInvitation, createInvitation, pendingApprovals, rejectInvitation, verifyInvitation } from '@/api/invitations/invitations.controller';
 export { convertDocument, deleteDocument, getDocument, listDocuments } from '@/api/knowledge/knowledge.controller';
 export { lotusConfig, lotusConfigs } from '@/api/lotus-config/lotus-config.controller';
 export { addReaction, getMessageReactions, getMessagesReactions, removeReaction, toggleReaction } from '@/api/messages/reactions.controller';
@@ -73,7 +73,7 @@ export { decisionDrafts, listWorkspaceDecisions, trace, why, xorTry } from '@/ap
 export { createProject } from '@/api/projects/projects.controller';
 export { createScheduledMessage, deleteScheduledMessage, listScheduledMessages, updateScheduledMessage } from '@/api/scheduled-messages/scheduled-messages.controller';
 export { linkSubTicket, unlinkSubTicketHandler } from '@/api/sub-tickets/sub-tickets.controller';
-export { notionApproveImport, notionImportJob, notionMyImports, notionOAuthCallback, notionTokenImport } from '@/api/notion-migration/notion-migration.controller';
+export { notionApproveImport, notionCancelImport, notionChannelFolders, notionChannels, notionImportJob, notionMyImports, notionOAuthCallback, notionCombinedImport } from '@/api/notion-migration/notion-migration.controller';
 export { bulkUpdateUserStatus } from '@/api/user-activation/user-activation.controller';
 export { userActivities } from '@/api/user-activity/user-activity.controller';
 export { toggleAssignmentAvailability } from '@/api/user-assignment-state/user-assignment-state.controller';
@@ -104,11 +104,10 @@ export { executeBot } from '@/controllers/unifiedBotController';
 export { userManagementController } from '@/controllers/userManagementController';
 export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
 export { zohoUploadController } from '@/controllers/zohoUploadController';
-export { sdlcRepoCredentialBackfillRun, sdlcRepoCredentialBackfillStatus } from '@/api/admin/admin.controller';
-export { backfillProvisionWorkspaces } from '@/api/encryption/encryption.controller';
+export { sdlcRepoCredentialBackfillRun, sdlcRepoCredentialBackfillStatus, ysweetDocKeyBackfillRun } from '@/api/admin/admin.controller';
+export { backfillProvisionWorkspaces, encryptionManifest } from '@/api/sealing/sealing.controller';
 export { listMerchants } from '@/api/merchants/merchants.controller';
 export { transitConfig, transitRegister, transitServerKeys } from '@/api/transit/transit.controller';
-export { encryptionManifest } from '@/api/encryption-manifest/encryptionManifest.controller';
 export { draftAttachmentController } from '@/controllers/draftAttachmentController';
 export { AuditLogController } from '@/controllers/auditLogController';
 export { BoardConfigCopyController } from '@/controllers/boardConfigCopyController';
@@ -136,15 +135,59 @@ export const email = new EmailController();
 export const testAuthController = new TestAuthController();
 
 export const testFixturesController = new TestFixturesController();
-export { addComponent, dashboardDrillResult, getTableSchema, listSchema, removeComponent, setMeta, updateComponent } from '@/api/dashboard/claw/claw.controller';
+export { addComponent, dashboardDrillResult, dashboardRunQuery, getTableSchema, listSchema, removeComponent, setMeta, updateComponent } from '@/api/dashboard/claw/claw.controller';
 export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.controller';
-export { clawAttachmentsFromConversation, clawBoardFields, clawUpdateTicket } from '@/api/tickets/claw/claw.controller';
-export { clawQueryIntent, clawSearch } from '@/api/vespa-search/claw/claw.controller';
-export { clawReply } from '@/api/conversations/claw/claw.controller';
+export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket } from '@/api/tickets/claw/claw.controller';
+export { ticketCreate, ticketUpdate } from '@/api/tickets/tickets.controller';
+export { clawQueryIntent, clawSearch, clawVespaSchema } from '@/api/vespa-search/claw/claw.controller';
+export {
+  clawAgentCancel,
+  clawAgentProgress,
+  clawApproveReplyDraft,
+  clawConversationByMessage,
+  clawConversationMessage,
+  clawDeclineReplyDraft,
+  clawRecentVisited,
+  clawReply,
+  clawUserThreads,
+} from '@/api/conversations/claw/claw.controller';
 export { runClawQuery } from '@/api/query/claw/claw.controller';
-export { clawMemorySearch } from '@/api/memory/claw/claw.controller';
-export { clawCreateCanvas } from '@/api/canvas/claw/claw.controller';
-export { clawCallTranscript } from '@/api/calls/claw/claw.controller';
+export { clawMemoryIndex, clawMemorySearch } from '@/api/memory/claw/claw.controller';
+export {
+  clawAddCanvasLabels,
+  clawCanvasLabels,
+  clawCanvasLabelSuggestions,
+  clawCanvasMentions,
+  clawCanvasUpload,
+  clawCreateCanvas,
+  clawRemoveCanvasLabels,
+} from '@/api/canvas/claw/claw.controller';
+export {
+  sdlcClawArchiveArtifact,
+  sdlcClawCreateArtifact,
+  sdlcClawCreateArtifactType,
+  sdlcClawCreateLink,
+  sdlcClawCreateTrack,
+  sdlcClawCreateTrackFolder,
+  sdlcClawEditArtifactSection,
+  sdlcClawListArtifactTypes,
+  sdlcClawListEntityLinks,
+  sdlcClawListRepositories,
+  sdlcClawListTracks,
+  sdlcClawMoveArtifact,
+  sdlcClawRenameArtifactType,
+  sdlcClawUpdateArtifact,
+} from '@/api/sdlc/claw/claw.controller';
+export {
+  clawBackgroundImage,
+  clawCallTranscript,
+  clawDownloadCallRecording,
+  clawDownloadRecording,
+  clawInitiateCall,
+  clawJoinCall,
+  clawLeaveCall,
+  clawSaveWhiteboard,
+} from '@/api/calls/claw/claw.controller';
 export { transcribeCallRecording } from '@/api/tickets/emails/emails.controller';
 export { cancelRecurringSeries, createRecurringSeries, updateRecurringSeries } from '@/api/calls/series/series.controller';
 export { scheduleCall } from '@/api/calls/schedule/schedule.controller';
@@ -163,23 +206,23 @@ export { canvasMarkdownRead, canvasMarkdownUpdate } from '@/controllers/canvasCo
 export { listDeskMetricsDesks } from '@/api/desk-metrics/desk-metrics.controller';
 export { sendEmailReply } from '@/api/email/email.controller';
 export { sdlcAddChannelRepositories, sdlcChannelContext, sdlcChannelNavTarget, sdlcCheckRepositoryAccess, sdlcCleanupLegacy, sdlcCreateChannel, sdlcCreateLink, sdlcCreateRepository, sdlcCreateSandboxProfile, sdlcCreateVcsCredential, sdlcDeleteLink, sdlcDeleteVcsCredential, sdlcGetChannel, sdlcLinkKnowledgeSkill, sdlcListAgents, sdlcListEnvironments, sdlcListKnowledge, sdlcListProjectRepositories, sdlcListRepositoryContexts, sdlcListSandboxProfiles, sdlcListSandboxTemplates, sdlcListVcsCredentials, sdlcListVcsProviders, sdlcMarkAgentPending, sdlcRemoveChannelRepository, sdlcRepositoryContext, sdlcResetSandboxProfile, sdlcResolveRepositoryLink, sdlcSearchProjectRepositories, sdlcSetArtifactArchived, sdlcSetKnowledgePin, sdlcSetSandboxProfileEnabled, sdlcUnlinkKnowledgeSkill, sdlcUpdateSandboxProfile, sdlcUpdateVcsCredential, sdlcValidateVcsCredential } from '@/api/sdlc/sdlc.controller';
-export { sdlcClawCreateTrack, sdlcClawListEntityLinks, sdlcClawListTracks } from '@/api/sdlc/claw.controller';
 export { migrateToSharedSub, seedSyncCursors } from '@/api/integrations/google/google.controller';
 export { deskCallSettings, deskCallSettingsDelete, deskCallSettingsSet, telephonyConnection, telephonyConnectionCreate, telephonyConnectionDelete, telephonyConnections, telephonyConnectionUpdate, telephonyLinkCall, telephonyProviders, telephonyRoutingKeys, telephonySoftphone, telephonySubscribe } from '@/api/integrations/telephony/telephony.controller';
 export { memoryCleanupAll, memoryDelete, memoryDeleteSessions, memoryIndex, memoryReplaceSession, memorySearch, memorySessionHistory, memoryUpdate } from '@/api/memory/memory.controller';
 export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/vespa-search.controller';
 export { internalSdlcAgentRegistered, internalSdlcArtifactsCurrentList, internalSdlcArtifactsCurrentRead, internalSdlcArtifactsList, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcPullRequests, internalSdlcRepositoryContext, internalSdlcRuntimeCredentialsBootstrap, internalSdlcWikiPagesList, internalSdlcWikiPagesWrite } from '@/api/internal/sdlc.controller';
-export { internalCanvasRead, internalCanvasUpdate } from '@/api/internal/canvas.controller';
-export { internalAutodraftCallback, internalContentComposeBatch, internalContentExtract, internalContentExtractBatch, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft } from '@/api/internal/s2s.controller';
+export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, internalCanvasWrite } from '@/api/internal/canvas.controller';
+export { internalDeadTransitKeyOwners } from '@/api/internal/transitKeyOwners.controller';
+export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalContentComposeBatch, internalContentExtract, internalContentExtractBatch, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
 export { bitbucketWebhook, githubWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
 export { livekitWebhook } from '@/api/livekit/livekit.controller';
 export { googleCalendarWebhook, microsoftCalendarWebhook } from '@/api/calendar/webhooks/webhooks.controller';
 export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-webhooks.controller';
 export { samTranscript } from '@/api/sam/sam.controller';
-export { egressCallKey, egressStorageKey } from '@/api/recording-template/recording-template.controller';
+export { egressCallKey, egressStorageKey, recorderEnded } from '@/api/recording-template/recording-template.controller';
 export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
-export { ysweetAuth, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
+export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
 export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';
 export { executeFlowAction } from '@/apps/controllers/flowController';

@@ -1,5 +1,6 @@
 import Bull from 'bull';
-import { ActivityClassification, DelayedMessageStatus, type UnreadableString } from '@xyne/shared';
+import { ActivityClassification, DelayedMessageStatus } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { DatabaseClient } from '@/database/client';

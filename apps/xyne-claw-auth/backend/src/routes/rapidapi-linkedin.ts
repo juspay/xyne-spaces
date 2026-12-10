@@ -11,24 +11,20 @@
  *     Accepts { apiKey } in the JSON body, encrypts it, and upserts a
  *     UserMcpConnection of type "rapidapi-linkedin".
  *
- *   GET  /:userId/oauth/rapidapi-linkedin/token
- *     Decrypts the stored API key and returns it as { accessToken }.
- *     Called by xyne-claw when it needs to forward calls to the RapidAPI
- *     LinkedIn MCP server.
+ * The stored key is never read back here: a run's calls name the row by handle and the data
+ * plane opens it (lib/mcp-credential-vault.ts).
  */
 
-import { Router, type Request, type Response, type NextFunction } from "express";
-import { asyncHandler, ok, notFound, unauthorized, badRequest } from "../lib/http.js";
+import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
+import { Router, type Request, type Response } from "express";
+import { asyncHandler, ok, unauthorized, badRequest } from "../lib/http.js";
 import { prisma } from "../db.js";
-import { encrypt, decrypt } from "../crypto.js";
-import { CONFIG } from "../config.js";
-import { syncToolsForServer } from "../tool-sync.js";
 import { evictSession } from "../mcp/runner.js";
 import { pinUserIdParam } from "../middleware/pin-user-id-param.js";
-import { requireSessionTokenForUserParam } from "../middleware/require-session-token.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 
 import { createLogger } from "../logger.js";
+import { safeFetch } from "../lib/safe-fetch.js";
 const log = createLogger("rapidapi-linkedin");
 
 const RAPIDAPI_HOST = "fresh-linkedin-profile-data.p.rapidapi.com";
@@ -63,12 +59,8 @@ async function ensureRapidApiLinkedInServer() {
 /** Encrypt + upsert the API key for a user. */
 async function storeApiKey(userId: string, apiKey: string): Promise<void> {
   const creds: RapidApiLinkedInCreds = { apiKey };
-  const { ciphertext, iv, authTag } = encrypt(
-    JSON.stringify(creds),
-    CONFIG.encryptionKey,
-  );
-
   const server = await ensureRapidApiLinkedInServer();
+  const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId: server.id }, { ...creds });
 
   const existing = await prisma.userMcpConnection.findFirst({
     where: { userId, mcpServerId: server.id },
@@ -77,63 +69,21 @@ async function storeApiKey(userId: string, apiKey: string): Promise<void> {
   if (existing) {
     await prisma.userMcpConnection.update({
       where: { id: existing.id },
-      data: { encryptedCreds: ciphertext, iv, authTag },
+      data: sealed,
     });
   } else {
     await prisma.userMcpConnection.create({
-      data: { userId, mcpServerId: server.id, encryptedCreds: ciphertext, iv, authTag },
+      data: { userId, mcpServerId: server.id, ...sealed },
     });
   }
 
   await evictSession(userId, "rapidapi-linkedin").catch(() => {});
-
-  syncToolsForServer(userId, "rapidapi-linkedin", server.name, { apiKey }).catch(
-    (err) => {
-      log.error(
-        `[rapidapi-linkedin] tool sync failed for user ${userId}:`,
-        err,
-      );
-    },
-  );
 }
 
 const router = Router();
 
 // CSRF / IDOR guard — userId in path must match the session user.
 router.use("/:userId", pinUserIdParam);
-
-// ── GET /:userId/oauth/rapidapi-linkedin/token ─────────────────────────────
-
-/**
- * Returns the stored X-RapidAPI-Key as { accessToken }.
- * Called by xyne-claw to forward requests to the RapidAPI LinkedIn MCP server.
- */
-router.get(
-  "/:userId/oauth/rapidapi-linkedin/token",
-  requireSessionTokenForUserParam,
-  asyncHandler(async (req: Request, res: Response) => {
-    const { userId } = req.params as { userId: string };
-
-    const connection = await prisma.userMcpConnection.findFirst({
-      where: { userId, mcpServer: { type: "rapidapi-linkedin" } },
-      include: { mcpServer: true },
-    });
-
-    if (!connection) {
-      throw notFound("No LinkedIn (RapidAPI) connection found for this user.");
-    }
-
-    const decrypted = decrypt(
-      connection.encryptedCreds,
-      connection.iv,
-      connection.authTag,
-      CONFIG.encryptionKey,
-    );
-    const creds = JSON.parse(decrypted) as RapidApiLinkedInCreds;
-
-    ok(res, { accessToken: creds.apiKey });
-  }),
-);
 
 // ── POST /:userId/oauth/rapidapi-linkedin/connect ──────────────────────────
 
@@ -178,7 +128,7 @@ router.post(
  */
 async function validateRapidApiKey(apiKey: string): Promise<boolean> {
   try {
-    const res = await fetch(
+    const res = await safeFetch(
       `${RAPIDAPI_BASE_URL}/get-linkedin-profile?linkedin_url=https%3A%2F%2Fwww.linkedin.com%2Fin%2Fwilliamhgates`,
       {
         method: "GET",

@@ -2,9 +2,9 @@
  * Where the headers go: an Express response (`res`), or a typed route's reply (`reply`, whose
  * headers are sent with its answer).
  */
-type HeaderTarget = { setHeader(name: string, value: string): unknown } | { header(name: string, value: string): unknown };
+export type HeaderTarget = { setHeader(name: string, value: string): unknown } | { header(name: string, value: string): unknown };
 
-function headerSetter(target: HeaderTarget): (name: string, value: string) => void {
+export function headerSetter(target: HeaderTarget): (name: string, value: string) => void {
   return 'setHeader' in target ? (name, value) => void target.setHeader(name, value) : (name, value) => void target.header(name, value);
 }
 

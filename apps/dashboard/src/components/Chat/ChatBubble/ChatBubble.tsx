@@ -3,7 +3,6 @@ import { useAskAIAvailable } from '../../../contexts/AskAIAvailabilityContext';
 import { useZero } from '../../../hooks/useZero';
 import { useSummaryCache } from '../../../hooks/useSummaryQuery';
 import { MessageBubble } from '../../ui/MessageBubble/MessageBubble';
-import { BotBubble } from '../BotBubble';
 import { LinkPreview } from '../LinkPreview/LinkPreview';
 import { InternalMessagePreview } from '../LinkPreview/InternalMessagePreview';
 import { CallLinkPreview } from '../LinkPreview/CallLinkPreview';
@@ -19,6 +18,8 @@ import {
   type MessageHoverToolbarActions,
 } from '../HoverActionsToolbar/messageHoverActionsRegistry';
 import { useAuthContext } from '../../../providers/AuthProvider';
+import { ClawDeviceApproval } from '../../ClawDeviceApproval/ClawDeviceApproval';
+import { clawApprovalFor, startAfterApproval } from '../../../services/claw/clawAgentApproval';
 import { ChatInput } from '../ChatInput';
 import { usePin } from '../../../hooks/usePin';
 import { useMessageEdit } from '../../../providers/EditProvider';
@@ -33,6 +34,7 @@ import {
   parsePreviewMd,
   isDeskChannelType,
   resolveConversationAnchorType,
+  UserType,
   type ConversationAnchorType,
 } from '@xyne/shared';
 import { mutators } from '../../../zero/mutators';
@@ -155,7 +157,6 @@ interface ChatBubbleProps {
 export const ChatBubble: React.FC<ChatBubbleProps> = ({
   message,
   channelId,
-  projectId,
   channelScopeType,
   replies: repliesProp,
   showAvatar,
@@ -185,7 +186,6 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   // Off inside hosts that embed chat for one purpose (the related-context popup).
   const askAIAvailable = useAskAIAvailable();
   const { copyImage } = useClipboard();
-  const [isCreateTicketModalOpen, setIsCreateTicketModalOpen] = useState(false);
   const [isSubTicketModalOpen, setIsSubTicketModalOpen] = useState(false);
   const [isActionsDrawerOpen, setIsActionsDrawerOpen] = useState(false);
   const [isReminderOptionsOpen, setIsReminderOptionsOpen] = useState(false);
@@ -207,9 +207,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   );
   const conversationId = useRouterSelector(snapshot => snapshot.params['conversationId']);
   const { isEditingMessage, requestEdit, stopEditing } = useMessageEdit();
-  // channelHasBoards rides on the context rather than a per-bubble query: it is
-  // constant per channel and this component renders once per message.
-  const { setSkipMarkAsRead, channelHasBoards } = React.useContext(ConversationTabContext);
+  const { setSkipMarkAsRead } = React.useContext(ConversationTabContext);
   const { isMobile } = usePlatform();
   const channel = useChannel(channelId);
   // Get sender info from useUser hook
@@ -367,17 +365,6 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
     }
   };
 
-  const handleCreateTicket = (): void => {
-    setIsCreateTicketModalOpen(true);
-  };
-
-  const handleTicketCreated = (_ticket: unknown): void => {
-    toast.success('Success', {
-      description: 'Ticket created successfully',
-      duration: 3000,
-    });
-  };
-
   const handleCreateSubTicket = (): void => {
     setIsSubTicketModalOpen(true);
   };
@@ -480,7 +467,10 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
 
     try {
       const result = zero.mutate(mutators.messages.delete({ messageId: message.messageId }));
-      await result.server;
+      const serverResult = await result.server;
+      if (serverResult.type === 'error') {
+        throw new Error(serverResult.error.message);
+      }
       // Invalidate summary cache when message is deleted
       onMessageChange(message['conversationId'], channelId);
       logger.info(Event.MESSAGE_DELETED, {
@@ -1048,15 +1038,28 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
         conversationId={messageConversationId}
       />
     ) : null;
+  // A Claw agent's "passkey required" reply to this user's mention: set up the passkey and start
+  // it. Only from an agent (Spaces makes AGENT users only for Claw principals): another app's
+  // message can't put a Claw passkey prompt in front of the user.
+  const clawApproval =
+    sender?.userType === UserType.AGENT ? clawApprovalFor(metadata, user?.id) : undefined;
+  const clawApprovalButton = clawApproval ? (
+    <ClawDeviceApproval
+      label='Set up passkey and run'
+      doneText='Approved. The agent is picking up your message.'
+      onApproved={() => startAfterApproval(clawApproval)}
+    />
+  ) : null;
   const textTrailer =
     // Disabled (LLM)
     // afterTextContent !== undefined || messageTags || intentCallCard ? (
-    afterTextContent !== undefined || intentCallCard ? (
+    afterTextContent !== undefined || intentCallCard || clawApprovalButton ? (
       <>
         {afterTextContent}
         {/* Disabled (LLM) */}
         {/* {messageTags} */}
         {intentCallCard}
+        {clawApprovalButton}
       </>
     ) : undefined;
 
@@ -1120,15 +1123,6 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       ...(!isMessageDeleted && { onEmojiPickerOpenChange: setIsEmojiPickerOpen }),
       isChannelArchived: channel?.isArchived ?? false,
       placement: showAvatar === false ? 'continuation' : 'default',
-      ...(context === 'channel' &&
-        !isSystemMessage &&
-        !isMessageDeleted &&
-        !hasTicket &&
-        // No linked boards means nowhere to put a ticket, so don't offer it.
-        channelHasBoards &&
-        channelScopeType === ChannelScopeType.DEFAULT && {
-          onCreateTicket: handleCreateTicket,
-        }),
       ...(context === 'thread' &&
         !isMessageDeleted &&
         isTicketThread &&
@@ -1486,15 +1480,6 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
               onCopyLink={onCopyLink}
               {...(!isMessageDeleted &&
                 shouldShowCopyButton && { onCopyMessage: handleCopyMessage })}
-              {...(context === 'channel' &&
-                !isSystemMessage &&
-                !isMessageDeleted &&
-                !hasTicket &&
-                // No linked boards means nowhere to put a ticket, so don't offer it.
-                channelHasBoards &&
-                channelScopeType === ChannelScopeType.DEFAULT && {
-                  onCreateTicket: handleCreateTicket,
-                })}
               {...((!isSystemMessage || isTicketCreationMessage) &&
                 !isMessageDeleted && {
                   onBookmark: handleToggleBookmark,
@@ -1614,20 +1599,6 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       )}
 
       {conversation?.callId && context === 'channel' && <CallLayout callId={conversation.callId} />}
-
-      {projectId && conversation && (
-        <BotBubble
-          messageId={message.messageId}
-          messageContent={message.content}
-          channelId={channelId}
-          context={context}
-          conversation={conversation}
-          isModalOpen={isCreateTicketModalOpen}
-          renderTicketCard={false}
-          onModalOpenChange={setIsCreateTicketModalOpen}
-          onTicketCreated={handleTicketCreated}
-        />
-      )}
 
       {/* SubTicket Modal for ticket threads */}
       {conversation && context === 'thread' && isTicketThread && isSubTicketModalOpen && (

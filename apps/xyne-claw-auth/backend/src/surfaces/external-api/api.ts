@@ -15,6 +15,7 @@ import {
   RETRYABLE_STATUSES,
   RETRYABLE_STATUS_MIN,
 } from "./const.js";
+import { safeFetch } from "../../lib/safe-fetch.js";
 
 /**
  * Result of a single callback attempt.
@@ -49,7 +50,9 @@ export async function postExternalCallback(input: {
     : undefined;
 
   try {
-    const response = await fetch(input.url, {
+    // safeFetch: an integrator's URL, public only (as the delivery gate checked; loopback in
+    // dev, as that gate allows). maxRedirects: 0 keeps the never-follow policy below.
+    const response = await safeFetch(input.url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -61,7 +64,7 @@ export async function postExternalCallback(input: {
       // an internal one, defeating the SSRF gate applied before this call.
       redirect: "manual",
       signal: AbortSignal.timeout(input.timeoutMs ?? CALLBACK_TIMEOUT_MS),
-    });
+    }, { maxRedirects: 0, allowLoopbackInDev: true });
 
     if (response.ok) return { kind: "delivered", httpStatus: response.status };
     return {

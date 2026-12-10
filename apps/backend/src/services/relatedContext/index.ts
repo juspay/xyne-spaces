@@ -1,11 +1,8 @@
 import type { JsonValue } from '@openfeature/server-sdk';
-import {
-  type UnreadableString,
-  quotedCandidateQuestionTemplate,
-  isRelatedDraftWorthLookingUp,
-  normalizeRelatedDraft,
-} from '@xyne/shared';
-import { composeSafe } from '@/services/encryption/compose';
+import { isRelatedDraftWorthLookingUp, normalizeRelatedDraft } from '@xyne/shared';
+import { quotedCandidateQuestionTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '@/utils/logger';
 import { superpositionClient } from '@/services/superpositionClient';
 import type { TransformedSearchResult } from '@/services/vespaSearch/resultTransform';

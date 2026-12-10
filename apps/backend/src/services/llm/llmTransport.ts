@@ -11,7 +11,7 @@
 import { config } from '@/config/env';
 import { type ExternalResponse, type SealedChatMessage, chatMessages, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts, gatewayAnswerSealed } from '@/services/callAi/gatewayLlm';
-import type { FieldFacts, GatewayAnswerName, UnreadableString } from '@xyne/shared';
+import type { FieldFacts, GatewayAnswerName, UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 
 export interface LlmCredential {

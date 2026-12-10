@@ -12,9 +12,6 @@ import { ProjectRepository } from '../database/repositories/projectRepository';
 import { v4 as uuidv4 } from 'uuid';
 import { dlAddressesFor } from '@/services/dlResolver';
 import {
-  derive,
-  forwardedMessageTemplate,
-  UnreadableString,
   ChannelScopeType,
   ChannelVisibility,
   MessageType,
@@ -23,12 +20,15 @@ import {
   AppPermissionStatus,
   AppPermissionType,
   ActivityClassification,
-  ActivityClassificationJobType, ChannelType, ChannelRole,
-  api,
+  ActivityClassificationJobType,
+  ChannelType,
+  ChannelRole,
   normalizeHistoryScope,
   type AddGroupDmParticipantsRequest,
   type AddGroupDmParticipantsResponse,
 } from '@xyne/shared';
+import { forwardedMessageTemplate } from '@xyne/spec';
+import { derive, UnreadableString, api } from '@xyne/spec';
 import '../types/express'; // Import to enable Express types augmentation
 import { unreadService } from '../services/unreadService';
 import { redisService } from '../services/redisService';
@@ -38,7 +38,7 @@ import { handleUnreadCount } from '@/zero/utils/unreadCountUtlis';
 import {
   CreateChannelResponse } from '../api/types/ChannelTypes';
 import { openForSocket, websocketService } from '../services/websocketService';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { readRowFacts } from '@/database/readFacts';
 import { createChannelCreatedActivity } from '../utils/channelActivityUtils';
 import { ChannelUserStatusRepository } from '@/database/repositories/channelUserStatusRepository';

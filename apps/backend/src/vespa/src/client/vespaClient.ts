@@ -5,6 +5,16 @@ import { consoleLogger, getErrorMessage } from '../utils';
 import { cleanDocumentFields } from '../../../utils/vespaTextValidation';
 import type { InsertDocument, VespaSchema } from '../types';
 import { config as appConfig } from '@/config/env';
+import { isCanvasChunk } from '@xyne/shared/crypto/canvasBlob';
+
+/** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
+function dropCanvasChunks(v: unknown): void {
+  if (!v || typeof v !== 'object') return;
+  for (const [k, x] of Object.entries(v)) {
+    if (Array.isArray(x) && x.some(isCanvasChunk)) (v as Record<string, unknown>)[k] = x.filter((c) => !isCanvasChunk(c));
+    else dropCanvasChunks(x);
+  }
+}
 
 type VespaConfigValues = {
   namespace?: string;
@@ -174,6 +184,7 @@ class VespaClient {
       }
 
       const result = await response.json();
+      dropCanvasChunks(result);
       return result as T;
     } catch (error: any) {
       this.logger.error(`VespaClient.search error: ${error.message}`, error);
@@ -236,6 +247,7 @@ class VespaClient {
       }
 
       const document = await response.json();
+      dropCanvasChunks(document);
       return document;
     } catch (error) {
       const errMessage = getErrorMessage(error);

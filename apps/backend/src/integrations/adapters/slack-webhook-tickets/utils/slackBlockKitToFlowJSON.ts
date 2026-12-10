@@ -3,24 +3,24 @@
  * encryption extractor can run it on decrypted content; this looks the Slack ids up first.
  */
 import { logger } from '@/utils/logger';
+import { type FlowDefinition } from '@xyne/shared';
 import {
   buildFlowFromBlockKit,
   collectAllSlackGroupIds,
   collectAllSlackUserIds,
   parseBlockKitInput,
   type BlockKitInput,
-  type FlowDefinition,
   type SlackIdMaps,
-} from '@xyne/shared';
+} from '@xyne/transform';
 import { resolveSlackIds } from './slackUserResolver';
 
-export type { BlockKitInput } from '@xyne/shared';
+export type { BlockKitInput } from '@xyne/transform';
 export {
   mrkdwnToFlowComponent,
   slackAttachmentToFlowComponent,
   slackBlockElementToFlowComponent,
   slackBlockToFlowComponent,
-} from '@xyne/shared';
+} from '@xyne/transform';
 
 /**
  * The Xyne ids of the Slack users and groups a BlockKit payload mentions (`<@U…>` in mrkdwn,

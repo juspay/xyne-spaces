@@ -41,9 +41,8 @@ import {
   parseDeskMetricsGuestVisibility,
   TicketPriority,
   WorkspaceRole,
-  type api,
-  type RouteBody,
 } from '@xyne/shared';
+import { type api, type RouteBody } from '@xyne/spec';
 import type {
   DeskMetricKey,
   DeskMetricsAggregateResponse,

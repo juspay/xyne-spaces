@@ -1,4 +1,5 @@
-import { api, WorkspaceRole } from '@xyne/shared';
+import { WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import {
   SearchFeedbackUnavailableError,

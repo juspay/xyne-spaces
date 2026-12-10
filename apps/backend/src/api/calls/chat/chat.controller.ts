@@ -1,4 +1,5 @@
-import { api, CallStatus, InvitationResponse } from '@xyne/shared';
+import { CallStatus, InvitationResponse } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';

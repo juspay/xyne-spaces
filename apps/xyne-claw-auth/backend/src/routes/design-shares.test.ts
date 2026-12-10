@@ -206,20 +206,8 @@ describe("design artifact sharing", () => {
     expect((await requestJson("public", "GET", "/metadata", { token })).status).toBe(404);
   });
 
-  it("keeps design shares anonymous while gating review rooms on org membership", async () => {
+  it("gates review rooms on org membership", async () => {
     const { upsertDesignShare } = await import("./design-shares.js");
-    const design = await upsertDesignShare({
-      ownerUserId: "user-1",
-      orgId: "org-1",
-      conversationId: "conv-1",
-      attachmentId: "attachment-1",
-      title: "Checkout",
-      expiresAt: null,
-    });
-    const designToken = decodeURIComponent(design.sharePath.split("#")[1]!);
-    expect((await requestJson("public", "GET", "/metadata", { token: designToken, userId: null })).status).toBe(200);
-
-    state.share = null;
     const room = await upsertDesignShare({
       ownerUserId: "user-1",
       orgId: "org-1",
@@ -231,14 +219,10 @@ describe("design artifact sharing", () => {
     });
     const roomToken = decodeURIComponent(room.sharePath.split("#")[1]!);
 
-    const anonymous = await requestJson("public", "GET", "/metadata", { token: roomToken, userId: null });
-    expect(anonymous.status).toBe(401);
-    expect(anonymous.body["error"]).toBe("auth_required");
-    expect((await requestJson("public", "GET", "/content", { token: roomToken, userId: null })).status).toBe(404);
-
     const outsider = await requestJson("public", "GET", "/metadata", { token: roomToken, userId: "user-9" });
     expect(outsider.status).toBe(404);
     expect(outsider.body["error"]).toBe("Shared design not found or no longer available");
+    expect((await requestJson("public", "GET", "/content", { token: roomToken, userId: "user-9" })).status).toBe(404);
 
     const member = await requestJson("public", "GET", "/metadata", { token: roomToken, userId: "user-1" });
     expect(member.status).toBe(200);

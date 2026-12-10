@@ -3,7 +3,6 @@ import { AccessType } from '@xyne/shared';
 import { TicketController } from '../controllers/ticketController';
 import { AnalyticsController } from '../controllers/analyticsController';
 import { KanbanTicketController } from '../controllers/kanbanTicketController';
-import { uploadMultiple } from '../middleware/upload';
 import { validate } from '../middleware/validation';
 import { ticketDuplicateCheckSchema } from '../validators/ticketDuplicateValidator';
 import { ticketBoardSuggestionSchema, ticketFieldSuggestionsSchema } from '../validators/ticketBoardValidator';
@@ -30,8 +29,7 @@ router.post('/flow-run-export/pdf', flowRunExportController.exportPdf);
 router.get('/my-board-ids', ticketController.getMyTicketBoardIds);
 router.get('/board-fields', ticketController.getBoardTicketFields);
 
-// Create a new ticket
-router.post('/', uploadMultiple, ticketController.createTicket);
+// POST / (create) and PATCH /:ticketId (update) are typed routes (api/tickets/tickets.controller.ts).
 router.post(
   '/:ticketId/flow-groups/:groupId/backlog',
   authorize('TICKETS', AccessType.WRITE),
@@ -48,9 +46,6 @@ router.post(
   authorize('TICKETS', AccessType.WRITE),
   ticketController.bulkUpdateTags,
 );
-
-// Update a ticket (assignee, stage, group, title, description, priority, status, eta)
-router.patch('/:ticketId', ticketController.updateTicket);
 
 // Workflow metrics for tickets dashboard
 router.get('/workflow-metrics', analyticsAuthMiddleware.requireWorkspaceContext, analyticsController.getWorkflowMetrics);

@@ -7,6 +7,8 @@ import {
   chatMessageRepository,
 } from "../repositories/index.js";
 import { usageHeaders, type UsageScope } from "../lib/http.js";
+import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("chat-title-client", createTraceId());
 
@@ -20,15 +22,15 @@ export interface ChatTitleRequest {
 }
 
 export async function generateChatTitleViaClaw(req: ChatTitleRequest, usage: UsageScope = {}): Promise<string | null> {
-  if (!CONFIG.xyneClawS2sKey) {
-    logger.warn("[chat-title-client] XYNE_CLAW_S2S_KEY not set — refusing call");
+  if (!serviceCallsConfigured()) {
+    logger.warn("[chat-title-client] CLAW_SERVICE_PRIVATE_KEY not set — refusing call");
     return null;
   }
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/chat-title/generate`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-s2s-key": CONFIG.xyneClawS2sKey, ...usageHeaders(usage) },
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url), ...usageHeaders(usage) },
       body: JSON.stringify(req),
       signal: AbortSignal.timeout(CHAT_TITLE_TIMEOUT_MS),
     });
@@ -74,9 +76,11 @@ export async function maybeGenerateConversationTitle(args: {
     messages.find((m) => m.role === "user" && m.userId === args.userId)?.content ?? "";
   if (!firstUserMessage.trim()) return;
 
+  // A transit run's reply is stored as markers (lib/transit.ts): name it from the question alone.
+  const reply = args.assistantReply?.includes("⟦ref:") ? undefined : args.assistantReply;
   const title = await generateChatTitleViaClaw({
     firstUserMessage,
-    ...(args.assistantReply?.trim() ? { assistantReply: args.assistantReply } : {}),
+    ...(reply?.trim() ? { assistantReply: reply } : {}),
   }, key);
   if (!title) return;
 

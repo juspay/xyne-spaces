@@ -3,7 +3,8 @@
  */
 
 import { randomUUID } from 'crypto';
-import { api, WorkspaceRole } from '@xyne/shared';
+import { WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import express from 'express';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { google } from 'googleapis';

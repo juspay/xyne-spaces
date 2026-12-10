@@ -24,6 +24,7 @@
 
 import { CONFIG } from "../../config.js";
 import { errMsg } from "../../lib/errors.js";
+import { internalFetch } from "../../lib/safe-fetch.js";
 import { prisma } from "../../db.js";
 import { createLogger, createTraceId } from "../../logger.js";
 
@@ -76,14 +77,6 @@ export async function channelTypeDefs(
   return live.map((t) => ({ name: t.name, rule: t.rule, examples: t.examples }));
 }
 
-/** Names only — the search-filter projection. */
-export async function channelTypeNames(
-  workspaceId: string,
-  channelId: string,
-): Promise<string[]> {
-  return (await channelTypeDefs(workspaceId, channelId)).map((t) => t.name);
-}
-
 /**
  * Recompute and push the channel's type set to Vespa. Never throws — callers
  * are mid-approval and the Postgres write has already committed.
@@ -131,7 +124,7 @@ async function assignEntityTypes(
     `${CONFIG.vespaFeedEndpoint}/document/v1/${encodeURIComponent(CONFIG.vespaNamespace)}` +
     `/${CHANNEL_SCHEMA}/docid/${encodeURIComponent(channelId)}`;
 
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

@@ -2,6 +2,7 @@ import { buildSandboxStoreKey } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
 import { errMsg } from "./errors.js";
 import { cloneBranchSession } from "../routes/lib/branching.js";
+import { encryptionTransferToken } from "./encryption-scope-token.js";
 
 export const FORK_SUMMARY_MAX_CHARS = 20_000;
 
@@ -17,6 +18,12 @@ export interface ForkSource {
   channelId?: string;
   agentSlug: string;
   userId: string;
+  /**
+   * The owner the session is sealed for (canonical Claw user, agent row, org). With
+   * encryption on, the copy is re-sealed from this thread to the target for the same
+   * user and agent; without these it can't be copied.
+   */
+  owner?: { orgId: string; agentId: string; clawUserId: string };
 }
 
 export interface ForkDeps {
@@ -83,6 +90,14 @@ export async function applyConversationFork(
       sourceConversationId: sourceKey,
       targetConversationId: targetKey,
       branchMode: "full",
+      // Same user and agent, another thread: the user already holds both.
+      encryptionTransferToken: source.owner
+        ? encryptionTransferToken(
+            source.owner.orgId,
+            { userId: source.owner.clawUserId, agentId: source.owner.agentId, conversationId: source.conversationId },
+            { userId: source.owner.clawUserId, agentId: source.owner.agentId, conversationId: targetConversationId },
+          )
+        : undefined,
     }).catch((err: unknown) => ({ success: false, error: errMsg(err) }));
     if (clone.success) memory = clone.targetExisted ? "kept" : "copied";
   }

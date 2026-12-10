@@ -45,6 +45,7 @@ WORKDIR /repo
 RUN corepack enable && corepack prepare pnpm@10.15.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches ./patches
 COPY packages/kata-sdk/package.json         packages/kata-sdk/
 COPY packages/icons/package.json            packages/icons/
 COPY packages/litellm-client/package.json   packages/litellm-client/
@@ -98,7 +99,6 @@ USER root
 EXPOSE 3002
 
 ENV NODE_ENV=production
-ENV MCP_STORE_ROOT=/repo/apps/xyne-claw/data/.mcp-store
 ENV XYNE_REPO_WORKSPACE=/repos
 ENV GIT_AUTHOR_NAME="Xyne Claw"
 ENV GIT_AUTHOR_EMAIL="john.doe@gmail.com"

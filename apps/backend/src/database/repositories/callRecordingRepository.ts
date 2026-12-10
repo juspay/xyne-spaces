@@ -73,6 +73,16 @@ export class CallRecordingRepository {
     return this.db.callRecording.findUnique({ where: { egressId } });
   }
 
+  async findAwaitingRecorder(startedBefore: Date): Promise<CallRecording[]> {
+    return this.db.callRecording.findMany({
+      where: {
+        status: { in: [RecordingStatus.RECORDING_ACTIVE, RecordingStatus.RECORDING_STOPPED] },
+        egressId: { startsWith: 'RC_' },
+        startedAt: { lt: startedBefore },
+      },
+    });
+  }
+
   /** The single ACTIVE recording for a call, if any (guarded by the partial unique index). */
   async findActiveByCallId(callId: string): Promise<CallRecording | null> {
     return this.db.callRecording.findFirst({

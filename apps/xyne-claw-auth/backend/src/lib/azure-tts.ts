@@ -1,4 +1,5 @@
 import { CONFIG } from "../config.js";
+import { safeFetch } from "./safe-fetch.js";
 
 const TTS_TIMEOUT_MS = 30_000;
 
@@ -40,7 +41,7 @@ export async function synthesizeSpeech(text: string, voice?: string): Promise<Sy
 
   let response: globalThis.Response;
   try {
-    response = await fetch(url, {
+    response = await safeFetch(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",

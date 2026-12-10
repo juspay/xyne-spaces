@@ -1,15 +1,11 @@
 import { v4 as uuidv4 } from 'uuid';
+import { clawUserTokensEnabled, mintClawUserToken } from '@/services/clawUserToken';
 import { BaseSideEffectHandler } from '../base-handler';
 import type { SideEffectJobConfig, MessagePreviousValue } from '../types';
-import {
-  botMentionQuestionHtmlTemplate,
-  derive,
-  getSlashCommandArtifactDefinition,
-  joinTextTemplate,
-  messagePreviewMdTemplate,
-  type UnreadableString,
-} from '@xyne/shared';
-import { composeSafe } from '@/services/encryption/compose';
+import { getSlashCommandArtifactDefinition } from '@xyne/shared';
+import { botMentionQuestionHtmlTemplate, joinTextTemplate, messagePreviewMdTemplate } from '@xyne/spec';
+import { derive, type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { readRowFacts, type RowFacts } from '@/database/readFacts';
 
 /**
@@ -39,7 +35,12 @@ type MentionFacts = Pick<MessageContentFacts, 'userIds' | 'groupIds' | 'handles'
 /** No mentions: the facts of empty content. */
 const NO_MENTIONS: MentionFacts = { userIds: [], groupIds: [], handles: [], mentionsChannel: false, mentionsHere: false };
 import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import {
+  findCallForLinkPreview,
+  findMessageMobileNotificationRecipients,
+  findSenderThreadBroadcastPreference,
+  writeMessageLinkPreview,
+} from '@/bypassAcl/workspace/zero';
 import { config } from '@/config/env';
 import { activityService } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
@@ -69,7 +70,6 @@ import { Platform,
   AttachmentEntityType,
   CallType,
   ChannelScopeType,
-  NotificationDeliveryMethod,
   NotificationType,
   UserStatus,
   UserType, MessageType } from '@xyne/shared';
@@ -297,10 +297,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         select: { userId: true }
       }),
       // Keyed on the sender rather than the ambient user, so it runs above the caller's own scope.
-      withWorkspaceScope(() => db.userPreference.findUnique({
-        where: { userId: senderId },
-        select: { allowThreadBroadcastMentions: true },
-      })),
+      findSenderThreadBroadcastPreference(senderId),
     ]);
 
     const participantUserIds = channelParticipantsRaw.map(p => p.userId);
@@ -1051,10 +1048,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
 
     // The message may have been posted by a bot rather than the ambient user,
     // so the write runs above the caller's own scope.
-    await withWorkspaceScope(() => db.message.update({
-      where: { messageId },
-      data: { link_preview_md: md },
-    }));
+    await writeMessageLinkPreview(messageId, md);
 
     await this.syncConversationMessageMetadata(conversationId);
 
@@ -1123,10 +1117,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       externalId: callLink.externalId,
     });
 
-    const call = await withWorkspaceScope(() => db.call.findUnique({
-      where: { externalId: callLink.externalId },
-      select: { externalId: true, callType: true },
-    }));
+    const call = await findCallForLinkPreview(callLink.externalId);
 
     if (!call) {
       logger.info(
@@ -1142,10 +1133,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     if (!md) return true;
 
     // The message may be a bot's, so the write runs above the caller's own scope.
-    await withWorkspaceScope(() => db.message.update({
-      where: { messageId },
-      data: { link_preview_md: md },
-    }));
+    await writeMessageLinkPreview(messageId, md);
 
     await this.syncConversationMessageMetadata(conversationId);
 
@@ -1179,10 +1167,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     });
     if (!md) return;
 
-    await withWorkspaceScope(() => db.message.update({
-      where: { messageId },
-      data: { link_preview_md: md },
-    }));
+    await writeMessageLinkPreview(messageId, md);
 
     await this.syncConversationMessageMetadata(conversationId);
 
@@ -1356,10 +1341,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     if (composed.unchanged) return false;
     const md = composed.value;
 
-    await withWorkspaceScope(() => db.message.update({
-      where: { messageId },
-      data: { link_preview_md: md },
-    }));
+    await writeMessageLinkPreview(messageId, md);
 
     await this.syncConversationMessageMetadata(sourceConversationId);
 
@@ -2284,19 +2266,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       // Every recipient who was notified about this message, not just the editor, so this
       // read is elevated — notifications are otherwise scoped to their own owner and mobile
       // edit/delete sync would stop silently.
-      const recipients = await withWorkspaceScope(() =>
-        db.notification.findMany({
-          where: {
-            relatedEntityType: 'message',
-            relatedEntityId: messageId,
-            deliveryMethods: {
-              hasSome: [NotificationDeliveryMethod.IOS, NotificationDeliveryMethod.ANDROID],
-            },
-          },
-          select: { userId: true },
-          distinct: ['userId'],
-        }),
-      );
+      const recipients = await findMessageMobileNotificationRecipients(messageId);
 
       await Promise.allSettled(
         recipients.map(({ userId }) =>
@@ -2337,7 +2307,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // context; retain every legacy payload field unchanged.
     const sender = await db.user.findUnique({
       where: { id: payload.userId },
-      select: { orgMemberId: true },
+      select: { orgMemberId: true, workspaceId: true, userType: true },
     });
     const event: BaseAppEvent = {
       eventType,
@@ -2350,7 +2320,25 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     };
 
     try {
-      await handleEventSubscriptionsForUsers(event, userIds);
+      // A Claw agent mentioned by a person gets the token it calls back with as that person; the
+      // user table says which recipients are agents (UserType.AGENT, set when the app is installed).
+      const person = sender?.orgMemberId && sender.userType !== UserType.APP && sender.userType !== UserType.AGENT && sender.userType !== UserType.BOT
+        ? { workspaceId: sender.workspaceId, memberId: sender.orgMemberId }
+        : undefined;
+      const agentIds = eventType === AppEventType.APP_MENTION && person && clawUserTokensEnabled()
+        ? (await db.user.findMany({ where: { id: { in: userIds }, userType: UserType.AGENT }, select: { id: true } })).map(u => u.id)
+        : [];
+      const token = person && agentIds.length > 0
+        ? mintClawUserToken({ sub: payload.userId, workspaceId: person.workspaceId, memberId: person.memberId })
+        : undefined;
+      if (!token) {
+        await handleEventSubscriptionsForUsers(event, userIds);
+      } else {
+        const agents = new Set(agentIds);
+        const others = userIds.filter(id => !agents.has(id));
+        if (others.length > 0) await handleEventSubscriptionsForUsers(event, others);
+        await handleEventSubscriptionsForUsers({ ...event, payload: { ...event.payload, clawUserToken: token } }, agentIds);
+      }
     } catch (error) {
       logger.error(`Failed to handle message app events`, {
         eventType,

@@ -6,7 +6,8 @@ import { newConnectId, resolveCanvasConnectId, ConnectEntityType } from '@/datab
 import { logger } from '@/utils/logger';
 import { convertMarkdownToBlockNote } from '@/services/canvasService';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
-import { initializeYSweetDoc, syncToYSweet } from '@/utils/ysweetUtils';
+import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { deleteCreatedCanvas } from '@/bypassAcl/ysweetServices';
 import { getStorageService } from '@/services/storage';
 import { config } from '@/config/env';
 import { ProjectRepository } from '@/database/repositories/projectRepository';
@@ -1251,7 +1252,7 @@ export class ConfluenceImportService {
         data: {
           id: canvasId,
           title,
-          content: safeContent,
+          content: [],
           createdBy: creatorUserId,
           lastEditedBy: lastEditorUserId,
           lastEditedAt: new Date(),
@@ -1299,7 +1300,14 @@ export class ConfluenceImportService {
       }),
     ]);
 
-    await initializeYSweetDoc(canvasId, safeContent as unknown as BlockNoteBlock[], actorUserId);
+    try {
+      await keyNewCanvas(canvasId, { workspaceId });
+      if (!(await writeCanvasContent(canvasId, safeContent as unknown as BlockNoteBlock[]))) throw new Error('canvas content write failed');
+    } catch (error) {
+      // a re-run finds the row and would leave it empty.
+      await deleteCreatedCanvas(canvasId);
+      throw error;
+    }
   }
 
   private async updateCanvasRecord(
@@ -1321,7 +1329,6 @@ export class ConfluenceImportService {
       where: { id: canvasId },
       data: {
         title,
-        content: safeContent,
         createdBy: creatorUserId,
         lastEditedBy: lastEditorUserId,
         lastEditedAt: new Date(),
@@ -1342,7 +1349,7 @@ export class ConfluenceImportService {
       throw new Error('workspaceId required: Confluence import config missing workspaceId');
     }
     await this.ensureCanvasOwners(canvasId, [creatorUserId, lastEditorUserId, actorUserId], ownersWorkspaceId);
-    await syncToYSweet(canvasId, safeContent as unknown as BlockNoteBlock[], actorUserId);
+    await writeCanvasContent(canvasId, safeContent as unknown as BlockNoteBlock[]);
   }
 
   private async ensureCanvasOwners(canvasId: string, userIds: string[], workspaceId: string): Promise<void> {
@@ -1420,7 +1427,6 @@ export class ConfluenceImportService {
     await db.canvas.update({
       where: { id: canvasId },
       data: {
-        content: safeContent,
         lastEditedBy: lastEditorUserId,
         lastEditedAt: new Date(),
         metadata: this.buildCanvasMetadata(prepared, input, checksum, sourceUrl, existingCanvas?.metadata) as Prisma.InputJsonValue,
@@ -1433,7 +1439,7 @@ export class ConfluenceImportService {
     }
     await this.ensureCanvasOwners(canvasId, [lastEditorUserId], ownersWorkspaceId);
 
-    await syncToYSweet(canvasId, safeContent as unknown as BlockNoteBlock[], lastEditorUserId);
+    await writeCanvasContent(canvasId, safeContent as unknown as BlockNoteBlock[], { markdown });
   }
 
   private markPageResultPartial(

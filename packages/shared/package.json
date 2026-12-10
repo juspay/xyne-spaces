@@ -12,11 +12,6 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./slack": {
-      "types": "./dist/slack/index.d.ts",
-      "import": "./dist/slack/index.js",
-      "default": "./dist/slack/index.js"
-    },
     "./sdlc": {
       "types": "./dist/sdlc.d.ts",
       "import": "./dist/sdlc.js",
@@ -96,6 +91,16 @@
       "types": "./dist/automations/variable-ref.d.ts",
       "import": "./dist/automations/variable-ref.js",
       "default": "./dist/automations/variable-ref.js"
+    },
+    "./crypto/*": {
+      "types": "./dist/crypto/*.d.ts",
+      "import": "./dist/crypto/*.js",
+      "default": "./dist/crypto/*.js"
+    },
+    "./canvas/*": {
+      "types": "./dist/canvas/*.d.ts",
+      "import": "./dist/canvas/*.js",
+      "default": "./dist/canvas/*.js"
     }
   },
   "files": [
@@ -113,6 +118,8 @@
     "@noble/hashes": "1.8.0",
     "@rocicorp/zero": "1.9.0",
     "@standard-schema/spec": "1.1.0",
+    "@xyne/spec": "workspace:*",
+    "@xyne/transform": "workspace:*",
     "fast-xml-parser": "5.10.1",
     "fuse.js": "7.5.0",
     "isomorphic-dompurify": "2.36.0",
@@ -125,11 +132,20 @@
     "zod": "4.6.6"
   },
   "peerDependencies": {
+    "@blocknote/core": "0.54.0",
     "@tanstack/react-query": ">=5.0.0",
     "@xstate/react": ">=4.0.0",
-    "react": ">=18.0.0"
+    "blocknote-layout-server-utils": "4.2.0",
+    "react": ">=18.0.0",
+    "yjs": ">=13.6.0"
   },
   "peerDependenciesMeta": {
+    "@blocknote/core": {
+      "optional": true
+    },
+    "blocknote-layout-server-utils": {
+      "optional": true
+    },
     "react": {
       "optional": true
     },
@@ -138,9 +154,13 @@
     },
     "@tanstack/react-query": {
       "optional": true
+    },
+    "yjs": {
+      "optional": true
     }
   },
   "devDependencies": {
+    "@blocknote/core": "0.54.0",
     "@tanstack/react-query": "5.101.4",
     "@types/js-yaml": "4.0.9",
     "@types/node": "22.20.1",
@@ -149,9 +169,11 @@
     "@typescript-eslint/eslint-plugin": "7.18.0",
     "@typescript-eslint/parser": "7.18.0",
     "@xstate/react": "6.1.0",
+    "blocknote-layout-server-utils": "4.2.0",
     "eslint": "8.57.1",
     "eslint-plugin-local-rules": "3.0.2",
     "eslint-plugin-react-hooks": "4.6.2",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "yjs": "13.6.31"
   }
 }

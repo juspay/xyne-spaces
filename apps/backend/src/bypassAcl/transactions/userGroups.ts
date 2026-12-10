@@ -68,7 +68,7 @@ export function createWithUsersTx(self: UserGroupRepository, data: CreateUserGro
         alias: data.alias || null,
         description: data.description || null,
         metadata: data.metadata,
-        workspace: { connect: { id: workspaceId } },
+        workspaceId,
         // Record the creator so non-admin User Groups views can be scoped to groups they created.
         createdBy: actorUserId ?? null,
       },

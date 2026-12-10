@@ -8,9 +8,11 @@
  * messaging channel (WhatsApp) can now render the same approval as a native
  * card, so the tap needs somewhere to land — this module.
  *
- * It covers the generic MCP-connector path, the Google/Microsoft tools
- * (lib/oauth-custom-tool.ts, shared with flow-action) and MCP-gateway
- * services (lib/gateway-approval.ts, shared with flow-action). The other
+ * It covers the generic MCP-connector path (Google/Microsoft included) and
+ * MCP-gateway services (lib/gateway-approval.ts, shared with flow-action). A
+ * connector's write runs at the data plane under the person's WhatsApp
+ * delegation (`delegate-connection` for the server, feature "whatsapp"): no
+ * browser is there to sign the tap. The other
  * branches flow-action special-cases (Spaces app-token sends, skill and
  * agent-tool mutations) carry setup that the Spaces card has and a messenger
  * does not, so those are refused here and pointed back at Spaces rather than
@@ -29,7 +31,8 @@ import {
   sanitizeApprovalToolError,
 } from "./gateway-approval.js";
 import { agentRunRepository } from "../repositories/index.js";
-import { isOAuthProvider, prepareOAuthCustomTool } from "./oauth-custom-tool.js";
+import { isOAuthProvider } from "./oauth-custom-tool.js";
+import { DataPlaneError } from "./data-plane.js";
 
 const log = createLogger("approved-write");
 
@@ -50,8 +53,7 @@ export type ApprovedWriteOutcome =
 export function needsSpacesApproval(serverType: string, tool: string): boolean {
   if (serverType === "skill") return true;
   if (serverType === "agent-tools" && (AGENT_TOOL_SLUGS.has(tool) || tool === "create-skill" || tool === FORK_TO_CONVERSATION_TOOL)) return true;
-  // Posting AS the user through the Spaces app token needs an agent's
-  // spacesAppToken, which is resolved from the card's own agent binding.
+  // Posting through Spaces needs the agent's bot, resolved from the card's own agent binding.
   if (serverType === "xyne-spaces" && tool === "spaces-send-message") return true;
   return false;
 }
@@ -85,24 +87,6 @@ export async function executeApprovedWrite(input: {
   if (!verifyActionSignatureAny([bare, bound], signature)) {
     log.error(`[approved-write] HMAC verification failed tool=${tool} user=${userId}`);
     return { ok: false, reason: "signature", message: "This action could not be verified. Please approve it in Xyne Spaces." };
-  }
-
-  if (isOAuthProvider(serverType)) {
-    const prepared = await prepareOAuthCustomTool({ provider: serverType, tool, userId });
-    if (!prepared.ok) return { ok: false, reason: "no-connection", message: prepared.message };
-    if (input.conversationId) {
-      agentRunRepository
-        .markUsedUserTokenByConversation(input.conversationId, action.agentSlug)
-        .catch((err) => log.warn(`[approved-write] markUsedUserToken failed for ${input.conversationId}: ${errMsg(err)}`));
-    }
-    try {
-      const result = await prepared.run(params);
-      log.info(`[approved-write] executed tool=${tool} user=${userId} → ${result.slice(0, 100)}`);
-      return { ok: true, message: `Done — ${tool} ran.`, resultText: result };
-    } catch (err) {
-      log.error(`[approved-write] tool failed tool=${tool} user=${userId}: ${errMsg(err)}`);
-      return { ok: false, reason: "failed", message: `${tool} failed to run. Please try again from Xyne Spaces.` };
-    }
   }
 
   const gatewayTarget = parseGatewayServerTypeForApproval(serverType);
@@ -153,38 +137,44 @@ export async function executeApprovedWrite(input: {
     };
   }
 
-  const { callTool } = await import("../mcp/runner.js");
   const { hasConnectorDefinition } = await import("../mcp/connector-definitions.js");
-  const { loadApprovedWriteCredentials } = await import("./credentials-loader.js");
+  const { agentOrgIdForSpacesApp, NoConnectionError, runApprovedMcpWrite } = await import("./mcp-connection-relay.js");
 
   if (!(await hasConnectorDefinition(serverType))) {
     return { ok: false, reason: "unsupported", message: `No adapter for ${serverType}.` };
   }
-  const effective = await loadApprovedWriteCredentials({
-    userId,
-    serverType,
-    agentSlug: action.agentSlug,
-    spacesAppId: action.spacesAppId,
-    subagentId: bare.subagentId,
-  });
-  if (!effective) {
-    return { ok: false, reason: "no-connection", message: `Your ${serverType} connection is missing — reconnect it in Xyne Spaces.` };
+  // Google/Microsoft writes use the person's own OAuth token → ACL-flag the run.
+  if (isOAuthProvider(serverType) && input.conversationId) {
+    agentRunRepository
+      .markUsedUserTokenByConversation(input.conversationId, action.agentSlug)
+      .catch((err) => log.warn(`[approved-write] markUsedUserToken failed for ${input.conversationId}: ${errMsg(err)}`));
   }
 
   try {
-    const result = await callTool(
-      userId,
+    const { result } = await runApprovedMcpWrite({
+      ownerUserId: userId,
+      actorUserId: userId,
       serverType,
-      effective.credentials,
       tool,
       params,
-      action.agentSlug,
-      undefined,
-      effective.instance,
-    );
+      agentSlug: action.agentSlug || undefined,
+      agentOrgId: await agentOrgIdForSpacesApp(action.spacesAppId),
+      subagentId: bare.subagentId,
+      proof: { delegation: { feature: "whatsapp" } },
+    });
     log.info(`[approved-write] executed tool=${tool} user=${userId} → ${result.content.slice(0, 100)}`);
     return { ok: true, message: `Done — ${tool} ran.`, resultText: result.content };
   } catch (err) {
+    if (err instanceof NoConnectionError) {
+      return { ok: false, reason: "no-connection", message: `Your ${serverType} connection is missing — reconnect it in Xyne Spaces.` };
+    }
+    if (err instanceof DataPlaneError && err.reason === "delegation-missing") {
+      return {
+        ok: false,
+        reason: "unsupported",
+        message: `${serverType} isn't allowed from WhatsApp yet. Turn on "Allow on WhatsApp" for it in Xyne Spaces, or approve ${tool} there.`,
+      };
+    }
     // The raw error can carry connector internals; keep the detail in the log
     // and give the person the short version.
     log.error(`[approved-write] tool failed tool=${tool} user=${userId}: ${errMsg(err)}`);

@@ -49,17 +49,24 @@ const TRANSIT_CIPHERTEXT_PREFIX = 'ENC:v1|tk-';
 type KeyedCall = Pick<DbCall, 'id' | 'externalId' | 'metadata' | 'status' | 'workspaceId'>;
 
 /**
- * Whom a service-issued call key is encrypted to: a signed-in user's session key, or the
- * transcription agent's key pinned in the encryption service. The agent names the version it
- * holds; the service only accepts versions ops pinned, so agents can roll keys one pod at a time.
- * Guests have neither, so they are refused one for now.
+ * Whom a service-issued call key is encrypted to: a signed-in user's session key, or the key
+ * pinned in the encryption service for the transcription agent or the voice agent (Xyne
+ * Colleague). An agent names the version it holds; the service only accepts versions ops pinned,
+ * so agents can roll keys one pod at a time. Guests have neither, so they are refused one for now.
  */
-type KeyRecipient = { authToken: string | undefined } | { agentKeyVersion: number | undefined };
+type KeyRecipient =
+  | { authToken: string | undefined }
+  | { agentKeyVersion: number | undefined }
+  | { voiceAgentKeyVersion: number | undefined };
 
 const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
   if ('agentKeyVersion' in recipient) {
     if (recipient.agentKeyVersion === undefined) throw new Error('The agent has no transit key for a service-issued call key');
     return { proxyClient: { role: 'transcription', version: recipient.agentKeyVersion } };
+  }
+  if ('voiceAgentKeyVersion' in recipient) {
+    if (recipient.voiceAgentKeyVersion === undefined) throw new Error('The voice agent has no transit key for a service-issued call key');
+    return { proxyClient: { role: 'voice-agent', version: recipient.voiceAgentKeyVersion } };
   }
   if (!recipient.authToken) throw new Error('A service-issued call key needs a signed-in recipient');
   return { authToken: recipient.authToken };
@@ -130,7 +137,7 @@ class CallEncryptionService {
    */
   canRecordEncryptedCalls(): boolean {
     return (
-      Boolean(config.callRecording.templateUrl) &&
+      this.hasEncryptedRecorder() &&
       config.livekit.e2eeKeySource === 'encryption-service' &&
       config.callRecording.segmentEncryption
     );
@@ -140,10 +147,14 @@ class CallEncryptionService {
   canRecordCall(call: Pick<DbCall, 'externalId' | 'metadata' | 'status'>): boolean {
     if (!this.isCallEncrypted(call)) return true;
     return (
-      Boolean(config.callRecording.templateUrl) &&
+      this.hasEncryptedRecorder() &&
       this.isServiceKeyed(call) &&
       config.callRecording.segmentEncryption
     );
+  }
+
+  private hasEncryptedRecorder(): boolean {
+    return config.callRecording.engine === 'recorder' || Boolean(config.callRecording.templateUrl);
   }
 
   /** An encrypted call keyed by the encryption service (the backend never holds its key). */
@@ -208,6 +219,20 @@ class CallEncryptionService {
   ): Promise<CallEncryptionCredentials | undefined> {
     const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
     return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { agentKeyVersion });
+  }
+
+  /**
+   * Same, for the voice agent (Xyne Colleague): a service-issued key comes back encrypted to its
+   * own pinned key (role `voice-agent`, never the transcription agent's), a derived one in clear
+   * for the caller to seal to the agent's one-time key.
+   */
+  async credentialsForVoiceAgent(
+    call: KeyedCall,
+    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+    voiceAgentKeyVersion: number | undefined,
+  ): Promise<CallEncryptionCredentials | undefined> {
+    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
+    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { voiceAgentKeyVersion });
   }
 
   private async keyVersionForJoin(
@@ -323,7 +348,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : recipient.authToken ? 'user' : 'none'}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : recipient.authToken ? 'user' : 'none'}`, error);
       throw error;
     }
   }

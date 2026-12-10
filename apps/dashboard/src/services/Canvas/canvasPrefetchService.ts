@@ -1,42 +1,39 @@
 import * as Y from 'yjs';
 import { createYjsProvider, EVENT_CONNECTION_STATUS } from '@y-sweet/client';
 import type { YSweetProvider } from '@y-sweet/client';
-import type { QueryClient } from '@tanstack/react-query';
-import { canvasService, fetchTicketPerAttempt } from './canvasService';
-import type { YSweetAuthToken } from './canvasService';
+import { fetchTicketPerAttempt } from './canvasService';
 import { logger, Event } from '../../utils/logger';
 import { stopYjsProviderPermanently } from './yjsProviderTeardown';
-import { withFrameEncryption } from './encryptedWebSocket';
+import { openCanvasSession, withContentCipher, type CanvasSession } from './contentCipherSocket';
 
 interface PrefetchedCanvas {
+  /** Drops this provider's hold on the canvas key. */
+  forget: () => void;
+  /** The session this provider opened, so the editor that adopts it opens none. */
+  session: CanvasSession;
   doc: Y.Doc;
   provider: YSweetProvider;
   fragment: Y.XmlFragment;
   timestamp: number;
+  expiry: ReturnType<typeof setTimeout>;
   isConnected: boolean;
   errorCount: number;
 }
 
 class CanvasPrefetchService {
   private prefetchedCanvases = new Map<string, PrefetchedCanvas>();
-  private readonly CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+  private readonly CACHE_TTL_MS = 60 * 1000;
   private readonly MAX_PREFETCH_COUNT = 10; // Limit memory usage
 
-  // Canvases that just hit the 5-error cutoff, keyed by when that happened.
-  // Without this, CanvasList's prefetch effect re-fires on every rawItems
-  // change (frequent, from live Zero queries) and — since cleanup() removes
-  // the entry isPrefetched() relies on — immediately restarts a brand new
-  // 5-retry cycle for the same canvas, making a capped retry loop look like
-  // an unbounded one from the outside.
+  // Canvases that just hit the 5-error cutoff, keyed by when that happened, so a
+  // repeat hover does not start a new 5-retry cycle right away.
   private recentlyFailedCanvases = new Map<string, number>();
   private readonly FAILURE_COOLDOWN_MS = 30 * 1000; // 30 seconds
 
   async prefetchCanvas(
-    queryClient: QueryClient,
     canvasId: string,
     options?: {
       channelId?: string;
-      title?: string;
     },
   ): Promise<void> {
     const lastFailure = this.recentlyFailedCanvases.get(canvasId);
@@ -47,13 +44,8 @@ class CanvasPrefetchService {
       this.recentlyFailedCanvases.delete(canvasId);
     }
 
-    const existing = this.prefetchedCanvases.get(canvasId);
-    if (existing && Date.now() - existing.timestamp < this.CACHE_TTL_MS) {
+    if (this.prefetchedCanvases.has(canvasId)) {
       return;
-    }
-
-    if (existing) {
-      this.cleanup(canvasId);
     }
 
     if (this.prefetchedCanvases.size >= this.MAX_PREFETCH_COUNT) {
@@ -61,17 +53,14 @@ class CanvasPrefetchService {
     }
 
     try {
-      await canvasService.prefetchCanvas(queryClient, canvasId, options);
-
-      const authToken = await queryClient.fetchQuery<YSweetAuthToken>({
-        queryKey: ['ysweet-auth', canvasId, options?.channelId],
-        queryFn: () =>
-          canvasService.getYSweetAuthToken({
-            docId: canvasId,
-            ...(options?.channelId ? { channelId: options.channelId } : {}),
-            ...(options?.title ? { title: options.title } : {}),
-          }),
-      });
+      const request = {
+        docId: canvasId,
+        ...(options?.channelId ? { channelId: options.channelId } : {}),
+      };
+      // The first ticket comes with the key, which the offline cache needs before the provider.
+      let unused: CanvasSession | null = await openCanvasSession(request);
+      const firstSession = unused;
+      const { token: authToken, keys } = unused;
 
       const doc = new Y.Doc();
       const fragment = doc.getXmlFragment('document-store');
@@ -87,15 +76,17 @@ class CanvasPrefetchService {
         syncResolve = resolve;
       });
 
-      const encryption = withFrameEncryption(() =>
-        canvasService.getYSweetTicket({
-          docId: canvasId,
-          ...(options?.channelId ? { channelId: options.channelId } : {}),
-        }),
+      const encryption = withContentCipher(
+        () => {
+          const session = unused;
+          unused = null;
+          return session ? Promise.resolve(session) : openCanvasSession(request, true);
+        },
+        () => undefined,
       );
 
       const provider = createYjsProvider(doc, actualDocId, encryption.getAuthToken, {
-        offlineSupport: true,
+        ...(keys ? { offlineSupport: { key: keys.offline } } : {}),
         warnOnClose: false,
         showDebuggerLink: false,
         connect: true,
@@ -104,10 +95,13 @@ class CanvasPrefetchService {
       fetchTicketPerAttempt(provider);
 
       const prefetchedCanvas: PrefetchedCanvas = {
+        forget: encryption.forget,
+        session: firstSession,
         doc,
         provider,
         fragment,
         timestamp: Date.now(),
+        expiry: setTimeout(() => this.cleanup(canvasId), this.CACHE_TTL_MS),
         isConnected: false,
         errorCount: 0,
       };
@@ -216,33 +210,22 @@ class CanvasPrefetchService {
     }
   }
 
-  getPrefetchedCanvas(canvasId: string): PrefetchedCanvas | null {
-    const canvas = this.prefetchedCanvases.get(canvasId);
-    if (!canvas) return null;
-
-    if (Date.now() - canvas.timestamp > this.CACHE_TTL_MS) {
-      this.cleanup(canvasId);
-      return null;
-    }
-
-    return canvas;
-  }
-
   isPrefetched(canvasId: string): boolean {
-    return this.getPrefetchedCanvas(canvasId) !== null;
+    return this.prefetchedCanvases.has(canvasId);
   }
 
   consumePrefetchedCanvas(canvasId: string): PrefetchedCanvas | null {
-    const canvas = this.getPrefetchedCanvas(canvasId);
-    if (canvas) {
-      this.prefetchedCanvases.delete(canvasId);
-    }
+    const canvas = this.prefetchedCanvases.get(canvasId);
+    if (!canvas) return null;
+    clearTimeout(canvas.expiry);
+    this.prefetchedCanvases.delete(canvasId);
     return canvas;
   }
 
   private cleanup(canvasId: string): void {
     const canvas = this.prefetchedCanvases.get(canvasId);
     if (canvas) {
+      clearTimeout(canvas.expiry);
       try {
         stopYjsProviderPermanently(canvas.provider);
       } catch (error) {
@@ -263,6 +246,7 @@ class CanvasPrefetchService {
           error: error,
         });
       }
+      canvas.forget();
       this.prefetchedCanvases.delete(canvasId);
     }
   }
@@ -283,5 +267,24 @@ class CanvasPrefetchService {
     }
   }
 }
+
+// the cookie-keyed y-sweet cache is gone. Clear what it left, once per browser.
+function clearOldOfflineCache(): void {
+  try {
+    if (typeof indexedDB === 'undefined' || localStorage.getItem('ysweet-offline-v2')) return;
+    document.cookie = 'YSWEET_OFFLINE_KEY=; Max-Age=0; path=/';
+    void (indexedDB.databases ? indexedDB.databases() : Promise.resolve([]))
+      .then(dbs => {
+        for (const { name } of dbs)
+          if (name?.startsWith('y-sweet-') && !name.startsWith('y-sweet-v2-'))
+            indexedDB.deleteDatabase(name);
+        localStorage.setItem('ysweet-offline-v2', '1');
+      })
+      .catch(() => undefined);
+  } catch {
+    // Storage blocked: nothing to clear.
+  }
+}
+clearOldOfflineCache();
 
 export const canvasPrefetchService = new CanvasPrefetchService();

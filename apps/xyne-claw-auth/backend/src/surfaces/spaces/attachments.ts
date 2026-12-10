@@ -6,11 +6,10 @@
  */
 import JSZip from "jszip";
 import { createLogger } from "../../logger.js";
-import { spacesDbAvailable } from "../../lib/spaces-db.js";
 import { renderAttachmentsToPdf } from "../../lib/result-pdf.js";
 import { renderMarkdownToHtml } from "../../lib/result-html.js";
-import { expandSpacesMentions, resolveUnboundMentions } from "../../lib/mention-transform.js";
-import { buildSpacesMentionLookups, buildSpacesMentionLookupsDb } from "../../lib/mention-lookups.js";
+import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
+import { buildSpacesMentionLookups } from "../../lib/mention-lookups.js";
 
 const log = createLogger("spaces-attachments");
 
@@ -92,49 +91,21 @@ export async function prepareAgentResultForPosting(
   rawAttachments: OutgoingAttachment[] | undefined,
   meta: {
     agentSlug?: string;
-    /** Spaces session token of the human who triggered the agent. When
-     *  present we use it to resolve plain `@Name` mentions against
-     *  `/api/users/search` BEFORE running the bracketed-form expander —
-     *  so an LLM that emitted bare `@Anirudh Naruka` (without the
-     *  required `[userId]`) still produces a clickable, notifying tag.
-     *  When absent (no user context — e.g. cron-triggered runs), we
-     *  skip resolution and behave as today. */
-    senderSpacesToken?: string;
-    senderSpacesSessionId?: string;
-    /** Workspace scope for the user-search call. Required when senderSpacesToken
-     *  is set — otherwise the search isn't workspace-scoped and could leak. */
-    senderWorkspaceId?: string;
-    /** The agent's own workspace — used to scope name resolution for headless
-     *  runs (no human sender), derived from the agent's app user. */
-    agentWorkspaceId?: string;
+    /** The posting agent and its workspace: bare `@Name` mentions are looked up as that agent's
+     *  bot (Spaces answers only about that workspace). Without them, bare names stay text. */
+    clawAgentId?: string;
+    workspaceId?: string;
   } = {},
 ): Promise<{ text: string; attachments: OutgoingAttachment[] }> {
-  // Resolve unbracketed `@Name` (e.g. the LLM wrote `@Anirudh Naruka`) →
-  // `@Name[userId]` via Spaces' user-search, using the triggering human's
-  // session token (reliably available — getSpacesAuthForUser refreshes an
-  // expired JWT). Limit=2 → ambiguous names are left as-is (no false pings).
+  // Resolve unbracketed `@Name` (the LLM wrote `@Anirudh Naruka`) → `@Name[userId]`, looked up as
+  // the posting agent in its workspace. Limit=2 → ambiguous names are left as-is (no false pings).
   // Then the HTML expander below lifts the bracketed form into the mention span.
-  // Resolve via the human's session token when we have one; otherwise fall back
-  // to the direct-DB reader (headless runs — event triggers, cron, automations —
-  // have only the agent's app token, which Spaces' user endpoints reject with a
-  // 401, so without this their `@Name` mentions stayed dead text).
   let resolved = rawText;
-  const lookups = meta.senderSpacesToken
-    ? buildSpacesMentionLookups({
-        token: meta.senderSpacesToken,
-        ...(meta.senderSpacesSessionId ? { sessionId: meta.senderSpacesSessionId } : {}),
-        ...(meta.senderWorkspaceId ? { workspaceId: meta.senderWorkspaceId } : {}),
-      })
-    : spacesDbAvailable()
-      ? buildSpacesMentionLookupsDb(meta.agentWorkspaceId)
-      : null;
-  log.info(
-    `[webhook/result] mention lookup branch=${meta.senderSpacesToken ? "sender-token" : lookups ? "db-fallback" : "none"} agent=${meta.agentSlug ?? "(unknown)"} senderWorkspaceId=${meta.senderWorkspaceId ?? "(none)"} agentWorkspaceId=${meta.agentWorkspaceId ?? "(none)"} rawLen=${rawText.length}`,
-  );
+  const lookups = meta.clawAgentId && meta.workspaceId
+    ? buildSpacesMentionLookups({ clawAgentId: meta.clawAgentId, workspaceId: meta.workspaceId })
+    : null;
   if (!lookups && /(^|[^A-Za-z0-9_>])@[A-Za-z0-9._%+\-]+/.test(rawText)) {
-    log.warn(
-      `[webhook/result] mention resolution skipped with @-like text: no sender token and Spaces DB unavailable agent=${meta.agentSlug ?? "(unknown)"}`,
-    );
+    log.warn(`[webhook/result] mention resolution skipped with @-like text: no agent workspace agent=${meta.agentSlug ?? "(unknown)"}`);
   }
   if (lookups) {
     resolved = await resolveUnboundMentions(resolved, lookups);

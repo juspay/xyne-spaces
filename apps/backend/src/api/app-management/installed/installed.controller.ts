@@ -1,5 +1,6 @@
 import { xyneApps } from '@/api/app-management/xyne-apps.access';
-import { AccessType, AppPermissionStatus, api } from '@xyne/shared';
+import { AccessType, AppPermissionStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { CommandType } from '@/database/repositories/appCommandRepository';
 import { ContractError, controller } from '@/framework/api';

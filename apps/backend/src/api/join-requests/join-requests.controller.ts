@@ -1,9 +1,5 @@
-import {
-  api,
-  WorkspaceJoinRequestAction,
-  type WorkspaceJoinRequestAction as WorkspaceJoinRequestActionType,
-  WorkspaceJoinRequestStatus,
-} from '@xyne/shared';
+import { WorkspaceJoinRequestAction, type WorkspaceJoinRequestAction as WorkspaceJoinRequestActionType, WorkspaceJoinRequestStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';

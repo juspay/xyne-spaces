@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, stream } from '@/framework/api';
 import {
   getDailyBriefByDate,

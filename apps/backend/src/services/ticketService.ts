@@ -13,7 +13,7 @@ import { ticketStageTransitionService } from './stageTransition/ticketStageTrans
 import { assertFlowStepSkippable } from '@/services/flowCascadeService';
 import { updateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
 import { bulkUpdateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { descriptionActivityValue } from '@/utils/descriptionActivity';
 
 export const prisma = DatabaseClient.getInstance();

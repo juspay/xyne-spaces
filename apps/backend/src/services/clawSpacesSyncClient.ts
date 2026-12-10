@@ -1,7 +1,8 @@
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
+import { serviceAuthHeaders } from '@/claw/serviceAuth';
 
 export interface ClawSyncOrgPayload {
   spacesOrgId: string;
@@ -81,18 +82,13 @@ class ClawSpacesSyncClient {
       });
     }
 
-    if (!config.aiProvisioning.s2sKey) {
-      throw new ClawSpacesSyncError('XYNE_CLAW_S2S_KEY is not configured', {
-        retryable: false,
-      });
-    }
 
     const clawPath = `/claw/api/v1/internal/spaces-sync${path}`;
     try {
       const response = await sendExternal({
         operation: `claw-spaces-sync${path}`,
         inCluster: true,
-        direct: { url: `${baseUrl}${clawPath}`, headers: { 'x-s2s-key': config.aiProvisioning.s2sKey } },
+        direct: { url: `${baseUrl}${clawPath}`, headers: serviceAuthHeaders('xyne-claw-auth', 'POST', `${baseUrl}${clawPath}`) },
         body: payload,
         ...(workspaceId ? { workspaceId } : {}),
         timeoutMs: config.aiProvisioning.requestTimeoutMs,

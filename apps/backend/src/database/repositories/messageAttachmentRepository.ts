@@ -1,6 +1,7 @@
 import { DatabaseClient } from '../client';
 import { type Prisma } from '@prisma/client';
-import { AttachmentEntityType, type UnreadableString } from '@xyne/shared';
+import { AttachmentEntityType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import type { DbMessageAttachment } from '@/database/db';
 
 export interface CreateMessageAttachmentInput {
@@ -32,6 +33,8 @@ export class MessageAttachmentRepository {
   async create(data: CreateMessageAttachmentInput): Promise<DbMessageAttachment> {
     const attachment = await this.db.messageAttachment.create({
       data: {
+        // Keep a caller-supplied id (e.g. the upload's object name).
+        ...(data.id && { id: data.id }),
         entityId: data.entityId,
         entityType: data.entityType,
         originalFilename: data.originalFilename,

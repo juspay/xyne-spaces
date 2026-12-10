@@ -13,6 +13,7 @@ import { CanvasList } from '../CanvasList';
 import { CanvasListGrouped } from '../CanvasListGrouped';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
+import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 import { queries } from '../../../zero/queries';
 import type { Canvas, CanvasFolder } from '../Canvas.types';
 import { CanvasVisibility, CanvasRole } from '@xyne/shared';
@@ -48,6 +49,7 @@ import { usePlatform } from '../../../hooks/usePlatform';
 import { usePath } from '../../../hooks/usePath';
 import { useDebouncedValue } from '../../../hooks/useDebouncedValue';
 import { canvasService } from '../../../services/Canvas/canvasService';
+import { createCanvasWithBlocks, readCanvasBlocks } from '../../../utils/canvasVersioning';
 import { usePersistedCanvasPreferences } from '../../../hooks/usePersistedCanvasPreferences';
 import { useCanvasArchiveToggle } from '../useCanvasArchiveToggle';
 
@@ -63,7 +65,7 @@ const CanvasPanel = (): ReactElement => {
   const { user } = useAuth();
   const z = useZero();
 
-  const isOnIndexRoute = usePath() === '/chat/canvas';
+  const isOnIndexRoute = usePath().replace(/\/+$/, '') === '/chat/canvas';
 
   const canvasPanelRef = useRef<PanelImperativeHandle>(null);
   const deletedCanvasIdsRef = useRef<Set<string>>(new Set());
@@ -79,7 +81,6 @@ const CanvasPanel = (): ReactElement => {
   } = usePersistedCanvasPreferences();
   const [isCreatingCanvas, setIsCreatingCanvas] = useState(false);
   const [isPersonalSectionCollapsed, setIsPersonalSectionCollapsed] = useState(false);
-  const [excludeCallGeneratedCanvases] = useState(true);
   const [onlyCallGeneratedCanvases, setOnlyCallGeneratedCanvases] = useState(false);
   const [onlyRecordingGeneratedCanvases, setOnlyRecordingGeneratedCanvases] = useState(false);
   const [onlyArchivedCanvases, setOnlyArchivedCanvases] = useState(false);
@@ -91,7 +92,7 @@ const CanvasPanel = (): ReactElement => {
   const selectedCanvasId = isOnIndexRoute ? undefined : location.pathname.split('/').at(-1);
   const [lastCanvas, lastCanvasDetails] = useCachedQuery(
     queries.getCanvas({ canvasId: lastCanvasId ?? '' }),
-    { enabled: !!lastCanvasId },
+    { enabled: !!lastCanvasId && isOnIndexRoute },
   );
 
   // react-resizable-panels snaps flex-basis instantly with no CSS transition of its
@@ -119,7 +120,7 @@ const CanvasPanel = (): ReactElement => {
 
   // Restore last opened canvas when landing on the canvas index
   useEffect(() => {
-    if (!lastCanvasId) return;
+    if (!lastCanvasId || !isOnIndexRoute) return;
 
     if (lastCanvasDetails.type !== 'complete') return;
 
@@ -128,7 +129,7 @@ const CanvasPanel = (): ReactElement => {
       return;
     }
 
-    if (!isMobile && isOnIndexRoute && !deletedCanvasIdsRef.current.has(lastCanvasId)) {
+    if (!isMobile && !deletedCanvasIdsRef.current.has(lastCanvasId)) {
       void navigate(`/chat/canvas/${lastCanvasId}`, { replace: true });
     }
   }, [
@@ -262,23 +263,25 @@ const CanvasPanel = (): ReactElement => {
   );
 
   const handleDeleteCanvas = useCallback(
-    (id: string) => {
-      try {
+    (id: string): void => {
+      void (async (): Promise<void> => {
         deletedCanvasIdsRef.current.add(id);
-        z.mutate(mutators.canvas.delete({ id }));
+        const deleted = await surfaceMutationError(
+          z.mutate(mutators.canvas.delete({ id })),
+          'Failed to delete canvas. Please try again.',
+        );
+        if (!deleted) {
+          deletedCanvasIdsRef.current.delete(id);
+          return;
+        }
+        if (selectedCanvasId === id) {
+          setLastCanvasId(null);
+          void navigate('/chat/canvas/', { replace: true });
+        }
         toast.success('Success', {
           description: 'Canvas deleted successfully.',
         });
-        if (selectedCanvasId === id) {
-          setLastCanvasId(null);
-          void navigate('/chat/canvas', { replace: true });
-        }
-      } catch {
-        deletedCanvasIdsRef.current.delete(id);
-        toast.error('Error', {
-          description: 'Failed to delete canvas. Please try again.',
-        });
-      }
+      })();
     },
     [navigate, selectedCanvasId, setLastCanvasId, z],
   );
@@ -304,8 +307,8 @@ const CanvasPanel = (): ReactElement => {
 
   const handleArchiveToggleCanvas = useCanvasArchiveToggle();
 
-  const handleDuplicateCanvas = useCallback(
-    (canvasOrId: Canvas | string, canvasFromList?: Canvas) => {
+  const duplicateCanvas = useCallback(
+    async (canvasOrId: Canvas | string, canvasFromList?: Canvas): Promise<void> => {
       const originalCanvas = typeof canvasOrId === 'string' ? canvasFromList : canvasOrId;
       if (!originalCanvas) return;
 
@@ -316,21 +319,38 @@ const CanvasPanel = (): ReactElement => {
           originalCanvas.projectId ??
           originalCanvas.channel?.projectId ??
           originalCanvas.folder?.project?.id;
+        const location = {
+          ...(originalCanvas.channelId ? { channelId: originalCanvas.channelId } : {}),
+          ...(originalCanvas.folderId ? { folderId: originalCanvas.folderId } : {}),
+          ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+        };
 
-        z.mutate(
-          mutators.canvas.create({
-            id: newCanvasId,
-            title: `${originalCanvas.title} (Copy)`,
-            content: originalCanvas.content as ReadonlyJSONValue,
-            visibility: originalCanvas.visibility,
-            ...(originalCanvas.channelId ? { channelId: originalCanvas.channelId } : {}),
-            ...(originalCanvas.folderId ? { folderId: originalCanvas.folderId } : {}),
-            ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
-            timestamp: Date.now(),
-            participantId: uuidv4(),
-            connectId: uuidv4(),
-          }),
-        );
+        if (originalCanvas.isCollaborative) {
+          // the source DB blob, opened with the source key, sealed with the new one.
+          await createCanvasWithBlocks(
+            z,
+            {
+              id: newCanvasId,
+              title: `${originalCanvas.title} (Copy)`,
+              visibility: originalCanvas.visibility,
+              ...location,
+            },
+            await readCanvasBlocks(originalCanvas.id, originalCanvas.content),
+          );
+        } else {
+          z.mutate(
+            mutators.canvas.create({
+              id: newCanvasId,
+              title: `${originalCanvas.title} (Copy)`,
+              content: originalCanvas.content as ReadonlyJSONValue,
+              visibility: originalCanvas.visibility,
+              ...location,
+              timestamp: Date.now(),
+              participantId: uuidv4(),
+              connectId: uuidv4(),
+            }),
+          );
+        }
 
         toast.success('Success', {
           description: 'Canvas duplicated successfully.',
@@ -344,6 +364,12 @@ const CanvasPanel = (): ReactElement => {
       }
     },
     [z, navigate],
+  );
+  const handleDuplicateCanvas = useCallback(
+    (canvasOrId: Canvas | string, canvasFromList?: Canvas): void => {
+      void duplicateCanvas(canvasOrId, canvasFromList);
+    },
+    [duplicateCanvas],
   );
 
   const collapseCanvasSidebar = useCallback((): void => {
@@ -540,10 +566,7 @@ const CanvasPanel = (): ReactElement => {
               onArchiveToggle={handleArchiveToggleCanvas}
               isPersonalSectionCollapsed={isPersonalSectionCollapsed}
               onSetPersonalSectionCollapsed={setIsPersonalSectionCollapsed}
-              excludeCallGeneratedCanvases={
-                onlyCallGeneratedCanvases ? false : excludeCallGeneratedCanvases
-              }
-              showStarredOnly={false}
+              excludeCallGeneratedCanvases={!onlyCallGeneratedCanvases}
               onlyArchived={onlyArchivedCanvases}
               onToggleStar={handleToggleStar}
               searchQuery={effectiveGroupedSearchQuery}
@@ -558,12 +581,9 @@ const CanvasPanel = (): ReactElement => {
               currentUserId={user?.id}
               activeFilter={activeFilter}
               onFilterChange={setActiveFilter}
-              excludeCallGeneratedCanvases={
-                onlyCallGeneratedCanvases ? false : excludeCallGeneratedCanvases
-              }
+              excludeCallGeneratedCanvases={!onlyCallGeneratedCanvases}
               onlyCallGeneratedCanvases={onlyCallGeneratedCanvases}
               onlyRecordingGeneratedCanvases={onlyRecordingGeneratedCanvases}
-              showStarredOnly={false}
               onlyArchived={onlyArchivedCanvases}
               onToggleStar={handleToggleStar}
               onCreateCanvasInFolder={handleCreateCanvasInFolder}

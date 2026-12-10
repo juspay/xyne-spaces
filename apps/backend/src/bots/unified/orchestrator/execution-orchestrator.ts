@@ -6,7 +6,8 @@
  */
 
 import { MessageRepository } from '@/database/repositories/messageRepository';
-import { MessageType, type UnreadableString } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { websocketService } from '@/services/websocketService';

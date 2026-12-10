@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { DatabaseClient } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { assertOrgMemberLimitInWorkspace } from '@/bypassAcl/workspace/orgServices';
 import { config } from '@/config/env';
 import { extractEmailDomain, isDomainAllowlisted, isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { OrganizationDomainVerificationStatus, Status, WorkspaceType } from '@xyne/shared';
@@ -62,13 +62,28 @@ export class EmailDomainNotAllowedError extends Error {
   }
 }
 
+export class OrganizationNameTakenError extends Error {
+  readonly code = 'ORG_NAME_TAKEN';
+  readonly statusCode = 409;
+
+  constructor(readonly orgName: string) {
+    super(`Organization with name "${orgName}" already exists. Please choose a different name.`);
+    this.name = 'OrganizationNameTakenError';
+  }
+}
+
 export function isOrganizationPolicyError(
   error: unknown,
-): error is OrganizationDomainConflictError | OrgMemberLimitError | EmailDomainNotAllowedError {
+): error is
+  | OrganizationDomainConflictError
+  | OrgMemberLimitError
+  | EmailDomainNotAllowedError
+  | OrganizationNameTakenError {
   return (
     error instanceof OrganizationDomainConflictError ||
     error instanceof OrgMemberLimitError ||
-    error instanceof EmailDomainNotAllowedError
+    error instanceof EmailDomainNotAllowedError ||
+    error instanceof OrganizationNameTakenError
   );
 }
 
@@ -218,38 +233,7 @@ export class OrganizationDomainService {
 
   async assertOrgMemberLimit(orgId: string, email?: string): Promise<void> {
     // Counts every seat in the org, not just the caller's own, so it runs above the caller's own scope.
-    return withWorkspaceScope(async () => {
-      if (this.orgMemberLimit === null) {
-        return;
-      }
-
-      const normalizedEmail = email?.trim().toLowerCase();
-      if (normalizedEmail) {
-        const existingMember = await this.prisma.orgMember.findFirst({
-          where: {
-            orgId,
-            email: normalizedEmail,
-            leftAt: null,
-          },
-          select: { memberId: true },
-        });
-
-        if (existingMember) {
-          return;
-        }
-      }
-
-      const activeMemberCount = await this.prisma.orgMember.count({
-        where: {
-          orgId,
-          leftAt: null,
-        },
-      });
-
-      if (activeMemberCount >= this.orgMemberLimit) {
-        throw new OrgMemberLimitError(orgId, this.orgMemberLimit);
-      }
-    });
+    return assertOrgMemberLimitInWorkspace(this.prisma, this.orgMemberLimit, orgId, email);
   }
 }
 

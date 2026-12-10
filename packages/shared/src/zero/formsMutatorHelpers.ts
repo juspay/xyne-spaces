@@ -11,7 +11,7 @@ import {
   toTypedFormEntityValue,
 } from '../utils/formEntityValueColumns.js';
 import { zql } from './builder.js';
-import { mutatorContracts } from '../enc-contracts/mutator-contracts.js';
+import { mutatorContracts } from '@xyne/spec';
 
 export type BranchableMutatorField = {
   fieldName: string;

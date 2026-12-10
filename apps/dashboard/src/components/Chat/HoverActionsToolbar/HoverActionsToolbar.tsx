@@ -90,7 +90,6 @@ export interface HoverActionsToolbarProps {
   reactionsMd?: string | null;
   onReplyInThread?: (e?: React.MouseEvent) => void;
   showSubscription?: boolean;
-  onCreateTicket?: () => void;
   onCreateSubTicket?: () => void;
   onEditMessage?: () => void;
   onDeleteMessage?: () => void;
@@ -152,7 +151,6 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
   reactionsMd,
   onReplyInThread,
   showSubscription,
-  onCreateTicket,
   onCreateSubTicket,
   onEditMessage,
   onDeleteMessage,
@@ -225,7 +223,6 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
 
   // In the footer these live in More rather than on the bar.
   const showAskAI = !!onAskAI;
-  const showCreateTicket = !!onCreateTicket && canCreateTicket && !isChannelArchived;
   const showCreateSubTicket = !!onCreateSubTicket && canCreateTicket;
   const showCall = !!onInitiateCall && messageId === initialMessageId && !isChannelArchived;
   const showRecording = !!onStartRecording && messageId === initialMessageId && !isChannelArchived;
@@ -273,20 +270,6 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
       testId: 'hover-action-start-recording',
       trackName: 'START_RECORDING_FROM_MESSAGE',
       trackMetadata: actionTrackMetadata,
-    };
-  }
-  if (showCreateTicket && onCreateTicket) {
-    actions.createTicket = {
-      label: 'Create ticket',
-      icon: MESSAGE_BAR_ICONS.createTicket,
-      onSelect: onCreateTicket,
-      testId: 'hover-action-create-ticket',
-      trackName: 'CREATE_TICKET_FROM_MESSAGE',
-      trackMetadata: JSON.stringify({
-        messageId,
-        ...(conversationId !== undefined && { conversationId }),
-        source: 'chat_message',
-      }),
     };
   }
   if (showCreateSubTicket && onCreateSubTicket) {

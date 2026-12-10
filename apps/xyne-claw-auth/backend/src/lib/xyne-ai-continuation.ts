@@ -6,6 +6,7 @@ import { redisService } from "../redis.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { errMsg } from "./errors.js";
 import { resolveFastMode } from "./fast-mode.js";
+import { runFor } from "./run-control.js";
 
 const log = createLogger("xyne-ai-continuation");
 
@@ -105,52 +106,42 @@ export async function dispatchXyneAiContinuationRun(input: {
       ? withAiScreenPresentationTools(storedConfig, storedConfig["tools"], delegationTier)
       : null;
 
-    const runRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-      },
-      body: JSON.stringify({
-        userId: input.userId,
-        task: input.prompt,
-        ...(input.context ? { context: input.context } : {}),
-        agentSlug: input.agentSlug,
-        orgId: input.orgId,
-        conversationId: input.conversationId,
-        traceId: input.conversationId,
-        callbackUrl: `${base}/callback?${query}`,
-        progressUrl: `${base}/progress?${query}`,
-        idempotencyKey: input.idempotencyKey.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128),
-        detached: true,
-        __persistedByCaller: true,
-        additionalInstructions: withAiScreenPresentationInstructions(undefined),
-        ...(enrichedConfig ? { agentConfig: enrichedConfig } : {}),
-        ...(providers?.parent ? { provider: providers.parent } : {}),
-        ...(providers && Object.keys(providers.providerConfigs).length > 0
-          ? { providerConfigs: providers.providerConfigs }
-          : {}),
-        ...(providers && providers.providerOrder.length > 1
-          ? { providerOrder: providers.providerOrder }
-          : {}),
-        fastMode: fastModeEnabled,
-      }),
-    });
+    const started = await runFor({
+      userId: input.userId,
+      task: input.prompt,
+      ...(input.context ? { context: input.context } : {}),
+      agentSlug: input.agentSlug,
+      orgId: input.orgId,
+      conversationId: input.conversationId,
+      traceId: input.conversationId,
+      callbackUrl: `${base}/callback?${query}`,
+      progressUrl: `${base}/progress?${query}`,
+      idempotencyKey: input.idempotencyKey.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128),
+      detached: true,
+      __persistedByCaller: true,
+      additionalInstructions: withAiScreenPresentationInstructions(undefined),
+      ...(enrichedConfig ? { agentConfig: enrichedConfig } : {}),
+      ...(providers?.parent ? { provider: providers.parent } : {}),
+      ...(providers && Object.keys(providers.providerConfigs).length > 0
+        ? { providerConfigs: providers.providerConfigs }
+        : {}),
+      ...(providers && providers.providerOrder.length > 1
+        ? { providerOrder: providers.providerOrder }
+        : {}),
+      fastMode: fastModeEnabled,
+    }, { userId: input.userId });
 
-    const runBody = (await runRes.json().catch(() => null)) as
-      | { success?: boolean; sessionId?: string; error?: string }
-      | null;
-    if (!runRes.ok || !runBody?.success || !runBody.sessionId) {
+    if (!started.ok) {
       await chatMessageRepository
         .update(assistantMsg.id, { status: "failed", content: input.failureMessage })
         .catch(() => {});
-      log.error(`[continuation] xyne-ai run failed: ${runBody?.error ?? `HTTP ${runRes.status}`}`);
+      log.error(`[continuation] xyne-ai run failed: ${started.error}`);
       return;
     }
 
     await agentRunRepository
       .start({
-        sessionId: runBody.sessionId,
+        sessionId: started.sessionId,
         userId: input.userId,
         agentSlug: input.agentSlug,
         orgId: input.orgId,
@@ -160,7 +151,7 @@ export async function dispatchXyneAiContinuationRun(input: {
       })
       .catch((err: unknown) => log.warn(`[continuation] xyne-ai run not tracked: ${errMsg(err)}`));
 
-    log.info(`[continuation] xyne-ai → run ${runBody.sessionId} conv=${input.conversationId}`);
+    log.info(`[continuation] xyne-ai → run ${started.sessionId} conv=${input.conversationId}`);
   } catch (err) {
     log.error(`[continuation] xyne-ai dispatch error: ${errMsg(err)}`);
   }

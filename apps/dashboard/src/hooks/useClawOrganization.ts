@@ -9,12 +9,9 @@ import { useAuth } from './useAuth';
 import {
   addClawOrganizationMember,
   getClawOrganization,
-  listClawOrganizationServiceTokens,
   listClawOrganizationSurfaces,
   listClawOrganizations,
   removeClawOrganizationMember,
-  mintClawOrganizationServiceToken,
-  revokeClawOrganizationServiceToken,
   storeClawSlackConfigToken,
   updateClawOrganizationMemberRole,
 } from '../services/claw/clawOrgService';
@@ -22,14 +19,11 @@ import type {
   AddableOrgRole,
   ClawOrganization,
   ConnectedSurface,
-  MintedServiceAccessToken,
-  MintServiceAccessTokenInput,
   OrgMemberRow,
   OrgMembersPage,
   OrgMembersQuery,
   OrgRole,
   OrgSummary,
-  ServiceAccessToken,
 } from '../services/claw/clawOrgTypes';
 
 export const clawOrganizationKey = (userId: string | undefined): readonly unknown[] => [
@@ -41,11 +35,6 @@ export const clawOrganizationSurfacesKey = (
   orgId: string,
   userId: string | undefined,
 ): readonly unknown[] => ['claw-organization-surfaces', orgId, userId];
-
-export const clawOrganizationServiceTokensKey = (
-  orgId: string,
-  userId: string | undefined,
-): readonly unknown[] => ['claw-organization-service-tokens', orgId, userId];
 
 export const clawOrganizationDetailKey = (orgId: string): readonly unknown[] => [
   'claw-organization-detail',
@@ -97,51 +86,6 @@ export const useStoreClawSlackConfigToken = (
     onSuccess: () =>
       queryClient.invalidateQueries({
         queryKey: clawOrganizationSurfacesKey(orgId, user?.id),
-      }),
-  });
-};
-
-export const useClawOrganizationServiceTokens = (
-  orgId: string,
-  enabled: boolean,
-): UseQueryResult<ServiceAccessToken[], Error> => {
-  const { user } = useAuth();
-  const userId = user?.id;
-
-  return useQuery({
-    queryKey: clawOrganizationServiceTokensKey(orgId, userId),
-    queryFn: () => listClawOrganizationServiceTokens(orgId, userId!),
-    enabled: enabled && !!orgId && !!userId,
-    staleTime: 30 * 1000,
-  });
-};
-
-export const useMintClawOrganizationServiceToken = (
-  orgId: string,
-): UseMutationResult<MintedServiceAccessToken, Error, MintServiceAccessTokenInput> => {
-  const { user } = useAuth();
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: input => mintClawOrganizationServiceToken(orgId, input, user!.id),
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: clawOrganizationServiceTokensKey(orgId, user?.id),
-      }),
-  });
-};
-
-export const useRevokeClawOrganizationServiceToken = (
-  orgId: string,
-): UseMutationResult<void, Error, string> => {
-  const { user } = useAuth();
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: tokenId => revokeClawOrganizationServiceToken(orgId, tokenId, user!.id),
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: clawOrganizationServiceTokensKey(orgId, user?.id),
       }),
   });
 };

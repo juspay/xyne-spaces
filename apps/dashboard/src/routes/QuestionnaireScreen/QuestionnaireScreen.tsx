@@ -209,7 +209,7 @@ const QuestionnaireScreen = (): ReactElement | null => {
   }
 
   return (
-    <div className='h-dvh w-full bg-white grid grid-cols-1 md:grid-cols-2 overflow-hidden'>
+    <div className='h-dvh w-full bg-background grid grid-cols-1 md:grid-cols-2 overflow-hidden'>
       {/* Left panel */}
       <div className='relative flex flex-col px-6 py-8 md:p-0 overflow-y-auto overflow-x-hidden'>
         <img
@@ -253,7 +253,7 @@ const QuestionnaireScreen = (): ReactElement | null => {
       </div>
 
       {/* Right panel */}
-      <div className='hidden md:flex items-center justify-center bg-[#F8F9FB] border-l border-[#ECEFF3]'>
+      <div className='hidden md:flex items-center justify-center bg-muted border-l border-border'>
         {step === 'invite' && contactsState.status === 'ready' && (
           <InviteContactsPreview
             contacts={contactsState.contacts}

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import { api, AuthProvider } from '@xyne/shared';
+import { AuthProvider } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { signPendingAuthToken } from '@/utils/pendingAuthToken';
 import { authSessionService, AuthSessionRevokeReason } from '../services/authSessionService';
 import { completeLogin, deviceKeyRequiredAnswer } from '../services/loginCompletionService';

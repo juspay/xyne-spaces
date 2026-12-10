@@ -13,7 +13,8 @@ import { getHeicRendition, HeicRenditionError, isHeicAttachment } from '../servi
 import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { getVideoRendition, isVideoMimetype } from '../services/videoRenditionService';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
-import { api, AttachmentEntityType, ChannelVisibility, derive } from '@xyne/shared';
+import { AttachmentEntityType, ChannelVisibility } from '@xyne/shared';
+import { api, derive } from '@xyne/spec';
 import {
   isAllowedSdlcUpload,
   SDLC_TRACK_FLAT_RELATION,
@@ -998,7 +999,8 @@ export class AttachmentController {
         throw new Error('workspaceId required: no authenticated workspace');
       }
       const attachmentData: CreateMessageAttachmentInput[] = uploadedFiles.map(file => ({
-        id: randomUUID(),
+        // Same id as the stored object's name.
+        id: file.attachmentId ?? randomUUID(),
         entityId,
         entityType,
         originalFilename: file.originalName,

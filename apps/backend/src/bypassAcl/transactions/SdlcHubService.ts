@@ -7,10 +7,11 @@ import { ensureHubKnowledgeFolder, placeHubItem, ensureHubWikiFolder, ensureRepo
 import { ensureLink, refileFolderEdges } from '@/sdlc/entityLinkService';
 import { SdlcHubService, SDLC_FOLDERS, channelRepository, linkRelatedCanvases } from '@/sdlc/SdlcHubService';
 import { type ParsedRepository, sdlcVcs } from '@/sdlc/vcs';
-import { BoardType, CanvasVisibility, isSdlcTreeItemType, SDLC_CONTAINMENT_RELATION, SDLC_TRACK_FLAT_RELATION, SDLC_HUB_KNOWLEDGE_ARTIFACT_TYPE, SDLC_ARTIFACT_REPOSITORY_RELATION, SDLC_TRACK_MEMBERSHIP_RELATION, ChannelAddUserPolicy, ChannelRole, ChannelScopeType, ChannelType, ChannelVisibility, normalizeChannelName, validateChannelName, SDLC_MEMBERSHIP_RELATION, type UnreadableString } from '@xyne/shared';
+import { BoardType, CanvasVisibility, isSdlcTreeItemType, SDLC_CONTAINMENT_RELATION, SDLC_TRACK_FLAT_RELATION, SDLC_HUB_KNOWLEDGE_ARTIFACT_TYPE, SDLC_ARTIFACT_REPOSITORY_RELATION, SDLC_TRACK_MEMBERSHIP_RELATION, ChannelAddUserPolicy, ChannelRole, ChannelScopeType, ChannelType, ChannelVisibility, normalizeChannelName, validateChannelName, SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { Prisma } from '@prisma/client';
-import { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { randomUUID } from 'crypto';
+import { writeCanvasRowContent, type CanvasContentWrite } from '@/bypassAcl/ysweetServices';
 import type { TransactionClient } from '@/sdlc/SdlcHubService';
 
 
@@ -90,7 +91,7 @@ export function addChannelRepositoriesTx(self: SdlcHubService, actor: SdlcActor,
     repoIds: await attachRepositoriesToChannel(tx, actor, channelId, repoIds),
   }));
 }
-export function createArtifactFromClawTx(self: SdlcHubService, actor: SdlcActor, input: { title: string; folderId: string; markdown: string; channelId?: string | undefined; trackId?: string | undefined; trackFolderId?: string | undefined; repoId?: string | undefined; repoIds?: string[] | undefined; relatedCanvasIds?: string[] | undefined; }, content: BlockNoteBlock[], channelId: string, folder: { id: string; name: string }, projectId: string, repo: { id: string } | null, hubKnowledge: boolean, trackFolderId: string | undefined, repoIds: string[]) {
+export function createArtifactFromClawTx(self: SdlcHubService, actor: SdlcActor, input: { title: string; folderId: string; markdown: string; channelId?: string | undefined; trackId?: string | undefined; trackFolderId?: string | undefined; repoId?: string | undefined; repoIds?: string[] | undefined; relatedCanvasIds?: string[] | undefined; }, channelId: string, folder: { id: string; name: string }, projectId: string, repo: { id: string } | null, hubKnowledge: boolean, trackFolderId: string | undefined, repoIds: string[]) {
   return transaction(['Canvas', 'CanvasParticipant', 'SdlcArtifact', 'SdlcEntityLink', 'SdlcFolder', 'ConnectGroup'], 'createArtifactFromClaw: canvas, artifact, track/repo links and hub placement must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     const viewAccessId = randomUUID();
     // Slack Connect: a canvas is a shareable entity → its own connectId + a private connect_group row.
@@ -99,7 +100,7 @@ export function createArtifactFromClawTx(self: SdlcHubService, actor: SdlcActor,
       data: {
         workspaceId: actor.workspaceId,
         title: input.title,
-        content: content as unknown as Prisma.InputJsonValue,
+        content: [],
         channelId,
         folderId: folder.id,
         projectId,
@@ -130,7 +131,6 @@ export function createArtifactFromClawTx(self: SdlcHubService, actor: SdlcActor,
         url: `/chat/canvas/${canvas.id}`,
       },
       canvasId: canvas.id,
-      content,
     };
   });
 }
@@ -255,13 +255,13 @@ export function updateArtifactTitleOrLinksTx(self: SdlcHubService, actor: SdlcAc
   });
 }
 
-export function writeArtifactContentTx(self: SdlcHubService, actor: SdlcActor, channelId: string, canvasId: string, content: BlockNoteBlock[], extra: { title?: string | undefined; repoId?: string | undefined; relatedCanvasIds?: string[] | undefined }) {
+export function writeArtifactContentTx(self: SdlcHubService, actor: SdlcActor, channelId: string, canvasId: string, content: CanvasContentWrite, baseRev: number, extra: { title?: string | undefined; repoId?: string | undefined; relatedCanvasIds?: string[] | undefined }) {
   return transaction(['Canvas', 'SdlcArtifact', 'SdlcEntityLink'], 'writeArtifactContent: canvas content, artifact upsert and related-canvas links must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
+    await writeCanvasRowContent(canvasId, content, baseRev, tx);
     const canvas = await tx.canvas.update({
       where: { id: canvasId },
       data: {
         ...(extra.title ? { title: extra.title } : {}),
-        content: content as unknown as Prisma.InputJsonValue,
         lastEditedBy: actor.userId,
         lastEditedAt: new Date(),
       },
@@ -286,7 +286,6 @@ export function writeArtifactContentTx(self: SdlcHubService, actor: SdlcActor, c
         url: `/chat/canvas/${canvas.viewAccessId ?? canvas.id}`,
       },
       canvasId: canvas.id,
-      content,
     };
   });
 }

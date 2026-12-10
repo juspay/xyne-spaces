@@ -114,6 +114,7 @@ const mergeAgents = (contributions: DeskMetricsContribution[]): DeskMetricsAgent
             assigneeName: agent.assigneeName,
             assigned: agent.assigned,
             stageCounts: mergeAgentStageCounts([], agent.stageCounts),
+            disposed: agent.disposed,
             responded: agent.responded,
             resolved: agent.resolved,
             reopened: agent.reopened,
@@ -133,6 +134,7 @@ const mergeAgents = (contributions: DeskMetricsContribution[]): DeskMetricsAgent
       }
       existing.row.assigned += agent.assigned;
       existing.row.stageCounts = mergeAgentStageCounts(existing.row.stageCounts, agent.stageCounts);
+      existing.row.disposed += agent.disposed;
       existing.row.responded += agent.responded;
       existing.row.resolved += agent.resolved;
       existing.row.reopened += agent.reopened;

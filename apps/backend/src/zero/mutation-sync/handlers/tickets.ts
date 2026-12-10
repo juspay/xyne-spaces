@@ -1,14 +1,11 @@
 import type { Transaction } from '@rocicorp/zero';
-import {
-  Schema,
-  ticketMdTemplate,
-  updateParentSubTicketsMdFromZero,
-} from '@xyne/shared';
-import { composeSafe } from '@/services/encryption/compose';
+import { Schema, updateParentSubTicketsMdFromZero } from '@xyne/shared';
+import { ticketMdTemplate } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { zql } from '../../queries';
 import { unreadableTransaction } from '../../unreadableTransaction';
 import { BaseMutationSyncHandler } from '../base-handler';
-import { syncTicketRelatives } from '../composeMd';
+import { syncTicketRelatives } from '../conversationMd';
 
 type TicketArgs = {
   id?: string;

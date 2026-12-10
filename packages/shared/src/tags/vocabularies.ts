@@ -1,3 +1,5 @@
+// Client code. Re-exported here so existing imports keep working; the rest is client code.
+
 /**
  * The built-in thread-type vocabulary — the BASE layer.
  *

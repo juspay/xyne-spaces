@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import XyneAIStar from '../../icons/xyne-ai/XyneAIStar';
-import { MessageType } from '@xyne/shared';
+import { MessageType, NudgeKind } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
 import { queries } from '../../../zero/queries';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
@@ -114,13 +114,14 @@ export const SurfaceNudgeList: React.FC<SurfaceNudgeListProps> = ({
     const raw = [...(indexedNudges ?? [])];
     const deduped = new Map<string, (typeof raw)[number]>();
     for (const nudge of raw) {
+      // Creating tickets from messages was removed; older suggestions may still be stored.
+      if (nudge.nudgeKind === NudgeKind.CREATE_TICKET_FROM_MESSAGE) continue;
       deduped.set(nudge.id, nudge);
     }
     const dedupedNudges = Array.from(deduped.values());
     const kindOrder: Record<string, number> = {
       FIND_RELATED_MESSAGE_FROM_MESSAGE: 0,
       FIND_RELATED_TICKET_FROM_MESSAGE: 1,
-      CREATE_TICKET_FROM_MESSAGE: 2,
     };
     return [...dedupedNudges].sort((a, b) => {
       const ka = kindOrder[a.nudgeKind] ?? 99;

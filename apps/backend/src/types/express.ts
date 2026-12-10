@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import type { DerivedFacts, RequestContract, RequestOf } from '@xyne/shared';
+import type { DerivedFacts, RequestContract, RequestOf } from '@xyne/spec';
 
 export interface ApiResponse<T = any> {
   success: boolean;
@@ -54,6 +54,8 @@ export interface AuthenticatedUser {
   authProvider?: string;
   /** auth_sessions.id from the JWT `sid` claim. */
   sid?: string;
+  /** auth_session_workspace_access.id from the JWT `wsa` claim. */
+  wsa?: string;
   /** JWT `exp` in epoch ms; the dashboard refreshes shortly before it. */
   tokenExpiresAt?: number;
 }
@@ -73,9 +75,17 @@ declare global {
       /**
        * Set by authenticateApp when the request was relayed by a Xyne transit proxy
        * (`x-xyne-transit-proxy: <role>;<version>`). The encryption service then encrypts to the
-       * proxy key pinned for that role and version, never to a key the request names.
+       * proxy key pinned for that role and version, never to a key the request names. `claw`: set
+       * by the Claw user login (framework/clawUser.ts), whose calls come encrypted to Claw's pinned key,
+       * and for a Claw agent's token that asks (claw/agentApps.ts).
        */
-      proxyClient?: { role: 'ingress' | 'egress'; version: number };
+      proxyClient?: { role: 'ingress' | 'egress' | 'claw'; version: number };
+    }
+    namespace Multer {
+      interface File {
+        /** Row id the stored object is named after (set by the streaming upload engine). */
+        attachmentId?: string;
+      }
     }
   }
 }

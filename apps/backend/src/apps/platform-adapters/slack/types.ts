@@ -1,4 +1,4 @@
-import type { UnreadableString } from "@xyne/shared";
+import type { UnreadableString } from "@xyne/spec";
 import type {
 	SlackAttachment,
 	SlackBlock,

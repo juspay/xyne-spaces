@@ -53,6 +53,26 @@ async function encryptBodyByRule(
   return encrypted.body as RequestBody;
 }
 
+/**
+ * A multipart upload's text fields, encrypted by the route's manifest rule as apiRequest encrypts
+ * a JSON body (mtlsMultipartUpload sends them as they are).
+ */
+export async function encryptFieldsByRule(
+  path: string,
+  method: 'POST' | 'PUT' | 'PATCH',
+  fields: Record<string, string | string[]>,
+): Promise<Record<string, string | string[]>> {
+  const keyring = getActiveKeyring();
+  const manifest = getClientManifest();
+  if (!keyring || !manifest) return fields;
+  const rule = findRequestRule(manifest, method, path);
+  if (!rule) return fields;
+  const encrypted = await encryptBodyWithRule(fields, rule, (value, field) =>
+    encryptField(value, keyring, field),
+  );
+  return encrypted.body as Record<string, string | string[]>;
+}
+
 /** The server's latest manifest when it rejected the body for a stale one (409). */
 function staleManifest(error: unknown): { latestVersion?: number } | null {
   if (!isMtlsRequestError(error) || error.statusCode !== 409) return null;
@@ -97,7 +117,7 @@ export async function apiRequest<T>(
     }
     data = await send();
   }
-  // Fields the backend encrypted for this device's transit key.
+  // Fields the backend encrypted for the workspace's transit key.
   const keyring = getActiveKeyring();
   return keyring ? ((await decryptTransitFields(data, keyring)) as T) : data;
 }

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { cancelChatRun, sendChatMessage } from "../../lib/api";
 import { resolveEffectiveParents } from "../../lib/branching";
+import { replyOutcome, sendFailureText } from "../../lib/chatFailure";
 import type { AttachedContextRef, ChatMsg, DebugEventRecord, PendingAction, PlanTodo, StreamCallbacks, ToolInvocation } from "../../lib/api";
 
 /** Optional extras a single send() call can ride with. */
@@ -616,8 +617,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               m.id === finalAssistantId
                 ? {
                     ...m,
-                    content: result.reply.content || m.content,
-                    status: "complete",
+                    ...replyOutcome(result.reply, m.content),
                     parentId: result.reply.parentId ?? m.parentId,
                     // The final SSE event carries the durable GCS-backed
                     // attachment metadata. Keep it on the message so artifact
@@ -681,7 +681,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           toolLabel: null,
           debugEvents: [],
           messages: s.messages.map((m) =>
-            m.id === assistantId ? { ...m, status: "error" } : m,
+            m.id === assistantId ? { ...m, status: "error", content: m.content || sendFailureText(err) } : m,
           ),
           pendingActionsByMsgId: (() => {
             const next = new Map(s.pendingActionsByMsgId);
@@ -839,8 +839,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               m.id === finalAssistantId
                 ? {
                     ...m,
-                    content: result.reply.content || m.content,
-                    status: "complete",
+                    ...replyOutcome(result.reply, m.content),
                     parentId: result.reply.parentId ?? m.parentId,
                   }
                 : m,
@@ -870,7 +869,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           debugEvents: [],
           messages: s.messages.map((m) =>
             m.id === assistantId
-              ? { ...m, status: err instanceof Error && err.name === "AbortError" ? "cancelled" : "error" }
+              ? err instanceof Error && err.name === "AbortError"
+                ? { ...m, status: "cancelled" }
+                : { ...m, status: "error", content: m.content || sendFailureText(err) }
               : m,
           ),
         }));
@@ -1033,8 +1034,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               m.id === finalAssistantId
                 ? {
                     ...m,
-                    content: result.reply.content || m.content,
-                    status: "complete",
+                    ...replyOutcome(result.reply, m.content),
                     parentId: result.reply.parentId ?? m.parentId,
                   }
                 : m,
@@ -1064,7 +1064,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           debugEvents: [],
           messages: s.messages.map((m) =>
             m.id === assistantId
-              ? { ...m, status: err instanceof Error && err.name === "AbortError" ? "cancelled" : "error" }
+              ? err instanceof Error && err.name === "AbortError"
+                ? { ...m, status: "cancelled" }
+                : { ...m, status: "error", content: m.content || sendFailureText(err) }
               : m,
           ),
         }));

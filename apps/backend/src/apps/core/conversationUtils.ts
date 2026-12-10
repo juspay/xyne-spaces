@@ -1,6 +1,8 @@
 import { conversationService } from '@/services/conversationService';
-import { AttachmentEntityType, MessageType, derive, joinTextTemplate, type DerivedFacts, type UnreadableString } from '@xyne/shared';
-import { composeBatch, composeSafe } from '@/services/encryption/compose';
+import { AttachmentEntityType, MessageType } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
+import { derive, type DerivedFacts, type UnreadableString } from '@xyne/spec';
+import { composeBatch, composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '@/utils/logger';
 import { ChatEventType, ChatActionResponse, ChannelHistoryResponse, ChannelHistoryCursor, ChannelHistoryItem, ConversationRepliesResponse, ConversationRepliesCursor, ConversationRepliesItem } from '../types';
 import { UploadedFileResult } from '@/services/fileUploadService';
@@ -211,7 +213,7 @@ export async function deleteConversationMessage(
       select: { url: true, thumbnailUrl: true },
     });
 
-    const deleteResult = await deleteConversationMessageTx(messageId);
+    const deleteResult = await deleteConversationMessageTx(messageId, actorUserId);
 
     if (deleteResult.mutated) {
       for (const attachment of attachments) {

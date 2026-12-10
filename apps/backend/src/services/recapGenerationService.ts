@@ -7,10 +7,12 @@ import {
   type SummarizerContext,
   type EnhancedEntityMetadata,
 } from '../agents/summariser';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { AgentsConfig } from '../agents/config';
 import { calculateUnreadCount } from '../utils/recapUtils';
-import { ChannelScopeType, RecapEntityType, recapSummaryTemplate, type UnreadableString } from '@xyne/shared';
+import { ChannelScopeType, RecapEntityType } from '@xyne/shared';
+import { recapSummaryTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 
 /**
  * Get the start and end of day for a given date in IST

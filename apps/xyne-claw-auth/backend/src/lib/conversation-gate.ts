@@ -1,4 +1,3 @@
-import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { systemNote } from "./notice-format.js";
@@ -10,6 +9,7 @@ import {
   type EnqueueResult,
   type QueuedMessage,
 } from "./message-queue.js";
+import { interruptRun } from "./run-control.js";
 
 const log = createLogger("conversation-gate");
 
@@ -49,22 +49,12 @@ export async function claimOrQueue(input: {
 
 export async function requestInterruptWithReply(sessionId: string, userId: string): Promise<boolean> {
   try {
-    const res = await fetch(
-      `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/interrupt-with-reply`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-          "x-user-id": userId,
-        },
-      },
-    );
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      log.warn(`[msg-queue] interrupt-with-reply rejected session=${sessionId} by=${userId} status=${res.status} body=${body.slice(0, 200)}`);
+    const res = await interruptRun(sessionId, userId);
+    const ok = res.status < 400;
+    if (!ok) {
+      log.warn(`[msg-queue] interrupt-with-reply rejected session=${sessionId} by=${userId} status=${res.status} body=${JSON.stringify(res.body).slice(0, 200)}`);
     }
-    return res.ok;
+    return ok;
   } catch (err) {
     log.warn("Failed to request interrupt-with-reply", { error: errMsg(err) });
     return false;

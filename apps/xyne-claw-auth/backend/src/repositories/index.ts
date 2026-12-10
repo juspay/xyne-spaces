@@ -18,7 +18,7 @@ export type {
   ChatProjectKnowledgeType,
 } from "./chatProjectKnowledgeRepository.js";
 export { chatAttachmentRepository } from "./chatAttachmentRepository.js";
-export { designSystemRepository, DESIGN_SYSTEM_SOURCES, isDesignSystemSource } from "./designSystemRepository.js";
+export { designSystemRepository, DESIGN_SYSTEM_SOURCES } from "./designSystemRepository.js";
 export type { DesignSystemSource, DesignSystemOrigin, ResolvedDesignSystem, DesignSystemInput, DesignSystemUpdate } from "./designSystemRepository.js";
 export { agentRunRepository } from "./agentRunRepository.js";
 export { agentChainWorkflowRepository } from "./agentChainWorkflowRepository.js";

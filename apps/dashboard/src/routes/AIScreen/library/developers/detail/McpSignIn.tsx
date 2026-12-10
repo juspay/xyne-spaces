@@ -7,9 +7,9 @@ import { Callout, CodeBlock, InlineCode, Text } from './docPrimitives';
 const MCP_PACKAGE = '@xyne/spaces-mcp';
 
 /**
- * The desktop app's bridge to `~/.xyne/agent/spaces.json`, when it has one.
- * Checked by function rather than by "is this the desktop app": a desktop
- * build from before the bridge loads this same page.
+ * The desktop app's bridge to the MCP's sign-in, when it has one. Checked by
+ * function rather than by "is this the desktop app": a desktop build from
+ * before the bridge loads this same page.
  */
 function desktopBridge(): {
   getStatus: () => Promise<SpacesMcpStatus>;
@@ -101,7 +101,8 @@ function describeStatus(status: SpacesMcpStatus): {
         tone: 'ok',
         text:
           `Signed in${status.user ? ` as ${status.user.name} (${status.user.email})` : ''} until ` +
-          `${formatTime(status.until)}${status.renewsAutomatically ? ', renewed automatically' : ''}.`,
+          `${formatTime(status.until)}${status.renewsAutomatically ? ', renewed automatically' : ''}` +
+          `${status.storedIn ? `. Kept in ${status.storedIn}` : ''}.`,
       };
     case 'signed_out':
       return { tone: 'neutral', text: 'Not signed in on this computer.' };
@@ -211,9 +212,10 @@ export function McpSignIn(): ReactElement {
   return (
     <>
       <Text>
-        Signs the MCP in as you, on this computer, for every agent you have connected. The session
-        is saved to <InlineCode>~/.xyne/agent/spaces.json</InlineCode>, and agents already running
-        pick it up on their next request. Signing in again or signing out ends the previous sign-in.
+        Signs the MCP in as you, on this computer, for every agent you have connected. The sign-in
+        is kept in your computer&apos;s credential store (the macOS Keychain, Windows DPAPI or the
+        Linux keyring), never in a file, and agents already running pick it up on their next
+        request. Signing in again or signing out ends the previous sign-in.
       </Text>
       <div className='flex w-full flex-col gap-3 rounded-2xl border border-border bg-card p-4'>
         <div className='flex items-start gap-2 text-sm leading-[22px]'>

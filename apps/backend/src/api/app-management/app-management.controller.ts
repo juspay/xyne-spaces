@@ -1,11 +1,11 @@
 import { xyneApps } from '@/api/app-management/xyne-apps.access';
-import { api, AccessType } from '@xyne/shared';
-import { db } from '@/database/client';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { CreateAppInput } from '@/database/repositories/appsRepository';
-import { withWorkspaceScope } from '@/database/tenant/context';
 import { ContractError, controller } from '@/framework/api';
 import { promoteAppToGlobal } from '@/bypassAcl/appServices';
+import { findOrgNamesByIds } from '@/bypassAcl/workspace/api';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ClawAgentLookupError } from '@/services/clawAgentService';
 import type { AuthenticatedUser } from '@/types/express';
@@ -225,9 +225,7 @@ export const orgNames = controller(api.appManagement.orgNames, { checks: xyneApp
     const ids = Array.from(new Set(input.body.orgIds)).filter(Boolean);
     if (ids.length === 0) return { orgNames: {} };
     // Resolves names for the requested orgs, which may include the app's origin org.
-    const orgs = await withWorkspaceScope(() =>
-      db.organization.findMany({ where: { orgId: { in: ids } }, select: { orgId: true, name: true } }),
-    );
+    const orgs = await findOrgNamesByIds(ids);
     const names: Record<string, string> = {};
     for (const o of orgs) names[o.orgId] = o.name;
     return { orgNames: names };

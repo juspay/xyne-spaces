@@ -14,11 +14,12 @@
  * The gateway opens only whole string values of the body, never ciphertext inside a longer string,
  * so text mixing plain parts and boxes is a SealedText list, kept apart until here (see chatMessages).
  */
-import { UnreadableString, reveal } from '@xyne/shared';
+import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
+import { recordApiEgress } from '@/services/otel/apiMetrics';
 
 /** One part of a text: plain, or a sealed value. */
 export type SealedPart = string | UnreadableString;
@@ -50,7 +51,7 @@ export function isEgressGatewayOn(): boolean {
 
 /** `value` with every box replaced by the value it holds (deep): the request body as sent. */
 function withStoredValues(value: unknown, seen = new WeakSet<object>()): unknown {
-  if (value instanceof UnreadableString) return reveal(value);
+  if (value instanceof UnreadableString) return openForEgress(value);
   if (!value || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
   if (Array.isArray(value)) return value.map((item) => withStoredValues(item, seen));
@@ -61,7 +62,7 @@ function withStoredValues(value: unknown, seen = new WeakSet<object>()): unknown
 
 /** The parts of a SealedText as the stored values, for a direct request (nothing is encrypted). */
 function joinForDirect(text: SealedText): string {
-  return text.map((part) => (part instanceof UnreadableString ? reveal(part) : part)).join('');
+  return text.map((part) => (part instanceof UnreadableString ? openForEgress(part) : part)).join('');
 }
 
 export type ChatRole = 'system' | 'user' | 'assistant';
@@ -130,6 +131,18 @@ export interface ExternalResponse {
 
 /** Sends one request out: through the egress gateway when it is on, direct when it is off. */
 export async function sendExternal(request: ExternalRequest): Promise<ExternalResponse> {
+  const via = request.inCluster ? 'in_cluster' : isEgressGatewayOn() ? 'gateway' : 'direct';
+  let ok = false;
+  try {
+    const response = await sendExternalRequest(request);
+    ok = response.status < 400;
+    return response;
+  } finally {
+    recordApiEgress({ operation: request.operation, via, status: ok ? 'ok' : 'error' });
+  }
+}
+
+async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {
   const body = JSON.stringify(withStoredValues(request.body));
   const timeout = AbortSignal.timeout(request.timeoutMs ?? config.internal.transitProxyEgressTimeoutMs);
 

@@ -17,7 +17,8 @@
 import crypto from "node:crypto";
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { checkReplyFormat, replyFormatNudge, type PendingResponse, type ResultSectionLimits } from "xyne-claw-shared";
+import { replyFormatNudge, type PendingResponse, type ResultSectionLimits } from "xyne-claw-shared";
+import { checkReplyFormatAnywhere, sealArgsFor } from "./data-plane.js";
 import { verifyResponse, renderRejection } from "./verify-response.js";
 import { metric } from "./metrics.js";
 
@@ -103,15 +104,20 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
     }
   };
 
+  const parameters = Type.Object({
+    message: Type.String({
+      description: "The complete, self-contained response to deliver to the user.",
+    }),
+  });
+  // The answer reaches claw as a reference, like the model's text: the
+  // data plane seals `message` (sealArgs), the verifier and the format check run there.
+  sealArgsFor(SUBMIT_RESPONSE_TOOL_NAME, parameters);
+
   return {
     name: SUBMIT_RESPONSE_TOOL_NAME,
     label: "Submit Response",
     description: DESCRIPTION,
-    parameters: Type.Object({
-      message: Type.String({
-        description: "The complete, self-contained response to deliver to the user.",
-      }),
-    }),
+    parameters,
     async execute(_toolCallId: string, params: unknown) {
       const message = String((params as Record<string, unknown> | undefined)?.["message"] ?? "");
       if (!message.trim()) {
@@ -126,7 +132,8 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
       }
 
       if (opts.replyFormat && !formatRejected) {
-        const format = checkReplyFormat(message, opts.replyFormat);
+        // The message is a reference: the data plane counts it.
+        const format = await checkReplyFormatAnywhere(message, opts.replyFormat);
         if (!format.ok) {
           formatRejected = true;
           metric.count("response_format_reject", { agentSlug: opts.agentSlug ?? "" });

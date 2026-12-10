@@ -1,5 +1,5 @@
 import type { TableName } from '../acl/core/types';
-import type { DerivedFacts, UnreadableString } from '@xyne/shared';
+import type { DerivedFacts, UnreadableString } from '@xyne/spec';
 export type SideEffectOperation = 'insert' | 'update' | 'delete' | 'upsert';
 
 export interface ConversationPreviousValue {

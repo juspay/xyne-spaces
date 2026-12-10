@@ -1,0 +1,284 @@
+diff --git a/dist/main.d.mts b/dist/main.d.mts
+index cc587ec2d11ae952654eca43a6bd5109f3c805f3..48f6d3309f9e6244ed1cbc0cad08f38d74f5c46e 100644
+--- a/dist/main.d.mts
++++ b/dist/main.d.mts
+@@ -51,10 +51,12 @@ type YSweetProviderParams = {
+     /** An initial client token to use (skips the first auth request if provided.) */
+     initialClientToken?: ClientToken;
+     /**
+-     * If set, document state is stored locally for offline use and faster re-opens.
+-     * Defaults to `false`; set to `true` to enable.
++     * With a key, document state is stored locally (AES-GCM under that key) for offline use and
++     * faster re-opens. `true` without a key stores nothing: there is no fallback key.
+      */
+-    offlineSupport?: boolean;
++    offlineSupport?: boolean | {
++        key: CryptoKey;
++    };
+     /** Whether to show the debugger link. Defaults to true. */
+     showDebuggerLink?: boolean;
+     /** Whether to warn when closing tab with unsynchronized changes. Defaults to false. */
+@@ -82,6 +84,7 @@ declare class YSweetProvider {
+     private reconnectSleeper;
+     private showDebuggerLink;
+     private indexedDBProvider;
++    private destroyed;
+     private retries;
+     /**
+      * Older versions of the Y-Sweet server did not support the sync message, and would ignore it.
+diff --git a/dist/main.d.ts b/dist/main.d.ts
+index cc587ec2d11ae952654eca43a6bd5109f3c805f3..48f6d3309f9e6244ed1cbc0cad08f38d74f5c46e 100644
+--- a/dist/main.d.ts
++++ b/dist/main.d.ts
+@@ -51,10 +51,12 @@ type YSweetProviderParams = {
+     /** An initial client token to use (skips the first auth request if provided.) */
+     initialClientToken?: ClientToken;
+     /**
+-     * If set, document state is stored locally for offline use and faster re-opens.
+-     * Defaults to `false`; set to `true` to enable.
++     * With a key, document state is stored locally (AES-GCM under that key) for offline use and
++     * faster re-opens. `true` without a key stores nothing: there is no fallback key.
+      */
+-    offlineSupport?: boolean;
++    offlineSupport?: boolean | {
++        key: CryptoKey;
++    };
+     /** Whether to show the debugger link. Defaults to true. */
+     showDebuggerLink?: boolean;
+     /** Whether to warn when closing tab with unsynchronized changes. Defaults to false. */
+@@ -82,6 +84,7 @@ declare class YSweetProvider {
+     private reconnectSleeper;
+     private showDebuggerLink;
+     private indexedDBProvider;
++    private destroyed;
+     private retries;
+     /**
+      * Older versions of the Y-Sweet server did not support the sync message, and would ignore it.
+diff --git a/dist/main.js b/dist/main.js
+index 5d0a238cc12a5258879bdcfb48ce3e42cf70c0bc..67a1f4ce9c9dde3bbbd1211fd4f613c5e17e9b8b 100644
+--- a/dist/main.js
++++ b/dist/main.js
+@@ -280,27 +280,7 @@ var ALGORITHM = {
+   name: "AES-GCM",
+   length: 256
+ };
+-var KEY_USAGE = ["encrypt", "decrypt"];
+ var NONCE_LENGTH = 12;
+-function arrayBufferToBase64(buffer) {
+-  return btoa(String.fromCharCode(...new Uint8Array(buffer)));
+-}
+-function base64ToArrayBuffer(base64) {
+-  const binaryString = atob(base64);
+-  const bytes = Uint8Array.from(binaryString, (c) => c.charCodeAt(0));
+-  return bytes.buffer;
+-}
+-async function importKey(key) {
+-  const rawKey = base64ToArrayBuffer(key);
+-  return await crypto.subtle.importKey("raw", rawKey, ALGORITHM, true, KEY_USAGE);
+-}
+-async function exportKey(key) {
+-  const rawKey = await crypto.subtle.exportKey("raw", key);
+-  return arrayBufferToBase64(rawKey);
+-}
+-function generateEncryptionKey() {
+-  return crypto.subtle.generateKey(ALGORITHM, true, KEY_USAGE);
+-}
+ async function encryptData(data, key) {
+   const iv = crypto.getRandomValues(new Uint8Array(NONCE_LENGTH));
+   const encrypted = await crypto.subtle.encrypt({ name: ALGORITHM.name, iv }, key, data);
+@@ -316,32 +296,8 @@ async function decryptData(encryptedData, key) {
+   return new Uint8Array(decrypted);
+ }
+ 
+-// src/keystore.ts
+-var COOKIE_NAME = "YSWEET_OFFLINE_KEY";
+-function getCookie(name) {
+-  const value = `; ${document.cookie}`;
+-  const parts = value.split(`; ${name}=`);
+-  if (parts.length === 2)
+-    return _optionalChain([parts, 'access', _ => _.pop, 'call', _2 => _2(), 'optionalAccess', _3 => _3.split, 'call', _4 => _4(";"), 'access', _5 => _5.shift, 'call', _6 => _6()]) || null;
+-  return null;
+-}
+-function setCookie(name, value) {
+-  document.cookie = `${name}=${value};path=/;expires=Fri, 31 Dec 9999 23:59:59 GMT;secure`;
+-}
+-async function getOrCreateKey() {
+-  const cookieKey = getCookie(COOKIE_NAME);
+-  if (cookieKey) {
+-    return await importKey(cookieKey);
+-  } else {
+-    const rawKey = await generateEncryptionKey();
+-    const key = await exportKey(rawKey);
+-    setCookie(COOKIE_NAME, key);
+-    return rawKey;
+-  }
+-}
+-
+ // src/indexeddb.ts
+-var DB_PREFIX = "y-sweet-";
++var DB_PREFIX = "y-sweet-v2-";
+ var OBJECT_STORE_NAME = "updates";
+ var MAX_UPDATES_IN_STORE = 50;
+ function openIndexedDB(name) {
+@@ -355,11 +311,9 @@ function openIndexedDB(name) {
+     request.onerror = reject;
+   });
+ }
+-async function createIndexedDBProvider(doc, docId) {
++async function createIndexedDBProvider(doc, docId, encryptionKey) {
+   const db = await openIndexedDB(DB_PREFIX + docId);
+-  const encryptionKey = await getOrCreateKey();
+-  let provider = new IndexedDBProvider(doc, docId, db, encryptionKey);
+-  return provider;
++  return new IndexedDBProvider(doc, docId, db, encryptionKey);
+ }
+ var IndexedDBProvider = class {
+   constructor(doc, docId, db, encryptionKey) {
+@@ -552,6 +506,7 @@ var YSweetProvider2 = class {
+     this.reconnectSleeper = null;
+     this.showDebuggerLink = true;
+     this.indexedDBProvider = null;
++    this.destroyed = false;
+     this.retries = 0;
+     /**
+      * Older versions of the Y-Sweet server did not support the sync message, and would ignore it.
+@@ -582,10 +537,15 @@ var YSweetProvider2 = class {
+         window.addEventListener("beforeunload", this.handleBeforeUnload);
+       }
+     }
+-    if (extraOptions.offlineSupport === true && typeof indexedDB !== "undefined") {
++    const offline = extraOptions.offlineSupport;
++    if (typeof offline === "object" && typeof indexedDB !== "undefined") {
+       ;
+       (async () => {
+-        this.indexedDBProvider = await createIndexedDBProvider(doc, docId);
++        const store = await createIndexedDBProvider(doc, docId, offline.key);
++        if (this.destroyed)
++          store.destroy();
++        else
++          this.indexedDBProvider = store;
+       })();
+     }
+     doc.on("update", this.update.bind(this));
+@@ -926,6 +886,7 @@ var YSweetProvider2 = class {
+     this.send(toUint8Array(encoder));
+   }
+   destroy() {
++    this.destroyed = true;
+     if (this.websocket) {
+       this.websocket.close();
+     }
+diff --git a/dist/main.mjs b/dist/main.mjs
+index 0f0582d7679316c79f57bcfddf55c21af64fd806..1d79181b2cfda546f9ae035360eca75ac90e9815 100644
+--- a/dist/main.mjs
++++ b/dist/main.mjs
+@@ -280,27 +280,7 @@ var ALGORITHM = {
+   name: "AES-GCM",
+   length: 256
+ };
+-var KEY_USAGE = ["encrypt", "decrypt"];
+ var NONCE_LENGTH = 12;
+-function arrayBufferToBase64(buffer) {
+-  return btoa(String.fromCharCode(...new Uint8Array(buffer)));
+-}
+-function base64ToArrayBuffer(base64) {
+-  const binaryString = atob(base64);
+-  const bytes = Uint8Array.from(binaryString, (c) => c.charCodeAt(0));
+-  return bytes.buffer;
+-}
+-async function importKey(key) {
+-  const rawKey = base64ToArrayBuffer(key);
+-  return await crypto.subtle.importKey("raw", rawKey, ALGORITHM, true, KEY_USAGE);
+-}
+-async function exportKey(key) {
+-  const rawKey = await crypto.subtle.exportKey("raw", key);
+-  return arrayBufferToBase64(rawKey);
+-}
+-function generateEncryptionKey() {
+-  return crypto.subtle.generateKey(ALGORITHM, true, KEY_USAGE);
+-}
+ async function encryptData(data, key) {
+   const iv = crypto.getRandomValues(new Uint8Array(NONCE_LENGTH));
+   const encrypted = await crypto.subtle.encrypt({ name: ALGORITHM.name, iv }, key, data);
+@@ -316,32 +296,8 @@ async function decryptData(encryptedData, key) {
+   return new Uint8Array(decrypted);
+ }
+ 
+-// src/keystore.ts
+-var COOKIE_NAME = "YSWEET_OFFLINE_KEY";
+-function getCookie(name) {
+-  const value = `; ${document.cookie}`;
+-  const parts = value.split(`; ${name}=`);
+-  if (parts.length === 2)
+-    return parts.pop()?.split(";").shift() || null;
+-  return null;
+-}
+-function setCookie(name, value) {
+-  document.cookie = `${name}=${value};path=/;expires=Fri, 31 Dec 9999 23:59:59 GMT;secure`;
+-}
+-async function getOrCreateKey() {
+-  const cookieKey = getCookie(COOKIE_NAME);
+-  if (cookieKey) {
+-    return await importKey(cookieKey);
+-  } else {
+-    const rawKey = await generateEncryptionKey();
+-    const key = await exportKey(rawKey);
+-    setCookie(COOKIE_NAME, key);
+-    return rawKey;
+-  }
+-}
+-
+ // src/indexeddb.ts
+-var DB_PREFIX = "y-sweet-";
++var DB_PREFIX = "y-sweet-v2-";
+ var OBJECT_STORE_NAME = "updates";
+ var MAX_UPDATES_IN_STORE = 50;
+ function openIndexedDB(name) {
+@@ -355,11 +311,9 @@ function openIndexedDB(name) {
+     request.onerror = reject;
+   });
+ }
+-async function createIndexedDBProvider(doc, docId) {
++async function createIndexedDBProvider(doc, docId, encryptionKey) {
+   const db = await openIndexedDB(DB_PREFIX + docId);
+-  const encryptionKey = await getOrCreateKey();
+-  let provider = new IndexedDBProvider(doc, docId, db, encryptionKey);
+-  return provider;
++  return new IndexedDBProvider(doc, docId, db, encryptionKey);
+ }
+ var IndexedDBProvider = class {
+   constructor(doc, docId, db, encryptionKey) {
+@@ -552,6 +506,7 @@ var YSweetProvider2 = class {
+     this.reconnectSleeper = null;
+     this.showDebuggerLink = true;
+     this.indexedDBProvider = null;
++    this.destroyed = false;
+     this.retries = 0;
+     /**
+      * Older versions of the Y-Sweet server did not support the sync message, and would ignore it.
+@@ -582,10 +537,15 @@ var YSweetProvider2 = class {
+         window.addEventListener("beforeunload", this.handleBeforeUnload);
+       }
+     }
+-    if (extraOptions.offlineSupport === true && typeof indexedDB !== "undefined") {
++    const offline = extraOptions.offlineSupport;
++    if (typeof offline === "object" && typeof indexedDB !== "undefined") {
+       ;
+       (async () => {
+-        this.indexedDBProvider = await createIndexedDBProvider(doc, docId);
++        const store = await createIndexedDBProvider(doc, docId, offline.key);
++        if (this.destroyed)
++          store.destroy();
++        else
++          this.indexedDBProvider = store;
+       })();
+     }
+     doc.on("update", this.update.bind(this));
+@@ -926,6 +886,7 @@ var YSweetProvider2 = class {
+     this.send(toUint8Array(encoder));
+   }
+   destroy() {
++    this.destroyed = true;
+     if (this.websocket) {
+       this.websocket.close();
+     }

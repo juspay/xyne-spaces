@@ -1,14 +1,16 @@
 import type { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
-import { CanvasRole, joinTextTemplate } from '@xyne/shared';
+import { CanvasRole } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
 import { db } from '@/database/client';
 import { resolveCanvasConnectId } from '@/database/connectGroup';
 import { repositories } from '@/database/repositories';
 import { canvasAuthService } from '@/services/canvasAuthService';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
-import { readFromYSweet } from '@/utils/ysweetUtils.js';
+import { keyNewCanvas, readCanvasContent } from '@/utils/canvasContentWriter.js';
+import type { CanvasRef } from '@/services/encryption';
 import { logger } from '@/utils/logger';
 import type { DbCall } from '@/database/db';
 
@@ -80,6 +82,8 @@ class CallNotesCanvasService {
             ...(call.recurringSeriesId && { recurringSeriesId: call.recurringSeriesId }),
           },
         });
+        // keyed now, so the first open needs no migration; if this fails, the first editor's open migrates it.
+        await keyNewCanvas(canvasId, { emptyRow: true });
 
         const nextMetadata = { ...metadata, [NOTES_CANVAS_KEY]: canvasId };
         if (call.recurringSeriesId) {
@@ -113,21 +117,37 @@ class CallNotesCanvasService {
     return canvasId;
   }
 
-  /** Notes canvas content as Markdown for the summary prompt, or null when there is none. */
-  async getNotesMarkdown(call: NotesCall & Pick<DbCall, 'externalId' | 'createdByUserId'>): Promise<string | null> {
+  /**
+   * Notes canvas content for the summary prompt: Markdown, or for a keyed canvas a ref the egress
+   * proxy fills in (same tail cut). null when there is none.
+ */
+  async getNotesMarkdown(
+    call: NotesCall & Pick<DbCall, 'externalId' | 'createdByUserId'>,
+  ): Promise<{ markdown: string } | { ref: CanvasRef } | null> {
     try {
       const canvasId = await this.resolveNotesCanvasId(call);
       if (!canvasId) return null;
 
-      const blocks = await readFromYSweet(canvasId, call.createdByUserId);
+      const canvas = await db.canvas.findUnique({
+        where: { id: canvasId },
+        select: { id: true, workspaceId: true, content: true, isCollaborative: true },
+      });
+      if (!canvas) return null;
+      const content = await readCanvasContent(canvas);
+      if (content.encrypted) {
+        return {
+          ref: { canvasId, workspaceId: canvas.workspaceId, content: content.blob, maxChars: MAX_NOTES_CONTEXT_CHARS, keep: 'tail', encode: 'json' },
+        };
+      }
+      const blocks = content.blocks;
       if (blocks.length === 0) return null;
 
       const markdown = (await convertBlockNoteToMarkdown(blocks)).trim();
-      if (markdown.length <= MAX_NOTES_CONTEXT_CHARS) return markdown || null;
+      if (markdown.length <= MAX_NOTES_CONTEXT_CHARS) return markdown ? { markdown } : null;
 
       // Series notes accumulate over time; keep the most recent part, starting at a line boundary.
       const tail = markdown.slice(-MAX_NOTES_CONTEXT_CHARS);
-      return tail.slice(tail.indexOf('\n') + 1);
+      return { markdown: tail.slice(tail.indexOf('\n') + 1) };
     } catch (error) {
       logger.warn(`[${call.externalId}] call_notes_context_unavailable`, {
         error: error instanceof Error ? error.message : String(error),

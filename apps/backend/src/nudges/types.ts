@@ -1,5 +1,6 @@
 import type { ActivityWithRelatedData } from '@/services/userActivityService';
-import { NudgeKind, SurfaceAreaType, Platform, type UnreadableString } from '@xyne/shared';
+import { NudgeKind, SurfaceAreaType, Platform } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import type { AgentsConfig } from '@/agents/config';
 
 export type NudgeMode = 'explicit' | 'implicit';

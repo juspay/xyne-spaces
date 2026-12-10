@@ -1,6 +1,8 @@
 import { BaseSideEffectHandler } from '../base-handler';
-import { ActivityClassification, ActivityType, joinTextTemplate, type UnreadableString } from '@xyne/shared';
-import { composeSafe } from '@/services/encryption/compose';
+import { ActivityClassification, ActivityType } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import type { SideEffectJobConfig } from '../types';
 import { db } from '@/database/client';
 import { activityService } from '@/services/activity/activityService';

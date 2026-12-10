@@ -9,7 +9,7 @@ import {
 } from '@xyne/shared';
 import type { ReactionPreviousValue } from '../types';
 import { BaseMutationSyncHandler } from '../base-handler';
-import { composeInitialMessageMd } from '../composeMd';
+import { composeInitialMessageMd } from '../conversationMd';
 
 export class ReactionsMutationSyncHandler extends BaseMutationSyncHandler {
   async onInsert(args: unknown, tx: Transaction<Schema>): Promise<void> {

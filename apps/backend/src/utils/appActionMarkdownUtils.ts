@@ -1,8 +1,8 @@
-import { appActionActionedTemplate } from '@xyne/shared';
+import { appActionActionedTemplate } from '@xyne/spec';
 import { db } from '@/database/client';
 import { messageMetadataService } from '@/services/messageMetadataService';
-import { withWorkspaceScope } from '@/database/tenant/context';
-import { composeSafe } from '@/services/encryption/compose';
+import { rewriteAppActionMessageContent } from '@/bypassAcl/workspace/utils';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /**
  * Move an app action from appActions[] to actioned[] in message frontmatter.
@@ -37,12 +37,7 @@ export async function updateAppActionStatus(
   if (updated.unchanged) return;
 
   // Rewrites the bot's own message, which the acting user did not author.
-  await withWorkspaceScope(() =>
-    db.message.update({
-      where: { messageId },
-      data: { content: updated.value, edited: true },
-    }),
-  );
+  await rewriteAppActionMessageContent(messageId, updated.value);
 
   // Sync to conversations.initial_message_md so Zero picks up the change
   await messageMetadataService.syncInitialMessageMd(message.conversationId);

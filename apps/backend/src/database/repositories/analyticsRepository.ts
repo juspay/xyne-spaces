@@ -1,10 +1,27 @@
 import { DatabaseClient, readReplicaDb } from '../client';
-import { withWorkspaceScope } from '@/database/tenant/context';
 import { Prisma } from '@prisma/client';
 import { IST_OFFSET_MS, HOUR_MS } from '@/utils/dateUtils';
 import {logger} from '@/utils/logger';
 import { CallType, ChannelScopeType, UserType } from '@xyne/shared';
 import { countChatAttachments, queryChatAttachmentCreatedAt, queryFilteredMessages } from '@/bypassAcl/analyticsServices';
+import {
+  countUserCreatedTickets,
+  countUserEditedCanvases,
+  findCallsWithType,
+  findCanvasCreationActivity,
+  findCanvasEditActivity,
+  findDistinctCanvasCreators,
+  findDistinctCanvasEditors,
+  findDistinctReactionUsers,
+  findDistinctTicketActivityUsers,
+  findDistinctTicketCreators,
+  findEndedCalls,
+  findReactionActivity,
+  findTicketActivityTimestamps,
+  findTicketCreationActivity,
+  findUserCreatedTicketTimestamps,
+  findUserEditedCanvasTimestamps,
+} from '@/bypassAcl/workspace/repositories-analytics';
 
 export interface AnalyticsFilters {
   timeRange?: string; // 'today', '7d', '30d', '90d', 'custom'
@@ -293,11 +310,7 @@ export class AnalyticsRepository {
     // Get all user IDs from different activity types using Promise.all for parallel execution
     const [reactionUsers, attachmentUsers, ticketCreators, ticketActivityUsers, canvasCreators, canvasParticipants] = await Promise.all([
       // Users who posted reactions
-      withWorkspaceScope(async () => await this.prisma.reaction.findMany({
-        where: { createdAt: dateCondition, userId: { in: userIds } },
-        select: { userId: true },
-        distinct: ['userId'],
-      })),
+      findDistinctReactionUsers(this.prisma, dateCondition, userIds),
 
       // Users who uploaded files
       this.prisma.messageAttachment.findMany({
@@ -307,33 +320,17 @@ export class AnalyticsRepository {
       }),
 
       // Users who created tickets. Workspace-wide metric; TicketsACL is now per-user.
-      withWorkspaceScope(async () => await this.prisma.ticket.findMany({
-        where: { createdAt: dateCondition, workspaceId },
-        select: { createdBy: true},
-        distinct: ['createdBy'],
-      })),
+      findDistinctTicketCreators(this.prisma, dateCondition, workspaceId),
 
       // Users who update ticket_activities
-      withWorkspaceScope(async () => await this.prisma.ticketActivity.findMany({
-        where: { timestamp: dateCondition, ticket: { workspaceId } },
-        select: { updatedBy: true},
-        distinct: ['updatedBy'],
-      })),
+      findDistinctTicketActivityUsers(this.prisma, dateCondition, workspaceId),
 
       // Users who created canvas. Workspace-wide metric: CanvasesACL is now a per-user
       // clause and this query carries no workspaceId of its own. Same as the sibling below.
-      withWorkspaceScope(async () => await this.prisma.canvas.findMany({
-        where: { createdAt: dateCondition, createdBy: { in: userIds } },
-        select: { createdBy: true},
-        distinct: ['createdBy'],
-      })),
+      findDistinctCanvasCreators(this.prisma, dateCondition, userIds),
 
       // Users who edited canvas
-      withWorkspaceScope(async () => await this.prisma.canvasParticipant.findMany({
-        where: { updatedAt: dateCondition, userId: { in: userIds } },
-        select: { userId: true},
-        distinct: ['userId'],
-      }))
+      findDistinctCanvasEditors(this.prisma, dateCondition, userIds)
     ]);
 
     const allActiveUserIds = new Set<string>();
@@ -592,38 +589,23 @@ export class AnalyticsRepository {
 
     // Get other activity types (reactions, attachments, tickets, ticket activities, canvas, canvas participants)
     const [reactionUsers, attachmentUsers, ticketCreators, ticketActivityUsers, canvasCreators, canvasParticipants] = await Promise.all([
-      withWorkspaceScope(async () => await this.prisma.reaction.findMany({
-        where: { createdAt: dateCondition, userId: { in: userIds } },
-        select: { userId: true, createdAt: true },
-      })),
+      findReactionActivity(this.prisma, dateCondition, userIds),
       this.prisma.messageAttachment.findMany({
         where: { createdAt: dateCondition, workspaceId },
         select: { createdBy: true, createdAt: true },
       }),
 
       // Users who created tickets. Workspace-wide metric; TicketsACL is now per-user.
-      withWorkspaceScope(async () => await this.prisma.ticket.findMany({
-        where: { createdAt: dateCondition, workspaceId },
-        select: { createdBy: true, createdAt: true },
-      })),
+      findTicketCreationActivity(this.prisma, dateCondition, workspaceId),
 
       // Users who update ticket_activities
-      withWorkspaceScope(async () => await this.prisma.ticketActivity.findMany({
-        where: { timestamp: dateCondition, ticket: { workspaceId } },
-        select: { updatedBy: true, timestamp: true },
-      })),
+      findTicketActivityTimestamps(this.prisma, dateCondition, workspaceId),
 
-      // Users who created canvas. withWorkspaceScope for the same reason as getActiveUsers.
-      withWorkspaceScope(async () => await this.prisma.canvas.findMany({
-        where: { createdAt: dateCondition, createdBy: { in: userIds } },
-        select: { createdBy: true, createdAt: true },
-      })),
+      // Users who created canvas. Workspace scope for the same reason as getActiveUsers.
+      findCanvasCreationActivity(this.prisma, dateCondition, userIds),
 
       // Users who edited canvas
-      withWorkspaceScope(async () => await this.prisma.canvasParticipant.findMany({
-        where: { updatedAt: dateCondition, userId: { in: userIds } },
-        select: { userId: true, updatedAt: true },
-      }))
+      findCanvasEditActivity(this.prisma, dateCondition, userIds)
     ]);
 
     // Generate time buckets based on groupBy
@@ -986,13 +968,7 @@ export class AnalyticsRepository {
 
     // Count tickets created in the selected time period by users only
     // Workspace-wide metric, not "tickets the caller can reach".
-    const ticketsCount = await withWorkspaceScope(async () => await this.prisma.ticket.count({
-      where: {
-        createdAt: dateCondition,
-        workspaceId,
-        createdBy: { in: userIds }
-      }
-    }));
+    const ticketsCount = await countUserCreatedTickets(this.prisma, dateCondition, workspaceId, userIds);
 
     return ticketsCount;
   }
@@ -1017,14 +993,7 @@ export class AnalyticsRepository {
 
     // Get tickets created by real users only
     // Workspace-wide metric, as in the count above.
-    const tickets = await withWorkspaceScope(async () => await this.prisma.ticket.findMany({
-      where: {
-        createdAt: dateCondition,
-        workspaceId,
-        createdBy: { in: userIds }
-      },
-      select: { createdAt: true },
-    }));
+    const tickets = await findUserCreatedTicketTimestamps(this.prisma, dateCondition, workspaceId, userIds);
 
     // Generate time buckets based on groupBy
     const timeBuckets = groupBy === 'hour'
@@ -1069,13 +1038,8 @@ export class AnalyticsRepository {
     const userIds = await this.getUsersId(workspaceId);
 
     // Count canvases edited in the selected time period by real users only
-    // withWorkspaceScope: a workspace-wide metric, not "canvases the caller can reach".
-    const canvasesCount = await withWorkspaceScope(async () => await this.prisma.canvas.count({
-      where: {
-        lastEditedAt: dateCondition,
-        createdBy: { in: userIds }
-      }
-    }));
+    // Workspace scope: a workspace-wide metric, not "canvases the caller can reach".
+    const canvasesCount = await countUserEditedCanvases(this.prisma, dateCondition, userIds);
 
     return canvasesCount;
   }
@@ -1099,14 +1063,8 @@ export class AnalyticsRepository {
     const userIds = await this.getUsersId(workspaceId);
 
     // Get canvases created by real users only
-    // withWorkspaceScope: workspace-wide metric, as in getNumberOfCanvases.
-    const canvases = await withWorkspaceScope(async () => await this.prisma.canvas.findMany({
-      where: {
-        lastEditedAt: dateCondition,
-        createdBy: { in: userIds }
-      },
-      select: { lastEditedAt: true },
-    }));
+    // Workspace scope: workspace-wide metric, as in getNumberOfCanvases.
+    const canvases = await findUserEditedCanvasTimestamps(this.prisma, dateCondition, userIds);
 
     // Generate time buckets based on groupBy
     const timeBuckets = groupBy === 'hour'
@@ -1155,17 +1113,7 @@ export class AnalyticsRepository {
       : { gte: dateFilter };
 
     // Get all calls in the date range
-    const calls = await withWorkspaceScope(async () => await this.prisma.call.findMany({
-      where: {
-        startedAt: dateCondition,
-        ...this.getCallWorkspaceFilter(workspaceId, userIds)
-      },
-      select: {
-        startedAt: true,
-        endedAt: true,
-        callType: true
-      }
-    }));
+    const calls = await findCallsWithType(this.prisma, dateCondition, this.getCallWorkspaceFilter(workspaceId, userIds));
 
     // Filter for calls that lasted more than 60 seconds
     const validCalls = calls
@@ -1251,17 +1199,7 @@ export class AnalyticsRepository {
       : { gte: dateFilter };
 
     // Get calls that have both start and end times
-    const calls = await withWorkspaceScope(async () => await this.prisma.call.findMany({
-      where: {
-        startedAt: dateCondition,
-        endedAt: { not: null },
-        ...this.getCallWorkspaceFilter(workspaceId, userIds)
-      },
-      select: {
-        startedAt: true,
-        endedAt: true
-      }
-    }));
+    const calls = await findEndedCalls(this.prisma, dateCondition, this.getCallWorkspaceFilter(workspaceId, userIds));
 
     // Filter for calls that lasted more than 60 seconds and sum their durations
     let totalDurationSeconds = 0;
@@ -1295,17 +1233,7 @@ export class AnalyticsRepository {
     const { startDate, endDate } = this.getDateRange(dateCondition);
 
     // Get calls that have both start and end times
-    const calls = await withWorkspaceScope(async () => await this.prisma.call.findMany({
-      where: {
-        startedAt: dateCondition,
-        endedAt: { not: null },
-        ...this.getCallWorkspaceFilter(workspaceId, userIds)
-      },
-      select: {
-        startedAt: true,
-        endedAt: true
-      }
-    }));
+    const calls = await findEndedCalls(this.prisma, dateCondition, this.getCallWorkspaceFilter(workspaceId, userIds));
 
     // Generate time buckets based on groupBy
     const timeBuckets = groupBy === 'hour'

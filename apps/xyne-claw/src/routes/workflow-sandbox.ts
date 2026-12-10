@@ -1,6 +1,6 @@
 /**
  * Code execution for the Spaces backend's workflow v2 (CODE step, run_code). Reached only through
- * xyne-claw-auth (/claw/api/v1/internal/workflow-sandbox/run), which forwards with claw's S2S key.
+ * xyne-claw-auth (/claw/api/v1/internal/workflow-sandbox/run), which forwards it signed with claw-auth's service assertion.
  *
  *   POST /internal/workflow-sandbox/run
  *     { language: "python" | "bash", source, files?: [{ path, content (base64) }], timeoutMs? }
@@ -19,7 +19,7 @@ import {
   WorkflowSandboxRequestError,
   type WorkflowSandboxConfig,
 } from "xyne-claw-shared";
-import { validateS2SKey } from "../middleware/auth.js";
+import { requireClawAuthService } from "../middleware/auth.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("workflow-sandbox");
@@ -68,7 +68,7 @@ function exactPathOnly(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
-router.post(RUN_PATH, exactPathOnly, validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post(RUN_PATH, exactPathOnly, requireClawAuthService, async (req: Request, res: Response): Promise<void> => {
   const r = getRunner();
   if (!r) {
     res.status(503).json({ success: false, error: "workflow sandboxes are not configured" });

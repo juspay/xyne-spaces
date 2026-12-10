@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Focused tests for the per-subagent MCP credential branch added to
 // loadEffectiveCredentials: org-scoping (the security fix), the non-overridable
-// short-circuit, soft-pin fallthrough, and decrypt-failure behavior.
+// short-circuit, soft-pin fallthrough, and unusable-row (not vault-sealed) behavior.
 
 const state = vi.hoisted(() => ({
   subRow: null as null | Record<string, any>,
   userOrgId: "org-1" as string | null,
-  // decrypt() returns a JSON string in production; the branch JSON.parses it.
-  decryptImpl: (() => JSON.stringify({ apiKey: "x" })) as (...args: any[]) => unknown,
+  // False for a row still on claw-auth's own key: nothing opens it, the row is unusable.
+  vaultSealed: true,
   findFirstCalls: [] as any[],
   // The subagent's mcpInstanceMap and the parent agent's connection by slug —
   // only the instance-routing tests set these.
@@ -17,23 +17,24 @@ const state = vi.hoisted(() => ({
   userLookups: 0,
 }));
 
-vi.mock("../config.js", () => ({ CONFIG: { encryptionKey: Buffer.alloc(32, 7) } }));
+vi.mock("../config.js", () => ({ CONFIG: {} }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("./errors.js", () => ({ errMsg: (e: unknown) => String(e) }));
-vi.mock("../crypto.js", () => ({ decrypt: (...a: any[]) => state.decryptImpl(...a) }));
+vi.mock("./mcp-credential-vault.js", () => ({
+  sealedMcpCredential: vi.fn(async (_ref: unknown, row: { id: string }) =>
+    state.vaultSealed ? { scope: { org: "org-1", user: "u", path: `creds/mcp/x/${row.id}` }, handle: `cred-${row.id}`, ciphertext: "ct" } : null,
+  ),
+}));
 // Neutralize the OAuth / live-session short-circuits that sit above the branch.
 vi.mock("./oauth-server-types.js", () => ({ OAUTH_SERVER_TYPES: new Set<string>() }));
-vi.mock("../routes/oauth-token.js", () => ({ getOAuthProvider: () => null }));
-vi.mock("./oauth-token-endpoint.js", () => ({
-  resolveFreshOAuthCreds: vi.fn(async () => null),
-  TokenRefreshError: class extends Error {},
-}));
-vi.mock("./credentials-refresh.js", () => ({ getFreshCredentials: vi.fn() }));
 vi.mock("./spaces-db.js", () => ({
-  getSpacesAuthForUser: vi.fn(async () => null),
   getWorkspaceIdForUser: vi.fn(async () => null),
+}));
+vi.mock("../surfaces/spaces/user-auth.js", () => ({
+  resolveAgentSpacesAuth: vi.fn(async () => null),
+  clawAgentIdForSlug: vi.fn(async () => null),
 }));
 vi.mock("../db.js", () => ({
   prisma: {
@@ -72,7 +73,7 @@ const SUB_ID = "sub-1";
 beforeEach(() => {
   state.subRow = null;
   state.userOrgId = "org-1";
-  state.decryptImpl = () => JSON.stringify({ apiKey: "x" });
+  state.vaultSealed = true;
   state.findFirstCalls = [];
   state.instanceMap = null;
   state.agentConnBySlug = {};
@@ -88,6 +89,9 @@ describe("loadEffectiveCredentials — subagent pin", () => {
     expect(res).not.toBeNull();
     expect(res!.source).toBe("subagent");
     expect(res!.connectionId).toBe("conn-1");
+    // By handle, never opened.
+    expect(res!.credentials).toEqual({});
+    expect(res!.sealed?.handle).toBe("cred-conn-1");
     // Security: every lookup must be constrained to the caller's own org.
     expect(state.findFirstCalls.length).toBeGreaterThan(0);
     for (const call of state.findFirstCalls) {
@@ -116,20 +120,20 @@ describe("loadEffectiveCredentials — subagent pin", () => {
     expect(res).toBeNull(); // fell through to the cascade, which finds nothing
   });
 
-  it("returns null (does NOT fall through) when a non-overridable pin cannot be decrypted", async () => {
+  it("returns null (does NOT fall through) when a non-overridable pin is not vault-sealed", async () => {
     state.subRow = { id: "conn-4", slug: "default", nonOverridable: true, encryptedCreds: "e", iv: "i", authTag: "t" };
-    state.decryptImpl = () => { throw new Error("bad key"); };
+    state.vaultSealed = false;
 
     const res = await loadEffectiveCredentials("user-1", SERVER, undefined, undefined, "org-1", SUB_ID);
 
     expect(res).toBeNull();
   });
 
-  it("falls through to the cascade when a SOFT pin cannot be decrypted", async () => {
+  it("falls through to the cascade when a SOFT pin is not vault-sealed", async () => {
     state.subRow = { id: "conn-5", slug: "default", nonOverridable: false, encryptedCreds: "e", iv: "i", authTag: "t" };
-    state.decryptImpl = () => { throw new Error("bad key"); };
+    state.vaultSealed = false;
 
-    // Soft pin decrypt-failure must NOT short-circuit to null; it falls through
+    // An unusable soft pin must NOT short-circuit to null; it falls through
     // to the cascade (stubbed to null here, so the overall result is null).
     const res = await loadEffectiveCredentials("user-1", SERVER, undefined, undefined, "org-1", SUB_ID);
     expect(res).toBeNull();

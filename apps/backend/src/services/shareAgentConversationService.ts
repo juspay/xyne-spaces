@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
-import { ChannelRole, ChannelAddUserPolicy, ChannelScopeType, type UnreadableString } from '@xyne/shared';
+import { ChannelRole, ChannelAddUserPolicy, ChannelScopeType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import {

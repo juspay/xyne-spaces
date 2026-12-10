@@ -10,8 +10,8 @@ import {
   WorkspaceRole,
   CanvasVisibility,
   SDLC_HUB_KNOWLEDGE_FOLDER,
-  type UnreadableString,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
@@ -487,6 +487,20 @@ class CanvasAuthService {
             ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
             ...(folderId ? { folderId } : {}),
             ...(options?.metadata ? { metadata: options.metadata as Prisma.InputJsonValue } : {}),
+            // Nested creation authorizes the parent canvas first. A standalone
+            // participant create is ACL-checked before this batch's canvas exists.
+            ...(resolvedChannelId
+              ? {
+                  participants: {
+                    create: {
+                      channelId: resolvedChannelId,
+                      workspaceId,
+                      role: CanvasRole.VIEWER,
+                      canvasConnectId: connectId,
+                    },
+                  },
+                }
+              : {}),
           },
         }),
         db.connectGroup.create({

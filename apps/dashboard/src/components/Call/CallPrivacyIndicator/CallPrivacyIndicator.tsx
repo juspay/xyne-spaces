@@ -5,6 +5,7 @@ import { RecordingType } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
 import { roomActor } from '../../../machines/roomMachine';
 import { deriveTranscriptionDisplayStatus } from '../../../utils/livekitAgent';
+import { useVoiceAgentName, voiceAgentMemoryNote } from '../hooks/useVoiceAgentName';
 
 interface CallPrivacyIndicatorProps {
   isTranscriptionEnabled?: boolean | undefined;
@@ -88,6 +89,8 @@ export function CallPrivacyIndicator({
   // A toggle is in-flight, awaiting the agent's authoritative confirmation.
   const isPending = useSelector(roomActor, state => state.context.transcriptionPending);
   const agentPresent = useSelector(roomActor, state => state.context.agentPresent);
+  // A voice agent in the call (e.g. Xyne Colleague) works from the transcript for call memory.
+  const voiceAgentName = useVoiceAgentName();
   // Three display states: transcribing (agent live), connecting (meant to be on but the
   // agent isn't here yet — self-heals), off (host turned it off).
   const status = deriveTranscriptionDisplayStatus({ isTranscriptionEnabled, agentPresent });
@@ -208,6 +211,12 @@ export function CallPrivacyIndicator({
                 ? 'Waiting for the transcription agent to join. This reconnects automatically — transcription resumes as soon as it is back.'
                 : 'Audio is processed and kept temporarily to create the items below.'}
           </p>
+          {isPaused && voiceAgentName && (
+            <p className='mt-2 flex items-start gap-2 px-4 text-xs leading-relaxed text-[#9aa0a6]'>
+              <Info className='mt-0.5 h-3.5 w-3.5 shrink-0' />
+              <span>{voiceAgentMemoryNote(voiceAgentName)}</span>
+            </p>
+          )}
 
           {/* What's being captured right now */}
           <div className='mx-4 mt-3 divide-y divide-white/5 overflow-hidden rounded-xl bg-white/4'>

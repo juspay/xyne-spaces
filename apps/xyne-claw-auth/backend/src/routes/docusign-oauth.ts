@@ -11,20 +11,17 @@
  *   POST /:userId/oauth/docusign/authorize     → returns consent URL (signed state)
  *   POST /:userId/oauth/docusign/callback      → programmatic code exchange
  *   GET  /docusign/callback                    → browser-redirect callback
- *   GET  /:userId/oauth/docusign/token         → fresh access token (refreshes if expired)
  *
  * `state` is HMAC-signed via lib/oauth-state.ts so an attacker can't trigger a
  * callback for an arbitrary userId.
  */
 
+import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { prisma } from "../db.js";
-import { encrypt, decrypt } from "../crypto.js";
-import { CONFIG } from "../config.js";
-import { syncToolsForServer } from "../tool-sync.js";
 import { evictSession } from "../mcp/runner.js";
 import { pinUserIdParam } from "../middleware/pin-user-id-param.js";
-import { type OAuthAuthorizeOptions, type OAuthTokenProvider, TokenRefreshError } from "../lib/oauth-token-endpoint.js";
+import { type OAuthAuthorizeOptions, type OAuthTokenProvider } from "../lib/oauth-token-endpoint.js";
 import {
   DOCUSIGN_AUTH_URL,
   DOCUSIGN_TOKEN_URL,
@@ -38,6 +35,7 @@ import { oauthLimiter } from "../middleware/rate-limiters.js";
 import { asyncHandler, ok, badRequest, forbidden, HttpError } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
+import { safeFetch } from "../lib/safe-fetch.js";
 const log = createLogger("docusign-oauth");
 
 const DOCUSIGN_SCOPES = [
@@ -96,60 +94,12 @@ export async function ensureDocuSignServer() {
 const router = Router();
 router.use("/:userId", pinUserIdParam);
 
-// ── Token endpoint ─────────────────────────────────────────────────────────
+// ── Provider descriptor ─────────────────────────────────────────────────────
 
-/**
- * Live DocuSign access-token provider for the shared `/oauth/:provider/token`
- * route (see lib/oauth-token-endpoint.ts). DocuSign refreshes with HTTP Basic
- * auth and the response surfaces accountId + baseUri alongside the token so the
- * caller can route the per-account MCP URL.
- */
+/** DocuSign's entry in the OAuth connector registry (routes/oauth-token.ts). */
 export const docusignOAuthProvider: OAuthTokenProvider = {
   serverType: "docusign",
-  label: "DocuSign",
   authorize: authorizeDocuSign,
-  responseData: (creds) => ({
-    accessToken: creds.accessToken,
-    accountId: creds.accountId,
-    baseUri: creds.baseUri,
-  }),
-  async refresh(creds) {
-    const c = creds as unknown as DocuSignTokens;
-    const { clientId, clientSecret } = getDocuSignClientCredentials();
-
-    const refreshRes = await fetch(DOCUSIGN_TOKEN_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
-        Authorization: docuSignBasicAuthHeader(clientId, clientSecret),
-      },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: c.refreshToken,
-      }),
-    });
-
-    if (!refreshRes.ok) {
-      throw new TokenRefreshError(502, `${refreshRes.status} ${await refreshRes.text()}`);
-    }
-
-    const tokens = (await refreshRes.json()) as {
-      access_token: string;
-      refresh_token?: string;
-      expires_in: number;
-    };
-
-    return {
-      accessToken: tokens.access_token,
-      // Defend against responses that omit refresh_token so we don't wipe the
-      // only credential that lets us recover.
-      refreshToken: tokens.refresh_token ?? c.refreshToken,
-      accountId: c.accountId,
-      baseUri: c.baseUri,
-      expires: Date.now() + tokens.expires_in * 1000,
-    };
-  },
 };
 
 // ── Authorize endpoint ─────────────────────────────────────────────────────
@@ -288,7 +238,7 @@ type ExchangeResult =
 async function exchangeAndStore(userId: string, code: string, redirectUri: string): Promise<ExchangeResult> {
   const { clientId, clientSecret } = getDocuSignClientCredentials();
 
-  const tokenRes = await fetch(DOCUSIGN_TOKEN_URL, {
+  const tokenRes = await safeFetch(DOCUSIGN_TOKEN_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -317,7 +267,7 @@ async function exchangeAndStore(userId: string, code: string, redirectUri: strin
   // DocuSign returns one or more accounts on /oauth/userinfo. We pick the
   // default; if a user has multiple accounts they'll need account-picker UX
   // (out of scope here). At minimum, log a warning so we know it happened.
-  const userInfoRes = await fetch(DOCUSIGN_USERINFO_URL, {
+  const userInfoRes = await safeFetch(DOCUSIGN_USERINFO_URL, {
     headers: { Authorization: `Bearer ${tokens.access_token}` },
   });
 
@@ -368,8 +318,8 @@ async function storeDocuSignTokens(
     expires: Date.now() + expiresIn * 1000,
   };
 
-  const { ciphertext, iv, authTag } = encrypt(JSON.stringify(creds), CONFIG.encryptionKey);
   const server = await ensureDocuSignServer();
+  const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId: server.id }, { ...creds });
 
   const existing = await prisma.userMcpConnection.findFirst({
     where: { userId, mcpServerId: server.id },
@@ -378,21 +328,17 @@ async function storeDocuSignTokens(
   if (existing) {
     await prisma.userMcpConnection.update({
       where: { id: existing.id },
-      data: { encryptedCreds: ciphertext, iv, authTag },
+      data: sealed,
     });
   } else {
     await prisma.userMcpConnection.create({
-      data: { userId, mcpServerId: server.id, encryptedCreds: ciphertext, iv, authTag },
+      data: { userId, mcpServerId: server.id, ...sealed },
     });
   }
 
-  // Token rotation invalidates any cached MCP client for this user.
+  // Token rotation invalidates any cached MCP client for this user. The catalog picks the
+  // tools up from a run's listing: claw-auth doesn't use the credential after sealing it.
   await evictSession(userId, "docusign").catch(() => {});
-
-  // Sync tools from the DocuSign MCP process into the DB.
-  syncToolsForServer(userId, "docusign", server.name, { accessToken, refreshToken, accountId, baseUri }).catch((err) => {
-    log.error(`[docusign-oauth] tool sync failed for user ${userId}:`, err);
-  });
 }
 
 export { router as docusignOAuthRouter };

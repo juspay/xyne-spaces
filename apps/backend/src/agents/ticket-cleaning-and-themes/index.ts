@@ -10,7 +10,7 @@
 
 import { z } from 'zod';
 import type { TraceEvent } from '@/agents/llmClient';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { chatCompletion } from '@/services/llm/llmTransport';
 import { sealedJson, type ShapedSealed } from '@/services/llm/sealedPrompt';
 

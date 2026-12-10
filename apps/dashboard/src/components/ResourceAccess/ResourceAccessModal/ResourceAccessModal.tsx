@@ -329,7 +329,7 @@ export const ResourceAccessModal = ({
                 <p className='text-sm text-muted-foreground'>{userEmail}</p>
               </div>
             </div>
-            {selectedUser?.status === UserStatus.INACTIVE ? (
+            {!isWorkspaceAdminOrOwner ? null : selectedUser?.status === UserStatus.INACTIVE ? (
               <Button
                 variant='outline'
                 size='sm'

@@ -1,6 +1,8 @@
 import { RecordingSharingService, RecordingSharingActor, asMetadata, RecordingSharingError, RecordingShareTarget, RECORDING_SHARE_INTENT, asSharePost, targetData, targetWhere, canvasRoleFor } from '@/services/recordingSharingService';
 import { shareEntityTypeFor } from '@/utils/callTypeUtils';
-import { EntityUserAccess, MessageType, serializeRepliesMd, ConversationParticipation, CallVisibility, CanvasVisibility, type GrantableEntityUserAccess, buildInitialMessageMd, initialMessageMdTemplate, joinTextTemplate, repliesMdAddReplierTemplate, type UnreadableString } from '@xyne/shared';
+import { EntityUserAccess, MessageType, ConversationParticipation, CallVisibility, CanvasRole, CanvasVisibility, type GrantableEntityUserAccess } from '@xyne/shared';
+import { initialMessageMdTemplate, joinTextTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { randomUUID } from 'node:crypto';
 import { Prisma, EntityAccess } from '@prisma/client';
 import type { RecordingAccessActivity } from '@/services/recordingSharingNotificationService';
@@ -14,7 +16,7 @@ import { isRecording } from '@/utils/callTypeUtils';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
 import type { LoadedRecording, SharePost, AccessChange, RecordingShareIntent } from '@/services/recordingSharingService';
 import type { DbTx } from '@/database/db';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /** A recording's sealed title, trimmed, as a message content (`fallback` when it is empty). */
 async function composeTitle(title: UnreadableString | null, fallback: string, workspaceId: string): Promise<UnreadableString> {
@@ -90,12 +92,18 @@ export function grantTx2(self: RecordingSharingService, callId: string, actor: R
     return channelId;
   };
   return runTransaction(['Call', 'CanvasParticipant', 'Channel', 'ChannelParticipant', 'Conversation', 'ConversationParticipant', 'EntityAccess', 'Message', 'User', 'UserGroup', 'UserGroupMapping'], 'grant: share rows, canvas access sync and share post messages must commit atomically; tx is not ACL-wrapped', async tx => {
-    const recording = await loadManageableRecording(tx, callId, actor);
+    // Anyone who can view a call may share it, but only as a viewer: handing out edit access, to
+    // themselves included, or changing the access someone already has needs edit access.
+    const recording = await loadManageableRecording(tx, callId, actor, 'edit', access === EntityUserAccess.EDIT);
     await self.validateTargets(tx, recording, actor.workspaceId, targets);
 
     const shares: Array<{ id: string; target: RecordingShareTarget; access: string }> = [];
     const activities: RecordingAccessActivity[] = [];
     for (const target of targets) {
+      const existing = await self.findShare(tx, recording, actor.workspaceId, target, RECORDING_SHARE_INTENT.DIRECT_SHARE);
+      if (existing && existing.entityUserAccess !== EntityUserAccess.REVOKED && existing.entityUserAccess !== access) {
+        await loadManageableRecording(tx, callId, actor, 'edit', true);
+      }
       const change = await setAccess(self, tx, recording, actor.workspaceId, target, access, RECORDING_SHARE_INTENT.DIRECT_SHARE);
       shares.push({ id: change.share.id, target, access: change.share.entityUserAccess });
       if (target.type !== 'channel') {
@@ -130,11 +138,15 @@ export function grantTx2(self: RecordingSharingService, callId: string, actor: R
 }
 
 export function revokeTx(self: RecordingSharingService, callId: string, actor: RecordingSharingActor, targets: RecordingShareTarget[]): { shares: any; activities: any; } | PromiseLike<{ shares: any; activities: any; }> {
-  return runTransaction(['Call', 'CanvasParticipant', 'ChannelParticipant', 'Conversation', 'ConversationParticipant', 'EntityAccess', 'Message', 'MessageAttachment', 'Reaction', 'ReactionCount', 'Ticket', 'UserGroupMapping'], 'revoke: share revocation, canvas access sync and share post cleanup must commit atomically; tx is not ACL-wrapped', async tx => {
+  return runTransaction(['Call', 'CanvasParticipant', 'ChannelParticipant', 'EntityAccess', 'UserGroupMapping'], 'revoke: share revocation and canvas access sync must commit atomically', async tx => {
     const isSelfRevoke =
       targets.length > 0 &&
       targets.every(target => target.type === 'user' && target.id === actor.userId);
-    const recording = await loadManageableRecording(tx, callId, actor, isSelfRevoke ? 'view' : 'edit');
+    // Removing someone else needs edit access, on a call as on a recording: it also removes them
+    // from the canvases, which only their owners and editors may do.
+    const recording = isSelfRevoke
+      ? await loadManageableRecording(tx, callId, actor, 'view')
+      : await loadManageableRecording(tx, callId, actor, 'edit', true);
     const shares: Array<{ id: string; target: RecordingShareTarget; access: string }> = [];
     const activities: RecordingAccessActivity[] = [];
     const uniqueTargets = [
@@ -157,17 +169,13 @@ export function revokeTx(self: RecordingSharingService, callId: string, actor: R
         continue;
       }
 
-      const sharePost = asSharePost(existing.metadata);
       logger.info('[RecordingSharingService] Evaluating revoke target', {
         callId,
         target,
-        sharePostExists: !!sharePost,
         currentAccess: existing.entityUserAccess,
       });
 
-      if (sharePost) {
-        await deleteRecordingPostMessage(tx, sharePost);
-      }
+      // The share post stays: it only links to the recording, which checks access when opened.
 
       const wasActive = existing.entityUserAccess !== EntityUserAccess.REVOKED;
       const share = await tx.entityAccess.update({
@@ -324,7 +332,7 @@ export function linkTicketTx(self: RecordingSharingService, callId: string, acto
 }
 
 export function unlinkTicketTx(self: RecordingSharingService, callId: string, actor: RecordingSharingActor) {
-  return runTransaction(['Call', 'CanvasParticipant', 'ChannelParticipant', 'Conversation', 'ConversationParticipant', 'EntityAccess', 'Message', 'MessageAttachment', 'Reaction', 'ReactionCount', 'Ticket', 'UserGroupMapping'], 'unlinkTicket: linked ticket share, message and conversation cleanup must commit atomically; tx is not ACL-wrapped', async tx => {
+  return runTransaction(['Call', 'CanvasParticipant', 'ChannelParticipant', 'EntityAccess', 'Ticket', 'UserGroupMapping'], 'unlinkTicket: linked ticket share and call metadata must commit atomically', async tx => {
     const recording = await loadManageableRecording(tx, callId, actor);
     self.assertRecordingOnly(recording, 'Ticket linking');
     await removeLinkedTicket(self, tx, recording, actor);
@@ -426,87 +434,6 @@ export async function createRecordingPostMessage(tx: DbTx, recording: LoadedReco
     return { channelId, conversationId, messageId };
   }
 
-  /** Deletes a recording share conversation or tombstones its message. */
-export async function deleteRecordingPostMessage(tx: DbTx, post: SharePost): Promise<void> {
-    const conversation = await tx.conversation.findFirst({
-      where: {
-        conversationId: post.conversationId,
-        channelId: post.channelId,
-        initialMessageId: post.messageId,
-      },
-      select: { conversationId: true },
-    });
-    if (!conversation) return;
-
-    const replyCount = await tx.message.count({
-      where: {
-        conversationId: post.conversationId,
-        messageId: { not: post.messageId },
-      },
-    });
-
-    await Promise.all([
-      tx.messageAttachment.deleteMany({ where: { entityId: post.messageId } }),
-      tx.reaction.deleteMany({ where: { messageId: post.messageId } }),
-      tx.reactionCount.deleteMany({ where: { messageId: post.messageId } }),
-    ]);
-
-    // Ticket.conversation is a required relation: a conversation carrying a ticket can't be
-    // hard-deleted (Prisma Client throws P2014), so it falls through to the tombstone below.
-    const hasTicket = (await tx.ticket.count({ where: { conversationId: post.conversationId } })) > 0;
-
-    if (replyCount === 0 && !hasTicket) {
-      await tx.conversationParticipant.deleteMany({
-        where: { conversationId: post.conversationId },
-      });
-      await tx.message.deleteMany({ where: { messageId: post.messageId } });
-      await tx.conversation.delete({ where: { conversationId: post.conversationId } });
-      return;
-    }
-
-    const message = await tx.message.findUnique({
-      where: { messageId: post.messageId },
-      select: { senderId: true, createdAt: true, workspaceId: true },
-    });
-    if (!message) return;
-
-    await tx.message.update({
-      where: { messageId: post.messageId },
-      data: {
-        isDeleted: true,
-        content: '',
-        hasAttachment: false,
-        edited: false,
-        link_preview_md: '',
-      },
-    });
-    // Update the conversation preview tombstone.
-    const tombstoneMd = buildInitialMessageMd({
-      messageId: post.messageId,
-      conversationId: post.conversationId,
-      workspaceId: message.workspaceId,
-      senderId: message.senderId,
-      content: '',
-      msgType: MessageType.USER,
-      hasAttachment: false,
-      edited: false,
-      isDeleted: true,
-      showInChannel: false,
-      visibleTo: null,
-      createdAt: message.createdAt.getTime(),
-      metadata: null,
-      nudgeCount: null,
-      isSent: true,
-      reactions_md: null,
-      link_preview_md: '',
-      childConversationId: null,
-    });
-    await tx.conversation.update({
-      where: { conversationId: post.conversationId },
-      data: { initial_message_md: tombstoneMd },
-    });
-  }
-
 export async function removeLinkedTicket(self: RecordingSharingService, tx: DbTx, recording: LoadedRecording, actor: RecordingSharingActor, expectedChannelId?: string): Promise<{ share: EntityAccess; channelId: string }> {
     const metadata = asMetadata(recording.metadata);
     const linkedTicketId = metadata['linkedTicketId'];
@@ -517,46 +444,12 @@ export async function removeLinkedTicket(self: RecordingSharingService, tx: DbTx
 
     const ticket = await tx.ticket.findFirst({
       where: { id: linkedTicketId, workspaceId: actor.workspaceId },
-      select: { channelId: true, conversationId: true },
+      select: { channelId: true },
     });
     if (!ticket) throw new RecordingSharingError('Linked ticket not found', 409);
     if (expectedChannelId && ticket.channelId !== expectedChannelId) {
       throw new RecordingSharingError('Linked ticket channel does not match the removed access', 409);
     }
-
-    const message = await tx.message.findFirst({
-      where: {
-        messageId: linkedMessageId,
-        workspaceId: actor.workspaceId,
-        conversationId: ticket.conversationId,
-      },
-    });
-    if (!message) throw new RecordingSharingError('Linked ticket message not found', 409);
-
-    const messageMetadata = asMetadata(message.metadata);
-    if (
-      messageMetadata['messageSubtype'] !== 'recording_ticket_link' ||
-      messageMetadata['callId'] !== recording.externalId ||
-      messageMetadata['ticketId'] !== linkedTicketId
-    ) {
-      logger.warn('[RecordingSharingService] Linked ticket message validation failed', {
-        callId: recording.externalId,
-        recordingId: recording.id,
-        linkedTicketId,
-        linkedMessageId,
-        messageMetadata,
-      });
-      throw new RecordingSharingError('Linked ticket message does not match this recording', 409);
-    }
-
-    const conversation = await tx.conversation.findFirst({
-      where: {
-        conversationId: ticket.conversationId,
-        channelId: ticket.channelId,
-        workspaceId: actor.workspaceId,
-      },
-    });
-    if (!conversation) throw new RecordingSharingError('Linked ticket conversation not found', 409);
 
     const target: RecordingShareTarget = { type: 'channel', id: ticket.channelId };
     const existingShare = await self.findShare(
@@ -575,7 +468,6 @@ export async function removeLinkedTicket(self: RecordingSharingService, tx: DbTx
       recordingId: recording.id,
       targetChannelId: ticket.channelId,
       linkedTicketId,
-      linkedMessageId,
     });
 
     const revokedShare = await tx.entityAccess.update({
@@ -587,60 +479,7 @@ export async function removeLinkedTicket(self: RecordingSharingService, tx: DbTx
     });
     await syncCanvasAccess(self, tx, recording, actor.workspaceId, target);
 
-    await Promise.all([
-      tx.messageAttachment.deleteMany({ where: { entityId: message.messageId } }),
-      tx.reaction.deleteMany({ where: { messageId: message.messageId } }),
-      tx.reactionCount.deleteMany({ where: { messageId: message.messageId } }),
-    ]);
-    await tx.message.delete({ where: { messageId: message.messageId } });
-
-    const remainingReplies = await tx.message.findMany({
-      where: {
-        conversationId: conversation.conversationId,
-        messageId: { not: conversation.initialMessageId },
-        isDeleted: false,
-      },
-      orderBy: { createdAt: 'asc' },
-      select: { senderId: true, createdAt: true },
-    });
-    const initialMessage = await tx.message.findUnique({
-      where: { messageId: conversation.initialMessageId },
-      select: { createdAt: true },
-    });
-    if (!initialMessage) throw new RecordingSharingError('Ticket initial message not found', 409);
-
-    const repliers = remainingReplies.reduce<string[]>((ids, reply) => {
-      const withoutSender = ids.filter(id => id !== reply.senderId);
-      return [...withoutSender, reply.senderId];
-    }, []);
-    const latestReply = remainingReplies.at(-1);
-    await tx.conversation.update({
-      where: { conversationId: conversation.conversationId },
-      data: {
-        replyCount: remainingReplies.length,
-        replies_md: serializeRepliesMd({ repliers }),
-        lastActivityAt: latestReply?.createdAt ?? initialMessage.createdAt,
-      },
-    });
-
-    const otherSenderMessage = await tx.message.findFirst({
-      where: {
-        conversationId: conversation.conversationId,
-        senderId: message.senderId,
-        isDeleted: false,
-      },
-      select: { messageId: true },
-    });
-    if (!otherSenderMessage) {
-      await tx.conversationParticipant.deleteMany({
-        where: {
-          conversationId: conversation.conversationId,
-          userId: message.senderId,
-          participationType: ConversationParticipation.AUTHOR,
-        },
-      });
-    }
-
+    // The link message stays in the ticket, as a share post does: opening it checks access.
     const nextMetadata = { ...metadata };
     delete nextMetadata['linkedTicketId'];
     delete nextMetadata['linkedTicketMessageId'];
@@ -652,7 +491,7 @@ export async function removeLinkedTicket(self: RecordingSharingService, tx: DbTx
     return { share: revokedShare, channelId: ticket.channelId };
   }
 
-export async function loadManageableRecording(tx: DbTx, callId: string, actor: RecordingSharingActor, required: CallAccessLevel = 'edit'): Promise<LoadedRecording> {
+export async function loadManageableRecording(tx: DbTx, callId: string, actor: RecordingSharingActor, required: CallAccessLevel = 'edit', strict = false): Promise<LoadedRecording> {
   const call = await tx.call.findUnique({
     where: { externalId: callId },
     select: {
@@ -675,7 +514,8 @@ export async function loadManageableRecording(tx: DbTx, callId: string, actor: R
   if (call.createdByUserId === actor.userId) return call;
 
   const recording = isRecording(call);
-  const needed: CallAccessLevel = recording ? required : 'view';
+  // Anyone who can view a call may share it; `strict` holds a call to `required` as well.
+  const needed: CallAccessLevel = recording || strict ? required : 'view';
   if (await callShareService.hasAtLeast(call, actor.userId, actor.workspaceId, needed, tx)) {
     return call;
   }
@@ -683,6 +523,8 @@ export async function loadManageableRecording(tx: DbTx, callId: string, actor: R
   throw new RecordingSharingError(
     recording
       ? 'Only the recording owner or an editor can manage sharing'
+      : strict
+      ? 'Only the call owner or an editor can remove people or change their access'
       : 'Only people in this call, or people it is shared with, can share it',
     403,
   );
@@ -715,11 +557,11 @@ export async function setAccess(self: RecordingSharingService, tx: DbTx, recordi
           ...targetData(target),
         },
       });
-  await syncCanvasAccess(self, tx, recording, workspaceId, target);
+  await syncCanvasAccess(self, tx, recording, workspaceId, target, levelChanged);
   return { share, activated, levelChanged };
 }
 
-export async function syncCanvasAccess(self: RecordingSharingService, tx: DbTx, recording: LoadedRecording, workspaceId: string, target: RecordingShareTarget): Promise<void> {
+export async function syncCanvasAccess(self: RecordingSharingService, tx: DbTx, recording: LoadedRecording, workspaceId: string, target: RecordingShareTarget, updateExisting = true): Promise<void> {
   const canvasIds = self.getShareCanvasIds(recording);
   if (canvasIds.length === 0) return;
 
@@ -755,6 +597,12 @@ export async function syncCanvasAccess(self: RecordingSharingService, tx: DbTx, 
   );
 
   for (const canvasId of canvasIds) {
+    // A new view share leaves the access someone already has on the canvas alone: they may be an
+    // editor from the call itself, and the sharer may be a viewer who cannot change it.
+    if (!updateExisting && role === CanvasRole.VIEWER) {
+      const current = await tx.canvasParticipant.findFirst({ where: { canvasId, ...targetFields }, select: { id: true } });
+      if (current) continue;
+    }
     const where =
       target.type === 'user'
         ? { canvasId_userId: { canvasId, userId: target.id } }

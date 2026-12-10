@@ -1,4 +1,4 @@
-import type { FieldFacts } from '@xyne/shared';
+import type { FieldFacts } from '@xyne/spec';
 import { config } from '@/config/env';
 import type {
   ClientEncryptionConfig,
@@ -12,6 +12,7 @@ import type {
   GenerateKeyInput,
   GenerateStorageKeyInput,
   OpenFileChunksInput,
+  OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
   ProvisionEntityResult,
   SealEventInput,
@@ -21,9 +22,9 @@ import type {
   TransformRequestResult,
   TransitCaller,
   TransitEncryptResult,
+  TransitKeyOwner,
   TransitServerKeys,
   WrappedKey,
-  YSweetSocketKey,
   YSweetDocKey,
   SealYSweetDocKeyInput,
   CallStorageKey,
@@ -31,6 +32,17 @@ import type {
   SealCallStorageKeyInput,
   SealCallViewKeyInput,
   SealRecordingStorageKeyInput,
+  OpenClawUserEnvelopeInput,
+  OpenClawUserEnvelopeResult,
+  OpenCanvasContentKeyResult,
+  OpenCanvasContentKeyInput,
+  GrantCanvasKeyToIngressInput,
+  CanvasProxyGrant,
+  ApplyCanvasMarkdownInput,
+  BuildCanvasReplyInput,
+  SealedCanvasReply,
+  EncryptCanvasUpdateInput,
+  EncryptCanvasUpdateResult,
 } from './types';
 
 function unsupported(operation: string): never {
@@ -58,17 +70,19 @@ const provider: EncryptionProvider = {
     return unsupported('getTransitServerKeys');
   },
 
-  async registerTransitClientKey(_sessionId: string, _clientKey: string): Promise<TransitServerKeys> {
+  async registerTransitClientKey(_owner: TransitKeyOwner, _clientKey: string): Promise<TransitServerKeys> {
     return unsupported('registerTransitClientKey');
   },
 
-  async transitClientKey(_sessionId: string): Promise<string | undefined> {
+  async transitClientKey(_owner: TransitKeyOwner): Promise<string | undefined> {
     if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return undefined;
     return unsupported('transitClientKey');
   },
 
-  async mintYSweetSocketKey(_sessionId: string, _docId: string): Promise<YSweetSocketKey> {
-    return unsupported('mintYSweetSocketKey');
+  async deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void> {
+    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return;
+    if (ids.workspaceAccessIds.length === 0 && ids.sessionIds.length === 0) return;
+    return unsupported('deleteTransitClientKeys');
   },
 
   async encryptBatch(items: EncryptBatchItem[]): Promise<string[]> {
@@ -107,6 +121,10 @@ const provider: EncryptionProvider = {
   async transformResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
     if (!config.enc.apiClientEncryptionEnabled) return { body };
     return unsupported('transformResponse');
+  },
+
+  async openClawUserEnvelope(_input: OpenClawUserEnvelopeInput): Promise<OpenClawUserEnvelopeResult> {
+    return unsupported('openClawUserEnvelope');
   },
 
   async initializeOrg(_orgId: string): Promise<void> {
@@ -168,9 +186,35 @@ const provider: EncryptionProvider = {
     return unsupported('openFileChunksForTransit');
   },
 
+  async decryptFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
+    return unsupported('decryptFileChunks');
+  },
+
 
   async generateKey(_input: GenerateKeyInput): Promise<WrappedKey> {
     return unsupported('generateKey');
+  },
+
+  async openCanvasContentKey(_input: OpenCanvasContentKeyInput): Promise<OpenCanvasContentKeyResult> {
+    if (!config.ysweet.contentEncryption) return { wrappedKey: null };
+    return unsupported('openCanvasContentKey');
+  },
+
+  async grantCanvasKeyToIngress(_input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null> {
+    return unsupported('grantCanvasKeyToIngress');
+  },
+
+  async buildCanvasReply(_input: BuildCanvasReplyInput): Promise<Omit<SealedCanvasReply, 'rawSummary'>> {
+    return unsupported('buildCanvasReply');
+  },
+
+  async applyCanvasMarkdown(_input: ApplyCanvasMarkdownInput): Promise<{ update: string }> {
+    return unsupported('applyCanvasMarkdown');
+  },
+
+  async encryptCanvasUpdate(_input: EncryptCanvasUpdateInput): Promise<EncryptCanvasUpdateResult> {
+    if (!config.ysweet.contentEncryption) return { encrypted: false };
+    return unsupported('encryptCanvasUpdate');
   },
 
   async getTransitClientManifest(

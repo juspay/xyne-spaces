@@ -7,7 +7,6 @@ import {
   MessageCircleMore,
   SmilePlus,
   Link,
-  Ticket,
   Pin,
   Bookmark,
   Forward,
@@ -21,7 +20,6 @@ import { UnpinIcon } from '../../../assets/icons/UnpinIcon';
 import { XyneAIStar } from '../../icons/xyne-ai';
 import { useReactions } from '../../../hooks/useReaction';
 import { useAuth } from '../../../hooks/useAuth';
-import { useCanCreateTicket } from '../../../hooks/usePermissions';
 import { parseReactionsMd } from '@xyne/shared';
 import { useCustomEmojis } from '../../../hooks/useCustomEmojis';
 import { ConversationSubscription } from '../ConversationSubscription';
@@ -44,7 +42,6 @@ export interface MessageActionsDrawerProps {
   reactionsMd?: string | null;
   onReplyInThread?: (e?: React.MouseEvent) => void;
   showSubscription?: boolean;
-  onCreateTicket?: () => void;
   onEditMessage?: () => void;
   onDeleteMessage?: () => void;
   onPinMessage?: () => void;
@@ -79,7 +76,6 @@ export const MessageActionsDrawer: React.FC<MessageActionsDrawerProps> = ({
   reactionsMd,
   onReplyInThread,
   showSubscription,
-  onCreateTicket,
   onEditMessage,
   onDeleteMessage,
   onPinMessage,
@@ -103,7 +99,6 @@ export const MessageActionsDrawer: React.FC<MessageActionsDrawerProps> = ({
 }) => {
   const { toggleReaction } = useReactions();
   const { user } = useAuth();
-  const canCreateTicket = useCanCreateTicket();
   const [view, setView] = useState<DrawerView>('default');
   const [drawerContentRef, measurements] = useMeasure<HTMLDivElement>();
 
@@ -245,15 +240,6 @@ export const MessageActionsDrawer: React.FC<MessageActionsDrawerProps> = ({
                       icon={<CornerUpLeft className='w-5 h-5' />}
                       label='Send to Channel'
                       onClick={() => handleActionClick(onSendToChannel)}
-                    />
-                  )}
-
-                  {/* Create Ticket */}
-                  {onCreateTicket && canCreateTicket && !isChannelArchived && (
-                    <ActionButton
-                      icon={<Ticket className='w-5 h-5' />}
-                      label='Create Ticket'
-                      onClick={() => handleActionClick(onCreateTicket)}
                     />
                   )}
 

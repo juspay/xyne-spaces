@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
-import { AttachmentEntityType, derive } from '@xyne/shared';
+import { AttachmentEntityType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import {
   summarizeStream,

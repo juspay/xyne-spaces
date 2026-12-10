@@ -8,7 +8,8 @@
 import { getStorageService } from '@/services/storage';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { AttachmentEntityType, type UnreadableString } from '@xyne/shared';
+import { AttachmentEntityType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import type { DbMessageAttachment } from '@/database/db';
 
 // ============================================================================

@@ -18,7 +18,7 @@ import { OrgRole,
   WorkspaceRole,
   ChannelRole, WorkspaceJoinRequestStatus } from '@xyne/shared';
 import { aiProvisioningService } from '@/services/aiProvisioningService';
-import { isOrganizationPolicyError, organizationDomainService } from '@/services/organizationDomainService';
+import { isOrganizationPolicyError, OrganizationNameTakenError, organizationDomainService } from '@/services/organizationDomainService';
 import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
 import { ensureGeneralChannelForWorkspace } from '@/utils/workspaceGeneralChannel';
 import { ensureUserInGeneralChannel as joinUserToGeneralChannel } from '@/utils/workspaceGeneralChannel';
@@ -755,7 +755,7 @@ export class UserService {
       });
 
       if (existingOrg) {
-        throw new Error(`Organization with name "${orgName}" already exists. Please choose a different name.`);
+        throw new OrganizationNameTakenError(orgName);
       }
 
       const orgId = createId();

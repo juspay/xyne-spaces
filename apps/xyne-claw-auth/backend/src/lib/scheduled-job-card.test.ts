@@ -38,7 +38,7 @@ vi.mock("./spaces-api.js", () => ({ SpacesApiError: FakeSpacesApiError, spacesAp
 
 const { deliverToJobThread, formatCardTime, jobCardText, jobThreadMessageUrl } = await import("./scheduled-job-card.js");
 
-const target = { jobId: "job-1", channelId: "ch-1", workspaceId: "ws-1", spacesAppUserId: "bot-1", appToken: "tok" };
+const target = { jobId: "job-1", channelId: "ch-1", workspaceId: "ws-1", spacesAppUserId: "bot-1", bot: { clawAgentId: "agent-1", workspaceId: "ws-1" } };
 const job = { label: "Pokémon of the day", task: "Post a Pokémon", nextRunAt: new Date("2026-10-24T09:00:00Z") };
 
 const calls = (path: string): Array<Record<string, unknown>> =>

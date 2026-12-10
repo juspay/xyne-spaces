@@ -12,8 +12,8 @@
  *   direct.ts    call the product controllers behind the catalog gaps
  *   handler.ts   request id and one error envelope
  *
- * Authentication is handled by `authMiddleware.authenticate` (same as dashboard),
- * passed in where this router is mounted — see `app.ts`.
+ * Authentication is `authenticateSdk` (the dashboard's session login, also taking the session
+ * as a Bearer header), passed in where this router is mounted — see `app.ts`.
  *
  * Everything else — ACL, Vespa indexing, side effects, sequence allocation — is
  * reached through code the app itself uses, never reimplemented here.
@@ -64,7 +64,7 @@ export function createSdkPublicRouter(): Router {
 
 /**
  * The authenticated part of the API. `app.ts` mounts this behind
- * `authMiddleware.authenticate`, passed explicitly rather than applied inside — see that file.
+ * `authenticateSdk`, passed explicitly rather than applied inside — see that file.
  */
 export function createSdkRouter(): Router {
   const router = Router();

@@ -1,8 +1,8 @@
-import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { relayResult, requestLocalHarnessInterrupt, TURN_HANDOFF_SUMMARY_FALLBACK } from "./local-harness.js";
+import { cancelRun, interruptRun } from "./run-control.js";
 
 const log = createLogger("run-turn-handoff");
 
@@ -48,14 +48,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function internalRunHeaders(userId: string): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-    "x-user-id": userId,
-  };
-}
-
 interface RunActionOutcome {
   ok: boolean;
   /**
@@ -67,22 +59,18 @@ interface RunActionOutcome {
   status?: string;
 }
 
-async function postInternalRunAction(
+async function runAction(
   sessionId: string,
-  action: string,
+  action: "cancel" | "interrupt-with-reply",
   userId: string,
 ): Promise<RunActionOutcome> {
   try {
-    const res = await fetch(
-      `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/${action}`,
-      { method: "POST", headers: internalRunHeaders(userId) },
-    );
-    if (!res.ok) {
+    const res = action === "cancel" ? await cancelRun(sessionId, userId) : await interruptRun(sessionId, userId);
+    if (res.status >= 400) {
       log.warn(`[turn-handoff] ${action} rejected session=${sessionId} status=${res.status}`);
       return { ok: false };
     }
-    const body = (await res.json().catch(() => null)) as { status?: unknown } | null;
-    const status = typeof body?.status === "string" ? body.status : undefined;
+    const status = typeof res.body["status"] === "string" ? res.body["status"] : undefined;
     return { ok: true, ...(status ? { status } : {}) };
   } catch (err) {
     log.warn(`[turn-handoff] ${action} failed session=${sessionId}: ${errMsg(err)}`);
@@ -149,7 +137,7 @@ export async function awaitTurnHandoff(args: AwaitTurnHandoffArgs): Promise<Turn
       .catch(() => null);
     if (!remoteRun?.sessionId) return { handedOff: false, reason: "no_active_run" };
 
-    const outcome = await postInternalRunAction(
+    const outcome = await runAction(
       remoteRun.sessionId,
       "interrupt-with-reply",
       remoteRun.userId ?? userId,
@@ -173,7 +161,7 @@ export async function awaitTurnHandoff(args: AwaitTurnHandoffArgs): Promise<Turn
     if (settled) return { handedOff: true, reason: "remote_wrapped_up" };
 
     log.warn(`[turn-handoff] session=${remoteRun.sessionId} did not wrap up in time — cancelling`);
-    await postInternalRunAction(remoteRun.sessionId, "cancel", remoteRun.userId ?? userId);
+    await runAction(remoteRun.sessionId, "cancel", remoteRun.userId ?? userId);
     return { handedOff: true, reason: "remote_timeout" };
   } catch (err) {
     log.warn(`[turn-handoff] failed conv=${conversationId}: ${errMsg(err)}`);

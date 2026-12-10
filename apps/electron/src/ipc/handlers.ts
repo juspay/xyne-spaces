@@ -231,7 +231,7 @@ export function setupIpcHandlers(): void {
   // Spaces MCP sign-in and status for the Developers tab
   setupSpacesMcpIpcHandlers();
 
-  // Transit encryption key (Secure Enclave on macOS) for the dashboard's windows
+  // Transit encryption keys (Secure Enclave on macOS) for the dashboard's windows
   setupTransitKeyIpcHandlers();
 
   // Webview preload path handler

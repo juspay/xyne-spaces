@@ -15,8 +15,8 @@ import {
   ActivityType,
   PRStatusEvent,
   EmailType,
-  type UnreadableString,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { generateKeyBetween } from 'fractional-indexing';

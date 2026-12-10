@@ -1,6 +1,7 @@
 import { ParticipantInfo_Kind } from '@livekit/protocol';
 import { Prisma } from '@prisma/client';
-import { api, normalizeHostControls } from '@xyne/shared';
+import { normalizeHostControls } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
 import { callHostControlService } from '@/services/callHostControlService';

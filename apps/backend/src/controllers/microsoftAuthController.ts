@@ -11,7 +11,8 @@ import { config } from '@/config/env';
 import { signPendingAuthToken } from '@/utils/pendingAuthToken';
 import { getFrontendUrl, resolveConfiguredOAuthRedirectUrl, type CookieRequest } from '@/utils/publicUrls';
 import { jwtVerify, createRemoteJWKSet } from 'jose';
-import { api, AuthProvider } from '@xyne/shared';
+import { AuthProvider } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import {
   OrganizationDomainConflictError,
   organizationDomainService,
