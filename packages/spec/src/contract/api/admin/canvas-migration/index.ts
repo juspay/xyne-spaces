@@ -1,0 +1,125 @@
+import { route } from '../../../../core/api-route.js';
+import { z } from 'zod';
+
+// ── Canvas content migration (/admin/canvas-migration). TICKET-MIGRATION admins. ──
+
+const failures = z.array(z.object({ versionId: z.string(), error: z.string() }));
+const page = { batchSize: z.unknown().optional(), cursor: z.unknown().optional() };
+
+/** `/admin/canvas-migration`: M2 copies version blobs to GCS; the sweep deletes orphan objects. Key order is the mount order. */
+export const canvasMigration = route('/canvas-migration', {
+  /** M1, body `{ dryRun?: true, batchSize?: 50, cursor?, concurrency?: 1 }`: one page of canvases; pass `nextCursor` back. */
+  m1Run: {
+    method: 'POST',
+    path: '/m1/run',
+    body: z.object({ ...page, dryRun: z.unknown().optional(), concurrency: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      dryRun: z.boolean(),
+      processed: z.number(),
+      skipped: z.number(),
+      clean: z.number(),
+      byState: z.record(z.string(), z.number()),
+      failures: z.array(z.object({ canvasId: z.string(), step: z.string(), error: z.string() })),
+      /** migrated; others edited after our write, so our write was checked on its own state */
+      verifiedWithConcurrentEdits: z.array(z.string()),
+      stopped: z.boolean(),
+      nextCursor: z.string().nullable(),
+      done: z.boolean(),
+    }),
+  },
+  /** M1 work left by SQL (L6 needs y-sweet: a dryRun run counts it). */
+  status: {
+    method: 'GET',
+    path: '/status',
+    response: z.object({
+      success: z.literal(true),
+      canvases: z.number(),
+      left: z.object({ L1: z.number(), L2: z.number(), L3: z.number(), L4: z.number(), L5: z.number() }),
+      markers: z.number(),
+      stopped: z.boolean(),
+    }),
+  },
+  /** Body `{ canvasIds, dryRun?: true }`: writes the M1 backup back. A canvas edited since is left in `conflicts`; 409 only when all are. */
+  restore: {
+    method: 'POST',
+    path: '/restore',
+    body: z.object({ canvasIds: z.array(z.string()).min(1).max(100), dryRun: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      dryRun: z.boolean(),
+      restored: z.array(z.string()),
+      conflicts: z.array(z.string()),
+      failures: z.array(z.object({ canvasId: z.string(), error: z.string() })),
+    }),
+  },
+  /** Sets `canvas-migration:stop`: every run stops before its next item. */
+  stop: { method: 'POST', path: '/stop', response: z.object({ success: z.literal(true), stopped: z.boolean() }) },
+  resume: { method: 'POST', path: '/resume', response: z.object({ success: z.literal(true), stopped: z.boolean() }) },
+  /** Body `{ dryRun?: true, batchSize?: 100, cursor?, concurrency?: 1 }`: one page of versions; pass `nextCursor` back. */
+  m2Backfill: {
+    method: 'POST',
+    path: '/m2/backfill',
+    body: z.object({ ...page, dryRun: z.unknown().optional(), concurrency: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      dryRun: z.boolean(),
+      scanned: z.number(),
+      copied: z.number(),
+      present: z.number(),
+      notV2: z.number(),
+      orphanRows: z.number(),
+      failures,
+      stopped: z.boolean(),
+      nextCursor: z.string().nullable(),
+      done: z.boolean(),
+    }),
+  },
+  /** Read-only: sha256 of the row JSON against the object without layer 2. */
+  m2Verify: {
+    method: 'POST',
+    path: '/m2/verify',
+    body: z.object({ ...page, dryRun: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      scanned: z.number(),
+      matched: z.number(),
+      notV2: z.number(),
+      orphanRows: z.number(),
+      missing: z.array(z.string()),
+      mismatches: z.array(z.string()),
+      failures,
+      nextCursor: z.string().nullable(),
+      done: z.boolean(),
+    }),
+  },
+  m2Status: {
+    method: 'GET',
+    path: '/m2/status',
+    response: z.object({
+      success: z.literal(true),
+      total: z.number(),
+      v2: z.number(),
+      notV2: z.number(),
+      /** version rows whose canvas is gone; not in `missing` */
+      orphanRows: z.number(),
+      withObject: z.number(),
+      missing: z.number(),
+      objects: z.number(),
+    }),
+  },
+  /** Body `{ dryRun?: true }`. Skips objects younger than an hour. */
+  sweep: {
+    method: 'POST',
+    path: '/sweep',
+    body: z.object({ dryRun: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      dryRun: z.boolean(),
+      scanned: z.number(),
+      orphanObjects: z.number(),
+      orphanCanvases: z.array(z.string()),
+      failed: z.number(),
+    }),
+  },
+});

@@ -174,6 +174,18 @@ export type SealedMarkedItem = {
 /** An SDK write's sealed canvas content, whose markdown replaces the live doc. */
 export type ApplyCanvasMarkdownInput = { workspaceId: string; canvasId: string; content: CanvasBlobEnvelope };
 
+/** A canvas's live doc as y-sweet returns it (`state`: encrypted Yjs v1 update, base64), to seal as its head. */
+export type RenderCanvasInput = { workspaceId: string; canvasId: string; state: string };
+
+/** Plain legacy `blocks`, or a v1/v2 blob of this canvas, to seal as a `{ v: 2, blocks }` version blob. */
+export type SealCanvasVersionInput = { workspaceId: string; canvasId: string; blocks?: unknown[]; content?: CanvasBlobEnvelope };
+
+/** A whole stored object of the canvas versions bucket: its storage container's header (base64) and every chunk. */
+export type OpenCanvasVersionObjectInput = { workspaceId: string; canvasId: string; header: string; chunks: FileChunk[] };
+
+/** A whole stored object of the canvas migration backup bucket. */
+export type OpenMigrationBackupObjectInput = { workspaceId: string; header: string; chunks: FileChunk[] };
+
 export type BuildCanvasReplyInput = {
   workspaceId: string;
   canvasId: string;
@@ -261,7 +273,7 @@ export type OpenCanvasContentKeyInput = {
 /** envelope of a canvas content blob (a version is a copy of one), sealed with CanvasContentKey. */
 export type CanvasBlobEnvelope = {
   _enc: 'v1';
-  keyVersion: number;
+  keyVersion?: number;
   data: string;
   stateHash?: string;
   contentHash?: string;
@@ -529,4 +541,15 @@ export interface EncryptionProvider {
   buildCanvasReply(input: BuildCanvasReplyInput): Promise<Omit<SealedCanvasReply, 'rawSummary'>>;
   /** The live doc's change to an SDK write's markdown, encrypted (Yjs v1, base64), to push to Y-Sweet. */
   applyCanvasMarkdown(input: ApplyCanvasMarkdownInput): Promise<{ update: string }>;
+  /** The canvas head `{ v: 1, blocks, markdown }` built from its live doc, sealed. */
+  renderCanvas(input: RenderCanvasInput): Promise<{ content: CanvasBlobEnvelope }>;
+  /** A version blob `{ v: 2, blocks }`, sealed, with its `contentHash`. */
+  sealCanvasVersion(input: SealCanvasVersionInput): Promise<{ content: CanvasBlobEnvelope }>;
+  /**
+   * A versions-bucket object without its storage layer: the canvas blob inside, still sealed with the
+   * canvas key. The encryption service answers 422 `NOT_A_SEALED_CANVAS_BLOB` for anything else.
+   */
+  openCanvasVersionObject(input: OpenCanvasVersionObjectInput): Promise<{ content: CanvasBlobEnvelope }>;
+  /** A migration backup object's bytes, for the restore job. */
+  openMigrationBackupObject(input: OpenMigrationBackupObjectInput): Promise<Buffer>;
 }

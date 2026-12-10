@@ -198,7 +198,11 @@ export const V1_MAPPER: Readonly<Record<string, V1Target>> = {
   'canvases.updateComment': { kind: 'mutator', name: 'canvasComment.updateComment' },
   'canvases.deleteComment': { kind: 'mutator', name: 'canvasComment.deleteComment' },
   'canvases.setThreadStatus': { kind: 'mutator', name: 'canvasComment.setThreadStatus' },
-  'canvases.saveVersion': { kind: 'mutator', name: 'canvasVersion.save' },
+  'canvases.saveVersion': {
+    kind: 'direct',
+    method: 'POST',
+    path: (args) => `/canvases/${encodeURIComponent(String(args['canvasId'] ?? ''))}/versions`,
+  },
   'canvases.renameVersion': { kind: 'mutator', name: 'canvasVersion.rename' },
   'canvases.restoreVersion': { kind: 'mutator', name: 'canvasVersion.restore' },
   'canvases.archive': { kind: 'mutator', name: 'canvas.archiveCanvas' },

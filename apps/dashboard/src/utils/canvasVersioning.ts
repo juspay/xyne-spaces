@@ -18,11 +18,12 @@ import {
   isEncryptedBlob,
   openCanvasContent,
   sealCanvasContent,
+  sealCanvasVersion,
 } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { canvasKeysFor, openCanvasSession } from '../services/Canvas/contentCipherSocket';
 import { canvasSchema } from '../components/Canvas/canvasSchema';
-import { settleCanvasWrite } from './canvasDbSnapshot';
+import { apiInstance } from '../services/clients/apiClient';
 
 export type CanvasContentDiffPart = {
   type: 'same' | 'added' | 'removed';
@@ -216,8 +217,6 @@ export const useCanvasVersionSave = <TCanvas extends { id?: string; isCollaborat
   canvasToVersion?: TCanvas | null,
   showSuccessToast?: boolean,
 ) => Promise<void>) => {
-  const z = useZero();
-
   return useCallback(
     async (
       blocks: unknown,
@@ -237,36 +236,24 @@ export const useCanvasVersionSave = <TCanvas extends { id?: string; isCollaborat
       }
 
       // Only collaborative canvases have a key. The save may run after the editor closed.
-      const keyed =
-        canvasToVersion.isCollaborative !== false && !!(await canvasKeysFor(canvasToVersion.id));
-      // a keyed canvas's version is the server's copy of its DB blob: write the latest edits first.
-      if (keyed) await settleCanvasWrite(canvasToVersion.id);
-      const timestamp = Date.now();
-      const result = z.mutate(
-        mutators.canvasVersion.save({
-          id: uuidv4(),
-          canvasId: canvasToVersion.id,
-          name: formatCanvasVersionName(timestamp),
-          timestamp,
-          ...(keyed
-            ? {}
-            : {
-                content: normalizedBlocks as ReadonlyJSONValue,
-                contentHash: await createCanvasContentHash(normalizedBlocks),
-              }),
-        }),
-      );
-      const serverResult = await result.server;
-
-      if (serverResult.type === 'error') {
-        throw new Error(serverResult.error.message || 'Failed to save canvas version');
-      }
+      const keys =
+        canvasToVersion.isCollaborative !== false ? await canvasKeysFor(canvasToVersion.id) : null;
+      await apiInstance.post(`/canvas/${canvasToVersion.id}/versions`, {
+        id: uuidv4(),
+        name: formatCanvasVersionName(Date.now()),
+        ...(keys
+          ? { content: await sealCanvasVersion(keys, canvasToVersion.id, normalizedBlocks) }
+          : {
+              content: normalizedBlocks,
+              contentHash: await createCanvasContentHash(normalizedBlocks),
+            }),
+      });
 
       if (showSuccessToast) {
         toast.success('Version saved');
       }
     },
-    [canEditRef, getDefaultCanvas, z],
+    [canEditRef, getDefaultCanvas],
   );
 };
 
@@ -445,7 +432,6 @@ export const useCanvasVersionCopy = <TVersion extends CopyableCanvasVersion>({
       const title = `${canvasTitle} ${versionName}`;
       const timestamp = Date.now();
 
-      const isCollaborative = Boolean(canvas.isCollaborative);
       const location = {
         ...(canvas.channelId ? { channelId: canvas.channelId } : {}),
         ...(canvas.folderId ? { folderId: canvas.folderId } : {}),
@@ -454,36 +440,16 @@ export const useCanvasVersionCopy = <TVersion extends CopyableCanvasVersion>({
 
       setCopyingVersionId(version.id);
       try {
-        if (isCollaborative) {
-          await createCanvasWithBlocks(
-            z,
-            {
-              id: newCanvasId,
-              title,
-              ...location,
-              ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
-            },
-            normalizeCanvasContent(version.content) as unknown[],
-          );
-        } else {
-          const result = z.mutate(
-            mutators.canvas.create({
-              id: newCanvasId,
-              title,
-              content: version.content as ReadonlyJSONValue,
-              ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
-              ...location,
-              timestamp,
-              participantId: uuidv4(),
-              connectId: uuidv4(),
-            }),
-          );
-          const serverResult = await result.server;
-
-          if (serverResult.type === 'error') {
-            throw new Error(serverResult.error.message || 'Failed to copy canvas version');
-          }
-        }
+        await createCanvasWithBlocks(
+          z,
+          {
+            id: newCanvasId,
+            title,
+            ...location,
+            ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
+          },
+          normalizeCanvasContent(version.content) as unknown[],
+        );
 
         toast.success('Canvas copy created');
         onCreated({
@@ -494,7 +460,7 @@ export const useCanvasVersionCopy = <TVersion extends CopyableCanvasVersion>({
           ...(canvas.folderId ? { folderId: canvas.folderId } : {}),
           ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
           ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
-          isCollaborative,
+          isCollaborative: true,
           createdAt: timestamp,
         });
       } catch {
@@ -623,14 +589,16 @@ const normalizeCanvasValue = (value: unknown): unknown => {
 export const stableStringifyCanvasContent = (content: unknown): string =>
   JSON.stringify(normalizeCanvasValue(content));
 
-/** A version with its content opened when it is sealed with the canvas key. */
+/** A version with its content, read from the server (GCS or the row) and opened with the canvas key. */
 export const openCanvasVersion = async <
   T extends { id: string; canvasId: string; content: unknown },
 >(
   version: T,
 ): Promise<T> => {
-  if (!isEncryptedBlob(version.content)) return version;
-  return { ...version, content: await readCanvasBlocks(version.canvasId, version.content) };
+  const { data } = await apiInstance.get<{ content: unknown }>(
+    `/canvas/${version.canvasId}/versions/${version.id}/content`,
+  );
+  return { ...version, content: await readCanvasBlocks(version.canvasId, data.content) };
 };
 
 let headlessEditor: BlockNoteEditor | null = null;
@@ -656,7 +624,7 @@ export const readCanvasBlocks = async (canvasId: string, content: unknown): Prom
 
 /**
  * a collaborative copy. `/api/canvas/open` creates the row and its key; the content goes to
- * the DB sealed with the new key, and the editor writes it into the empty doc on open.
+ * the DB sealed with the new key, and the server writes it into the empty doc (canvas.update).
  */
 export const createCanvasWithBlocks = async (
   z: ReturnType<typeof useZero>,

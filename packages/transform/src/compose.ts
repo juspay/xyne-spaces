@@ -29,6 +29,9 @@ type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof CO
 
 export const COMPOSE_BUILDERS: ComposeBuilders = {
   canvasMarkdown: inputs => JSON.stringify({ markdown: inputs.markdown }),
+  // The editor schema lives in the backend: these pass the inputs through and its compose-batch builds them.
+  canvasRender: inputs => JSON.stringify({ state: inputs.state }),
+  markdownToBlocks: inputs => JSON.stringify({ markdown: inputs.markdown }),
   callSummary: inputs => JSON.stringify(buildCallSummary(inputs)),
   // ─── compose ─────────────────────────────────────────────────────────────────────────────────
   forwardedMessage: inputs =>

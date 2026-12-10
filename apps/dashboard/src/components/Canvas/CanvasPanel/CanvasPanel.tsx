@@ -30,7 +30,6 @@ import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import Input from '../../ui/Input';
 import { v4 as uuidv4 } from 'uuid';
 import { toast } from 'sonner';
-import type { ReadonlyJSONValue } from '@rocicorp/zero';
 import {
   ResizableGroup,
   Panel,
@@ -325,32 +324,16 @@ const CanvasPanel = (): ReactElement => {
           ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
         };
 
-        if (originalCanvas.isCollaborative) {
-          // the source DB blob, opened with the source key, sealed with the new one.
-          await createCanvasWithBlocks(
-            z,
-            {
-              id: newCanvasId,
-              title: `${originalCanvas.title} (Copy)`,
-              visibility: originalCanvas.visibility,
-              ...location,
-            },
-            await readCanvasBlocks(originalCanvas.id, originalCanvas.content),
-          );
-        } else {
-          z.mutate(
-            mutators.canvas.create({
-              id: newCanvasId,
-              title: `${originalCanvas.title} (Copy)`,
-              content: originalCanvas.content as ReadonlyJSONValue,
-              visibility: originalCanvas.visibility,
-              ...location,
-              timestamp: Date.now(),
-              participantId: uuidv4(),
-              connectId: uuidv4(),
-            }),
-          );
-        }
+        await createCanvasWithBlocks(
+          z,
+          {
+            id: newCanvasId,
+            title: `${originalCanvas.title} (Copy)`,
+            visibility: originalCanvas.visibility,
+            ...location,
+          },
+          await readCanvasBlocks(originalCanvas.id, originalCanvas.content),
+        );
 
         toast.success('Success', {
           description: 'Canvas duplicated successfully.',

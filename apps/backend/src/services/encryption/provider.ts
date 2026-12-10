@@ -36,6 +36,11 @@ import type {
   GrantCanvasKeyToIngressInput,
   CanvasProxyGrant,
   ApplyCanvasMarkdownInput,
+  RenderCanvasInput,
+  SealCanvasVersionInput,
+  OpenCanvasVersionObjectInput,
+  OpenMigrationBackupObjectInput,
+  CanvasBlobEnvelope,
   BuildCanvasReplyInput,
   SealedCanvasReply,
   EncryptCanvasUpdateInput,
@@ -199,6 +204,22 @@ const provider: EncryptionProvider = {
 
   async applyCanvasMarkdown(_input: ApplyCanvasMarkdownInput): Promise<{ update: string }> {
     return unsupported('applyCanvasMarkdown');
+  },
+
+  async renderCanvas(_input: RenderCanvasInput): Promise<{ content: CanvasBlobEnvelope }> {
+    return unsupported('renderCanvas');
+  },
+
+  async sealCanvasVersion(_input: SealCanvasVersionInput): Promise<{ content: CanvasBlobEnvelope }> {
+    return unsupported('sealCanvasVersion');
+  },
+
+  async openCanvasVersionObject(_input: OpenCanvasVersionObjectInput): Promise<{ content: CanvasBlobEnvelope }> {
+    return unsupported('openCanvasVersionObject');
+  },
+
+  async openMigrationBackupObject(_input: OpenMigrationBackupObjectInput): Promise<Buffer> {
+    return unsupported('openMigrationBackupObject');
   },
 
   async encryptCanvasUpdate(_input: EncryptCanvasUpdateInput): Promise<EncryptCanvasUpdateResult> {

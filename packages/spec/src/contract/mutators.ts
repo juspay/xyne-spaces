@@ -64,7 +64,7 @@ const otherKeys = z.custom<Json>();
 /** A content blob (CanvasBlob in @xyne/shared/crypto/canvasBlob). */
 export const canvasBlobSchema = z.object({
   _enc: z.literal('v1'),
-  keyVersion: z.number(),
+  keyVersion: z.number().optional(),
   data: z.string(),
   stateHash: z.string().optional(),
   contentHash: z.string().optional(),

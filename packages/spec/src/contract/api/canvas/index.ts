@@ -2,6 +2,7 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { claw } from './claw/index.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
+import { canvasStoredContentSchema } from '../../mutators.js';
 
 // ─── Canvases (/canvas/...): dashboard login. ────────────────────────────────────────────
 // Opening a canvas (its socket ticket and key), a canvas's labels, @mention notifications, a canvas made from markdown, and a file uploaded
@@ -60,6 +61,30 @@ export const canvas = route('/canvas', {
     path: '/key',
     body: z.object({ docId: z.string().min(1) }),
     response: z.object({ canvasContentKey: z.string().nullable() }),
+  },
+  /**
+   * Saves a version of a canvas the caller can edit. A keyed canvas sends its `{ v: 2 }` blob (with
+   * `contentHash`), or nothing: the server seals the current content. An unkeyed one sends blocks and
+   * `contentHash`. `id` is the saved row: the existing one when the same content is already saved.
+   */
+  saveVersion: {
+    method: 'POST',
+    path: '/:canvasId/versions',
+    params: canvasId,
+    body: z.object({
+      id: z.string().min(1),
+      name: z.string().min(1).max(120),
+      content: canvasStoredContentSchema.optional(),
+      contentHash: z.string().min(1).optional(),
+    }),
+    response: z.object({ id: z.string() }),
+  },
+  /** A version's content, for a caller who can view the canvas: its blob, or blocks for an unkeyed canvas. */
+  versionContent: {
+    method: 'GET',
+    path: '/:canvasId/versions/:versionId/content',
+    params: z.object({ canvasId: z.string(), versionId: z.string() }),
+    response: z.object({ content: canvasStoredContentSchema }),
   },
   /** Label names used on the workspace's canvases (`query` filters; `offset`/`limit` page, limit max 100, default 50). */
   labelSuggestions: {
