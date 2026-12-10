@@ -175,6 +175,18 @@ export const CONFIG = {
   // Accepted interim gap: LLM calls carrying decrypted canvas text leave via LiteLLM/squid, not the gateway.
   litellmBaseUrl: (process.env["LITELLM_BASE_URL"] ?? "").replace(/\/+$/, ""),
   /**
+   * The deployment's ceiling on LLM endpoints (lib/llm-endpoints.ts); an org can only tighten it.
+   * CLAW_CUSTOM_LLM_ENDPOINTS: "admin-approval" lets an org admin approve a custom base URL;
+   * anything else (default) means only the built-in endpoints, and approved rows are ignored.
+   * CLAW_ALLOWED_LLM_PROVIDERS: comma-separated (claude, codex, copilot, openrouter, litellm);
+   * empty means every provider. "litellm" alone keeps every key and prompt on the platform gateway.
+   */
+  customLlmEndpoints: process.env["CLAW_CUSTOM_LLM_ENDPOINTS"]?.trim().toLowerCase() === "admin-approval" ? "admin-approval" as const : "off" as const,
+  allowedLlmProviders: (process.env["CLAW_ALLOWED_LLM_PROVIDERS"] ?? "")
+    .split(",")
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean),
+  /**
    * Flip the claw → claw-auth transport from per-chunk HTTP POSTs to a single
    * SSE stream. When on, run-stream.ts opens an SSE connection to claw's
    * /internal/run and dispatches frames into the same pendingStreams /
