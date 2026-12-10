@@ -14,6 +14,7 @@ import { ThemeProvider } from '@juspay/blend-design-system';
 import { reactNativeBridge } from '../../utils/reactNativeBridge';
 import { usePlatform } from '../../hooks/usePlatform';
 import { getPendingSdkSso, clearPendingSdkSso } from '../../utils/pendingSdkSso';
+import { linkDevicePath, takePendingLinkDevice } from '../../utils/pendingLinkDevice';
 
 /**
  * AuthScreen - Mobile-Responsive Login Page with Modern Design
@@ -335,6 +336,12 @@ const AuthScreen = (): ReactElement | null => {
         replace={true}
       />
     );
+  }
+
+  // Approving the desktop app - back to /link-device after sign-in
+  const pendingLinkDevice = isAuthenticated ? takePendingLinkDevice() : null;
+  if (pendingLinkDevice) {
+    return <Navigate to={linkDevicePath(pendingLinkDevice)} replace={true} />;
   }
 
   if (isAuthenticated) {

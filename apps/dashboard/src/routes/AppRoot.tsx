@@ -66,6 +66,8 @@ import DirectoryRedirect from '../components/Chat/DirectoryRedirect/DirectoryRed
 import { RecordingOverlay } from '../components/Recording/RecordingOverlay/RecordingOverlay';
 import { RecordingCameraBubble } from '../components/Recording/RecordingCameraBubble/RecordingCameraBubble';
 import { ScreenPickerHost } from '../components/ScreenPicker/ScreenPickerHost';
+import { ClawDesktopLinkHost } from '../components/ClawDesktopLink/ClawDesktopLinkHost';
+import { CLAW_LINK_DEVICE_PATH } from '../utils/pendingLinkDevice';
 import { useRecordingVersion } from '../hooks/useRecordingVersion';
 import { useWorkspacePageTools } from '../components/AIScreen/Workspace';
 import { stopRecordingForTeardown } from '../hooks/useRecordingStore';
@@ -149,6 +151,7 @@ const AgentsScreen = lazy(() => import('./AgentsScreen/AgentScreen'));
 // /ai/metrics (via AISectionLayout below) — kept even though the standalone
 // /claw-agents module that used to own them is gone.
 const ClawSettingsScreen = lazy(() => import('./ClawAgentsScreen/ClawSettingsScreen'));
+const ClawLinkDeviceScreen = lazy(() => import('./ClawLinkDeviceScreen/ClawLinkDeviceScreen'));
 const KnowledgeBaseV2Layout = lazy(() =>
   import('../components/knowledgeBaseV2/KnowledgeBaseV2Layout').then(m => ({
     default: m.KnowledgeBaseV2Layout,
@@ -1026,6 +1029,7 @@ const AppRoot = (): ReactElement => {
                         )}
                         <RecordingCameraBubble />
                         <ScreenPickerHost />
+                        {isElectronApp() && <ClawDesktopLinkHost />}
                         <GlobalUploadProgress />
                         <NotificationHandler />
                         <EphemeralFlowHost />
@@ -2266,6 +2270,12 @@ export const router = createBrowserRouter([
       {
         path: '/sdk-sso/authorize',
         element: <SdkSsoAuthorizeScreen />,
+      },
+      {
+        // The browser approving the desktop app (services/claw/clawDesktopLink.ts). Like the SDK
+        // page it is outside ProtectedRoute: it keeps ?request= through sign-in itself.
+        path: CLAW_LINK_DEVICE_PATH,
+        element: <ClawLinkDeviceScreen />,
       },
       {
         path: '/workspaces',

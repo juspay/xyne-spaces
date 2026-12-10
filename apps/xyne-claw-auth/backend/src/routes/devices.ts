@@ -4,7 +4,9 @@
  * produced (a WebAuthn credential or assertion, a device signature, Spaces' vouch for a first
  * passkey), unread.
  *
- *   POST /devices/challenge { purpose: "register" | "approve", devicePublicKey?, label? }
+ *   POST /devices/challenge { purpose: "register" | "approve" | "approve-link", devicePublicKey?, label?,
+ *        requestId?, code? }  approve-link: the browser approving a desktop app's link request with
+ *        the code the person typed; the data plane binds the challenge to the request's key
  *   POST /devices/register  { challenge, credential, name?, spacesVouch? | deviceSignature? }
  *   POST /devices/approve   { challenge, assertion }  → { deviceId, expiresAt }
  *   POST /devices/list      → { passkeys, devices, delegations }
@@ -16,6 +18,11 @@
  *   POST /devices/connection-delegations      → the user's connection grants
  *   POST /devices/revoke-connection-delegation { server, feature, deviceSignature? } (removing a
  *        grant needs no signature)
+ *   POST /devices/link-request { devicePublicKey, label, platform, selfSignature } → { requestId, code, expiresAt }
+ *        the desktop app (no passkey there) asks to be approved from the browser
+ *   POST /devices/link-get     { requestId }                 → { label, platform, createdAt, expiresAt }
+ *   POST /devices/link-redeem  { requestId, selfSignature }  → { status: "pending" } | { status: "approved", deviceId, expiresAt }
+ *        selfSignature: `<base64url(payload)>.<base64url(r || s)>` with the new device's key
  *
  * Spaces calls revoke { all: true } for the user on logout and deactivation. Before a register
  * challenge, claw-auth binds the user's Claw id to them in Spaces (on their own session), so
@@ -41,7 +48,13 @@ const router: Router = Router();
 const str = z.string().optional();
 const b64 = z.base64url();
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
-  challenge: z.object({ purpose: z.enum(["register", "approve"]), devicePublicKey: b64.optional(), label: str }),
+  challenge: z.object({
+    purpose: z.enum(["register", "approve", "approve-link"]),
+    devicePublicKey: b64.optional(),
+    label: str,
+    requestId: str,
+    code: str,
+  }),
   register: z.object({
     challenge: b64,
     credential: z.object({ id: b64, clientDataJSON: b64, attestationObject: b64 }),
@@ -59,6 +72,9 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   "delegate-connection": z.object({ deviceSignature: z.string() }),
   "connection-delegations": z.object({}),
   "revoke-connection-delegation": z.object({ server: z.string().min(1).max(64), feature: z.enum(CONNECTION_FEATURES), deviceSignature: str }),
+  "link-request": z.object({ devicePublicKey: b64, label: z.string(), platform: z.string(), selfSignature: z.string() }),
+  "link-get": z.object({ requestId: z.string() }),
+  "link-redeem": z.object({ requestId: z.string(), selfSignature: z.string() }),
 };
 
 const ReasonCode = z.string().regex(/^[\w-]+$/);

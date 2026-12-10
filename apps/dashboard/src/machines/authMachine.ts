@@ -15,6 +15,11 @@ import { decryptionCache } from '@xyne/shared';
 import { resetGlobalEncryptionBootstrap } from '@xyne/shared/hooks';
 import { dropAllDatabases } from '@rocicorp/zero';
 import { getPendingSdkSso, takePendingSdkSso } from '../utils/pendingSdkSso';
+import {
+  getPendingLinkDevice,
+  linkDevicePath,
+  takePendingLinkDevice,
+} from '../utils/pendingLinkDevice';
 import { AUTH_ERROR_FALLBACK, getAuthErrorMessage } from '../utils/authErrorCopy';
 import { markOrgCreator } from '../utils/onboardingOrgCreator';
 import { clearDynamicHeaders } from '../services/clients/dynamicHeaders';
@@ -276,6 +281,11 @@ export const authMachine = createMachine(
               guard: 'hasPendingSdkSso',
             },
             {
+              // Approving the desktop app - back to /link-device after sign-in
+              target: 'redirectingToLinkDevice',
+              guard: 'hasPendingLinkDevice',
+            },
+            {
               // If pending invitation exists in localStorage, prioritize invitation flow
               // This overrides auto-login so user can see and accept the invitation
               target: 'redirectingToInvitation',
@@ -408,6 +418,13 @@ export const authMachine = createMachine(
           }
         },
       },
+      redirectingToLinkDevice: {
+        // Back to the page approving the desktop app (ClawLinkDeviceScreen), with its request id
+        entry: () => {
+          const requestId = takePendingLinkDevice();
+          if (requestId) window.location.href = linkDevicePath(requestId);
+        },
+      },
       redirectingToSdkSso: {
         // Entry action that redirects to SDK SSO authorize page
         entry: () => {
@@ -538,6 +555,11 @@ export const authMachine = createMachine(
               // SDK SSO flow - redirect to authorize page to complete device flow
               target: 'redirectingToSdkSso',
               guard: 'hasPendingSdkSso',
+            },
+            {
+              // Approving the desktop app - back to /link-device after sign-in
+              target: 'redirectingToLinkDevice',
+              guard: 'hasPendingLinkDevice',
             },
             {
               target: 'authenticated',
@@ -911,6 +933,7 @@ export const authMachine = createMachine(
       hasPendingSdkSso: () => {
         return !!getPendingSdkSso();
       },
+      hasPendingLinkDevice: () => !!getPendingLinkDevice(),
       isPendingAuthExpired: ({ event }) => {
         return (event as { error?: { code?: string } }).error?.code === 'PENDING_AUTH_EXPIRED';
       },

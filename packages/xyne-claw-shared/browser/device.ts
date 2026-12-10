@@ -18,8 +18,16 @@
  *            `<deviceId>.<base64url(payload)>.<base64url(r || s)>`, payload `{ v: 1, op, exp,
  *            nonce, … }`, checked by the data plane, so claw-auth can't act in the user's name.
  *
- * Always required: there is no unsigned path. Without an approved device (no WebAuthn, as in
- * Electron; the prompt cancelled) a run or history open fails with an HttpError.
+ * Always required: there is no unsigned path. Without an approved device (no WebAuthn; the
+ * prompt cancelled) a run or history open fails with an HttpError.
+ *
+ *   desktop  the desktop app (Electron) can't use the user's passkey, so it is approved from
+ *            the system browser: it makes its key and a link request (linkRequest, a code to
+ *            show), the user types that code in a signed-in browser and approves with their
+ *            passkey (approveLink, bound to the desktop's key from the request, never to one
+ *            the approving page names), and the desktop collects its device id (linkRedeem).
+ *            Both desktop calls carry a self-signature with the new key:
+ *            `<base64url(payload)>.<base64url(r || s)>`, payload `{ v: 1, op, user, exp, nonce, … }`.
  *
  * Approving needs `navigator.credentials` (a page); signing works anywhere, a worker too.
  */
@@ -37,7 +45,8 @@ const RECHECK_MS = 10 * 60 * 1000;
 
 type DeviceOp =
   | "challenge" | "register" | "approve" | "list" | "revoke" | "delegate"
-  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation";
+  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation"
+  | "link-request" | "link-get" | "link-redeem";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
 type User = { name: string; displayName?: string };
@@ -78,7 +87,20 @@ const ConnectionDelegationList = z
 /** A scheduled job to approve: its agent, id, and the exact task and context it will run with. */
 export type ScheduledJob = { agentId: string; jobId: string; task: string; context?: string; label?: string };
 
+/** A desktop's link request, from linkRequest: the new key waits here until the browser approves it. */
+const PendingLink = z.object({ requestId: z.string(), user: z.string(), privateKey: CryptoKeySchema, expiresAt: z.number() });
+const LinkRequested = z.object({ requestId: z.string(), code: z.string(), expiresAt: z.number() });
+/** What the approving browser is shown about a link request (never its code or key). */
+export const LinkInfo = z.object({ label: z.string(), platform: z.string(), createdAt: z.number(), expiresAt: z.number() });
+export type LinkInfo = z.infer<typeof LinkInfo>;
+const LinkRedeemed = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending") }),
+  z.object({ status: z.literal("approved"), deviceId: z.string(), expiresAt: z.number() }),
+]);
+export type LinkStatus = "pending" | "approved";
+
 const slot = keySlot("xyne-claw-device", StoredDevice);
+const linkSlot = keySlot("xyne-claw-device-link", PendingLink);
 let checkedAt = 0;
 let approving: Promise<void> | undefined;
 
@@ -170,6 +192,40 @@ async function registerPasskey(api: DeviceApi, user: User, vouch: SpacesVouch): 
   }, z.unknown()); // data plane checks the challenge, origin, rp id hash and the vouch, then saves the passkey
 }
 
+/** A new non-extractable P-256 device key and its raw public key (base64url), as the data plane keeps it. */
+async function newDeviceKey(): Promise<{ privateKey: CryptoKey; devicePublicKey: string }> {
+  // generate a new key using p256 curve alog 
+  // non-extractable (false): private key can only sign, never be read
+  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])) as CryptoKeyPair;
+  // export only the public half (raw 65-byte point) as text: server keeps it to verify this device's signatures
+  return { privateKey: pair.privateKey, devicePublicKey: b64url(await crypto.subtle.exportKey("raw", pair.publicKey)) };
+}
+
+/** Sign the challenge with the user's passkey (WebAuthn), then send it to `approve`. */
+async function assertAndApprove(api: DeviceApi, c: z.output<typeof Challenge>): Promise<z.output<typeof Approved>> {
+  const cred = (await navigator.credentials.get({
+    publicKey: {
+      challenge: unb64url(c.challenge),
+      rpId: location.hostname,
+      allowCredentials: c.credentialIds.map((id) => ({ type: "public-key" as const, id: unb64url(id) })),
+      userVerification: "required",
+      timeout: 120_000,
+    },
+  })) as PublicKeyCredential | null;
+  if (!cred) throw new HttpError(400, "passkey-cancelled");
+  const r = cred.response as AuthenticatorAssertionResponse;
+  // send the signed approval; the data plane checks it against the saved passkey and returns the device id and expiry (7 days)
+  return api("approve", {
+    challenge: c.challenge,
+    assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
+  }, Approved);
+}
+
+/** A cancelled prompt is NotAllowedError: the user said no. */
+function cancelled(err: unknown): unknown {
+  return err instanceof DOMException && err.name === "NotAllowedError" ? new HttpError(400, "passkey-cancelled") : err;
+}
+
 /** Whether this browser can use passkeys. Electron can't (no WebAuthn origin) until it has native device keys. */
 function hasPasskeys(): boolean {
   if (typeof PublicKeyCredential === "undefined" || typeof navigator === "undefined" || !navigator.credentials) return false;
@@ -182,7 +238,7 @@ function hasPasskeys(): boolean {
  * from a page, on a user action. Rejects with HttpError "passkeys-unsupported" or
  * "passkey-cancelled" when it can't.
  */
-function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = false): Promise<void> {
+function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = false, isDesktopApp = false): Promise<void> {
   approving ??= (async () => {
     // get the device record from the storage
     let kept = await stored();
@@ -199,14 +255,12 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
     }
     //  if device is valid for more than 1 more hour no need to get new device
     if (kept && kept.expiresAt - nowSeconds() > RENEW_BEFORE_SECONDS) return;
+    // the desktop app can't use the user's passkey: it is approved from the browser (linkRequest)
+    if (isDesktopApp) throw new HttpError(409, "device-link-required");
     // if device doesnt support passkey throw error .. claw doesnt work without passkey 
     if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
     try {
-      // generate a new key using p256 curve alog 
-      // non-extractable (false): private key can only sign, never be read
-      const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])) as CryptoKeyPair;
-      // export only the public half (raw 65-byte point) as text: server keeps it to verify this device's signatures
-      const devicePublicKey = b64url(await crypto.subtle.exportKey("raw", pair.publicKey));
+      const { privateKey, devicePublicKey } = await newDeviceKey();
       // ask server for an "approve" challenge tied to this public key (+ a label like "Chrome on macOS" for Settings)
       const ask = () => api("challenge", { purpose: "approve", devicePublicKey, label: label() }, Challenge);
       let c: z.output<typeof Challenge>;
@@ -221,30 +275,13 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
         c = await ask();
       }
       //  the user's passkey signs the challenge, which approves this device's public key
-      const cred = (await navigator.credentials.get({
-        publicKey: {
-          challenge: unb64url(c.challenge),
-          rpId: location.hostname,
-          allowCredentials: c.credentialIds.map((id) => ({ type: "public-key" as const, id: unb64url(id) })),
-          userVerification: "required",
-          timeout: 120_000,
-        },
-      })) as PublicKeyCredential | null;
-      if (!cred) throw new HttpError(400, "passkey-cancelled");
-      const r = cred.response as AuthenticatorAssertionResponse;
-      // send the signed approval; the data plane checks it against the saved passkey and returns the device id and expiry (7 days)
-      const out = await api("approve", {
-        challenge: c.challenge,
-        assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
-      }, Approved);
+      const out = await assertAndApprove(api, c);
       // save the device record: from now on the private key signs runs and history opens silently
-      await slot.put({ id: out.deviceId, privateKey: pair.privateKey, expiresAt: out.expiresAt });
+      await slot.put({ id: out.deviceId, privateKey, expiresAt: out.expiresAt });
       // just approved, so no need to ask the server about revoke for another 10 min
       checkedAt = Date.now();
     } catch (err) {
-      // A cancelled prompt is NotAllowedError: the user said no.
-      if (err instanceof DOMException && err.name === "NotAllowedError") throw new HttpError(400, "passkey-cancelled");
-      throw err;
+      throw cancelled(err);
     }
   })().finally(() => {
     approving = undefined;
@@ -252,16 +289,89 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
   return approving;
 }
 
+/** `<base64url(payload)>.<base64url(r || s)>` over `{ v: 1, op, user, exp, nonce, … }` with a key not yet approved. */
+async function selfSignature(privateKey: CryptoKey, payload: { op: string; user: string } & Record<string, unknown>): Promise<string> {
+  const body = enc.encode(JSON.stringify({ ...payload, v: 1, exp: nowSeconds() + SIGNATURE_SECONDS, nonce: randomB64url(18) }));
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, body);
+  return `${b64url(body)}.${b64url(sig)}`;
+}
+
+/**
+ * The desktop app asks to be approved from the browser: makes its device key (kept here until
+ * approved) and a link request for `user` (the Claw user id), named `device.label` ("Xyne
+ * desktop · macOS"). Show the code; the user types it in the browser.
+ */
+async function linkRequest(api: DeviceApi, user: string, device: { label: string; platform: string }): Promise<z.output<typeof LinkRequested>> {
+  const { privateKey, devicePublicKey } = await newDeviceKey();
+  const out = await api("link-request", {
+    devicePublicKey,
+    label: device.label,
+    platform: device.platform,
+    selfSignature: await selfSignature(privateKey, { op: "link-request", user }),
+  }, LinkRequested);
+  await linkSlot.put({ requestId: out.requestId, user, privateKey, expiresAt: out.expiresAt });
+  return out;
+}
+
+/**
+ * Whether the browser has approved link request `requestId` yet. Once it has, this desktop's
+ * device is kept as a normal approval is (currentDevice, run signatures). Rejects with HttpError
+ * "link-expired" / "link-not-found" when the request is gone (start a new one), or
+ * "link-not-requested" when this app didn't make it.
+ */
+async function linkRedeem(api: DeviceApi, requestId: string): Promise<LinkStatus> {
+  const pending = await linkSlot.get().catch(() => undefined);
+  if (!pending || pending.requestId !== requestId) throw new HttpError(404, "link-not-requested");
+  let out: z.output<typeof LinkRedeemed>;
+  try {
+    out = await api("link-redeem", {
+      requestId,
+      selfSignature: await selfSignature(pending.privateKey, { op: "link-redeem", user: pending.user, request: requestId }),
+    }, LinkRedeemed);
+  } catch (err) {
+    if (err instanceof HttpError && (err.status === 404 || err.status === 410)) await linkSlot.clear().catch(() => undefined);
+    throw err;
+  }
+  if (out.status === "pending") return "pending";
+  await slot.put({ id: out.deviceId, privateKey: pending.privateKey, expiresAt: out.expiresAt });
+  await linkSlot.clear().catch(() => undefined);
+  checkedAt = Date.now();
+  return "approved";
+}
+
+/**
+ * Approve the desktop's link request `requestId` from this browser, with the code the person
+ * typed and their passkey. The passkey signs a challenge bound to the key in the request, so
+ * this page can't approve a key of its own. Rejects with HttpError "link-code-wrong",
+ * "link-expired", "passkey-cancelled", "no-passkey" (ensure first) or "passkeys-unsupported".
+ */
+async function approveLink(api: DeviceApi, requestId: string, code: string): Promise<void> {
+  if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
+  try {
+    const c = await api("challenge", { purpose: "approve-link", requestId, code }, Challenge);
+    await assertAndApprove(api, c);
+  } catch (err) {
+    throw cancelled(err);
+  }
+}
+
 /**
  * claw-auth's /devices at `baseUrl` (or a proxy of it); `vouch` asks Spaces for a first passkey.
  * `ensure` approves this browser (rejects when it can't); `list`, `revoke` and `delegate` back
- * Settings → Devices.
+ * Settings → Devices; `linkRequest` / `linkRedeem` (the desktop app) and `linkGet` /
+ * `approveLink` (the browser approving it) link a desktop app.
  */
 export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
   const api: DeviceApi = (op, body, schema) => fetchData(`${baseUrl}/${op}`, schema, body);
-  const ensure = (user: User, opts: { recheck?: boolean } = {}) => ensureDevice(api, user, vouch, opts.recheck);
+  /** In the desktop app (`isDesktopApp`) it never asks for a passkey: it rejects with HttpError "device-link-required". */
+  const ensure = (user: User, opts: { recheck?: boolean; isDesktopApp?: boolean } = {}) =>
+    ensureDevice(api, user, vouch, opts.recheck, opts.isDesktopApp);
   return {
     ensure,
+    linkRequest: (user: string, device: { label: string; platform: string }) => linkRequest(api, user, device),
+    linkGet: (requestId: string) => api("link-get", { requestId }, LinkInfo),
+    linkRedeem: (requestId: string) => linkRedeem(api, requestId),
+    approveLink: (requestId: string, code: string) => approveLink(api, requestId, code),
     list: () => api("list", {}, DeviceList),
     revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
       await api("revoke", target, z.unknown());

@@ -15,6 +15,10 @@ export const FAILURE_TEXT: Record<ClawApprovalFailure, { text: string; canRetry:
     text: "This app can't use passkeys yet. Open Ask AI in Chrome, Safari or Edge to use Claw.",
     canRetry: false,
   },
+  'desktop-link-cancelled': {
+    text: 'Approve this desktop app from your browser to send your message.',
+    canRetry: true,
+  },
   failed: {
     text: "Couldn't approve this browser. Try again.",
     canRetry: true,

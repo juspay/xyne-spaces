@@ -1,7 +1,8 @@
 /**
  * Claw device signatures for Ask AI (packages/xyne-claw-shared/browser/device.ts): this browser's
  * device key, approved with the user's passkey, signs each run. Approval needs the page
- * (WebAuthn); the stream worker signs.
+ * (WebAuthn); the stream worker signs. The desktop app has no passkey: it is approved from the
+ * system browser (clawDesktopLink.ts).
  */
 import axios from 'axios';
 import {
@@ -15,12 +16,15 @@ import {
   type ConnectionFeature,
   type ConnectionOwner,
   type DeviceList,
+  type LinkInfo,
   type ToolCall,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { apiInstance } from '../clients/apiClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
-import { CLAW_API_BASE } from './clawRequest';
+import { isElectronApp } from '../../utils/electronApp';
+import { CLAW_API_BASE, clawApiRequest } from './clawRequest';
+import { linkClawDesktop } from './clawDesktopLink';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
 async function spacesVouch(challenge: string): Promise<string> {
@@ -61,13 +65,52 @@ export type ClawApprovalFailure =
   | 'passkey-cancelled'
   | 'sign-in-again'
   | 'passkeys-unsupported'
+  | 'desktop-link-cancelled'
   | 'failed';
 
 const APPROVAL_FAILURES: readonly ClawApprovalFailure[] = [
   'passkey-cancelled',
   'sign-in-again',
   'passkeys-unsupported',
+  'desktop-link-cancelled',
 ];
+
+const linkRequired = (err: unknown): boolean =>
+  err instanceof HttpError && err.reason === 'device-link-required';
+
+/** The signed-in person's Claw user id, which the desktop's link request is signed for. */
+async function clawUserId(): Promise<string> {
+  const spacesUserId = authActor.getSnapshot().context.user?.id;
+  const me = await clawApiRequest<{ userId: string }>('/users/me', {
+    ...(spacesUserId ? { userId: spacesUserId } : {}),
+  });
+  return me.userId;
+}
+
+/**
+ * In the desktop app: show the code and wait until the person approves this app from their
+ * browser. Rejects with HttpError "desktop-link-cancelled" when they cancel.
+ */
+async function linkThisDesktop(): Promise<void> {
+  const approved = await linkClawDesktop({
+    request: async device => devices.linkRequest(await clawUserId(), device),
+    redeem: requestId => devices.linkRedeem(requestId),
+  });
+  if (!approved) throw new HttpError(400, 'desktop-link-cancelled');
+}
+
+/** `ensure`, approving from the browser when this is the desktop app. */
+async function ensureDevice(
+  user: ClawPasskeyUser,
+  opts: { recheck?: boolean } = {},
+): Promise<void> {
+  try {
+    await devices.ensure(passkeyUser(user), { ...opts, isDesktopApp: isElectronApp() });
+  } catch (err) {
+    if (!linkRequired(err)) throw err;
+    await linkThisDesktop();
+  }
+}
 
 /**
  * Approve this browser now, from a click (the passkey prompt needs one). Resolves to null once
@@ -78,7 +121,7 @@ export async function approveClawDevice(
 ): Promise<ClawApprovalFailure | null> {
   try {
     // Recheck: Claw has just refused this browser, so what it remembers may be out of date.
-    await devices.ensure(passkeyUser(user), { recheck: true });
+    await ensureDevice(user, { recheck: true });
     return null;
   } catch (err) {
     const reason = err instanceof HttpError ? err.reason : '';
@@ -128,6 +171,7 @@ const SIGNING_FAILURE_TEXT: Record<ClawApprovalFailure, string> = {
     'Setting up your first passkey needs a recent sign-in. Sign out and back in to Spaces, then try again.',
   'passkeys-unsupported':
     "This app can't use passkeys yet. Open Spaces in Chrome, Safari or Edge to approve this.",
+  'desktop-link-cancelled': 'Approve this desktop app from your browser to continue.',
   failed: "Couldn't approve this browser. Try again.",
 };
 /* eslint-enable @typescript-eslint/naming-convention */
@@ -217,6 +261,8 @@ export async function setClawConnectionDelegation(
     return;
   }
   try {
+    // Approve first (from the browser, in the desktop app), then sign the grant.
+    await ensureDevice(user);
     await devices.delegateConnection(passkeyUser(user), grant);
   } catch (err) {
     const reason = err instanceof HttpError ? err.reason : '';
@@ -241,3 +287,31 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
 export function clawProofErrorText(reason: unknown): string | null {
   return typeof reason === 'string' ? (PROOF_ERROR_TEXT[reason.trim()] ?? null) : null;
 }
+
+/** The desktop app's link request, as the approving browser shows it (never its code or key). */
+export type ClawLinkRequest = LinkInfo;
+
+/** The link request `requestId` (from the desktop app), for the page that approves it. */
+export function getClawLinkRequest(requestId: string): Promise<ClawLinkRequest> {
+  return devices.linkGet(requestId);
+}
+
+/** Whether this browser has an approved device yet (the approving page asks for it first). */
+export async function isThisBrowserApproved(): Promise<boolean> {
+  return (await currentDevice()) !== undefined;
+}
+
+/** Approve this browser with the passkey (registering a first one), from a click. */
+export function approveThisBrowser(user: ClawPasskeyUser): Promise<void> {
+  return devices.ensure(passkeyUser(user));
+}
+
+/**
+ * Approve the desktop app's link request with the code the person typed and their passkey, from
+ * a click. Rejects with HttpError ("link-code-wrong", "link-expired", "passkey-cancelled"…).
+ */
+export function approveClawDesktopLink(requestId: string, code: string): Promise<void> {
+  return devices.approveLink(requestId, code);
+}
+
+export { HttpError };

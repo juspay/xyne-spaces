@@ -88,6 +88,29 @@ describe("devices router callers", () => {
     expect((await call("delegate-connection", {}, user)).status).toBe(400);
   });
 
+  it("relays a desktop link (request, get, redeem) and an approve-link challenge for the session's user only", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    const scope = { orgId: "org-1", userId: "user-1" };
+    const request = { devicePublicKey: "AAAA", label: "Xyne desktop · macOS", platform: "macOS", selfSignature: "p.s" };
+    expect((await call("link-request", { ...request, user: "victim" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("link-request", scope, request);
+    expect((await call("link-get", { requestId: "r1" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("link-get", scope, { requestId: "r1" });
+    expect((await call("link-redeem", { requestId: "r1", selfSignature: "p.s" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("link-redeem", scope, { requestId: "r1", selfSignature: "p.s" });
+    expect((await call("challenge", { purpose: "approve-link", requestId: "r1", code: "ABCD-EFGH" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("challenge", scope, { purpose: "approve-link", requestId: "r1", code: "ABCD-EFGH" });
+    expect((await call("link-request", { ...request, selfSignature: undefined }, user)).status).toBe(400);
+    expect((await call("link-redeem", { requestId: "r1" }, user)).status).toBe(400);
+    mocks.deviceCall.mockClear();
+    for (const via of ["delegation", "run-token"] as const) {
+      for (const op of ["link-request", "link-get", "link-redeem"]) {
+        expect((await call(op, { requestId: "r1" }, { userId: "user-1", via })).status, `${via} ${op}`).toBe(403);
+      }
+    }
+    expect(mocks.deviceCall).not.toHaveBeenCalled();
+  });
+
   it("refuses a request that names no verified user, whatever its headers say", async () => {
     expect((await call("list", {}, undefined)).status).toBe(401);
     expect(mocks.deviceCall).not.toHaveBeenCalled();

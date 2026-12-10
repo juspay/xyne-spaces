@@ -26,6 +26,10 @@ import { ClawPill } from './ClawPill';
 import { ClawPeekBubble } from './ClawPeekBubble';
 import { ClawChat } from './ClawChat/ClawChat';
 import { xyneAIStreamManager } from '../../services/XyneAI';
+import {
+  ClawDesktopLinkHost,
+  useClawDesktopLinkState,
+} from '../ClawDesktopLink/ClawDesktopLinkHost';
 import './claw.css';
 
 function ClawThinkingProbe({ onChange }: { onChange: (thinking: boolean) => void }): null {
@@ -161,6 +165,12 @@ export function ClawOverlay(): React.ReactElement {
     bridge.focus();
     setIsOpen(true);
   }, [bridge]);
+
+  // An approval started in this window (the desktop link): open the panel so its code shows here.
+  const desktopLinkStep = useClawDesktopLinkState().step;
+  useEffect(() => {
+    if (desktopLinkStep !== 'idle' && !isOpenRef.current) handleOpen();
+  }, [desktopLinkStep, handleOpen]);
 
   const handleClose = useCallback(() => {
     cancelResize();
@@ -376,6 +386,7 @@ export function ClawOverlay(): React.ReactElement {
                   </motion.div>
                 )}
               </AnimatePresence>
+              {isOpen && <ClawDesktopLinkHost inline />}
             </div>
           </motion.div>
         </div>

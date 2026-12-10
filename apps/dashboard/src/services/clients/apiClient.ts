@@ -100,10 +100,11 @@ apiConfig.interceptors.request.use(
       config.headers['x-request-id'] = requestId;
 
       // X-Workspace-Id for multi-workspace. Main routes are /:workspaceId/...; standalone
-      // /newWindow/* windows carry it as a query param (then fall back to lastActiveWorkspaceId).
+      // /newWindow/* windows carry it as a query param (then fall back to lastActiveWorkspaceId), and
+      // /link-device (approving the desktop app) uses lastActiveWorkspaceId.
       const firstPathSegment = window.location.pathname.match(/^\/([^/]+)/)?.[1];
       let workspaceId: string | undefined = firstPathSegment;
-      if (firstPathSegment === 'newWindow') {
+      if (firstPathSegment === 'newWindow' || firstPathSegment === 'link-device') {
         const search = new URLSearchParams(window.location.search);
         const userEmail = logger.emailId || localStorage.getItem('user_email');
         workspaceId =
