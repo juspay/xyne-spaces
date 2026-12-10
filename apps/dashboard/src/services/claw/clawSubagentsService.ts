@@ -72,3 +72,24 @@ export const removeClawSubagentShare = async (
     { method: 'DELETE', userId },
   );
 };
+
+export interface SubagentTemplate {
+  id: string;
+  title: string;
+  summary: string;
+  defaultName: string;
+}
+
+export const listClawSubagentTemplates = (userId: string): Promise<SubagentTemplate[]> =>
+  clawApiRequest<SubagentTemplate[]>('/subagents/templates', { userId });
+
+export const cloneClawSubagentTemplate = (
+  id: string,
+  name: string,
+  userId: string,
+): Promise<SubagentDef> =>
+  clawApiRequest<SubagentDef>(`/subagents/templates/${encodeURIComponent(id)}/clone`, {
+    method: 'POST',
+    userId,
+    body: JSON.stringify({ name }),
+  });

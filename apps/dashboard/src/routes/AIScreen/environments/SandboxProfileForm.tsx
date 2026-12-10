@@ -1054,7 +1054,7 @@ export function SandboxProfileFormPage(): ReactElement {
     void navigate(
       returnTo?.startsWith('/') && !returnTo.startsWith('//')
         ? returnTo
-        : `${workspaceId ? `/${workspaceId}` : ''}/ai/environments`,
+        : `${workspaceId ? `/${workspaceId}` : ''}/ai/admin?tab=sandbox`,
     );
 
   const profile = key ? profileList?.profiles.find(candidate => candidate.key === key) : undefined;

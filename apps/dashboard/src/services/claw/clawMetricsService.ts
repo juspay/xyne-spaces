@@ -4,8 +4,11 @@ import type {
   AdminOrgScope,
   AgentMetrics,
   ClawMetricsDays,
+  DrillKind,
   GlobalMetrics,
   ImprovementCandidate,
+  MetricSessionsPage,
+  MetricsSummary,
 } from './clawMetricsTypes';
 
 const USER_ID_HEADER = 'x-user-id';
@@ -36,6 +39,46 @@ export function fetchAgentMetrics(
     `/api/v1/metrics/agent/${encodeURIComponent(slug)}?${metricsParams(days, orgScope)}`,
     { headers: { [USER_ID_HEADER]: userId } },
   );
+}
+
+/** Same filters as the page: window, org scope and (optionally) one agent. */
+const scopedParams = (
+  days: ClawMetricsDays,
+  orgScope: AdminOrgScope,
+  agentSlug: string | undefined,
+): URLSearchParams => {
+  const params = new URLSearchParams(metricsParams(days, orgScope));
+  if (agentSlug) params.append('agentSlug', agentSlug);
+  return params;
+};
+
+export function fetchMetricsSummary(
+  userId: string,
+  days: ClawMetricsDays,
+  orgScope: AdminOrgScope,
+  agentSlug?: string,
+): Promise<MetricsSummary> {
+  return clawRequest(`/api/v1/metrics/summary?${scopedParams(days, orgScope, agentSlug)}`, {
+    headers: { [USER_ID_HEADER]: userId },
+  });
+}
+
+export function fetchMetricSessions(
+  userId: string,
+  kind: DrillKind,
+  days: ClawMetricsDays,
+  orgScope: AdminOrgScope,
+  agentSlug: string | undefined,
+  cursor: string | undefined,
+): Promise<MetricSessionsPage> {
+  const params = scopedParams(days, orgScope, agentSlug);
+  params.set('kind', kind);
+  params.set('limit', '25');
+  if (cursor) params.set('cursor', cursor);
+  else params.set('count', '1');
+  return clawRequest(`/api/v1/metrics/sessions?${params}`, {
+    headers: { [USER_ID_HEADER]: userId },
+  });
 }
 
 export async function fetchAgentImprovements(

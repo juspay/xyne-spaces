@@ -454,7 +454,10 @@ export default function SdlcScreen(): ReactElement {
     null,
   );
   const [deriveTypeId, setDeriveTypeId] = useState<string | null>(null);
-  const [hubDialog, setHubDialog] = useState<'create' | 'manage' | null>(null);
+  // Environments' Add repository lands here with the hub's repository dialog open.
+  const [hubDialog, setHubDialog] = useState<'create' | 'manage' | null>(() =>
+    (location.state as { addRepository?: boolean } | null)?.addRepository ? 'manage' : null,
+  );
   const showArchivedKnowledge = useUserPreference('sdlcShowArchivedKnowledge');
   const setShowArchivedKnowledge = (show: boolean): void =>
     setUserPreference('sdlcShowArchivedKnowledge', show);
