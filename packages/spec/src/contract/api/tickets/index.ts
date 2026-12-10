@@ -1,6 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
-import { claw, ticketCreateBody, ticketUpdateBody } from './claw/index.js';
+import { claw, ticketCreateAnswer, ticketCreateBody, ticketUpdateBody } from './claw/index.js';
 import { emails } from './emails/index.js';
 
 /**
@@ -21,7 +21,7 @@ export const tickets = route('/tickets', {
     path: '',
     body: ticketCreateBody,
     sourceToDerived: { description: {} },
-    response: z.record(z.string(), z.unknown()),
+    response: ticketCreateAnswer,
   },
   /** A ticket's update (TicketController.applyTicketUpdate): the names of the fields it changed. */
   update: {

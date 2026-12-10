@@ -124,6 +124,13 @@ const oneOrMany = z
   .transform((value) => (Array.isArray(value) ? value : [value]));
 
 /**
+ * The created ticket, passed through whole. Its `description` is the request's own, echoed back:
+ * sealed (UnreadableString), so the response marks it; the framework opens it and the answer step
+ * re-encrypts it for the caller.
+ */
+export const ticketCreateAnswer = z.object({ description: unreadableString() }).catchall(z.unknown());
+
+/**
  * A ticket create's body, JSON or multipart (`files`; there `fileMetadata`, `dynamicFields` and
  * `entityLinkContext` are JSON strings): the dashboard's POST /tickets and Claw's POST
  * /tickets/claw. `description` is encrypted (tickets.description is encrypted at rest); no facts,
@@ -192,7 +199,7 @@ export const claw = route('/claw', {
     path: '',
     body: ticketCreateBody,
     sourceToDerived: { description: {} },
-    response: z.record(z.string(), z.unknown()),
+    response: ticketCreateAnswer,
   },
   /** Kanban counts for the active view, filters and grouping; a desk view names its channel. */
   kanbanCounts: {
