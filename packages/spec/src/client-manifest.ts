@@ -1,6 +1,6 @@
-// The client manifest, computed from the contracts: per client, one rule per route or mutator
-// whose body has an unreadableString() field, listing the body fields sent as plaintext. A client
-// encrypts every field of such a body the rule does not list. Nothing here is written by hand: a
+// The client manifest, computed from the contracts: per client, one rule per mutator and per route
+// with a body, listing the body fields sent as plaintext: every field that is not
+// unreadableString(). A client encrypts every field of the body the rule does not list. Nothing here is written by hand: a
 // rule changes when its contract does.
 //
 // A RESPONSE rule is the same for a route's JSON answer: the paths of its strings that are not
@@ -38,8 +38,11 @@ const MANIFEST_OF_LOGIN: Partial<Record<RouteAuth, ClientManifestTag>> = {
   'slack-app': 'apps',
 };
 
-/** A route whose answer gets no RESPONSE rule, and why: its answer is handled as without rules. */
-export type ClientManifestGap = { tag: ClientManifestTag; route: string; why: string };
+/**
+ * A route that gets no rule of one type, and why. Without a REQUEST rule the client encrypts
+ * every string of the body; without a RESPONSE rule the answer is handled as without rules.
+ */
+export type ClientManifestGap = { tag: ClientManifestTag; rule: 'REQUEST' | 'RESPONSE'; route: string; why: string };
 
 function plaintextFields(contract: RequestContract): string[] {
   return Object.keys(contract.schema.shape).filter((field) => !contract.unreadableFields.includes(field));
@@ -198,10 +201,19 @@ function build(): { rules: Record<ClientManifestTag, ClientManifestRule[]>; gaps
       if (request) throw new Error(`[client-manifest] ${contract.key} has an unreadable body field and the login "${login}": no client manifest covers it`);
       continue;
     }
-    if (request) rules[tag].push({ type: 'REQUEST', value: contract.key, plaintextFields: plaintextFields(request) });
+    if (contract.body !== undefined) {
+      // The top-level fields of the body: an object's (also when refined). Any other body has none to list.
+      const shape = (contract.body as { shape?: unknown }).shape;
+      if (shape && typeof shape === 'object') {
+        const unreadable = request?.unreadableFields ?? [];
+        rules[tag].push({ type: 'REQUEST', value: contract.key, plaintextFields: Object.keys(shape).filter((field) => !unreadable.includes(field)) });
+      } else {
+        gaps.push({ tag, rule: 'REQUEST', route: contract.key, why: 'the body is not an object with named fields' });
+      }
+    }
     if (!answersJson(contract.response)) continue;
     const answer = answerPlaintext(contract.response);
-    if ('why' in answer) gaps.push({ tag, route: contract.key, why: answer.why });
+    if ('why' in answer) gaps.push({ tag, rule: 'RESPONSE', route: contract.key, why: answer.why });
     else rules[tag].push({ type: 'RESPONSE', value: contract.key, plaintextFields: answer.paths });
   }
   for (const answer of Object.values(GATEWAY_ANSWERS)) {
@@ -221,7 +233,7 @@ export function clientManifestRules(): Record<ClientManifestTag, ClientManifestR
   return build().rules;
 }
 
-/** The routes whose answer has no RESPONSE rule because paths cannot describe it. */
+/** The routes that get no REQUEST or no RESPONSE rule, and why. */
 export function clientManifestGaps(): ClientManifestGap[] {
   return build().gaps;
 }

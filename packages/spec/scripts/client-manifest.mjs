@@ -4,8 +4,8 @@
 //   { "<tag>": { "sha256": "<hash of the rules>", "rules": [ {type, value, plaintextFields}, ... ] } }
 //
 //   node scripts/client-manifest.mjs                    print it
-//   node scripts/client-manifest.mjs --gaps             list the routes whose answer has no RESPONSE
-//                                                       rule, and why (JSON)
+//   node scripts/client-manifest.mjs --gaps             list the routes that get no REQUEST or no
+//                                                       RESPONSE rule, and why (JSON)
 //   node scripts/client-manifest.mjs --diff <file>      compare with a manifest written by hand
 //                                                       ({ "<tag>": [rules] }); exit 1 when they differ
 //

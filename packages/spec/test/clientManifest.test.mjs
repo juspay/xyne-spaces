@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { api, clientManifestGaps, clientManifestRules, formatClientManifestRule, mutatorContracts, routeContracts, unreadableResponsePaths } from '../dist/index.js';
+import { api, auth, clientManifestGaps, clientManifestRules, formatClientManifestRule, mutatorContracts, requestContractOf, routeContracts, unreadableResponsePaths } from '../dist/index.js';
 
 test('every mutator has its rule, and an unreadable field is never listed as plaintext', () => {
   const { default: rules } = clientManifestRules();
@@ -52,12 +52,33 @@ test('an answer gets a RESPONSE rule listing its plaintext strings, never an unr
   assert.ok(rules.length > 0 && unreadable > 0);
 });
 
-test('an answer paths cannot describe has no RESPONSE rule, and says why', () => {
+test('a route a rule cannot describe has none of that type, and says why', () => {
   const rules = clientManifestRules();
   const gaps = clientManifestGaps();
-  assert.ok(gaps.length > 0);
+  assert.ok(gaps.some((gap) => gap.rule === 'RESPONSE'));
   for (const gap of gaps) {
     assert.ok(gap.why.length > 0, gap.route);
-    assert.ok(!rules[gap.tag].some((rule) => rule.type === 'RESPONSE' && rule.value === gap.route), gap.route);
+    assert.ok(!rules[gap.tag].some((rule) => rule.type === gap.rule && rule.value === gap.route), gap.route);
   }
+});
+
+test('every route with a body has its REQUEST rule: all of its fields but the unreadable ones', () => {
+  const rules = clientManifestRules();
+  const gaps = clientManifestGaps();
+  const requests = new Map(Object.values(rules).flat().filter((rule) => rule.type === 'REQUEST').map((rule) => [rule.value, rule]));
+  let checked = 0;
+  for (const contract of routeContracts(api)) {
+    const login = auth.of(contract);
+    if (contract.body === undefined || !['session', 'app', 'slack-app'].includes(login)) continue;
+    const rule = requests.get(contract.key);
+    if (!rule) {
+      assert.ok(gaps.some((gap) => gap.rule === 'REQUEST' && gap.route === contract.key), `${contract.key} has neither a rule nor a reason`);
+      continue;
+    }
+    const unreadable = requestContractOf(contract)?.unreadableFields ?? [];
+    assert.deepEqual([...rule.plaintextFields, ...unreadable].sort(), Object.keys(contract.body.shape).sort(), contract.key);
+    checked += 1;
+  }
+  assert.ok(checked > 100);
+  assert.deepEqual(requests.get('POST /tickets').plaintextFields.includes('description'), false, 'an unreadable field stays out');
 });
