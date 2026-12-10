@@ -27,6 +27,7 @@
     "typecheck": "tsc --noEmit",
     "prepare": "pnpm run build",
     "check:boundaries": "node scripts/check-boundaries.mjs",
+    "client-manifest": "node scripts/client-manifest.mjs",
     "test": "pnpm run build && node --test \"test/*.test.mjs\""
   },
   "devDependencies": {

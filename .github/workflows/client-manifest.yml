@@ -1,0 +1,125 @@
+name: Client manifest
+
+# The client manifest (which body fields a client sends as plaintext, per route and mutator) is
+# computed from the contracts in packages/spec: nobody writes it by hand.
+#
+# - Pull request touching packages/spec: computes it and shows its size and hashes in the job
+#   summary; the full manifest is the job's artifact. Sends nothing.
+# - Push to main touching packages/spec: computes it and sends it, whole, to the approval
+#   service as a proposal for the pushed commit. The service compares it with what it holds:
+#   an unchanged manifest (same hash) is no proposal.
+#
+# SETUP (one-time, repo admin): set the repository variable CLIENT_MANIFEST_APPROVALS_URL to the
+# approval service's base URL. Without it the push job computes the manifest and sends nothing.
+# No secret is stored: the job signs in with its GitHub OIDC token (audience
+# "client-manifest-approvals"), which the service checks for this repository and refs/heads/main.
+on:
+  pull_request:
+    paths:
+      - packages/spec/**
+      - .github/workflows/client-manifest.yml
+  push:
+    branches:
+      - main
+    paths:
+      - packages/spec/**
+
+permissions: {}
+
+# Proposals reach the service in the order of the pushes.
+concurrency:
+  group: client-manifest-${{ github.event_name == 'push' && 'main' || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+env:
+  NODE_VERSION: "22.23.4"
+  PNPM_FLAGS: "--frozen-lockfile --prod=false"
+
+jobs:
+  generate:
+    name: Generate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      # --ignore-scripts: the package's `prepare` would build it; the next step does, visibly.
+      - name: Install
+        run: pnpm install ${{ env.PNPM_FLAGS }} --ignore-scripts --filter @xyne/spec
+
+      - name: Build the contracts
+        run: pnpm --filter @xyne/spec run build
+
+      - name: Generate the manifest
+        run: |
+          set -euo pipefail
+          node packages/spec/scripts/client-manifest.mjs > client-manifest.json
+          node packages/spec/scripts/client-manifest.mjs --gaps > client-manifest-gaps.json
+          {
+            echo "### Client manifest"
+            echo ""
+            echo "| tag | REQUEST | MUTATOR | RESPONSE | sha256 |"
+            echo "| --- | --- | --- | --- | --- |"
+            jq -r 'to_entries[] | .value.rules as $r | "| \(.key) | \([$r[] | select(.type == "REQUEST")] | length) | \([$r[] | select(.type == "MUTATOR")] | length) | \([$r[] | select(.type == "RESPONSE")] | length) | `\(.value.sha256)` |"' client-manifest.json
+            echo ""
+            echo "Routes without a rule: $(jq '[.[] | select(.rule == "REQUEST")] | length' client-manifest-gaps.json) REQUEST, $(jq '[.[] | select(.rule == "RESPONSE")] | length' client-manifest-gaps.json) RESPONSE. See client-manifest-gaps.json in the artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: client-manifest
+          path: |
+            client-manifest.json
+            client-manifest-gaps.json
+          if-no-files-found: error
+
+  propose:
+    name: Send for approval
+    if: github.event_name == 'push'
+    needs: generate
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: client-manifest
+
+      - name: Send the proposal
+        env:
+          APPROVALS_URL: ${{ vars.CLIENT_MANIFEST_APPROVALS_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPROVALS_URL:-}" ]; then
+            echo "::warning::CLIENT_MANIFEST_APPROVALS_URL is not set: the manifest for ${GITHUB_SHA} was generated and not sent. See the setup note at the top of this workflow."
+            exit 0
+          fi
+
+          token="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=client-manifest-approvals" | jq -r .value)"
+
+          jq -n --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF" \
+            --slurpfile manifest client-manifest.json \
+            '{commit: $commit, repository: $repository, ref: $ref, tags: $manifest[0]}' > proposal.json
+
+          # The service takes a commit once: a re-run sends the same proposal and changes nothing.
+          curl -fsS --retry 3 --retry-all-errors -X POST "${APPROVALS_URL%/}/proposals" \
+            -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" \
+            --data-binary @proposal.json > answer.json
+          {
+            echo "### Sent for approval"
+            echo ""
+            echo '```json'
+            jq . answer.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
