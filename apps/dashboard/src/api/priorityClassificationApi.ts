@@ -18,6 +18,6 @@ export const priorityClassificationApi = {
   },
 
   updateConfig: async (channelId: string, payload: SavePriorityConfigPayload): Promise<void> => {
-    await apiInstance.put(`/channels/${channelId}/priority-classification/config`, payload);
+    await apiInstance.post(`/channels/${channelId}/priority-classification/config`, payload);
   },
 };

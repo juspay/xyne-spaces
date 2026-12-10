@@ -59,7 +59,7 @@ export const conversationLabels = route('/conversation-labels', {
     response: labelsOk(labelImpact),
   },
   delete: {
-    method: 'DELETE',
+    method: 'POST',
     path: '/:labelId',
     params: z.object({ labelId: z.string().min(1) }),
     response: labelsOk(labelDeleteResult),

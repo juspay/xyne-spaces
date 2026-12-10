@@ -409,8 +409,8 @@ const DeskLabelRuleStatusSchema = z.object({
   status: z.enum([AutomationStatus.ACTIVE, AutomationStatus.DISABLED]),
 });
 
-// PATCH /desk-label-rules/:id — owner disable/activate without AUTOMATIONS admin
-/** PATCH /automations/desk-label-rules/:id */
+// POST /desk-label-rules/:id — owner disable/activate without AUTOMATIONS admin
+/** POST /automations/desk-label-rules/:id */
 export const setDeskLabelRuleStatus = controller(api.automations.setDeskLabelRuleStatus, async (input, reply) => {
     reply.header('Cache-Control', 'no-store, max-age=0');
   try {

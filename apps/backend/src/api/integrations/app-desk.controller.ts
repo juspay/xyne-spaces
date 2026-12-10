@@ -365,7 +365,7 @@ async function assertLegacySingleAppDesk(channel: { id: string; type: string }):
   }
 }
 
-/** @deprecated Use DELETE /channels/:channelId/apps/:installedAppId — see note above. */
+/** @deprecated Use POST /channels/:channelId/apps/:installedAppId — see note above. */
 export const disconnectAppDesk = controller(api.integrations.appDesk.disconnect, async (input) => {
     try {
       const { channelId } = input.params;

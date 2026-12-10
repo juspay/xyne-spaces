@@ -7,7 +7,7 @@ import { emails } from './emails/index.js';
  * `/tickets`: tickets (`/claw` before `/:ticketId/...`). Key order is the mount order. The
  * dashboard's create and update carry `description` encrypted (tickets.description is encrypted at
  * rest): the client encrypts it under its transit key (manifest rules `POST /tickets` and
- * `PATCH /tickets/:ticketId`), the encryption service turns it into workspace-DEK ciphertext.
+ * `POST /tickets/:ticketId`), the encryption service turns it into workspace-DEK ciphertext.
  */
 export const tickets = route('/tickets', {
   claw,
@@ -25,7 +25,7 @@ export const tickets = route('/tickets', {
   },
   /** A ticket's update (TicketController.applyTicketUpdate): the names of the fields it changed. */
   update: {
-    method: 'PATCH',
+    method: 'POST',
     path: '/:ticketId',
     params: z.object({ ticketId: z.string().min(1) }),
     body: ticketUpdateBody,

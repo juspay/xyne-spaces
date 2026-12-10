@@ -26,7 +26,7 @@ export const tagsConfig = route('/:channelId/tags-config', {
   },
   /** Replaces the categories. Desk owner, channel admin or channel creator only. */
   update: {
-    method: 'PATCH',
+    method: 'POST',
     path: '',
     params: channelId,
     body: TagsConfigShapeSchema,

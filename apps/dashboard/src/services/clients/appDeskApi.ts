@@ -26,7 +26,7 @@ export async function disconnectChannelApp(
   channelId: string,
   installedAppId: string,
 ): Promise<void> {
-  await apiInstance.delete<{ success: true }>(
+  await apiInstance.post<{ success: true }>(
     `/integrations/app-desk/channels/${channelId}/apps/${installedAppId}`,
   );
 }

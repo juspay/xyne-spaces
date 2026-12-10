@@ -141,7 +141,7 @@ export class DeskTagsConfigController {
   });
 
   /**
-   * DELETE /api/tags/entity/desk-email/:emailId
+   * POST /api/tags/entity/desk-email/:emailId/remove
    * Removes a manually-added tag from a specific email.
    * ACL: user must be desk owner, channel creator, or channel admin.
    */

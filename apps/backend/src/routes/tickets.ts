@@ -29,7 +29,7 @@ router.post('/flow-run-export/pdf', flowRunExportController.exportPdf);
 router.get('/my-board-ids', ticketController.getMyTicketBoardIds);
 router.get('/board-fields', ticketController.getBoardTicketFields);
 
-// POST / (create) and PATCH /:ticketId (update) are typed routes (api/tickets/tickets.controller.ts).
+// POST / (create) and POST /:ticketId (update) are typed routes (api/tickets/tickets.controller.ts).
 router.post(
   '/:ticketId/flow-groups/:groupId/backlog',
   authorize('TICKETS', AccessType.WRITE),

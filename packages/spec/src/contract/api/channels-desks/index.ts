@@ -106,7 +106,7 @@ export const channelsDesks = route('/channels-desks', {
     response: successAnswer,
   },
   removeChannel: {
-    method: 'DELETE',
+    method: 'POST',
     path: '/:channelId/channels/:sourceChannelId',
     params: z.object({ channelId: z.string(), sourceChannelId: z.string() }),
     response: successAnswer,

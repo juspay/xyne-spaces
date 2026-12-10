@@ -6,7 +6,7 @@ import type {
   FormPersistenceAdapter,
 } from '../FormBuilder.types';
 
-// One request body for POST /forms and PUT /forms/:id, so create and update can never
+// One request body for POST /forms and POST /forms/:id, so create and update can never
 // diverge in how fields and options are shaped.
 const buildRequest = (data: FormBuilderData, ctx: FormBuilderRequestContext): CreateFormRequest => {
   const formDescription = data.formDescription.trim();

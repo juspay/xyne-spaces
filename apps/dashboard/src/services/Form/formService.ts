@@ -112,7 +112,7 @@ export class FormService {
 
   async updateForm(data: UpdateFormRequest): Promise<CreateFormResponse> {
     const { formId, ...updateData } = data;
-    const response = await apiInstance.put<CreateFormResponse>(`/forms/${formId}`, updateData);
+    const response = await apiInstance.post<CreateFormResponse>(`/forms/${formId}`, updateData);
     return response.data;
   }
 }
