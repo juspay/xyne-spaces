@@ -567,7 +567,6 @@ export class JiraMigrationPreviewService {
 
   // The fields of the ticket form mapped to a board, oldest first. Two plain reads (the mapping has no
   // relation to Form): FormContextMapping and FormFields ACLs scope both to the workspace.
-  // (Line comments: this file sits inside one block comment while it is disabled.)
   private async boardTicketFormFields(boardId: string): Promise<Array<{ id: string; fieldName: string; fieldType: string; isOptional: boolean }>> {
     const mapping = await db.formContextMapping.findFirst({
       where: { contextId: boardId, contextType: FormContextType.BOARD, entityType: FormEntityType.TICKET },
