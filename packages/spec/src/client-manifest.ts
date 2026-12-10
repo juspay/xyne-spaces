@@ -29,20 +29,13 @@ export type ClientManifestRule = {
 };
 
 /**
- * The client manifest of each login: the client that signs in that way is the one that calls the
- * route. `null`: no client with a manifest calls such a route. Every login is listed, so a new
- * one does not compile until it is given a manifest or `null` here.
+ * The logins whose client has a manifest, and which one. A route under any other login gets no
+ * rule. A login is added here when its client starts fetching a manifest.
  */
-const MANIFEST_OF_LOGIN: Record<RouteAuth, ClientManifestTag | null> = {
+const MANIFEST_OF_LOGIN: Partial<Record<RouteAuth, ClientManifestTag>> = {
   session: 'default',
   app: 'apps',
   'slack-app': 'apps',
-  s2s: null,
-  'transcription-agent': null,
-  'internal-service': null,
-  'sam-service': null,
-  'ysweet-token': null,
-  public: null,
 };
 
 /** A route whose answer gets no RESPONSE rule, and why: its answer is handled as without rules. */
@@ -200,7 +193,7 @@ function build(): { rules: Record<ClientManifestTag, ClientManifestRule[]>; gaps
   for (const contract of routeContracts(api)) {
     const request = requestContractOf(contract);
     const login = auth.of(contract);
-    const tag = login ? MANIFEST_OF_LOGIN[login] : null;
+    const tag = login && MANIFEST_OF_LOGIN[login];
     if (!tag) {
       if (request) throw new Error(`[client-manifest] ${contract.key} has an unreadable body field and the login "${login}": no client manifest covers it`);
       continue;
