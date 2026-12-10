@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const interact = vi.fn();
+const getClawMessage = vi.fn();
+vi.mock("xyne-claw-shared/mcp/spaces-api/messages", () => ({
+  getClawMessage: (...args: unknown[]) => getClawMessage(...args),
+  listClawMessages: vi.fn(),
+}));
 vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({
-  interact: (...args: unknown[]) => interact(...args),
   spacesFetch: vi.fn(),
   spacesFetchText: vi.fn(),
   spacesFetchBuffer: vi.fn(),
@@ -13,7 +16,7 @@ const { buildAttachedContextPayload, normalizeAttachedContext } = await import(
 );
 
 describe("context picked from the composer's @ menu", () => {
-  beforeEach(() => interact.mockReset());
+  beforeEach(() => getClawMessage.mockReset());
 
   it("accepts messages, people and shared files", () => {
     const { items, error } = normalizeAttachedContext([
@@ -26,9 +29,9 @@ describe("context picked from the composer's @ menu", () => {
   });
 
   it("inlines a picked message's text so the agent needs no lookup", async () => {
-    interact.mockResolvedValueOnce([
+    getClawMessage.mockResolvedValueOnce(
       { messageId: "m1", conversationId: "c1", senderId: "u9", content: "Barclays wants the demo moved", createdAt: "2026-10-07T10:00:00Z" },
-    ]);
+    );
     const res = await buildAttachedContextPayload([{ type: "message", id: "m1", title: "Prakhar: Barclays…", threadId: "c1" }]);
     expect(res.promptPrefix).toContain('Message "Prakhar: Barclays…" (id=m1)');
     expect(res.promptPrefix).toContain("Barclays wants the demo moved");
@@ -42,6 +45,6 @@ describe("context picked from the composer's @ menu", () => {
     ]);
     expect(res.promptPrefix).toContain('"@Samit Barai" in the query means this person');
     expect(res.promptPrefix).toContain("spaces-fetch-attachment` (attachmentId=a1)");
-    expect(interact).not.toHaveBeenCalled();
+    expect(getClawMessage).not.toHaveBeenCalled();
   });
 });

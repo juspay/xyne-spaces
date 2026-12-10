@@ -7,7 +7,7 @@ vi.mock("../safe-fetch.js", () => {
 });
 
 const mocks = vi.hoisted(() => ({
-  interact: vi.fn(),
+  getClawAttachment: vi.fn(),
   spacesFetchBuffer: vi.fn(),
   spacesFetch: vi.fn(),
   spacesFetchText: vi.fn(),
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../xyne-spaces-client.js", () => mocks);
+vi.mock("../spaces-api/messages.js", () => ({ getClawAttachment: mocks.getClawAttachment }));
 const { setMcpServersHost } = await import("./host.js");
 setMcpServersHost({
   getWorkspaceIdForUser: async () => null,
@@ -42,15 +43,17 @@ function mockMeta(overrides: Partial<{
   mimetype: string;
   size: number;
 }> = {}) {
-  mocks.interact.mockResolvedValueOnce([{
+  mocks.getClawAttachment.mockResolvedValueOnce({
     id: overrides.id ?? "att-1",
     originalFilename: overrides.originalFilename ?? "Lotuspay Webappsec final report.pdf",
     mimetype: overrides.mimetype ?? "application/pdf",
     size: overrides.size ?? 11 * 1024 * 1024,
     createdAt: "2026-08-06T10:00:00.000Z",
     uploadedByUserId: "user-1",
+    entityType: "CHAT",
     entityId: "msg-1",
-  }]);
+    conversationId: "conv-1",
+  });
 }
 
 describe("spaces-fetch-attachment", () => {

@@ -79,7 +79,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     const userId = (credentials["userId"] as string | undefined) ?? "";
     // "app" when the run is an agent's app user (no login session): `token` is
     // the agent's app token and the server routes tools to the /api/apps/*
-    // routes. Defaults to "user" (session token → /api/query). Set by the
+    // routes. Defaults to "user" (the /api/<area>/claw reads). Set by the
     // runner's app-user fallback.
     const authMode = (credentials["authMode"] as string | undefined) === "app" ? "app" : "user";
     // Agent token (lib/spaces-agent-client.ts): the run's agent acting for its

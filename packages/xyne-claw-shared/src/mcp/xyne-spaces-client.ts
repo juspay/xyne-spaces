@@ -177,11 +177,22 @@ const APP_ROUTE_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
  */
 const APP_ROUTE_MOUNTS = [
   "/api/apps",
-  "/api/query/claw",
   "/api/tickets/claw",
   "/api/conversations/claw",
   "/api/calls/claw",
   "/api/canvas/claw",
+  "/api/messages/claw",
+  "/api/attachments/claw",
+  "/api/email/claw",
+  "/api/channels/claw",
+  "/api/users/claw",
+  "/api/activity/claw",
+  "/api/projects/claw",
+  "/api/boards/claw",
+  "/api/collections/claw",
+  // Not all of /api/automations/claw: its /agents route reads only a user's session.
+  "/api/automations/claw/workflows",
+  "/api/automations/claw/workflow-stats",
   "/api/vespaSearch/claw",
   "/api/dashboard/claw",
   "/api/desk-metrics/claw",
@@ -269,7 +280,13 @@ export function currentUserId(): string {
   return extractUserIdFromToken(callEnv("XYNE_SPACES_TOKEN") ?? "");
 }
 
-export async function spacesFetch(path: string, init?: RequestInit, auth?: SpacesAuthContext): Promise<unknown> {
+export async function spacesFetch(
+  path: string,
+  init?: RequestInit,
+  auth?: SpacesAuthContext,
+  /** sessionFallback false: a typed read route, which no `/claw`-less session route answers in the same shape. */
+  opts: { sessionFallback?: boolean } = {},
+): Promise<unknown> {
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) {
     throw new Error("Spaces base URL is not configured. Set SPACES_BACKEND_URL (preferred) or XYNE_SPACES_URL.");
@@ -329,13 +346,14 @@ export async function spacesFetch(path: string, init?: RequestInit, auth?: Space
   // just return the same result (one extra request, no behaviour change).
   // We do NOT fall back on 400/401/403 — those are real request-level responses
   // (validation/auth) the original would return identically. Strips the `/claw`
-  // segment wherever it sits, e.g. /api/query/claw → /api/query,
+  // segment wherever it sits, e.g. /api/vespaSearch/claw → /api/vespaSearch,
   // /api/memory/claw/search → /api/memory/search.
   // Not for the agent's own calls: the route without `/claw` reads only a user's session.
   const clawless = path.replace(/\/claw(?=\/|$)/, "");
   if (
     !res.ok &&
     !resolved.agent &&
+    opts.sessionFallback !== false &&
     clawless !== path &&
     (res.status === null ||
       res.status === 404 ||
@@ -465,34 +483,6 @@ export async function appFetchBuffer(
   }
   const buffer = Buffer.from(await response.arrayBuffer());
   return { buffer, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
-}
-
-export interface QueryAST {
-  model: string;
-  operation: "findMany" | "count";
-  where?: Record<string, unknown>;
-  orderBy?: Record<string, string> | Array<Record<string, string>>;
-  take?: number;
-  skip?: number;
-  include?: Record<string, unknown>;
-  select?: Record<string, unknown>;
-}
-
-// Opt-in outbound-query tracing. Off by default so the hot path is silent; set
-// SPACES_CLIENT_DEBUG=1 to see model/operation per query when diagnosing a
-// specific run. Never logs where/param/body VALUES (PII) — shape only.
-const SPACES_CLIENT_DEBUG = callEnv("SPACES_CLIENT_DEBUG") === "1";
-
-export async function interact(ast: QueryAST, auth?: SpacesAuthContext): Promise<unknown> {
-  const payload = JSON.stringify(ast);
-  if (SPACES_CLIENT_DEBUG) {
-    console.error(`[spaces-client] POST /api/query/claw model=${ast.model} op=${ast.operation}`);
-  }
-  const result = (await spacesFetch("/api/query/claw", {
-    method: "POST",
-    body: payload,
-  }, auth)) as { data: unknown };
-  return result.data;
 }
 
 export async function search(params: Record<string, string>, auth?: SpacesAuthContext): Promise<unknown> {
