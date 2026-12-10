@@ -2,23 +2,22 @@ import { DatabaseClient, readReplicaDb } from '../client';
 import { Prisma } from '@prisma/client';
 import { IST_OFFSET_MS, HOUR_MS } from '@/utils/dateUtils';
 import {logger} from '@/utils/logger';
-import { CallType, ChannelScopeType, UserType } from '@xyne/shared';
-import { countChatAttachments, queryChatAttachmentCreatedAt, queryFilteredMessages } from '@/bypassAcl/analyticsServices';
+import { CallType, UserType } from '@xyne/shared';
+import {
+  activeUserCount,
+  activeUserCountsByBucket,
+  chatAttachmentCount,
+  chatAttachmentCountsByBucket,
+  filteredMessageStats,
+  filteredMessageStatsByBucket,
+  type AnalyticsBucket,
+  type AnalyticsRange,
+} from '@/bypassAcl/analyticsServices';
 import {
   countUserCreatedTickets,
   countUserEditedCanvases,
   findCallsWithType,
-  findCanvasCreationActivity,
-  findCanvasEditActivity,
-  findDistinctCanvasCreators,
-  findDistinctCanvasEditors,
-  findDistinctReactionUsers,
-  findDistinctTicketActivityUsers,
-  findDistinctTicketCreators,
   findEndedCalls,
-  findReactionActivity,
-  findTicketActivityTimestamps,
-  findTicketCreationActivity,
   findUserCreatedTicketTimestamps,
   findUserEditedCanvasTimestamps,
 } from '@/bypassAcl/workspace/repositories-analytics';
@@ -42,16 +41,8 @@ export interface CallsTimeSeriesPoint {
   recordings: number; // Recording count for the bucket
 }
 
-// Message type for filtered messages
-export type FilteredMessage = {
-  messageId: string;
-  senderId: string;
-  conversationId: string;
-  channelId: string;
-  channelScopeType: string;
-  createdAt: Date;
-};
 const MINUTE_MS = 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 /**
  * Quantizes "now" to a whole minute so the ~8 panels of one dashboard resolve and share identical [gte, lte]
  */
@@ -141,51 +132,57 @@ export class AnalyticsRepository {
     'cmlpgdr0a09rj11uzf3xql7ad', 'cmkmhn5c803k3skfrc836863n','cmlv7gc0a00mrka9fol3ccjrk'
   ];
 
-  /**
-   * Coalesces concurrent identical scans. Every analytics panel calls this
-   * helper with the same (workspace, range) key, and the dashboard fires all
-   * of them in parallel on mount and on every refetch — without this, one
-   * dashboard render issues ~8 copies of the same scan against the replica.
-   *
-   * Relies on ranges being minute-quantized (see floorToMinute) so that panels
-   * resolving their range moments apart still produce the same key.
-   */
-  private static readonly inFlightMessageQueries = new Map<string, Promise<FilteredMessage[]>>();
-
-  private async getFilteredMessages(dateCondition: { gte?: Date; lte?: Date }, workspaceId: string): Promise<readonly FilteredMessage[]> {
-    const scopedWorkspaceId = this.requireWorkspaceId(workspaceId);
-    const gte = dateCondition.gte ? dateCondition.gte.toISOString() : null;
-    const lte = dateCondition.lte ? dateCondition.lte.toISOString() : null;
-
-    const key = `${scopedWorkspaceId}|${gte ?? ''}|${lte ?? ''}`;
-    const inFlight = AnalyticsRepository.inFlightMessageQueries.get(key);
-    if (inFlight) return inFlight;
-
-    const query = this.queryFilteredMessages(gte, lte, scopedWorkspaceId)
-      .finally(() => AnalyticsRepository.inFlightMessageQueries.delete(key));
-
-    AnalyticsRepository.inFlightMessageQueries.set(key, query);
-    return query;
+  /** The analytics message filter for one window and workspace, as the raw SQL takes it. */
+  private messageQuery(dateCondition: { gte?: Date; lte?: Date }, workspaceId: string): { range: AnalyticsRange; workspaceId: string; excludedChannels: readonly string[] } {
+    return {
+      range: {
+        gte: dateCondition.gte ? dateCondition.gte.toISOString() : null,
+        lte: dateCondition.lte ? dateCondition.lte.toISOString() : null,
+      },
+      workspaceId: this.requireWorkspaceId(workspaceId),
+      excludedChannels: AnalyticsRepository.EXCLUDED_CHANNEL_IDS,
+    };
   }
 
-  private async queryFilteredMessages(gte: string | null, lte: string | null, scopedWorkspaceId: string): Promise<FilteredMessage[]> {
-    const excludedChannels = AnalyticsRepository.EXCLUDED_CHANNEL_IDS;
-
-    // Emit the date bounds as plain comparisons instead of
-    // `($1::timestamp IS NULL OR m."createdAt" >= $1::timestamp)`. That OR form
-    // is non-sargable: Postgres can only fold the IS NULL branch away while it
-    // still builds custom plans, so once a pooled connection's prepared
-    // statement flips to a generic plan it stops using (msgType, createdAt) and
-    // sequential-scans `messages` regardless of how narrow the range is. That is
-    // what makes the same request succeed on one connection and hit
-    // statement_timeout on the next.
-    const gteClause = gte ? Prisma.sql`AND m."createdAt" >= ${gte}::timestamp` : Prisma.empty;
-    const lteClause = lte ? Prisma.sql`AND m."createdAt" <= ${lte}::timestamp` : Prisma.empty;
-
-    const messages = await queryFilteredMessages(this.prisma, gteClause, lteClause, scopedWorkspaceId, excludedChannels);
-
-    return messages;
+  private dateConditionOf(filters: AnalyticsFilters): { gte: Date; lte?: Date } {
+    const dateFilter = getDateFilter(filters);
+    return typeof dateFilter === 'object' && 'gte' in dateFilter ? dateFilter : { gte: dateFilter };
   }
+
+  /** SQL bucketing that matches getBucketKey: IST hours, or IST days. */
+  private bucketSpec(groupBy: 'day' | 'hour'): AnalyticsBucket {
+    return { offsetMs: IST_OFFSET_MS, sizeMs: groupBy === 'hour' ? HOUR_MS : DAY_MS };
+  }
+
+  /** A SQL bucket (IST-shifted epoch ms, floored) to the same key getBucketKey gives. */
+  private bucketKeyOf(bucket: number, groupBy: 'day' | 'hour'): string {
+    return groupBy === 'hour'
+      ? new Date(bucket - IST_OFFSET_MS).toISOString()
+      : new Date(bucket).toISOString().split('T')[0];
+  }
+
+  private timeBuckets(startDate: Date, endDate: Date, groupBy: 'day' | 'hour'): string[] {
+    return groupBy === 'hour'
+      ? this.generateHourlyTimeBuckets(startDate, endDate)
+      : this.generateDailyTimeBuckets(startDate, endDate);
+  }
+
+  /** Every bucket of the window, with the SQL counts where there are any and 0 elsewhere. */
+  private fillBuckets(startDate: Date, endDate: Date, groupBy: 'day' | 'hour', rows: Array<{ bucket: number; count: number }>): { date: string; value: number }[] {
+    const counts = new Map(rows.map(r => [this.bucketKeyOf(r.bucket, groupBy), r.count]));
+    return this.timeBuckets(startDate, endDate, groupBy)
+      .map(date => ({ date, value: counts.get(date) ?? 0 }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  /** Start of today in IST (as UTC) and now, minute-quantized like getDateFilter. */
+  private todayIST(): { startOfTodayUTC: Date; now: Date } {
+    const now = floorToMinute(new Date());
+    const istTime = new Date(now.getTime() + IST_OFFSET_MS);
+    const startOfTodayIST = new Date(Date.UTC(istTime.getUTCFullYear(), istTime.getUTCMonth(), istTime.getUTCDate()));
+    return { startOfTodayUTC: new Date(startOfTodayIST.getTime() - IST_OFFSET_MS), now };
+  }
+
   private prisma = this.getDbInstance();
 
   /**
@@ -292,111 +289,22 @@ export class AnalyticsRepository {
 
   /**
    * Get active users statistics
-   * Counts distinct users who performed any activity (messages, reactions, file uploads)
+   * Counts distinct users who performed any activity (messages, reactions, file uploads,
+   * tickets, ticket edits, canvases) — one SQL count across every source.
    */
   async getActiveUsers(filters: AnalyticsFilters): Promise<number> {
-    const dateFilter = getDateFilter(filters);
     const workspaceId = this.requireWorkspaceId(filters.workspaceId);
-    const userIds = await this.getUsersId(workspaceId);
-
-    // Build date condition for Prisma query
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter
-      ? dateFilter
-      : { gte: dateFilter };
-
-    // Use getFilteredMessages for robust message filtering
-    const validMessages = await this.getFilteredMessages(dateCondition, workspaceId);
-
-    // Get all user IDs from different activity types using Promise.all for parallel execution
-    const [reactionUsers, attachmentUsers, ticketCreators, ticketActivityUsers, canvasCreators, canvasParticipants] = await Promise.all([
-      // Users who posted reactions
-      findDistinctReactionUsers(this.prisma, dateCondition, userIds),
-
-      // Users who uploaded files
-      this.prisma.messageAttachment.findMany({
-        where: { createdAt: dateCondition, workspaceId },
-        select: { createdBy: true },
-        distinct: ['createdBy'],
-      }),
-
-      // Users who created tickets. Workspace-wide metric; TicketsACL is now per-user.
-      findDistinctTicketCreators(this.prisma, dateCondition, workspaceId),
-
-      // Users who update ticket_activities
-      findDistinctTicketActivityUsers(this.prisma, dateCondition, workspaceId),
-
-      // Users who created canvas. Workspace-wide metric: CanvasesACL is now a per-user
-      // clause and this query carries no workspaceId of its own. Same as the sibling below.
-      findDistinctCanvasCreators(this.prisma, dateCondition, userIds),
-
-      // Users who edited canvas
-      findDistinctCanvasEditors(this.prisma, dateCondition, userIds)
-    ]);
-
-    const allActiveUserIds = new Set<string>();
-
-    // Add valid message senders
-    validMessages.forEach(message => {
-      if (message.senderId) {
-        allActiveUserIds.add(message.senderId);
-      }
-    });
-
-    // Add reaction users
-    reactionUsers.forEach(user => {
-      if (user.userId) {
-        allActiveUserIds.add(user.userId);
-      }
-    });
-
-    // Add file uploaders
-    attachmentUsers.forEach(user => {
-      if (user.createdBy) {
-        allActiveUserIds.add(user.createdBy);
-      }
-    });
-
-    ticketCreators.forEach(user => {
-      if (user.createdBy) {
-        allActiveUserIds.add(user.createdBy);
-      }
-    });
-
-    ticketActivityUsers.forEach(user => {
-      if (user.updatedBy) {
-        allActiveUserIds.add(user.updatedBy);
-      }
-    });
-
-    canvasCreators.forEach(user => {
-      if (user.createdBy) {
-        allActiveUserIds.add(user.createdBy);
-      }
-    });
-
-    canvasParticipants.forEach(user => {
-      if (user.userId) {
-        allActiveUserIds.add(user.userId);
-      }
-    });
-
-    return allActiveUserIds.size;
+    return activeUserCount(this.prisma, this.messageQuery(this.dateConditionOf(filters), workspaceId));
   }
 
   /**
    * Get overall messages per user average for the entire time period
    */
   async getOverallMessagesPerUser(filters: AnalyticsFilters): Promise<number> {
-    const dateFilter = getDateFilter(filters);
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter
-      ? dateFilter
-      : { gte: dateFilter };
-    const validMessages = await this.getFilteredMessages(dateCondition, this.requireWorkspaceId(filters.workspaceId));
-
-    const totalMessages = validMessages.length;
-    const uniqueUserCount = new Set(validMessages.map(m => m.senderId).filter(id => !!id)).size;
-    return uniqueUserCount > 0
-      ? Math.round((totalMessages / uniqueUserCount) * 100) / 100 // Round to 2 decimal places
+    const workspaceId = this.requireWorkspaceId(filters.workspaceId);
+    const { messages, senders } = await filteredMessageStats(this.prisma, this.messageQuery(this.dateConditionOf(filters), workspaceId));
+    return senders > 0
+      ? Math.round((messages / senders) * 100) / 100 // Round to 2 decimal places
       : 0;
   }
 
@@ -444,76 +352,31 @@ export class AnalyticsRepository {
    * Counts the number of file attachments shared in the selected time period
    */
   async getFilesShared(filters: AnalyticsFilters): Promise<number> {
-    const dateFilter = getDateFilter(filters);
-
-    // Build date condition for Prisma query
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter
-      ? dateFilter
-      : { gte: dateFilter };
-
     const workspaceId = this.requireWorkspaceId(filters.workspaceId);
-    const validMessages = await this.getFilteredMessages(dateCondition, workspaceId);
-    const validMessageIds = validMessages.map(m => m.messageId);
-
-    if (validMessageIds.length === 0) return 0;
-
-    const [{ count }] = await countChatAttachments(this.prisma, validMessageIds, workspaceId);
-
-    return count;
+    return chatAttachmentCount(this.prisma, this.messageQuery(this.dateConditionOf(filters), workspaceId));
   }
 
 
   /**
-   * Get messages exchanged time-series data using optimized Prisma ORM aggregation
-   * Fetches all messages within date range and processes aggregation in application memory
+   * Get messages exchanged time-series data: per-bucket totals split by channel scope, counted in SQL
    */
   async getMessagesExchangedTimeSeries(filters: AnalyticsFilters, groupBy: 'day' | 'hour'): Promise<{ date: string; value: number; channelMessages: number; dmMessages: number; groupDmMessages: number }[]> {
-    const dateFilter = getDateFilter(filters);
     const workspaceId = this.requireWorkspaceId(filters.workspaceId);
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter ? dateFilter : { gte: dateFilter };
+    const dateCondition = this.dateConditionOf(filters);
     const { startDate, endDate } = this.getDateRange(dateCondition);
+    const rows = await filteredMessageStatsByBucket(this.prisma, this.messageQuery(dateCondition, workspaceId), this.bucketSpec(groupBy));
+    const byKey = new Map(rows.map(r => [this.bucketKeyOf(r.bucket, groupBy), r]));
 
-    // Use centralized helper for filtering. Channel + scopeType ride along on each
-    // message, so no per-conversation follow-up query (and no unbounded IN list).
-    const validMessages = await this.getFilteredMessages(dateCondition, workspaceId);
-
-    // Generate complete time buckets for the date range based on groupBy
-    const timeBuckets = groupBy === 'hour' 
-      ? this.generateHourlyTimeBuckets(startDate, endDate)
-      : this.generateDailyTimeBuckets(startDate, endDate);
-    const bucketData = new Map<string, { total: number; channel: number; dm: number; groupDm: number }>();
-
-    // Initialize all buckets with zero values
-    timeBuckets.forEach(bucket => {
-      bucketData.set(bucket, { total: 0, channel: 0, dm: 0, groupDm: 0 });
-    });
-
-    // Aggregate valid messages
-    validMessages.forEach(message => {
-      const dateKey = this.getBucketKey(message.createdAt, groupBy);
-      const scopeType = message.channelScopeType;
-      if (bucketData.has(dateKey)) {
-        const bucket = bucketData.get(dateKey)!;
-        bucket.total += 1;
-
-        if (scopeType === 'DEFAULT') {
-          bucket.channel += 1;
-        } else if (scopeType === 'DM') {
-          bucket.dm += 1;
-        } else if (scopeType === 'GROUP_DM') {
-          bucket.groupDm += 1;
-        }
-      }
-    });
-
-    // Convert to final format
-    return timeBuckets.map(dateKey => ({
-      date: dateKey,
-      value: bucketData.get(dateKey)!.total,
-      channelMessages: bucketData.get(dateKey)!.channel,
-      dmMessages: bucketData.get(dateKey)!.dm,
-      groupDmMessages: bucketData.get(dateKey)!.groupDm
-    })).sort((a, b) => a.date.localeCompare(b.date));
+    return this.timeBuckets(startDate, endDate, groupBy).map(dateKey => {
+      const r = byKey.get(dateKey);
+      return {
+        date: dateKey,
+        value: r?.messages ?? 0,
+        channelMessages: r?.channelMessages ?? 0,
+        dmMessages: r?.dmMessages ?? 0,
+        groupDmMessages: r?.groupDmMessages ?? 0,
+      };
+    }).sort((a, b) => a.date.localeCompare(b.date));
   }
 
   /**
@@ -572,237 +435,52 @@ export class AnalyticsRepository {
     uniqueUsers: number;
     timeSeries: { date: string; value: number }[];
   }> {
-    const dateFilter = getDateFilter(filters);
     const workspaceId = this.requireWorkspaceId(filters.workspaceId);
-    const userIds = await this.getUsersId(workspaceId);
-
-    // Build date condition for Prisma query
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter
-      ? dateFilter
-      : { gte: dateFilter };
-
-    // Extract start and end dates using centralized helper method
+    const dateCondition = this.dateConditionOf(filters);
     const { startDate, endDate } = this.getDateRange(dateCondition);
+    const query = this.messageQuery(dateCondition, workspaceId);
 
-    // Use getFilteredMessages for robust filtering
-    const validMessageActivities = await this.getFilteredMessages(dateCondition, workspaceId);
-
-    // Get other activity types (reactions, attachments, tickets, ticket activities, canvas, canvas participants)
-    const [reactionUsers, attachmentUsers, ticketCreators, ticketActivityUsers, canvasCreators, canvasParticipants] = await Promise.all([
-      findReactionActivity(this.prisma, dateCondition, userIds),
-      this.prisma.messageAttachment.findMany({
-        where: { createdAt: dateCondition, workspaceId },
-        select: { createdBy: true, createdAt: true },
-      }),
-
-      // Users who created tickets. Workspace-wide metric; TicketsACL is now per-user.
-      findTicketCreationActivity(this.prisma, dateCondition, workspaceId),
-
-      // Users who update ticket_activities
-      findTicketActivityTimestamps(this.prisma, dateCondition, workspaceId),
-
-      // Users who created canvas. Workspace scope for the same reason as getActiveUsers.
-      findCanvasCreationActivity(this.prisma, dateCondition, userIds),
-
-      // Users who edited canvas
-      findCanvasEditActivity(this.prisma, dateCondition, userIds)
+    const [uniqueUsers, rows] = await Promise.all([
+      activeUserCount(this.prisma, query),
+      activeUserCountsByBucket(this.prisma, query, this.bucketSpec(groupBy)),
     ]);
 
-    // Generate time buckets based on groupBy
-    const timeBuckets = groupBy === 'hour'
-      ? this.generateHourlyTimeBuckets(startDate, endDate)
-      : this.generateDailyTimeBuckets(startDate, endDate);
-    const bucketData = new Map<string, Set<string>>();
-
-    // Initialize buckets
-    timeBuckets.forEach(bucket => {
-      bucketData.set(bucket, new Set<string>());
-    });
-
-    // Group valid message activities by time buckets
-    validMessageActivities.forEach(message => {
-      const userId = message.senderId;
-      const timestamp = message.createdAt;
-      if (userId && timestamp) {
-        const bucketKey = this.getBucketKey(timestamp, groupBy);
-        if (bucketData.has(bucketKey)) {
-          bucketData.get(bucketKey)!.add(userId);
-        }
-      }
-    });
-
-    // Group other activities by time buckets
-    const otherActivities = [
-      ...reactionUsers,
-      ...attachmentUsers,
-      ...ticketCreators,
-      ...ticketActivityUsers,
-      ...canvasCreators,
-      ...canvasParticipants
-    ];
-    otherActivities.forEach(activity => {
-      const userId = ('userId' in activity && activity.userId) ||
-                    ('createdBy' in activity && activity.createdBy) ||
-                    ('updatedBy' in activity && activity.updatedBy);
-      const timestamp = ('createdAt' in activity && activity.createdAt) ||
-                       ('updatedAt' in activity && activity.updatedAt) ||
-                       ('timestamp' in activity && activity.timestamp);
-      if (userId && timestamp) {
-        const bucketKey = this.getBucketKey(timestamp, groupBy);
-        if (bucketData.has(bucketKey)) {
-          bucketData.get(bucketKey)!.add(userId);
-        }
-      }
-    });
-
-    // Calculate unique users across entire period
-    const allUniqueUsers = new Set<string>();
-    validMessageActivities.forEach(message => {
-      if (message.senderId) allUniqueUsers.add(message.senderId);
-    });
-    otherActivities.forEach(activity => {
-      const userId = ('userId' in activity && activity.userId) ||
-                    ('createdBy' in activity && activity.createdBy) ||
-                    ('updatedBy' in activity && activity.updatedBy);
-      if (userId) allUniqueUsers.add(userId);
-    });
-
-    // Convert time series to array format
-    const timeSeries = timeBuckets.map(bucketKey => ({
-      date: bucketKey,
-      value: bucketData.get(bucketKey)?.size || 0
-    })).sort((a, b) => a.date.localeCompare(b.date));
-
-    return {
-      uniqueUsers: allUniqueUsers.size,
-      timeSeries: timeSeries
-    };
+    return { uniqueUsers, timeSeries: this.fillBuckets(startDate, endDate, groupBy, rows) };
   }
 
   /**
    * Get messages per user time-series data
    */
   async getMessagesPerUserTimeSeries(filters: AnalyticsFilters): Promise<{ date: string; value: number }[]> {
-    const dateFilter = getDateFilter(filters);
     const workspaceId = this.requireWorkspaceId(filters.workspaceId);
-
-    // Build date condition for Prisma query
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter
-      ? dateFilter
-      : { gte: dateFilter };
-
-    // Extract start and end dates using centralized helper method
+    const dateCondition = this.dateConditionOf(filters);
     const { startDate, endDate } = this.getDateRange(dateCondition);
-    // Use centralized helper for filtering
-    const validMessages = await this.getFilteredMessages(dateCondition, workspaceId);
+    const rows = await filteredMessageStatsByBucket(this.prisma, this.messageQuery(dateCondition, workspaceId), this.bucketSpec('day'));
 
-    // Generate time buckets
-    const timeBuckets = this.generateDailyTimeBuckets(startDate, endDate);
-    const bucketData = new Map<string, { totalMessages: number; uniqueUsers: Set<string> }>();
-
-    // Initialize buckets
-    timeBuckets.forEach(bucket => {
-      bucketData.set(bucket, { totalMessages: 0, uniqueUsers: new Set<string>() });
-    });
-
-    // Group valid messages by time buckets
-    validMessages.forEach(message => {
-      if (message.senderId) {
-        // Convert UTC time to IST (UTC+5:30) for proper day bucketing
-        const istTime = new Date(message.createdAt.getTime() + IST_OFFSET_MS);
-        const bucketKey = istTime.toISOString().split('T')[0];
-        if (bucketData.has(bucketKey)) {
-          const bucket = bucketData.get(bucketKey)!;
-          bucket.totalMessages += 1;
-          bucket.uniqueUsers.add(message.senderId);
-        }
-      }
-    });
-
-    // Convert to array format with average calculation
-    return timeBuckets.map(bucketKey => {
-      const data = bucketData.get(bucketKey)!;
-      const avgMessagesPerUser = data.uniqueUsers.size > 0
-        ? Math.round((data.totalMessages / data.uniqueUsers.size) * 100) / 100
-        : 0;
-      return {
-        date: bucketKey,
-        value: avgMessagesPerUser
-      };
-    }).sort((a, b) => a.date.localeCompare(b.date));
+    return this.fillBuckets(startDate, endDate, 'day', rows.map(r => ({
+      bucket: r.bucket,
+      count: r.senders > 0 ? Math.round((r.messagesWithSender / r.senders) * 100) / 100 : 0,
+    })));
   }
 
   /**
-   * Get active channels aggregate count (efficient database query)
-   * Returns unique channels that had activity based on messages over the entire period
-   * Uses the same logic as the time-series to ensure consistency
+   * Get active channels aggregate count: distinct DEFAULT-scope channels with a counted message
    */
   async getActiveChannels(filters: AnalyticsFilters): Promise<number> {
-    const dateFilter = getDateFilter(filters);
     const workspaceId = this.requireWorkspaceId(filters.workspaceId);
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter
-      ? dateFilter
-      : { gte: dateFilter };
-    const validMessages = await this.getFilteredMessages(dateCondition, workspaceId);
-    if (validMessages.length === 0) {
-      return 0;
-    }
-
-    // Count the distinct DEFAULT-scope channels the messages belong to. The scope
-    // rides along on each message, so no conversation/channel lookups by id list.
-    const activeChannelIds = new Set(
-      validMessages
-        .filter(m => m.channelScopeType === ChannelScopeType.DEFAULT)
-        .map(m => m.channelId)
-    );
-
-    return activeChannelIds.size;
+    const { activeChannels } = await filteredMessageStats(this.prisma, this.messageQuery(this.dateConditionOf(filters), workspaceId));
+    return activeChannels;
   }
 
   /**
    * Get active channels time-series data
    */
   async getActiveChannelsTimeSeries(filters: AnalyticsFilters, groupBy: 'day' | 'hour'): Promise<{ date: string; value: number }[]> {
-    const dateFilter = getDateFilter(filters);
     const workspaceId = this.requireWorkspaceId(filters.workspaceId);
-
-    // Build date condition for Prisma query
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter
-      ? dateFilter
-      : { gte: dateFilter };
-
-    // Extract start and end dates using centralized helper method
+    const dateCondition = this.dateConditionOf(filters);
     const { startDate, endDate } = this.getDateRange(dateCondition);
-
-    // Use centralized helper for filtering. Channel + scopeType ride along on each
-    // message, so no per-conversation follow-up query (and no unbounded IN list).
-    const validMessages = await this.getFilteredMessages(dateCondition, workspaceId);
-
-    // Generate time buckets based on groupBy
-    const timeBuckets = groupBy === 'hour'
-      ? this.generateHourlyTimeBuckets(startDate, endDate)
-      : this.generateDailyTimeBuckets(startDate, endDate);
-    const bucketData = new Map<string, Set<string>>();
-
-    // Initialize buckets
-    timeBuckets.forEach(bucket => {
-      bucketData.set(bucket, new Set<string>());
-    });
-
-    // Group valid channels by time buckets based on valid message activity
-    validMessages.forEach(message => {
-      if (message.channelScopeType !== ChannelScopeType.DEFAULT) return;
-      const bucketKey = this.getBucketKey(message.createdAt, groupBy);
-      if (bucketData.has(bucketKey)) {
-        bucketData.get(bucketKey)!.add(message.channelId);
-      }
-    });
-
-    // Convert to array format
-    return timeBuckets.map(bucketKey => ({
-      date: bucketKey,
-      value: bucketData.get(bucketKey)?.size || 0
-    })).sort((a, b) => a.date.localeCompare(b.date));
+    const rows = await filteredMessageStatsByBucket(this.prisma, this.messageQuery(dateCondition, workspaceId), this.bucketSpec(groupBy));
+    return this.fillBuckets(startDate, endDate, groupBy, rows.map(r => ({ bucket: r.bucket, count: r.activeChannels })));
   }
 
   /**
@@ -884,24 +562,9 @@ export class AnalyticsRepository {
    */
   async getMessagesToday(workspaceId?: string): Promise<number> {
     const scopedWorkspaceId = this.requireWorkspaceId(workspaceId);
-    // Get current time in IST (UTC+5:30), quantized so this range matches the
-    // one getMessagesTodayTimeSeries resolves and the two can share a scan.
-    const now = floorToMinute(new Date());
-    const istTime = new Date(now.getTime() + IST_OFFSET_MS);
-    
-    // Get start of today in IST
-    const startOfTodayIST = new Date(Date.UTC(
-      istTime.getUTCFullYear(),
-      istTime.getUTCMonth(),
-      istTime.getUTCDate()
-    ));
-    
-    // Subtract IST offset to get UTC time for start of today IST
-    const startOfTodayUTC = new Date(startOfTodayIST.getTime() - IST_OFFSET_MS);
-
-    const validMessages = await this.getFilteredMessages({ gte: startOfTodayUTC, lte: now }, scopedWorkspaceId);
-
-    return validMessages.length;
+    const { startOfTodayUTC, now } = this.todayIST();
+    const { messages } = await filteredMessageStats(this.prisma, this.messageQuery({ gte: startOfTodayUTC, lte: now }, scopedWorkspaceId));
+    return messages;
   }
 
   /**
@@ -909,45 +572,9 @@ export class AnalyticsRepository {
    */
   async getMessagesTodayTimeSeries(workspaceId?: string): Promise<{ date: string; value: number }[]> {
     const scopedWorkspaceId = this.requireWorkspaceId(workspaceId);
-    // Get current time in IST (UTC+5:30), quantized so this range matches the
-    // one getMessagesToday resolves and the two can share a scan.
-    const now = floorToMinute(new Date());
-    const istTime = new Date(now.getTime() + IST_OFFSET_MS);
-
-    // Get start of today in IST
-    const startOfTodayIST = new Date(Date.UTC(
-      istTime.getUTCFullYear(),
-      istTime.getUTCMonth(),
-      istTime.getUTCDate()
-    ));
-
-    // Subtract IST offset to get UTC time for start of today IST
-    const startOfTodayUTC = new Date(startOfTodayIST.getTime() - IST_OFFSET_MS);
-
-    const messages = await this.getFilteredMessages({ gte: startOfTodayUTC, lte: now }, scopedWorkspaceId);
-
-    // Generate hourly buckets for today
-    const timeBuckets = this.generateHourlyTimeBuckets(startOfTodayUTC, now);
-    const bucketData = new Map<string, number>();
-
-    // Initialize buckets
-    timeBuckets.forEach(bucket => {
-      bucketData.set(bucket, 0);
-    });
-
-    // Group messages by hour
-    messages.forEach(message => {
-      const bucketKey = this.getBucketKey(message.createdAt, 'hour');
-      if (bucketData.has(bucketKey)) {
-        bucketData.set(bucketKey, bucketData.get(bucketKey)! + 1);
-      }
-    });
-
-    // Convert to array format
-    return timeBuckets.map(bucketKey => ({
-      date: bucketKey,
-      value: bucketData.get(bucketKey) || 0
-    })).sort((a, b) => a.date.localeCompare(b.date));
+    const { startOfTodayUTC, now } = this.todayIST();
+    const rows = await filteredMessageStatsByBucket(this.prisma, this.messageQuery({ gte: startOfTodayUTC, lte: now }, scopedWorkspaceId), this.bucketSpec('hour'));
+    return this.fillBuckets(startOfTodayUTC, now, 'hour', rows.map(r => ({ bucket: r.bucket, count: r.messages })));
   }
 
   /**
@@ -1266,105 +893,14 @@ export class AnalyticsRepository {
   }
 
   /**
-   * Get top users by message count
-   * Returns the top N users who sent the most messages in the selected time period
-   * Uses database aggregation for optimal performance
-   */
-  async getTopUsersByMessages(filters: AnalyticsFilters, limit: number = 10): Promise<{ userId: string; userName: string; messageCount: number }[]> {
-    const dateFilter = getDateFilter(filters);
-    const workspaceId = this.requireWorkspaceId(filters.workspaceId);
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter
-      ? dateFilter
-      : { gte: dateFilter };
-    const validMessages = await this.getFilteredMessages(dateCondition, workspaceId);
-    // userType : USER ensures we only count messages from real users, excluding bots
-    const userIds = new Set(await this.getUsersId(workspaceId));
-
-    // Aggregate message counts by senderId
-    const userMessageCount = new Map<string, number>();
-    validMessages.forEach(message => {
-      if (message.senderId && userIds.has(message.senderId)) {
-        userMessageCount.set(
-          message.senderId,
-          (userMessageCount.get(message.senderId) || 0) + 1
-        );
-      }
-    });
-
-    // Sort users by message count descending and take top N
-    const topUserIds = Array.from(userMessageCount.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, limit)
-      .map(([userId]) => userId);
-
-    // Fetch user details for the top senders
-    const users = await this.prisma.user.findMany({
-      where: {
-        id: { in: topUserIds },
-        workspaceId
-      },
-      select: {
-        id: true,
-        name: true
-      }
-    });
-
-    // Create a map of userId to userName for efficient lookup
-    const userMap = new Map(users.map(u => [u.id, u.name]));
-
-    // Build result with user names, maintaining the sort order
-    return topUserIds.map(userId => ({
-      userId,
-      userName: userMap.get(userId) || 'Unknown User',
-      messageCount: userMessageCount.get(userId) || 0
-    }));
-  }
-
-  /**
    * Get files shared time-series data
    */
   async getFilesSharedTimeSeries(filters: AnalyticsFilters, groupBy: 'day' | 'hour'): Promise<{ date: string; value: number }[]> {
-    const dateFilter = getDateFilter(filters);
     const workspaceId = this.requireWorkspaceId(filters.workspaceId);
-
-    // Build date condition for Prisma query
-    const dateCondition = typeof dateFilter === 'object' && 'gte' in dateFilter
-      ? dateFilter
-      : { gte: dateFilter };
-
-    // Extract start and end dates using centralized helper method
+    const dateCondition = this.dateConditionOf(filters);
     const { startDate, endDate } = this.getDateRange(dateCondition);
-
-    const validMessages = await this.getFilteredMessages(dateCondition, workspaceId);
-    const validMessageIds = validMessages.map(m => m.messageId);
-
-    // Get file attachments for valid (non-migrated) messages only
-    const attachments = validMessageIds.length === 0 ? [] : await queryChatAttachmentCreatedAt(this.prisma, validMessageIds, workspaceId);
-
-    // Generate time buckets based on groupBy
-    const timeBuckets = groupBy === 'hour'
-      ? this.generateHourlyTimeBuckets(startDate, endDate)
-      : this.generateDailyTimeBuckets(startDate, endDate);
-    const bucketData = new Map<string, number>();
-
-    // Initialize buckets
-    timeBuckets.forEach(bucket => {
-      bucketData.set(bucket, 0);
-    });
-
-    // Group attachments by time buckets
-    attachments.forEach(attachment => {
-      const bucketKey = this.getBucketKey(attachment.createdAt, groupBy);
-      if (bucketData.has(bucketKey)) {
-        bucketData.set(bucketKey, bucketData.get(bucketKey)! + 1);
-      }
-    });
-
-    // Convert to array format
-    return timeBuckets.map(bucketKey => ({
-      date: bucketKey,
-      value: bucketData.get(bucketKey) || 0
-    })).sort((a, b) => a.date.localeCompare(b.date));
+    const rows = await chatAttachmentCountsByBucket(this.prisma, this.messageQuery(dateCondition, workspaceId), this.bucketSpec(groupBy));
+    return this.fillBuckets(startDate, endDate, groupBy, rows);
   }
 
 }

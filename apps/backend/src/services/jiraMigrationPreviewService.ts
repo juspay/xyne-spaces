@@ -2,13 +2,11 @@
 export {};
 /*
 import { DatabaseClient } from '@/database/client';
-import { currentWorkspaceId } from '@/database/tenant/context';
 import { FormContextType, FormEntityType } from '@xyne/shared';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { JiraMigrationClient } from '@/services/jira/client';
 import { jiraMigrationProjectIndexService, type JiraMigrationFilterOptions, type JiraMigrationFilters } from '@/services/jiraMigrationProjectIndexService';
-import { queryBoardTicketFormFields } from '@/bypassAcl/formServices';
 
 const JIRA_RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
 const JIRA_MAX_RETRY_ATTEMPTS = 5;
@@ -567,6 +565,26 @@ export class JiraMigrationPreviewService {
     }
   }
 
+  /**
+   * The fields of the ticket form mapped to a board, oldest first. Two plain reads (the mapping has no
+   * relation to Form): FormContextMapping and FormFields ACLs scope both to the workspace.
+   */
+  private async boardTicketFormFields(boardId: string): Promise<Array<{ id: string; fieldName: string; fieldType: string; isOptional: boolean }>> {
+    const mapping = await db.formContextMapping.findFirst({
+      where: { contextId: boardId, contextType: FormContextType.BOARD, entityType: FormEntityType.TICKET },
+      select: { formId: true },
+    });
+    if (!mapping) return [];
+    const fields = await db.formFields.findMany({
+      where: { formId: mapping.formId },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, fieldName: true, fieldType: true, isOptional: true },
+    });
+    // fieldName/fieldType are nullable (legacy columns); the raw query this replaced typed them as
+    // strings, and the matching below still assumes that. Kept as-is so this stays a pure move.
+    return fields as Array<{ id: string; fieldName: string; fieldType: string; isOptional: boolean }>;
+  }
+
   async preview(input: JiraMigrationPreviewInput): Promise<JiraMigrationPreviewResult> {
     const jiraProjectKey = input.jiraProjectKey.trim().toUpperCase();
     const pageSize = Math.min(Math.max(input.maxResults || 25, 1), 100);
@@ -616,7 +634,7 @@ export class JiraMigrationPreviewService {
         orderBy: { sequenceNumber: 'asc' },
       }),
       this.fetchJson<JiraFieldDefinition[]>('/rest/api/3/field'),
-      queryBoardTicketFormFields(db, input.targetBoardId, FormContextType.BOARD, FormEntityType.TICKET, currentWorkspaceId()),
+      this.boardTicketFormFields(input.targetBoardId),
       this.fetchAllProjectStatuses(jiraProjectKey),
       this.fetchProjectBoards(jiraProjectKey),
       this.fetchProjectStatusSequence(jiraProjectKey),

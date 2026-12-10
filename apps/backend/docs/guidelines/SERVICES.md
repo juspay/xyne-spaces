@@ -107,7 +107,6 @@ Services contain the core business logic. Located in `src/services/`.
 |---------|---------|
 | `activity/activityService.ts` | Core activity tracking |
 | `activity/activityClassificationService.ts` | ML-based activity classification |
-| `activity/activityClassificationWorkerService.ts` | Background classification |
 | `workspaceEventService.ts` | Workspace-level event tracking |
 
 ### Personalization
@@ -169,7 +168,6 @@ Some services use singleton pattern for shared state or expensive initialization
 Activity tracking and classification.
 - `activityService.ts` - Core activity operations
 - `activityClassificationService.ts` - ML-based classification
-- `activityClassificationWorkerService.ts` - Background classification
 
 ### `search/`
 Search functionality.

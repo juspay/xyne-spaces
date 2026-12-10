@@ -183,18 +183,6 @@ class AnalyticsService {
     return response.data;
   }
 
-  async getTopUsersByMessages(
-    params: TimeRangeParams,
-    limit: number = 10,
-  ): Promise<AnalyticsResponse<{ userId: string; userName: string; messageCount: number }[]>> {
-    const response = await apiInstance.get<
-      AnalyticsResponse<{ userId: string; userName: string; messageCount: number }[]>
-    >('/analytics/top-users-by-messages', {
-      params: { ...params, limit },
-    });
-    return response.data;
-  }
-
   /**
    * Check if the current user has access to analytics
    */

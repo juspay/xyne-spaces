@@ -5,8 +5,6 @@ import { zeroNodePg } from '@rocicorp/zero/server/adapters/pg';
 import { asQueryInternals } from '#zero-internal/query-internals';
 import { executePostgresQuery } from '#zero-internal/pg-query-executor';
 import { getServerSchema } from '#zero-internal/schema';
-import { compile, extractZqlResult } from '#zero-internal/compiler';
-import { formatPgInternalConvert } from '#zero-internal/sql';
 import { Pool } from 'pg';
 import { Context, schema, setConnectQueryEnabledCanvas, getConnectQueryEnabledCanvas } from '@xyne/shared';
 import { AuthData, createMutators } from './mutators';
@@ -25,7 +23,6 @@ import {
 } from './side-effects';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { db } from '@/database/client';
-import { DatabaseClient } from '@/database/client';
 import { processSideEffectJobsInWorkspace } from '@/bypassAcl/workspace/zero';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import { VespaOperationType } from './vespa-injection/core/mapper';
@@ -40,7 +37,6 @@ import type { DerivedFacts } from '@xyne/spec';
 import { config } from '@/config/env';
 import { checkRateLimit } from '@/services/zeroRateLimiter';
 import { superpositionClient } from '@/services/superpositionClient';
-import { runCompiledZqlSql } from '@/bypassAcl/zeroServices';
 
 const mustGetBackendQuery = (name: string): AnyCustomQuery =>
   mustGetQuery(queries as never, name) as AnyCustomQuery;
@@ -631,7 +627,7 @@ function buildQueryInternals(
 ) {
   try {
     // Scope the read to the caller's tenant before it is compiled to SQL, the same
-    // as the primary and zql-to-sql query paths.
+    // as the primary query path.
     const query = scopeQueryToTenant(queryDef.fn({ args: args ?? {}, ctx }), ctx, name);
     // @ts-ignore - asQueryInternals works with any Query type at runtime
     return asQueryInternals(query);
@@ -729,91 +725,6 @@ export async function handleQueriesFallback(request: Request): Promise<any> {
     return { results };
   } catch (error) {
     logger.error('Fallback query request failed:', error);
-    throw error;
-  }
-}
-
-export async function handleQueriesZqlToSql(request: Request): Promise<any> {
-  const authData = await extractAuthDataFromRequest(request);
-  if (!authData) {
-    throw new Error("Unauthorized");
-  }
-
-  const context: Context = { userID: authData.sub, workspaceId: authData.workspaceId, role: authData.role, memberId: authData.memberId, orgRole: authData.orgRole };
-
-  try {
-    const body = await request.json();
-    const { queries: queryRequests } = body as {
-      queries: Array<{ name: string; args?: any }>;  
-    };
-
-    logger.info(`ZQL-to-SQL executing ${queryRequests.length} queries`);
-
-    const serverSchema = await fetchServerSchema();
-    const prisma = DatabaseClient.getInstance();
-
-    const results = await Promise.all(
-      queryRequests.map(async (req) => {
-        try {
-          const queryDef = mustGetBackendQuery(req.name);
-          const query = scopeQueryToTenant(
-            queryDef.fn({
-              args: req.args || {},
-              ctx: context,
-            }),
-            context,
-            req.name,
-          );
-
-          // Extract AST and Format from ZQL query
-          // @ts-ignore - asQueryInternals works with any Query type at runtime
-          const { ast, format } = asQueryInternals(query);
-
-          logger.info(`Converting ZQL to SQL: ${req.name}`);
-
-          // Use z2s to compile ZQL → SQL
-          const compiledOutput = compile(serverSchema, schema, ast, format);
-          const sqlQuery = formatPgInternalConvert(
-            compiledOutput
-          );
-
-          logger.info(`Executing SQL via Prisma:`, sqlQuery.text);
-
-          // Execute via Prisma
-          const pgResult = await runCompiledZqlSql(prisma, sqlQuery.text, sqlQuery.values);
-
-          // Handle empty results for singular queries
-          const pgArrayResult = Array.isArray(pgResult) ? pgResult : [pgResult];
-          if (pgArrayResult.length === 0 && format.singular) {
-            return {
-              name: req.name,
-              data: undefined,
-            };
-          }
-
-          // Extract ZQL result from JSON-wrapped response. Raw SQL bypasses the
-          // Prisma encryption extension, so decrypt server-encrypted fields explicitly.
-          const data = await decryptQueryResult(extractZqlResult(pgArrayResult), { queryName: req.name });
-
-          logger.info(`Converting ZQL to SQL: ${req.name}`);
-          logger.info('Full SQL query:', sqlQuery.text);
-          logger.info('SQL length:', sqlQuery.text.length);
-          logger.info('Values:', sqlQuery.values);
-
-          return {
-            name: req.name,
-            data,
-          };
-        } catch (error) {
-          logger.error(`ZQL-to-SQL query ${req.name} failed`, error);
-          throw error;
-        }
-      })
-    );
-
-    return { results };
-  } catch (error) {
-    logger.error('ZQL-to-SQL request failed', error);
     throw error;
   }
 }

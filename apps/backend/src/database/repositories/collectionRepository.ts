@@ -3,13 +3,16 @@ import { CollectionItem } from '@prisma/client';
 import { IngestionStatus, CollectionRole, AttachmentEntityType } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import { v4 as uuidv4 } from 'uuid';
-import { queryCollectionFolderTree } from '@/bypassAcl/collectionServices';
+import { logger } from '@/utils/logger';
 import { updateCollectionTx } from '@/bypassAcl/transactions/collectionRepository';
 import { createItemVersionTx } from '@/bypassAcl/transactions/collectionRepository';
 import { restoreItemVersionTx } from '@/bypassAcl/transactions/collectionRepository';
 import type { Db, DbCollection, DbMessageAttachment } from '@/database/db';
 
 type WithAttachment = { attachment: DbMessageAttachment | null };
+
+/** Deepest folder nesting the folder-tree walk follows; one query per level. */
+const FOLDER_TREE_MAX_DEPTH = 50;
 
 export type CollectionSummary = {
     id: string;
@@ -400,6 +403,35 @@ export class CollectionRepository {
     }
 
     /**
+     * The folder and every live sub-folder under it, walked one level per query. Plain reads, so
+     * the Collection ACL applies. Bounded by FOLDER_TREE_MAX_DEPTH, and `seen` stops a parentId
+     * cycle from being walked twice.
+     */
+    private async findFolderTree(folderId: string, workspaceId: string): Promise<Array<{ id: string; name: string; parentId: string | null }>> {
+        const select = { id: true, name: true, parentId: true } as const;
+        const root = await this.db.collection.findFirst({ where: { id: folderId, workspaceId, deletedAt: null }, select });
+        if (!root) return [];
+
+        const folders = [root];
+        const seen = new Set([root.id]);
+        let level = [root.id];
+        for (let depth = 0; depth < FOLDER_TREE_MAX_DEPTH && level.length > 0; depth++) {
+            const children = await this.db.collection.findMany({
+                where: { parentId: { in: level }, workspaceId, deletedAt: null },
+                select,
+            });
+            const fresh = children.filter(c => !seen.has(c.id));
+            fresh.forEach(c => seen.add(c.id));
+            folders.push(...fresh);
+            level = fresh.map(c => c.id);
+        }
+        if (level.length > 0) {
+            logger.warn('[collections] folder tree deeper than the walk limit; deeper folders left out', { folderId, maxDepth: FOLDER_TREE_MAX_DEPTH });
+        }
+        return folders;
+    }
+
+    /**
      * Find all files recursively within a folder (including nested sub-folders)
      */
     async findAllFilesInFolderRecursively(folderId: string, workspaceId: string): Promise<Array<{
@@ -409,8 +441,7 @@ export class CollectionRepository {
         relativePath: string;
         mimeType: string | null;
     }>> {
-        // Raw query: the workspace predicates below are written explicitly.
-        const allFolders = await queryCollectionFolderTree(this.db, folderId, workspaceId);
+        const allFolders = await this.findFolderTree(folderId, workspaceId);
 
         const folderIds = allFolders.map(f => f.id);
 

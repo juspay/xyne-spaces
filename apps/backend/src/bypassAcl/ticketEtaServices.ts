@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { readLockedTicket } from '@/bypassAcl/utils/lockedTicketRead';
 import { db } from '@/database/client';
 import { parseTicketEtaManagement, mergeTicketEtaManagement } from '@xyne/shared';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
@@ -10,7 +11,6 @@ import {
 } from '@/services/etaManagement';
 import { ActivityType } from '@xyne/shared';
 import { createEtaSystemMessage } from '@/utils/etaNotificationUtils';
-import { lockTicketMetadata } from './rowLockServices';
 import { asService } from './base';
 
 /**
@@ -35,7 +35,7 @@ export function commitStageEtaDecision(input: {
     ticket.workspaceId,
     async () =>
     db.$transaction(async tx => {
-      const locked = await lockTicketMetadata(tx, ticket.id);
+      const locked = await readLockedTicket(tx, ticket.id, ['metadata']);
       const freshRisk = parseTicketEtaManagement(locked?.metadata).planningRisk;
       if (freshRisk.fingerprint !== previousFingerprint) {
         return false;

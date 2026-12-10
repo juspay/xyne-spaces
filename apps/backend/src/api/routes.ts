@@ -626,7 +626,6 @@ import {
   ticketReportController,
   toggleAssignmentAvailability,
   toggleReaction,
-  topUsersByMessages,
   totalCallsDuration,
   trace,
   transcribe,
@@ -1029,7 +1028,6 @@ export const routes = implement(api, {
     numberOfCalls,
     totalCallsDuration,
     usersOnboarded,
-    topUsersByMessages,
   }),
   notifications: {
     list: listNotifications,

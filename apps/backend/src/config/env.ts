@@ -857,7 +857,6 @@ const envSchema = Joi.object({
   MICROSOFT_CALENDAR_SUBSCRIPTION_TTL_MINUTES: Joi.string().allow('').default(''), // validated by the subscription service
   ENABLE_VESPA_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_VESPA_FILE_WORKER: Joi.boolean().empty('').default(false),
-  ENABLE_ACTIVITY_CLASSIFICATION_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_PROACTIVE_NUDGE_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_CALL_VALIDATION_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_DATA_SOURCE_INGESTION_WORKER: Joi.boolean().empty('').default(false),
@@ -1782,7 +1781,6 @@ export const config = {
   },
   vespaWorkerEnabled: envVars.ENABLE_VESPA_WORKER as boolean,
   vespaFileWorkerEnabled: envVars.ENABLE_VESPA_FILE_WORKER as boolean,
-  activityClassificationWorkerEnabled: envVars.ENABLE_ACTIVITY_CLASSIFICATION_WORKER as boolean,
   proactiveNudgeWorkerEnabled: envVars.ENABLE_PROACTIVE_NUDGE_WORKER as boolean,
   callValidationWorkerEnabled: envVars.ENABLE_CALL_VALIDATION_WORKER as boolean,
   dataSourceIngestionWorkerEnabled: envVars.ENABLE_DATA_SOURCE_INGESTION_WORKER as boolean,

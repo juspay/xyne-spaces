@@ -243,6 +243,7 @@ import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
 import { getEncryptionProvider } from '@/services/encryption';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { escapeHtml } from '@/utils/htmlEscape';
+import { lockCanvasRow } from '@/bypassAcl/rowLockServices';
 
 function sortCallParticipantsForPreview<T extends {
   id: string;
@@ -10030,7 +10031,7 @@ export function createMutators(
           const { canEdit } = await canvasAuthService.checkCanvasAccess(params.id, authData.sub);
           // hold the row, so the rev check below and the write see the same content.
           if (params.content !== undefined && tx.location === 'server') {
-            await tx.dbTransaction.query('SELECT 1 FROM "canvases" WHERE "id" = $1 FOR UPDATE', [params.id]);
+            await lockCanvasRow(tx.dbTransaction, params.id);
           }
           // Verify user has edit access
           const canvas = await tx.run(zql.canvases.where('id', params.id).one());

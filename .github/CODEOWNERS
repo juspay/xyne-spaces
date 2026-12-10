@@ -152,7 +152,7 @@
 /.husky/pre-commit @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
 /.github/workflows/CI-pr.yml @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
 /.github/workflows/schema-migration-check.yml @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
-/scripts/validate-no-acl-bypass.sh @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
+/scripts/validate-no-acl-bypass.sh @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians @juspay/xyne-bypassacl-guardians
 /scripts/validate-no-raw-sql.sh @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
 /apps/backend/.eslintrc.cjs @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians
 /apps/backend/eslint-rules/ @juspay/xyne-spec-guardians @juspay/xyne-acl-guardians

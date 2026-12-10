@@ -212,16 +212,6 @@ const AnalyticsScreen = (): ReactElement => {
     ...queryConfig,
   });
 
-  const {
-    isLoading: topUsersLoading,
-    data: topUsersData,
-    error: topUsersError,
-  } = useQuery({
-    queryKey: ['analytics', 'topUsersByMessages', timeRangeParams],
-    queryFn: () => analyticsService.getTopUsersByMessages(timeRangeParams, 10),
-    ...queryConfig,
-  });
-
   const subtitle = useMemo(() => formatDateRangeForDisplay(dateRange), [dateRange]);
 
   // Process data using helper functions - use dynamic groupBy based on time range
@@ -624,51 +614,6 @@ const AnalyticsScreen = (): ReactElement => {
                 />
               </div>
             </div>
-          </div>
-
-          {/* Fifth Content Section - Top Users by Messages */}
-          <div
-            id='analytics-section-5'
-            className='rounded-lg border border-border overflow-hidden p-6'
-          >
-            {topUsersLoading ? (
-              <div className='flex items-center justify-center h-64'>
-                <span>Loading...</span>
-              </div>
-            ) : topUsersError ? (
-              <div className='flex items-center justify-center h-64'>
-                <span className='text-muted-foreground'>Failed to load top users data</span>
-              </div>
-            ) : topUsersData?.data && topUsersData.data.length > 0 ? (
-              <div className='flex flex-col gap-4'>
-                <div className='flex flex-col gap-1'>
-                  <div className='text-sm font-semibold'>Top 10 Users by Messages Sent</div>
-                  <div className='text-xs text-muted-foreground'>{subtitle}</div>
-                </div>
-                <div className='flex flex-col gap-2'>
-                  {topUsersData.data.map((user, index) => (
-                    <div
-                      key={user.userId}
-                      className='flex items-center justify-between p-3 rounded-lg bg-muted hover:bg-muted transition-colors'
-                    >
-                      <div className='flex items-center gap-3'>
-                        <span className='text-sm font-medium text-muted-foreground w-6'>
-                          {index + 1}.
-                        </span>
-                        <span className='text-sm font-medium text-foreground'>{user.userName}</span>
-                      </div>
-                      <span className='text-sm font-semibold text-status-scheduled'>
-                        {user.messageCount.toLocaleString()} messages
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className='flex items-center justify-center h-64'>
-                <span className='text-muted-foreground'>No data available</span>
-              </div>
-            )}
           </div>
         </div>
       </div>

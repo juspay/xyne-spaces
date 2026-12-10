@@ -1,4 +1,5 @@
 import { transaction } from '../base';
+import { readLockedTicket } from '@/bypassAcl/utils/lockedTicketRead';
 import { resolveStepEstimate, evaluateEta, isTerminalStatus, buildEtaActivityIntents, writeEtaActivitiesPrisma } from '@/services/etaManagement';
 import { loadBoardEtaContext } from '@/bypassAcl/transactions/prismaContext';
 import { prisma } from '@/services/stageTransition/ticketStageTransitionService';
@@ -9,7 +10,6 @@ import { Prisma } from '@prisma/client';
 import { ReenterMode, BoardType, parseTicketEtaManagement, mergeTicketEtaManagement, FormEntityType, asStoredFormEntityValue } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { formService } from '@/services/formService';
-import { lockTicketMetadataAndEta } from '@/bypassAcl/rowLockServices';
 import {
   findFormEntityValues,
   upsertFormEntityValue,
@@ -189,7 +189,7 @@ export function transitionTicketTx(currentStage: any, ticketId: string, userId: 
     // FOR UPDATE locks the row so that can't happen. Both locked values feed evaluateEta:
     // eta is the extend-only baseline and a fingerprint input, so a stale one could decide
     // against - and then overwrite - a due date someone else just moved.
-    const lockedTicket = await lockTicketMetadataAndEta(tx, ticketId);
+    const lockedTicket = await readLockedTicket(tx, ticketId, ['metadata', 'eta']);
     const lockedEta = lockedTicket?.eta ?? null;
     const boardEtaCtx = await loadBoardEtaContext(tx, ticket.boardId);
     const currentTicketEtaManagement = parseTicketEtaManagement(lockedTicket?.metadata);

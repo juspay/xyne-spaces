@@ -1,9 +1,9 @@
 import { transaction } from '../base';
+import { readLockedTicket } from '@/bypassAcl/utils/lockedTicketRead';
 import { db } from '@/database/client';
 import { Prisma } from '@prisma/client';
 import { ActivityType, MessageType, TicketStageRequestStatus } from '@xyne/shared';
 import { randomUUID } from 'crypto';
-import { lockTicketStageName } from '@/bypassAcl/rowLockServices';
 import type { DbTx } from '@/database/db';
 
 export function maybeCreateEntryApprovalRequestTx(ticket: any, targetStageId: string, landedStageName: string, targetStageName: string | null, actorId: string, actorName: any) {
@@ -59,7 +59,7 @@ export async function claimEntryApprovalRequest(
   actorId: string,
   actorName: string,
 ): Promise<boolean> {
-  const row = await lockTicketStageName(tx, ticket.id);
+  const row = await readLockedTicket(tx, ticket.id, ['stageName']);
   if (!row || row.stageName !== landedStageName) return false;
 
   const existing = await tx.ticketStageRequest.findUnique({
