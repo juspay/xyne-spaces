@@ -270,7 +270,7 @@ export const internalAutodraftCallback = controller(api.internal.autodraftCallba
 );
 
 /** POST /internal/desk-report/callback/:channelId/:attachmentId: Claw's desk report result. */
-export const internalDeskReportCallback = controller(api.internal.deskReportCallback, options, async ({ params, body }) =>
+export const internalDeskReportCallback = controller(api.internal.deskReportCallback, clawOptions, async ({ params, body }) =>
   handleDeskReportCallback(params, body),
 );
 
