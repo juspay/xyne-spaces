@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { runScopedClawAgent } from '@/services/clawAgentService';
+import { clawClient } from '@/automations/services/claw-client';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { storageService } from '@/services/storage';
 import { generateScheduledDeskReport } from '@/bypassAcl/deskReportServices';
@@ -144,13 +144,10 @@ export class DeskReportGenerationService {
     const task = `Generate a desk html report for ${channelName} for ${rangeLabel}.`;
     const callbackUrl = `${config.xyneClaw.callbackUrl.replace(/\/$/, '')}/api/internal/desk-report/callback/${encodeURIComponent(channelId)}/${encodeURIComponent(pending.id)}`;
 
-    const dispatched = await runScopedClawAgent({
-      identity: { userId: owner.id, orgId: owner.workspace.orgId, workspaceId },
+    const dispatched = await clawClient.runAgentForAutomation({
+      sessionId,
       agentSlug: resolvedAgentSlug,
       task,
-      userId: owner.id,
-      userName: owner.name || 'Desk Owner',
-      userEmail: owner.email,
       conversationId: `desk-report-${channelId}-${sessionId}`,
       channelId,
       workspaceId,
