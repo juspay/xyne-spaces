@@ -64,7 +64,7 @@ export async function updateSlackDeskTriggerMode(
   channelId: string,
   triggerMode: SlackDeskTriggerMode,
 ): Promise<void> {
-  await apiInstance.patch(`/integrations/slack-desk/channels/${channelId}/slack/trigger-mode`, {
+  await apiInstance.post(`/integrations/slack-desk/channels/${channelId}/slack/trigger-mode`, {
     triggerMode,
   });
 }

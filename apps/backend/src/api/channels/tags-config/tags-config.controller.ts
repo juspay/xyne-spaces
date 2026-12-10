@@ -63,7 +63,7 @@ export const getChannelTagsConfig = controller(api.channels.tagsConfig.get, { ch
   }
 });
 
-/** PATCH /channels/:channelId/tags-config: replace the categories. */
+/** POST /channels/:channelId/tags-config: replace the categories. */
 export const updateChannelTagsConfig = controller(
   api.channels.tagsConfig.update,
   { checks: { tags: deskTagsAccess({ manage: true }) } },

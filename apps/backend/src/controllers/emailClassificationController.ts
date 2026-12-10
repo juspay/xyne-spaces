@@ -65,7 +65,7 @@ export class EmailClassificationController {
   };
 
   /**
-   * PATCH /channels/:channelId/classification/tickets/:ticketId/raw-field
+   * POST /channels/:channelId/classification/tickets/:ticketId/raw-field
    * Update a single raw AI output field value on a ticket.
    */
   patchRawField = async (req: Request, res: Response): Promise<void> => {
@@ -108,7 +108,7 @@ export class EmailClassificationController {
   };
 
   /**
-   * PUT /channels/:channelId/classification/tickets/:ticketId/override-values
+   * POST /channels/:channelId/classification/tickets/:ticketId/override-values
    * Manually override AI classification values, re-resolves user group.
    */
   overrideClassificationValues = async (req: Request, res: Response): Promise<void> => {

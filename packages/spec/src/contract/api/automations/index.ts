@@ -106,7 +106,7 @@ export const automations = route('/automations', {
           })
           .nullable(),
       })) },
-  setDeskLabelRuleStatus: { method: 'PATCH', path: '/desk-label-rules/:id', params: z.object({ id: z.string().min(1) }), body: z.object({ status: field }), response: answer(z.object({ automation: automationView })) },
+  setDeskLabelRuleStatus: { method: 'POST', path: '/desk-label-rules/:id', params: z.object({ id: z.string().min(1) }), body: z.object({ status: field }), response: answer(z.object({ automation: automationView })) },
   create: { method: 'POST', path: '', body: z.object({ name: field, description: field, config: field }), response: answer(z.object({ automation: automationView })) },
   list: { method: 'GET', path: '', query: z.object({ limit: z.string().optional(), cursor: z.string().optional() }), response: z.object({ success: z.boolean(), data: z.array(automationView), pagination, timestamp: z.string() }) },
   get: { method: 'GET', path: '/:id', params: z.object({ id: z.string().min(1) }), response: answer(automationView) },

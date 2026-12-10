@@ -162,8 +162,8 @@ export const ticketCreateBody = z.object({
 });
 
 /**
- * A ticket update's body (TicketController.applyTicketUpdate): the dashboard's PATCH
- * /tickets/:ticketId and Claw's PATCH /tickets/claw/:ticketId. `description` is encrypted; no
+ * A ticket update's body (TicketController.applyTicketUpdate): the dashboard's POST
+ * /tickets/:ticketId and Claw's POST /tickets/claw/:ticketId. `description` is encrypted; no
  * facts, the backend only stores it.
  */
 export const ticketUpdateBody = z.object({
@@ -364,7 +364,7 @@ export const claw = route('/claw', {
    * sends it through the apps transit proxy, which encrypts it). No facts: the backend only stores it.
    */
   update: {
-    method: 'PATCH',
+    method: 'POST',
     path: '/:ticketId',
     params: z.object({ ticketId: z.string().min(1) }),
     body: ticketUpdateBody,
