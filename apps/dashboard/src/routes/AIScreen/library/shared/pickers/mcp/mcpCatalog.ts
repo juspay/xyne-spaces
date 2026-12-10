@@ -88,8 +88,48 @@ export function buildMcpCatalog(
     });
 }
 
+/**
+ * The `tools.direct` key for one tool, server-scoped as claw v3 writes it
+ * (`<serverType>__<tool>`): `xyne-spaces` and `xyne-spaces-app-tools` publish
+ * the same tool names, so a bare name would grant both. Gateway slugs already
+ * carry their route.
+ */
 export function toolSelectionKey(entry: McpCatalogEntry, tool: IntegrationToolEntry): string {
-  return entry.isGateway ? tool.slug : tool.name;
+  if (entry.isGateway || tool.slug.includes('__')) return tool.slug;
+  return `${entry.slug}__${tool.name}`;
+}
+
+/** Rewrites legacy bare names into per-server keys, so unticking one server keeps the others. */
+function expandLegacyNames(
+  catalog: readonly McpCatalogEntry[],
+  direct: readonly string[],
+  names: readonly string[],
+): string[] {
+  const legacy = new Set(names.filter(name => direct.includes(name)));
+  if (legacy.size === 0) return [...direct];
+  const scoped = catalog.flatMap(entry =>
+    entry.isGateway
+      ? []
+      : entry.tools
+          .filter(tool => legacy.has(tool.name))
+          .map(tool => toolSelectionKey(entry, tool)),
+  );
+  return [...new Set([...direct.filter(key => !legacy.has(key)), ...scoped])];
+}
+
+/** `tools.direct` keys no catalog tool answers to, e.g. a server whose tools never synced. */
+export function unlistedDirectKeys(
+  catalog: readonly McpCatalogEntry[],
+  selection: ToolboxSelection,
+): string[] {
+  const known = new Set(
+    catalog.flatMap(entry =>
+      entry.tools.flatMap(tool =>
+        entry.isGateway ? [tool.slug] : [toolSelectionKey(entry, tool), tool.name],
+      ),
+    ),
+  );
+  return selection.direct.filter(key => !known.has(key));
 }
 
 function gatewayServiceOf(entry: McpCatalogEntry): string | null {
@@ -109,6 +149,8 @@ export function isToolSelected(
   tool: IntegrationToolEntry,
 ): boolean {
   if (selection.direct.includes(toolSelectionKey(entry, tool))) return true;
+  // A legacy bare name grants the tool on every server that publishes it.
+  if (!entry.isGateway) return selection.direct.includes(tool.name);
   const service = gatewayServiceOf(entry);
   return !!service && (selection.gateway ?? []).includes(service);
 }
@@ -141,8 +183,13 @@ export function setToolsSelected(
 
   const service = gatewayServiceOf(entry);
   if (!service) {
-    const touched = new Set(tools.map(tool => tool.name));
-    const rest = base.direct.filter(key => !touched.has(key));
+    const touched = new Set(tools.map(tool => toolSelectionKey(entry, tool)));
+    const direct = expandLegacyNames(
+      catalog,
+      base.direct,
+      tools.map(tool => tool.name),
+    );
+    const rest = direct.filter(key => !touched.has(key));
     return { ...base, direct: next ? [...rest, ...touched] : rest };
   }
 

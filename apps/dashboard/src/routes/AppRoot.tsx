@@ -30,9 +30,7 @@ import AgentsScreen from './AgentsScreen/AgentScreen';
 // /ai/metrics (via AISectionLayout below) — kept even though the standalone
 // /claw-agents module that used to own them is gone.
 import ClawSettingsScreen from './ClawAgentsScreen/ClawSettingsScreen';
-import ClawMetricsScreen from './ClawAgentsScreen/ClawMetricsScreen';
 import { RequireClawAdmin } from './AIScreen/screens/RequireClawAdmin';
-import { RequireOrgManager } from './AIScreen/screens/RequireOrgManager';
 import { KnowledgeBaseV2Layout } from '../components/knowledgeBaseV2/KnowledgeBaseV2Layout';
 import KnowledgeBaseV2Screen from '../components/knowledgeBaseV2/KnowledgeBaseV2Screen';
 import { LegacyKbRedirect } from '../components/knowledgeBaseV2/LegacyKbRedirect';
@@ -60,7 +58,7 @@ import { ClawOverlay } from '../components/Claw/ClawOverlay';
 import { ArtifactAppHostRoute } from '../components/ArtifactApp/ArtifactAppHostRoute';
 import AppSidebar from '../components/AppSidebar/AppSidebar';
 import { SiteMap } from '../components/AppSidebar/SiteMap';
-import { ReactElement, ReactNode, useRef, useEffect, useState } from 'react';
+import { ReactElement, ReactNode, lazy, useRef, useEffect, useState } from 'react';
 import ZeroProvider from '../providers/ZeroProvider';
 import { EditProvider } from '../providers/EditProvider';
 import { EditWarningModal } from '../components/Chat/EditWarningModal/EditWarningModal';
@@ -225,7 +223,6 @@ import type { ScreenSource } from '../types/electron';
 import ConfluenceMigrationScreen from './ConfluenceMigrationScreen/ConfluenceMigrationScreen';
 import AIScreen from './AIScreen/AIScreen';
 import AILibraryScreen from './AIScreen/screens/AILibraryScreen';
-import AIEnvironmentsScreen from './AIScreen/screens/AIEnvironmentsScreen';
 import AISandboxProfileScreen from './AIScreen/screens/AISandboxProfileScreen';
 import AIAdminScreen from './AIScreen/screens/AIAdminScreen';
 import AIAgentCreateScreen from './AIScreen/screens/AIAgentCreateScreen';
@@ -240,12 +237,8 @@ import AIMcpDetailScreen from './AIScreen/screens/AIMcpDetailScreen';
 import AIDeveloperToolDetailScreen from './AIScreen/screens/AIDeveloperToolDetailScreen';
 import AIAgentEditScreen from './AIScreen/screens/AIAgentEditScreen';
 import AIKnowledgeScreen from './AIScreen/screens/AIKnowledgeScreen';
-import AIOrganizationScreen from './AIScreen/screens/AIOrganizationScreen';
 import AIDigitalTwinScreen from './AIScreen/screens/AIDigitalTwinScreen';
 import AISectionLayout from './AIScreen/AISectionLayout';
-import ControlPanelScreen from './AIScreen/ControlPanel/ControlPanelScreen';
-import ControlPanelSessionScreen from './AIScreen/ControlPanel/SessionDetailScreen';
-import ControlPanelSettingsScreen from './AIScreen/ControlPanel/SettingsScreen';
 import { EncryptionBootstrapProvider } from '../providers/EncryptionBootstrapProvider';
 import { EncryptionInit } from '../components/EncryptionInit';
 import UserGuideScreen from './UserGuideScreen';
@@ -256,6 +249,13 @@ import AutomationBuilderScreen from './AutomationsScreen/AutomationBuilderScreen
 import AutomationRunsScreen from './AutomationsScreen/AutomationRunsScreen';
 import AutomationRunDetailScreen from './AutomationsScreen/AutomationRunDetailScreen';
 import AutomationApprovalsScreen from './AutomationsScreen/AutomationApprovalsScreen';
+
+// Chart-heavy /ai screens load on first visit; AISectionLayout provides the Suspense boundary.
+const ClawMetricsScreen = lazy(() => import('./ClawAgentsScreen/ClawMetricsScreen'));
+const ControlPanelScreen = lazy(() => import('./AIScreen/ControlPanel/ControlPanelScreen'));
+const ControlPanelSessionScreen = lazy(() => import('./AIScreen/ControlPanel/SessionDetailScreen'));
+const ControlPanelSettingsScreen = lazy(() => import('./AIScreen/ControlPanel/SettingsScreen'));
+
 // Disabled (LLM)
 // import TeamIntelligenceScreen from './TeamIntelligenceScreen/TeamIntelligenceScreen.tsx';
 // import TeamIntelligenceOrgScreen from './TeamIntelligenceScreen/TeamIntelligenceOrgScreen.tsx';
@@ -1125,14 +1125,8 @@ export const router = createBrowserRouter([
                   { path: 'daily-brief', element: <AIDailyBriefScreen /> },
                   { path: 'daily-brief/:briefDate', element: <AIDailyBriefScreen /> },
                   { path: 'library', element: <AILibraryScreen /> },
-                  {
-                    path: 'environments',
-                    element: (
-                      <RequireClawAdmin orSdlcAdmin>
-                        <AIEnvironmentsScreen />
-                      </RequireClawAdmin>
-                    ),
-                  },
+                  // Sandbox profiles now live in Admin; keep old links working.
+                  { path: 'environments', element: <Navigate to='../admin?tab=sandbox' replace /> },
                   { path: 'environments/profile/new', element: <AISandboxProfileScreen /> },
                   { path: 'environments/profile/:key/edit', element: <AISandboxProfileScreen /> },
                   {
@@ -1168,13 +1162,10 @@ export const router = createBrowserRouter([
                       },
                     ],
                   },
+                  // Organization now lives in Settings; keep old links working.
                   {
                     path: 'organization',
-                    element: (
-                      <RequireOrgManager>
-                        <AIOrganizationScreen />
-                      </RequireOrgManager>
-                    ),
+                    element: <Navigate to='../settings?tab=organization' replace />,
                   },
                   { path: 'digital-twin', element: <AIDigitalTwinScreen /> },
                   {
