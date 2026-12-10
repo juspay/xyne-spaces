@@ -113,6 +113,7 @@ router.put("/provider-credentials/:provider", asyncHandler(async (req: Request<{
     const prior = await userProviderCredentialsRepository.findByUserAndProvider(userId, provider);
     endpointStatus = await requestLlmEndpoint(orgId, provider, baseUrl, authType ?? prior?.authType, userId, await isOrgAdmin(userId, orgId));
     if (endpointStatus === "rejected") throw badRequest("An org admin rejected this LLM endpoint");
+    if (endpointStatus === "disabled") throw badRequest("Custom LLM endpoints are turned off for this org");
   }
 
   if (apiKey && providerNeedsKey(provider) && endpointStatus === "approved") {
