@@ -139,6 +139,7 @@ export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.co
 export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket } from '@/api/tickets/claw/claw.controller';
 export { ticketCreate, ticketUpdate } from '@/api/tickets/tickets.controller';
 export { clawQueryIntent, clawSearch, clawVespaSchema } from '@/api/vespa-search/claw/claw.controller';
+export { clawAccessibleCollections, clawDownloadCollectionItem } from '@/api/collections/claw/claw.controller';
 export {
   clawAgentCancel,
   clawAgentProgress,

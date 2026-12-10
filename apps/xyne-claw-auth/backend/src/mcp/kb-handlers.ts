@@ -10,9 +10,9 @@
  *
  * Two-layer access check on every call:
  *   - Layer 1: requested resource must be in the agent's allowlist.
- *   - Layer 2: requesting user must still have spaces-side permission to
- *     read that resource (re-verified via /api/collections/accessible so a
- *     revoked permission stops working immediately, without redeploys).
+ *   - Layer 2: the agent's bot must still have spaces-side permission to
+ *     read that resource (re-verified via /api/collections/claw/accessible so
+ *     a revoked permission stops working immediately, without redeploys).
  */
 
 import type { Citation } from "xyne-claw-shared";
@@ -1063,14 +1063,15 @@ export async function handleKbReadFile(args: {
 
   const fileMeta = ctx.filesById.get(args.fileId)!;
 
-  // Fetch the binary via spaces' download endpoint, with the user's session auth.
+  // Fetch the binary via spaces' download endpoint for the agent's app token (the
+  // /claw copy; the dashboard's takes only a user's session), as the agent's bot.
   // Scoped to ctx.workspaceId — see handleKbSearch for why.
   const auth = await resolveAgentSpacesAuth({ clawAgentId: ctx.clawAgentId, userId: args.userId, workspaceId: ctx.workspaceId ?? null, caller: "agent-chat" });
   if (!auth) return { content: "Spaces session unavailable — cannot fetch file content.", isError: true };
 
   try {
     const { buffer, contentType } = await spacesFetchBuffer(
-      `/api/collections/items/${encodeURIComponent(args.fileId)}/download`,
+      `/api/collections/claw/items/${encodeURIComponent(args.fileId)}/download`,
       agentSpacesAuthContext(auth),
     );
 

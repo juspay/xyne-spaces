@@ -1,65 +1,17 @@
 import { route } from '../../../core/api-route.js';
-import { unreadableString, type UnreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
+import { accessibleAnswer, accessibleQuery } from './accessible.js';
+import { claw } from './claw/index.js';
 import { items } from './items/index.js';
+
+export type { AccessibleNode } from './accessible.js';
 
 // ── Knowledge-base collections (/collections): listing, search, uploads, Drive imports ──
 // Files and folders by id are under ./items. Every handler checks the caller's role on the
-// root collection itself.
+// root collection itself. Claw's routes are `claw` (/collections/claw/...).
 
 const dateish = z.union([z.date(), z.string()]);
 const collectionId = z.object({ collectionId: z.string() });
-
-const accessibleItem = z.object({
-  id: z.string(),
-  name: z.string(),
-  itemType: z.literal('file'),
-  fileId: z.string(),
-  ingestionStatus: z.string(),
-  createdAt: dateish,
-  updatedAt: dateish,
-});
-
-export type AccessibleNode = {
-  id: string;
-  name: string;
-  description: UnreadableString | null;
-  isPrivate: boolean;
-  ownerId: string;
-  scopeType: string;
-  scopeId: string;
-  parentId: string | null;
-  rootCollectionId: string | null;
-  effectiveRole: string;
-  channelName?: string;
-  projectId?: string;
-  projectName?: string;
-  children?: AccessibleNode[];
-  items?: z.infer<typeof accessibleItem>[];
-};
-
-/**
- * A root collection (or, with includeItems, a sub-folder) the caller can access. A plain object,
- * not z.lazy, so the response boundary finds the sealed `description` (it does not look into
- * z.lazy); only `children` recurse.
- */
-const accessibleNode: z.ZodType<AccessibleNode, unknown> = z.object({
-  id: z.string(),
-  name: z.string(),
-  description: unreadableString().nullable(),
-  isPrivate: z.boolean(),
-  ownerId: z.string(),
-  scopeType: z.string(),
-  scopeId: z.string(),
-  parentId: z.string().nullable(),
-  rootCollectionId: z.string().nullable(),
-  effectiveRole: z.string(),
-  channelName: z.string().optional(),
-  projectId: z.string().optional(),
-  projectName: z.string().optional(),
-  children: z.array(z.lazy(() => accessibleNode)).optional(),
-  items: z.array(accessibleItem).optional(),
-});
 
 const searchItem = z.object({
   id: z.string(),
@@ -91,13 +43,10 @@ export const collections = route('/collections', {
   accessible: {
     method: 'GET',
     path: '/accessible',
-    query: z.object({
-      includeItems: z.unknown().optional(),
-      scopeType: z.unknown().optional(),
-      scopeId: z.unknown().optional(),
-    }),
-    response: z.object({ success: z.literal(true), collections: z.array(accessibleNode) }),
+    query: accessibleQuery,
+    response: accessibleAnswer,
   },
+  claw,
   items,
   /** Files in the collection whose name contains `query` (the handler requires it). */
   search: {

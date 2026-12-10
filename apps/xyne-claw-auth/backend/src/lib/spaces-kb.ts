@@ -47,10 +47,12 @@ export interface KbCollectionNode {
 }
 
 /**
- * Fetch the requesting user's accessible KB tree from spaces backend. When
- * `includeItems` is true, every root collection is expanded with its full
- * sub-folder + file tree (one DB pass on the spaces side). Returns null when
- * there is no Spaces auth (see `access`) or the call fails.
+ * Fetch the accessible KB tree from spaces backend: the user's, with their
+ * forwarded cookie (/api/collections/accessible), or the agent bot's, with its
+ * app token (/api/collections/claw/accessible). When `includeItems` is true,
+ * every root collection is expanded with its full sub-folder + file tree (one
+ * DB pass on the spaces side). Returns null when there is no Spaces auth (see
+ * `access`) or the call fails.
  */
 export async function fetchAccessibleKb(
   userId: string,
@@ -74,9 +76,12 @@ export async function fetchAccessibleKb(
   if (options.scopeType) qs.set("scopeType", options.scopeType);
   if (options.scopeId) qs.set("scopeId", options.scopeId);
 
+  // Spaces' /api/collections/accessible takes only a user's session; an agent's
+  // app token reads the same tree, as its bot, on the /claw copy.
+  const path = auth.agentToken ? "/api/collections/claw/accessible" : "/api/collections/accessible";
   try {
     const raw = (await spacesFetch(
-      `/api/collections/accessible${qs.toString() ? `?${qs}` : ""}`,
+      `${path}${qs.toString() ? `?${qs}` : ""}`,
       { method: "GET" },
       auth,
     )) as { success?: boolean; collections?: KbCollectionNode[] } | null;
