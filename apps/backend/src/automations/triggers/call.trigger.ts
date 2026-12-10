@@ -29,17 +29,17 @@ const ParticipantUserSchema = z.object({
   email: z.string().nullable(),
 });
 
+// Ids only: a call's title and AI summary are stored sealed, so they stay out of the automation
+// payload; a step that needs them re-reads the call by callId.
 export const CallEventOutputSchema = z.object({
   callEventType: z.enum([CALL_STARTED, CALL_ENDED]),
   callId: z.string(),
   externalId: z.string(),
   channelId: z.string().nullable(),
-  title: z.string().nullable(),
   callType: z.nativeEnum(CallType),
   startedAt: z.coerce.date(),
   endedAt: z.coerce.date().nullable(),
   durationSeconds: z.number().nullable(),
-  aiSummary: z.string().nullable(),
   transcript: z.string().nullable(),
   conversationId: z.string().nullable(),
   participantUsers: z.array(ParticipantUserSchema),
@@ -53,7 +53,7 @@ export class CallTrigger extends BaseTrigger<typeof CallEventConfigSchema> {
   readonly outputSchema = CallEventOutputSchema;
   readonly name = 'When a call event occurs';
   readonly description =
-    "Fires when a call starts or ends. aiSummary and transcript are generated asynchronously after the call ends — if you need them in downstream steps, add a 'Scheduled' delay (e.g. 60–90s) so the AI pipeline has time to populate the fields. Filter by channel.";
+    "Fires when a call starts or ends. The transcript is generated asynchronously after the call ends — if you need them in downstream steps, add a 'Scheduled' delay (e.g. 60–90s) so the AI pipeline has time to populate it. Filter by channel.";
   readonly category = TriggerCategory.EVENT;
   readonly icon = 'Phone';
   readonly scopeFilterFields = ['channelIds'] as const;
@@ -105,11 +105,9 @@ export async function emitCallEvent(
     id: string;
     externalId: string;
     channelId: string | null;
-    title: string | null;
     callType: CallType;
     startedAt: Date;
     endedAt?: Date;
-    aiSummary?: string | null;
     transcript?: string | null;
     conversationId?: string | null;
   }
@@ -141,12 +139,10 @@ export async function emitCallEvent(
           callId: call.id,
           externalId: call.externalId,
           channelId: call.channelId,
-          title: call.title,
           callType: call.callType,
           startedAt: call.startedAt,
           endedAt: call.endedAt ?? null,
           durationSeconds,
-          aiSummary: call.aiSummary ?? null,
           transcript: call.transcript ?? null,
           conversationId: call.conversationId ?? null,
         },
@@ -169,7 +165,6 @@ export async function emitCallStarted(call: {
   id: string;
   externalId: string;
   channelId: string | null;
-  title: string | null;
   callType: CallType;
   startedAt: Date;
 }): Promise<void> {
@@ -183,11 +178,9 @@ export async function emitCallEnded(call: {
   id: string;
   externalId: string;
   channelId: string | null;
-  title: string | null;
   callType: CallType;
   startedAt: Date;
   endedAt: Date;
-  aiSummary?: string | null;
   transcript?: string | null;
   conversationId?: string | null;
 }): Promise<void> {
@@ -200,11 +193,11 @@ export async function hydrateCallEventPayload(
   const callId = payload.callId as string;
 
   try {
-    // Fetch fresh aiSummary/transcript for CALL_ENDED events
+    // Fetch a fresh transcript for CALL_ENDED events (the sealed aiSummary stays out: ids only)
     const [fresh, participantRows] = await Promise.all([
       db.call.findUnique({
         where: { id: callId },
-        select: { aiSummary: true, transcript: true },
+        select: { transcript: true },
       }),
       db.callParticipant.findMany({
         where: { callId },
@@ -224,7 +217,6 @@ export async function hydrateCallEventPayload(
 
     return {
       ...payload,
-      aiSummary: fresh?.aiSummary ?? payload.aiSummary,
       transcript: fresh?.transcript ?? payload.transcript,
       participantUsers,
     };

@@ -1,4 +1,5 @@
-import { OrgRole, api } from '@xyne/shared';
+import { OrgRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { OrganizationRepository } from '@/database/repositories/organizationRepository';
 import { UserRepository } from '@/database/repositories/users';

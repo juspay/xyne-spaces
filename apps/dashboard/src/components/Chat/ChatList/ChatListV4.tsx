@@ -570,7 +570,7 @@ const ChatListV4: React.FC<ChatListProps> = ({
     // anchorTo:'end' prepend adjustment all account for it — no per-frame cost,
     // it's a constant added to the sized container.
     // Discussion cards carry their own spacing, so the list ends close to the composer.
-    paddingEnd: discussionList ? 12 : 28,
+    paddingEnd: discussionList ? 12 : 16,
     anchorTo: 'end',
     // While a deep link is held: don't follow appends, and a threshold below 0 means the
     // list is never "at end", which turns off TanStack's at-end resize adjustment.

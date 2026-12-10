@@ -40,7 +40,6 @@ export interface BehaviourDraft {
   planTracking: boolean;
   postTodos: boolean;
   maxDelegationsPerRun: number;
-  prefetchContext: boolean;
   /** Verify claims against tool evidence before replying (config.verifyResponses). */
   verifyResponses: boolean;
   /** Extra delivery criteria, only meaningful when verifyResponses is on. */
@@ -80,7 +79,6 @@ interface BehaviourConfigShape {
   planTracking?: unknown;
   postTodos?: unknown;
   maxDelegationsPerRun?: unknown;
-  prefetchContext?: unknown;
   verifyResponses?: unknown;
   verifyResponseCriteria?: unknown;
   citationReflection?: unknown;
@@ -107,7 +105,6 @@ export function readBehaviourDraft(config: ConfigBag): BehaviourDraft {
     planTracking: c.planTracking !== false,
     postTodos: c.postTodos !== false,
     maxDelegationsPerRun: clampMaxDelegationsPerRun(c.maxDelegationsPerRun),
-    prefetchContext: c.prefetchContext === true,
     verifyResponses: c.verifyResponses === true,
     verifyResponseCriteria:
       typeof verifyResponseCriteria === 'string' ? verifyResponseCriteria : '',
@@ -195,7 +192,6 @@ export function applyBehaviour(config: ConfigBag, draft: BehaviourDraft): Record
     maxDelegations !== MAX_DELEGATIONS_PER_RUN_BOUNDS.DEFAULT,
     maxDelegations,
   );
-  setOrDelete('prefetchContext', draft.prefetchContext);
 
   if (draft.verifyResponses) {
     next['verifyResponses'] = true;

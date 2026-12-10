@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
@@ -9,6 +9,8 @@ import { decrypt } from '@/services/encryptionService';
 import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
 import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
 import { incomingWebhookController } from './incomingWebhookController';
+import { findAgentInstall } from '@/claw/agentApps';
+import { postAgentFlowAction } from '@/claw/events';
 import {
   validateActionRequest,
   validateFlowDefinition,
@@ -18,7 +20,10 @@ import {
   isRetryableFlowActionError,
   FLOW_ACTION_ERROR_DEFAULT_MESSAGES,
   type FlowActionErrorCode,
+  UserType,
 } from '@xyne/shared';
+import { derive } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
 
 /**
  * Error body for failures the Spaces backend itself detects (XYNE-66467).
@@ -58,11 +63,6 @@ function typedAppError(status: number, text: string) {
   };
 }
 
-/** Extract appId from the <div data-flow-appid="..."> tag embedded in message content */
-function parseAppIdFromContent(content: string): string | null {
-  const match = content.match(/data-flow-appid="([^"]*)"/);
-  return match?.[1] ?? null;
-}
 
 /**
  * Execute a flow action — synchronous, stateless.
@@ -86,7 +86,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     });
   }
 
-  const { actionId, type, values, context, applyToDraft } = reqResult.data;
+  const { actionId, type, values, context, applyToDraft, deviceSignature } = reqResult.data;
   const { messageId, conversationId, flowJSON } = context;
   const userId = input.user?.id;
 
@@ -134,7 +134,9 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
           'This message no longer exists.'
         );
       }
-      appId = parseAppIdFromContent(message.content);
+      // The content is sealed: the appId of its <div data-flow-appid="..."> tag comes as a fact.
+      const facts = await readRowFacts('Message', message, { content: { flowAppId: derive.flowAppId } }, message.workspaceId);
+      appId = facts.content?.flowAppId ?? null;
     }
     if (!appId) {
       throw flowError(
@@ -144,34 +146,9 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
       );
     }
 
-    // 4. Look up the installed app to get its webhook/action URL. Multiple InstalledApps
-    // rows can exist for the same appId (one per workspace) and only some carry a
-    // webhookUrl, so scope the lookup to the user's workspace and require a configured
-    // webhook.
     const workspaceId = input.user?.workspaceId;
     if (!workspaceId) {
       throw flowError(400, 'MISCONFIGURED', 'Workspace not found for user');
-    }
-    const installedApp = await repositories.installedApps.findFirst({
-      where: {
-        appId,
-        webhookUrl: { not: null },
-        AND: [{ webhookUrl: { not: '' } }],
-        user: { workspaceId },
-      },
-    });
-    if (!installedApp?.webhookUrl) {
-      throw flowError(502, 'MISCONFIGURED', `No webhook URL configured for app: ${appId}`);
-    }
-
-    // Flow actions are sent to the same app webhook as ordinary Spaces
-    // events, so they must carry the same app-level HMAC. claw-auth treats
-    // fields such as context.userId as authoritative; never forward the
-    // action unsigned when signing material is missing.
-    const app = await repositories.apps.findById(appId);
-    if (!app?.signingSecret) {
-      logger.error('[FLOW-ACTION] App signing secret is missing', { appId, messageId });
-      throw flowError(502, 'MISCONFIGURED', `No signing secret configured for app: ${appId}`);
     }
 
     // The token is Xyne's own capability, not the app's business — strip it so
@@ -182,6 +159,10 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
       delete rest['__xyneFlowToken'];
       outboundFlowJSON = { ...flowResult.data, data: rest };
     }
+
+    // A card posted by a Claw agent (an app with an AGENT bot): send the click to claw-auth
+    // with a Spaces-signed event token naming the clicking user, never the app HMAC.
+    const agent = userId ? await findAgentInstall(appId, workspaceId) : null;
 
     // 5. Build the payload sent to the app backend
     const appPayload = {
@@ -195,47 +176,87 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
         userId: userId ?? null,
       },
       ...(applyToDraft ? { applyToDraft: true } : {}),
+      // The clicking browser's signature over a write card's tool call: only a Claw agent
+      // (claw-auth relays it to its data plane) gets it, inside the body the event token's
+      // `bh` covers.
+      ...(agent && deviceSignature ? { deviceSignature } : {}),
     };
     // Serialize exactly once: the HMAC must cover the same bytes fetch sends.
     const body = JSON.stringify(appPayload);
-    const signature = signWebhookPayload(body, decrypt(app.signingSecret));
-
-    logger.info('[FLOW-ACTION] Calling app backend', { appId, actionId, type, messageId });
-
-    // Resolve INTERNAL apps to their in-cluster pod URL; EXTERNAL apps go through the SSRF guard.
-    const dispatchHeaders: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Xyne-Event': 'flow_action',
-      'X-Xyne-Signature': signature,
-      'X-Source': 'XyneSpaces',
-    };
-    let dispatchUrl: string;
-    let dispatchIsInternal = false;
-    try {
-      const prepared = await prepareAppWebhookDispatch(installedApp.webhookUrl, dispatchHeaders);
-      dispatchUrl = prepared.url;
-      dispatchIsInternal = prepared.isInternal;
-    } catch (err) {
-      if (err instanceof SsrfBlockedError) {
-        logger.warn('[FLOW-ACTION] Blocked SSRF-unsafe webhook URL', { appId, reason: err.message });
-      } else {
-        logger.error('[FLOW-ACTION] Could not resolve app webhook URL', { appId, error: err });
+    let appResponse: globalThis.Response;
+    if (agent) {
+      logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });
+      appResponse = await postAgentFlowAction(agent, userId!, body);
+    } else {
+      // 4. Look up the installed app to get its webhook/action URL. Multiple InstalledApps
+      // rows can exist for the same appId (one per workspace) and only some carry a
+      // webhookUrl, so scope the lookup to the user's workspace and require a configured
+      // webhook.
+      const installedApp = await repositories.installedApps.findFirst({
+        where: {
+          appId,
+          webhookUrl: { not: null },
+          AND: [{ webhookUrl: { not: '' } }],
+          user: { workspaceId },
+        },
+      });
+      if (!installedApp?.webhookUrl) {
+        throw flowError(502, 'MISCONFIGURED', `No webhook URL configured for app: ${appId}`);
       }
-      throw flowError(502, 'MISCONFIGURED', 'App webhook URL is not allowed');
-    }
+      // A disabled Claw agent: never fall back to the app webhook for it.
+      if ((await repositories.users.findById(installedApp.userId))?.userType === UserType.AGENT) {
+        throw flowError(404, 'NOT_FOUND', `Agent not available: ${appId}`, 'This agent is no longer available in this workspace.');
+      }
 
-    // 6. Call the app backend synchronously. Internal = trusted-config pod URL
-    // (plain client); external = user-supplied, so pin the connection (rebinding-safe).
-    const dispatchInit: RequestInit = {
-      method: 'POST',
-      headers: dispatchHeaders,
-      body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(30_000),
-    };
-    const appResponse = dispatchIsInternal
-      ? await fetch(dispatchUrl, dispatchInit)
-      : await safeWebhookFetch(dispatchUrl, dispatchInit);
+      // Flow actions are sent to the same app webhook as ordinary Spaces
+      // events, so they must carry the same app-level HMAC. claw-auth treats
+      // fields such as context.userId as authoritative; never forward the
+      // action unsigned when signing material is missing.
+      const app = await repositories.apps.findById(appId);
+      if (!app?.signingSecret) {
+        logger.error('[FLOW-ACTION] App signing secret is missing', { appId, messageId });
+        throw flowError(502, 'MISCONFIGURED', `No signing secret configured for app: ${appId}`);
+      }
+
+      const signature = signWebhookPayload(body, decrypt(app.signingSecret));
+
+      logger.info('[FLOW-ACTION] Calling app backend', { appId, actionId, type, messageId });
+
+      // Resolve INTERNAL apps to their in-cluster pod URL; EXTERNAL apps go through the SSRF guard.
+      const dispatchHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Xyne-Event': 'flow_action',
+        'X-Xyne-Signature': signature,
+        'X-Source': 'XyneSpaces',
+      };
+      let dispatchUrl: string;
+      let dispatchIsInternal = false;
+      try {
+        const prepared = await prepareAppWebhookDispatch(installedApp.webhookUrl, dispatchHeaders);
+        dispatchUrl = prepared.url;
+        dispatchIsInternal = prepared.isInternal;
+      } catch (err) {
+        if (err instanceof SsrfBlockedError) {
+          logger.warn('[FLOW-ACTION] Blocked SSRF-unsafe webhook URL', { appId, reason: err.message });
+        } else {
+          logger.error('[FLOW-ACTION] Could not resolve app webhook URL', { appId, error: err });
+        }
+        throw flowError(502, 'MISCONFIGURED', 'App webhook URL is not allowed');
+      }
+
+      // 6. Call the app backend synchronously. Internal = trusted-config pod URL
+      // (plain client); external = user-supplied, so pin the connection (rebinding-safe).
+      const dispatchInit: RequestInit = {
+        method: 'POST',
+        headers: dispatchHeaders,
+        body,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(30_000),
+      };
+      appResponse = dispatchIsInternal
+        ? await fetch(dispatchUrl, dispatchInit)
+        : await safeWebhookFetch(dispatchUrl, dispatchInit);
+    }
 
     if (!appResponse.ok) {
       const text = await appResponse.text().catch(() => 'unknown error');

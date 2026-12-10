@@ -1,4 +1,5 @@
-import { AccessType, api } from '@xyne/shared';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
 import { db } from '@/database/client';

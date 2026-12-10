@@ -1,6 +1,6 @@
-import type { Call } from '@prisma/client';
 import { ZodError } from 'zod';
-import { WorkspaceRole, api } from '@xyne/shared';
+import { WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { ContractError, controller, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
@@ -16,6 +16,7 @@ import {
   CallAdminListCallsQuerySchema,
   CallAdminListSeriesQuerySchema,
 } from '@/validators/callValidator';
+import type { DbCall } from '@/database/db';
 
 /** `audit` is appended to the action's log line, for details the action/actor pair can't show. */
 type CallActionResult<B extends Record<string, unknown>> = { status?: number; body?: B; audit?: string } | void;
@@ -53,7 +54,7 @@ function logAdminDenial(
 
 // The panel acts on calls the caller may not be on (SCRIBE:ADMIN sees the whole workspace), so the
 // whole area runs workspace-scoped: `workspaceScoped: true` on its group in api/routes.ts, as the
-// Express router's router.use(workspaceScopedRoute) did.
+// Express router's router.use(inWorkspaceRoute(...)) did.
 
 /**
  * /api/calls/admin — the calls admin panel. Workspace-scoped, so the per-user call ACL
@@ -100,7 +101,7 @@ export class CallAdminController {
     reply: Reply,
     action: CallAdminAction,
     failureMessage: string,
-    run: (call: Call, actor: CallAdminActor) => Promise<CallActionResult<B>>,
+    run: (call: DbCall, actor: CallAdminActor) => Promise<CallActionResult<B>>,
   ): Promise<{ success: true } & B> {
     // Hoisted so a refusal can still name who was asking.
     let actor: CallAdminActor | null = null;

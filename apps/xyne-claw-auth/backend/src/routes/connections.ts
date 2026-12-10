@@ -1,15 +1,16 @@
 import { Router, type Request, type Response } from "express";
+import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-vault.js";
 import { asyncHandler, ok, badRequest, notFound, HttpError, unauthorized } from "../lib/http.js";
+import { isApprovedConnector, isVisibleToUser, parseConnectorMeta } from "../lib/connector-visibility.js";
 import { prisma } from "../db.js";
-import { encrypt, decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { validateCredentials } from "../validation.js";
-import { checkHealth } from "../health.js";
 import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
 import { availabilityForServerIds } from "../lib/connector-availability.js";
-import { hasConnectorDefinition } from "../mcp/connector-definitions.js";
 import { evictSession } from "../mcp/runner.js";
-import { syncToolsForServer } from "../tool-sync.js";
+import { recordServerTools } from "../tool-sync.js";
+import { DataPlaneError } from "../lib/data-plane.js";
+import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { getCanonicalRequesterId, pinUserIdParam } from "../middleware/pin-user-id-param.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 
@@ -83,8 +84,12 @@ router.post("/:userId/connections", asyncHandler(async (req: Request<{ userId: s
   }
 
   const serverExists = await prisma.mcpServer.findUnique({ where: { id: mcpServerId } });
-  if (!serverExists) {
+  const meta = parseConnectorMeta(serverExists?.connectorMeta);
+  if (!serverExists || !isVisibleToUser(meta, userId)) {
     throw notFound("MCP server not found");
+  }
+  if (!isApprovedConnector(meta)) {
+    throw badRequest("This MCP server is waiting for a Claw admin's approval");
   }
 
   const validation = await validateCredentials(serverExists.type, credentials);
@@ -103,38 +108,22 @@ router.post("/:userId/connections", asyncHandler(async (req: Request<{ userId: s
     throw new HttpError(verification.kind === "rejected" ? 400 : 502, verification.message);
   }
 
-  const encrypted = encrypt(JSON.stringify(credentials), CONFIG.encryptionKey);
+  const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId }, credentials as Record<string, unknown>);
 
   const connection = await prisma.userMcpConnection.upsert({
     where: { userId_mcpServerId: { userId, mcpServerId } },
-    create: {
-      userId,
-      mcpServerId,
-      encryptedCreds: encrypted.ciphertext,
-      iv: encrypted.iv,
-      authTag: encrypted.authTag,
-    },
-    update: {
-      encryptedCreds: encrypted.ciphertext,
-      iv: encrypted.iv,
-      authTag: encrypted.authTag,
-    },
+    create: { userId, mcpServerId, ...sealed },
+    update: sealed,
     include: { mcpServer: true },
   });
 
-  // Auto-register tools from this MCP server. First evict any cached MCP
-  // child process for this user+server — its env was baked at spawn time
-  // and won't pick up the new credentials we just wrote (token, sessionId,
-  // etc.) without a respawn. Without this, Spaces' x-session-id refresh
-  // path silently breaks because the cached child has the OLD env.
+  // Evict any cached MCP session for this user+server: it was started with
+  // the old credentials. The tool catalog is filled from the connect screen's
+  // signed list (POST …/tools) or the first run's listing: nothing here uses
+  // the credentials after sealing them.
   await evictSession(userId, serverExists.type).catch((err) => {
     log.error(`[connections] evictSession failed for ${serverExists.type}:`, err);
   });
-  if (await hasConnectorDefinition(serverExists.type)) {
-    syncToolsForServer(userId, serverExists.type, serverExists.name, credentials as Record<string, unknown>).catch((err) => {
-      log.error(`[connections] tool sync failed for ${serverExists.type}:`, err);
-    });
-  }
 
   res.status(201).json({
     success: true,
@@ -173,124 +162,81 @@ router.delete("/:userId/connections/:id", asyncHandler(async (req: Request<{ use
   ok(res);
 }));
 
+/**
+ * The user's own stored connection, as the data plane runs it. Null when there is none, or it
+ * is still on claw-auth's own key (the person reconnects).
+ */
+async function storedUserConnection(userId: string, id: string): Promise<StoredConnection | null> {
+  const connection = await prisma.userMcpConnection.findFirst({ where: { id, userId }, include: { mcpServer: true } });
+  if (!connection) return null;
+  const sealed = await sealedMcpCredential({ kind: "user", userId, mcpServerId: connection.mcpServerId }, connection);
+  if (!sealed) {
+    log.error(`[connections] connection ${id} is not vault-sealed`);
+    return null;
+  }
+  return { sessionUserId: userId, serverType: connection.mcpServer.type, sealed, owner: "user" };
+}
+
+/** The data plane refused or failed: its reason for a refusal (the browser signs again), 502 otherwise. */
+function sendDataPlaneFailure(res: Response, err: unknown, label: string): void {
+  if (err instanceof DataPlaneError && err.status < 500) {
+    res.status(err.status).json({ success: false, error: err.reason ?? "refused" });
+    return;
+  }
+  log.error(`[connections] ${label}:`, err);
+  res.status(502).json({ success: false, error: "Connection service unavailable" });
+}
+
+/**
+ * Health check on the user's stored connection, run by the data plane under the browser's
+ * device signature (header x-claw-device-signature) over
+ * { op: "connection", server, owner: "user", action: "health" }. claw-auth never opens it.
+ */
 router.get("/:userId/connections/:id/health", async (req: Request<{ userId: string; id: string }>, res: Response) => {
   try {
     const userId = canonicalUserId(req);
-    const id = req.params.id;
-
-    const connection = await prisma.userMcpConnection.findFirst({
-      where: { id, userId },
-      include: { mcpServer: true },
-    });
-
+    const deviceSignature = deviceSignatureOf(req.headers);
+    if (!deviceSignature) {
+      res.status(403).json({ success: false, error: "device-signature-required" });
+      return;
+    }
+    const connection = await storedUserConnection(userId, req.params.id);
     if (!connection) {
       res.status(404).json({ success: false, error: "Connection not found" });
       return;
     }
-
-    const decrypted = decrypt(
-      connection.encryptedCreds,
-      connection.iv,
-      connection.authTag,
-      CONFIG.encryptionKey,
-    );
-
-    const credentials = JSON.parse(decrypted) as Record<string, unknown>;
-
-    // Google uses OAuth tokens, not MCP adapters — do a direct API health check
-    if (connection.mcpServer.type === "google") {
-      const start = Date.now();
-      try {
-        const token = (credentials as { accessToken?: string }).accessToken;
-        if (!token) {
-          res.json({ success: true, data: { healthy: false, message: "No access token stored", latencyMs: 0 } });
-          return;
-        }
-        const gRes = await fetch("https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=" + encodeURIComponent(token));
-        const latencyMs = Date.now() - start;
-        if (gRes.ok) {
-          const info = (await gRes.json()) as { email?: string; expires_in?: number };
-          res.json({ success: true, data: { healthy: true, message: `Connected as ${info.email ?? "unknown"} (expires in ${info.expires_in ?? "?"}s)`, latencyMs } });
-        } else {
-          // Token expired but we have a refresh token — still "connected"
-          const refreshToken = (credentials as { refreshToken?: string }).refreshToken;
-          if (refreshToken) {
-            res.json({ success: true, data: { healthy: true, message: "Token expired but refresh token available — will auto-refresh on next use", latencyMs } });
-          } else {
-            res.json({ success: true, data: { healthy: false, message: "Token expired and no refresh token", latencyMs } });
-          }
-        }
-      } catch (err) {
-        res.json({ success: true, data: { healthy: false, message: err instanceof Error ? err.message : "Health check failed", latencyMs: Date.now() - start } });
-      }
-      return;
-    }
-
-    // Microsoft uses OAuth tokens, not MCP adapters — do a direct API health check
-    if (connection.mcpServer.type === "microsoft") {
-      const start = Date.now();
-      try {
-        const token = (credentials as { accessToken?: string }).accessToken;
-        if (!token) {
-          res.json({ success: true, data: { healthy: false, message: "No access token stored", latencyMs: 0 } });
-          return;
-        }
-        const msRes = await fetch("https://graph.microsoft.com/v1.0/me", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const latencyMs = Date.now() - start;
-        if (msRes.ok) {
-          const info = (await msRes.json()) as { displayName?: string; mail?: string };
-          res.json({ success: true, data: { healthy: true, message: `Connected as ${info.displayName ?? info.mail ?? "unknown"}`, latencyMs } });
-        } else if (msRes.status === 401) {
-          // Token expired but we have a refresh token — still "connected"
-          const refreshToken = (credentials as { refreshToken?: string }).refreshToken;
-          if (refreshToken) {
-            res.json({ success: true, data: { healthy: true, message: "Token expired but refresh token available — will auto-refresh on next use", latencyMs } });
-          } else {
-            res.json({ success: true, data: { healthy: false, message: "Token expired and no refresh token", latencyMs } });
-          }
-        } else {
-          const errorText = await msRes.text();
-          res.json({ success: true, data: { healthy: false, message: `Microsoft API error: ${msRes.status} ${errorText}`, latencyMs } });
-        }
-      } catch (err) {
-        res.json({ success: true, data: { healthy: false, message: err instanceof Error ? err.message : "Health check failed", latencyMs: Date.now() - start } });
-      }
-      return;
-    }
-
-    // Calendly is an MCP-based adapter — use the standard MCP health check via checkHealth()
-    // (Do NOT call Calendly REST API directly as MCP OAuth tokens have different scopes)
-
-    const result = await checkHealth(userId, connection.mcpServer.type, connection.mcpServer.name, credentials);
-
-    // Auto-sync tools on successful health check. The connection-create path
-    // already fires syncToolsForServer fire-and-forget at L97, but that can
-    // race the MCP child's cold-start (e.g. `npx -y @modelcontextprotocol/server-github`
-    // — observed in prod as "Connection closed" → tools table stays empty,
-    // health check later succeeds because npx has warmed up).
-    //
-    // Re-running sync here closes the gap: the user clicks "Health Check",
-    // sees ✓, and the tool table is guaranteed to reflect what the MCP server
-    // actually exposes. Sync is idempotent (upsert by slug), so this is a
-    // no-op when previous sync already succeeded. Fire-and-forget so the
-    // health-check response isn't delayed.
-    if (result.healthy) {
-      syncToolsForServer(
-        userId,
-        connection.mcpServer.type,
-        connection.mcpServer.name,
-        credentials,
-      ).catch((err) => {
-        log.error(`[connections] post-health tool sync failed for ${connection.mcpServer.type}:`, err);
-      });
-    }
-
-    res.json({ success: true, data: result });
+    res.json({ success: true, data: await storedConnectionHealth(userId, connection, { deviceSignature }) });
   } catch (err) {
-    log.error("[connections] health check error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
+    sendDataPlaneFailure(res, err, "health check error");
+  }
+});
+
+/**
+ * The tools of the user's stored connection, listed by the data plane under the browser's
+ * device signature (header x-claw-device-signature) over
+ * { op: "connection", server, owner: "user", action: "list" }. The connect screen calls it right
+ * after connecting: it is what fills the tool catalog (tool-sync.ts) for the agent-config picker.
+ */
+router.post("/:userId/connections/:id/tools", async (req: Request<{ userId: string; id: string }>, res: Response) => {
+  try {
+    const userId = canonicalUserId(req);
+    const deviceSignature = deviceSignatureOf(req.headers);
+    if (!deviceSignature) {
+      res.status(403).json({ success: false, error: "device-signature-required" });
+      return;
+    }
+    const connection = await storedUserConnection(userId, req.params.id);
+    if (!connection) {
+      res.status(404).json({ success: false, error: "Connection not found" });
+      return;
+    }
+    const tools = await storedConnectionTools(userId, connection, { deviceSignature });
+    await recordServerTools(connection.serverType, tools, { prune: true }).catch((err: unknown) =>
+      log.error(`[connections] catalog record failed for ${connection.serverType}:`, err),
+    );
+    res.json({ success: true, data: { tools } });
+  } catch (err) {
+    sendDataPlaneFailure(res, err, "tool list error");
   }
 });
 
@@ -317,10 +263,6 @@ router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req:
   const sessionId = readCookie("user_session_id");
   const spacesToken = bodyToken || cookieToken;
 
-  // TEMP [sid-debug] — remove after verifying sessionId flows end-to-end
-  const cookieNames = cookie.split(";").map((c) => c.trim().split("=")[0]).filter(Boolean);
-  const tokenSource = bodyToken ? "body" : workspaceToken ? "workspace-cookie" : legacyJwt ? "legacy-jwt" : "NONE";
-
   if (!spacesToken || typeof spacesToken !== "string") {
     throw badRequest("spacesToken is required (via body or cookie)");
   }
@@ -344,12 +286,12 @@ router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req:
   if (resolvedWorkspaceId) credentials["workspaceId"] = resolvedWorkspaceId;
   // TEMP [sid-debug] — remove after verifying
   log.info(`[sid-debug] auto-connect-spaces storing credentials keys=[${Object.keys(credentials).join(",")}] (no values)`);
-  const encrypted = encrypt(JSON.stringify(credentials), CONFIG.encryptionKey);
+  const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId: server.id }, credentials);
 
   const connection = await prisma.userMcpConnection.upsert({
     where: { userId_mcpServerId: { userId, mcpServerId: server.id } },
-    create: { userId, mcpServerId: server.id, encryptedCreds: encrypted.ciphertext, iv: encrypted.iv, authTag: encrypted.authTag },
-    update: { encryptedCreds: encrypted.ciphertext, iv: encrypted.iv, authTag: encrypted.authTag },
+    create: { userId, mcpServerId: server.id, ...sealed },
+    update: sealed,
     include: { mcpServer: true },
   });
 
@@ -361,11 +303,6 @@ router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req:
   await evictSession(userId, serverType).catch((err) => {
     log.error(`[connections] evictSession failed for ${serverType}:`, err);
   });
-  if (await hasConnectorDefinition(serverType)) {
-    syncToolsForServer(userId, serverType, server.name, credentials).catch((err) => {
-      log.error(`[connections] tool sync failed for ${serverType}:`, err);
-    });
-  }
 
   log.info(`[connections] Auto-connected xyne-spaces for user ${userId}`);
   ok(res, { id: connection.id, mcpServer: connection.mcpServer });

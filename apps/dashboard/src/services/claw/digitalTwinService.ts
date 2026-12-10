@@ -6,6 +6,8 @@
 
 import { clawApiRequest } from './clawRequest';
 import type {
+  DigitalTwinMemoryFile,
+  DigitalTwinRespondPolicy,
   DigitalTwinCandidate,
   DigitalTwinClusterPreview,
   DigitalTwinEstimate,
@@ -97,16 +99,30 @@ export function updateDigitalTwinSettings(
     responseSuffix?: string | null;
     memoryApprovalMode?: 'manual' | 'auto';
     memoryAutoApproveMinScore?: number;
+    respondPolicy?: DigitalTwinRespondPolicy;
   },
 ): Promise<{
   responseSuffix: string;
   memoryApprovalMode: string;
   memoryAutoApproveMinScore: number;
+  respondPolicy: DigitalTwinRespondPolicy;
 }> {
   return clawApiRequest('/digital-twin/settings', {
     userId,
     method: 'PATCH',
     body: JSON.stringify(patch),
+  });
+}
+
+// Runs in the background on the server (202, no count); poll status.memoryDeleteInProgress.
+export function deleteDigitalTwinMemories(
+  userId: string,
+  scope: { mode: 'all' } | { mode: 'range'; from: string; to: string },
+): Promise<{ deleting: boolean }> {
+  return clawApiRequest('/digital-twin/memories/delete', {
+    userId,
+    method: 'POST',
+    body: JSON.stringify(scope),
   });
 }
 
@@ -125,4 +141,57 @@ export function uploadDigitalTwinMd(
 export function getDigitalTwinMetrics(userId: string, days?: number): Promise<DigitalTwinMetrics> {
   const qs = days ? `?days=${days}` : '';
   return clawApiRequest<DigitalTwinMetrics>(`/digital-twin/metrics${qs}`, { userId });
+}
+
+export function pauseDigitalTwinBackfill(userId: string): Promise<{ paused: boolean }> {
+  return clawApiRequest('/digital-twin/backfill/pause', { userId, method: 'POST' });
+}
+
+export function resumeDigitalTwinBackfill(userId: string): Promise<{ resumed: number }> {
+  return clawApiRequest('/digital-twin/backfill/resume', { userId, method: 'POST' });
+}
+
+export function listDigitalTwinMemoryFiles(
+  userId: string,
+): Promise<{ files: DigitalTwinMemoryFile[]; maxLoaded: number; maxChars: number }> {
+  return clawApiRequest('/digital-twin/memory-files', { userId });
+}
+
+const memoryFilePath = (name: string): string =>
+  `/digital-twin/memory-files/${encodeURIComponent(name)}`;
+
+export function saveDigitalTwinMemoryFile(
+  userId: string,
+  name: string,
+  content: string,
+): Promise<{ file: DigitalTwinMemoryFile; truncated: boolean }> {
+  return clawApiRequest(memoryFilePath(name), {
+    userId,
+    method: 'PUT',
+    body: JSON.stringify({ content }),
+  });
+}
+
+export function setDigitalTwinMemoryFileLoad(
+  userId: string,
+  name: string,
+  load: boolean,
+): Promise<{ file: DigitalTwinMemoryFile }> {
+  return clawApiRequest(`${memoryFilePath(name)}/load`, {
+    userId,
+    method: 'POST',
+    body: JSON.stringify({ load }),
+  });
+}
+
+export function deleteDigitalTwinMemoryFile(
+  userId: string,
+  name: string,
+): Promise<{ deleted: boolean }> {
+  return clawApiRequest(memoryFilePath(name), { userId, method: 'DELETE' });
+}
+
+/** Starts a background rebuild (202); the files are overwritten as it finishes. */
+export function synthesizeDigitalTwinPersona(userId: string): Promise<{ status: string }> {
+  return clawApiRequest('/digital-twin/synthesize', { userId, method: 'POST' });
 }

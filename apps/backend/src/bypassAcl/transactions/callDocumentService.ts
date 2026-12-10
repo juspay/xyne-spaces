@@ -1,20 +1,21 @@
 import { CanvasVisibility, CallOrigin, CanvasRole } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import {  INITIAL_DETAILED_SUMMARY_CANVAS_VERSION } from '@/services/callDocumentService';
 import { newConnectId, createConnectGroupForEntity, resolveCanvasConnectId, ConnectEntityType } from '@/database/connectGroup';
-import { PrismaClient } from '@prisma/client';
-import { transaction, type TableName } from '../base';
+import { asService, transaction, type TableName } from '../base';
 import { v4 as uuidv4 } from 'uuid';
 import { Prisma } from '@prisma/client';
+import type { Db, DbTx } from '@/database/db';
 
 /**
  * Serializable transaction retried on a write conflict (P2034), same pattern as the sharing
  * services. Private so only the named operations in this file use it, each passing its own tables.
  */
 async function runTransaction<T>(
-  prisma: PrismaClient,
+  prisma: Db,
   tables: TableName[],
   reason: string,
-  operation: (tx: Prisma.TransactionClient) => Promise<T>
+  operation: (tx: DbTx) => Promise<T>
 ): Promise<T> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
@@ -29,7 +30,7 @@ async function runTransaction<T>(
   throw new Error('Call message metadata transaction retry limit exceeded');
 }
 
-export function updateCallMessageMetadataTx(prisma: PrismaClient, callMessage: any, canvasUrl: string | null, metadataKey: string) {
+export function updateCallMessageMetadataTx(prisma: Db, callMessage: any, canvasUrl: string | null, metadataKey: string) {
   // Title generation and first-chunk Canvas publication can update this message concurrently.
   // Serializable + retry so the merge always starts from the latest metadata and neither write
   // erases the other's key. No raw SQL / FOR UPDATE needed.
@@ -57,7 +58,7 @@ export function updateCallMessageMetadataTx(prisma: PrismaClient, callMessage: a
     });
 }
 
-export async function createPRDCanvasTx(prisma: PrismaClient, canvasId: string, title: string, channelId: string, workspaceId: string, createdByUserId: string, now: Date, callId: string, conversationId: string, accessMode: string, callCreatorUserId: string) {
+export async function createPRDCanvasTx(prisma: Db, canvasId: string, title: string, channelId: string, workspaceId: string, createdByUserId: string, now: Date, callId: string, conversationId: string, accessMode: string, callCreatorUserId: string) {
   const result = await transaction(['Call', 'CallParticipant', 'Canvas', 'CanvasParticipant', 'ConnectGroup'], 'createPRDCanvas: PRD canvas creation and call access grants must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
     // Keep PRD canvases private and grant the same explicit access as
     // detailed-summary canvases generated from this call.
@@ -106,8 +107,11 @@ export async function createPRDCanvasTx(prisma: PrismaClient, canvasId: string, 
   return { result, accessMode };
 }
 
-export async function createDetailedSummaryCanvasTx(prisma: PrismaClient, canvasId: string, title: string, channelId: string | null, workspaceId: string, createdByUserId: string, now: Date, callId: string, conversationId: string | null, mentionedUserIds: string[], options: { deferInsertSideEffects?: boolean; summaryModelPreference?: "fast" | "thinking"; isRecording?: boolean; }, accessMode: string, callCreatorUserId: string) {
-  const result = await transaction(['Call', 'CallParticipant', 'Canvas', 'CanvasParticipant', 'ConnectGroup'], 'createDetailedSummaryCanvas: summary canvas creation and call access grants must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
+export async function createDetailedSummaryCanvasTx(prisma: Db, canvasId: string, title: string | UnreadableString, channelId: string | null, workspaceId: string, createdByUserId: string, now: Date, callId: string, conversationId: string | null, mentionedUserIds: string[], options: { deferInsertSideEffects?: boolean; summaryModelPreference?: "fast" | "thinking"; isRecording?: boolean; }, accessMode: string, callCreatorUserId: string) {
+  const tables: TableName[] = ['Call', 'CallParticipant', 'Canvas', 'CanvasParticipant', 'ConnectGroup'];
+  // The app sets up this canvas and its first owners, not the person whose request started the call:
+  // they are not a participant of the new canvas yet, so their own ACL could not add them.
+  const result = await asService(tables, 'createDetailedSummaryCanvas: the app creates the call summary canvas and its first owners', createdByUserId, workspaceId, () => transaction(tables, 'createDetailedSummaryCanvas: summary canvas creation and call access grants must commit atomically', prisma, async (tx) => {
     // Slack Connect: a canvas is a shareable entity → its own connectId + a private connect_group row.
     const connectId = newConnectId();
     await tx.canvas.create({
@@ -160,14 +164,14 @@ export async function createDetailedSummaryCanvasTx(prisma: PrismaClient, canvas
       channelId,
       now,
     });
-  });
+  }));
   return { result, accessMode };
 }
 
   /**
    * Grant the standard access policy for a canvas generated from a call.
    */
-export async function createCallCanvasAccess(tx: Prisma.TransactionClient, params: {
+export async function createCallCanvasAccess(tx: DbTx, params: {
       canvasId: string;
       workspaceId: string;
       callId: string;

@@ -1,12 +1,14 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type Joi from 'joi';
-import { ContractError, controller, file, stream } from '@/framework/api';
+import type { z } from 'zod';
+import { ContractError, controller, file, stream, type Reply } from '@/framework/api';
 import { AppError } from '@/middleware/errorHandler';
 import { checkSearchFilters } from '@/middleware/validation';
 import { searchVespa } from '@/services/vespaSearch';
 import { queryIntentFor } from '@/services/queryIntent/handler';
 import { fetchVespaSchema } from '@/services/vespaSearch/schemaHandler';
 import { queryIntentQuerySchema, vespaSchemaQuerySchema, vespaSearchQuerySchema } from '@/validators/vespaSearchValidator';
+import { boxHitText } from './hitText';
 
 /**
  * Vespa search (/vespaSearch) on the typed framework: same checks, order and answers as the
@@ -38,14 +40,14 @@ function answered(status: number, body: unknown): unknown {
 export const vespaSearch = controller(api.vespaSearch.search, async ({ query, user, userAgent }) => {
   const checked = checkQuery(vespaSearchQuerySchema, query);
   const filters = await checkSearchFilters(checked);
-  if (filters.kind === 'answer') return filters.body as Record<string, unknown>;
+  if (filters.kind === 'answer') return boxHitText(filters.body) as z.output<typeof api.vespaSearch.search.response>;
   if (filters.kind === 'error') {
     if (filters.error instanceof AppError) throw appError(filters.error.statusCode, filters.error.message);
     throw filters.error;
   }
   const { status, body } = await searchVespa({ query: checked, user, userAgent: userAgent ?? '' });
-  // Every answer of the search core is a JSON object (its shapes vary).
-  return answered(status, body) as Record<string, unknown>;
+  // Every answer of the search core is a JSON object (its shapes vary); hit text goes out as the contract marks it.
+  return boxHitText(answered(status, body)) as z.output<typeof api.vespaSearch.search.response>;
 });
 
 /** GET /vespaSearch/intent?q= */
@@ -56,10 +58,11 @@ export const vespaSearchIntent = controller(api.vespaSearch.intent, async ({ que
 });
 
 /**
- * GET /vespaSearch/schema?schema= : the raw .sd schema as text/plain. A config server failure
- * keeps its plain-text answer with its status (written on the response, as a refusal is JSON).
+ * GET /vespaSearch/schema?schema= (and Claw's /vespaSearch/claw/schema): the raw .sd schema as
+ * text/plain. A config server failure keeps its plain-text answer with its status (written on the
+ * response, as a refusal is JSON).
  */
-export const vespaSchema = controller(api.vespaSearch.schema, async ({ query }, reply) => {
+export async function vespaSchemaFor(query: Record<string, unknown>, reply: Reply) {
   const checked = checkQuery(vespaSchemaQuerySchema, query);
   const result = await fetchVespaSchema(checked.schema as string);
   if (!result.ok) {
@@ -69,4 +72,6 @@ export const vespaSchema = controller(api.vespaSearch.schema, async ({ query }, 
   }
   reply.header('Content-Type', 'text/plain; charset=utf-8');
   return file(Buffer.from(result.text));
-});
+}
+
+export const vespaSchema = controller(api.vespaSearch.schema, async ({ query }, reply) => vespaSchemaFor(query, reply));

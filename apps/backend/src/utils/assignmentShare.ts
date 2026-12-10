@@ -1,10 +1,7 @@
-import { DatabaseClient } from '@/database/client';
 import { TicketStatusV2 } from '@xyne/shared';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findRecentAssignmentRows } from '@/bypassAcl/workspace/utils';
 import { logger } from './logger';
 import type { AssignmentCandidate } from './assignmentEngine';
-
-const db = DatabaseClient.getInstance();
 
 /** Which tickets received in the window count toward a member's share. */
 export type PercentageShareBasis = 'ALL' | 'OPEN';
@@ -71,7 +68,8 @@ export function resolveShareWindowConfig(
  *   it is manually moved on (otherwise handing tickets away would earn more of them);
  * - tickets created in the window whose current assignee is the user, which covers the
  *   assignment paths that do not write an activity row.
- * With basis OPEN, only tickets still TODO/STARTED count, so closing one frees up share.
+ * With basis OPEN, only tickets still TODO/STARTED and not archived count, so closing or
+ * archiving one frees up share.
  */
 export async function countRecentAssignmentsByUser(
   boardId: string,
@@ -81,37 +79,13 @@ export async function countRecentAssignmentsByUser(
   basis: PercentageShareBasis,
 ): Promise<Map<string, number>> {
   const openOnly = basis === 'OPEN';
+  // "Still open" means workable: an archived ticket is hidden and cannot be closed, so it no
+  // longer holds share, matching how workload counts treat it.
+  const openFilter = openOnly && { statusV2: { in: OPEN_STATUSES }, isArchived: false };
   const pool = new Set(userIds);
   const ticketsByUser = new Map<string, Set<string>>(userIds.map(id => [id, new Set<string>()]));
 
-  const [activities, tickets] = await Promise.all([
-    withWorkspaceScope(() =>
-      db.ticketActivity.findMany({
-        where: {
-          activityType: 'ASSIGNED_TO',
-          timestamp: { gte: since },
-          ticket: {
-            boardId,
-            userGroupId,
-            ...(openOnly && { statusV2: { in: OPEN_STATUSES } }),
-          },
-        },
-        select: { ticketId: true, value: true },
-      }),
-    ),
-    withWorkspaceScope(() =>
-      db.ticket.findMany({
-        where: {
-          boardId,
-          userGroupId,
-          createdAt: { gte: since },
-          assignedTo: { in: userIds },
-          ...(openOnly && { statusV2: { in: OPEN_STATUSES } }),
-        },
-        select: { id: true, assignedTo: true },
-      }),
-    ),
-  ]);
+  const [activities, tickets] = await findRecentAssignmentRows(boardId, userGroupId, userIds, since, openFilter);
 
   for (const activity of activities) {
     const newValue = (activity.value as { newValue?: unknown } | null)?.newValue;

@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '../database/client';
 import { logger } from '../utils/logger';
 import { USER_PREFERENCE_NOTIFICATION_DEFAULTS } from '../constants/userPreferenceDefaults';

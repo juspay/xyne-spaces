@@ -4,7 +4,7 @@
  */
 
 import { verifyPendingAuthToken } from '@/utils/pendingAuthToken';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { invitationService } from '@/services/invitationService';
 import { logger } from '@/utils/logger';

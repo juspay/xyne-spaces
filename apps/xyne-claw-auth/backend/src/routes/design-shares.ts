@@ -363,40 +363,32 @@ async function resolvePublicShare(req: Request) {
 
 type PublicShare = NonNullable<Awaited<ReturnType<typeof resolvePublicShare>>>;
 
-type PublicShareAccess =
-  | { ok: true; share: PublicShare }
-  | { ok: false; reason: "not_found" | "auth_required" };
-
-async function authorizePublicShare(req: Request): Promise<PublicShareAccess> {
+/** The share the token names, if this signed-in viewer may see it. */
+async function authorizePublicShare(req: Request): Promise<PublicShare | null> {
   const share = await resolvePublicShare(req);
-  if (!share) return { ok: false, reason: "not_found" };
-  if (share.kind !== "review_room") return { ok: true, share };
+  if (!share) return null;
+  if (share.kind !== "review_room") return share;
 
+  // requireUserAuth has verified the Spaces session, so x-user-id is set.
   const requesterId = getRequesterId(req);
-  if (!requesterId) return { ok: false, reason: "auth_required" };
-  if (!(await isOrgMember(requesterId, share.orgId))) {
+  if (!requesterId || !(await isOrgMember(requesterId, share.orgId))) {
     log.warn(`review room denied shareId=${share.id} userId=${requesterId} not an org member`);
-    return { ok: false, reason: "not_found" };
+    return null;
   }
-  return { ok: true, share };
+  return share;
 }
 
-function denyPublicShare(res: Response, reason: "not_found" | "auth_required", signalAuth: boolean): void {
-  if (reason === "auth_required" && signalAuth) {
-    res.status(401).json({ success: false, error: "auth_required" });
-    return;
-  }
+function denyPublicShare(res: Response): void {
   res.status(404).json({ success: false, error: "Shared design not found or no longer available" });
 }
 
 publicDesignSharesRouter.get("/metadata", publicShareLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
-    const access = await authorizePublicShare(req);
-    if (!access.ok) {
-      denyPublicShare(res, access.reason, true);
+    const share = await authorizePublicShare(req);
+    if (!share) {
+      denyPublicShare(res);
       return;
     }
-    const { share } = access;
     res.setHeader("Cache-Control", "no-store");
     res.json({
       success: true,
@@ -414,12 +406,11 @@ publicDesignSharesRouter.get("/metadata", publicShareLimiter, async (req: Reques
 
 publicDesignSharesRouter.get("/content", publicShareLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
-    const access = await authorizePublicShare(req);
-    if (!access.ok) {
-      denyPublicShare(res, access.reason, false);
+    const share = await authorizePublicShare(req);
+    if (!share) {
+      denyPublicShare(res);
       return;
     }
-    const { share } = access;
     if (share.attachment.size > MAX_HTML_BYTES) {
       res.status(413).json({ success: false, error: "Shared design is too large" });
       return;

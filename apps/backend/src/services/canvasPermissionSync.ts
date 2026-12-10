@@ -1,5 +1,4 @@
-import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findCanvasSharesTo } from '@/bypassAcl/workspace/services';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
@@ -32,9 +31,7 @@ async function refreshForShares(
   label: string,
 ): Promise<void> {
   // Runs after the membership row is gone, so it must not be scoped to the actor.
-  const shares = await withWorkspaceScope(() =>
-    db.canvasParticipant.findMany({ where, select: { canvasId: true } }),
-  );
+  const shares = await findCanvasSharesTo(where);
   const canvasIds = Array.from(new Set(shares.map(s => s.canvasId)));
   if (canvasIds.length === 0) return;
 

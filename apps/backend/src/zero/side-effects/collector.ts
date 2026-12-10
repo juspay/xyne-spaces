@@ -6,7 +6,9 @@ import {
   type SideEffectOperation,
 } from './types';
 import { DeleteID, Transaction } from '@rocicorp/zero';
+import { derive } from '@xyne/spec';
 import { zql } from '../queries';
+import { unreadableTransaction } from '../unreadableTransaction';
 import {logger} from '@/utils/logger';
 
 type TableSchema<TTable extends TableName> = Schema['tables'][TTable];
@@ -41,7 +43,15 @@ export async function collectSideEffectJobs(
   }
 
   if ((operation === 'delete' || operation === 'update') && table === 'messages') {
-    const message = await tx.run(zql.messages.where('messageId', entityId).one());
+    const plainMessage = await tx.run(zql.messages.where('messageId', entityId).one());
+    // The content is sealed and the job is serialized: carry the facts the handlers decide on, not
+    // the text (read through unreadableTransaction, which derives them).
+    const read = plainMessage
+      ? await unreadableTransaction(tx, plainMessage.workspaceId).read(zql.messages.where('messageId', entityId).one(), {
+          content: { slashArtifactCommand: derive.slashArtifactCommand, textDigest: derive.textDigest },
+        })
+      : undefined;
+    const message = read?.row;
     if (message) {
       const conversation = message.conversationId
         ? await tx.run(zql.conversations.where('conversationId', message.conversationId).one())
@@ -51,7 +61,10 @@ export async function collectSideEffectJobs(
         conversationId: message.conversationId,
         senderId: message.senderId,
         msgType: message.msgType,
-        content: message.content,
+        contentFacts: {
+          slashArtifactCommand: read?.facts.content?.slashArtifactCommand ?? null,
+          textDigest: read?.facts.content?.textDigest ?? null,
+        },
         isDeleted: message.isDeleted,
         channelId: conversation?.channelId ?? undefined,
         isThreadReply: !!conversation && conversation.initialMessageId !== message.messageId,

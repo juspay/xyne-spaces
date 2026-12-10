@@ -77,6 +77,7 @@ export const EncryptionBootstrapProvider = EncryptionBootstrapContext.Provider;
 export const useEncryptionBootstrap = (): EncryptionBootstrapContextValue =>
   useContext(EncryptionBootstrapContext);
 
+/** Who to set up for. Without a workspace there is no key pair to use, so nothing is set up. */
 export interface EncryptionBootstrapScope {
   workspaceId: string | null;
   userId: string | null;
@@ -105,7 +106,7 @@ export interface EncryptionBootstrapCache {
 }
 
 export interface EncryptionBootstrapOptions {
-  /** The device's one transit key store (see TransitKeyStore). */
+  /** The device's one transit key store, which keeps a pair per workspace (see TransitKeyStore). */
   keyStore: TransitKeyStore;
   /** Where a failed setup is reported, at error level; the console by default. */
   logger?: Logger;
@@ -225,7 +226,7 @@ async function registerWithProof(
   return { registration: await registerTransitKey(pair.publicKey, pop), serverKeys };
 }
 
-async function bootstrapOnline(keyStore: TransitKeyStore): Promise<OnlineOutcome> {
+async function bootstrapOnline(keyStore: TransitKeyStore, workspaceId: string): Promise<OnlineOutcome> {
   const config = await fetchEncryptionConfig();
 
   consoleLogger.info(Event.ENCRYPTION_KEY_REGISTRATION_START, {
@@ -242,11 +243,12 @@ async function bootstrapOnline(keyStore: TransitKeyStore): Promise<OnlineOutcome
     };
   }
 
-  // The client's key pair is registered with the session, with a proof of possession derived
-  // from the server's public keys; the keyring then derives the transit keys from both. With
-  // API client encryption on, the manifest arrives encrypted for that key, so bootstrap is not
-  // ready until both are in place. A key that is not yet the session's waits for the emailed code.
-  const pair = await keyStore.getOrCreate();
+  // The workspace's key pair is registered with its workspace login, with a proof of possession
+  // derived from the server's public keys; the keyring then derives the transit keys from both.
+  // With API client encryption on, the manifest arrives encrypted for that key, so bootstrap is
+  // not ready until both are in place. A key that is not yet the workspace login's waits for the
+  // emailed code: each workspace is verified on its own.
+  const pair = await keyStore.getOrCreate(workspaceId);
   const { registration, serverKeys } = await registerWithProof(pair);
   if (registration.status === 'verification_required') {
     return waitForCode(config, pair, serverKeys, registration.challenge);
@@ -255,12 +257,14 @@ async function bootstrapOnline(keyStore: TransitKeyStore): Promise<OnlineOutcome
 }
 
 /**
- * The setup a snapshot describes, made without the server: the device's own key, the saved
- * server keys and the saved manifest. Null when the snapshot cannot serve this device (its key
- * changed, so the server never saw this one, or the manifest was kept for another key).
+ * The setup a snapshot describes, made without the server: the workspace's key pair, the saved
+ * server keys and the saved manifest. Null when the snapshot cannot serve this device (the pair
+ * is not the one it was saved with, so the server never saw this one, or the manifest was kept
+ * for another key).
  */
 async function bootstrapFromSnapshot(
   keyStore: TransitKeyStore,
+  workspaceId: string,
   snapshot: EncryptionBootstrapSnapshot,
 ): Promise<EncryptionBootstrapState | null> {
   const { config } = snapshot;
@@ -268,7 +272,7 @@ async function bootstrapFromSnapshot(
     return readyState(config, null, true);
   }
   if (!snapshot.serverKeys) return null;
-  const pair = await keyStore.getOrCreate();
+  const pair = await keyStore.getOrCreate(workspaceId);
   if (pair.publicKey !== snapshot.publicKey) return null;
   const keyring = new TransitKeyring(pair, snapshot.serverKeys, fetchTransitServerKeys);
   if (config.apiClientEncryptionEnabled) {
@@ -288,15 +292,16 @@ async function bootstrapFromSnapshot(
  * Sets up from the saved result when there is one this device can use, so the app opens on its
  * cache whatever the network or the server is doing (revalidate then checks with the server).
  * Otherwise sets up against the server and saves the result. A key store failure fails as it is.
- * A new session always goes to the server: the server looks the key up by session, and this one
- * has registered none yet. Exported for tests.
+ * A new session always goes to the server: the server looks the key up by session and workspace,
+ * and this one has registered none yet. Exported for tests.
  */
 export async function performEncryptionBootstrap(
   keyStore: TransitKeyStore,
+  workspaceId: string,
   scopeKey: string,
   options: Pick<EncryptionBootstrapOptions, 'cache'> & { newSession?: boolean } = {},
 ): Promise<EncryptionBootstrapState> {
-  return (await runEncryptionBootstrap(keyStore, scopeKey, options)).state;
+  return (await runEncryptionBootstrap(keyStore, workspaceId, scopeKey, options)).state;
 }
 
 /**
@@ -305,18 +310,19 @@ export async function performEncryptionBootstrap(
  */
 async function runEncryptionBootstrap(
   keyStore: TransitKeyStore,
+  workspaceId: string,
   scopeKey: string,
   options: Pick<EncryptionBootstrapOptions, 'cache'> & { newSession?: boolean },
 ): Promise<BootstrapOutcome> {
   const saved = options.newSession ? null : options.cache?.load(scopeKey);
-  const fromSaved = saved ? await bootstrapFromSnapshot(keyStore, saved) : null;
+  const fromSaved = saved ? await bootstrapFromSnapshot(keyStore, workspaceId, saved) : null;
   if (fromSaved) {
     consoleLogger.info(Event.ENCRYPTION_KEY_REGISTRATION_SUCCESS, {
       message: '[encryptionlog] Set up from the last saved setup; checking with the server',
     });
     return { state: fromSaved, pending: null };
   }
-  const { state, snapshot, pending } = await bootstrapOnline(keyStore);
+  const { state, snapshot, pending } = await bootstrapOnline(keyStore, workspaceId);
   if (snapshot) options.cache?.save(scopeKey, snapshot);
   return { state, pending };
 }
@@ -382,6 +388,7 @@ export function useEncryptionBootstrapInit(
   options: EncryptionBootstrapOptions,
 ): EncryptionBootstrapContextValue {
   const scopeKey = JSON.stringify([scope.workspaceId, scope.userId]);
+  const workspaceId = scope.workspaceId || null;
   const keyStore = useRef(options.keyStore);
   keyStore.current = options.keyStore;
   const logger = useRef(options.logger ?? consoleLogger);
@@ -477,13 +484,14 @@ export function useEncryptionBootstrapInit(
     [isCurrent, scopeKey],
   );
 
+  // Keys are per workspace: only tabs of the same workspace act on it.
   const announceChange = useCallback(() => {
     try {
-      channel.current?.postMessage(TRANSIT_KEY_CHANGED);
+      channel.current?.postMessage({ type: TRANSIT_KEY_CHANGED, workspaceId });
     } catch {
       // Other tabs then find out on their next submit (expired) or reload.
     }
-  }, []);
+  }, [workspaceId]);
 
   const submitVerificationCode = useCallback(
     async (code: string): Promise<TransitKeyVerification> => {
@@ -543,17 +551,18 @@ export function useEncryptionBootstrapInit(
   );
 
   // Read by the channel listener, which lives as long as the provider.
-  const onKeyChanged = useRef<() => void>(() => {});
-  onKeyChanged.current = (): void => {
+  const onKeyChanged = useRef<(workspaceId: unknown) => void>(() => {});
+  onKeyChanged.current = (changedWorkspaceId: unknown): void => {
     const active = pending.current;
-    if (active) void refreshFromServer(active);
+    if (active && changedWorkspaceId === workspaceId) void refreshFromServer(active);
   };
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const opened = new BroadcastChannel(TRANSIT_KEY_CHANNEL);
     opened.onmessage = (event: MessageEvent): void => {
-      if (event.data === TRANSIT_KEY_CHANGED) onKeyChanged.current();
+      const message = event.data as { type?: unknown; workspaceId?: unknown } | null;
+      if (message?.type === TRANSIT_KEY_CHANGED) onKeyChanged.current(message.workspaceId);
     };
     channel.current = opened;
     return (): void => {
@@ -579,9 +588,10 @@ export function useEncryptionBootstrapInit(
     setScopedState(current =>
       current.scopeKey === scopeKey ? current : { scopeKey, state: initialState() },
     );
+    if (!workspaceId) return;
 
     if (!globalFetch || globalFetch.scopeKey !== scopeKey) {
-      const promise = runEncryptionBootstrap(keyStore.current, scopeKey, {
+      const promise = runEncryptionBootstrap(keyStore.current, workspaceId, scopeKey, {
         cache: cache.current,
         newSession: newSession.current,
       });
@@ -592,7 +602,7 @@ export function useEncryptionBootstrapInit(
     }
 
     void settle(globalFetch, activeRequestVersion);
-  }, [bootstrapVersion, scopeKey, settle]);
+  }, [bootstrapVersion, scopeKey, workspaceId, settle]);
 
   const state = useMemo(
     () => (scopedState.scopeKey === scopeKey ? scopedState.state : initialState()),
@@ -604,11 +614,11 @@ export function useEncryptionBootstrapInit(
   const latestState = useRef(state);
   latestState.current = state;
   const revalidate = useCallback(() => {
-    if (!latestState.current.fromSavedSetup || revalidating.current) return;
+    if (!workspaceId || !latestState.current.fromSavedSetup || revalidating.current) return;
     revalidating.current = true;
     const startedVersion = requestVersion.current;
     const previous = latestState.current;
-    bootstrapOnline(keyStore.current)
+    bootstrapOnline(keyStore.current, workspaceId)
       .then(({ state: fresh, snapshot, pending: waiting }) => {
         if (currentScopeKey.current !== scopeKey || requestVersion.current !== startedVersion) return;
         if (!snapshot) {
@@ -654,7 +664,7 @@ export function useEncryptionBootstrapInit(
       .finally(() => {
         revalidating.current = false;
       });
-  }, [scopeKey]);
+  }, [scopeKey, workspaceId]);
 
   return useMemo(
     () => ({ ...state, reset, revalidate, submitVerificationCode, resendVerificationCode }),

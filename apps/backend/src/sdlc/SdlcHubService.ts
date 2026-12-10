@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { createRepositoryTx, createChannelTx, addChannelRepositoriesTx, createArtifactFromClawTx, adoptCanvasAsArtifactTx, moveArtifactToHubKnowledgeTx, updateArtifactTitleOrLinksTx, writeArtifactContentTx, moveArtifactFromClawTx, createTrackFolderFromClawTx, createTrackTx, unlinkContextTx } from '@/bypassAcl/transactions/SdlcHubService';
 
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
   SDLC_ARTIFACT_REPOSITORY_RELATION,
   SDLC_CONTAINMENT_RELATION,
@@ -11,17 +11,10 @@ import {
   SDLC_WIKI_FOLDER,
   SDLC_TRACK_FLAT_RELATION,
   SDLC_STRUCTURAL_RELATIONS,
-  
   sdlcRepoIds,
-  
-  
   CanvasRole,
   ChannelRole,
-  
   ChannelType,
-  
-  
-  
   type AttachSdlcRepositoryInput,
   type CreateSdlcChannelInput,
   type CreateSdlcClawArtifactInput,
@@ -36,17 +29,18 @@ import {
   type MoveSdlcClawArtifactInput,
   type ArchiveSdlcClawArtifactInput,
 } from '@xyne/shared';
+import { UnreadableString, derive } from '@xyne/spec';
 import type { SdlcNavTarget } from '@xyne/shared/sdlc';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
+import { readFacts } from '@/database/readFacts';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { convertMarkdownToBlockNote } from '@/services/canvasService';
 import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
-import { syncToYSweet } from '@/utils/ysweetUtils';
-import { commitAndSyncCanvasArtifact, readCanvasMarkdown } from './sdlcCanvasSync';
-import { mutateMarkdownSection } from './markdownSection';
+import { commitThenWriteCanvas, readCanvasMarkdown, writeCanvasThenCommit } from './sdlcCanvasSync';
+import { mutateMarkdownSection } from '@xyne/shared/canvas/markdownSection';
 import { requireSdlcProjectAccess } from './sdlcProjectAccess';
 import {
   isRepositoryInChannel,
@@ -70,12 +64,13 @@ import { requireSdlcBaseBranch } from './sdlcRepositoryContext';
 import { sdlcAgentContext } from './SdlcAgentContextService';
 import { sdlcVcs, type ParsedRepository } from './vcs';
 import { sdlcWikiPageStore } from './wiki/SdlcWikiPageStore';
+import type { Db, DbTx } from '@/database/db';
 
 export const SDLC_FOLDERS = [SDLC_HUB_KNOWLEDGE_FOLDER, 'PRDs', 'Tech Docs'] as const;
 
 /** Add-only: an existing CONTEXT link is kept, a canvas outside the hub is skipped. */
 export async function linkRelatedCanvases(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   actor: SdlcActor,
   channelId: string,
   canvasId: string,
@@ -103,10 +98,10 @@ export async function linkRelatedCanvases(
   }
 }
 export const channelRepository = new ChannelRepository();
-export type TransactionClient = Prisma.TransactionClient;
+export type TransactionClient = DbTx;
 
 export class SdlcHubService implements SdlcHub {
-  constructor(readonly prisma: PrismaClient = DatabaseClient.getInstance()) {}
+  constructor(readonly prisma: Db = DatabaseClient.getInstance()) {}
 
   async resolveRepositoryLink(actor: SdlcActor, input: ResolveSdlcRepositoryLinkInput) {
     const project = await this.prisma.project.findFirst({
@@ -526,10 +521,9 @@ export class SdlcHubService implements SdlcHub {
 
     // No file/line verification: code links are free markdown, so a wrong path or range shows up as a broken link, not an error.
     const content = await convertMarkdownToBlockNote(input.markdown);
-    const artifact = await commitAndSyncCanvasArtifact(
-      () => createArtifactFromClawTx(this, actor, input, content, channelId, folder, projectId, repo, hubKnowledge, trackFolderId, repoIds),
-      syncToYSweet,
-      actor.userId
+    const { artifact } = await commitThenWriteCanvas(
+      () => createArtifactFromClawTx(this, actor, input, channelId, folder, projectId, repo, hubKnowledge, trackFolderId, repoIds),
+      content,
     );
     this.enqueueCanvasIndexing(artifact.canvasId, actor.workspaceId, actor.userId);
     return artifact;
@@ -606,10 +600,8 @@ export class SdlcHubService implements SdlcHub {
     extra: { title?: string | undefined; repoId?: string | undefined; relatedCanvasIds?: string[] | undefined } = {}
   ): Promise<SdlcArtifact> {
     const content = await convertMarkdownToBlockNote(markdown);
-    return commitAndSyncCanvasArtifact(
-      () => writeArtifactContentTx(this, actor, channelId, canvasId, content, extra),
-      syncToYSweet,
-      actor.userId
+    return writeCanvasThenCommit(canvasId, content, async (written) =>
+      (await writeArtifactContentTx(this, actor, channelId, canvasId, written.content, written.baseRev, extra)).artifact,
     );
   }
 
@@ -618,12 +610,18 @@ export class SdlcHubService implements SdlcHub {
     input: EditSdlcClawArtifactSectionInput
   ): Promise<SdlcArtifact> {
     const existing = await this.requireClawArtifact(actor, input.canvasId);
-    const markdown = mutateMarkdownSection({
-      markdown: await readCanvasMarkdown(existing),
-      action: input.action,
-      heading: input.heading,
-      ...(input.action === 'remove_section' ? {} : { sectionMarkdown: input.markdown }),
-    });
+    const current = await readCanvasMarkdown(existing);
+    let markdown: string;
+    try {
+      markdown = mutateMarkdownSection({
+        markdown: current,
+        action: input.action,
+        heading: input.heading,
+        ...(input.action === 'remove_section' ? {} : { sectionMarkdown: input.markdown }),
+      });
+    } catch (error) {
+      throw new AppError((error as Error).message, (error as { status: number }).status);
+    }
     return this.writeArtifactContent(actor, existing.channelId, existing.id, markdown);
   }
 
@@ -746,22 +744,34 @@ export class SdlcHubService implements SdlcHub {
   }
 
   /** Every member's runs read Hub Knowledge, so filing one needs a hub admin and a title not already in use. */
-  private async requireHubKnowledgeWrite(actor: SdlcActor, channelId: string, folderId: string, title: string) {
+  private async requireHubKnowledgeWrite(
+    actor: SdlcActor,
+    channelId: string,
+    folderId: string,
+    title: string | UnreadableString
+  ) {
     const { participants } = await this.requireChannelRole(actor, channelId, false);
     if (participants[0]?.role !== ChannelRole.ADMIN) {
       throw new AppError('Only hub admins can add Hub Knowledge, and there is no personal version', 403);
     }
-    const existing = await this.prisma.canvas.findFirst({
-      where: {
-        folderId,
-        title: { equals: title, mode: 'insensitive' },
-        sdlcArtifact: { is: { artifactStatus: 'ACTIVE' } },
-      },
-      select: { id: true },
+    // Titles are sealed, so a filter cannot compare them: the case-insensitive match is on
+    // titleKeyDigest facts (trimmed, lowercased) of the folder's active artifacts.
+    const siblings = await this.prisma.canvas.findMany({
+      where: { folderId, sdlcArtifact: { is: { artifactStatus: 'ACTIVE' } } },
+      select: { id: true, title: true },
     });
+    if (siblings.length === 0) return;
+    const [wanted, ...facts] = await readFacts(
+      'Canvas',
+      [{ title }, ...siblings],
+      { title: { titleKeyDigest: derive.titleKeyDigest } },
+      actor.workspaceId
+    );
+    const key = wanted.title?.titleKeyDigest;
+    const existing = key ? siblings.find((_, index) => facts[index].title?.titleKeyDigest === key) : undefined;
     if (existing) {
       throw new AppError(
-        `Hub Knowledge already has "${title}" (canvasId ${existing.id}). Update that artifact instead.`,
+        `Hub Knowledge already has an artifact with this title (canvasId ${existing.id}). Update that artifact instead.`,
         409
       );
     }
@@ -779,7 +789,8 @@ export class SdlcHubService implements SdlcHub {
     return { canvasId: input.canvasId, archived: input.archived };
   }
 
-  private async requireClawArtifact(actor: SdlcActor, canvasId: string, generation?: { generationCommit?: string; repoId?: string }) {
+  /** Also the `sdlc=artifact` check (claw-auth section edits). */
+  async requireClawArtifact(actor: SdlcActor, canvasId: string, generation?: { generationCommit?: string; repoId?: string }) {
     const channelId = await this.hubOf('canvas', canvasId);
     if (!channelId) throw new AppError('SDLC artifact not found', 404);
     await this.requireChannelRole(actor, channelId, false);
@@ -1114,7 +1125,7 @@ export class SdlcHubService implements SdlcHub {
     actor: SdlcActor,
     hubId: string,
     edges: ReadonlyArray<{ otherType: string; otherId: string }>
-  ): Promise<Map<string, string>> {
+  ): Promise<Map<string, string | UnreadableString>> {
     const idsOf = (type: string) => [
       ...new Set(edges.filter((edge) => edge.otherType === type).map((edge) => edge.otherId)),
     ];
@@ -1186,9 +1197,12 @@ export class SdlcHubService implements SdlcHub {
     );
     const canSee = (channelId: string | null) => !channelId || channelId === hubId || visible.has(channelId);
 
-    const names = new Map<string, string>();
-    const put = (type: string, id: string, name: string | null | undefined) => {
-      if (name) names.set(`${type}:${id}`, name.slice(0, 200));
+    // Sealed names (canvas/call titles, message content) pass as they are, untruncated: the
+    // server cannot cut their text.
+    const names = new Map<string, string | UnreadableString>();
+    const put = (type: string, id: string, name: string | UnreadableString | null | undefined) => {
+      if (name instanceof UnreadableString) names.set(`${type}:${id}`, name);
+      else if (name) names.set(`${type}:${id}`, name.slice(0, 200));
     };
     canvases.forEach((row) => canSee(row.channelId) && put('CANVAS', row.id, row.title));
     tickets.forEach((row) => canSee(row.channelId) && put('TICKET', row.id, row.title));
@@ -1207,7 +1221,7 @@ export class SdlcHubService implements SdlcHub {
   }
 
   async requireProjectBoardAccess(
-    tx: TransactionClient | PrismaClient,
+    tx: TransactionClient | Db,
     actor: SdlcActor,
     projectId: string
   ): Promise<void> {

@@ -141,6 +141,11 @@ bash scripts/validate-no-raw-sql.sh || exit 1
 echo "Running unreadable boundary guard..."
 bash scripts/validate-unreadable-boundaries.sh || exit 1
 
+# Every mutator has its contract in @xyne/spec, and no new Express route (one without a contract) is added.
+echo "Running mutator and API contracts checks..."
+node scripts/validate-mutator-contracts.mjs || exit 1
+node scripts/validate-api-contracts.mjs || exit 1
+
 # Exact-version guard: dependencies in package.json must be pinned, no ^ ~ ranges
 # or "latest". Checks the staged package.json files only.
 PACKAGE_JSON_CHANGED=$(echo "$CHANGED_FILES" | grep -E '(^|/)package\.json$' || true)

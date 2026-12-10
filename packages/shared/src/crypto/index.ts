@@ -1,7 +1,13 @@
 export { encryptField, decryptField, isCiphertextValue, isEncryptedField } from './field-decrypt.js';
 export { decryptTransitFields } from './decrypt-transit-fields.js';
 export { decryptionCache } from './decryption-cache.js';
-export { decryptPokeMessage, createDecryptingWebSocket, installSyncDecryption } from './sync-decrypt.js';
+export {
+  decryptPokeMessage,
+  createDecryptingWebSocket,
+  createEncryptingWebSocket,
+  installSyncDecryption,
+  isSyncEncryptionInstalled,
+} from './sync-decrypt.js';
 export type { SyncEncryptedFields, SyncKeyring } from './sync-decrypt.js';
 export { getCryptoLogger, setCryptoLogger } from './crypto-logger.js';
 export {
@@ -26,6 +32,7 @@ export type {
 export {
   TransitKeyring,
   TransitKeyUnavailableError,
+  isTransitKeyScope,
   generateTransitKeyPair,
   webCryptoTransitKeyPair,
   deriveTransitKey,
@@ -87,3 +94,4 @@ export { webCryptoTransitCrypto } from './transit-crypto.js';
 export type { TransitCrypto, TransitAesKey } from './transit-crypto.js';
 export { setTransitPlatform, getTransitPlatform } from './transit-platform.js';
 export type { TransitPlatform, TransitHttp, TransitResponse } from './transit-platform.js';
+export { matchesRoute, normalizeRequestPath } from './route-match.js';

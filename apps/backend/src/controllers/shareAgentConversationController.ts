@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import '../types/express';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import {

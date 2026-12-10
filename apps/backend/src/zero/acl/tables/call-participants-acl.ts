@@ -45,6 +45,10 @@ export class CallParticipantsACL extends BaseACL<'call_participants'> {
         allowPublicForNonGuests: true,
       });
       if (hasGuestAccess) {
+        // A guest joins calls, and rings people when starting one, but does not invite to others' calls.
+        if (args.userId !== this.ctx.userID && callData.createdByUserId !== this.ctx.userID) {
+          throw new MutationACLError('Call participant insert failed: guests cannot invite people to a call', 'call_participants');
+        }
         return;
       }
       throw new MutationACLError('Call participant insert failed: guest does not have access to this channel', 'call_participants');

@@ -1,6 +1,8 @@
 import { type ReactElement, type ReactNode, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ChevronBigLeft, Tools } from '@xyne/icons';
+import { format, formatDistanceToNow } from 'date-fns';
+import { toast } from 'sonner';
+import { ChevronBigLeft, DeleteDustbin01, Refresh, Share01, Tools } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button/Button';
@@ -10,11 +12,22 @@ import {
   canEditMcpDefinition,
   createMcpConnection,
   deleteMcpConnection,
+  deleteMcpServer,
+  mcpConnectorMeta,
   mcpRequiresCredentials,
+  requestMcpPublish,
   startMcpOAuth,
 } from '@/services/claw/clawMcpService';
-import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import { useMcpHealth } from '@/hooks/useClawMcp';
+import {
+  approveClawDevice,
+  isClawDeviceNotApproved,
+  signedInPasskeyUser,
+} from '@/services/claw/clawDevice';
+import { McpConnectionDelegations } from './McpConnectionDelegations';
+import { useClawUserId, useIsClawAdmin } from '@/hooks/useIsClawAdmin';
 import Tooltip from '@/components/ui/Tooltip';
+import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { openOAuthConsent } from '../../shared/pickers/mcp/openOAuthConsent';
 import { McpConnectDialog } from './McpConnectDialog';
 import { McpDefinitionDialog } from './McpDefinitionDialog';
@@ -74,11 +87,15 @@ const ClawMcpDetailV2 = (): ReactElement => {
   } = useMcpCatalog();
   const { fieldsFor, ensureFieldsFor } = useMcpCredentialFields();
   const { user } = useAuth();
+  const clawUserId = useClawUserId();
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   const [definitionOpen, setDefinitionOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const { data: isClawAdmin = false } = useIsClawAdmin();
   const entry = entries.find(candidate => candidate.slug === type);
   const server = entry?.server;
@@ -94,7 +111,59 @@ const ClawMcpDetailV2 = (): ReactElement => {
   // Only connectors with fields have anything to re-enter; an OAuth connector
   // is re-authorised by connecting again, not by editing a form.
   const canEditCredentials = credentialFields.length > 0;
-  const canEditDefinition = server ? canEditMcpDefinition(server, user?.id, isClawAdmin) : false;
+  const health = useMcpHealth(connected ? connection?.id : undefined, {
+    serverType: server?.type,
+  });
+  // The live check is signed by this browser's device; an unapproved browser is approved from
+  // the Re-check click (the passkey prompt needs one), then checked again.
+  const healthNeedsApproval = health.isError && isClawDeviceNotApproved(health.error);
+  const recheckHealth = async (): Promise<void> => {
+    if (healthNeedsApproval) {
+      const failed = await approveClawDevice(signedInPasskeyUser());
+      if (failed) {
+        toast.error("Couldn't approve this browser, so the connection wasn't checked.");
+        return;
+      }
+    }
+    void health.refetch();
+  };
+  const canEditDefinition = server ? canEditMcpDefinition(server, clawUserId, isClawAdmin) : false;
+
+  const meta = server ? mcpConnectorMeta(server) : {};
+  const isPersonal = entry?.scope === 'personal';
+  const canRequestPublish =
+    isPersonal &&
+    !!clawUserId &&
+    meta.ownerUserId === clawUserId &&
+    meta.publishStatus !== 'pending';
+
+  const handleRequestPublish = async (): Promise<void> => {
+    if (!server || !user?.id) return;
+    setPublishing(true);
+    try {
+      await requestMcpPublish(user.id, server.id);
+      setNotice('Sent to admins for review.');
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not request publish.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleDelete = async (): Promise<void> => {
+    if (!server || !user?.id) return;
+    setDeleting(true);
+    try {
+      await deleteMcpServer(user.id, server.id);
+      refetch();
+      void navigate(`${libraryPath}?tab=mcp`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete this connector.');
+      setDeleting(false);
+      setDeleteOpen(false);
+    }
+  };
 
   const handleDisconnect = async (): Promise<void> => {
     if (!connection || !user?.id) return;
@@ -188,11 +257,24 @@ const ClawMcpDetailV2 = (): ReactElement => {
                   <span className='truncate text-sm font-semibold leading-[22px] text-foreground'>
                     {entry.label}
                   </span>
-                  <Tooltip content={scopeHint(entry.scope)} side='top'>
+                  <Tooltip
+                    content={
+                      isPersonal && meta.publishStatus === 'pending'
+                        ? 'Waiting for an admin to approve it for the workspace.'
+                        : scopeHint(entry.scope)
+                    }
+                    side='top'
+                  >
                     <span className='flex'>
-                      <Pill tone={entry.scope === 'global' ? 'success' : 'neutral'}>
-                        {scopeLabel(entry.scope)}
-                      </Pill>
+                      {isPersonal && meta.publishStatus === 'pending' ? (
+                        <Pill tone='warning'>Pending review</Pill>
+                      ) : isPersonal && meta.publishStatus === 'rejected' ? (
+                        <Pill tone='danger'>Rejected</Pill>
+                      ) : (
+                        <Pill tone={entry.scope === 'global' ? 'success' : 'neutral'}>
+                          {scopeLabel(entry.scope)}
+                        </Pill>
+                      )}
                     </span>
                   </Tooltip>
                   <Tooltip
@@ -235,6 +317,23 @@ const ClawMcpDetailV2 = (): ReactElement => {
                         data-track-name='EditMcpDefinition'
                       >
                         Edit definition
+                      </Button>
+                    )}
+                    {canRequestPublish && (
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        onClick={(): void => void handleRequestPublish()}
+                        disabled={publishing}
+                        data-track-category='Claw MCP'
+                        data-track-name='RequestMcpPublish'
+                      >
+                        <Share01 className='size-3.5' aria-hidden />
+                        {publishing
+                          ? 'Sending…'
+                          : meta.publishStatus === 'rejected'
+                            ? 'Request again'
+                            : 'Request publish'}
                       </Button>
                     )}
                     {connected && canEditCredentials && (
@@ -285,6 +384,57 @@ const ClawMcpDetailV2 = (): ReactElement => {
                 </div>
               )}
             </div>
+
+            {isPersonal && meta.publishStatus === 'rejected' && (
+              <p className='w-full text-xs leading-4 text-muted-foreground'>
+                An admin declined this request
+                {meta.publishReviewNote ? `: ${meta.publishReviewNote}` : '.'}
+              </p>
+            )}
+
+            {connected && connection && (
+              <div className='flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground'>
+                {health.isFetching ? (
+                  <span>Checking connection…</span>
+                ) : healthNeedsApproval ? (
+                  <span>Approve this browser to check this connection.</span>
+                ) : health.isError ? (
+                  <span className='text-destructive'>Couldn&apos;t check this connection.</span>
+                ) : health.data ? (
+                  <span className={health.data.healthy ? undefined : 'text-destructive'}>
+                    {health.data.healthy
+                      ? `Healthy · ${health.data.latencyMs} ms`
+                      : `Not working: ${health.data.message}`}
+                    {' · checked '}
+                    {formatDistanceToNow(health.dataUpdatedAt, { addSuffix: true })}
+                  </span>
+                ) : null}
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  onClick={(): void => void recheckHealth()}
+                  disabled={health.isFetching}
+                  data-track-category='Claw MCP'
+                  data-track-name='RecheckMcpHealth'
+                >
+                  <Refresh className='size-3.5' aria-hidden />
+                  {healthNeedsApproval ? 'Approve and check' : 'Re-check'}
+                </Button>
+                {health.data?.healthy === false && canEditCredentials && (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    onClick={(): void => setCredentialsOpen(true)}
+                    data-track-category='Claw MCP'
+                    data-track-name='FixMcpCredentials'
+                  >
+                    Update credentials
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {connected && server && <McpConnectionDelegations serverType={server.type} />}
 
             {server && (
               <div className='flex w-full items-start gap-3'>
@@ -345,7 +495,9 @@ const ClawMcpDetailV2 = (): ReactElement => {
                 <div className='flex items-center gap-1.5'>
                   <Tools className='size-[11px] shrink-0 text-muted-foreground' aria-hidden />
                   <span className='text-xs font-medium uppercase tracking-[0.06em] text-muted-foreground'>
-                    Tools · {entry.tools.length}
+                    Tools ({entry.tools.length})
+                    {connection &&
+                      ` · Connected ${format(new Date(connection.createdAt), 'd MMM yyyy')}`}
                   </span>
                 </div>
                 <div className='flex flex-wrap gap-1.5'>
@@ -353,21 +505,66 @@ const ClawMcpDetailV2 = (): ReactElement => {
                     <span
                       key={tool.slug}
                       title={tool.description || tool.name}
-                      className='rounded-full border border-border bg-muted/40 px-2.5 py-1 text-[12px] leading-4 text-muted-foreground'
+                      className='flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-[12px] leading-4 text-muted-foreground'
                     >
+                      {tool.riskLevel !== 'read' && (
+                        <span className='size-1.5 shrink-0 rounded-full bg-destructive' />
+                      )}
                       {tool.name}
                     </span>
                   ))}
                 </div>
+                {entry.tools.some(tool => tool.riskLevel !== 'read') && (
+                  <p className='text-[11px] leading-4 text-muted-foreground'>
+                    A red dot marks tools that can change data.
+                  </p>
+                )}
               </div>
             )}
 
             <p className='w-full text-xs font-normal leading-4 tracking-[-0.24px] text-muted-foreground'>
               Note: {NOTE}
             </p>
+
+            {server && canEditDefinition && (
+              <div className='flex w-full items-center justify-between gap-4 rounded-2xl border border-destructive/30 p-4'>
+                <div className='flex min-w-0 flex-col gap-0.5'>
+                  <span className='text-sm font-medium text-foreground'>Delete connector</span>
+                  <span className='text-xs leading-4 text-muted-foreground'>
+                    Removes it for everyone who uses it.
+                  </span>
+                </div>
+                <Button
+                  size='sm'
+                  variant='destructive'
+                  onClick={(): void => setDeleteOpen(true)}
+                  data-track-category='Claw MCP'
+                  data-track-name='DeleteMcpConnector'
+                >
+                  <DeleteDustbin01 className='size-3.5' aria-hidden />
+                  Delete
+                </Button>
+              </div>
+            )}
           </>
         )}
       </div>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={`Delete ${entry?.label ?? 'connector'}?`}
+        description={
+          entry && entry.usageCount > 0
+            ? `${entry.usageCount} ${entry.usageCount === 1 ? 'agent uses' : 'agents use'} this connector and will lose its tools. This cannot be undone.`
+            : 'Agents that use this connector will lose its tools. This cannot be undone.'
+        }
+        confirmLabel='Delete'
+        danger
+        loading={deleting}
+        onConfirm={(): void => void handleDelete()}
+        trackCategory='Claw MCP'
+      />
 
       {server && user?.id && (
         <McpConnectDialog

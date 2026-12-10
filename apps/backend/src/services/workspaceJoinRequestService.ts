@@ -14,7 +14,7 @@ import { emailService } from '@/services/email/factory';
 import { workspaceJoinApprovedEmailHtml } from '@/services/email/templates/workspace-join-approved';
 import { aiProvisioningService } from '@/services/aiProvisioningService';
 import { organizationDomainService } from '@/services/organizationDomainService';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { provisionApprovedJoinRequestOrgMember } from '@/bypassAcl/workspace/orgServices';
 
 export interface WorkspaceJoinRequestResult {
   id: string;
@@ -292,29 +292,7 @@ export class WorkspaceJoinRequestService {
     orgId: string,
   ): Promise<void> {
     // Provisions the approved requester's membership, not the reviewer's.
-    const existingOrgMember = await withWorkspaceScope(async () => {
-      const current = await this.prisma.orgMember.findUnique({
-        where: { email: request.email },
-        select: { memberId: true, role: true },
-      });
-
-      await this.prisma.orgMember.upsert({
-        where: { email: request.email },
-        create: {
-          orgId,
-          email: request.email,
-          role: OrgRole.MEMBER,
-          leftAt: null,
-        },
-        update: {
-          orgId,
-          role: OrgRole.MEMBER,
-          leftAt: null,
-        },
-      });
-
-      return current;
-    });
+    const existingOrgMember = await provisionApprovedJoinRequestOrgMember(this.prisma, request.email, orgId);
 
     if (existingOrgMember?.role === OrgRole.COMMUNITY_MEMBER) {
       await aiProvisioningService.resyncUserBudget(existingOrgMember.memberId);

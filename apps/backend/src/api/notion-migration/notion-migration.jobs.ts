@@ -1,42 +1,51 @@
 /**
- * Notion migration (jobs, OAuth helpers, collect and ingest) — token import with an access review, member OAuth import, ingest (first cut).
+ * Notion migration (jobs, OAuth helpers, collect and ingest). One way in: OAuth + the user's own
+ * personal access token. The token reads every page they can see (content);
+ * OAuth tells which pages they fully control and who created each page (a personal access token
+ * can't look anyone up but its own creator). Their role on others' pages: full access → owner,
+ * can edit (a write that changes nothing succeeds) → editor, otherwise viewer. "Can comment" is detected
+ * (Notion returns its comments) and maps to viewer until the Commenter role (#3951) lands.
  *
- * Two ways in, one pipeline (collect → [review] → ingest):
- *
- * 1. Admin, token — the merchant's Notion owner creates an internal integration, adds the pages to
- *    it (on Enterprise incl. members' private pages granted via Content search), shares the token:
- *      POST /token-import { token }                 → collect → awaiting_review
- *      POST /jobs/:id/approve { channel?, sections } → ingest (public / private-to-owner / skip)
- *
- * 2. Member, OAuth — on any plan, a member brings their own private pages through Notion's page
- *    picker. Uses Xyne's Notion OAuth app (NOTION_CLIENT_ID / _SECRET / _REDIRECT_URI, set once):
- *      GET /connect                → Notion consent + page picker (signed, 10-min state)
- *      GET /oauth/callback         → token → email must match → collect → ingest private to them
- *    A member import never takes over an existing canvas (e.g. the admin's public import).
+ *   POST /combined-import { token }        → token checked, held 10 min (encrypted) → Notion consent URL
+ *   GET /oauth/callback                    → email must match → both → collect → awaiting_review (Organise)
+ *   GET /channels, GET /channels/:id/folders → where they can put pages
+ *   POST /jobs/:id/approve { placements }  → ingest. Only a page's Notion creator chooses where it goes;
+ *                                            everyone else's pages keep their place.
  *
  *   GET /mine, GET /jobs/:id      → the signed-in user's imports
+ *   POST /jobs/:id/cancel         → discard one that's still waiting (nothing was created)
  *
  * Tokens are used only while collecting and never stored. Jobs live in Redis (History survives
  * restarts; any pod answers /mine and Approve). Pages waiting for review are staged in the migration
  * bucket. Collect and ingest still run inside the API process that started them.
  *
- * The routes: GET /connect in routes/notionMigration.ts (Express), the rest in notion-migration.controller.ts.
+ * The routes are in notion-migration.controller.ts.
  */
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { escapeHtml as esc } from '@/utils/htmlEscape';
-import { runWithContext } from '@/database/tenant/context';
-import { NOTION_VERSION, NotionApiCollector, NotionAuthError, type NotionTokenSource } from '@/services/notion/notionApiCollector';
+import {
+  canvasCreatorInWorkspace,
+  importNotionTreeInWorkspace,
+  listNotionPagesInWorkspace,
+  notionUsersOnSpacesInWorkspace,
+} from '@/bypassAcl/workspace/notion';
+import { NOTION_VERSION, NotionApiCollector, NotionAuthError, type NotionCollectResult, type NotionTokenSource } from '@/services/notion/notionApiCollector';
 import { NOTION_JOB_HEARTBEAT_MS, notionJobStore, type NotionImportJob } from '@/services/notion/notionJobStore';
 import { deleteStaging, downloadStaging, remoteStagingEnabled, uploadStaging } from '@/services/notion/notionStaging';
+import { clearNotionPageAvailable, notifyNotionImportReady, notifyNotionPageAvailable } from '@/services/notion/notionImportNotifier';
 import {
-  importNotionTree,
-  listNotionSections,
-  resolveNotionImportTarget,
+  type NotionImportEvents,
   type NotionImportPlan,
+  type NotionPageAccess,
 } from '@/services/notion/notionCanvasImporter';
+
+/** The user's own personal access token, read alongside their OAuth connection. */
+export interface PersonalTokenPass {
+  token: string;
+}
 
 /** A job while this process runs one of its phases; the local folder never leaves this process. */
 export type ImportJob = NotionImportJob & { stagingDir?: string };
@@ -87,8 +96,9 @@ async function withHeartbeat(job: ImportJob, run: () => Promise<void>): Promise<
 
 /** Record a new import and start reading Notion in the background (the request doesn't wait). */
 export async function startJob(
-  init: Pick<ImportJob, 'kind' | 'userId' | 'userEmail' | 'workspaceId' | 'notionWorkspaceId'> & { notionWorkspace: string | undefined; firstLog: string },
+  init: Pick<ImportJob, 'userId' | 'userEmail' | 'workspaceId' | 'notionWorkspaceId'> & { notionWorkspace: string | undefined; firstLog: string },
   accessToken: string | NotionTokenSource,
+  personal: PersonalTokenPass,
 ): Promise<ImportJob> {
   const { firstLog, notionWorkspace, ...rest } = init;
   const now = Date.now();
@@ -102,7 +112,7 @@ export async function startJob(
     updatedAt: now,
   };
   await persist(job, true);
-  void collect(job, accessToken);
+  void collect(job, accessToken, personal);
   return job;
 }
 
@@ -116,6 +126,7 @@ export interface OAuthState {
   e: string; // Spaces email
   x: number; // expiry (ms)
   n: string; // nonce
+  p?: string; // combined import: the key its personal access token waits under (notionJobStore.holdPersonalToken)
 }
 
 export function oauthConfig() {
@@ -214,32 +225,73 @@ main{max-width:440px;text-align:center}.icon{font-size:40px}h1{font-size:20px;ma
 <body><main><div class="icon">${ok ? '✅' : '⚠️'}</div><h1>${esc(title)}</h1><p>${esc(message)}</p></main></body></html>`;
 }
 
-async function collect(job: ImportJob, accessToken: string | NotionTokenSource): Promise<void> {
+async function collect(job: ImportJob, accessToken: string | NotionTokenSource, personal: PersonalTokenPass): Promise<void> {
   const log = (m: string) => addLog(job, m);
   try {
-    await withHeartbeat(job, () => collectAndStage(job, accessToken, log));
+    await withHeartbeat(job, () => collectAndStage(job, () => collectCombined(job, accessToken, personal, log), log));
   } catch (error) {
     await fail(job, error);
   }
 }
 
-async function collectAndStage(job: ImportJob, accessToken: string | NotionTokenSource, log: (m: string) => void): Promise<void> {
-  const collected = await new NotionApiCollector(accessToken).collect(log);
+/**
+ * OAuth + personal access token. The token reads every page the user can see (content comes from it);
+ * OAuth lists the pages they have full access to, and the workspace's people (a personal access token
+ * can't look anyone up but its own creator, so page owners come from OAuth). Each page they didn't
+ * create gets a level: full (in OAuth's list), edit (a write that changes nothing went through) or view.
+ */
+async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource, personal: PersonalTokenPass, log: (m: string) => void): Promise<NotionCollectResult> {
+  const viaOAuth = new NotionApiCollector(oauth);
+  const full = await viaOAuth.accessibleIds();
+  const users = await viaOAuth.workspaceUsers();
+  log(`OAuth: ${full.size} pages you have full access to, ${users.length} Notion users`);
+
+  const viaToken = new NotionApiCollector(personal.token);
+  const me = await viaToken.whoAmI();
+  const collected = await viaToken.collect(log, users);
+
+  const items = collected.manifest.items;
+  const kindOf = new Map(items.map(i => [i.id, i.kind]));
+  // A page whose creator isn't on Spaces is imported only by someone with full access (they own it), so for
+  // those only the full check matters: no edit write.
+  const onSpaces = await notionUsersOnSpacesInWorkspace(job.userId, job.workspaceId, users);
+  const access: Record<string, NotionPageAccess> = {};
+  let edit = 0;
+  let skipped = 0;
+  for (const item of items) {
+    // A database's rows live inside its canvas, which carries the database's level.
+    if (item.parentId && kindOf.get(item.parentId) === 'database') continue;
+    if (item.createdById && item.createdById === me.ownerId) continue; // theirs: they own it
+    const creatorOnSpaces = Boolean(item.createdById && onSpaces.has(item.createdById));
+    // Notion's search can miss pages (e.g. a sub-page shared through its parent), so ask OAuth directly.
+    if (full.has(item.id) || await viaOAuth.canRead(item.id, item.kind)) access[item.id] = 'full';
+    // Not full and no creator on Spaces: it fails — unless it's already in Spaces, then it's joined like any page.
+    else if (!creatorOnSpaces && !(await canvasCreatorInWorkspace(job.userId, job.workspaceId, item.id))) skipped++;
+    else if (await viaToken.canEdit(item.id, item.kind)) { access[item.id] = 'edit'; edit++; }
+    // Notion returns a page's comments only where the token can comment: reading them told us (no extra call).
+    else if (item.kind === 'page' && collected.commentsDenied && !collected.commentsDenied.has(item.id)) access[item.id] = 'comment';
+    else access[item.id] = 'view';
+  }
+  const counts = Object.values(access);
+  log(`Your access to others' pages: ${counts.filter(a => a === 'full').length} full, ${edit} can edit, ${counts.filter(a => a === 'comment').length} can comment, ${counts.filter(a => a === 'view').length} view only (edit checked with a write that changes nothing)${skipped ? `; ${skipped} won't be imported (creator not on Spaces, no full access)` : ''}`);
+  job.access = access;
+  return collected;
+}
+
+async function collectAndStage(job: ImportJob, read: () => Promise<NotionCollectResult>, log: (m: string) => void): Promise<void> {
+  const collected = await read();
   job.stagingDir = collected.dir; // removed when the import ends, whatever the outcome
   log(`Collected ${collected.pages} pages, ${collected.databases} databases, ${collected.files} files, ${collected.manifest.users.length} Notion users`);
   collected.warnings.forEach(w => log(`! ${w}`));
   collected.failures.forEach(f => log(`✗ ${f.what} "${f.title}": ${f.reason}`));
   if (collected.pages + collected.databases === 0) {
-    throw new Error(job.kind === 'member'
-      ? 'No pages were selected in Notion’s page picker — connect again and tick your pages.'
-      : 'The integration can see no pages. In Notion, add the pages to it (integration settings → Content access), then start again.');
+    throw new Error('Your personal access token can see no pages in this Notion workspace.');
   }
-  if (job.kind === 'member') {
-    await ingest(job, { sections: {}, member: { userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}) } });
-    return;
-  }
-  job.sections = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () =>
-    listNotionSections(collected.dir, job.workspaceId));
+  // Wait here for Organise. The importer places the pages they'll own (created them, or full access with no creator on Spaces).
+  job.pages = await listNotionPagesInWorkspace(job.userId, job.workspaceId, collected.dir, job.access ?? {});
+  const own = job.pages.filter(p => p.canPlace); // Organise shows only these
+  const ownKeys = new Set(own.map(p => p.key));
+  const top = own.filter(p => !p.parentKey || !ownKeys.has(p.parentKey)).length; // under someone else's page = top-level for them
   // The review can take days and Approve may reach another pod: keep the pages in the bucket.
   if (remoteStagingEnabled()) {
     job.stagingPrefix = await uploadStaging(collected.dir, job.id);
@@ -248,8 +300,10 @@ async function collectAndStage(job: ImportJob, accessToken: string | NotionToken
     localStaging.set(job.id, collected.dir); // without the bucket, Approve must reach this pod
   }
   job.status = 'awaiting_review';
-  log(`Waiting for review: ${job.sections.length} top-level pages`);
+  log(`Waiting for you to organise: ${top} top-level pages`);
   await persist(job, true);
+  // They may have left the Notion page while it was reading: a toast and an Activity item bring them back.
+  void notifyNotionImportReady(job, own.length);
 }
 
 export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<void> {
@@ -261,11 +315,9 @@ export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<vo
       if (!job.stagingDir && job.stagingPrefix) job.stagingDir = await downloadStaging(job.stagingPrefix);
       if (!job.stagingDir) throw new Error('The collected pages are no longer available — start the import again.');
       const dir = job.stagingDir;
-      await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, async () => {
-        const needsChannel = !plan.member && Object.values(plan.sections).some(s => s.mode === 'public');
-        const target = await resolveNotionImportTarget({ userId: job.userId, workspaceId: job.workspaceId, needsChannel, ...(job.channel ? { channelName: job.channel } : {}) });
-        job.summary = await importNotionTree(dir, target, plan);
-      });
+      const events: NotionImportEvents = { waiting: [], arrived: [] };
+      job.summary = await importNotionTreeInWorkspace(job.userId, job.workspaceId, dir, plan, events);
+      await tellWaiting(job, events);
     });
     job.status = 'completed';
     job.finishedAt = Date.now();
@@ -273,6 +325,26 @@ export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<vo
     await persist(job, true);
   } catch (error) {
     await fail(job, error);
+  }
+}
+
+/**
+ * Pages that failed here wait for someone to bring them in; pages this import brought in for the first time
+ * tell whoever was waiting on them. Their own "now in Spaces" items for pages they now reached are done.
+ */
+async function tellWaiting(job: ImportJob, events: NotionImportEvents): Promise<void> {
+  try {
+    await notionJobStore.addWaiting(job.workspaceId, events.waiting, job.userId);
+    const waiting = await notionJobStore.takeWaiting(job.workspaceId, events.arrived.map(p => p.key));
+    for (const [pageKey, users] of waiting) {
+      for (const [userId, title] of Object.entries(users)) {
+        if (userId !== job.userId) await notifyNotionPageAvailable(userId, job.workspaceId, pageKey, title);
+      }
+    }
+    const reached = (job.pages ?? []).map(p => p.key).filter(key => !events.waiting.some(w => w.key === key));
+    await clearNotionPageAvailable(job.userId, job.workspaceId, reached);
+  } catch (err) {
+    addLog(job, `! Could not record or send "now in Spaces" notices: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -286,7 +358,7 @@ async function fail(job: ImportJob, error: unknown): Promise<void> {
 }
 
 /** The pages and files read from Notion are only needed until the import ends. */
-async function removeStaging(job: ImportJob): Promise<void> {
+export async function removeStaging(job: ImportJob): Promise<void> {
   await removeLocalStaging(job);
   if (!job.stagingPrefix) return;
   const prefix = job.stagingPrefix;

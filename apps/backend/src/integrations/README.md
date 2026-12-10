@@ -245,6 +245,15 @@ Both connect paths — this API and APP-channel creation — go through one repo
 
 `appDeskInbound` no longer requires `deskType === APP`; it accepts any desk channel. The channel-wide gate is replaced by a **per-app binding check**: the caller's `installedAppId` must have an `app-desk` source on the channel — no binding → `403 APP_NOT_CONNECTED` (this closes the pre-existing gap where any `desk:write` app could push into any APP desk), inactive binding → `409 DESK_DISCONNECTED`. Note the permission itself is still enforced per request (`requirePermission('desk:write')` re-reads grants on every call) — the binding is about *which channel* the app may write to, not whether it may write at all.
 
+### Assigning on inbound
+
+`appDeskInbound` accepts two optional fields, the same ones `createTicket` takes:
+
+- **`assignedToEmail`** — the workspace user to assign the ticket to. Unknown email → `404 USER_NOT_FOUND`.
+- **`assignedUserGroupAlias`** — the user group to route the ticket to. Unknown alias → `404 USER_GROUP_NOT_FOUND`. Sent without `assignedToEmail`, the person is picked by the board's assignment rule within that group.
+
+They apply **only when the message creates a ticket**; on a follow-up message to an existing thread they are ignored (use `POST /api/apps/tickets/updateTicket`, which needs `tickets:write`, to reassign). When either is sent, the classification job still classifies and sets priority but does not move the ticket's group or assignee (`runAssignment: false`).
+
 ### Orphan handling
 
 When an install's `desk:write` grant is revoked (`activateInstalledPermissions` or app update via `syncFromAppApproved`), its `app-desk` sources are set `isActive=false` (hook: `AppPermissionRepository.deactivateAppDeskSourcesIfDeskWriteLost`), so the UI shows the desk as disconnected. There is no app-uninstall flow to hook — none exists in the API surface today; inbound remains protected per call by `requirePermission`.
@@ -324,7 +333,7 @@ Xyne applies its own headers **last**, so a stored header can never shadow the s
 
 #### Testing a config
 
-`POST /api/apps/installed/:installedAppId/fetch-config/test` (the **Test fetch** button) sends one real signed request over a recent 24-hour window and **ingests nothing**. It reports the rendered request, the status, and whether the response can be read through the configured mapping — a `200` in the wrong shape is reported as a failure, since it would fail the same way inside the worker. Pass a `config` in the body to test unsaved form state, and an optional `channelId` to render `{{channel.*}}` and `{{source.id}}` for a real desk.
+`POST /api/app-management/installed/:installedAppId/fetch-config/test` (the **Test fetch** button) sends one real signed request over a recent 24-hour window and **ingests nothing**. It reports the rendered request, the status, and whether the response can be read through the configured mapping — a `200` in the wrong shape is reported as a failure, since it would fail the same way inside the worker. Pass a `config` in the body to test unsaved form state, and an optional `channelId` to render `{{channel.*}}` and `{{source.id}}` for a real desk.
 
 #### Response
 

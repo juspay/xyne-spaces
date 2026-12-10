@@ -1,4 +1,5 @@
-import { api, UserStatus } from '@xyne/shared';
+import { UserStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { config } from '@/config/env';
 import { repositories } from '@/database/repositories';

@@ -25,6 +25,7 @@ vi.mock("../db.js", () => ({ prisma: { mcpServer: { findMany: mcpServerFindMany 
 vi.mock("./connector-visibility.js", () => ({
   parseConnectorMeta: (v: unknown) => (v ?? {}) as Record<string, unknown>,
   isVisibleToUser: (meta: { hidden?: boolean }) => !meta.hidden,
+  isApprovedConnector: () => true,
 }));
 vi.mock("../mcpgateway/key-format.js", () => ({
   parseGatewayToolSelectionKey: (key: string) => (key.startsWith("gw:") ? { serviceName: "x" } : null),

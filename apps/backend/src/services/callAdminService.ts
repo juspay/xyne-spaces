@@ -1,4 +1,4 @@
-import type { Call, Prisma, PrismaClient, RecurringCallSeries } from '@prisma/client';
+import type { Prisma, RecurringCallSeries } from '@prisma/client';
 import {
   CallOrigin,
   CallStatus,
@@ -10,6 +10,7 @@ import {
   UserStatus,
   UserType,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { ACLFactory } from '@/database/acl';
 import { repositories } from '@/database/repositories';
@@ -40,6 +41,7 @@ import {
   type CallAdminRelation,
   type CallAdminScope,
 } from '@/services/callAdminAccessService';
+import type { Db, DbCall } from '@/database/db';
 
 /**
  * Calls admin panel operations. Every method assumes the controller has already
@@ -64,7 +66,7 @@ interface UserSummary {
 export interface CallAdminCallRow {
   id: string;
   externalId: string;
-  title: string | null;
+  title: UnreadableString | null;
   type: string;
   status: string;
   owner: UserSummary;
@@ -133,13 +135,13 @@ function decodeCursor(cursor: string): { at: Date; id: string } {
   return { at, id };
 }
 
-function metadataRecord(metadata: Call['metadata']): Record<string, unknown> {
+function metadataRecord(metadata: DbCall['metadata']): Record<string, unknown> {
   return metadata && typeof metadata === 'object' && !Array.isArray(metadata)
     ? { ...(metadata as Record<string, unknown>) }
     : {};
 }
 
-function readSummaryStatus(call: Call): SummaryStatus | null {
+function readSummaryStatus(call: DbCall): SummaryStatus | null {
   const metadata = metadataRecord(call.metadata);
   const status = metadata.detailedSummaryStatus;
   if (status === 'pending' || status === 'ready' || status === 'failed') return status;
@@ -163,7 +165,7 @@ function userSummary(users: Map<string, UserSummary>, userId: string): UserSumma
 }
 
 /** Who holds the call's mirrored Google Calendar event, if it has been pushed. */
-function pushedOrganizerId(metadata: Call['metadata']): string | null {
+function pushedOrganizerId(metadata: DbCall['metadata']): string | null {
   return (metadata as CallMetadata | null)?.googleCalendarPush?.organizerUserId ?? null;
 }
 
@@ -275,7 +277,7 @@ class CallAdminService {
   async resolveCall(
     actor: CallAdminActor,
     externalId: string,
-  ): Promise<{ call: Call; relation: CallAdminRelation }> {
+  ): Promise<{ call: DbCall; relation: CallAdminRelation }> {
     const call = await repositories.calls.findByExternalId(externalId);
     if (!call || call.workspaceId !== actor.workspaceId) {
       throw new CallAdminError('Call not found', 404);
@@ -300,7 +302,7 @@ class CallAdminService {
     return recurringCallService.cancelSeries(series.id);
   }
 
-  async cancelCall(call: Call): Promise<void> {
+  async cancelCall(call: DbCall): Promise<void> {
     await recurringCallService.cancelScheduledCall(call, 'callAdmin.cancelCall');
   }
 
@@ -309,7 +311,7 @@ class CallAdminService {
    * that still exists means people may be in it, so that is refused rather than
    * ended out from under them.
    */
-  async forceEnd(call: Call): Promise<void> {
+  async forceEnd(call: DbCall): Promise<void> {
     const rooms = await livekitService.listRooms([call.externalId]);
     const room = rooms.find((candidate) => candidate.name === call.externalId);
     if (room) {
@@ -328,7 +330,7 @@ class CallAdminService {
    * Takes the transcript-processing lock so it can't interleave with a run that
    * would re-attach the transcript as it finishes.
    */
-  async unlinkTranscript(call: Call, actorUserId: string): Promise<void> {
+  async unlinkTranscript(call: DbCall, actorUserId: string): Promise<void> {
     const lockHandle = await this.acquireTranscriptProcessingLock(call);
 
     try {
@@ -380,7 +382,7 @@ class CallAdminService {
    * The lock every transcript-processing path takes for this call. Held only around the
    * admin's own read-modify-write of the call, never across a processing run.
    */
-  private async acquireTranscriptProcessingLock(call: Call): Promise<LockHandle> {
+  private async acquireTranscriptProcessingLock(call: DbCall): Promise<LockHandle> {
     const lockKey = isRecording(call)
       ? `lock:note-taker-transcript-processing:${call.externalId}`
       : `lock:transcript-processing:${call.externalId}`;
@@ -398,12 +400,12 @@ class CallAdminService {
    * Clear the unlink marker and rebuild the transcript from storage in the
    * background, through the same reconcile the room_finished webhook uses.
    */
-  async reprocessTranscript(call: Call): Promise<void> {
+  async reprocessTranscript(call: DbCall): Promise<void> {
     // Under the processing lock, so the metadata written back is read after any run that
     // is still writing to it, and a second click while a run is going gets a 409. Released
     // before the reconcile, which takes this same lock itself.
     const lockHandle = await this.acquireTranscriptProcessingLock(call);
-    let current: Call;
+    let current: DbCall;
     try {
       current = (await repositories.calls.findById(call.id)) ?? call;
       const metadata = metadataRecord(current.metadata);
@@ -432,7 +434,7 @@ class CallAdminService {
    * 'pending' sweep in CallValidationWorker covers a run lost to a restart. This is
    * also the retry for a stuck or failed summary.
    */
-  async regenerateSummary(call: Call): Promise<void> {
+  async regenerateSummary(call: DbCall): Promise<void> {
     // The run is awaited nowhere, so the 202 comes back long before it ends and a second
     // click would start a second LLM run over the same call. Deliberately a lock and not a
     // `detailedSummaryStatus === 'pending'` check: a summary stuck in 'pending' is one of
@@ -481,7 +483,7 @@ class CallAdminService {
    * Channel calls post their detailed summary into the call thread; that path has no
    * status bookkeeping of its own, so it is tracked here to match recordings.
    */
-  private async generateThreadSummary(call: Call, conversationId: string): Promise<void> {
+  private async generateThreadSummary(call: DbCall, conversationId: string): Promise<void> {
     try {
       const transcript = await transcriptService.getTranscriptContent(call.externalId);
       if (!transcript) {
@@ -536,7 +538,7 @@ class CallAdminService {
    * member of the series channel.
    */
   private async assertNewOwnerHasAccess(
-    call: Call,
+    call: DbCall,
     newOwner: { id: string; role: string | null },
     seriesId: string | null,
   ): Promise<void> {
@@ -544,7 +546,7 @@ class CallAdminService {
     const newOwnerCallFilter = (await ACLFactory.getACL(
       'call',
       { userId: newOwnerUserId, workspaceId: call.workspaceId, role: newOwner.role ?? undefined },
-      db as unknown as PrismaClient,
+      db as unknown as Db,
     ).getWhereClause()) as Prisma.CallWhereInput | null;
     const visibleCall = await db.call.findFirst({
       where: { AND: [{ id: call.id }, newOwnerCallFilter ?? { workspaceId: call.workspaceId }] },
@@ -581,7 +583,7 @@ class CallAdminService {
   }
 
   /** The series side of an owner change: its organizer, and the new owner on its invite list. */
-  private seriesOwnershipOps(call: Call, seriesId: string, newOwnerUserId: string): Prisma.PrismaPromise<unknown>[] {
+  private seriesOwnershipOps(call: DbCall, seriesId: string, newOwnerUserId: string): Prisma.PrismaPromise<unknown>[] {
     const now = new Date();
     return [
       db.recurringCallSeries.update({ where: { id: seriesId }, data: { organizerId: newOwnerUserId } }),
@@ -610,7 +612,7 @@ class CallAdminService {
    * organizer's own Google connection.
    */
   async transferOwnership(
-    call: Call,
+    call: DbCall,
     newOwnerUserId: string,
     applyToSeries: boolean,
     actorUserId: string,
@@ -744,7 +746,7 @@ class CallAdminService {
    * must not fail a transfer that has already committed.
    */
   private async notifyOwnershipChange(
-    call: Call,
+    call: DbCall,
     change: {
       actorUserId: string;
       newOwnerUserId: string;
@@ -754,7 +756,6 @@ class CallAdminService {
   ): Promise<void> {
     const subject = isRecording(call) ? 'recording' : 'call';
     const actionUrl = isRecording(call) ? `/recordings/${call.externalId}` : `/calls/${call.externalId}/detail`;
-    const title = call.title || `Untitled ${subject}`;
     const seriesNote =
       change.transferredCount > 1 ? ` and ${change.transferredCount - 1} upcoming calls in its series` : '';
 
@@ -780,7 +781,8 @@ class CallAdminService {
           notificationService.createNotification(change.newOwnerUserId, {
             ...base,
             title: `You're now the owner of a ${subject}`,
-            message: `${actorName} made you the owner of "${title}"${seriesNote}`,
+            // The call title is sealed: notification text names the call generically.
+            message: `${actorName} made you the owner of a ${subject}${seriesNote}`,
           }),
         );
       }
@@ -795,7 +797,7 @@ class CallAdminService {
           notificationService.createNotification(userId, {
             ...base,
             title: `Ownership of your ${subject} changed`,
-            message: `${actorName} transferred "${title}"${seriesNote} to ${newOwnerName}`,
+            message: `${actorName} transferred your ${subject}${seriesNote} to ${newOwnerName}`,
           }),
         );
       }

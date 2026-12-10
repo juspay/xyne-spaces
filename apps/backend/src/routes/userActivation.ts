@@ -1,18 +1,28 @@
-import { Router } from 'express';
-import { AccessType } from '@xyne/shared';
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import { WorkspaceRole } from '@xyne/shared';
 import { userActivationController } from '@/controllers/userActivationController';
 import { authMiddleware } from '@/middleware/auth';
-import { authorize } from '@/middleware/authorize';
 
 const router = Router();
 
-// Middleware to check for USERS admin access (same as user-management)
-const usersAdminAuth = authorize('USERS', AccessType.ADMIN);
+// Workspace admins and owners only, matching UsersACL: for anyone else the status update
+// would match no rows and still look successful.
+const requireWorkspaceAdmin = (req: Request, res: Response, next: NextFunction): void => {
+  const role = req.user?.role;
+  if (role !== WorkspaceRole.ADMIN && role !== WorkspaceRole.OWNER) {
+    res.status(403).json({
+      error: 'Forbidden',
+      message: 'Only workspace admins and owners can activate or deactivate users',
+    });
+    return;
+  }
+  next();
+};
 
 /**
  * @route POST /api/user-activation
  * @desc Bulk update user status (activate/deactivate multiple users)
- * @access USERS Admin only
+ * @access Workspace admin or owner
  *
  * Request Body:
  * {
@@ -31,7 +41,7 @@ const usersAdminAuth = authorize('USERS', AccessType.ADMIN);
 router.post(
   '/',
   authMiddleware.authenticate,
-  usersAdminAuth,
+  requireWorkspaceAdmin,
   userActivationController.bulkUpdateUserStatus
 );
 

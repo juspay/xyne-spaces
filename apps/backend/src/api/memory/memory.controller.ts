@@ -1,27 +1,26 @@
+import { AccessType } from '@xyne/shared';
 import {
-  AccessType,
   api,
   memoryDeleteSessionsBodySchema,
   memoryReplaceSessionBodySchema,
   memorySearchBodySchema,
   memoryUpdateBodySchema,
-} from '@xyne/shared';
+} from '@xyne/spec';
 import type { z } from 'zod';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
-import { memoryController, type MemoryAnswer } from '@/controllers/memoryController';
+import { memoryController } from '@/controllers/memoryController';
 import { DatabaseClient } from '@/database/client';
 import { deleteMemory, getMemoryById, searchMemory, updateMemory } from '@/services/memoryService';
 import { sessionHistoryService } from '@/services/sessionHistory/sessionHistoryService';
 import { vespaKnowledgeIngestionService } from '@/services/vespaKnowledgeIngestionService';
-import type { VespaMemoryDocument } from '@/vespa/src/types';
 import { MemoryScope } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
 
 /**
  * The memory routes (/memory/...) on the typed framework: same answers as the Express handlers
  * they replace (memoryController, and documentController, now removed). Claw's typed
- * /memory/claw/search shares searchFor; /memory/claw/index (Express) shares indexFor.
+ * /memory/claw/search shares searchFor; /memory/claw/index shares indexFor.
  */
 
 /** The admin routes' check, as `authorize('MEMORY', AccessType.ADMIN)` did. */
@@ -35,12 +34,6 @@ function checkBody<S extends z.ZodType>(schema: S, body: unknown): z.output<S> {
     throw new ContractError(400, { success: false, error: `Validation error: ${errorMessage}`, timestamp: new Date().toISOString() });
   }
   return result.data;
-}
-
-/** A 2xx answer's body, or its refusal thrown. */
-function answered(answer: MemoryAnswer): MemoryAnswer['body'] {
-  if (answer.status >= 400) throw new ContractError(answer.status, { ...answer.body, error: answer.body.error ?? '' });
-  return answer.body;
 }
 
 /** The 500 the handlers answer when something fails. */
@@ -72,13 +65,7 @@ export const memorySearch = controller(api.memory.search, async ({ body, user })
 export const memoryIndex = controller(
   api.memory.index,
   { invalidRequest: () => new ContractError(400, { success: false, error: 'docId is required' }) },
-  async ({ body, user }) => {
-    return answered(await memoryController.indexFor(body as unknown as VespaMemoryDocument, user?.id)) as {
-      success: true;
-      docId: unknown;
-      message: string;
-    };
-  },
+  async ({ body, user }) => memoryController.indexFor(user?.id, body),
 );
 
 /**

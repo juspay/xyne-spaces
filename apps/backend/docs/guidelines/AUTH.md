@@ -138,7 +138,7 @@ zero-cache forwards the browser cookies.
 **Table:** `non_zero.auth_sessions` (+ `auth_session_workspace_access`: one row per workspace the session entered)
 
 **Key operations:**
-- `issueOnLogin` - revoke the device's previous ACTIVE row, create the new one, set `xs`
+- `issueOnLogin` - delete the device's previous ACTIVE row, create the new one, set `xs`
 - `validateRefresh` - `xs` cookie → ACTIVE, unexpired session + org member (null when the member left); only `/auth/refresh-session` can call it
 - `findActiveById` - session by the JWT `sid` for authenticated routes (switch/create workspace)
 - `revokeOnLogout` - revoke by the JWT `sid` and/or `(orgMemberId, deviceKey)`, clear `xs`
@@ -146,9 +146,11 @@ zero-cache forwards the browser cookies.
 - `revokeAllForOrgMember` - password change/reset, account deactivation: sign out every device
 - `createExternalSession` / `rotateTokenHash` - SDK SSO refresh sessions (platform `sdk`)
 
-**Session States:** `ACTIVE`, `REVOKED` (`revokeReason`: `superseded`, `logout`, `password_changed`,
-`password_reset`, `account_deactivated`, `refresh_token_reused`, …). Expiry is `refreshTokenExpiry`,
-never extended.
+**Revocation deletes the row** (and its `auth_session_workspace_access` rows), so the tables hold only
+live sessions. The revoke reason (`logout`, `password_changed`, `password_reset`, `account_deactivated`,
+`refresh_token_reused`, …) is only logged. Already-minted JWTs are denied by the Redis revoked-sid marker
+until they expire. Expiry is `refreshTokenExpiry`, never extended. The `status` column is still
+written (`ACTIVE`) and filtered on during the move away from it; `REVOKED` rows are legacy.
 
 **Legacy:** `workflow.user_sessions` (`UserSession`) is no longer read or written; the table and Prisma model
 remain only until a later cleanup.

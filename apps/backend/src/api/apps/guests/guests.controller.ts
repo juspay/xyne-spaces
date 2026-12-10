@@ -1,9 +1,9 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { appPermission } from '@/apps/access';
 import { type AppCaller, ContractError, controller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
-import { GuestError, createGuest, issueGuestToken, listGuests, updateGuest, type GuestApp } from '../../../apps/core/guestUtils';
+import { GuestError, issueGuestToken, listGuests, type GuestApp } from '../../../apps/core/guestUtils';
 
 /** The app from its verified token: the install and its bot. */
 function guestApp(user: AuthenticatedUser | undefined, app: AppCaller | undefined): GuestApp {
@@ -23,20 +23,9 @@ async function guestAction<T>(action: string, run: () => Promise<T>): Promise<T>
   }
 }
 
-/** POST /apps/guests/create */
-export const createAppGuest = controller(api.apps.guests.create, { checks: { permission: appPermission('guests:write') } }, async (input, reply) => {
-  reply.status(201);
-  return guestAction('create', () => createGuest(guestApp(input.user, input.app), input.body));
-});
-
 /** POST /apps/guests/get */
 export const listAppGuests = controller(api.apps.guests.get, { checks: { permission: appPermission('guests:read') } }, async (input) => {
   return guestAction('list', () => listGuests(guestApp(input.user, input.app), input.body));
-});
-
-/** POST /apps/guests/update */
-export const updateAppGuest = controller(api.apps.guests.update, { checks: { permission: appPermission('guests:write') } }, async (input) => {
-  return guestAction('update', () => updateGuest(guestApp(input.user, input.app), input.body));
 });
 
 /** POST /apps/guests/token */

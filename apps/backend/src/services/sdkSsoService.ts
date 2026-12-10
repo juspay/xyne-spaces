@@ -406,7 +406,7 @@ class SdkSsoService {
    * per approved device flow: the device key is unique to this sign-in.
    *
    * The access token minted at approval predates this auth session, so it carries
-   * no `sid`; anything keyed by the session (the transit key a client registers,
+   * no `sid` or `wsa`; anything keyed by them (the transit key a client registers,
    * `POST /api/transit/register`) would refuse it until the first refresh. A token
    * for the new session is minted here, as a refresh would, and replaces it.
    */
@@ -434,7 +434,7 @@ class SdkSsoService {
     const refreshTokenExpiry = new Date();
     refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + config.session.expiryDays);
 
-    const { sessionId } = await authSessionService.createExternalSession({
+    const { sessionId, workspaceAccessId } = await authSessionService.createExternalSession({
       orgMemberId: user.orgMemberId,
       orgId: user.orgMember.orgId,
       deviceKey: `sdk-${crypto.randomUUID()}`,
@@ -456,7 +456,7 @@ class SdkSsoService {
       platform: Platform.WEB,
     });
 
-    const minted = mintAccessToken({ user, sessionId, refreshTokenExpiry });
+    const minted = mintAccessToken({ user, sessionId, workspaceAccessId, refreshTokenExpiry });
     return {
       refreshToken,
       refreshExpiresAt: refreshTokenExpiry.getTime(),
@@ -511,10 +511,10 @@ class SdkSsoService {
     if (session.status !== AuthSessionStatus.ACTIVE || session.refreshTokenExpiry <= new Date()) {
       return { status: 'invalid' };
     }
-    const workspaceId = await authSessionService.lastWorkspaceId(session.id);
-    const user = workspaceId
+    const access = await authSessionService.lastWorkspaceAccess(session.id);
+    const user = access
       ? await db.user.findFirst({
-          where: { orgMemberId: session.orgMemberId, workspaceId },
+          where: { orgMemberId: session.orgMemberId, workspaceId: access.workspaceId },
           select: {
             id: true,
             email: true,
@@ -529,6 +529,7 @@ class SdkSsoService {
         })
       : null;
     if (
+      !access ||
       !user ||
       !isEmailDomainAllowed(user.email) ||
       user.status !== UserStatus.ACTIVE ||
@@ -562,6 +563,7 @@ class SdkSsoService {
     const minted = mintAccessToken({
       user,
       sessionId: session.id,
+      workspaceAccessId: access.id,
       refreshTokenExpiry: session.refreshTokenExpiry,
     });
 

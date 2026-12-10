@@ -5,10 +5,11 @@ import { ChannelRepository } from '../database/repositories/channelRepository';
 import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
 import { logger } from '../utils/logger';
 import { Prisma } from '@prisma/client';
-import { api, AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
-import { uploadMultiple } from '@/middleware/upload';
+import { uploadDraftAttachmentFiles } from '@/middleware/upload';
 import type { AuthenticatedUser } from '@/types/express';
 
 /** One file's outcome in a draft upload. */
@@ -43,7 +44,7 @@ export class DraftAttachmentController {
    * POST /drafts/attachments/upload (typed): files (multipart `files`, optional `thumbnails`)
    * for a draft message.
    */
-  upload = controller(api.drafts.attachmentsUpload, { upload: uploadMultiple }, async ({ user, body, files }) =>
+  upload = controller(api.drafts.attachmentsUpload, { upload: uploadDraftAttachmentFiles }, async ({ user, body, files }) =>
     this.uploadForDraft(user, body, filesOf(files, 'files'), filesOf(files, 'thumbnails')),
   );
 

@@ -10,7 +10,7 @@ import { cleanupProxiedFile } from '../utils/attachmentUtils';
 import { uploadSingle } from '../middleware/upload';
 import { setSafeInlineImageHeaders } from '../utils/safeAttachmentDownload';
 import type { Readable } from 'node:stream';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '../config/env';
 import { ContractError, controller, file, type Reply } from '@/framework/api';
 
@@ -141,6 +141,8 @@ export class CustomEmojiController {
 
       // Create the custom emoji
       const emojiData: CreateCustomEmojiInput = {
+        // Same id as the stored object's name.
+        ...(file.attachmentId && { id: file.attachmentId }),
         name: sanitizedName,
         url: emojiStoragePath,
         createdBy: userId,
@@ -173,7 +175,7 @@ export class CustomEmojiController {
    * Body: { name: string }
    * Multipart form data: file (the emoji image)
    */
-  create = controller(api.emojis.create, { upload: uploadSingle({ maxBytes: 256 * 1024 }) }, async (input, reply) => {
+  create = controller(api.emojis.create, { upload: uploadSingle({ maxBytes: 256 * 1024, nameAfterNewRow: true }) }, async (input, reply) => {
     const answer = await this.createEmoji(input.user?.id, input.files?.[0], input.body?.name);
     reply.status(201);
     return answer;

@@ -1,10 +1,10 @@
 import type { LocalHarnessRun } from "@prisma/client";
 import type { LocalHarnessProvider, LocalHarnessRunEnvelope } from "xyne-claw-shared";
-import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { dispatchLocalHarnessRun, isLocalHarnessProvider, readServerFallback } from "./local-harness.js";
+import { runFor } from "./run-control.js";
 
 const log = createLogger("local-harness-approval");
 
@@ -84,12 +84,13 @@ async function carryOverSpacesSession(run: LocalHarnessRun, newSessionId: string
 }
 
 async function fallbackToServerRun(run: LocalHarnessRun, task: string, toolResult: string): Promise<boolean> {
-  const body = await readServerFallback(run.id);
-  if (!body) {
+  const fallback = await readServerFallback(run.id);
+  if (!fallback) {
     log.warn(`[local-harness] no stashed server fallback for run=${run.id} — approval continuation dropped`);
     return false;
   }
 
+  const { body, browser } = fallback;
   const priorContext = typeof body["context"] === "string" ? (body["context"] as string) : "";
   const resumeBody = {
     ...body,
@@ -98,21 +99,10 @@ async function fallbackToServerRun(run: LocalHarnessRun, task: string, toolResul
   };
 
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-      },
-      body: JSON.stringify(resumeBody),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const parsed = (await res.json().catch(() => ({}))) as { success?: boolean; sessionId?: string; error?: string };
-    if (!res.ok || !parsed.success || !parsed.sessionId) {
-      throw new Error(parsed.error ?? `HTTP ${res.status}`);
-    }
-    await carryOverSpacesSession(run, parsed.sessionId);
-    log.info(`[local-harness] approval continuation ran on the server run=${run.id} newSession=${parsed.sessionId}`);
+    const started = await runFor(resumeBody, { userId: run.userId, browser });
+    if (!started.ok) throw new Error(started.error);
+    await carryOverSpacesSession(run, started.sessionId);
+    log.info(`[local-harness] approval continuation ran on the server run=${run.id} newSession=${started.sessionId}`);
     return true;
   } catch (err) {
     log.error(`[local-harness] approval continuation server fallback failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`);
@@ -147,7 +137,7 @@ export async function resumeLocalHarnessRunForAction(args: {
     return { handled: true, runId: run.id, fellBackToServer: ok };
   }
 
-  const fallbackBody = (await readServerFallback(run.id)) ?? {};
+  const fallback = await readServerFallback(run.id);
   const placeholderId = await createResumePlaceholder(run, envelope);
   const dispatched = await dispatchLocalHarnessRun({
     target: { provider, device },
@@ -162,7 +152,8 @@ export async function resumeLocalHarnessRunForAction(args: {
     context: null,
     progressUrl: run.progressUrl,
     callbackUrl: resumeCallbackUrl(run.callbackUrl, placeholderId),
-    serverFallbackBody: { ...fallbackBody, task },
+    serverFallbackBody: { ...fallback?.body, task },
+    serverFallbackBrowser: fallback?.browser,
     resumeSessionId: run.cliSessionId,
     continuation: false,
   });

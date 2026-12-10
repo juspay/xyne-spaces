@@ -6,7 +6,8 @@
 import express, { Router, Response } from 'express';
 import crypto from 'crypto';
 import type { ExternalSource } from '@prisma/client';
-import { api, ChannelType, DeskType, isDeskChannelType } from '@xyne/shared';
+import { ChannelType, DeskType, isDeskChannelType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { extractEmailAddress } from '@/utils/email';
 import { MAILBOX_SOURCE_TYPES } from '@/database/repositories/externalSourceRepository';

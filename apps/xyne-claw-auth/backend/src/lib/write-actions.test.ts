@@ -1,0 +1,53 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ToolResultError } from "xyne-claw-shared/mcp/shape";
+
+const runApprovedMcpWrite = vi.fn(async (_write: Record<string, unknown>) => ({ result: { content: "created #8" } }));
+
+vi.mock("../db.js", () => ({ prisma: {} }));
+vi.mock("../config.js", () => ({ CONFIG: {} }));
+vi.mock("./credentials-loader.js", () => ({ AMBIENT_USER_CREDENTIAL_SERVER_TYPES: new Set(["xyne-spaces"]) }));
+vi.mock("../routes/mcp.js", () => ({
+  verifyActionSignature: vi.fn(() => true),
+  writeActionPayload: (a: { serverType: string; tool: string; params: unknown; userId: string; subagentId?: string }) => ({
+    serverType: a.serverType,
+    tool: a.tool,
+    params: a.params,
+    userId: a.userId,
+    ...(a.subagentId ? { subagentId: a.subagentId } : {}),
+  }),
+}));
+vi.mock("./agent-tools-apply.js", () => ({ AGENT_TOOL_SLUGS: new Set(), applyAgentToolAction: vi.fn() }));
+vi.mock("./skill-apply.js", () => ({ isCreateSkillAction: () => false, applyCreateSkill: vi.fn() }));
+vi.mock("./artifact-app-apply.js", () => ({ isArtifactAppAction: () => false, applyArtifactAppAction: vi.fn() }));
+vi.mock("../mcp/runner.js", () => ({ callTool: vi.fn() }));
+vi.mock("../mcp/connector-definitions.js", () => ({ hasConnectorDefinition: vi.fn(async () => true) }));
+vi.mock("./mcp-connection-relay.js", () => ({ runApprovedMcpWrite, NoConnectionError: class extends Error {} }));
+vi.mock("./data-plane.js", () => ({ DataPlaneError: class extends Error {} }));
+
+const { executeWriteAction } = await import("./write-actions.js");
+
+const action = { serverType: "github", tool: "create_issue", params: { title: "t" }, userId: "claw-user-1", signature: "s", subagentId: "sub-1" };
+
+beforeEach(() => vi.clearAllMocks());
+
+describe("executeWriteAction", () => {
+  it("runs a stored connection's write on the agent and subagent it was queued for", async () => {
+    const result = await executeWriteAction(action, { agentSlug: "triage", agentOrgId: "org-1" }, { proof: { deviceSignature: "sig" } });
+    expect(result).toEqual({ ok: true, content: "created #8" });
+    expect(runApprovedMcpWrite.mock.calls[0]![0]).toMatchObject({
+      ownerUserId: "claw-user-1",
+      agentSlug: "triage",
+      agentOrgId: "org-1",
+      subagentId: "sub-1",
+    });
+  });
+
+  it("gives a tool's own failure as a short message, never its raw text", async () => {
+    runApprovedMcpWrite.mockRejectedValueOnce(new ToolResultError("failed to create issue: POST https://api.github.com/x: 401 Bad credentials"));
+    const result = await executeWriteAction(action, { agentSlug: "triage" }, { proof: { deviceSignature: "sig" } });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBeTruthy();
+    expect(result.error).not.toContain("Bad credentials");
+    expect(result.error).not.toContain("data plane");
+  });
+});

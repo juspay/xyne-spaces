@@ -1,4 +1,5 @@
-import { api, DashboardToolCallSchema, type DashboardToolCall, type UnreadableString } from '@xyne/shared';
+import { DashboardToolCallSchema, type DashboardToolCall } from '@xyne/shared';
+import { api, type UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -19,7 +20,6 @@ import { executeQueryPlan } from '@/services/dynamicDashboard/queryEngine';
 import { tableKey } from '@/services/dynamicDashboard/tableKeys';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
-import { unwrapForWrite } from '@/zero/unreadableTransaction';
 
 // ─── Dashboard-ai Claw tools (/dashboard/claw/...) ──────────────────────────────
 // Each MCP tool on the xyne-dashboard server calls one of these routes; the answer's `text` is
@@ -28,6 +28,7 @@ import { unwrapForWrite } from '@/zero/unreadableTransaction';
 // never applies tool calls, it refetches the dashboard).
 
 const LIST_SCHEMA_PAGE_SIZE = 100;
+const MAX_EXPLORATION_ROWS = 50;
 
 type ClawContext = { userId: string; workspaceId: string };
 type EmitTool = Exclude<DashboardToolCall['tool'], 'suggest_components'>;
@@ -197,6 +198,37 @@ export const getTableSchema = controller(api.dashboard.claw.getTableSchema, { in
 });
 
 /**
+ * POST /dashboard/claw/run-query: an exploration query, capped at MAX_EXPLORATION_ROWS rows. A
+ * query that fails is answered in `text` (the model reads it and retries), not refused.
+ */
+export const dashboardRunQuery = controller(api.dashboard.claw.runQuery, { invalidRequest }, async ({ body, user }) => {
+  const ctx = clawContext(user);
+  const { dataSourceId, queryPlan } = body;
+  // QueryExecutor.execute repeats this check; pinning here returns a 404 rather than a
+  // 200 carrying an error string.
+  await requireDataSource(ctx, dataSourceId);
+
+  const plan = { ...queryPlan, dataSourceId, take: MAX_EXPLORATION_ROWS };
+  try {
+    const result = await executeQueryPlan(plan, {
+      workspaceId: ctx.workspaceId,
+      bypassCache: true,
+    });
+    if (result.rowCount === 0) {
+      return { text: 'Query returned 0 rows.' };
+    }
+    return {
+      text: `Returned ${result.rowCount} row(s) (capped at ${MAX_EXPLORATION_ROWS}):\n${JSON.stringify(result.rows, null, 2)}`,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown query error';
+    return {
+      text: `Error executing query: ${message}. Re-check table/column names against get_table_schema and try again.`,
+    };
+  }
+});
+
+/**
  * An emit tool: validates the tool call (and any query plan against the live source), then
  * applies it.
  */
@@ -204,6 +236,8 @@ export async function runEmitTool(
   tool: EmitTool,
   ctx: ClawContext,
   input: { dataSourceId: string; draftId: string; args: Record<string, unknown> },
+  /** set_dashboard_meta's sealed description: kept out of `args` (its schema takes text) and written as it is. */
+  sealed: { description?: UnreadableString } = {},
 ): Promise<{ text: string; id?: string }> {
   const { dataSourceId, draftId, args } = input;
   await requireDataSource(ctx, dataSourceId);
@@ -251,7 +285,7 @@ export async function runEmitTool(
     // safeParse returns the full union; `tool` is statically excluded from
     // suggest_components, so the narrowing cast is safe.
     const call = parsed.data as Exclude<DashboardToolCall, { tool: 'suggest_components' }>;
-    return await applyToolCall(call, { ...ctx, draftId });
+    return await applyToolCall(call, { ...ctx, draftId }, sealed);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     logger.warn(`[DashboardClaw] ${tool} failed: ${message}`);
@@ -262,10 +296,12 @@ export async function runEmitTool(
 async function applyToolCall(
   call: Exclude<DashboardToolCall, { tool: 'suggest_components' }>,
   ctx: ClawContext & { draftId: string },
+  sealed: { description?: UnreadableString } = {},
 ): Promise<{ text: string; id?: string }> {
   switch (call.tool) {
     case 'set_dashboard_meta': {
-      const { title, description } = call.args;
+      const { title } = call.args;
+      const description = sealed.description ?? call.args.description;
       if (title === undefined && description === undefined) {
         return { text: 'No changes to apply — pass a title and/or description.' };
       }
@@ -346,15 +382,6 @@ export const dashboardDrillResult = controller(api.dashboard.claw.drillResult, {
 );
 
 /**
- * The description as it is stored, opened at the write boundary (unwrapForWrite,
- * dashboards.description): workspace-DEK ciphertext when claw's call came through the transit
- * proxy, else plaintext.
- */
-function storedDescription(description: UnreadableString): string {
-  return (unwrapForWrite('dashboards', { description }) as { description: string }).description;
-}
-
-/**
  * POST /dashboard/claw/set-meta: the title in `args`, the description top level and encrypted.
  * A description in `args` is refused, so it never arrives in plaintext past the transit proxy.
  */
@@ -370,11 +397,12 @@ export const setMeta = controller(
     if ('description' in body.args) {
       throw dashboardClawRefusal(400, 'Invalid request: args.description: send description at the top level, not in args');
     }
-    const description = body.description === undefined ? undefined : storedDescription(body.description);
-    return runEmitTool('set_dashboard_meta', ctx, {
-      dataSourceId: body.dataSourceId,
-      draftId: body.draftId,
-      args: { ...body.args, ...(description !== undefined ? { description } : {}) },
-    });
+    // The description stays sealed: validated args carry only the title; the box is written as it is.
+    return runEmitTool(
+      'set_dashboard_meta',
+      ctx,
+      { dataSourceId: body.dataSourceId, draftId: body.draftId, args: body.args },
+      body.description === undefined ? {} : { description: body.description },
+    );
   },
 );

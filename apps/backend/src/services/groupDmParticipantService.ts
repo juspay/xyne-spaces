@@ -4,18 +4,22 @@ import {
   ChannelVisibility,
   MAX_DM_PARTICIPANTS,
   historyScopeToCutoff,
-  type HistoryPreviewEntry,
   type HistoryScope,
 } from '@xyne/shared';
+import { type RouteResponse, type api } from '@xyne/spec';
+
+/** A history preview row as the contract sends it: the message content and filenames are sealed. */
+type HistoryPreviewEntry = RouteResponse<typeof api.users.dmHistoryPreview>['conversations'][number];
 import { ChannelRepository, CreateChannelInput } from '@/database/repositories/channelRepository';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { UserRepository } from '@/database/repositories/users';
-import type { User } from '@prisma/client';
 import { ProjectRepository } from '@/database/repositories/projectRepository';
 import { AppError } from '@/middleware/errorHandler';
 import { websocketService } from '@/services/websocketService';
+import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
+import type { DbUser } from '@/database/db';
 
 export interface AddGroupDmParticipantsParams {
   channelId: string;
@@ -152,13 +156,15 @@ export class GroupDmParticipantService {
       } satisfies CreateChannelInput));
 
     try {
-      for (const participantId of allParticipantIds) {
+      // The creator joins first: only a member may add others to a private channel.
+      const joinOrder = [currentUserId, ...allParticipantIds.filter(id => id !== currentUserId)];
+      for (const participantId of joinOrder) {
         const role = participantId === currentUserId ? ChannelRole.ADMIN : ChannelRole.MEMBER;
         await this.channelParticipantRepository.addParticipant(destination.id, participantId, role);
       }
     } catch (error) {
       if (!existingGroupDM) {
-        await this.discardCreatedChannel(destination.id, allParticipantIds);
+        await this.discardCreatedChannel(destination.id, currentUserId, allParticipantIds);
       }
       throw error;
     }
@@ -235,12 +241,17 @@ export class GroupDmParticipantService {
 
   private async discardCreatedChannel(
     channelId: string,
+    creatorId: string,
     participantIds: string[]
   ): Promise<void> {
     try {
-      for (const userId of participantIds) {
+      // The creator leaves last: only the channel's admin may remove the others.
+      const leaveOrder = [...participantIds.filter(id => id !== creatorId), creatorId];
+      for (const userId of leaveOrder) {
         await this.channelParticipantRepository.removeParticipant(channelId, userId);
       }
+      // Made when the first person joined; a channel that still has it cannot be deleted.
+      await db.channelStats.deleteMany({ where: { channelId } });
       await this.channelRepository.delete(channelId);
     } catch (cleanupError) {
       logger.error(
@@ -262,10 +273,10 @@ export class GroupDmParticipantService {
   private async loadActiveUsers(
     userIds: string[],
     workspaceId: string,
-  ): Promise<User[]> {
+  ): Promise<DbUser[]> {
     // Scope each participant to the caller's workspace so a caller-supplied id
     // cannot reference a user outside it.
-    const users: User[] = [];
+    const users: DbUser[] = [];
     for (const userId of userIds) {
       const user = await this.userRepository.findByIdInWorkspace(userId, workspaceId);
       if (!user || user.status !== 'ACTIVE') {
@@ -279,7 +290,7 @@ export class GroupDmParticipantService {
 
   private async describeAddedParticipants(
     channelId: string,
-    users: User[],
+    users: DbUser[],
   ): Promise<AddedParticipant[]> {
     const described = await Promise.all(
       users.map(async user => {

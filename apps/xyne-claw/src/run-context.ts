@@ -8,13 +8,19 @@ import { AsyncLocalStorage } from "node:async_hooks";
  */
 interface RunContext {
   task: string;
+  /** The run's session id, when it has one (keys its encryption scope: run-encryption-scope.ts). */
+  sessionId?: string;
   messages?: () => readonly unknown[];
 }
 
 const store = new AsyncLocalStorage<RunContext>();
 
-export function pinRunTask(task: string): void {
-  store.enterWith({ task });
+export function pinRunTask(task: string, sessionId?: string): void {
+  store.enterWith(sessionId ? { task, sessionId } : { task });
+}
+
+export function currentRunSessionId(): string | undefined {
+  return store.getStore()?.sessionId;
 }
 
 export function currentRunTask(): string {

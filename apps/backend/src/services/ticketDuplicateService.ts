@@ -6,6 +6,7 @@ import {
   MAX_DUPLICATE_SCOPE_FIELDS,
   TicketReferenceRelation,
 } from '@xyne/shared';
+import { UnreadableString, derive } from '@xyne/spec';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import {
   resolveBoardTicketFormId,
@@ -15,6 +16,7 @@ import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
+import { readRowFacts } from '@/database/readFacts';
 import { TicketsACL } from '@/database/acl/tables/tickets-acl';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
 import { transformVespaResults } from '@/services/vespaSearch/resultTransform';
@@ -22,7 +24,7 @@ import { redisService } from '@/services/redisService';
 import { vespaService } from '@/services/vespaSearch';
 import { RankProfile } from '@/vespa/src/types';
 import { z } from 'zod';
-import type { EmailChannelPreference, Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { buildFormFields } from '@/zero/vespa-injection/core/form-fields';
 import type {
   TicketDuplicateCandidate,
@@ -34,6 +36,7 @@ import {
   type TicketDuplicateCandidateInput,
   type TicketDuplicateContext,
 } from '@/agents/ticket-duplicate';
+import type { DbEmailChannelPreference } from '@/database/db';
 
 const prisma = DatabaseClient.getInstance();
 const emailChannelPreferenceRepo = new EmailChannelPreferenceRepository();
@@ -208,9 +211,11 @@ const QUERY_DESCRIPTION_MAX_LENGTH = 1500;
 
 // Desk tickets carry raw HTML email bodies, so strip markup before it reaches the
 // lexical term and the embedding.
-const buildDuplicateSearchQuery = (title: string, description: string): string => {
+// A saved ticket's description is sealed: there is no sealed-capable search query yet, so
+// the query is its title alone then (the LLM / Jev analysis still gets the description).
+const buildDuplicateSearchQuery = (title: string, description: string | UnreadableString): string => {
   const plainTitle = extractPlainTextFromHtml(title).trim() || title.trim();
-  const plainDescription = extractPlainTextFromHtml(description).trim();
+  const plainDescription = typeof description === 'string' ? extractPlainTextFromHtml(description).trim() : '';
   return `${plainTitle}\n\n${plainDescription.slice(0, QUERY_DESCRIPTION_MAX_LENGTH)}`.trim();
 };
 
@@ -239,7 +244,7 @@ class TicketDuplicateService {
    * The desk's preference row, or null. For a channel ticket a missing/failed read now
    * means duplicate detection is skipped entirely — never silently project-wide.
    */
-  private async findChannelPreference(channelId: string | undefined): Promise<EmailChannelPreference | null> {
+  private async findChannelPreference(channelId: string | undefined): Promise<DbEmailChannelPreference | null> {
     if (!channelId) {
       return null;
     }
@@ -261,7 +266,7 @@ class TicketDuplicateService {
    */
   private resolveDuplicateScopeConfig(
     channelId: string | undefined,
-    preference: EmailChannelPreference | null,
+    preference: DbEmailChannelPreference | null,
   ): { config: DuplicateScopeConfig; boardId: string } | null {
     if (!channelId || !preference?.duplicateScopeConfig) {
       return null;
@@ -448,7 +453,7 @@ class TicketDuplicateService {
       where: { id: ticketId },
       select: {
         id: true, title: true, description: true,
-        projectId: true, channelId: true, createdBy: true, createdAt: true,
+        projectId: true, channelId: true, createdBy: true, createdAt: true, workspaceId: true,
       },
     });
   }
@@ -464,7 +469,7 @@ class TicketDuplicateService {
    */
   private async detectForSavedTicket(
     ticket: NonNullable<Awaited<ReturnType<TicketDuplicateService['findTicketForDetection']>>>,
-    loadedPreference?: EmailChannelPreference | null,
+    loadedPreference?: DbEmailChannelPreference | null,
     { reuseUnchanged = false }: { reuseUnchanged?: boolean } = {},
   ): Promise<DuplicateDetectionOutcome | null> {
     const preference = loadedPreference !== undefined
@@ -521,10 +526,12 @@ class TicketDuplicateService {
     // candidate — a silently growing chain plus an LLM call per open. Parents and
     // dismissals stay in: a dismissal means "look again". lookbackDays is already
     // covered by the scopeConfig string.
+    // The description is sealed: the fingerprint takes its digest, which changes when the text does.
+    const descriptionFacts = await readRowFacts('Ticket', ticket, { description: { textDigest: derive.textDigest } }, ticket.workspaceId);
     const fingerprint = createHash('sha256')
       .update(JSON.stringify({
         title: ticket.title,
-        description: ticket.description,
+        descriptionDigest: descriptionFacts.description?.textDigest ?? null,
         projectId: ticket.projectId,
         channelId: ticket.channelId,
         scopeConfig: preference?.duplicateScopeConfig ?? null,
@@ -550,6 +557,7 @@ class TicketDuplicateService {
       excludeTicketIds,
       preference,
       asOfTimestamp: ticket.createdAt.getTime(),
+      workspaceId: ticket.workspaceId,
     });
 
     // Only a completed run is reused; a failed search or analysis is retried next open.
@@ -590,7 +598,7 @@ class TicketDuplicateService {
 
   async checkDuplicates(params: {
     title: string;
-    description: string;
+    description: string | UnreadableString;
     projectId: string;
     userId: string;
     limit: number;
@@ -600,12 +608,14 @@ class TicketDuplicateService {
     channelId?: string;
     scopeFieldValues?: DuplicateScopeFieldValue[];
     jevOnly?: boolean;
-    preference?: EmailChannelPreference | null;
+    preference?: DbEmailChannelPreference | null;
     // Detect as of this epoch-ms instant (a saved ticket's creation): only tickets created
     // before it, within the desk's window ending at it. Omitted means now.
     asOfTimestamp?: number;
+    /** The ticket's workspace: required when the description is sealed. */
+    workspaceId?: string;
   }): Promise<{ candidates: TicketDuplicateCandidate[]; analysis: TicketDuplicateCheckAnalysis }> {
-    const { title, description, projectId, userId, limit, excludeTicketId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, jevOnly, asOfTimestamp } = params;
+    const { title, description, projectId, userId, limit, excludeTicketId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, jevOnly, asOfTimestamp, workspaceId } = params;
 
     if (jevOnly && !(await isJevScoringEnabled())) {
       return {
@@ -691,7 +701,7 @@ class TicketDuplicateService {
     const analysis = await this.analyzeDuplicate(
       { title, description },
       candidates,
-      { userId, projectId, ...(excludeTicketId ? { ticketId: excludeTicketId } : {}) },
+      { userId, projectId, ...(excludeTicketId ? { ticketId: excludeTicketId } : {}), ...(workspaceId ? { workspaceId } : {}) },
       { jevOnly: jevOnly === true },
     );
 
@@ -736,7 +746,7 @@ class TicketDuplicateService {
   }
 
   async analyzeDuplicate(
-    ticket: { title: string; description: string },
+    ticket: { title: string; description: string | UnreadableString },
     candidates: TicketDuplicateCandidate[],
     context: TicketDuplicateContext,
     options: { jevOnly?: boolean } = {},
@@ -795,7 +805,7 @@ class TicketDuplicateService {
 
   private async getDuplicateCandidates(params: {
     title: string;
-    description: string;
+    description: string | UnreadableString;
     projectId: string;
     userId: string;
     limit: number;
@@ -889,18 +899,19 @@ class TicketDuplicateService {
     ticketId: string;
     ticketCreatedBy: string;
     title: string;
-    description: string;
+    description: string | UnreadableString;
     projectId: string;
     userId: string;
     parentTicketId?: string;
     excludeTicketIds?: string[];
     channelId?: string;
     scopeFieldValues?: DuplicateScopeFieldValue[];
-    preference?: EmailChannelPreference | null;
+    preference?: DbEmailChannelPreference | null;
     asOfTimestamp?: number;
+    workspaceId?: string;
   }): Promise<DuplicateDetectionOutcome | null> {
     try {
-      const { ticketId, ticketCreatedBy, title, description, projectId, userId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, preference, asOfTimestamp } = params;
+      const { ticketId, ticketCreatedBy, title, description, projectId, userId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, preference, asOfTimestamp, workspaceId } = params;
       const { candidates, analysis } = await this.checkDuplicates({
         title,
         description,
@@ -914,6 +925,7 @@ class TicketDuplicateService {
         scopeFieldValues,
         preference,
         asOfTimestamp,
+        workspaceId,
       });
 
       const noLink: DuplicateDetectionOutcome = {

@@ -17,7 +17,8 @@ import axios from 'axios';
 import FormData from 'form-data';
 import multer from 'multer';
 import { ExternalSource } from '@prisma/client';
-import { api, AttachmentEntityType } from '@xyne/shared';
+import { AttachmentEntityType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
@@ -329,6 +330,7 @@ export class ZohoUploadController {
           originalFilename: file.originalName,
           size: file.fileSize,
           mimetype: file.mimeType,
+          ...(file.attachmentId && { id: file.attachmentId }),
           url: file.fileUrl,
           ...(file.thumbnailUrl ? { thumbnailUrl: file.thumbnailUrl } : {}),
           ...(file.width !== undefined ? { width: file.width } : {}),
@@ -347,7 +349,10 @@ export class ZohoUploadController {
     const ids: string[] = [];
     const failures: UploadOutcome['failures'] = [];
     results.forEach((r, i) => {
-      const filename = uploaded[i]?.originalName ?? '<unknown>';
+      // uploadFiles names a request upload with its (plain) request filename; only copies of stored
+      // attachments carry a sealed name, and none reach here.
+      const name = uploaded[i]?.originalName;
+      const filename = typeof name === 'string' ? name : '<unknown>';
       if (r.status === 'fulfilled') {
         ids.push(r.value.id);
       } else {

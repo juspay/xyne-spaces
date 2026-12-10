@@ -11,6 +11,6 @@ const messageAttachmentRepository = new MessageAttachmentRepository();
 const canvasController = new CanvasController(messageAttachmentRepository);
 
 router.post('/create', canvasController.createCanvas);
-router.post('/upload', uploadSingle(), canvasController.uploadFile);
+router.post('/upload', uploadSingle({ nameAfterNewRow: true }), canvasController.uploadFile);
 
 export default router;

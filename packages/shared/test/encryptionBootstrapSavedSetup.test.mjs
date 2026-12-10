@@ -17,6 +17,7 @@ import {
 import { TransitHttpError } from '../dist/crypto/transit.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
+const WORKSPACE = 'ws1';
 const SCOPE = '["ws1","u1"]';
 const MANIFEST = { version: 2, tag: 't2', rules: [] };
 
@@ -72,7 +73,24 @@ function memoryCache() {
   return cache;
 }
 
-const storeFor = pair => ({ getOrCreate: async () => pair });
+const storeFor = pair => ({ getOrCreate: async () => pair, clear: async () => {} });
+
+/** A store with a pair per scope, recording the scopes it was asked for. */
+function scopedStore() {
+  const pairs = new Map();
+  const store = {
+    asked: [],
+    async getOrCreate(scope) {
+      store.asked.push(scope);
+      if (!pairs.has(scope)) pairs.set(scope, await generateTransitKeyPair());
+      return pairs.get(scope);
+    },
+    async clear() {
+      pairs.clear();
+    },
+  };
+  return store;
+}
 
 test('a setup with nothing saved goes to the server and saves what it got', async () => {
   clearClientManifest();
@@ -81,7 +99,7 @@ test('a setup with nothing saved goes to the server and saves what it got', asyn
   server.pair = pair;
   const cache = memoryCache();
 
-  const online = await performEncryptionBootstrap(storeFor(pair), SCOPE, { cache });
+  const online = await performEncryptionBootstrap(storeFor(pair), WORKSPACE, SCOPE, { cache });
   assert.equal(online.fromSavedSetup, false);
   assert.equal(server.registered, pair.publicKey);
   assert.equal(cache.load(SCOPE)?.publicKey, pair.publicKey);
@@ -93,12 +111,12 @@ test('a saved setup is used without asking the server, and decrypts what the ser
   const server = await fakeServer();
   server.pair = pair;
   const cache = memoryCache();
-  const online = await performEncryptionBootstrap(storeFor(pair), SCOPE, { cache });
+  const online = await performEncryptionBootstrap(storeFor(pair), WORKSPACE, SCOPE, { cache });
   const ciphertext = await encryptField('hello', online.keyring);
 
   clearClientManifest();
   server.requests = 0;
-  const saved = await performEncryptionBootstrap(storeFor(pair), SCOPE, { cache });
+  const saved = await performEncryptionBootstrap(storeFor(pair), WORKSPACE, SCOPE, { cache });
   assert.equal(server.requests, 0);
   assert.equal(saved.isReady, true);
   assert.equal(saved.fromSavedSetup, true);
@@ -110,11 +128,11 @@ test('a saved setup is used whatever the server is doing', async () => {
   const server = await fakeServer();
   server.pair = await generateTransitKeyPair();
   const cache = memoryCache();
-  await performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache });
+  await performEncryptionBootstrap(storeFor(server.pair), WORKSPACE, SCOPE, { cache });
 
   for (const mode of ['offline', 'error']) {
     server.mode = mode;
-    const saved = await performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache });
+    const saved = await performEncryptionBootstrap(storeFor(server.pair), WORKSPACE, SCOPE, { cache });
     assert.equal(saved.isReady, true, mode);
     assert.equal(saved.fromSavedSetup, true, mode);
   }
@@ -124,7 +142,7 @@ test('without a saved setup and without the server, setup fails as before', asyn
   const server = await fakeServer();
   server.mode = 'offline';
   await assert.rejects(
-    performEncryptionBootstrap(storeFor(await generateTransitKeyPair()), SCOPE, { cache: memoryCache() }),
+    performEncryptionBootstrap(storeFor(await generateTransitKeyPair()), WORKSPACE, SCOPE, { cache: memoryCache() }),
     /Network request failed/,
   );
 });
@@ -133,17 +151,17 @@ test('a setup saved for another device key goes to the server instead', async ()
   const server = await fakeServer();
   server.pair = await generateTransitKeyPair();
   const cache = memoryCache();
-  await performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache });
+  await performEncryptionBootstrap(storeFor(server.pair), WORKSPACE, SCOPE, { cache });
 
   const replaced = await generateTransitKeyPair();
   server.pair = replaced;
-  const online = await performEncryptionBootstrap(storeFor(replaced), SCOPE, { cache });
+  const online = await performEncryptionBootstrap(storeFor(replaced), WORKSPACE, SCOPE, { cache });
   assert.equal(online.fromSavedSetup, false);
   assert.equal(server.registered, replaced.publicKey);
 
   server.mode = 'offline';
   await assert.rejects(
-    performEncryptionBootstrap(storeFor(await generateTransitKeyPair()), SCOPE, { cache }),
+    performEncryptionBootstrap(storeFor(await generateTransitKeyPair()), WORKSPACE, SCOPE, { cache }),
     /Network request failed/,
   );
 });
@@ -152,24 +170,25 @@ test('a key store failure fails as it is, even with a saved setup', async () => 
   const server = await fakeServer();
   server.pair = await generateTransitKeyPair();
   const cache = memoryCache();
-  await performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache });
+  await performEncryptionBootstrap(storeFor(server.pair), WORKSPACE, SCOPE, { cache });
 
   const failing = {
     getOrCreate: async () => {
       throw new TransitKeyUnavailableError('keystore', 'Timed out after 6000ms');
     },
+    clear: async () => {},
   };
-  await assert.rejects(performEncryptionBootstrap(failing, SCOPE, { cache }), TransitKeyUnavailableError);
+  await assert.rejects(performEncryptionBootstrap(failing, WORKSPACE, SCOPE, { cache }), TransitKeyUnavailableError);
 });
 
 test('with encryption off, a saved setup is ready without a keyring', async () => {
   const server = await fakeServer({ encryption: false });
   const cache = memoryCache();
   const pair = await generateTransitKeyPair();
-  await performEncryptionBootstrap(storeFor(pair), SCOPE, { cache });
+  await performEncryptionBootstrap(storeFor(pair), WORKSPACE, SCOPE, { cache });
 
   server.mode = 'offline';
-  const saved = await performEncryptionBootstrap(storeFor(pair), SCOPE, { cache });
+  const saved = await performEncryptionBootstrap(storeFor(pair), WORKSPACE, SCOPE, { cache });
   assert.equal(saved.isReady, true);
   assert.equal(saved.fromSavedSetup, true);
   assert.equal(saved.keyring, null);
@@ -180,11 +199,11 @@ test('a new session goes to the server even with a saved setup, and saves what i
   const server = await fakeServer();
   server.pair = await generateTransitKeyPair();
   const cache = memoryCache();
-  await performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache });
+  await performEncryptionBootstrap(storeFor(server.pair), WORKSPACE, SCOPE, { cache });
 
   server.registered = null;
   server.requests = 0;
-  const fresh = await performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache, newSession: true });
+  const fresh = await performEncryptionBootstrap(storeFor(server.pair), WORKSPACE, SCOPE, { cache, newSession: true });
   assert.equal(fresh.fromSavedSetup, false);
   assert.equal(server.registered, server.pair.publicKey);
   assert.ok(server.requests > 0);
@@ -192,7 +211,7 @@ test('a new session goes to the server even with a saved setup, and saves what i
 
   server.mode = 'offline';
   await assert.rejects(
-    performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache, newSession: true }),
+    performEncryptionBootstrap(storeFor(server.pair), WORKSPACE, SCOPE, { cache, newSession: true }),
     /Network request failed/,
   );
 });
@@ -227,7 +246,60 @@ test('refused setup requests fail with their status', async () => {
     http: { request: async () => ({ ok: false, status: 401, json: async () => ({}) }) },
   });
   await assert.rejects(
-    performEncryptionBootstrap(storeFor(await generateTransitKeyPair()), SCOPE, {}),
+    performEncryptionBootstrap(storeFor(await generateTransitKeyPair()), WORKSPACE, SCOPE, {}),
     err => err instanceof TransitHttpError && err.status === 401,
   );
+});
+
+test('setup uses the pair of the workspace it is for, from the server and from a saved setup', async () => {
+  clearClientManifest();
+  const server = await fakeServer();
+  const store = scopedStore();
+  server.pair = await store.getOrCreate('ws2');
+  store.asked.length = 0;
+  const cache = memoryCache();
+
+  const online = await performEncryptionBootstrap(store, 'ws2', '["ws2","u1"]', { cache });
+  assert.equal(server.registered, server.pair.publicKey);
+  assert.equal(online.keyring.clientPublicKey, server.pair.publicKey);
+
+  const saved = await performEncryptionBootstrap(store, 'ws2', '["ws2","u1"]', { cache });
+  assert.equal(saved.fromSavedSetup, true);
+  assert.equal(saved.keyring.clientPublicKey, server.pair.publicKey);
+  assert.deepEqual(store.asked, ['ws2', 'ws2']);
+});
+
+test("a setup saved with one workspace's pair is not used with another's", async () => {
+  clearClientManifest();
+  const server = await fakeServer();
+  const store = scopedStore();
+  server.pair = await store.getOrCreate('ws1');
+  // A cache that answers every scope with the last snapshot it saved.
+  let last = null;
+  const cache = { load: () => last, save: (_key, snapshot) => (last = structuredClone(snapshot)) };
+  await performEncryptionBootstrap(store, 'ws1', SCOPE, { cache });
+
+  server.pair = await store.getOrCreate('ws2');
+  server.requests = 0;
+  const other = await performEncryptionBootstrap(store, 'ws2', '["ws2","u1"]', { cache });
+  assert.equal(other.fromSavedSetup, false);
+  assert.ok(server.requests > 0);
+  assert.equal(server.registered, server.pair.publicKey);
+  assert.equal(other.keyring.clientPublicKey, server.pair.publicKey);
+});
+
+test('after the store is cleared, a saved setup is not used: the new pair goes to the server', async () => {
+  clearClientManifest();
+  const server = await fakeServer();
+  const store = scopedStore();
+  server.pair = await store.getOrCreate(WORKSPACE);
+  const cache = memoryCache();
+  await performEncryptionBootstrap(store, WORKSPACE, SCOPE, { cache });
+
+  await store.clear();
+  server.pair = await store.getOrCreate(WORKSPACE);
+  const fresh = await performEncryptionBootstrap(store, WORKSPACE, SCOPE, { cache });
+  assert.equal(fresh.fromSavedSetup, false);
+  assert.equal(server.registered, server.pair.publicKey);
+  assert.equal(cache.load(SCOPE)?.publicKey, server.pair.publicKey);
 });

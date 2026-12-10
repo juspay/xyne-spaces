@@ -4,7 +4,7 @@ import { acceptInvitationTx4 } from '@/bypassAcl/transactions/invitationService'
  * Handles invitation creation, sending emails, and acceptance
  */
 
-import { PrismaClient, Invitation, User } from '@prisma/client';
+import { Invitation } from '@prisma/client';
 import {
   GuestEntity,
   WorkspaceRole,
@@ -15,12 +15,15 @@ import {
   isDeskChannelType } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import { resolveCanvasConnectId } from '@/database/connectGroup';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import {
+  findActiveOrgMemberByEmail,
+  findOrgMemberByEmail,
+  generateOrgMemberTempPassword,
+} from '@/bypassAcl/workspace/orgServices';
 import { logger } from '@/utils/logger';
 import { emailService } from './email/factory';
 import { grantGuestDeskAccess, reconcileUserPermissions } from './permissionMatrix';
 import crypto from 'crypto';
-import { hashPassword } from '../utils/passwordUtils';
 import { EmailDomainNotAllowedError, organizationDomainService } from './organizationDomainService';
 import { isEmailDomainAllowed } from './emailDomainPolicy';
 import { ChannelUserStatusRepository } from '@/database/repositories/channelUserStatusRepository';
@@ -30,9 +33,9 @@ import { acceptInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx2 } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx3 } from '@/bypassAcl/transactions/invitationService';
 import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
-import { setPasswordHash } from '@/services/orgMemberCredentialService';
+import type { Db, DbUser } from '@/database/db';
 
-type TxClient = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
+type TxClient = Parameters<Parameters<Db['$transaction']>[0]>[0];
 
 export interface CreateInvitationParams {
   email: string;
@@ -57,7 +60,7 @@ export interface InvitationWithDetails extends Invitation {
 }
 
 export class InvitationService {
-  prisma: PrismaClient;
+  prisma: Db;
   private channelUserStatusRepository: ChannelUserStatusRepository;
 
   constructor() {
@@ -124,14 +127,7 @@ export class InvitationService {
       // Non-org invitees are no longer rejected — the invite waits for admin approval.
       if (role !== WorkspaceRole.GUEST) {
         // Looks the invitee up across any org, not just the caller's, so it runs above the caller's own scope.
-        // The query MUST be awaited inside the closure: Prisma promises are lazy, so awaiting
-        // outside would execute the query after withWorkspaceScope has exited — back in the
-        // request context where OrgMembersACL scopes it to the caller's own membership.
-        const inviteeInOrg = await withWorkspaceScope(async () => {
-          return await this.prisma.orgMember.findFirst({
-            where: { email, leftAt: null },
-          });
-        });
+        const inviteeInOrg = await findActiveOrgMemberByEmail(this.prisma, email);
 
         // orgMember.email is globally unique, so the lookup can hit a member of a
         // DIFFERENT org — only a same-org member skips the approval queue.
@@ -150,11 +146,7 @@ export class InvitationService {
     }
 
     if (role === 'GUEST') {
-      const inviteeOrgMember = await withWorkspaceScope(async () => {
-        return await this.prisma.orgMember.findUnique({
-          where: { email },
-        });
-      });
+      const inviteeOrgMember = await findOrgMemberByEmail(this.prisma, email);
       if (inviteeOrgMember && inviteeOrgMember.leftAt) {
         throw new Error(
           `${email} is no longer part of an organization and cannot be invited as a guest`
@@ -358,23 +350,7 @@ export class InvitationService {
    * hash it, store it, and return the plaintext for the invitation email.
    */
   async generateOrgMemberPassword(email: string): Promise<string> {
-    return withWorkspaceScope(async () => {
-      const orgMember = await this.prisma.orgMember.findUnique({
-        where: { email: email.toLowerCase() },
-        select: { memberId: true, orgId: true },
-      });
-
-      if (!orgMember) {
-        throw new Error(`orgMember not found for ${email}`);
-      }
-
-      const tempPassword = crypto.randomBytes(12).toString('base64url'); // ~16 chars
-      const hashed = await hashPassword(tempPassword);
-
-      await setPasswordHash({ memberId: orgMember.memberId, orgId: orgMember.orgId, passwordHash: hashed });
-
-      return tempPassword;
-    });
+    return generateOrgMemberTempPassword(this.prisma, email);
   }
 
   /**
@@ -626,7 +602,7 @@ export class InvitationService {
       authProvider: string;
     },
     tx: TxClient,
-  ): Promise<{ user: User; redirectPath: string | null }> {
+  ): Promise<{ user: DbUser; redirectPath: string | null }> {
     const orgMember = await tx.orgMember.findUnique({
       where: { email: userData.email.toLowerCase() },
     });
@@ -678,7 +654,7 @@ export class InvitationService {
       providerUserId: string;
       authProvider: string;
     };
-  }): Promise<{ user: User; redirectPath: string | null }> {
+  }): Promise<{ user: DbUser; redirectPath: string | null }> {
     const { invitationId, userData } = params;
 
     const invitation = await this.prisma.invitation.findUnique({
@@ -738,7 +714,7 @@ export class InvitationService {
     });
     logger.info(`[DEBUG] [acceptInvitation] User providerUserId=${userData.providerUserId} already in workspace ${invitation.workspaceId}: ${!!existingWorkspaceUser}`);
 
-    let newWorkspaceUser: User;
+    let newWorkspaceUser: DbUser;
     let redirectPath: string | null = null;
     let upgradeCommunityMemberId: string | null = null;
 

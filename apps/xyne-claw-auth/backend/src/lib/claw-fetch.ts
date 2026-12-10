@@ -1,6 +1,8 @@
 import { CONFIG } from "../config.js";
 import { streamDispatcher } from "./consume-claw-stream.js";
 import { createLogger } from "../logger.js";
+import { serviceAuthHeaders } from "./service-assertion.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("run");
 
@@ -38,11 +40,16 @@ export async function fetchClawRunWithRetry(init: RequestInit, label: string): P
   let retried = false;
   for (;;) {
     try {
-      const response = await fetch(`${CONFIG.xyneClawUrl}/run`, {
+      const url = `${CONFIG.xyneClawUrl}/run`;
+      // stream: the /run body is a long-lived SSE stream; config origins skip the pinned
+      // agent, so `dispatcher` (no body/headers timeout) still carries the request.
+      const response = await internalFetch(url, {
         ...init,
+        // A fresh service assertion per attempt: each is single use.
+        headers: { ...((init.headers ?? {}) as Record<string, string>), ...serviceAuthHeaders("xyne-claw", init.method ?? "POST", url) },
         // `dispatcher` is an undici extension not in the DOM RequestInit type.
         dispatcher: streamDispatcher,
-      } as unknown as RequestInit);
+      } as unknown as RequestInit, { stream: true });
       if (response.status === 503 && !retried) {
         retried = true;
         log.warn(`[run] proxy: retrying claw /run once after 503 (${label})`);

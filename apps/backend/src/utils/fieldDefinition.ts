@@ -1,9 +1,10 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { FormContextType, FormEntityType, FormFieldType } from '@xyne/shared';
 import { parseGlobalFieldEnum } from './globalFieldEnum';
+import type { Db } from '@/database/db';
 
 /** Minimal client shape for the board → ticket form lookup. */
-type FormContextMappingClient = Pick<PrismaClient, 'formContextMapping'>;
+type FormContextMappingClient = Pick<Db, 'formContextMapping'>;
 
 /**
  * The form driving a board's ticket custom fields, if one is mapped.
@@ -39,7 +40,7 @@ export interface FieldDefinition {
 }
 
 /** Minimal client shape satisfied by both PrismaClient and a transaction client. */
-type FieldDefinitionClient = Pick<PrismaClient, 'globalField' | 'formFields'>;
+type FieldDefinitionClient = Pick<Db, 'globalField' | 'formFields'>;
 
 /**
  * Resolve field definitions for a set of field ids.
@@ -108,7 +109,7 @@ export interface ResolvedFormFieldDefinition {
   parentOptionId?: string | null;
 }
 
-type FormFieldsQueryClient = Pick<PrismaClient, 'formFields'>;
+type FormFieldsQueryClient = Pick<Db, 'formFields'>;
 
 /**
  * Resolve all fields for a form (membership + coalesced definition), ordered by

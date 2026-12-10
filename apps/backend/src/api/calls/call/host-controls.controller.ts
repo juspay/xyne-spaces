@@ -1,6 +1,7 @@
 import { ParticipantInfo_Kind } from '@livekit/protocol';
 import { Prisma } from '@prisma/client';
-import { api, normalizeHostControls } from '@xyne/shared';
+import { normalizeHostControls } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
 import { callHostControlService } from '@/services/callHostControlService';
@@ -40,7 +41,7 @@ function metadataObject(metadata: Prisma.JsonValue | null): Record<string, unkno
 }
 
 /**
- * PATCH /calls/:callId/host-controls: turn off/allow audio, camera, screen-share for every
+ * POST /calls/:callId/host-controls: turn off/allow audio, camera, screen-share for every
  * non-host participant. Stored first, then enforced in LiveKit; a LiveKit failure rolls both back (502).
  */
 export const setHostControls = controller(api.calls.call.hostControls, async ({ params, body, user }) => {

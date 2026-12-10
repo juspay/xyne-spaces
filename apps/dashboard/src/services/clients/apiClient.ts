@@ -273,7 +273,11 @@ apiConfig.interceptors.response.use(
     }
 
     // External guests have no session to lose, so a 401 must not log them out of the call.
-    if (axiosError.response?.status === 401 && !isExternalApp) {
+    if (
+      axiosError.response?.status === 401 &&
+      !isExternalApp &&
+      !axiosError.config?.url?.includes('/auth/email/login')
+    ) {
       const originalConfig = axiosError.config as
         | (InternalAxiosRequestConfig & RetryableRequestConfig)
         | undefined;

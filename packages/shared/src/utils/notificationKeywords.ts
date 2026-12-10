@@ -1,9 +1,6 @@
-// Validation and normalization for the per-user keyword-notification list
-// ("highlight words"). Shared between the client and server Zero mutators so
-// both sides accept/reject exactly the same input.
-
-export const MAX_NOTIFICATION_KEYWORDS = 50;
-export const MAX_NOTIFICATION_KEYWORD_LENGTH = 80;
+// Contract parts: @xyne/spec (contract/types). Re-exported here so existing imports keep working; the rest is client code.
+export * from '@xyne/spec/contract/types';
+import { MAX_NOTIFICATION_KEYWORDS, MAX_NOTIFICATION_KEYWORD_LENGTH } from '@xyne/spec/contract/types';
 
 /**
  * Normalize a raw keyword list: trim, collapse internal whitespace runs to a

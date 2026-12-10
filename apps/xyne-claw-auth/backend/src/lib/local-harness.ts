@@ -14,6 +14,12 @@ import { createLogger } from "../logger.js";
 import { mintSessionToken } from "./session-tokens.js";
 import { ingestArtifactSignals } from "./conversation-artifact-signals.js";
 import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
+import { serviceAuthHeaders } from "./service-assertion.js";
+import { callbackFetch, internalFetch } from "./safe-fetch.js";
+import { internalServiceHeaders } from "./internal-service-auth.js";
+import { runFor } from "./run-control.js";
+import { BrowserRun } from "./transit.js";
+import { z } from "zod";
 
 const log = createLogger("local-harness");
 
@@ -157,8 +163,8 @@ export async function resolveLocalSandbox(command: string): Promise<LocalSandbox
   if (cached && Date.now() - cached.at < LOCAL_SANDBOX_CACHE_TTL_MS) return cached.spec;
 
   try {
-    const res = await fetch(`${CONFIG.xyneClawUrl}/internal/task-commands/${encodeURIComponent(name)}`, {
-      headers: { ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}) },
+    const res = await internalFetch(`${CONFIG.xyneClawUrl}/internal/task-commands/${encodeURIComponent(name)}`, {
+      headers: serviceAuthHeaders("xyne-claw", "GET", `${CONFIG.xyneClawUrl}/internal/task-commands/${encodeURIComponent(name)}`),
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
@@ -198,6 +204,8 @@ export async function dispatchLocalHarnessRun(args: {
   progressUrl: string;
   callbackUrl: string;
   serverFallbackBody: Record<string, unknown>;
+  /** The browser's transit key and device signature, so a server fallback is approved and encrypted like the turn. */
+  serverFallbackBrowser?: BrowserRun | undefined;
   attachments?: Array<{ id: string; fileName: string; mimeType: string }>;
   workspace?: LocalHarnessRunEnvelope["workspace"];
   noServerFallback?: boolean;
@@ -264,7 +272,7 @@ export async function dispatchLocalHarnessRun(args: {
     expiresAt: new Date(Date.now() + CONFIG.localHarnessRunTimeoutMs),
   });
 
-  await rememberServerFallback(run.id, args.serverFallbackBody);
+  await rememberServerFallback(run.id, { body: args.serverFallbackBody, browser: args.serverFallbackBrowser });
   if (args.noServerFallback) await markNoServerFallback(run.id);
 
   log.info(
@@ -317,21 +325,25 @@ export async function isServerFallbackBlocked(runId: string): Promise<boolean> {
   return raw === "1";
 }
 
-async function rememberServerFallback(runId: string, body: Record<string, unknown>): Promise<void> {
+/** What a server fallback starts from: the run body, and the browser's key and signature beside it. */
+const ServerFallback = z.object({ body: z.record(z.string(), z.unknown()), browser: BrowserRun.optional() });
+export type ServerFallback = z.infer<typeof ServerFallback>;
+
+async function rememberServerFallback(runId: string, fallback: ServerFallback): Promise<void> {
   const ttlSeconds = Math.ceil(CONFIG.localHarnessRunTimeoutMs / 1000) + 600;
   await redisService
     .getConnection()
-    .set(fallbackKey(runId), JSON.stringify(body), "EX", ttlSeconds)
+    .set(fallbackKey(runId), JSON.stringify(fallback), "EX", ttlSeconds)
     .catch((err: unknown) => {
       log.warn(`[local-harness] could not stash server fallback for run=${runId}: ${err instanceof Error ? err.message : String(err)}`);
     });
 }
 
-export async function readServerFallback(runId: string): Promise<Record<string, unknown> | null> {
+export async function readServerFallback(runId: string): Promise<ServerFallback | null> {
   const raw = await redisService.getConnection().get(fallbackKey(runId)).catch(() => null);
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as Record<string, unknown>;
+    return ServerFallback.safeParse(JSON.parse(raw)).data ?? null;
   } catch {
     return null;
   }
@@ -343,33 +355,22 @@ export async function failOverToServerRun(run: LocalHarnessRun, reason: string):
     await localHarnessRepository.settleFallback(run.id, false, reason);
     return false;
   }
-  const raw = await redisService.getConnection().get(fallbackKey(run.id)).catch(() => null);
-  if (!raw) {
+  const fallback = await readServerFallback(run.id);
+  if (!fallback) {
     log.warn(`[local-harness] no stashed server fallback for run=${run.id} — cannot recover (${reason})`);
     await localHarnessRepository.settleFallback(run.id, false, reason);
     return false;
   }
 
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-      },
-      body: raw,
-      signal: AbortSignal.timeout(30_000),
-    });
-    const body = (await res.json().catch(() => ({}))) as { success?: boolean; sessionId?: string; error?: string };
-    if (!res.ok || !body.success || !body.sessionId) {
-      throw new Error(body.error ?? `HTTP ${res.status}`);
-    }
+    const started = await runFor(fallback.body, { userId: run.userId, browser: fallback.browser });
+    if (!started.ok) throw new Error(started.error);
 
     await redisService.getConnection().del(fallbackKey(run.id)).catch(() => {});
     await localHarnessRepository.settleFallback(run.id, true, reason);
     log.info(
       `[local-harness] failed over to server run=${run.id} provider=${run.provider} agent=${run.agentSlug} ` +
-        `newSession=${body.sessionId} reason="${reason}"`,
+        `newSession=${started.sessionId} reason="${reason}"`,
     );
     return true;
   } catch (err) {
@@ -397,7 +398,7 @@ type McpServerTools = {
   writeTools?: string[];
 };
 
-function sessionAuthHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | "agentSlug">): Record<string, string> {
+function sessionAuthHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | "agentSlug">, method: string, url: string): Record<string, string> {
   const token = mintSessionToken({
     sessionId: run.sessionId,
     userId: run.userId,
@@ -407,7 +408,8 @@ function sessionAuthHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | 
   return {
     "Content-Type": "application/json",
     Authorization: `Bearer ${token}`,
-    ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
+    "x-session-token": token,
+    ...serviceAuthHeaders("xyne-claw-auth", method, url),
   };
 }
 
@@ -458,7 +460,11 @@ async function localToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolS
 }
 
 export async function listToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolSpec[]> {
-  const res = await fetch(mcpUrl(run.sessionId, "tools"), { headers: sessionAuthHeaders(run) });
+  const res = await internalFetch(
+    mcpUrl(run.sessionId, "tools"),
+    { headers: sessionAuthHeaders(run, "GET", mcpUrl(run.sessionId, "tools")) },
+    { timeoutMs: 60_000 },
+  );
   if (!res.ok) {
     log.warn(`[local-harness] tool listing failed run=${run.id} status=${res.status}`);
     return [];
@@ -579,11 +585,16 @@ export async function callToolForRun(
       return { ok: false, content: `${call.toolName} failed: ${err instanceof Error ? err.message : String(err)}` };
     }
   }
-  const res = await fetch(mcpUrl(run.sessionId, "call"), {
-    method: "POST",
-    headers: sessionAuthHeaders(run),
-    body: JSON.stringify({ serverType: call.serverType, tool: call.toolName, params: call.params }),
-  });
+  const res = await internalFetch(
+    mcpUrl(run.sessionId, "call"),
+    {
+      method: "POST",
+      headers: sessionAuthHeaders(run, "POST", mcpUrl(run.sessionId, "call")),
+      body: JSON.stringify({ serverType: call.serverType, tool: call.toolName, params: call.params }),
+    },
+    // A tool call is bounded by the run itself, not the helper's 15 s default.
+    { timeoutMs: CONFIG.localHarnessRunTimeoutMs },
+  );
 
   const body = (await res.json().catch(() => ({}))) as {
     success?: boolean;
@@ -645,10 +656,10 @@ export async function callToolForRun(
   return { ok: true, content };
 }
 
-function callbackHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | "agentSlug">): Record<string, string> {
+function callbackHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | "agentSlug">, url: string): Record<string, string> {
   return {
     "Content-Type": "application/json",
-    ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
+    ...internalServiceHeaders("POST", url),
     "x-session-token": mintSessionToken({
       sessionId: run.sessionId,
       userId: run.userId,
@@ -659,9 +670,9 @@ function callbackHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | "ag
 }
 
 export async function relayProgress(run: LocalHarnessRun, body: Record<string, unknown>): Promise<void> {
-  await fetch(run.progressUrl, {
+  await callbackFetch(run.progressUrl, {
     method: "POST",
-    headers: callbackHeaders(run),
+    headers: callbackHeaders(run, run.progressUrl),
     body: JSON.stringify({ ...body, sessionId: run.sessionId }),
   }).catch((err) => {
     log.warn(`[local-harness] progress relay failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`);
@@ -729,9 +740,9 @@ export async function relayResult(
     ? await describeLocalHarnessRun(run).catch(() => null)
     : null;
 
-  await fetch(run.callbackUrl, {
+  await callbackFetch(run.callbackUrl, {
     method: "POST",
-    headers: callbackHeaders(run),
+    headers: callbackHeaders(run, run.callbackUrl),
     body: JSON.stringify({
       status: toCallbackStatus(result.status),
       result: result.text,

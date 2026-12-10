@@ -1,9 +1,15 @@
-import { api, ChannelRole } from '@xyne/shared';
+import { ChannelRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { buildCronPattern, type MonthlyMode } from '@/utils/cronUtils';
 import { scheduledMessageService } from '@/services/scheduledMessageService';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import {
+  deleteScheduledMessageById,
+  findScheduledMessageById,
+  listScheduledMessagesInChannels,
+  updateScheduledMessageById,
+} from '@/bypassAcl/workspace/api';
 import { ContractError, controller } from '@/framework/api';
 
 // ── Schedule validation / normalization ──────────────────────────────────────
@@ -115,12 +121,7 @@ export const listScheduledMessages = controller(api.scheduledMessages.list, asyn
     });
     const channelIds = adminChannels.map((p) => p.channelId);
     // A channel admin sees every scheduled message in the channels they administer.
-    const messages = await withWorkspaceScope(() =>
-      db.scheduledMessage.findMany({
-        where: { channelId: { in: channelIds } },
-        orderBy: { createdAt: 'desc' },
-      }),
-    );
+    const messages = await listScheduledMessagesInChannels(channelIds);
 
     const creatorAdminRows = messages.length
       ? await db.channelParticipant.findMany({
@@ -224,9 +225,7 @@ export const updateScheduledMessage = controller(api.scheduledMessages.update, a
 
   try {
     // Check the message exists — checkMutatePermission below decides who may change it.
-    const existing = await withWorkspaceScope(() =>
-      db.scheduledMessage.findUnique({ where: { id } }),
-    );
+    const existing = await findScheduledMessageById(id);
     if (!existing) {
       throw new ContractError(404, { error: 'Scheduled message not found' });
     }
@@ -255,12 +254,7 @@ export const updateScheduledMessage = controller(api.scheduledMessages.update, a
     if (isActive !== undefined) data.isActive = isActive;
 
     // checkMutatePermission above authorised a channel admin to edit another user's message.
-    const updated = await withWorkspaceScope(() =>
-      db.scheduledMessage.update({
-        where: { id },
-        data,
-      }),
-    );
+    const updated = await updateScheduledMessageById(id, data);
 
     // Re-sync Bull job
     const effectiveTime = scheduledTime ?? existing.scheduledTime;
@@ -291,9 +285,7 @@ export const deleteScheduledMessage = controller(api.scheduledMessages.delete, a
 
   try {
     // checkMutatePermission below decides who may delete it.
-    const existing = await withWorkspaceScope(() =>
-      db.scheduledMessage.findUnique({ where: { id } }),
-    );
+    const existing = await findScheduledMessageById(id);
     if (!existing) {
       throw new ContractError(404, { error: 'Scheduled message not found' });
     }
@@ -302,7 +294,7 @@ export const deleteScheduledMessage = controller(api.scheduledMessages.delete, a
     if (denied) throw new ContractError(denied.status, { error: denied.error });
 
     // checkMutatePermission above authorised a channel admin to delete another user's message.
-    await withWorkspaceScope(() => db.scheduledMessage.delete({ where: { id } }));
+    await deleteScheduledMessageById(id);
 
     // Remove Bull job
     await scheduledMessageService.removeJob(id);

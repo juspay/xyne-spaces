@@ -4,7 +4,6 @@ import type { AddressInfo } from "node:net";
 import {
   SafeFetchError,
   assertSafeOutboundUrl,
-  attachS2sKey,
   configOrigins,
   internalFetch,
   isConfigOrigin,
@@ -238,11 +237,25 @@ describe("safeFetch", () => {
   it("refuses to connect when the injected lookup returns a private address", async () => {
     await expect(
       safeFetch(
-        `http://rebind.example.com:${port}/echo`,
+        `https://rebind.example.com:${port}/echo`,
         {},
         { lookup: async () => [{ address: "169.254.169.254", family: 4 }] },
       ),
     ).rejects.toMatchObject({ code: "blocked-address" });
+  });
+
+  it("streams the body when asked, instead of buffering it", async () => {
+    const res = await safeFetch(`http://127.0.0.1:${port}/echo`, {}, { ...devLoopback, stream: true });
+    expect(res.status).toBe(200);
+    expect(res.body).toBeTruthy();
+    const body = (await res.json()) as { host: string };
+    expect(body.host).toBe(`127.0.0.1:${port}`);
+  });
+
+  it("refuses plain http to a public host", async () => {
+    await expect(
+      safeFetch("http://api.example.com/v1", {}, { lookup: async () => [{ address: "93.184.216.34", family: 4 }] }),
+    ).rejects.toMatchObject({ code: "blocked-scheme" });
   });
 
   it("rejects a 302 to the metadata endpoint", async () => {
@@ -264,17 +277,17 @@ describe("safeFetch", () => {
         headers: {
           authorization: "Bearer secret",
           cookie: "xyne_session=abc",
-          "x-s2s-key": "fleet-key",
+          "x-service-assertion": "assertion",
         },
       },
       devLoopback,
     );
     const body = (await res.json()) as { headers: Record<string, string> };
     expect(body.headers["authorization"]).toBe("Bearer secret");
-    expect(body.headers["x-s2s-key"]).toBe("fleet-key");
+    expect(body.headers["x-service-assertion"]).toBe("assertion");
   });
 
-  it("strips Authorization, Cookie and x-s2s-key on a cross-origin redirect", async () => {
+  it("strips Authorization, Cookie and x-service-assertion on a cross-origin redirect", async () => {
     let caught: unknown;
     try {
       await safeFetch(
@@ -283,7 +296,7 @@ describe("safeFetch", () => {
           headers: {
             authorization: "Bearer secret",
             cookie: "xyne_session=abc",
-            "x-s2s-key": "fleet-key",
+            "x-service-assertion": "assertion",
             "x-session-token": "tok",
             "x-api-key": "k",
             "x-trace-id": "keep-me",
@@ -345,19 +358,6 @@ describe("config-origin policy", () => {
     expect(isConfigOrigin("http://evil.example.com/")).toBe(false);
     expect(isConfigOrigin("http://xyne-backend.default.svc.cluster.local/")).toBe(false);
     expect(isConfigOrigin("not a url")).toBe(false);
-  });
-
-  it("attachS2sKey attaches only for config origins", () => {
-    const origin = configOrigins()[0]!;
-    expect(attachS2sKey({ "Content-Type": "application/json" }, `${origin}/x`, "fleet-key")).toEqual({
-      "Content-Type": "application/json",
-      "x-s2s-key": "fleet-key",
-    });
-    expect(attachS2sKey({ "Content-Type": "application/json" }, "http://10.1.2.3:6379/", "fleet-key")).toEqual({
-      "Content-Type": "application/json",
-    });
-    expect(attachS2sKey({}, "http://attacker.example.com/", "fleet-key")).toEqual({});
-    expect(attachS2sKey({}, `${origin}/x`, "")).toEqual({});
   });
 
   it("internalFetch refuses a non-config origin", async () => {

@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { z } from 'zod';
 import { CALL_BACKGROUNDS_KEY, backgroundEntrySchema } from '@/controllers/callBackgroundController';
 import { ContractError, controller } from '@/framework/api';

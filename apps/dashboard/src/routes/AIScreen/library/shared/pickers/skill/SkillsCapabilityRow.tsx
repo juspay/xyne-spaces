@@ -1,18 +1,22 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { PlusDefault } from '@xyne/icons';
+import { GraduationHat } from '@xyne/icons';
+import { CapabilitySection, type CapabilityItem } from '../CapabilitySection';
 import { BrowseSkillsDialog } from './BrowseSkillsDialog';
-import { SkillChip } from './SkillChip';
 import { disableSkill, isSkillSelected } from './skillCatalog';
 import { useSkillCatalog } from './useSkillCatalog';
 
 interface SkillsCapabilityRowProps {
   selectedIds: readonly string[];
   onChange: (next: string[]) => void;
+  shown?: boolean;
+  openSignal?: number;
 }
 
 export function SkillsCapabilityRow({
   selectedIds,
   onChange,
+  shown,
+  openSignal,
 }: SkillsCapabilityRowProps): ReactElement {
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseId, setBrowseId] = useState<string | null>(null);
@@ -23,52 +27,41 @@ export function SkillsCapabilityRow({
     [entries, selectedIds],
   );
 
+  const items = selectedEntries.map(
+    (entry): CapabilityItem => ({
+      key: entry.id,
+      name: entry.label,
+      description: entry.description,
+      edit: {
+        label: 'Details',
+        onClick: (): void => {
+          setBrowseId(entry.id);
+          setBrowseOpen(true);
+        },
+      },
+    }),
+  );
+
   return (
-    <div className='flex w-full flex-col gap-1.5'>
-      <div className='flex w-full items-center justify-between gap-4'>
-        <div className='flex min-w-0 items-center gap-4'>
-          <div className='flex shrink-0 items-center gap-2'>
-            <span className='text-sm leading-[1.2] tracking-[-0.1px] text-foreground'>Skills</span>
-          </div>
-          {selectedEntries.length > 0 && (
-            <span className='text-xs leading-5 tracking-[-0.24px] text-muted-foreground'>
-              {selectedEntries.length} added
-            </span>
-          )}
-        </div>
-
-        <button
-          type='button'
-          onClick={() => {
-            setBrowseId(null);
-            setBrowseOpen(true);
-          }}
-          aria-label='Browse skills'
-          data-track-category='Claw Agents'
-          data-track-name='Create agent v2: browse skills'
-          className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-        >
-          <PlusDefault className='size-4' aria-hidden />
-        </button>
-      </div>
-
-      {selectedEntries.length > 0 && (
-        <div className='flex flex-wrap items-start gap-2 pt-1'>
-          {selectedEntries.map(entry => (
-            <SkillChip
-              key={entry.id}
-              label={entry.label}
-              selected
-              onOpen={() => {
-                setBrowseId(entry.id);
-                setBrowseOpen(true);
-              }}
-              onToggle={() => onChange(disableSkill(selectedIds, entry))}
-            />
-          ))}
-        </div>
-      )}
-
+    <CapabilitySection
+      icon={<GraduationHat className='size-4' />}
+      title='Skills'
+      hint='Saved how-to guides it follows for specific kinds of work.'
+      addLabel='Add skill'
+      onAdd={() => {
+        setBrowseId(null);
+        setBrowseOpen(true);
+      }}
+      trackName='Create agent v2: browse skills'
+      emptyLabel='Choose skills'
+      items={items}
+      shown={shown}
+      openSignal={openSignal}
+      onRemove={item => {
+        const entry = entries.find(candidate => candidate.id === item.key);
+        if (entry) onChange(disableSkill(selectedIds, entry));
+      }}
+    >
       <BrowseSkillsDialog
         open={browseOpen}
         onOpenChange={next => {
@@ -83,6 +76,6 @@ export function SkillsCapabilityRow({
         selectedIds={selectedIds}
         onChange={onChange}
       />
-    </div>
+    </CapabilitySection>
   );
 }

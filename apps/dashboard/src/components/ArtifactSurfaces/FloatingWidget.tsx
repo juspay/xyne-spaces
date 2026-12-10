@@ -11,7 +11,7 @@ import {
 import { useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { AlertTriangle, GripHorizontal, MoreHorizontal } from 'lucide-react';
-import { ReactArtifactView } from '../AIScreen/ReactArtifact';
+import { ReactArtifactView } from '../AIScreen/ReactArtifact/LazyReactArtifactView';
 import type { XyneAppContext } from '../AIScreen/ReactArtifact';
 import { AppIcon } from '../AppIcon/AppIcon';
 import {

@@ -15,8 +15,10 @@ import { decryptionCache } from '@xyne/shared';
 import { resetGlobalEncryptionBootstrap } from '@xyne/shared/hooks';
 import { dropAllDatabases } from '@rocicorp/zero';
 import { getPendingSdkSso, takePendingSdkSso } from '../utils/pendingSdkSso';
+import { AUTH_ERROR_FALLBACK, getAuthErrorMessage } from '../utils/authErrorCopy';
 import { markOrgCreator } from '../utils/onboardingOrgCreator';
 import { clearDynamicHeaders } from '../services/clients/dynamicHeaders';
+import { destroyTransitKeys } from '../services/transitKeyStore';
 
 export interface User {
   id: string;
@@ -294,6 +296,7 @@ export const authMachine = createMachine(
               target: 'authenticated',
               guard: 'hasUserInOutput',
               actions: [
+                'destroyTransitKeys',
                 assign(({ context, event }) => {
                   const output = (event as XStateEvent).output;
                   if (output?.user) {
@@ -439,34 +442,7 @@ export const authMachine = createMachine(
           input: ({ context }) => ({ workspaceId: context.selectedWorkspaceId! }),
           onDone: {
             target: 'authenticated',
-            actions: [
-              assign(({ context, event }) => {
-                const output = (event as XStateEvent).output;
-                if (output?.user) {
-                  localStorage.setItem('user_id', output.user.id);
-                  if (output.user.email) {
-                    localStorage.setItem('user_email', output.user.email);
-                    if (window.electronAPI?.setUserEmail) {
-                      window.electronAPI.setUserEmail(output.user.email);
-                    }
-                    if (output.user.workspaceId) {
-                      setLastActiveWorkspaceId(output.user.email, output.user.workspaceId);
-                    }
-                  }
-                }
-                return {
-                  user: output?.user || context.user,
-                  error: null,
-                  isNewUser: output?.isNewUser ?? context.isNewUser,
-                  selfDmChannelId: output?.selfDmChannelId ?? null,
-                  landingChannelId: output?.landingChannelId ?? null,
-                  workspaces: [],
-                  pendingUserData: null,
-                  selectedWorkspaceId: null,
-                };
-              }),
-              'trackLoginSuccess',
-            ],
+            actions: ['destroyTransitKeys', 'setSignedInUser', 'trackLoginSuccess'],
           },
           onError: {
             target: 'selectingWorkspace',
@@ -503,6 +479,7 @@ export const authMachine = createMachine(
           onDone: {
             target: 'authenticated',
             actions: [
+              'destroyTransitKeys',
               assign(({ context, event }) => {
                 const output = (event as XStateEvent).output;
                 if (output?.user) {
@@ -529,7 +506,7 @@ export const authMachine = createMachine(
                 return {
                   user: output?.user || context.user,
                   error: null,
-                  isNewUser: true,
+                  isNewUser: output?.isNewUser ?? context.isNewUser,
                   selfDmChannelId: output?.selfDmChannelId ?? null,
                   landingChannelId: output?.landingChannelId ?? null,
                   workspaces: [],
@@ -677,11 +654,14 @@ export const authMachine = createMachine(
           },
           SESSION_VALIDATED: {
             target: 'authenticated',
-            actions: {
-              type: 'setAuthenticatedUser',
-            },
+            actions: ['destroyTransitKeys', { type: 'setAuthenticatedUser' }],
           },
           OAUTH_CALLBACK_COMPLETE: [
+            {
+              guard: 'hasUserInOutput',
+              target: 'authenticated',
+              actions: ['destroyTransitKeys', 'setSignedInUser', 'trackLoginSuccess'],
+            },
             {
               guard: 'hasLastActiveWorkspace',
               target: 'loggingInToWorkspace',
@@ -748,11 +728,14 @@ export const authMachine = createMachine(
           },
           SESSION_VALIDATED: {
             target: 'authenticated',
-            actions: {
-              type: 'setAuthenticatedUser',
-            },
+            actions: ['destroyTransitKeys', { type: 'setAuthenticatedUser' }],
           },
           OAUTH_CALLBACK_COMPLETE: [
+            {
+              guard: 'hasUserInOutput',
+              target: 'authenticated',
+              actions: ['destroyTransitKeys', 'setSignedInUser', 'trackLoginSuccess'],
+            },
             {
               // Single-workspace auto-login (e.g. email login with exactly one workspace):
               // skip the picker and log straight into the returned workspace, mirroring OAuth.
@@ -842,6 +825,7 @@ export const authMachine = createMachine(
           onDone: {
             target: 'authenticated',
             actions: [
+              'destroyTransitKeys',
               assign(({ context, event }) => {
                 const output = (event as XStateEvent).output;
                 if (output?.user) {
@@ -955,7 +939,7 @@ export const authMachine = createMachine(
           typeof enrichedEvent.message === 'string'
             ? enrichedEvent.message
             : enrichedEvent.error?.message;
-        context.error = fallbackMessage || 'Authentication failed';
+        context.error = fallbackMessage || AUTH_ERROR_FALLBACK;
         context.user = null;
       },
       initiateGoogleSignIn: () => {
@@ -1074,6 +1058,36 @@ export const authMachine = createMachine(
           isNewUser: event.isNewUser ?? context.isNewUser,
         };
       }),
+      // Each sign-in is a new session: the key pairs of any earlier one go before it sets up.
+      destroyTransitKeys: () => {
+        void destroyTransitKeys();
+      },
+      /** Signed into a workspace: from login-workspace, or an Electron exchange that already did it. */
+      setSignedInUser: assign(({ context, event }) => {
+        const output = (event as XStateEvent).output;
+        if (output?.user) {
+          localStorage.setItem('user_id', output.user.id);
+          if (output.user.email) {
+            localStorage.setItem('user_email', output.user.email);
+            if (window.electronAPI?.setUserEmail) {
+              window.electronAPI.setUserEmail(output.user.email);
+            }
+            if (output.user.workspaceId) {
+              setLastActiveWorkspaceId(output.user.email, output.user.workspaceId);
+            }
+          }
+        }
+        return {
+          user: output?.user || context.user,
+          error: null,
+          isNewUser: output?.isNewUser ?? context.isNewUser,
+          selfDmChannelId: output?.selfDmChannelId ?? null,
+          landingChannelId: output?.landingChannelId ?? null,
+          workspaces: [],
+          pendingUserData: null,
+          selectedWorkspaceId: null,
+        };
+      }),
       trackLoginSuccess: ({ context }) => {
         if (context.user?.id) {
           posthogService.identify(context.user);
@@ -1119,6 +1133,7 @@ export const authMachine = createMachine(
 
         await dropAllDatabases();
         await indexedDBService.dropAllUserDatabases();
+        await destroyTransitKeys();
         clearDynamicHeaders();
       }),
       processOAuthCallback: fromPromise(async () => {
@@ -1126,6 +1141,7 @@ export const authMachine = createMachine(
         const success = urlParams.get('success');
         const error = urlParams.get('error');
         const errorMessage = urlParams.get('message');
+        const existingProvider = urlParams.get('existingProvider');
         const workspacesJson = urlParams.get('workspaces');
         const email = urlParams.get('email');
         const name = urlParams.get('name');
@@ -1140,7 +1156,13 @@ export const authMachine = createMachine(
         window.history.replaceState(window.history.state, document.title, window.location.pathname);
 
         if (error) {
-          return Promise.reject(new Error(`Authentication failed: ${errorMessage || error}`));
+          logger.warn(LoggerEvent.AUTH_ERROR_OCCURRED, { error, message: errorMessage });
+          return Promise.reject(
+            new Error(
+              getAuthErrorMessage(error, { existingProvider, providerError: errorMessage }) ??
+                AUTH_ERROR_FALLBACK,
+            ),
+          );
         }
 
         if (success === 'true' && email && name) {
@@ -1166,7 +1188,7 @@ export const authMachine = createMachine(
           });
         }
 
-        return Promise.reject(new Error('No valid OAuth callback parameters found'));
+        return Promise.reject(new Error(AUTH_ERROR_FALLBACK));
       }),
       loginWorkspace: fromPromise(async ({ input }: { input: { workspaceId: string } }) => {
         try {
@@ -1257,7 +1279,7 @@ export const authMachine = createMachine(
             if (data.user) {
               return {
                 user: data.user,
-                isNewUser: true,
+                isNewUser: data.isNewUser ?? false,
                 selfDmChannelId: data.selfDmChannelId,
                 landingChannelId: data.landingChannelId ?? null,
               };

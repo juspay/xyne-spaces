@@ -1,9 +1,9 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
 import { AccessType, WorkspaceRole } from '@xyne/shared';
 import { AppError } from '@/middleware/errorHandler';
 import type { SdlcActor } from './types';
+import type { DbOrTx } from '@/database/db';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+type Db = DbOrTx;
 
 /**
  * Whether an actor may work on a project's SDLC repositories.

@@ -41,7 +41,7 @@ interface PanelProps {
   onSelect: (provider: HarnessProvider) => void;
   connected: HarnessProvider | null;
   onConnected: (provider: HarnessProvider) => void;
-  onBack: () => void;
+  onBack: (() => void) | undefined;
   onNext: () => void;
 }
 
@@ -79,10 +79,10 @@ export const LocalHarnessStepPanel = ({
 
   return (
     <div className='flex-1 flex flex-col justify-center max-w-[520px] w-full md:absolute md:left-12 lg:left-16 md:top-[276px] md:bottom-[38px] md:w-[calc(100%-96px)] md:max-w-[600px] md:justify-start'>
-      <h1 className='text-[28px] leading-[34px] font-bold text-[#242936]'>
+      <h1 className='text-[28px] leading-[34px] font-bold text-foreground'>
         This {noun} can run your agents
       </h1>
-      <p className='mt-2 text-[14px] leading-[22px] text-[#777B85]'>
+      <p className='mt-2 text-[14px] leading-[22px] text-muted-foreground'>
         {installations.length === 1
           ? `${HARNESS_LABEL[installations[0]!.provider]} is already signed in here.`
           : 'Two coding CLIs are already signed in here.'}{' '}
@@ -90,7 +90,7 @@ export const LocalHarnessStepPanel = ({
         approvals stay in Xyne.
       </p>
 
-      <div className='mt-[28px] h-px w-full bg-[#ECEFF3]' />
+      <div className='mt-[28px] h-px w-full bg-border' />
 
       <div
         className='mt-[36px] flex flex-col gap-3'
@@ -107,10 +107,10 @@ export const LocalHarnessStepPanel = ({
               aria-checked={isSelected}
               disabled={isConnecting || connected !== null}
               onClick={() => onSelect(install.provider)}
-              className={`flex w-full items-center gap-3 rounded-[9px] border px-[14px] py-[12px] text-left transition-colors disabled:cursor-not-allowed ${
+              className={`flex w-full items-center gap-3 rounded-[9px] border px-[14px] py-[12px] text-left transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed ${
                 isSelected
-                  ? 'border-[#FF6868] bg-[#FFF1F1]'
-                  : 'border-[#DDE3EC] bg-white hover:border-[#C8D0DC] hover:bg-[#F8FAFC]'
+                  ? 'border-[#D93636] bg-[#D93636]/4'
+                  : 'border-border bg-background hover:border-muted-foreground/40 hover:bg-accent'
               }`}
               data-track-category='Questionnaire'
               data-track-name='SelectLocalHarness'
@@ -118,26 +118,26 @@ export const LocalHarnessStepPanel = ({
             >
               <span
                 className={`flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-colors ${
-                  isSelected ? 'border-[#FF6868]' : 'border-[#C8D0DC]'
+                  isSelected ? 'border-[#D93636]' : 'border-muted-foreground'
                 }`}
               >
-                {isSelected && <span className='size-2 rounded-full bg-[#FF6868]' />}
+                {isSelected && <span className='size-2 rounded-full bg-[#D93636]' />}
               </span>
               <span className='min-w-0 flex-1'>
                 <span className='flex items-baseline gap-2'>
-                  <span className='text-[14px] leading-[20px] font-semibold text-[#272B35]'>
+                  <span className='text-[14px] leading-[20px] font-semibold text-foreground'>
                     {HARNESS_LABEL[install.provider]}
                   </span>
-                  <span className='truncate text-[12px] leading-[18px] text-[#8E939D]'>
+                  <span className='truncate text-[12px] leading-[18px] text-muted-foreground'>
                     {install.version || HARNESS_VENDOR[install.provider]}
                   </span>
                 </span>
-                <span className='mt-[3px] block truncate font-mono text-[12px] leading-[16px] text-[#9399A6]'>
+                <span className='mt-[3px] block truncate font-mono text-[12px] leading-[16px] text-muted-foreground'>
                   {tildify(install.binaryPath)}
                 </span>
               </span>
-              <span className='flex shrink-0 items-center gap-1.5 text-[12px] leading-none text-[#5C9E7A]'>
-                <span className='size-1.5 rounded-full bg-[#5C9E7A]' />
+              <span className='flex shrink-0 items-center gap-1.5 text-[12px] leading-none text-[#15803D] [[data-theme=midnight]_&]:text-status-success'>
+                <span className='size-1.5 rounded-full bg-status-success' />
                 Signed in
               </span>
             </button>
@@ -146,14 +146,14 @@ export const LocalHarnessStepPanel = ({
       </div>
 
       {error && (
-        <p role='alert' className='mt-4 text-[13px] leading-[20px] text-[#D8453F]'>
+        <p role='alert' className='mt-4 text-[13px] leading-[20px] text-status-failure'>
           {error}
         </p>
       )}
 
       {connected ? (
-        <p className='mt-[26px] flex items-start gap-2 text-[14px] leading-[22px] text-[#272B35]'>
-          <Check className='mt-[3px] size-4 shrink-0 text-[#3F9E6B]' strokeWidth={2.5} />
+        <p className='mt-[26px] flex items-start gap-2 text-[14px] leading-[22px] text-foreground'>
+          <Check className='mt-[3px] size-4 shrink-0 text-status-success' strokeWidth={2.5} />
           <span>
             Connected. Every agent you run will think on this {noun}, using{' '}
             <span className='font-semibold'>{HARNESS_LABEL[connected]}</span>.
@@ -161,21 +161,23 @@ export const LocalHarnessStepPanel = ({
         </p>
       ) : (
         <div className='mt-auto mb-4 md:mb-0 flex items-center gap-5'>
-          <button
-            type='button'
-            onClick={onBack}
-            disabled={isConnecting}
-            className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors disabled:opacity-50'
-            data-track-category='Questionnaire'
-            data-track-name='LocalHarnessBack'
-          >
-            Back
-          </button>
+          {onBack && (
+            <button
+              type='button'
+              onClick={onBack}
+              disabled={isConnecting}
+              className='text-[14px] text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50'
+              data-track-category='Questionnaire'
+              data-track-name='LocalHarnessBack'
+            >
+              Back
+            </button>
+          )}
           <button
             type='button'
             onClick={() => void handleConnect()}
             disabled={isConnecting || !provider}
-            className='inline-flex h-[48px] items-center gap-2.5 px-5 bg-[#FF6868] text-white text-[15px] font-semibold rounded-[10px] hover:bg-[#FF5A5A] disabled:bg-[#B9B9B9] disabled:opacity-100 disabled:cursor-not-allowed transition-colors'
+            className='inline-flex h-[48px] items-center gap-2.5 px-5 bg-[#D93636] text-white text-[15px] font-semibold rounded-[10px] hover:bg-[#C42F2F] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:bg-muted disabled:text-muted-foreground disabled:ring-1 disabled:ring-inset disabled:ring-muted-foreground/40 disabled:opacity-100 disabled:cursor-not-allowed transition-colors'
             data-track-category='Questionnaire'
             data-track-name='ConnectLocalHarness'
           >
@@ -195,7 +197,7 @@ export const LocalHarnessStepPanel = ({
             type='button'
             onClick={onNext}
             disabled={isConnecting}
-            className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors disabled:opacity-50'
+            className='text-[14px] text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50'
             data-track-category='Questionnaire'
             data-track-name='SkipLocalHarness'
           >
@@ -204,7 +206,7 @@ export const LocalHarnessStepPanel = ({
         </div>
       )}
 
-      <p className='mt-[18px] text-[12px] leading-[18px] text-[#9399A6]'>
+      <p className='mt-[18px] text-[12px] leading-[18px] text-muted-foreground'>
         You can change this any time in Claw Agents → Settings.
       </p>
     </div>
@@ -227,21 +229,21 @@ export const LocalHarnessStepPreview = ({
   const provider = connected ?? selected ?? installations[0]?.provider ?? null;
 
   return (
-    <div className='w-[368px] rounded-[16px] border border-[#E2E5EA] bg-white shadow-[0_18px_38px_rgba(27,36,52,0.13)] overflow-hidden'>
-      <div className='h-[48px] flex items-center justify-center border-b border-[#EFF2F6]'>
-        <div className='w-[86px] h-[20px] rounded-full border border-[#E5EAF0] bg-[#F3F5F8] shadow-[inset_0_1px_3px_rgba(20,31,48,0.08)]' />
+    <div className='w-[368px] rounded-[16px] border border-border bg-card shadow-[0_18px_38px_rgba(27,36,52,0.13)] overflow-hidden'>
+      <div className='h-[48px] flex items-center justify-center border-b border-border'>
+        <div className='w-[86px] h-[20px] rounded-full border border-border bg-muted shadow-[inset_0_1px_3px_rgba(20,31,48,0.08)]' />
       </div>
 
       <div className='px-[26px] pb-[28px] pt-[30px]'>
         <div className='flex items-center gap-3'>
-          <div className='flex size-[42px] shrink-0 items-center justify-center rounded-[12px] border border-[#E2E5EA] bg-[#F8FAFD]'>
-            <Laptop className='size-5 text-[#5F646D]' />
+          <div className='flex size-[42px] shrink-0 items-center justify-center rounded-[12px] border border-border bg-muted'>
+            <Laptop className='size-5 text-muted-foreground' />
           </div>
           <div className='min-w-0'>
-            <p className='truncate text-[15px] leading-[20px] font-semibold text-[#242936]'>
+            <p className='truncate text-[15px] leading-[20px] font-semibold text-foreground'>
               {deviceName}
             </p>
-            <p className='text-[13px] leading-[18px] text-[#9399A6]'>
+            <p className='text-[13px] leading-[18px] text-muted-foreground'>
               {provider ? HARNESS_LABEL[provider] : 'Your machine'}
             </p>
           </div>
@@ -251,12 +253,12 @@ export const LocalHarnessStepPreview = ({
           <div
             className={`absolute inset-0 transition-colors duration-500 ${
               connected
-                ? 'bg-[#5C9E7A]'
-                : 'bg-[linear-gradient(180deg,#D4DAE4_50%,transparent_50%)] bg-size-[1px_6px]'
+                ? 'bg-status-success'
+                : 'bg-[linear-gradient(180deg,hsl(var(--border))_50%,transparent_50%)] bg-size-[1px_6px]'
             }`}
           />
           {!connected && (
-            <span className='absolute left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-[#FF6868] animate-[railTravelVertical_1.4s_ease-in-out_infinite] motion-reduce:hidden' />
+            <span className='absolute left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-[#D93636] animate-[railTravelVertical_1.4s_ease-in-out_infinite] motion-reduce:hidden' />
           )}
         </div>
 
@@ -265,15 +267,15 @@ export const LocalHarnessStepPreview = ({
             <img src='/svgs/icons/genius-star-white.svg' alt='' className='size-[22px]' />
           </div>
           <div className='min-w-0'>
-            <p className='text-[15px] leading-[20px] font-semibold text-[#242936]'>Xyne Spaces</p>
-            <p className='text-[13px] leading-[18px] text-[#9399A6]'>
+            <p className='text-[15px] leading-[20px] font-semibold text-foreground'>Xyne Spaces</p>
+            <p className='text-[13px] leading-[18px] text-muted-foreground'>
               Tools, permissions and approvals
             </p>
           </div>
         </div>
 
-        <div className='mt-[26px] rounded-[10px] border border-[#E7EBF1] bg-[#F8FAFD] px-[14px] py-[12px]'>
-          <p className='text-[13px] leading-[19px] text-[#5F646D]'>
+        <div className='mt-[26px] rounded-[10px] border border-border bg-muted px-[14px] py-[12px]'>
+          <p className='text-[13px] leading-[19px] text-foreground/80'>
             {connected
               ? 'Your agents now think on this machine, on your own plan.'
               : 'The model runs here. Everything else keeps running on Xyne.'}

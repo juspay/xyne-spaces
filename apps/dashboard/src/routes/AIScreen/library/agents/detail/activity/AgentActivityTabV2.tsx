@@ -1,12 +1,21 @@
 import { useMemo, useRef, useState, type ReactElement } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CalendarClock, Loader2, Workflow } from 'lucide-react';
-import { PlusDefault, SearchDefault } from '@xyne/icons';
+import { PlusDefault, Refresh, SearchDefault } from '@xyne/icons';
 import { useAuth } from '@/hooks/useAuth';
 import { useClawAgentRuns, type AgentRunStatusFilter } from '@/hooks/useClawAgentRuns';
 import { useClawScheduledJobMutations, useClawScheduledJobs } from '@/hooks/useClawScheduledJobs';
 import { clawErrorText } from '@/services/claw/clawRequest';
+import {
+  closeLostAgentRuns,
+  getAgentRun,
+  getAgentRunHealth,
+} from '@/services/claw/clawRunsService';
+import type { AgentRunHealth } from '@/services/claw/clawRunsTypes';
+import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { TablePagination } from '@/components/ui/Table/TablePagination';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import { Pill } from '../../../shared/primitives/Pill';
 import { BehaviourSelect } from '../behaviour/BehaviourRows';
@@ -37,6 +46,16 @@ const STATUS_OPTIONS: ReadonlyArray<{ value: AgentRunStatusFilter; label: string
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
+const DATE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '1', label: 'Last 24 hours' },
+  { value: '7', label: 'Last 7 days' },
+  { value: '30', label: 'Last 30 days' },
+  { value: '365', label: 'Last 12 months' },
+];
+
+const PAGE_SIZES = [25, 50, 100];
+const ALL_USERS = 'all';
+
 const RUN_TONE: Record<string, 'success' | 'neutral' | 'danger'> = {
   completed: 'success',
   running: 'neutral',
@@ -62,6 +81,169 @@ const SCHEDULE_TONE: Record<string, 'success' | 'warning' | 'neutral'> = {
   paused: 'warning',
 };
 
+const formatDuration = (ms: number | null): string =>
+  ms === null
+    ? '-'
+    : ms < 1000
+      ? `${ms}ms`
+      : ms < 60000
+        ? `${(ms / 1000).toFixed(1)}s`
+        : `${Math.round(ms / 60000)}m`;
+
+// Viewers who can't open the monitor endpoint (owner/admin only) never mount this.
+function AgentHealthStrip({
+  agentSlug,
+  days,
+  onPickFailed,
+}: {
+  agentSlug: string;
+  days: number;
+  onPickFailed: () => void;
+}): ReactElement {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  // The monitor endpoint caps its window at 90 days.
+  const window = Math.min(days, 90);
+  const windowLabel = window === 1 ? 'last 24 hours' : `last ${window} days`;
+  const key = ['claw-agent-health', agentSlug, user?.id, window];
+  const health = useQuery({
+    queryKey: key,
+    queryFn: () => getAgentRunHealth(user!.id, agentSlug, window),
+    enabled: !!user?.id,
+    staleTime: 30 * 1000,
+  });
+
+  if (health.isLoading) return <Skeleton className='h-14 w-full rounded-xl' />;
+  if (health.isError || !health.data) {
+    return (
+      <div className='flex items-center gap-2 text-sm text-muted-foreground'>
+        Run health unavailable.
+        <button
+          type='button'
+          onClick={() => void health.refetch()}
+          data-track-category='Claw Agents'
+          data-track-name='Agent detail v2: retry run health'
+          className='flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted hover:text-foreground'
+        >
+          <Refresh className='size-3.5' aria-hidden />
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  const all = health.data.sources.find(s => s.id === 'all');
+  const lostIds = health.data.inflight.filter(r => r.state === 'lost').map(r => r.sessionId);
+  const inflight = health.data.inflight.length - lostIds.length;
+  if (!all?.runs && health.data.inflight.length === 0) {
+    return <p className='text-sm text-muted-foreground'>No runs in the {windowLabel}</p>;
+  }
+
+  const finished = (all?.completed ?? 0) + (all?.failed ?? 0) + (all?.lost ?? 0);
+  const success = finished ? Math.round(((all?.completed ?? 0) / finished) * 100) : null;
+  const failures = all?.failed ?? 0;
+  // Tint only the worst metric: lost runs outrank failures, failures outrank a weak success rate.
+  const worst = lostIds.length
+    ? 'lost'
+    : failures
+      ? 'failures'
+      : success !== null && success < 90
+        ? 'success'
+        : '';
+  const tint = (id: string): string =>
+    worst !== id ? 'text-muted-foreground' : id === 'success' ? 'text-warning' : 'text-destructive';
+  const stats: Array<{ id: string; label: string; value: string }> = [
+    { id: 'success', label: 'success', value: success === null ? '-' : `${success}%` },
+    { id: 'failures', label: 'failures', value: String(failures) },
+    { id: 'p50', label: 'p50', value: formatDuration(all?.p50Ms ?? null) },
+    { id: 'lost', label: 'in flight / lost', value: `${inflight} / ${lostIds.length}` },
+  ];
+
+  const closeLost = async (): Promise<void> => {
+    if (!user?.id || closing) return;
+    setClosing(true);
+    try {
+      const result = await closeLostAgentRuns(user.id, agentSlug, lostIds);
+      // Optimistic: drop the closed runs now, then reconcile with the server.
+      queryClient.setQueryData<AgentRunHealth>(
+        key,
+        old =>
+          old && {
+            ...old,
+            inflight: old.inflight.filter(r => !result.closed.includes(r.sessionId)),
+          },
+      );
+      toast.success(
+        `Closed ${result.closed.length} lost run${result.closed.length === 1 ? '' : 's'}`,
+      );
+      setConfirmOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ['claw-agent-health', agentSlug] });
+      void queryClient.invalidateQueries({ queryKey: ['claw-agent-runs', agentSlug] });
+    } catch (err) {
+      toast.error(clawErrorText(err, 'Could not close lost runs'));
+    } finally {
+      setClosing(false);
+    }
+  };
+
+  return (
+    <div className='flex flex-col gap-2 rounded-xl border border-border bg-card px-4 py-3'>
+      <div className='flex flex-wrap items-center gap-x-6 gap-y-1 text-sm'>
+        {stats.map(stat => (
+          <span key={stat.id} className={`flex items-baseline gap-1.5 ${tint(stat.id)}`}>
+            <span className='font-medium'>{stat.value}</span>
+            <span className='text-xs text-muted-foreground'>{stat.label}</span>
+          </span>
+        ))}
+        <span className='text-xs text-muted-foreground'>{windowLabel}</span>
+        {lostIds.length > 0 && (
+          <span className='ml-auto flex items-center gap-1.5 text-xs text-destructive'>
+            {lostIds.length} lost run{lostIds.length === 1 ? '' : 's'} ·
+            <button
+              type='button'
+              onClick={() => setConfirmOpen(true)}
+              data-track-category='Claw Agents'
+              data-track-name='Agent detail v2: close lost runs'
+              className='font-medium underline-offset-2 hover:underline'
+            >
+              Close
+            </button>
+          </span>
+        )}
+      </div>
+      {health.data.reasons.length > 0 && (
+        <div className='flex flex-col gap-0.5'>
+          {health.data.reasons.slice(0, 3).map(reason => (
+            <button
+              type='button'
+              key={reason.error}
+              onClick={onPickFailed}
+              data-track-category='Claw Agents'
+              data-track-name='Agent detail v2: filter failed runs'
+              className='flex items-center gap-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground'
+            >
+              <span className='shrink-0 tabular-nums'>{reason.count}x</span>
+              <span className='truncate'>{reason.error}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title='Close lost runs?'
+        description={`${lostIds.length} run${lostIds.length === 1 ? '' : 's'} no longer held by any pod will be marked failed.`}
+        confirmLabel='Close as failed'
+        danger
+        loading={closing}
+        onConfirm={() => void closeLost()}
+      />
+    </div>
+  );
+}
+
 export function AgentActivityTabV2({
   agent,
   canEdit,
@@ -82,6 +264,10 @@ export function AgentActivityTabV2({
   const [runQuery, setRunQuery] = useState('');
   const [runSearchOpen, setRunSearchOpen] = useState(false);
   const [runStatus, setRunStatus] = useState<AgentRunStatusFilter>('all');
+  const [runDays, setRunDays] = useState('30');
+  const [runUser, setRunUser] = useState(ALL_USERS);
+  const [runPage, setRunPage] = useState(1);
+  const [runPageSize, setRunPageSize] = useState(25);
   const [openRunId, setOpenRunId] = useState<string | null>(null);
   const scheduleSearchRef = useRef<HTMLInputElement>(null);
   const runSearchRef = useRef<HTMLInputElement>(null);
@@ -89,7 +275,39 @@ export function AgentActivityTabV2({
   const jobs = useClawScheduledJobs(agent.slug);
   const jobMutations = useClawScheduledJobMutations(agent.slug);
   const workflows = useAgentChainWorkflows(agent.slug);
-  const runs = useClawAgentRuns(agent.slug, { status: runStatus, allUsers: true });
+  // The backend serves everyone's runs only to admins, the owner and contributors.
+  const seeAllRuns = canEdit || canManageRuns;
+  const runs = useClawAgentRuns(agent.slug, {
+    status: runStatus,
+    allUsers: seeAllRuns,
+    days: Number(runDays),
+    userId: runUser === ALL_USERS ? '' : runUser,
+    page: runPage,
+    pageSize: runPageSize,
+  });
+  // Facets ignore the user filter, so the options survive picking one.
+  const userOptions = useMemo(
+    () => [
+      { value: ALL_USERS, label: 'All users' },
+      ...(runs.data?.users ?? []).map(u => ({
+        value: u.userId,
+        label: u.name || u.email || u.userId,
+      })),
+    ],
+    [runs.data?.users],
+  );
+  const runsTotal = runs.data?.total ?? 0;
+  const filtered = runStatus !== 'all' || runDays !== '30' || runUser !== ALL_USERS;
+  const changeFilter = (apply: () => void): void => {
+    apply();
+    setRunPage(1);
+  };
+  const clearFilters = (): void => {
+    setRunStatus('all');
+    setRunDays('30');
+    setRunUser(ALL_USERS);
+    setRunPage(1);
+  };
 
   const pauseSchedule = (id: string, name: string): void => {
     jobMutations.pause.mutate(id, {
@@ -154,13 +372,23 @@ export function AgentActivityTabV2({
 
   const runItems = useMemo(() => {
     const q = runQuery.trim().toLowerCase();
-    return (runs.data ?? []).filter(
+    return (runs.data?.rows ?? []).filter(
       run =>
         !q || run.task.toLowerCase().includes(q) || (run.userName ?? '').toLowerCase().includes(q),
     );
   }, [runs.data, runQuery]);
 
-  const openRun = openRunId ? runs.data?.find(run => run.sessionId === openRunId) : undefined;
+  const listedRun = openRunId
+    ? runs.data?.rows.find(run => run.sessionId === openRunId)
+    : undefined;
+  // List rows are the light shape; the dialog needs the full run (tokens, tool calls).
+  const fullRun = useQuery({
+    queryKey: ['claw-agent-run', openRunId, user?.id],
+    queryFn: () => getAgentRun(user!.id, openRunId!),
+    enabled: !!openRunId && !!user?.id,
+    staleTime: 15 * 1000,
+  });
+  const openRun = fullRun.data ?? listedRun;
 
   const createSchedule = async (job: NewScheduledJob): Promise<void> => {
     if (!user?.id || creating) return;
@@ -235,6 +463,13 @@ export function AgentActivityTabV2({
 
   return (
     <div className='flex w-full flex-col gap-8'>
+      {canManageRuns && (
+        <AgentHealthStrip
+          agentSlug={agent.slug}
+          days={Number(runDays)}
+          onPickFailed={() => changeFilter(() => setRunStatus('failed'))}
+        />
+      )}
       <DetailSection
         label='Schedules'
         info='Runs this agent starts on its own'
@@ -328,13 +563,31 @@ export function AgentActivityTabV2({
               'Search runs',
               'Agent detail v2: toggle run search',
             )}
+            {seeAllRuns && (
+              <BehaviourSelect
+                value={runUser}
+                options={userOptions}
+                editable
+                label='Filter runs by user'
+                trackName='Agent detail v2: filter runs by user'
+                onChange={next => changeFilter(() => setRunUser(next))}
+              />
+            )}
+            <BehaviourSelect
+              value={runDays}
+              options={DATE_OPTIONS}
+              editable
+              label='Filter runs by date'
+              trackName='Agent detail v2: filter runs by date'
+              onChange={next => changeFilter(() => setRunDays(next))}
+            />
             <BehaviourSelect
               value={runStatus}
               options={STATUS_OPTIONS}
               editable
               label='Filter runs by status'
               trackName='Agent detail v2: filter runs'
-              onChange={next => setRunStatus(next as AgentRunStatusFilter)}
+              onChange={next => changeFilter(() => setRunStatus(next as AgentRunStatusFilter))}
             />
           </span>
         }
@@ -358,14 +611,32 @@ export function AgentActivityTabV2({
 
           {runs.isLoading ? (
             <DetailEmpty>Loading runs…</DetailEmpty>
+          ) : runs.isError ? (
+            <DetailEmpty>{clawErrorText(runs.error, 'Could not load runs')}</DetailEmpty>
           ) : runItems.length === 0 ? (
             <DetailEmpty>
-              {runQuery.trim() || runStatus !== 'all'
-                ? 'No runs matched those filters.'
-                : 'This agent hasn’t run yet.'}
+              {runQuery.trim() || filtered ? (
+                <span className='flex flex-col items-center gap-2'>
+                  No runs match these filters
+                  <button
+                    type='button'
+                    onClick={() => {
+                      clearFilters();
+                      setRunQuery('');
+                    }}
+                    data-track-category='Claw Agents'
+                    data-track-name='Agent detail v2: clear run filters'
+                    className='rounded-md bg-muted px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground'
+                  >
+                    Clear filters
+                  </button>
+                </span>
+              ) : (
+                'This agent hasn’t run yet.'
+              )}
             </DetailEmpty>
           ) : (
-            runItems.slice(0, 20).map(run => (
+            runItems.map(run => (
               <button
                 type='button'
                 key={run.id}
@@ -398,10 +669,21 @@ export function AgentActivityTabV2({
             ))
           )}
 
-          {runItems.length > 20 && (
-            <p className='flex w-full items-center border-t border-border bg-muted/40 px-4 py-3 text-sm leading-5 text-muted-foreground'>
-              Showing the 20 most recent of {runItems.length}.
-            </p>
+          {runsTotal > PAGE_SIZES[0]! && (
+            <div className='border-t border-border px-4 py-3'>
+              <TablePagination
+                currentPage={runPage}
+                totalPages={Math.max(1, Math.ceil(runsTotal / runPageSize))}
+                pageSize={runPageSize}
+                totalRows={runsTotal}
+                pageSizeOptions={PAGE_SIZES}
+                onPageChange={setRunPage}
+                onPageSizeChange={size => {
+                  setRunPageSize(size);
+                  setRunPage(1);
+                }}
+              />
+            </div>
           )}
         </DetailCard>
       </DetailSection>

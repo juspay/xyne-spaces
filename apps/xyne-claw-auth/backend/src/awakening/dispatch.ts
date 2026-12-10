@@ -2,7 +2,7 @@
  * Builds and fires the xyne-claw run for an awakened window.
  *
  * Deliberately mirrors queue/scheduled-jobs-worker.ts, which is the proven
- * headless dispatch path: same /internal/run endpoint, same provider
+ * headless dispatch path: same runFor() dispatch, same provider
  * resolution, same __persistedByCaller opt-out so we own the AgentRun row and
  * it gets the right triggerSource instead of racing the pod's own insert.
  *
@@ -17,9 +17,7 @@
  * mean a background loop acting with a human's credentials.
  */
 
-import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
-import { decrypt } from "../crypto.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { ensureUserExists } from "../lib/users-jit.js";
 import { chatMessageRepository } from "../repositories/index.js";
@@ -31,6 +29,8 @@ import { buildWritePermissions } from "./write-policy.js";
 import { buildOperatingContract } from "./contract.js";
 import type { AgentSpacesIdentity, AwakeningWindow } from "./types.js";
 import { createLogger } from "../logger.js";
+import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
+import { runFor } from "../lib/run-control.js";
 
 const log = createLogger("awakening-dispatch");
 
@@ -47,36 +47,17 @@ interface AgentIdentityRow {
   orgId: string;
   config: unknown;
   spacesAppId: string | null;
-  spacesAppUserId: string | null;
-  spacesAppToken: string | null;
 }
 
 /**
- * Decrypt and validate the agent's Spaces app identity.
+ * The agent's Spaces bot identity in `workspaceId` (its principal there).
  * Throws rather than degrading — see the fail-closed note above.
  */
-export function resolveAgentIdentity(agent: AgentIdentityRow, workspaceId: string): AgentSpacesIdentity {
-  if (!agent.spacesAppId) throw new AwakeningIdentityError(agent.slug, "no Spaces app is linked");
-  if (!agent.spacesAppUserId) throw new AwakeningIdentityError(agent.slug, "no Spaces app user id");
-  if (!agent.spacesAppToken) throw new AwakeningIdentityError(agent.slug, "no Spaces app token");
-
-  const [ciphertext, iv, authTag] = agent.spacesAppToken.split(":");
-  if (!ciphertext || !iv || !authTag) {
-    throw new AwakeningIdentityError(agent.slug, "app token is not in the expected encrypted format");
-  }
-
-  let appToken: string;
-  try {
-    appToken = decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey);
-  } catch (err) {
-    throw new AwakeningIdentityError(
-      agent.slug,
-      `app token failed to decrypt (${err instanceof Error ? err.message : "unknown"})`,
-    );
-  }
-  if (!appToken) throw new AwakeningIdentityError(agent.slug, "app token decrypted to an empty string");
-
-  return { appToken, spacesAppId: agent.spacesAppId, spacesAppUserId: agent.spacesAppUserId, workspaceId };
+export async function resolveAgentIdentity(agent: AgentIdentityRow, workspaceId: string): Promise<AgentSpacesIdentity> {
+  const bot: BotRef = { clawAgentId: agent.id, workspaceId };
+  const auth = await getAgentBotAuth(bot.clawAgentId, bot.workspaceId);
+  if (!auth) throw new AwakeningIdentityError(agent.slug, "the agent is not added to this Spaces workspace");
+  return { bot, agentToken: auth.token, spacesAppId: agent.spacesAppId ?? "", spacesAppUserId: auth.botUserId, workspaceId };
 }
 
 /** The task text the agent is woken with. The window artifact carries the data. */
@@ -185,26 +166,15 @@ export async function dispatchAwakening(
     ...(providerOrder.length > 1 ? { providerOrder } : {}),
   };
 
-  const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-    },
-    body: JSON.stringify(dispatchPayload),
-  });
+  const started = await runFor(dispatchPayload, { userId: dispatchPayload.userId ? String(dispatchPayload.userId) : undefined });
 
-  const body = (await res.json().catch(() => null)) as
-    | { success?: boolean; sessionId?: string; error?: string }
-    | null;
-
-  if (!res.ok || !body?.success) {
-    const reason = body?.error ?? `HTTP ${res.status}`;
+  if (!started.ok) {
+    const reason = started.error;
     log.warn(`[awakening] dispatch failed agent=${agent.slug} kind=${window.kind}: ${reason}`);
     return { sessionId: null, dispatched: false, reason };
   }
 
-  const sessionId = body.sessionId ?? null;
+  const sessionId = started.sessionId;
   if (sessionId) {
     // Persist the run's SessionContext.
     //
@@ -240,7 +210,7 @@ export async function dispatchAwakening(
       // Its final answer is a report for the operator, not a channel message.
       suppressThreadReply: true,
       isAutomation: true,
-      appToken: identity.appToken,
+      bot: identity.bot,
       spacesAppId: identity.spacesAppId,
       spacesAppUserId: identity.spacesAppUserId,
       workspaceId: identity.workspaceId,

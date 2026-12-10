@@ -28,21 +28,16 @@ import {
   Loader2,
   Check,
   AlertCircle,
-  X,
-  Info,
 } from "lucide-react";
 import {
   createAgent,
   checkAgentName,
   getAvailableTools,
   listSkills,
-  suggestTools,
   listResearchAgentProducts,
   listResearchAgentRepositories,
   type AvailableTools,
-  type IntegrationToolEntry,
   type Skill,
-  type ToolSuggestion,
   type ResearchAgentOption,
 } from "../../../lib/api";
 import { Dialog } from "../ui/Dialog";
@@ -73,10 +68,6 @@ const COLORS = [
   "#ef4444", "#f97316", "#eab308", "#22c55e", "#10b981",
   "#14b8a6", "#06b6d4", "#3b82f6",
 ];
-const SUBAGENT_EMOJI: Record<string, string> = {
-  spaces: "🔍", bitbucket: "🔀", grafana: "📊", deepwiki: "📚",
-  context7: "📖", git: "🔧",
-};
 
 function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
@@ -95,20 +86,6 @@ interface State {
   selectedKbResources: KbSelection[];
   researchAgentProducts: ResearchAgentOption[]; researchAgentRepositories: ResearchAgentOption[];
   researchAgentProductId: string; researchAgentRepositoryId: string; researchAgentOptionsLoading: boolean;
-  /** AI-suggested starter toolkit. Auto-fetched once step 2 opens with a
-      system prompt or description present. The card sits at the top of
-      step 2 and offers one-click apply. */
-  suggestion: ToolSuggestion | null;
-  suggestionLoading: boolean;
-  suggestionApplied: boolean;
-  suggestionDismissed: boolean;
-  suggestionError: string | null;
-  /** Refine input — user-driven follow-up. After the auto-suggest, the
-      user can type "I also need X" and get a new (additive) suggestion
-      using the same backend endpoint with a free-form intent. */
-  refineIntent: string;
-  /** "all" | "subagents" | "direct" | <mcp-source-key e.g. "github"> | <custom-source e.g. "custom:sandbox"> */
-  toolTab: string;
   nameError: string | null; slugError: string | null; checking: boolean; nameValid: boolean;
   creating: boolean; error: string | null;
 }
@@ -123,10 +100,6 @@ const INIT: State = {
   selectedKbResources: [],
   researchAgentProducts: [], researchAgentRepositories: [],
   researchAgentProductId: "", researchAgentRepositoryId: "", researchAgentOptionsLoading: false,
-  suggestion: null, suggestionLoading: false, suggestionApplied: false,
-  suggestionDismissed: false, suggestionError: null,
-  refineIntent: "",
-  toolTab: "all",
   nameError: null, slugError: null, checking: false, nameValid: false,
   creating: false, error: null,
 };
@@ -156,123 +129,8 @@ function SectionCaption({
   );
 }
 
-interface ToolGroupHeaderProps {
-  label: string;
-  technical: string;
-  count: number;
-  total: number;
-  description: string;
-  allSelected: boolean;
-  onToggleAll: () => void;
-}
-
-/* SuggestionLoading — multi-phase progress for the AI tool-suggestion call.
-   The backend hits an LLM that has to read the full tool catalog (~250+
-   descriptions) which typically takes 10–25s. Rotating the message every
-   ~3s + showing an elapsed counter keeps the wait from feeling stuck. */
-
-const SUGGESTION_PHASES = [
-  "Reading the tool catalog…",
-  "Matching tools to your persona…",
-  "Picking subagents that fit…",
-  "Finalizing the starter toolkit…",
-];
-
-function SuggestionLoading() {
-  const [phase, setPhase] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
-
-  useEffect(() => {
-    const phaseTimer = setInterval(() => {
-      setPhase((p) => (p + 1) % SUGGESTION_PHASES.length);
-    }, 3000);
-    const elapsedTimer = setInterval(() => {
-      setElapsed((s) => s + 1);
-    }, 1000);
-    return () => {
-      clearInterval(phaseTimer);
-      clearInterval(elapsedTimer);
-    };
-  }, []);
-
-  return (
-    <div className="flex items-center justify-between gap-2 text-[12px] text-[#7c3aed] dark:text-[#a78bfa]">
-      <span className="flex items-center gap-2 min-w-0">
-        <Loader2 size={12} className="animate-spin flex-shrink-0" />
-        <span className="truncate">{SUGGESTION_PHASES[phase]}</span>
-      </span>
-      <span className="text-[11px] tabular-nums text-[#7c3aed]/70 dark:text-[#a78bfa]/70 flex-shrink-0">
-        {elapsed}s · usually 10–25s
-      </span>
-    </div>
-  );
-}
-
-function ToolGroupHeader({
-  label,
-  technical,
-  count,
-  total,
-  description,
-  allSelected,
-  onToggleAll,
-}: ToolGroupHeaderProps) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 mb-2">
-      <div className="min-w-0">
-        <div className="text-[13px] font-semibold text-xyne-fg-primary inline-flex items-baseline gap-1.5">
-          {label}
-          <span className="text-xyne-fg-tertiary">·</span>
-          <span className="font-normal text-xyne-fg-tertiary">{technical}</span>
-        </div>
-        <p className="text-[11px] text-xyne-fg-tertiary mt-0.5">{description}</p>
-      </div>
-      <div className="flex items-center gap-2.5 shrink-0">
-        <span className="text-[11px] tabular-nums text-xyne-fg-tertiary">
-          {count}/{total}
-        </span>
-        <button
-          onClick={onToggleAll}
-          className="text-[11px] font-medium text-xyne-fg-secondary hover:text-xyne-fg-primary transition-colors"
-        >
-          {allSelected ? "Deselect all" : "Select all"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Strip a server-type prefix and convert snake_case → Sentence case for display.
- *  Raw identifier is preserved as the value sent to the backend. */
-function humanizeToolName(name: string, prefix?: string): string {
-  let n = name;
-  if (prefix) {
-    const p = prefix.toLowerCase().replace(/-/g, "_") + "_";
-    if (n.toLowerCase().startsWith(p)) n = n.slice(p.length);
-  }
-  return n.replace(/_/g, " ").replace(/^[a-z]/, (c) => c.toUpperCase());
-}
-
-/** Tailwind class for the 6×6 px risk status dot.
- *  Unknown tools default to "write" (amber) — never green-washed. */
-function riskDotCls(
-  riskLevel: "read" | "write" | "destructive" | undefined,
-  _selected?: boolean,
-): string {
-  if (riskLevel === "read") return "bg-emerald-500";
-  if (riskLevel === "destructive") return "bg-red-500";
-  return "bg-amber-500";
-}
-
 export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
   const [w, setW] = useState<State>(INIT);
-  // Pinned detail = last clicked tool. Hovered detail = transient on hover/focus.
-  const [pinnedDetail, setPinnedDetail] = useState<IntegrationToolEntry | null>(null);
-  const [hoveredDetail, setHoveredDetail] = useState<IntegrationToolEntry | null>(null);
-  // Collapsible section state — empty = all collapsed; auto-populates on suggestion apply.
-  const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
-  // Live text filter for tool names.
-  const [toolSearch, setToolSearch] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const u = useCallback((p: Partial<State>) => setW((prev) => ({ ...prev, ...p })), []);
 
@@ -301,89 +159,6 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
   // ToolboxPicker (shared with the config page). The wizard just passes
   // `autoSuggest` + `suggestContext`; the component owns the fetch/apply.
 
-  // Translate a `ToolSuggestion` into the wizard's state shape.
-  //
-  // CRITICAL: the chips on step 2 render from `availableTools.writeTools`,
-  // `availableTools.serverTools`, and `availableTools.customGroups`. We must
-  // match suggested tool names against those *same* arrays — not against
-  // `availableTools.integrations` (a parallel unified view) — otherwise the
-  // identifiers we push into `direct`/`custom` may not line up with what the
-  // chips check (`w.direct.includes(t.name)` / `w.custom.includes(t.slug)`),
-  // and the visual selection silently no-ops. Additive merge — never strips
-  // manual picks.
-  const applySuggestion = useCallback(() => {
-    if (!w.suggestion || !w.availableTools) return;
-
-    const subagentSet = new Set(w.subagents);
-    for (const name of w.suggestion.subagents ?? []) subagentSet.add(name);
-
-    // Flatten every suggested tool name across all integrations into one set
-    // so we can scan the chip catalogs in O(n) instead of nested lookups.
-    const suggestedNames = new Set<string>();
-    for (const sugg of w.suggestion.integrations ?? []) {
-      for (const n of sugg.readTools ?? []) suggestedNames.add(n);
-      for (const n of sugg.writeTools ?? []) suggestedNames.add(n);
-    }
-
-    const directSet = new Set(w.direct);
-    const customSet = new Set(w.custom);
-
-    // Direct actions (write tools) — selected by tool name.
-    for (const t of w.availableTools.writeTools) {
-      if (suggestedNames.has(t.name)) directSet.add(t.name);
-    }
-    // MCP server tools — also selected via the `direct` array by name.
-    for (const tools of Object.values(w.availableTools.serverTools)) {
-      for (const t of tools) {
-        if (suggestedNames.has(t.name)) directSet.add(t.name);
-      }
-    }
-    // Custom MCP tools — selected via the `custom` array by slug.
-    for (const g of w.availableTools.customGroups) {
-      for (const t of g.tools) {
-        if (suggestedNames.has(t.name)) customSet.add(t.slug);
-      }
-    }
-
-    u({
-      subagents: Array.from(subagentSet),
-      direct: Array.from(directSet),
-      custom: Array.from(customSet),
-      suggestionApplied: true,
-    });
-  }, [w.suggestion, w.availableTools, w.subagents, w.direct, w.custom, u]);
-
-  // Re-roll: clear the cached suggestion so the auto-fetch effect runs again.
-  const reRollSuggestion = useCallback(() => {
-    u({ suggestion: null, suggestionApplied: false, suggestionDismissed: false, suggestionError: null });
-  }, [u]);
-
-  // Refine: user-driven follow-up suggestion. Sends the free-form refine
-  // text as `description` to the same /suggest-tools endpoint and lets the
-  // result flow back into the same preview card. Additive — `applySuggestion`
-  // merges over any tools the user already accepted.
-  const handleRefine = useCallback(async () => {
-    const intent = w.refineIntent.trim();
-    if (!intent) return;
-    u({
-      suggestionLoading: true,
-      suggestionError: null,
-      // Reset so the preview card re-renders for the new suggestion.
-      suggestion: null,
-      suggestionApplied: false,
-      suggestionDismissed: false,
-    });
-    try {
-      const data = await suggestTools({ description: intent });
-      u({ suggestion: data, suggestionLoading: false, refineIntent: "" });
-    } catch (err) {
-      u({
-        suggestionError: err instanceof Error ? err.message : "Couldn't load suggestions",
-        suggestionLoading: false,
-      });
-    }
-  }, [w.refineIntent, u]);
-
   useEffect(() => {
     if (w.step === 3 && w.availableSkills.length === 0) {
       u({ skillsLoading: true });
@@ -409,52 +184,6 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
     }, 500);
     return () => { if (timer.current) clearTimeout(timer.current); };
   }, [w.name, effectiveSlug, u]);
-
-  // Reset toolbox UI state when the user leaves / re-enters step 2.
-  useEffect(() => {
-    if (w.step !== 2) {
-      setExpandedSections(new Set());
-      setToolSearch("");
-      setPinnedDetail(null);
-      setHoveredDetail(null);
-    }
-  }, [w.step]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Auto-expand sections that received AI-suggested tools so the user can
-  // immediately verify what "Accept all" applied.
-  useEffect(() => {
-    if (!w.suggestionApplied || !w.suggestion || !w.availableTools) return;
-    const toExpand = new Set<string>();
-    if ((w.suggestion.subagents ?? []).length > 0) toExpand.add("subagents");
-    const suggestedNames = new Set<string>();
-    for (const s of w.suggestion.integrations ?? [])
-      for (const n of [...(s.readTools ?? []), ...(s.writeTools ?? [])]) suggestedNames.add(n);
-    if (w.availableTools.writeTools.some((t) => suggestedNames.has(t.name))) toExpand.add("direct");
-    for (const [src, tools] of Object.entries(w.availableTools.serverTools))
-      if (tools.some((t) => suggestedNames.has(t.name))) toExpand.add(src);
-    for (const g of w.availableTools.customGroups)
-      if (g.tools.some((t) => suggestedNames.has(t.name))) toExpand.add(g.source);
-    setExpandedSections((prev) => new Set([...prev, ...toExpand]));
-  }, [w.suggestionApplied]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggle = (key: "subagents" | "direct" | "custom", val: string) =>
-    setW((p) => ({ ...p, [key]: p[key].includes(val) ? p[key].filter((x) => x !== val) : [...p[key], val] }));
-
-  const toggleAll = (key: "subagents" | "direct" | "custom", all: string[]) =>
-    setW((p) => ({ ...p, [key]: p[key].length === all.length ? [] : all }));
-
-  const toggleCustomGroup = (slugs: string[], allSelected: boolean) =>
-    setW((p) => ({ ...p, custom: allSelected ? p.custom.filter((x) => !slugs.includes(x)) : [...new Set([...p.custom, ...slugs])] }));
-
-  const toggleSection = (key: string) =>
-    setExpandedSections((prev) => {
-      const next = new Set(prev);
-      next.has(key) ? next.delete(key) : next.add(key);
-      return next;
-    });
-
-  const formatServerLabel = (serverType: string): string =>
-    serverType.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
   const generatePrompt = async () => {
     if (!w.aiIntent.trim()) return;
@@ -516,139 +245,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
   const canNext = w.step === 0 ? w.name.trim().length > 0 && effectiveSlug.length > 0 && w.nameValid && !w.checking
     : w.step === 1 ? w.systemPrompt.trim().length > 0 : true;
 
-  // Pre-computed selection counts used by the Toolbox step's group headers.
-  const writeToolNames = w.availableTools
-    ? new Set(w.availableTools.writeTools.map((t) => t.name))
-    : new Set<string>();
-
-  // MCP tools = serverTools entries (excluding "custom:*" which is its own
-  // section) minus anything that's already a write tool. This matches the
-  // mental model in the config page's "Integrations · MCP tools" group.
-  const mcpEntries = w.availableTools
-    ? Object.entries(w.availableTools.serverTools)
-        .filter(([source, tools]) => {
-          if (source.startsWith("custom:")) return false;
-          if (!Array.isArray(tools) || tools.length === 0) return false;
-          return tools.some((t) => !writeToolNames.has(t.name));
-        })
-    : [];
-
-  // Description + risk-level lookup keyed by tool name. Populated from the
-  // `integrations` field (already computed by the backend with descriptions)
-  // and from subagent definitions. Used by the click-to-detail chip panel.
-  const toolInfoMap = new Map<string, IntegrationToolEntry>();
-  if (w.availableTools) {
-    for (const sa of w.availableTools.subagents) {
-      toolInfoMap.set(sa.name, { slug: sa.name, name: sa.name, description: sa.description, riskLevel: "read" });
-    }
-    for (const intg of w.availableTools.integrations) {
-      for (const t of [...intg.readTools, ...intg.writeTools]) {
-        if (!toolInfoMap.has(t.name)) toolInfoMap.set(t.name, t);
-      }
-    }
-  }
-
-  const pinDetail = (name: string) =>
-    setPinnedDetail((prev) => (prev?.name === name ? null : (toolInfoMap.get(name) ?? null)));
-  const hoverDetail = (name: string | null) =>
-    setHoveredDetail(name ? (toolInfoMap.get(name) ?? null) : null);
-
   const isLargeToolbox = w.step === 2;
-  const activeDetail = hoveredDetail ?? pinnedDetail;
-
-  // ── Toolbox search helpers (safe to compute here; no-ops when tools not loaded) ──
-  const searchQ = toolSearch.trim().toLowerCase();
-  const toolMatchesSearch = (name: string) =>
-    !searchQ ||
-    name.toLowerCase().includes(searchQ) ||
-    humanizeToolName(name).toLowerCase().includes(searchQ);
-  const sectionOpen = (key: string, toolNames: string[]) =>
-    searchQ ? toolNames.some((n) => toolMatchesSearch(n)) : expandedSections.has(key);
-  const sectionVisible = (toolNames: string[]) =>
-    !searchQ || toolNames.some((n) => toolMatchesSearch(n));
-
-  // Selection summary items — built from the three selection arrays.
-  const selectionItems: Array<{
-    label: string;
-    key: string;
-    riskLevel: "read" | "write" | "destructive" | undefined;
-    onRemove: () => void;
-  }> = [
-    ...w.subagents.map((name) => ({
-      label: name,
-      key: `sa-${name}`,
-      riskLevel: "read" as const,
-      onRemove: () => toggle("subagents", name),
-    })),
-    ...w.direct.map((name) => ({
-      label: humanizeToolName(name),
-      key: `d-${name}`,
-      riskLevel: (toolInfoMap.get(name)?.riskLevel) ?? ("write" as const),
-      onRemove: () => toggle("direct", name),
-    })),
-    ...(w.availableTools?.customGroups.flatMap((g) =>
-      g.tools
-        .filter((t) => w.custom.includes(t.slug))
-        .map((t) => ({
-          label: humanizeToolName(t.name),
-          key: `c-${t.slug}`,
-          riskLevel: (toolInfoMap.get(t.name)?.riskLevel) ?? ("write" as const),
-          onRemove: () => toggle("custom", t.slug),
-        }))
-    ) ?? []),
-  ];
-
-  // Rail items for the large-mode left nav.
-  const railItems: Array<{
-    key: string;
-    label: string;
-    dot?: string;
-    selCount: number;
-    totalCount: number;
-    hasDestructive: boolean;
-  }> = w.availableTools ? (() => {
-    const serverRailItems = mcpEntries
-      .map(([source, tools]) => {
-        const serverReadTools = tools.filter((t) => !writeToolNames.has(t.name));
-        return {
-          key: source,
-          label: formatServerLabel(source),
-          dot: "bg-emerald-500",
-          selCount: serverReadTools.filter((t) => w.direct.includes(t.name)).length,
-          totalCount: serverReadTools.length,
-          hasDestructive: serverReadTools.some((t) => toolInfoMap.get(t.name)?.riskLevel === "destructive"),
-        };
-      })
-      .filter((item) => item.totalCount > 0);
-    const customRailItems = w.availableTools!.customGroups.map((g) => ({
-      key: g.source,
-      label: g.source.replace("custom:", "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-      dot: "bg-slate-400",
-      selCount: g.tools.filter((t) => w.custom.includes(t.slug)).length,
-      totalCount: g.tools.length,
-      hasDestructive: g.tools.some((t) => toolInfoMap.get(t.name)?.riskLevel === "destructive"),
-    }));
-    const allCount =
-      w.availableTools!.subagents.length +
-      w.availableTools!.writeTools.length +
-      serverRailItems.reduce((s, r) => s + r.totalCount, 0) +
-      customRailItems.reduce((s, r) => s + r.totalCount, 0);
-    return [
-      { key: "all", label: "All tools", dot: undefined, selCount: selectionItems.length, totalCount: allCount, hasDestructive: false },
-      ...(w.availableTools!.subagents.length > 0 ? [{
-        key: "subagents", label: "Subagents", dot: "bg-violet-500",
-        selCount: w.subagents.length, totalCount: w.availableTools!.subagents.length, hasDestructive: false,
-      }] : []),
-      ...(w.availableTools!.writeTools.length > 0 ? [{
-        key: "direct", label: "Direct actions", dot: "bg-amber-500",
-        selCount: w.direct.filter((n) => writeToolNames.has(n)).length,
-        totalCount: w.availableTools!.writeTools.length,
-        hasDestructive: w.availableTools!.writeTools.some((t) => toolInfoMap.get(t.name)?.riskLevel === "destructive"),
-      }] : []),
-      ...serverRailItems,
-      ...customRailItems,
-    ];
-  })() : [];
 
   return (
     <Dialog

@@ -280,6 +280,7 @@ model Organization {
   skills              Skill[]
   subagentDefinitions SubagentDefinition[]
   surfaceTenantLinks  SurfaceTenantLink[]
+  llmEndpoints        LlmEndpoint[]
 
   @@map("organizations")
 }
@@ -1039,6 +1040,31 @@ model AgentProviderCredentials {
   @@map("agent_provider_credentials")
 }
 
+/// An LLM endpoint (a provider credential's custom base URL, by origin) an org admin
+/// approved for their org. A credential whose base URL is not the provider's own and
+/// not approved in its org is never used for a run, and its key is never sent there
+/// (lib/llm-endpoints.ts).
+model LlmEndpoint {
+  id                String       @id @default(cuid())
+  orgId             String
+  org               Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  /// scheme://host[:port], lowercase
+  origin            String
+  /// "pending" | "approved" | "rejected"
+  status            String       @default("pending")
+  requestedByUserId String
+  requestedAt       DateTime     @default(now())
+  reviewedByUserId  String?
+  reviewedAt        DateTime?
+  reviewNote        String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@unique([orgId, origin])
+  @@index([orgId, status])
+  @@map("llm_endpoints")
+}
+
 /// Org-level named provider credential (e.g. "Team Codex") stored ONCE and
 /// bound to selected agents via AgentProviderCredentials.sharedCredentialId.
 /// OAuth refresh writes the rotated bundle back HERE (single-flight keyed by
@@ -1047,10 +1073,9 @@ model AgentProviderCredentials {
 /// returned by any API — only decrypted in-process at dispatch time.
 model SharedProviderCredential {
   id              String                     @id @default(cuid())
-  /// NULL = platform-wide credential (CLAW_ADMIN-only to create): bindable by
-  /// agents of ANY org — e.g. one Codex ChatGPT account serving both Juspay
-  /// and NY agents. Non-null = scoped to that org (owners can create/bind).
-  orgId           String?
+  /// The org it belongs to and is bindable in. Its key is sealed by the vault
+  /// under this org and ownerUserId (lib/provider-credential-vault.ts).
+  orgId           String
   provider        String /// "codex" | "claude" | "copilot" | "openrouter" | ...
   name            String /// display name shown in pickers, e.g. "Team Codex (NY)"
   encryptedKey    String?                    @db.Text
@@ -1060,7 +1085,7 @@ model SharedProviderCredential {
   baseUrl         String?
   authType        String? /// "api_key" (default) | "oauth_token"
   reasoningEffort String?
-  ownerUserId     String? /// who connected it; re-auth gated to owner/admin
+  ownerUserId     String /// who connected it; re-auth gated to owner/admin
   createdAt       DateTime                   @default(now())
   updatedAt       DateTime                   @updatedAt
   agentBindings   AgentProviderCredentials[]
@@ -1117,10 +1142,29 @@ model Agent {
   providerCredentials   AgentProviderCredentials[]
   promptVersions        AgentPromptVersion[]
   surfaceAgents         SurfaceAgent[]
+  spacesInstalls        AgentSpacesInstall[]
 
   @@unique([orgId, slug])
   @@index([orgId])
   @@map("agents")
+}
+
+/// A Claw agent added to one Spaces workspace: its app, installed there with this AGENT bot.
+/// Written when claw-auth adds the agent (register-in-spaces), so claw-auth always knows the
+/// workspace and bot it acts as and never asks Spaces across workspaces. Spaces still checks the
+/// install is live on every app token (service/app-token); a 404 there removes the row.
+model AgentSpacesInstall {
+  agentId     String
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  workspaceId String
+  appId       String
+  botUserId   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@id([agentId, workspaceId])
+  @@index([workspaceId])
+  @@map("agent_spaces_installs")
 }
 
 /// RBAC allow-list for Agent-to-Agent (A2A) delegation. Each enabled row grants
@@ -1824,6 +1868,9 @@ enum AgentAuditEvent {
   SUBAGENT_CREATED
   SUBAGENT_UPDATED
   MCP_SERVER_CREATED
+  LLM_ENDPOINT_REQUESTED
+  LLM_ENDPOINT_APPROVED
+  LLM_ENDPOINT_REJECTED
   SUBAGENT_MCP_UPDATED
   SUBAGENT_MCP_DELETED
   // Org-level design systems. Added by migration
@@ -2096,8 +2143,8 @@ model GlobalMcpCredentials {
   mcpServer      McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
   orgId          String?
   encryptedCreds String
-  iv             String
-  authTag        String
+  iv             String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
+  authTag        String?
   setByUserId    String
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -2114,8 +2161,8 @@ model UserMcpConnection {
   mcpServerId    String
   mcpServer      McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
   encryptedCreds String
-  iv             String
-  authTag        String
+  iv             String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
+  authTag        String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -2150,8 +2197,8 @@ model AgentMcpConnection {
   /// Falls back to mcpServer.name when null.
   displayName     String?
   encryptedCreds  String
-  iv              String
-  authTag         String
+  iv              String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
+  authTag         String?
   /// User who pasted the creds — used in audit logs.
   createdByUserId String?
   createdAt       DateTime  @default(now())
@@ -2309,8 +2356,8 @@ model SubagentMcpConnection {
   displayName          String?
   nonOverridable       Boolean            @default(true)
   encryptedCreds       String
-  iv                   String
-  authTag              String
+  iv                   String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
+  authTag              String?
   createdByUserId      String?
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt

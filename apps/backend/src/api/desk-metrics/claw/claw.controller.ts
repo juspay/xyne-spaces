@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { z } from 'zod';
 import { deskMetricsController } from '@/controllers/deskMetricsController';
 import { ContractError, controller } from '@/framework/api';

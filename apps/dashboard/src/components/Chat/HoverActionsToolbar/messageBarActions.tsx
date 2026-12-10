@@ -9,7 +9,6 @@ import {
   MessageCircleMore,
   Pin,
   SquareAsterisk,
-  Ticket,
 } from 'lucide-react';
 import { PhoneDefault } from '@xyne/icons';
 import { EditMessageIcon } from '../../../assets/icons';
@@ -21,7 +20,6 @@ const MESSAGE_BAR_ACTION_META: Record<
   { label: string; icon: ReactElement; hint?: string }
 > = {
   reply: { label: 'Reply in thread', icon: <MessageCircleMore className='w-4 h-4' /> },
-  createTicket: { label: 'Create ticket', icon: <Ticket className='w-4 h-4' /> },
   createSubTicket: {
     label: 'Create subticket',
     icon: <SquareAsterisk className='w-4 h-4' />,

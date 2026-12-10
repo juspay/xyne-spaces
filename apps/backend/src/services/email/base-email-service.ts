@@ -1,5 +1,6 @@
 import { invitationEmailHtml, invitationEmailText } from './templates/invitation';
 import { config } from '../../config/env';
+import type { MailAttachmentContent, MailText } from './sealedMail';
 
 export interface EmailResult {
   success: boolean;
@@ -9,17 +10,20 @@ export interface EmailResult {
 
 export interface SendEmailParams {
   to: string | string[];
-  subject: string;
-  html: string;
-  text?: string;
+  /** Subject and bodies may hold sealed parts (a call's title); then `workspaceId` is required. */
+  subject: MailText;
+  html: MailText;
+  text?: MailText;
   from?: string;
   fromName?: string;
   replyTo?: string;
   attachments?: Array<{
-    filename: string;
-    content: Buffer | string;
+    filename: MailText;
+    content: MailAttachmentContent;
     contentType?: string;
   }>;
+  /** The workspace whose keys the sealed parts are under. */
+  workspaceId?: string;
 }
 
 export interface SendInvitationEmailParams {

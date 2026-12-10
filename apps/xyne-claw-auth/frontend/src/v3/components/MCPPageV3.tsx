@@ -15,6 +15,7 @@ import {
 } from "../lib/agentCategory";
 import {
   createConnection,
+  syncConnectionToolsAfterOAuthReturn,
   createServer,
   deleteServer,
   getCredentialFields,
@@ -602,6 +603,8 @@ export function MCPPageV3({ userId }: Props) {
 
   // OAuth callback params
   useEffect(() => {
+    // Before the params are cleared: the new connection's tools, into the catalog.
+    void syncConnectionToolsAfterOAuthReturn(userId);
     const params = new URLSearchParams(window.location.search);
     const clean = () => window.history.replaceState({}, "", window.location.pathname);
 
@@ -623,7 +626,7 @@ export function MCPPageV3({ userId }: Props) {
       showSnackbar({ variant: "error", title: "Microsoft connection failed", description: params.get("microsoft_error") ?? undefined });
       clean();
     }
-  }, [reload, showSnackbar]);
+  }, [reload, showSnackbar, userId]);
 
   const connectedCount = connectedServers.length;
   const availableCount = availableServers.length;

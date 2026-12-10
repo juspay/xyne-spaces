@@ -18,42 +18,13 @@
  * here; the marker decoder calls the higher-level `writeAttachmentToContext`.
  */
 import { mkdir, writeFile } from "node:fs/promises";
-import { join as joinPath, extname } from "node:path";
-import { isXlsxAttachment, xlsxBufferToMarkdown } from "./xlsx-attachment.js";
-import { isPdfAttachment, pdfBufferToMarkdown } from "./pdf-attachment.js";
+import { join as joinPath } from "node:path";
+import { isPdfAttachment, isTextAttachment, isXlsxAttachment, normalizeAttachmentBase64, pdfBufferToMarkdown, xlsxBufferToMarkdown } from "xyne-claw-shared/attachments";
 
-export const TEXT_ATTACHMENT_MIME_TYPES = new Set([
-  "text/plain",
-  "text/markdown",
-  "application/json",
-  "text/csv",
-  "application/yaml",
-  "text/yaml",
-  "application/xml",
-  "text/xml",
-]);
-
-export const TEXT_ATTACHMENT_EXTENSIONS = new Set([
-  ".txt", ".md", ".json", ".csv", ".yml", ".yaml", ".xml", ".log",
-]);
-
-export function isTextAttachment(fileName: string, mimeType: string): boolean {
-  if (TEXT_ATTACHMENT_MIME_TYPES.has(mimeType.toLowerCase())) return true;
-  const ext = extname(fileName).toLowerCase();
-  return TEXT_ATTACHMENT_EXTENSIONS.has(ext);
-}
+export { isTextAttachment, normalizeAttachmentBase64, TEXT_ATTACHMENT_EXTENSIONS, TEXT_ATTACHMENT_MIME_TYPES } from "xyne-claw-shared/attachments";
 
 export function isImageAttachment(_fileName: string, mimeType: string): boolean {
   return mimeType.toLowerCase().startsWith("image/");
-}
-
-/**
- * Strip a leading data: URI and any whitespace from a base64 payload so
- * `Buffer.from(..., "base64")` doesn't choke. The webhook path historically
- * pre-strips via `normalizeAttachmentBase64`; doing it here too is safe.
- */
-export function normalizeAttachmentBase64(data: string): string {
-  return data.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
 }
 
 export interface PersistResult {

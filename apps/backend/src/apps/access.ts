@@ -38,14 +38,15 @@ const failedToValidate = () =>
   new ContractError(500, { error: 'Internal Server Error', message: 'Failed to validate channel access' });
 
 /**
- * The bot must be a participant of the channel the body names (channelId, else channelName,
+ * The bot must be a participant of the channel the body (or, with `source: 'query'`, the query) names (channelId, else channelName,
  * else conversationId). With `allowDm`, a `channelId` that names a user of the bot's workspace
  * is the bot's DM with that user (chat/postMessage, like the Slack adapter's chat.postMessage);
  * the participant check is skipped for it, the bot is in its own DM by construction.
  */
-export function botChannel(options: { allowDm: boolean }): AccessCheck<BotChannel> {
-  return async ({ body, user }) => {
-    const { channelId, channelName, conversationId } = (body ?? {}) as {
+export function botChannel(options: { allowDm: boolean; source?: 'body' | 'query' }): AccessCheck<BotChannel> {
+  return async ({ body, query, user }) => {
+    // GET reads name the channel in the query (validateChannelAccessForGet's rule), writes in the body.
+    const { channelId, channelName, conversationId } = ((options.source === 'query' ? query : body) ?? {}) as {
       channelId?: string;
       channelName?: string;
       conversationId?: string;

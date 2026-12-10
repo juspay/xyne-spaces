@@ -9,12 +9,9 @@ import { MessageRepository, CreateMessageInput } from '../database/repositories/
 import { MessageAttachmentRepository } from '../database/repositories/messageAttachmentRepository';
 import { UserRepository } from '../database/repositories/users';
 import { ProjectRepository } from '../database/repositories/projectRepository';
-import { type User } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { dlAddressesFor } from '@/services/dlResolver';
 import {
-  createForwardedMessageXml,
-  parseForwardedMessageXml,
   ChannelScopeType,
   ChannelVisibility,
   MessageType,
@@ -23,12 +20,15 @@ import {
   AppPermissionStatus,
   AppPermissionType,
   ActivityClassification,
-  ActivityClassificationJobType, ChannelType, ChannelRole,
-  api,
+  ActivityClassificationJobType,
+  ChannelType,
+  ChannelRole,
   normalizeHistoryScope,
   type AddGroupDmParticipantsRequest,
   type AddGroupDmParticipantsResponse,
 } from '@xyne/shared';
+import { forwardedMessageTemplate } from '@xyne/spec';
+import { derive, UnreadableString, api } from '@xyne/spec';
 import '../types/express'; // Import to enable Express types augmentation
 import { unreadService } from '../services/unreadService';
 import { redisService } from '../services/redisService';
@@ -37,7 +37,9 @@ import { ChannelParticipantsSideEffectHandler } from '../zero/side-effects/table
 import { handleUnreadCount } from '@/zero/utils/unreadCountUtlis';
 import {
   CreateChannelResponse } from '../api/types/ChannelTypes';
-import { websocketService } from '../services/websocketService';
+import { openForSocket, websocketService } from '../services/websocketService';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { readRowFacts } from '@/database/readFacts';
 import { createChannelCreatedActivity } from '../utils/channelActivityUtils';
 import { ChannelUserStatusRepository } from '@/database/repositories/channelUserStatusRepository';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
@@ -65,6 +67,7 @@ import { sendForwardedMessageTx } from '@/bypassAcl/transactions/channelControll
 import { callConnectionService } from '@/services/telephony/callConnectionService';
 import { CallConfigError } from '@/services/telephony/callProvider';
 import { deskCallSettingsService } from '@/services/telephony/deskCallSettingsService';
+import type { DbUser } from '@/database/db';
 
 /** The new-DM route's 400 when `participantIds` is missing or empty. */
 const DM_PARTICIPANTS_REQUIRED = {
@@ -223,7 +226,7 @@ export class ChannelController {
         senderId: createdMessage.senderId,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: createdMessage.content,
+        content: openForSocket(createdMessage.content),
         msgType: createdMessage.msgType,
         hasAttachment: createdMessage.hasAttachment,
         attachments: [],
@@ -312,7 +315,7 @@ export class ChannelController {
         senderId: createdMessage.senderId,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: createdMessage.content,
+        content: openForSocket(createdMessage.content),
         msgType: createdMessage.msgType,
         hasAttachment: createdMessage.hasAttachment,
         attachments: [],
@@ -334,7 +337,7 @@ export class ChannelController {
     conversationId: string;
     initialMessage: {
       messageId: string;
-      content: string;
+      content: UnreadableString;
       msgType: MessageType;
       hasAttachment: boolean;
       attachments: any[];
@@ -505,7 +508,7 @@ export class ChannelController {
         senderId: createdMessage.senderId,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: createdMessage.content,
+        content: openForSocket(createdMessage.content),
         msgType: createdMessage.msgType,
         hasAttachment: createdMessage.hasAttachment,
         attachments: [],
@@ -542,7 +545,7 @@ export class ChannelController {
     conversationId: string;
     forwardedMessage: {
       messageId: string;
-      content: string;
+      content: UnreadableString;
       msgType: MessageType;
       hasAttachment: boolean;
       attachments: any[];
@@ -579,22 +582,15 @@ export class ChannelController {
         return null;
       }
 
-      // Handle re-forwarding: if the original message is already forwarded,
-      // parse the XML to get the optionalText and use that as content (if exists)
-      // When using optionalText, don't include attachments (it's either optionalText OR message content with attachments)
+      // Handle re-forwarding: if the original message is already forwarded, its optionalText (if
+      // any) is what gets forwarded (forwardedMessageTemplate does that), and then no attachments
+      // go along (it's either optionalText OR message content with attachments). The content is
+      // sealed, so whether it has one comes as a fact.
       const isReForwarding = originalMessage.msgType === MessageType.FORWARDED;
-      let forwardedContent = originalMessage.content;
-      let useOptionalText = false;
-
-      if (isReForwarding) {
-        const parsedForwarded = parseForwardedMessageXml(originalMessage.content);
-        if (parsedForwarded?.optionalText) {
-          forwardedContent = parsedForwarded.optionalText;
-          useOptionalText = true;
-        } else if (parsedForwarded?.content) {
-          forwardedContent = parsedForwarded.content;
-        }
-      }
+      const originalFacts = isReForwarding
+        ? await readRowFacts('Message', originalMessage, { content: { forwardedHasOptionalText: derive.forwardedHasOptionalText } }, originalMessage.workspaceId)
+        : {};
+      const useOptionalText = originalFacts.content?.forwardedHasOptionalText === true;
 
       // Get attachments from the original message (only if not using optionalText)
       const originalAttachments = useOptionalText
@@ -615,12 +611,11 @@ export class ChannelController {
       let effectiveSenderName = originalSenderInfo.name || 'Unknown User';
 
       const meta = originalMessage.metadata as any;
-      const contentStr = typeof originalMessage.content === 'string' ? originalMessage.content : '';
-      
-      const isCall = 
+      // The content is sealed, so a call message is known by its metadata only (the old text
+      // match on "started a call" / "Call ended" / "joined the call" has no fact).
+      const isCall =
         (originalMessage.msgType === MessageType.SYSTEM && meta?.isCallMessage === true) ||
-        meta?.callId !== undefined ||
-        /started a call|Call ended|joined the call/i.test(contentStr);
+        meta?.callId !== undefined;
 
       if (isCall) {
         effectiveSenderName = 'Xyne Call';
@@ -629,17 +624,28 @@ export class ChannelController {
       // Get sender info (read operation, can be outside transaction)
       const senderInfo = await this.getUserInfo(senderId);
 
-      // Create XML content for the forwarded message
-      const xmlContent = createForwardedMessageXml({
-        originalMessageId: forwardedMessage.originalMessageId,
-        originalSenderId: originalMessage.senderId,
-        originalSenderName: effectiveSenderName,
-        originalCreatedAt: originalMessage.createdAt.getTime(),
-        originalChannelId: originalConversation?.channelId || null,
-        originalConversationId: originalMessage.conversationId,
-        optionalText: forwardedMessage.optionalMessage || null,
-        content: forwardedContent,
-      });
+      // The forward's XML, built by compose: the original's content is sealed.
+      const forward = await composeSafe(
+        {
+          template: forwardedMessageTemplate,
+          inputs: {
+            originalMessageId: forwardedMessage.originalMessageId,
+            originalSenderId: originalMessage.senderId,
+            originalSenderName: effectiveSenderName,
+            originalCreatedAt: originalMessage.createdAt.getTime(),
+            originalConversationId: originalMessage.conversationId,
+            originalChannelId: originalConversation?.channelId || null,
+            originalMsgType: originalMessage.msgType ?? null,
+            originalContent: originalMessage.content,
+            // This untyped route receives the optional text as plain text; it is boxed as the
+            // template's input (until the route moves to a contract that hands it over sealed).
+            optionalText: forwardedMessage.optionalMessage ? UnreadableString.make(forwardedMessage.optionalMessage) : null,
+          },
+        },
+        { workspaceId: originalMessage.workspaceId },
+      );
+      if (forward.unchanged) throw new Error('forward: a new message cannot be unchanged');
+      const xmlContent = forward.value;
 
       // Use transaction for all write operations to maintain atomicity
       const channelWorkspaceId = await this.channelRepository.getWorkspaceId(channelId);
@@ -650,14 +656,8 @@ export class ChannelController {
       // Get channel participants for notifications and unread count
       const channelParticipants = await this.channelParticipantRepository.getChannelParticipants(channelId);
 
-      // Extract clean content for notification - parse forwarded XML to get actual content
-      const parsedContent = parseForwardedMessageXml(result.createdMessage.content);
-      let cleanContent = parsedContent?.optionalText || parsedContent?.content || 'Forwarded a message';
-      // Strip any remaining HTML tags
-      cleanContent = cleanContent.replace(/<[^>]*>/g, '').trim();
-      if (!cleanContent) {
-        cleanContent = result.createdMessage.hasAttachment ? 'Forwarded an attachment' : 'Forwarded a message';
-      }
+      // Notification text: the forwarded content is sealed, so it says what happened, not what.
+      const cleanContent = result.createdMessage.hasAttachment ? 'Forwarded an attachment' : 'Forwarded a message';
 
       // Get recipient IDs (all participants except sender)
       const recipientIds = channelParticipants
@@ -738,7 +738,7 @@ export class ChannelController {
         senderId: result.createdMessage.senderId,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: result.createdMessage.content,
+        content: openForSocket(result.createdMessage.content),
         msgType: result.createdMessage.msgType,
         hasAttachment: result.createdMessage.hasAttachment,
         attachments: result.copiedAttachments,
@@ -1709,7 +1709,7 @@ export class ChannelController {
       // Scope participants to the caller's workspace, taken from the session rather
       // than the request body, so a caller-supplied id cannot reference a user
       // outside it.
-      const participantUsers: User[] = [];
+      const participantUsers: DbUser[] = [];
       if (!isSelfDm) {
         for (const participantId of otherParticipantIds) {
           const user = await this.userRepository.findByIdInWorkspace(participantId, workspaceId);

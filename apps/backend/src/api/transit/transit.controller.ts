@@ -1,7 +1,8 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { config } from '@/config/env';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, rateLimitRefusal } from '@/framework/api';
+import { bearerToken, isSessionJwt } from '@/middleware/bearerToken';
 import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
 import { resolveDevicePlatform } from '@/services/authSessionService';
 import { getEncryptionProvider, type TransitKeyDevice } from '@/services/encryption';
@@ -23,20 +24,32 @@ const P256_POINT_BASE64 = /^B[A-Za-z0-9+/]{86}=$/;
 /** A PoP or sealed code: `ENC:v1|tk-<n>|<base64>` of a small JSON object. */
 const MAX_PROOF_LENGTH = 4096;
 
-const sessionLimiter = (max: number) =>
+/**
+ * Per workspace login (the key is bound per `wsa`). The SDK API serves /register too
+ * (api/sdk/direct.ts, through `typedRateLimit`), with the same limiter and so the same count;
+ * there the refusal is the SDK's own (`rateLimitRefusal`).
+ */
+const workspaceLoginLimiter = (max: number) =>
   rateLimit({
     windowMs: 60 * 1000,
     max,
-    keyGenerator: (req): string => req.user?.sid ?? req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+    keyGenerator: (req): string =>
+      req.user?.wsa ??
+      // Legacy (token without wsa): remove once every access token carries it.
+      req.user?.sid ??
+      req.user?.id ??
+      ipKeyGenerator(req.ip ?? 'unknown'),
     message: { error: 'Too many requests' },
     standardHeaders: true,
     legacyHeaders: false,
+    handler: rateLimitRefusal,
   });
 
-const registerLimiter = sessionLimiter(30);
-// Outer bound on verify/resend per session; the encryption service caps attempts per code (5),
-// the resend cooldown and codes per session and member on its own.
-const verificationLimiter = sessionLimiter(20);
+/** 30 registrations a minute per workspace login. */
+const transitRegisterLimiter = workspaceLoginLimiter(30);
+// Outer bound on verify/resend per workspace login; the encryption service caps attempts per code
+// (5), the resend cooldown and codes per session and member on its own.
+const verificationLimiter = workspaceLoginLimiter(20);
 
 const badPublicKey = () => new ContractError(400, { error: 'Bad request', message: 'publicKey must be a base64 P-256 point' });
 const badChallenge = () => new ContractError(400, { error: 'Bad request', message: 'challengeId and sealedCode are required' });
@@ -54,14 +67,18 @@ const challengeIdOf = (value: unknown): string | null => (typeof value === 'stri
 type TransitInput = CookieRequest & { user: AuthenticatedUser | undefined; ip: string | undefined };
 
 /**
- * The caller's access token (the workspace token cookie the login read, workspace from
- * `x-workspace-id` else the last workspace cookie) and device, for the encryption service, which
- * reads the session, member and email from the token. Refuses without a session.
+ * The caller's access token, picked as the login picked it (`authenticateSession`): a session-JWT
+ * Bearer (the SDK API), else the workspace token cookie (workspace from `x-workspace-id`, else the
+ * last workspace cookie). The encryption service reads the session, workspace login, member and
+ * email from it. Refuses without a session.
  */
 function transitCaller(input: TransitInput): { authToken: string; device: TransitKeyDevice } {
+  const authorization = input.headers.authorization;
+  const header = typeof authorization === 'string' ? bearerToken({ headers: { authorization } } as Parameters<typeof bearerToken>[0]) : undefined;
+  const bearer = header && isSessionJwt(header) ? header : undefined;
   const workspaceHeader = input.headers['x-workspace-id'];
   const workspaceId = (typeof workspaceHeader === 'string' ? workspaceHeader : undefined) || input.cookies?.[LAST_WORKSPACE_COOKIE];
-  const authToken = workspaceId ? input.cookies?.[workspaceTokenCookieName(workspaceId)] : undefined;
+  const authToken = bearer ?? (workspaceId ? input.cookies?.[workspaceTokenCookieName(workspaceId)] : undefined);
   if (!input.user?.sid || !authToken) throw new ContractError(401, { error: 'Unauthorized' });
   const userAgent = input.headers['user-agent'];
   return { authToken, device: { platform: resolveDevicePlatform(input), userAgent, ip: input.ip } };
@@ -113,16 +130,16 @@ export const transitServerKeys = controller(api.transit.serverKeys, async (input
 });
 
 /**
- * POST /transit/register: the client's P-256 public key with its proof of possession. The
- * encryption service binds it to the auth session when the proof is valid and it is already the
- * session's key, or when the device is not web or desktop; otherwise it emails a code
- * (TRANSIT_KEY_OTP_MODE=enforce), sealed to the egress proxy so it is never readable here, and the
- * client answers with /register/verify.
+ * POST /transit/register: the client's P-256 public key with its proof of possession, for the
+ * workspace login (the JWT `wsa`). The encryption service binds it to that login when the proof is
+ * valid and it is already the login's key, or when the device is not web or desktop; otherwise it
+ * emails a code (TRANSIT_KEY_OTP_MODE=enforce), sealed to the egress proxy so it is never readable
+ * here, and the client answers with /register/verify. Each workspace's key is verified on its own.
  */
 export const transitRegister = controller(
   api.transit.register,
   // A body that is not an object has no publicKey: the same answer as a bad one.
-  { rateLimit: registerLimiter, invalidRequest: badPublicKey },
+  { rateLimit: transitRegisterLimiter, invalidRequest: badPublicKey },
   async (input) => {
     const ctx = transitCaller(input);
     const { publicKey, pop: rawPop } = input.body;
@@ -161,7 +178,7 @@ export const transitRegister = controller(
 
 /**
  * POST /transit/register/verify: the emailed code, sealed by the client with the key being
- * verified (only that key's holder can make it). On success the key is bound to the session and
+ * verified (only that key's holder can make it). On success the key is bound to the workspace login and
  * the server keys come back.
  */
 export const transitRegisterVerify = controller(

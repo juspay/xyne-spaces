@@ -1,3 +1,16 @@
+import { z } from "zod";
+import { currentPasskeyAccount } from "./identity";
+import { checkCitations, checkedAnswers, LiveDeltaChunks, TransitAnswer, TransitReader, transitHeaders } from "./transit";
+import {
+  connectionSignatureHeaders,
+  deviceClient,
+  runSignatureHeaders,
+  spacesVouch,
+  toolSignature,
+  type ConnectionDelegation,
+  type ConnectionFeature,
+  type ConnectionOwner,
+} from "./device";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, GatewayServiceRow, GatewayServiceRequest, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
@@ -330,13 +343,6 @@ export async function deleteServer(id: string): Promise<void> {
   );
 }
 
-export async function approveCliLogin(userCode: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/cli/auth/approve`,
-    { method: "POST", body: JSON.stringify({ userCode }) },
-  );
-}
-
 export async function listConnections(userId: string): Promise<UserConnection[]> {
   const data = await request<{ success: boolean; data: UserConnection[] }>(
     `${AUTH_API_URL}/api/v1/users/${userId}/connections`,
@@ -344,6 +350,10 @@ export async function listConnections(userId: string): Promise<UserConnection[]>
   return data.data;
 }
 
+/**
+ * Create (or replace) a connection, then sync its tools into the catalog (syncConnectionTools:
+ * silent, best-effort, not awaited).
+ */
 export async function createConnection(
   userId: string,
   payload: { mcpServerId: string; credentials: Record<string, string> },
@@ -352,7 +362,55 @@ export async function createConnection(
     `${AUTH_API_URL}/api/v1/users/${userId}/connections`,
     { method: "POST", body: JSON.stringify(payload) },
   );
+  void syncConnectionTools(userId, data.data.id, data.data.mcpServer.type);
   return data.data;
+}
+
+/**
+ * After a connection is created or reconnected: list its tools through the data plane, which
+ * records them in the tool catalog (the agent-config tool picker reads it). Signed by this
+ * browser (a `connection` signature, owner "user", action "list") without asking for the
+ * passkey: when it isn't approved, or anything fails, this does nothing (a run's own listing
+ * fills the catalog too).
+ */
+export async function syncConnectionTools(userId: string, connectionId: string, serverType: string): Promise<void> {
+  try {
+    const headers = await connectionHeaders(userId, { server: serverType, owner: "user", action: "list" });
+    await request<{ success: boolean }>(
+      `${AUTH_API_URL}/api/v1/users/${userId}/connections/${connectionId}/tools`,
+      { method: "POST", headers, body: JSON.stringify({}) },
+    );
+  } catch {
+    // Best-effort.
+  }
+}
+
+const oauthReturnsSynced = new Set<string>();
+
+/**
+ * When this page is an OAuth connect landing back (`?<type>_connected=true`), sync that
+ * connection's tools (syncConnectionTools). Reads the URL right away, so call it before the
+ * page clears the callback params; once per landing.
+ */
+export async function syncConnectionToolsAfterOAuthReturn(userId: string): Promise<void> {
+  const params = new URLSearchParams(window.location.search);
+  const serverTypes = [...params.keys()]
+    .filter((key) => key.endsWith("_connected") && params.get(key) === "true")
+    .map((key) => key.slice(0, -"_connected".length))
+    .filter((type) => type !== "" && !oauthReturnsSynced.has(`${userId}|${type}|${window.location.search}`));
+  if (!userId || serverTypes.length === 0) return;
+  for (const type of serverTypes) oauthReturnsSynced.add(`${userId}|${type}|${window.location.search}`);
+  try {
+    const connections = await listConnections(userId);
+    await Promise.all(
+      serverTypes.map((type) => {
+        const connection = connections.find((c) => c.mcpServer.type === type);
+        return connection ? syncConnectionTools(userId, connection.id, type) : undefined;
+      }),
+    );
+  } catch {
+    // Best-effort.
+  }
 }
 
 export async function deleteConnection(userId: string, id: string): Promise<void> {
@@ -391,12 +449,22 @@ export async function getSystemHealth(): Promise<SystemHealth> {
 
 // ── Connections ─────────────────────────────────────────────────────
 
+/**
+ * Live check of one of the user's connections, signed by this browser's device (a `connection`
+ * signature, owner "user", action "health", in `x-claw-device-signature`): the data plane opens
+ * the credential only for it. `approve` (a click) asks for the passkey first when this browser
+ * isn't approved; without it, an unapproved browser rejects with HttpError "device-not-approved".
+ */
 export async function checkConnectionHealth(
   userId: string,
   connectionId: string,
+  serverType: string,
+  opts: { approve?: boolean } = {},
 ): Promise<HealthResult> {
+  const headers = await connectionHeaders(userId, { server: serverType, owner: "user", action: "health" }, opts.approve);
   const data = await request<{ success: boolean; data: HealthResult }>(
     `${AUTH_API_URL}/api/v1/users/${userId}/connections/${connectionId}/health`,
+    { headers },
   );
   return data.data;
 }
@@ -1792,36 +1860,23 @@ export async function connectLinkedInRapidApi(
   );
 }
 
-export async function createAgentApp(slug: string): Promise<void> {
-  const userToken = getGoogleToken();
+/**
+ * Add the agent to the current Spaces workspace and approve its permissions.
+ * Needs a Spaces workspace admin; the error text says so otherwise.
+ */
+export async function registerAgentInSpaces(slug: string): Promise<void> {
   await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${slug}/create-app`,
-    { method: "POST", body: JSON.stringify({ userToken }) },
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/register-in-spaces`,
+    { method: "POST" },
   );
 }
 
-export async function installAgentApp(slug: string): Promise<void> {
-  const userToken = getGoogleToken();
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${slug}/install-app`,
-    { method: "POST", body: JSON.stringify({ userToken }) },
+/** Ids of the Claw agents added to the current Spaces workspace. */
+export async function listSpacesRegistrations(): Promise<string[]> {
+  const data = await request<{ success: boolean; data?: { agentIds?: string[] } }>(
+    `${AUTH_API_URL}/api/v1/agents/spaces-registrations`,
   );
-}
-
-export async function configureAgentWebhook(slug: string): Promise<void> {
-  const userToken = getGoogleToken();
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${slug}/configure-webhook`,
-    { method: "POST", body: JSON.stringify({ userToken }) },
-  );
-}
-
-export async function grantAgentPermissions(slug: string): Promise<void> {
-  const userToken = getGoogleToken();
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${slug}/grant-permissions`,
-    { method: "POST", body: JSON.stringify({ userToken }) },
-  );
+  return data.data?.agentIds ?? [];
 }
 
 export async function uploadAgentPicture(slug: string, file: File): Promise<{ pictureUrl?: string }> {
@@ -2110,23 +2165,6 @@ export interface OrgDetail {
   members: OrgMemberRow[];
 }
 
-export interface ServiceAccessToken {
-  id: string;
-  name: string | null;
-  prefix: string;
-  userId: string;
-  scopes?: string[];
-  lastUsedAt: string | null;
-  expiresAt: string | null;
-  revokedAt: string | null;
-  createdAt: string;
-}
-
-export interface MintedServiceAccessToken extends ServiceAccessToken {
-  /** Returned only by the mint endpoint. It cannot be retrieved later. */
-  token: string;
-}
-
 export interface ConnectedSurface {
   id: string;
   orgId: string;
@@ -2282,44 +2320,6 @@ export async function removeOrgMember(
   targetUserId: string,
 ): Promise<void> {
   await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}`, {
-    method: "DELETE",
-    headers: { "x-user-id": userId },
-  });
-}
-
-export async function listOrgServiceTokens(
-  userId: string,
-  orgId: string,
-): Promise<ServiceAccessToken[]> {
-  const data = await request<{ success: boolean; data: ServiceAccessToken[] }>(
-    `${AUTH_API_URL}/api/v1/organizations/${orgId}/service-tokens`,
-    { headers: { "x-user-id": userId } },
-  );
-  return data.data;
-}
-
-export async function mintOrgServiceToken(
-  userId: string,
-  orgId: string,
-  input: { name: string; userId: string; expiresAt?: string | null; allowedAgentSlugs: string[]; allowChannelPost?: boolean },
-): Promise<MintedServiceAccessToken> {
-  const data = await request<{ success: boolean; data: MintedServiceAccessToken }>(
-    `${AUTH_API_URL}/api/v1/organizations/${orgId}/service-tokens`,
-    {
-      method: "POST",
-      headers: { "x-user-id": userId },
-      body: JSON.stringify(input),
-    },
-  );
-  return data.data;
-}
-
-export async function revokeOrgServiceToken(
-  userId: string,
-  orgId: string,
-  tokenId: string,
-): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/service-tokens/${tokenId}`, {
     method: "DELETE",
     headers: { "x-user-id": userId },
   });
@@ -2846,9 +2846,15 @@ export async function checkAgentMcpConnectionHealth(
   mcpServerType: string,
   instanceSlug = "default",
 ): Promise<HealthResult> {
+  // From a click: signed by this browser (owner agent:<slug>:<instance>), approving it first if needed.
+  const signature = await connectionHeaders(
+    requesterId,
+    { server: mcpServerType, owner: `agent:${slug}:${instanceSlug}`, action: "health" },
+    true,
+  );
   const data = await request<{ success: boolean; data: HealthResult }>(
     `${AUTH_API_URL}/api/v1/agents/${slug}/mcp/connections/${encodeURIComponent(mcpServerType)}/${encodeURIComponent(instanceSlug)}/health`,
-    { headers: { "x-user-id": requesterId } },
+    { headers: { "x-user-id": requesterId, ...signature } },
   );
   return data.data;
 }
@@ -2904,7 +2910,37 @@ export async function upsertAgentMcpConnection(
       }),
     },
   );
+  void syncAgentMcpConnectionTools(slug, requesterId, data.data.mcpServerType, data.data.slug);
   return data.data;
+}
+
+/**
+ * syncConnectionTools for an agent-pinned connection (owner `agent:<slug>:<instance>`), after it
+ * is created or its credentials replaced. Silent and best-effort the same way.
+ */
+export async function syncAgentMcpConnectionTools(
+  slug: string,
+  requesterId: string,
+  mcpServerType: string,
+  instanceSlug: string,
+): Promise<void> {
+  try {
+    const signature = await connectionHeaders(requesterId, {
+      server: mcpServerType,
+      owner: `agent:${slug}:${instanceSlug}`,
+      action: "list",
+    });
+    await request<{ success: boolean }>(
+      `${AUTH_API_URL}/api/v1/agents/${slug}/mcp/connections/${encodeURIComponent(mcpServerType)}/${encodeURIComponent(instanceSlug)}/tools`,
+      {
+        method: "POST",
+        headers: { "x-user-id": requesterId, "Content-Type": "application/json", ...signature },
+        body: JSON.stringify({}),
+      },
+    );
+  } catch {
+    // Best-effort.
+  }
 }
 
 export async function deleteAgentMcpConnection(
@@ -3463,6 +3499,8 @@ export interface PendingAction {
   params: Record<string, unknown>;
   userId: string;
   signature: string;
+  /** Set when a subagent's own connection queued the write (signed into the action). */
+  subagentId?: string;
 }
 
 export interface ChatReply {
@@ -3515,6 +3553,94 @@ export async function listChatLitellmModels(
     pinProvider?: string | null;
   };
   return { models: data.data ?? [], defaultModel: data.defaultModel ?? null, pinProvider: data.pinProvider ?? null };
+}
+
+const devices = deviceClient(`${AUTH_API_URL}/api/v1/devices`, spacesVouch(BACKEND_URL));
+
+/** A chat stream's `text` / `reasoning` event: its delta (`ENC:s1` on a transit run). */
+const StreamDelta = z.object({ delta: z.string(), partId: z.string().optional() });
+/** A chat stream's `done` reply, its answer; a run without transit has no citation tokens. */
+const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
+
+/**
+ * The user's approval for a run (lib/device.ts): this browser's device signs the conversation and
+ * the key the reply is encrypted to. The first time, and every 7 days, that asks for the user's
+ * passkey (sending is the user action WebAuthn needs). Required: rejects when this browser can't
+ * be approved, and the message isn't sent.
+ */
+async function runApprovalHeaders(userId: string, conversationId: string, transitKey: string | undefined): Promise<Record<string, string>> {
+  await devices.ensure({ name: userId });
+  return runSignatureHeaders(conversationId, transitKey);
+}
+
+export type { DeviceList } from "./device";
+
+/** The `x-claw-device-signature` header for a connection check; `approve` (a click) approves this browser first. */
+async function connectionHeaders(
+  userId: string,
+  connection: { server: string; owner: ConnectionOwner; action: "list" | "health" },
+  approve = false,
+): Promise<Record<string, string>> {
+  if (approve) await devices.ensure(currentPasskeyAccount(userId));
+  return connectionSignatureHeaders(connection);
+}
+
+export type { ConnectionDelegation, ConnectionFeature };
+
+/** Where the user lets their connections be used without a browser (WhatsApp, Gmail inbox, apps…). */
+export const listConnectionDelegations = devices.connectionDelegations;
+
+/**
+ * Allow `feature` to use the user's `server` connection (signed by this browser; asks for the
+ * passkey when it isn't approved, so call from a click), or stop it (unsigned).
+ */
+export async function setConnectionDelegation(
+  userId: string,
+  grant: { server: string; feature: ConnectionFeature },
+  allowed: boolean,
+): Promise<void> {
+  if (allowed) await devices.delegateConnection(currentPasskeyAccount(userId), grant);
+  else await devices.revokeConnectionDelegation(grant);
+}
+
+/** Plain copy for claw-auth's proof refusals (by exact reason code), else the reason itself. */
+export function proofErrorText(reason: string): string {
+  switch (reason.trim()) {
+    case "device-signature-required":
+    case "device-not-approved":
+      return "Approve in Spaces from a browser you've approved.";
+    case "delegation-missing":
+      return "Allow this connection on WhatsApp in its settings.";
+    default:
+      return reason;
+  }
+}
+
+/** Settings → Devices: the user's passkeys, approved browsers and delegations. */
+export const listDevices = devices.list;
+export const revokeDevice = devices.revoke;
+/** Approve this browser with the user's passkey (registers one the first time). From a click. */
+export async function approveThisBrowser(userId: string): Promise<void> {
+  await devices.ensure(currentPasskeyAccount(userId), { recheck: true });
+}
+
+/**
+ * Let `job` run while the user is away: this browser's device signs a delegation for exactly its
+ * agent, task and context (lib/device.ts; asks for the passkey when the browser isn't approved).
+ * The data plane runs each fire only if they still match, so editing the task needs a new one.
+ */
+export async function approveScheduledJob(userId: string, agentId: string, job: ScheduledJob): Promise<void> {
+  const context = job.context?.trim();
+  await devices.delegate(
+    currentPasskeyAccount(userId),
+    { agentId, jobId: job.id, task: job.task.trim(), ...(context ? { context } : {}), ...(job.label ? { label: job.label } : {}) },
+  );
+}
+
+/** The scheduled jobs this user has approved (their delegations at the data plane). */
+export async function approvedScheduledJobIds(): Promise<Set<string>> {
+  const list = await devices.list();
+  return new Set(list.delegations.map((d) => d.job));
 }
 
 export async function sendChatMessage(
@@ -3589,13 +3715,24 @@ export async function sendChatMessage(
         : signal;
   const isEditUserMessage = signalOrIsEditUserMessage === true;
 
+  // Transit (lib/transit.ts): this browser's key asks for a reply only it can read; a run
+  // without transit comes back as before.
+  const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, { "x-user-id": userId });
+  const transitHeader = await transitHeaders();
+  // A new chat names its conversation here, so the device can sign the run for it.
+  const chatId = conversationId ?? `chat-${crypto.randomUUID()}`;
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json", "x-user-id": userId },
+    headers: {
+      "Content-Type": "application/json",
+      "x-user-id": userId,
+      ...transitHeader,
+      ...(await runApprovalHeaders(userId, chatId, transitHeader["x-claw-transit-key"])),
+    },
     body: JSON.stringify({
       message,
-      conversationId,
+      conversationId: chatId,
       userId,
       ...(attachmentIds?.length ? { attachmentIds } : {}),
       ...(attachedContext?.length ? { attachedContext } : {}),
@@ -3628,12 +3765,14 @@ export async function sendChatMessage(
 
   const decoder = new TextDecoder();
   let buffer = "";
-  let convId = conversationId ?? "";
+  let convId = chatId;
   let reply: ChatReply | null = null;
   let currentEvent = "";
   let dataLines: string[] = [];
+  // This turn's tool cards, opened: the citation check reads their results.
+  const openedInvocations: ToolInvocation[] = [];
 
-  function processEvent() {
+  async function processEvent() {
     if (!currentEvent || dataLines.length === 0) { currentEvent = ""; dataLines = []; return; }
     const dataStr = dataLines.join("\n");
     dataLines = [];
@@ -3647,11 +3786,15 @@ export async function sendChatMessage(
       } else if (currentEvent === "progress" && data.toolLabel && cb.onProgress) {
         cb.onProgress(data.toolLabel);
       } else if (currentEvent === "tool" && data.toolInvocation && cb.onInvocation) {
-        cb.onInvocation(data.toolInvocation as ToolInvocation);
-      } else if (currentEvent === "reasoning" && typeof data.delta === "string" && cb.onReasoningDelta) {
-        cb.onReasoningDelta(data.delta);
-      } else if (currentEvent === "text" && typeof data.delta === "string" && cb.onTextDelta) {
-        cb.onTextDelta(data.delta);
+        const inv = await transit.openMarkers(convId, data.toolInvocation as ToolInvocation);
+        openedInvocations.push(inv);
+        cb.onInvocation(inv);
+      } else if (currentEvent === "reasoning" && cb.onReasoningDelta) {
+        const d = StreamDelta.safeParse(data).data;
+        if (d) cb.onReasoningDelta(await transit.text(d.delta, d.partId, "reasoning"));
+      } else if (currentEvent === "text" && cb.onTextDelta) {
+        const d = StreamDelta.safeParse(data).data;
+        if (d) cb.onTextDelta(await transit.text(d.delta, d.partId, "text"));
       } else if (currentEvent === "attachment" && data.attachment && cb.onAttachment) {
         cb.onAttachment(data.attachment as StreamedAttachment);
       } else if (currentEvent === "plan" && Array.isArray(data.todos) && cb.onPlan) {
@@ -3664,9 +3807,13 @@ export async function sendChatMessage(
           ...(data.conversationId ? { conversationId: String(data.conversationId) } : {}),
         });
       } else if (currentEvent === "done") {
-        reply = data;
+        const opened = await transit.openMarkers(convId, data as ChatReply);
+        const answer = DoneAnswer.safeParse(opened).data;
+        reply = answer ? { ...opened, content: checkCitations(answer.content, openedInvocations, answer.citationTokens) } : opened;
       }
-    } catch {}
+    } catch (err) {
+      if (currentEvent !== "" && String(err).includes("transit")) console.warn(`[transit] ${currentEvent}: ${String(err)}`);
+    }
     currentEvent = "";
   }
 
@@ -3680,8 +3827,8 @@ export async function sendChatMessage(
 
     for (const line of lines) {
       if (line === "") {
-        // Blank line = end of SSE event
-        processEvent();
+        // Blank line = end of SSE event (awaited: a decrypted delta keeps its place)
+        await processEvent();
       } else if (line.startsWith("event: ")) {
         currentEvent = line.slice(7).trim();
       } else if (line.startsWith("data: ")) {
@@ -3693,7 +3840,7 @@ export async function sendChatMessage(
     }
   }
   // Process any remaining event
-  processEvent();
+  await processEvent();
 
   if (!reply) throw new Error("No reply received");
 
@@ -3766,15 +3913,33 @@ export async function approveChatAction(
   slug: string,
   userId: string,
   pendingAction: PendingAction,
+  conversationId?: string,
 ): Promise<string> {
+  // Approving runs the tool: this browser signs exactly that call (tool, canonical args,
+  // conversation, agent, subagent), asking for the passkey first when it isn't approved. The
+  // data plane runs the write only with it.
+  await devices.ensure(currentPasskeyAccount(userId));
+  const deviceSignature = await toolSignature({
+    server: pendingAction.serverType,
+    tool: pendingAction.tool,
+    params: pendingAction.params,
+    conversation: conversationId,
+    agent: slug,
+    subagent: pendingAction.subagentId,
+  });
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat/approve-action`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json", "x-user-id": userId },
-    body: JSON.stringify({ pendingAction, userId }),
+    body: JSON.stringify({
+      pendingAction,
+      userId,
+      deviceSignature,
+      ...(conversationId ? { conversationId } : {}),
+    }),
   });
   const json = (await res.json()) as { success: boolean; data?: { content: string }; error?: string };
-  if (!res.ok || !json.success) throw new Error(json.error ?? `Approve failed: HTTP ${res.status}`);
+  if (!res.ok || !json.success) throw new Error(json.error ? proofErrorText(json.error) : `Approve failed: HTTP ${res.status}`);
   return json.data?.content ?? "";
 }
 
@@ -3821,13 +3986,15 @@ export async function pollChatMessages(
   allRuns = false,
   scope?: ChatReadScope,
 ): Promise<ChatHistory> {
-  const data = await request<{
+  const fetched = await request<{
     success: boolean;
     data: ChatMsg[];
     invocationsByMsgId?: Record<string, ToolInvocation[]>;
+    citationTokensByMsgId?: Record<string, string[]>;
   }>(
     `${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat/${conversationId}/messages${chatReadQuery(allRuns, scope)}`,
   );
+  const data = await openTransitHistory(slug, conversationId, fetched);
   const invocationsByMsgId = new Map<string, ToolInvocation[]>();
   if (data.invocationsByMsgId) {
     for (const [msgId, invs] of Object.entries(data.invocationsByMsgId)) {
@@ -3850,6 +4017,24 @@ export async function pollChatMessages(
     return raw && raw.length > 0 ? { ...m, contextItems: raw } : m;
   });
   return { messages, invocationsByMsgId, reasoningByMsgId };
+}
+
+/**
+ * Transit runs (lib/transit.ts) store answers and tool cards as markers: open them for this
+ * browser, then check each answer's citations as the runtime does on plain text. History
+ * without markers is returned as it came.
+ */
+async function openTransitHistory<
+  T extends { data: ChatMsg[]; invocationsByMsgId?: Record<string, ToolInvocation[]>; citationTokensByMsgId?: Record<string, string[]> },
+>(slug: string, conversationId: string, history: T): Promise<T> {
+  if (!JSON.stringify(history).includes("⟦ref:")) return history;
+  const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {});
+  const opened = await transit.openMarkers(conversationId, history).catch((err: unknown) => {
+    console.warn(`[transit] history not opened: ${String(err)}`);
+    return history;
+  });
+  const answers = checkedAnswers(opened);
+  return { ...opened, data: opened.data.map((m) => (answers.has(m.id) ? { ...m, content: answers.get(m.id)! } : m)) };
 }
 
 export interface LiveStreamCallbacks {
@@ -3904,6 +4089,46 @@ export function subscribeLiveConversation(
     let buffer = "";
     let currentEvent = "";
     let dataLines: string[] = [];
+    // Transit runs (lib/transit.ts): envelopes are decrypted and cards opened in order. Only a
+    // tab of the browser that started the run holds its key; elsewhere the answer arrives on
+    // reload, opened from history.
+    const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, { "x-user-id": userId });
+    let queue: Promise<void> = Promise.resolve();
+    const opened = <T,>(v: T): Promise<T> => transit.openMarkers(conversationId, v).catch(() => v);
+
+    const handle = async (evt: string, data: Record<string, unknown>) => {
+      switch (evt) {
+        case "snapshot":
+          callbacks.onSnapshot?.({
+            invocationsByMsgId: await opened((data["invocationsByMsgId"] as Record<string, ToolInvocation[]>) ?? {}),
+            inProgress: await opened((data["inProgress"] as ToolInvocation[]) ?? []),
+            ...(data["partial"] ? { partial: data["partial"] as { msgId: string; content: string; reasoning: string } } : {}),
+          });
+          break;
+        case "label":
+          if (typeof data["toolLabel"] === "string") callbacks.onLabel?.(data["toolLabel"]);
+          break;
+        case "invocation":
+          if (data["toolInvocation"]) callbacks.onInvocation?.(await opened(data["toolInvocation"] as ToolInvocation));
+          break;
+        case "delta": {
+          for (const c of LiveDeltaChunks.safeParse(data).data?.chunks ?? []) {
+            if (!c.delta?.startsWith("ENC:s1|")) continue;
+            const kind = c.type === "reasoning" ? "reasoning" : "text";
+            const text = await transit.text(c.delta, c.partId, kind).catch(() => "");
+            if (text) (kind === "text" ? callbacks.onTextDelta : callbacks.onReasoningDelta)?.(text);
+          }
+          if (typeof data["textDelta"] === "string" && data["textDelta"]) callbacks.onTextDelta?.(data["textDelta"] as string);
+          if (typeof data["reasoningDelta"] === "string" && data["reasoningDelta"]) callbacks.onReasoningDelta?.(data["reasoningDelta"] as string);
+          break;
+        }
+        case "done":
+          callbacks.onDone?.(typeof data["status"] === "string" ? (data["status"] as string) : "completed");
+          break;
+        default:
+          break;
+      }
+    };
 
     const flush = () => {
       if (!currentEvent || dataLines.length === 0) {
@@ -3921,30 +4146,7 @@ export function subscribeLiveConversation(
       } catch {
         return;
       }
-      switch (evt) {
-        case "snapshot":
-          callbacks.onSnapshot?.({
-            invocationsByMsgId: (data["invocationsByMsgId"] as Record<string, ToolInvocation[]>) ?? {},
-            inProgress: (data["inProgress"] as ToolInvocation[]) ?? [],
-            ...(data["partial"] ? { partial: data["partial"] as { msgId: string; content: string; reasoning: string } } : {}),
-          });
-          break;
-        case "label":
-          if (typeof data["toolLabel"] === "string") callbacks.onLabel?.(data["toolLabel"]);
-          break;
-        case "invocation":
-          if (data["toolInvocation"]) callbacks.onInvocation?.(data["toolInvocation"] as ToolInvocation);
-          break;
-        case "delta":
-          if (typeof data["textDelta"] === "string" && data["textDelta"]) callbacks.onTextDelta?.(data["textDelta"] as string);
-          if (typeof data["reasoningDelta"] === "string" && data["reasoningDelta"]) callbacks.onReasoningDelta?.(data["reasoningDelta"] as string);
-          break;
-        case "done":
-          callbacks.onDone?.(typeof data["status"] === "string" ? (data["status"] as string) : "completed");
-          break;
-        default:
-          break;
-      }
+      queue = queue.then(() => handle(evt, data)).catch(() => {});
     };
 
     try {

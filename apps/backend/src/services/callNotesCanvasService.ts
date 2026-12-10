@@ -1,20 +1,24 @@
-import type { Call, Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { CanvasRole } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
 import { db } from '@/database/client';
 import { resolveCanvasConnectId } from '@/database/connectGroup';
 import { repositories } from '@/database/repositories';
 import { canvasAuthService } from '@/services/canvasAuthService';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
-import { readFromYSweet } from '@/utils/ysweetUtils.js';
+import { keyNewCanvas, readCanvasContent } from '@/utils/canvasContentWriter.js';
+import type { CanvasRef } from '@/services/encryption';
 import { logger } from '@/utils/logger';
+import type { DbCall } from '@/database/db';
 
 const NOTES_CANVAS_KEY = 'notesCanvasId';
 // Keeps a long-running series' notes from crowding out the transcript in the summary prompt.
 const MAX_NOTES_CONTEXT_CHARS = 20_000;
 
-type NotesCall = Pick<Call, 'id' | 'recurringSeriesId'>;
+type NotesCall = Pick<DbCall, 'id' | 'recurringSeriesId'>;
 
 function toMetadataObject(metadata: Prisma.JsonValue | null | undefined): Record<string, unknown> {
   return metadata && typeof metadata === 'object' && !Array.isArray(metadata)
@@ -42,7 +46,7 @@ class CallNotesCanvasService {
   }
 
   async getOrCreate(
-    call: NotesCall & Pick<Call, 'externalId' | 'workspaceId' | 'channelId' | 'title'>,
+    call: NotesCall & Pick<DbCall, 'externalId' | 'workspaceId' | 'channelId' | 'title'>,
     userId: string,
   ): Promise<string> {
     // Serialize get-or-create so participants opening Notes at the same time share one canvas.
@@ -59,8 +63,18 @@ class CallNotesCanvasService {
         canvasId = existing;
       } else {
         canvasId = uuidv4();
+        // The call title is sealed: "Notes: <title>" is composed, "Call Notes" when there is none.
+        const title = call.title
+          ? await composeSafe(
+              {
+                template: joinTextTemplate,
+                inputs: { parts: ['Notes: ', { sealed: call.title }] },
+              },
+              { workspaceId: call.workspaceId },
+            )
+          : null;
         await canvasAuthService.createCanvasForUser(canvasId, userId, {
-          title: call.title ? `Notes: ${call.title}` : 'Call Notes',
+          title: title && !title.unchanged ? title.value : 'Call Notes',
           metadata: {
             source: 'call_notes',
             callId: call.externalId,
@@ -68,6 +82,8 @@ class CallNotesCanvasService {
             ...(call.recurringSeriesId && { recurringSeriesId: call.recurringSeriesId }),
           },
         });
+        // keyed now, so the first open needs no migration; if this fails, the first editor's open migrates it.
+        await keyNewCanvas(canvasId, { emptyRow: true });
 
         const nextMetadata = { ...metadata, [NOTES_CANVAS_KEY]: canvasId };
         if (call.recurringSeriesId) {
@@ -101,21 +117,37 @@ class CallNotesCanvasService {
     return canvasId;
   }
 
-  /** Notes canvas content as Markdown for the summary prompt, or null when there is none. */
-  async getNotesMarkdown(call: NotesCall & Pick<Call, 'externalId' | 'createdByUserId'>): Promise<string | null> {
+  /**
+   * Notes canvas content for the summary prompt: Markdown, or for a keyed canvas a ref the egress
+   * proxy fills in (same tail cut). null when there is none.
+ */
+  async getNotesMarkdown(
+    call: NotesCall & Pick<DbCall, 'externalId' | 'createdByUserId'>,
+  ): Promise<{ markdown: string } | { ref: CanvasRef } | null> {
     try {
       const canvasId = await this.resolveNotesCanvasId(call);
       if (!canvasId) return null;
 
-      const blocks = await readFromYSweet(canvasId, call.createdByUserId);
+      const canvas = await db.canvas.findUnique({
+        where: { id: canvasId },
+        select: { id: true, workspaceId: true, content: true, isCollaborative: true },
+      });
+      if (!canvas) return null;
+      const content = await readCanvasContent(canvas);
+      if (content.encrypted) {
+        return {
+          ref: { canvasId, workspaceId: canvas.workspaceId, content: content.blob, maxChars: MAX_NOTES_CONTEXT_CHARS, keep: 'tail', encode: 'json' },
+        };
+      }
+      const blocks = content.blocks;
       if (blocks.length === 0) return null;
 
       const markdown = (await convertBlockNoteToMarkdown(blocks)).trim();
-      if (markdown.length <= MAX_NOTES_CONTEXT_CHARS) return markdown || null;
+      if (markdown.length <= MAX_NOTES_CONTEXT_CHARS) return markdown ? { markdown } : null;
 
       // Series notes accumulate over time; keep the most recent part, starting at a line boundary.
       const tail = markdown.slice(-MAX_NOTES_CONTEXT_CHARS);
-      return tail.slice(tail.indexOf('\n') + 1);
+      return { markdown: tail.slice(tail.indexOf('\n') + 1) };
     } catch (error) {
       logger.warn(`[${call.externalId}] call_notes_context_unavailable`, {
         error: error instanceof Error ? error.message : String(error),

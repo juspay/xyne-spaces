@@ -1,6 +1,7 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { denyGuestWhere, isGuestContext } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 /**
  * Invitations ACL for Python Query Service
@@ -11,7 +12,7 @@ export class InvitationsACL extends BaseQueryACL<
   Prisma.InvitationWhereInput,
   Prisma.InvitationUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 
@@ -39,7 +40,12 @@ export class InvitationsACL extends BaseQueryACL<
   }
 
   async getMutateWhere(): Promise<Prisma.InvitationWhereInput> {
+    if (isGuestContext(this.ctx)) return denyGuestWhere('id')
     if (this.ctx.role === 'ADMIN' || this.ctx.role === 'OWNER') {
+      return { workspaceId: this.ctx.workspaceId }
+    }
+    // Org admins approve invites into the org, in whichever workspace they are logged in to.
+    if (this.ctx.orgRole === 'ADMIN' || this.ctx.orgRole === 'OWNER') {
       return { workspaceId: this.ctx.workspaceId }
     }
     return { id: { in: [] } }

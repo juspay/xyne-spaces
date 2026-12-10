@@ -1,1 +1,1 @@
-export { addCitationsTool, takeLlmCitations, peekLlmCitations, type KeyPoint } from "./tools.js";
+export { addCitationsTool, takeLlmCitations, type KeyPoint } from "./tools.js";

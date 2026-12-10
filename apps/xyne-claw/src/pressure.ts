@@ -172,11 +172,3 @@ export function startPressureMetrics(activeRuns: () => number): void {
 export function describePressure(): string {
   return `mem=${memoryPressurePct().toFixed(1)}% heap=${heapPressurePct().toFixed(1)}% (high=${MEM_HIGH_PCT} low=${MEM_LOW_PCT}) loop=${eventLoopDelayMs().toFixed(0)}ms streak=${loopHighStreak}/${LOOP_SUSTAIN_SAMPLES} (high=${LOOP_HIGH_MS} low=${LOOP_LOW_MS})`;
 }
-
-export function __resetPressureCacheForTests(): void {
-  memCachedAt = 0;
-  memCachedPct = 0;
-  loopCachedAt = 0;
-  loopCachedMs = 0;
-  loopHighStreak = 0;
-}

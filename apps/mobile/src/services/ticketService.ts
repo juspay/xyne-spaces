@@ -10,7 +10,6 @@ export interface CreateTicketRequest {
   channelId: string;
   createdBy: string;
   updatedBy: string;
-  sourceConversationId?: string;
   projectId?: string;
   priority?: TicketPriority;
   assignedTo?: string;
@@ -33,7 +32,6 @@ export const createTicket = async (payload: CreateTicketRequest): Promise<Create
     updatedBy: payload.updatedBy,
   };
 
-  if (payload.sourceConversationId) body['sourceConversationId'] = payload.sourceConversationId;
   if (payload.projectId) body['projectId'] = payload.projectId;
   if (payload.priority) body['priority'] = payload.priority;
   if (payload.assignedTo) body['assignedTo'] = payload.assignedTo;

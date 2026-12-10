@@ -1,5 +1,5 @@
 import { AccessType } from '@xyne/shared';
-import { PrismaClient, } from '@prisma/client'
+import type { Db } from '@/database/db';
 
 /**
  * True when `userId` has ADMIN access to the named resource — granted directly, or via one of the
@@ -7,7 +7,7 @@ import { PrismaClient, } from '@prisma/client'
  * direct-then-group lookup lives in one place.
  */
 export async function hasResourceAdminAccess(
-  prisma: PrismaClient,
+  prisma: Db,
   userId: string,
   resourceName: string,
 ): Promise<boolean> {
@@ -40,11 +40,11 @@ export async function hasResourceAdminAccess(
   return viaGroup !== null
 }
 
-export const hasProjectAdminAccess = (prisma: PrismaClient, userId: string): Promise<boolean> =>
+export const hasProjectAdminAccess = (prisma: Db, userId: string): Promise<boolean> =>
   hasResourceAdminAccess(prisma, userId, 'LISTPROJECTS')
 
-export const hasUserGroupsAdminAccess = (prisma: PrismaClient, userId: string): Promise<boolean> =>
+export const hasUserGroupsAdminAccess = (prisma: Db, userId: string): Promise<boolean> =>
   hasResourceAdminAccess(prisma, userId, 'USER-GROUPS')
 
-export const hasXyneAppsAdminAccess = (prisma: PrismaClient, userId: string): Promise<boolean> =>
+export const hasXyneAppsAdminAccess = (prisma: Db, userId: string): Promise<boolean> =>
   hasResourceAdminAccess(prisma, userId, 'XYNE-APPS')

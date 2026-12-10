@@ -1,16 +1,17 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import {
   getAccessibleChannelIds,
   hasGuestChannelAccess,
   isGuestContext,
 } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 export class ReactionsACL extends BaseQueryACL<
   Prisma.ReactionWhereInput,
   Prisma.ReactionUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 
@@ -52,9 +53,13 @@ export class ReactionsACL extends BaseQueryACL<
   async getMutateWhere(): Promise<Prisma.ReactionWhereInput> {
     return {
       workspaceId: this.ctx.workspaceId,
+      // For a guest, only where they can also write the count, so the two stay in step.
+      ...(isGuestContext(this.ctx) ? await this.getWhereClause() : {}),
       OR: [
         { userId: this.ctx.userId },
         { message: { senderId: this.ctx.userId } },
+        // As MessagesACL: whoever may delete a system message may clear its reactions too.
+        { message: { msgType: 'SYSTEM' } },
       ],
     }
   }
@@ -83,8 +88,9 @@ export class ReactionsACL extends BaseQueryACL<
     const channel = message?.conversation?.channel
     if (!channel) return false
     if (channel.workspaceId !== this.ctx.workspaceId) return false
+    // A guest reacts only in channels they have access to, public ones included.
+    if (isGuestContext(this.ctx)) return hasGuestChannelAccess(this.prisma, this.ctx, channel.id)
     if (channel.visibility === 'PUBLIC') return true
-    if (channel.participants.length > 0) return true
-    return hasGuestChannelAccess(this.prisma, this.ctx, channel.id)
+    return channel.participants.length > 0
   }
 }

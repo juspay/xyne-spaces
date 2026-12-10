@@ -2,16 +2,10 @@ import { logger } from './logger';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkFrontmatter from 'remark-frontmatter';
-import { load as yamlLoad, dump as yamlDump } from 'js-yaml';
+import { load as yamlLoad } from 'js-yaml';
 
-export interface TicketCreatedInfo {
-  ticketId: string;
-  xyneId: string;
-  title: string;
-  conversationId: string;
-  createdBy: string;
-  createdAt: string;
-}
+import type { TicketCreatedInfo } from '@xyne/shared';
+export type { TicketCreatedInfo };
 
 /**
  * Parse frontmatter block at document start
@@ -40,63 +34,8 @@ function parseFrontmatter(markdown: string): { data: any; end: number } | null {
   return null;
 }
 
-/**
- * Replace a ticket suggestion with a created ticket in the frontmatter
- * @param markdown - Original markdown content with suggestions in frontmatter
- * @param suggestionId - UUID of the suggestion to replace
- * @param ticketInfo - Information about the created ticket
- * @returns Updated markdown with the suggestion moved to created array
- */
-export function replaceTicketSuggestionWithCreated(
-  markdown: string,
-  suggestionId: string,
-  ticketInfo: TicketCreatedInfo
-): string {
-  const frontmatter = parseFrontmatter(markdown);
-
-  if (!frontmatter || !frontmatter.data) {
-    logger.error('No frontmatter found in markdown');
-    return markdown;
-  }
-
-  const { data, end } = frontmatter;
-
-  // Remove suggestion from suggestions array
-  const suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
-  const updatedSuggestions = suggestions.filter((s: any) => s.suggestionId !== suggestionId);
-
-  // Add to created array
-  const created = Array.isArray(data.created) ? data.created : [];
-  const updatedCreated = [
-    ...created,
-    {
-      ticketId: ticketInfo.ticketId,
-      xyneId: ticketInfo.xyneId,
-      title: ticketInfo.title,
-      conversationId: ticketInfo.conversationId,
-      createdBy: ticketInfo.createdBy,
-      createdAt: ticketInfo.createdAt,
-    },
-  ];
-
-  // Reconstruct YAML frontmatter
-  const updatedData: any = { ...data };
-  if (updatedSuggestions.length > 0) {
-    updatedData.suggestions = updatedSuggestions;
-  } else {
-    delete updatedData.suggestions;
-  }
-  if (updatedCreated.length > 0) {
-    updatedData.created = updatedCreated;
-  }
-
-  // Generate new YAML frontmatter
-  const newFrontmatter = '---\n' + yamlDump(updatedData) + '---\n';
-
-  // Replace frontmatter and keep rest of content
-  const contentAfterFrontmatter = markdown.substring(end);
-  return newFrontmatter + contentAfterFrontmatter;
-}
+// Moved to @xyne/shared (a compose template runs it on sealed message content).
+export { replaceTicketSuggestionWithCreated } from '@xyne/shared';
 
 /**
  * Parse ticket-created blocks from markdown frontmatter

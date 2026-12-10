@@ -32,6 +32,14 @@ function hasEncryptedFields(obj: unknown): boolean {
   return false;
 }
 
+/** Requests whose transit fields the route's encryption step transforms itself (encryptedRoute). */
+const transformedByRoute = new WeakSet<Request>();
+
+/** The login step leaves this request's transit fields for the route's own transform-request. */
+export function leaveBodyForRoute(req: Request): void {
+  transformedByRoute.add(req);
+}
+
 /**
  * Decrypt `ENC:v1|tk-<version>|…` fields with the keys derived for the transit public key
  * the caller's session registered. Runs after authentication: the auth middlewares call
@@ -42,6 +50,7 @@ export async function decryptRequestBodyMiddleware(
   _res: Response,
   next: NextFunction,
 ): Promise<void> {
+  if (transformedByRoute.has(req)) return next();
   await decryptRequestBody(req, next);
 }
 

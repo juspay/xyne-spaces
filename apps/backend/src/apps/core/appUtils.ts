@@ -1,13 +1,13 @@
 import { isInstallWebhookHostAllowed } from './appUrlResolver';
 import { repositories } from '@/database/repositories';
-import { AuthProvider, UserType, OrgRole } from '@xyne/shared';
+import { AuthProvider, UserType } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { encrypt, decrypt } from '@/services/encryptionService';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { isValidUrl } from '@/utils/urlUtils';
 import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findOrCreateAppBotOrgMember } from '@/bypassAcl/workspace/utils';
 import { claimAppSigningSecret } from '@/bypassAcl/appServices';
 import { syncInstalledCommandsTx } from '@/bypassAcl/transactions/appUtils';
 import { isSpacesAppClawAgent } from '@/services/clawAgentService';
@@ -88,14 +88,7 @@ export async function installApp(appId: string, workspaceId: string) {
 
     // Reuse an existing orgMember/app-user if present (idempotent — survives prior manual cleanup).
     // Resolves the app's own bot membership, not the installer's.
-    const orgMember = await withWorkspaceScope(async () => {
-      const existing = await db.orgMember.findUnique({ where: { email }, select: { memberId: true } });
-      if (existing) return existing;
-      return db.orgMember.create({
-        data: { email, orgId: workspace.orgId, role: OrgRole.MEMBER },
-        select: { memberId: true },
-      });
-    });
+    const orgMember = await findOrCreateAppBotOrgMember(email, workspace.orgId);
     let appUser = await repositories.users.findByEmail(email, workspaceId);
     if (!appUser) {
       // AGENT vs APP is set once at creation; a failed lookup throws so the install can be retried.
@@ -144,7 +137,7 @@ export async function installApp(appId: string, workspaceId: string) {
  * @param webhookUrl - The webhook URL to configure
  * @returns The updated installed app entry
  */
-export async function configureWebhook(appId: string, webhookUrl: string, workspaceId: string) {
+export async function configureWebhook(appId: string, webhookUrl: string, workspaceId: string, userId?: string) {
   try {
     if (!isValidUrl(webhookUrl)) {
       throw new Error('Invalid webhook URL format');
@@ -158,7 +151,14 @@ export async function configureWebhook(appId: string, webhookUrl: string, worksp
       throw new Error(`[CONFIGURE-WEBHOOK] Installed app with appId ${appId} not found in workspace ${workspaceId}`);
     }
     if (!(await isInstallWebhookHostAllowed(webhookUrl, installedApp.appId))) {
-      throw new Error('[CONFIGURE-WEBHOOK] This webhook host is reserved for the app it belongs to');
+      // The creator may set the app's own webhook (apps.update), so a creator whose app has
+      // none yet (e.g. a claw agent app) sets it here instead of failing the install. No
+      // version bump: this install already gets the same URL, so it has nothing to update.
+      const app = await repositories.apps.findById(appId);
+      if (!userId || app?.createdBy !== userId || app.webhookUrl) {
+        throw new Error('[CONFIGURE-WEBHOOK] This webhook host is reserved for the app it belongs to');
+      }
+      await repositories.apps.update(appId, { webhookUrl });
     }
 
     const updatedInstalledApp = await repositories.installedApps.update(

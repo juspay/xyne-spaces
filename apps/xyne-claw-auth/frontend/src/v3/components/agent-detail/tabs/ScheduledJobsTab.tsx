@@ -15,6 +15,8 @@ import {
 import type { ScheduledJob } from "../../../../lib/types";
 import type { SpacesChannel } from "../../../../lib/api";
 import {
+  approveScheduledJob,
+  approvedScheduledJobIds,
   updateScheduledJob,
   pauseScheduledJob,
   resumeScheduledJob,
@@ -27,6 +29,18 @@ import { humanizeCron } from "../../../../lib/humanizeCron";
 interface Props {
   jobs: ScheduledJob[];
   onJobsChange: (jobs: ScheduledJob[]) => void;
+  /** The agent's id and the viewer's: a job runs while they're away only under a delegation
+   *  they sign for it in this browser (approveScheduledJob). */
+  agentId: string;
+  userId: string;
+}
+
+/** A job's delegation: whether it may run while its owner is away (undefined: not known). */
+interface Approval {
+  agentId: string;
+  userId: string;
+  approved: boolean | undefined;
+  onApproved: (jobId: string, approved: boolean) => void;
 }
 
 // ── Status badge ─────────────────────────────────────────────────────
@@ -158,10 +172,12 @@ function JobCard({
   job,
   onUpdate,
   onDelete,
+  approval,
 }: {
   job: ScheduledJob;
   onUpdate: (updated: ScheduledJob) => void;
   onDelete: (jobId: string) => void;
+  approval: Approval;
 }) {
   const Icon = job.type === "cron" ? CalendarBlankIcon : AtIcon;
   const isActive = job.status === "active";
@@ -189,6 +205,21 @@ function JobCard({
 
   const replyMode = job.replyMode ?? "thread";
 
+  const [approving, setApproving] = useState(false);
+  /** Sign this job's delegation, so it runs while its owner is away (approveScheduledJob). */
+  const approve = async (target: ScheduledJob) => {
+    setApproving(true);
+    try {
+      await approveScheduledJob(approval.userId, approval.agentId, target);
+      approval.onApproved(target.id, true);
+    } catch (err) {
+      approval.onApproved(target.id, false);
+      showSnackbar({ variant: "error", title: err instanceof Error ? `Couldn't approve the job: ${err.message}` : "Couldn't approve the job" });
+    } finally {
+      setApproving(false);
+    }
+  };
+
   const handleSaveTask = async () => {
     const next = taskDraft.trim();
     if (next.length === 0) {
@@ -206,6 +237,8 @@ function JobCard({
       const updated = await updateScheduledJob(job.id, { task: next });
       onUpdate(updated);
       setEditingTask(false);
+      // The delegation covers the task it was signed for: sign one for the new task.
+      await approve(updated);
     } catch (err) {
       onUpdate(previous);
       showSnackbar({ variant: "error", title: err instanceof Error ? err.message : "Failed to update prompt" });
@@ -439,6 +472,17 @@ function JobCard({
         </div>
         {/* Pause / resume + delete controls */}
         <div className="flex shrink-0 items-center gap-1">
+          {(isActive || isPaused) && approval.approved === false && (
+            <button
+              type="button"
+              onClick={() => void approve(job)}
+              disabled={approving}
+              title="This job runs while you're away only after you approve it on this device"
+              className="rounded-md bg-xyne-warning-bg px-2 py-1 text-[12px] font-medium text-xyne-warning-fg transition-colors hover:opacity-90 disabled:opacity-40"
+            >
+              {approving ? "Approving…" : "Approve to run"}
+            </button>
+          )}
           {isActive && (
             <button
               type="button"
@@ -706,7 +750,25 @@ function JobCard({
 
 // ── Tab ──────────────────────────────────────────────────────────────
 
-export function ScheduledJobsTab({ jobs, onJobsChange }: Props) {
+export function ScheduledJobsTab({ jobs, onJobsChange, agentId, userId }: Props) {
+  // Which jobs this user has approved; undefined until known (or when it can't be read).
+  const [approved, setApproved] = useState<Set<string> | undefined>(undefined);
+  useEffect(() => {
+    approvedScheduledJobIds().then(setApproved).catch(() => setApproved(undefined));
+  }, []);
+  const approvalFor = (job: ScheduledJob): Approval => ({
+    agentId,
+    userId,
+    approved: approved ? approved.has(job.id) : undefined,
+    onApproved: (jobId, ok) =>
+      setApproved((prev) => {
+        const next = new Set(prev ?? []);
+        if (ok) next.add(jobId);
+        else next.delete(jobId);
+        return next;
+      }),
+  });
+
   const handleUpdate = (updated: ScheduledJob) =>
     onJobsChange(jobs.map((j) => (j.id === updated.id ? updated : j)));
 
@@ -739,7 +801,7 @@ export function ScheduledJobsTab({ jobs, onJobsChange }: Props) {
             Active
           </p>
           {activeJobs.map((job) => (
-            <JobCard key={job.id} job={job} onUpdate={handleUpdate} onDelete={handleDelete} />
+            <JobCard key={job.id} job={job} onUpdate={handleUpdate} onDelete={handleDelete} approval={approvalFor(job)} />
           ))}
         </section>
       )}
@@ -749,7 +811,7 @@ export function ScheduledJobsTab({ jobs, onJobsChange }: Props) {
             Paused
           </p>
           {pausedJobs.map((job) => (
-            <JobCard key={job.id} job={job} onUpdate={handleUpdate} onDelete={handleDelete} />
+            <JobCard key={job.id} job={job} onUpdate={handleUpdate} onDelete={handleDelete} approval={approvalFor(job)} />
           ))}
         </section>
       )}
@@ -759,7 +821,7 @@ export function ScheduledJobsTab({ jobs, onJobsChange }: Props) {
             Completed / Cancelled
           </p>
           {inactiveJobs.map((job) => (
-            <JobCard key={job.id} job={job} onUpdate={handleUpdate} onDelete={handleDelete} />
+            <JobCard key={job.id} job={job} onUpdate={handleUpdate} onDelete={handleDelete} approval={approvalFor(job)} />
           ))}
         </section>
       )}

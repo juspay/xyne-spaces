@@ -1,6 +1,6 @@
 import { classifyToolRisk } from "xyne-claw-shared";
 import { hashContent, hashTag } from "../agent-index/render.js";
-import type { RiskLevel, ToolBlob, ToolParam, ToolRow } from "./types.js";
+import type { ToolBlob, ToolParam, ToolRow } from "./types.js";
 
 /**
  * Render stage: a `tools` row becomes one searchable document.

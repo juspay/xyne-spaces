@@ -3,11 +3,11 @@ import { errMsg } from "../lib/errors.js";
 import { Prisma } from "@prisma/client";
 import { skillRepository, agentRequestRepository, userRepository } from "../repositories/index.js";
 import { getRequesterId, getOrgId, isClawAdmin, requireClawAdmin, getAgentEditAccess , requireRequester} from "../middleware/agent-acl.js";
-import { s2sKeyMatches } from "../middleware/require-auth.js";
+import { callerService } from "../lib/service-assertion.js";
+import { requireAgentRun } from "../middleware/require-auth.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { findUserByAnyId, spacesUserIdForClawUser } from "../lib/users-jit.js";
-import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { spacesAppFetch } from "../lib/spaces-api.js";
 import {
@@ -34,27 +34,33 @@ import {
   searchSkillsSh,
   topSkillsSh,
 } from "../lib/skill-import.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
+import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 const log = createLogger("skills");
 
 const router = Router();
+/** Routes a running agent calls for its user; mounted under /internal/skills. */
+const internalRouter = Router();
 
 /**
  * A skill slug/id is caller-supplied, so org scope is tenant isolation, not
  * authorization: a same-org user must not read another user's PRIVATE (non-global)
  * skill's content or files by guessing its slug/id. Readable = global, owned, or
- * admin; internal S2S callers (the runner) are trusted. A not-readable skill
+ * admin; the runtime / claw-auth with no user on the request (loading a run) is trusted. A not-readable skill
  * resolves to 404 — never 403 — so the slug is not confirmed to someone probing.
  */
 async function assertSkillReadable(
   skill: { slug: string; scope: string; ownerUserId: string | null },
   req: Request,
 ): Promise<void> {
-  if (s2sKeyMatches(req.headers["x-s2s-key"])) return;
   if (skill.scope === "global") return;
   const requesterId = getRequesterId(req);
+  // The runtime (or claw-auth) with no user on the request loads skills for a
+  // run; with a run token it is held to that user like anyone else.
+  const service = callerService(req);
+  if (service && !requesterId && (service === "xyne-claw" || service === "xyne-claw-auth")) return;
   if (requesterId && skill.ownerUserId === requesterId) return;
   if (requesterId && (await isClawAdmin(requesterId))) return;
   log.warn(`[skills] private-skill read blocked slug=${skill.slug} owner=${skill.ownerUserId ?? "none"} viewer=${requesterId ?? "none"}`);
@@ -339,7 +345,17 @@ router.delete("/:slug", async (req: Request<{ slug: string }>, res: Response) =>
       }
     }
 
+    // Rows keep no FK to the skill, so close its share request or it lingers in the admin queue.
+    const closed = await agentRequestRepository.closePendingSkill(existing.id, "Skill deleted");
     await skillRepository.delete(req.params.slug, existing.orgId);
+    if (closed.count > 0) {
+      await writeAuditLog({
+        actorUserId: requesterId ?? existing.ownerUserId ?? "system",
+        eventType: "REQUEST_REJECTED",
+        targetId: existing.id,
+        description: `Closed pending share request for deleted skill "${existing.name}"`,
+      });
+    }
     res.json({ success: true });
   } catch (err: unknown) {
     if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2025") {
@@ -393,6 +409,18 @@ router.post("/:slug/demote", requireClawAdmin, asyncHandler(async (req: Request<
   });
 
   ok(res, updated);
+}));
+
+// Latest share request for a skill (owner only); null when none
+router.get("/:slug/request", asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
+  const requesterId = requireRequester(req, "x-user-id required");
+
+  const skill = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
+  if (!skill) throw notFound("Skill not found");
+  if (skill.ownerUserId !== requesterId) throw forbidden("Only the owner can view this");
+
+  const latest = await agentRequestRepository.findLatestSkill(skill.id);
+  ok(res, latest && { status: latest.status, note: latest.reviewNote, createdAt: latest.createdAt });
 }));
 
 // Request to push skill to global (owner only)
@@ -566,25 +594,22 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
   // body-supplied slug in here — mirrors notifyOwnerOfCloneRequestInSpaces,
   // which is handed the resource agent resolved from the trusted URL param.
   agent: {
+    id: string;
     slug: string;
     spacesAppId: string | null;
-    spacesAppToken: string | null;
-    spacesAppUserId: string | null;
   };
 }): Promise<void> {
   try {
     const { agent } = args;
-    if (!agent.spacesAppId || !agent.spacesAppToken || !agent.spacesAppUserId) {
-      log.info(`[skills/propose-update] owner DM skipped for ${args.skillSlug}: agent ${agent.slug} not Spaces-registered`);
-      return;
-    }
-    const [ciphertext, iv, authTag] = agent.spacesAppToken.split(":");
-    if (!ciphertext || !iv || !authTag) return;
-    const token = decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey);
-
     const workspaceId = (await getWorkspaceIdForUser(args.approverUserId, "skill-update-owner-dm")) ?? "";
     if (!workspaceId) {
       log.warn(`[skills/propose-update] owner DM skipped for ${args.skillSlug}: no workspaceId for approver ${args.approverUserId}`);
+      return;
+    }
+    const bot: BotRef = { clawAgentId: agent.id, workspaceId };
+    const botAuth = await getAgentBotAuth(agent.id, workspaceId);
+    if (!botAuth) {
+      log.info(`[skills/propose-update] owner DM skipped for ${args.skillSlug}: agent ${agent.slug} not added to workspace ${workspaceId}`);
       return;
     }
     // openDm is keyed by Spaces' workspace-scoped user id; approverUserId is
@@ -593,7 +618,7 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
     const dm = (await spacesAppFetch("/channel/openDm", {
       targetUserId: spacesApproverUserId,
       workspaceId,
-    }, token)) as { channelId: string };
+    }, bot)) as { channelId: string };
 
     const flow = buildSkillUpdateApprovalFlow({
       requestId: args.requestId,
@@ -604,25 +629,25 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
       diff: args.diff,
       ...(args.summary ? { summary: args.summary } : {}),
       agentSlug: agent.slug,
-      spacesAppId: agent.spacesAppId,
+      spacesAppId: agent.spacesAppId ?? "",
       spacesBaseUrl: CONFIG.spacesAppUrl,
     });
 
     await spacesAppFetch("/chat/postMessage", {
       channelId: dm.channelId,
       flow,
-      userId: agent.spacesAppUserId,
-    }, token);
+      userId: botAuth.botUserId,
+    }, bot);
     log.info(`[skills/propose-update] sent skill-update DM to approver ${args.approverUserId} for ${args.skillSlug}`);
   } catch (err) {
     log.warn(`[skills/propose-update] owner DM failed for ${args.skillSlug}:`, errMsg(err));
   }
 }
 
-// POST /skills/:slug/propose-update — the update-skill tool proposes a full
-// replacement. Validates requester + org, computes the diff, records a
-// skill_update AgentRequest, and DMs the approver the diff. Never applies here.
-router.post("/:slug/propose-update", asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
+// POST /internal/skills/:slug/propose-update — the update-skill tool proposes a full
+// replacement for the run's user. Validates requester + org, computes the diff,
+// records a skill_update AgentRequest, and DMs the approver the diff. Never applies here.
+internalRouter.post("/:slug/propose-update", requireAgentRun, asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const requesterId = requireRequester(req, "x-user-id required");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
@@ -884,4 +909,4 @@ router.post("/skill-update-requests/:requestId/reject", asyncHandler(async (req:
 
 void requireClawAdmin;
 
-export { router as skillsRouter };
+export { router as skillsRouter, internalRouter as skillsInternalRouter };

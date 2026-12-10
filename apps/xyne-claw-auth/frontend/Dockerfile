@@ -3,9 +3,14 @@
 # pull-rate limit (HTTP 429 "toomanyrequests") was breaking CI builds. The ECR
 # mirror needs no auth and isn't rate-limited; tags match Docker Hub 1:1.
 FROM public.ecr.aws/docker/library/node:22.23.4-slim AS builder
-WORKDIR /app
+# The repo's layout, so src/lib can import packages/xyne-claw-shared/browser (and the citation
+# sanitizer and canonical JSON it uses) by the same relative path as locally.
+WORKDIR /repo/apps/xyne-claw-auth/frontend
 COPY apps/xyne-claw-auth/frontend/package*.json ./
 RUN npm ci
+COPY packages/xyne-claw-shared/browser /repo/packages/xyne-claw-shared/browser
+COPY packages/xyne-claw-shared/src/citation-sanitizer.ts /repo/packages/xyne-claw-shared/src/citation-sanitizer.ts
+COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts /repo/packages/xyne-claw-shared/src/mcp/canonical-json.ts
 COPY apps/xyne-claw-auth/frontend/tsconfig.json apps/xyne-claw-auth/frontend/vite.config.ts apps/xyne-claw-auth/frontend/vite-env.d.ts apps/xyne-claw-auth/frontend/index.html ./
 COPY apps/xyne-claw-auth/frontend/src ./src
 RUN npm run build
@@ -16,7 +21,7 @@ RUN rm /etc/nginx/conf.d/default.conf
 
 # Assets are built with /claw/ base path, serve from /claw/
 RUN mkdir -p /usr/share/nginx/html/claw
-COPY --from=builder /app/dist /usr/share/nginx/html/claw
+COPY --from=builder /repo/apps/xyne-claw-auth/frontend/dist /usr/share/nginx/html/claw
 
 RUN printf 'server {\n\
     listen 80;\n\

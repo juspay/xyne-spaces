@@ -67,38 +67,3 @@ export async function getServiceBackends(
 export async function tenantExists(tenantUniqueId: string): Promise<boolean> {
   return registryDb.tenantExists(tenantUniqueId);
 }
-
-/**
- * Get all tools for a tenant as flat list
- */
-export async function getAllToolsForTenant(
-  tenantUniqueId: string
-): Promise<
-  Array<
-    Tool & {
-      serviceName: string;
-      backendId: string;
-    }
-  >
-> {
-  const { services } = await listServicesForTenant(tenantUniqueId);
-
-  const allTools: Array<
-    Tool & {
-      serviceName: string;
-      backendId: string;
-    }
-  > = [];
-
-  for (const service of services) {
-    for (const tool of service.tools) {
-      allTools.push({
-        ...tool,
-        serviceName: service.serviceName,
-        backendId: service.backendId,
-      });
-    }
-  }
-
-  return allTools;
-}

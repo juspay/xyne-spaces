@@ -1,7 +1,8 @@
-import { PrismaClient, PullRequests } from '@prisma/client';
+import { PullRequests } from '@prisma/client';
 import { PRStatus } from '@xyne/shared';
 import { db } from '../client';
 import {logger} from '@/utils/logger';
+import type { Db } from '@/database/db';
 
 // Base interface with common PR properties
 interface BasePRProps {
@@ -30,7 +31,7 @@ type PRStatusUpdateProps = Pick<
 
 
 export class PRMetricsRepository {
-  private prisma: PrismaClient;
+  private prisma: Db;
 
   constructor() {
     this.prisma = db;

@@ -1,8 +1,10 @@
 import { DatabaseClient } from '../client';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { CustomEmoji, User } from '@prisma/client';
+import { CustomEmoji } from '@prisma/client';
+import type { DbUser } from '@/database/db';
 
 export interface CreateCustomEmojiInput {
+  id?: string;
   name: string;
   url: string;
   createdBy: string;
@@ -12,7 +14,7 @@ export interface CreateCustomEmojiInput {
  * CustomEmoji type with included relations
  */
 export type CustomEmojiWithRelations = CustomEmoji & {
-  creator: Pick<User, 'id' | 'name' | 'email' | 'picture'> | null;
+  creator: Pick<DbUser, 'id' | 'name' | 'email' | 'picture'> | null;
 };
 
 export class CustomEmojiRepository {
@@ -33,6 +35,7 @@ export class CustomEmojiRepository {
 
     const emoji = await this.db.customEmoji.create({
       data: {
+        ...(data.id && { id: data.id }),
         name: data.name,
         url: data.url,
         workspaceId,

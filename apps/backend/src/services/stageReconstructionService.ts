@@ -1,17 +1,20 @@
 import { applyReconstructedStateTx } from '@/bypassAcl/transactions/stageReconstructionService';
-import { Prisma, PrismaClient } from '@prisma/client';
-import { ActivityType, ExternalEntityType, MessageType, TicketStatusV2 } from '@xyne/shared';
+import { Prisma } from '@prisma/client';
+import { ActivityType, ExternalEntityType, TicketStatusV2 } from '@xyne/shared';
+import { derive, type UnreadableString } from '@xyne/spec';
+import { readFacts } from '@/database/readFacts';
 import { randomUUID } from 'crypto';
 import { DatabaseClient } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findStageReconstructionSystemMessages } from '@/bypassAcl/workspace/services';
 import { logger } from '@/utils/logger';
+import type { Db } from '@/database/db';
 
 export type PrismaTransaction = Omit<
-  PrismaClient,
+  Db,
   '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
 >;
 
-export type DbClient = PrismaClient | PrismaTransaction;
+export type DbClient = Db | PrismaTransaction;
 
 export type StageReconstructionConfidence = 'high' | 'medium' | 'low' | 'manual_review';
 
@@ -78,8 +81,29 @@ interface MessageSnapshot {
   messageId: string;
   conversationId: string;
   createdAt: Date;
-  content: string;
+  /** The B of a "moved ticket from "A" to "B"" message (a fact: the content is sealed). */
+  stageMoveTo: string | null;
   metadata: Prisma.JsonValue;
+}
+
+/** The messages as snapshots: each one's stage move read as a fact, per workspace (one call each). */
+async function withStageMoveTo(
+  rows: { messageId: string; conversationId: string; createdAt: Date; content: UnreadableString; metadata: Prisma.JsonValue; workspaceId: string }[],
+): Promise<MessageSnapshot[]> {
+  const moveTo = new Map<string, string | null>();
+  const byWorkspace = new Map<string, typeof rows>();
+  for (const row of rows) byWorkspace.set(row.workspaceId, [...(byWorkspace.get(row.workspaceId) ?? []), row]);
+  for (const [workspaceId, group] of byWorkspace) {
+    const facts = await readFacts('Message', group, { content: { stageMoveTo: derive.stageMoveTo } }, workspaceId);
+    group.forEach((row, index) => moveTo.set(row.messageId, facts[index]?.content?.stageMoveTo ?? null));
+  }
+  return rows.map(({ messageId, conversationId, createdAt, metadata }) => ({
+    messageId,
+    conversationId,
+    createdAt,
+    metadata,
+    stageMoveTo: moveTo.get(messageId) ?? null,
+  }));
 }
 
 interface ActiveStageEtaSnapshot {
@@ -253,21 +277,7 @@ export class StageReconstructionService {
         },
         orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
       }),
-      withWorkspaceScope(() => this.db.message.findMany({
-        where: {
-          conversationId: { in: conversationIds },
-          msgType: MessageType.SYSTEM,
-          createdAt: { gt: cutoff },
-        },
-        select: {
-          messageId: true,
-          conversationId: true,
-          createdAt: true,
-          content: true,
-          metadata: true,
-        },
-        orderBy: [{ createdAt: 'asc' }, { messageId: 'asc' }],
-      })),
+      findStageReconstructionSystemMessages(this.db, conversationIds, cutoff).then(withStageMoveTo),
       this.db.stage.findMany({
         where: { boardId: { in: boardIds } },
         select: {
@@ -544,13 +554,12 @@ export class StageReconstructionService {
       return [];
     }
 
-    const match = message.content.match(/moved ticket from "(.+)" to "(.+)"/);
-    if (!match?.[2]) return [];
+    if (!message.stageMoveTo) return [];
 
     return [{
       id: `${ticketId}:${message.messageId}`,
       kind: 'stage',
-      stageName: match[2],
+      stageName: message.stageMoveTo,
       timestamp: message.createdAt,
       source: 'message',
     }];

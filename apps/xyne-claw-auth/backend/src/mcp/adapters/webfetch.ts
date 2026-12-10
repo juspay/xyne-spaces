@@ -21,7 +21,7 @@ import { errMsg } from "../../lib/errors.js";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
 import type { McpToolInfo } from "../types.js";
-import { assertSafeOutboundUrl } from "../../mcpgateway/services/http-client.js";
+import { safeFetch } from "../../lib/safe-fetch.js";
 
 import { createLogger } from "../../logger.js";
 const log = createLogger("webfetch");
@@ -181,8 +181,9 @@ export async function handleWebfetch(
     let redirectCount = 0;
     let response: Response;
     for (;;) {
-      await assertSafeOutboundUrl(currentUrl);
-      response = await fetch(currentUrl, {
+      // safeFetch checks and pins each hop; maxRedirects: 0 leaves the hops to this loop,
+      // stream: readBodyCapped applies the (up to 25 MB) download cap itself.
+      response = await safeFetch(currentUrl, {
         signal: AbortSignal.timeout(fetchTimeoutMs),
         headers: {
           "User-Agent":
@@ -190,7 +191,7 @@ export async function handleWebfetch(
           Accept: "text/html, text/plain;q=0.9, */*;q=0.1",
         },
         redirect: "manual",
-      });
+      }, { stream: true, maxRedirects: 0 });
 
       const status = response.status;
       if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {

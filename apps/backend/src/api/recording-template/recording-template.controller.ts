@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, type Reply } from '@/framework/api';
 import { recordingTemplateController, type RecordingTemplateAnswer } from '@/controllers/recordingTemplateController';
 import { webhookLimiter } from '@/middleware/rateLimiters';
@@ -24,4 +24,8 @@ export const egressCallKey = controller(api.recordingTemplate.egressCallKey, { r
 /** POST /recording-template/egress-storage-key */
 export const egressStorageKey = controller(api.recordingTemplate.egressStorageKey, { rateLimit: webhookLimiter, bodyLimit: '16kb' }, async (input, reply) =>
   answered(reply, await recordingTemplateController.egressStorageKeyAnswer(input.body)) as { encrypt: boolean },
+);
+
+export const recorderEnded = controller(api.recordingTemplate.recorderEnded, { rateLimit: webhookLimiter, bodyLimit: '16kb' }, async (input, reply) =>
+  answered(reply, await recordingTemplateController.recorderEndedAnswer(input.body)) as { success: boolean },
 );

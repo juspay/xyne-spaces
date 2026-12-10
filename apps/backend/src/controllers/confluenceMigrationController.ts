@@ -10,7 +10,7 @@ import {
   type ConfluenceSectionMapping,
 } from '@/services/confluence/confluenceImportService';
 import { confluenceMigrationProgressService } from '@/services/confluenceMigrationProgressService';
-import { runWithContext } from '@/database/tenant/context';
+import { runConfluenceMigrationJobInWorkspace } from '@/bypassAcl/workspace/migrations';
 
 const db = DatabaseClient.getInstance();
 export class ConfluenceMigrationController {
@@ -136,7 +136,6 @@ export class ConfluenceMigrationController {
         },
         select: {
           id: true,
-          title: true,
           projectId: true,
           channelId: true,
           folderId: true,
@@ -154,7 +153,6 @@ export class ConfluenceMigrationController {
           const confluence = this.asRecord(metadata.confluence);
           return {
             canvasId: canvas.id,
-            title: canvas.title,
             projectId: canvas.projectId,
             channelId: canvas.channelId,
             folderId: canvas.folderId,
@@ -187,62 +185,63 @@ export class ConfluenceMigrationController {
       }))?.workspaceId ||
       undefined;
 
-    const job = async (): Promise<void> => {
-      try {
-        await confluenceMigrationProgressService.patchJob(jobId, {
-          status: 'running',
-          currentStep: 'starting',
-          currentPageTitle: null,
-        });
-
-        const result = await new ConfluenceImportService().importSpace(
-          input,
-          async (update: ConfluenceImportProgressUpdate) => {
-            await this.handleProgressUpdate(jobId, update);
-          },
-        );
-
-        await confluenceMigrationProgressService.patchJob(jobId, {
-          status: 'completed',
-          currentStep: 'completed',
-          currentPageTitle: null,
-          completedAt: new Date().toISOString(),
-          result,
-          targetProjectId: result.projectId,
-          ...(result.defaultChannelId ? { targetChannelId: result.defaultChannelId } : {}),
-          warnings: result.warnings,
-          unresolvedUsers: result.unresolvedUsers,
-          pageResults: result.pageResults,
-          totalPages: result.totalPages,
-          processedPages: result.pageResults.length,
-          createdCanvases: result.createdCanvases,
-          updatedCanvases: result.updatedCanvases,
-          createdFolders: result.createdFolders,
-          reusedFolders: result.reusedFolders,
-          migratedAttachments: result.migratedAttachments,
-          reusedAttachments: result.reusedAttachments,
-          failedAttachments: result.failedAttachments,
-          containerPagesWithContent: result.containerPagesWithContent,
-          containerCanvasesCreated: result.containerCanvasesCreated,
-          containerCanvasesUpdated: result.containerCanvasesUpdated,
-        });
-      } catch (error) {
-        logger.error('[ConfluenceMigration] Background migration job failed', error, { jobId });
-        await confluenceMigrationProgressService.patchJob(jobId, {
-          status: 'failed',
-          currentStep: 'failed',
-          completedAt: new Date().toISOString(),
-          errorMessage: error instanceof Error ? error.message : 'Unknown migration error',
-        });
-      }
-    };
-
     if (resolvedWorkspaceId) {
-      await runWithContext({ userId: input.actorUserId, workspaceId: resolvedWorkspaceId }, job);
+      await runConfluenceMigrationJobInWorkspace(this, { userId: input.actorUserId, workspaceId: resolvedWorkspaceId }, jobId, input);
     } else {
       // No workspace resolvable (importSpace will throw its own "could not resolve workspace"
       // error): run unwrapped rather than stamping an empty/placeholder workspaceId.
-      await job();
+      await this.executeMigrationJob(jobId, input);
+    }
+  }
+
+  /** The migration job itself; runMigrationJob runs it scoped to the target workspace. */
+  async executeMigrationJob(jobId: string, input: ConfluenceImportConfig): Promise<void> {
+    try {
+      await confluenceMigrationProgressService.patchJob(jobId, {
+        status: 'running',
+        currentStep: 'starting',
+        currentPageTitle: null,
+      });
+
+      const result = await new ConfluenceImportService().importSpace(
+        input,
+        async (update: ConfluenceImportProgressUpdate) => {
+          await this.handleProgressUpdate(jobId, update);
+        },
+      );
+
+      await confluenceMigrationProgressService.patchJob(jobId, {
+        status: 'completed',
+        currentStep: 'completed',
+        currentPageTitle: null,
+        completedAt: new Date().toISOString(),
+        result,
+        targetProjectId: result.projectId,
+        ...(result.defaultChannelId ? { targetChannelId: result.defaultChannelId } : {}),
+        warnings: result.warnings,
+        unresolvedUsers: result.unresolvedUsers,
+        pageResults: result.pageResults,
+        totalPages: result.totalPages,
+        processedPages: result.pageResults.length,
+        createdCanvases: result.createdCanvases,
+        updatedCanvases: result.updatedCanvases,
+        createdFolders: result.createdFolders,
+        reusedFolders: result.reusedFolders,
+        migratedAttachments: result.migratedAttachments,
+        reusedAttachments: result.reusedAttachments,
+        failedAttachments: result.failedAttachments,
+        containerPagesWithContent: result.containerPagesWithContent,
+        containerCanvasesCreated: result.containerCanvasesCreated,
+        containerCanvasesUpdated: result.containerCanvasesUpdated,
+      });
+    } catch (error) {
+      logger.error('[ConfluenceMigration] Background migration job failed', error, { jobId });
+      await confluenceMigrationProgressService.patchJob(jobId, {
+        status: 'failed',
+        currentStep: 'failed',
+        completedAt: new Date().toISOString(),
+        errorMessage: error instanceof Error ? error.message : 'Unknown migration error',
+      });
     }
   }
 

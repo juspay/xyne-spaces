@@ -11,6 +11,14 @@ import type {
 } from '../machines/authMachine';
 import { Context } from '@xyne/shared/index';
 import { apiInstance } from '../services/clients/apiClient';
+import {
+  AUTH_ERROR_FALLBACK,
+  AUTH_NETWORK_ERROR,
+  AUTH_SERVER_ERROR,
+  getAuthErrorMessage,
+} from '../utils/authErrorCopy';
+
+type AuthErrorBody = { error?: string; message?: string; existingProvider?: string };
 
 export interface UseAuthReturn {
   // State
@@ -24,6 +32,7 @@ export interface UseAuthReturn {
   pendingUserData: { email: string; name: string; picture?: string } | null;
   isSelectingWorkspace: boolean;
   isCreatingOrg: boolean;
+  isSubmittingCreateOrg: boolean;
   isLoggingInToWorkspace: boolean;
   userExistsButRemoved: boolean;
   selfDmChannelId: string | null;
@@ -78,7 +87,7 @@ export const useAuth = (): UseAuthReturn => {
         };
 
         if (!data.success) {
-          send({ type: 'AUTH_ERROR', message: 'Email login failed' });
+          send({ type: 'AUTH_ERROR', message: AUTH_ERROR_FALLBACK });
           return;
         }
 
@@ -104,15 +113,22 @@ export const useAuth = (): UseAuthReturn => {
           } as OAuthCallbackOutput,
         });
       } catch (err) {
-        const serverMessage =
-          (err as { responseData?: { message?: string } })?.responseData?.message ??
-          (axios.isAxiosError(err)
-            ? (err.response?.data as { message?: string } | undefined)?.message
-            : undefined);
+        const body =
+          (err as { responseData?: AuthErrorBody })?.responseData ??
+          (axios.isAxiosError(err) ? (err.response?.data as AuthErrorBody | undefined) : undefined);
+        const status =
+          (err as { status?: number })?.status ??
+          (axios.isAxiosError(err) ? err.response?.status : undefined);
+        const statusError =
+          status === undefined ? AUTH_NETWORK_ERROR : status >= 500 ? AUTH_SERVER_ERROR : undefined;
 
         send({
           type: 'AUTH_ERROR',
-          message: serverMessage ?? 'Email login failed. Please check your credentials.',
+          message:
+            getAuthErrorMessage(body?.error, { existingProvider: body?.existingProvider }) ??
+            statusError ??
+            body?.message ??
+            AUTH_ERROR_FALLBACK,
         });
       }
     },
@@ -148,14 +164,14 @@ export const useAuth = (): UseAuthReturn => {
       state.matches('validatingSession') ||
       state.matches('loggingOut') ||
       state.matches('authenticating') ||
-      state.matches('loggingInToWorkspace') ||
-      state.matches('submittingCreateOrg'),
+      state.matches('loggingInToWorkspace'),
     state: state.value as AuthState,
     isNewUser: state.context.isNewUser,
     workspaces: state.context.workspaces,
     pendingUserData: state.context.pendingUserData,
     isSelectingWorkspace: state.matches('selectingWorkspace'),
-    isCreatingOrg: state.matches('creatingOrg'),
+    isCreatingOrg: state.matches('creatingOrg') || state.matches('submittingCreateOrg'),
+    isSubmittingCreateOrg: state.matches('submittingCreateOrg'),
     isLoggingInToWorkspace: state.matches('loggingInToWorkspace'),
     userExistsButRemoved: state.context.userExistsButRemoved,
     selfDmChannelId: state.context.selfDmChannelId,

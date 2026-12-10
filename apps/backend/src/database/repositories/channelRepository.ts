@@ -1,15 +1,15 @@
 import { SDLC_MEMBERSHIP_RELATION, VespaInsertionStatus, VespaOperationType } from '@xyne/shared';
 import { BaseRepository } from './base';
-import { Channel } from '@prisma/client';
 import { BoardType, ChannelScopeType, ChannelVisibility, ChannelType, ProjectType } from '@xyne/shared';
 import { QueryOptions } from '@/types/database';
 import { logger } from '@/utils/logger';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findDmChannelInWorkspace, findGroupDmChannelByNameInWorkspace, getChannelScopeTypeInWorkspace } from '@/bypassAcl/workspace/repositories';
 import { newConnectId } from '@/database/connectGroup';
 import { createChannelWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
 //import { queueChannelIngestion } from '@/queues/vespaQueue';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { channelSchema } from '@/vespa/src/types';
+import type { DbChannel } from '@/database/db';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 
 export interface CreateChannelInput {
@@ -41,12 +41,12 @@ export interface ChannelFilters {
   visibility?: ChannelVisibility;
 }
 
-export class ChannelRepository extends BaseRepository<Channel, CreateChannelInput, UpdateChannelInput> {
+export class ChannelRepository extends BaseRepository<DbChannel, CreateChannelInput, UpdateChannelInput> {
   constructor() {
     super('channel');
   }
 
-  async create(data: CreateChannelInput): Promise<Channel> {
+  async create(data: CreateChannelInput): Promise<DbChannel> {
     // Skip 255 char validation for DM and GROUP_DM channels
     // Their names are comma-separated user IDs (internal identifiers)
     // and can exceed 255 chars with many participants
@@ -153,7 +153,7 @@ export class ChannelRepository extends BaseRepository<Channel, CreateChannelInpu
   }
 
 
-  async findById(id: string): Promise<Channel | null> {
+  async findById(id: string): Promise<DbChannel | null> {
     return await this.db.channel.findUnique({
       where: { id }
     });
@@ -166,14 +166,8 @@ export class ChannelRepository extends BaseRepository<Channel, CreateChannelInpu
    * group call sits in the organizer's self-DM, which no other participant belongs to,
    * so the per-user channel ACL hides the row and the call looks channel-less.
    */
-  async getScopeType(channelId: string): Promise<Channel['scopeType'] | null> {
-    return withWorkspaceScope(async () => {
-      const channel = await this.db.channel.findUnique({
-        where: { id: channelId },
-        select: { scopeType: true },
-      });
-      return channel?.scopeType ?? null;
-    });
+  async getScopeType(channelId: string): Promise<DbChannel['scopeType'] | null> {
+    return getChannelScopeTypeInWorkspace(this.db, channelId);
   }
 
   async getWorkspaceId(channelId: string): Promise<string> {
@@ -187,9 +181,9 @@ export class ChannelRepository extends BaseRepository<Channel, CreateChannelInpu
     return channel.workspaceId;
   }
 
-  async findMany(options?: QueryOptions): Promise<Channel[]>;
-  async findMany(filters?: ChannelFilters): Promise<Channel[]>;
-  async findMany(optionsOrFilters?: QueryOptions | ChannelFilters): Promise<Channel[]> {
+  async findMany(options?: QueryOptions): Promise<DbChannel[]>;
+  async findMany(filters?: ChannelFilters): Promise<DbChannel[]>;
+  async findMany(optionsOrFilters?: QueryOptions | ChannelFilters): Promise<DbChannel[]> {
     const filters = optionsOrFilters as ChannelFilters;
     const where: any = {};
 
@@ -218,7 +212,7 @@ export class ChannelRepository extends BaseRepository<Channel, CreateChannelInpu
     where?: Record<string, unknown>;
     limit: number;
     cursor?: string;
-  }): Promise<Channel[]> {
+  }): Promise<DbChannel[]> {
     const { where = {}, limit, cursor } = options;
 
     // (createdAt DESC, id DESC): the id tiebreaker keeps the cursor stable when
@@ -232,7 +226,7 @@ export class ChannelRepository extends BaseRepository<Channel, CreateChannelInpu
     });
   }
 
-  async update(id: string, data: UpdateChannelInput): Promise<Channel> {
+  async update(id: string, data: UpdateChannelInput): Promise<DbChannel> {
     if (data.name) {
       // Skip 255 char validation for DM and GROUP_DM channels
       // Their names are comma-separated user IDs (internal identifiers)
@@ -259,7 +253,7 @@ export class ChannelRepository extends BaseRepository<Channel, CreateChannelInpu
     return result;
   }
 
-  async delete(id: string): Promise<Channel> {
+  async delete(id: string): Promise<DbChannel> {
     const attachedSdlcRepository = await this.db.sdlcEntityLink.findFirst({
       where: { channelId: id, relationType: SDLC_MEMBERSHIP_RELATION },
       select: { id: true },
@@ -322,33 +316,19 @@ export class ChannelRepository extends BaseRepository<Channel, CreateChannelInpu
     });
   }
 
-  async getChannelsByScope(scopeType: ChannelScopeType): Promise<Channel[]> {
+  async getChannelsByScope(scopeType: ChannelScopeType): Promise<DbChannel[]> {
     return await this.findMany({ scopeType });
   }
 
-  async getDMChannel(userId1: string, userId2: string): Promise<Channel | null> {
-    // Run the existence probe under withWorkspaceScope (service actor) so the per-user
-    // channel ACL is dropped and only workspace scope applies — otherwise a non-participant
-    // caller (e.g. an automation submitter probing an admin's bot DM) never sees the existing
-    // PRIVATE DM and mints a duplicate. orderBy asc pins the oldest as the canonical match.
-    return withWorkspaceScope(async () => {
-      // Self-DM: channel name is stored as single userId, scopeType DM
-      if (userId1 === userId2) {
-        return await this.db.channel.findFirst({
-          where: { name: userId1, scopeType: ChannelScopeType.DM },
-          orderBy: { createdAt: 'asc' },
-        });
-      }
-      // For 1:1 DM channels, name is sorted user IDs joined by comma
-      const name = [userId1, userId2].sort().join(",");
-      return await this.db.channel.findFirst({
-        where: { name },
-        orderBy: { createdAt: 'asc' },
-      });
-    });
+  async getDMChannel(userId1: string, userId2: string): Promise<DbChannel | null> {
+    // Run the existence probe under workspace scope so the per-user channel ACL is dropped
+    // and only workspace scope applies — otherwise a non-participant caller (e.g. an
+    // automation submitter probing an admin's bot DM) never sees the existing PRIVATE DM and
+    // mints a duplicate. orderBy asc pins the oldest as the canonical match.
+    return findDmChannelInWorkspace(this.db, userId1, userId2);
   }
 
-  async getChannelsByIds(channelIds: string[], filters?: Omit<ChannelFilters, 'channelId'>): Promise<Channel[]> {
+  async getChannelsByIds(channelIds: string[], filters?: Omit<ChannelFilters, 'channelId'>): Promise<DbChannel[]> {
     if (channelIds.length === 0) {
       return [];
     }
@@ -378,19 +358,11 @@ export class ChannelRepository extends BaseRepository<Channel, CreateChannelInpu
     });
   }
 
-  async getGroupChannelByMembers(memberIds: string[]): Promise<Channel | null> {
+  async getGroupChannelByMembers(memberIds: string[]): Promise<DbChannel | null> {
     // Same rationale as getDMChannel: the existence probe must not be filtered by the
     // caller's participation, and must resolve to a single canonical (oldest) row.
     const name = memberIds.sort().join(",");
-    return withWorkspaceScope(async () =>
-      this.db.channel.findFirst({
-        where: {
-          scopeType: ChannelScopeType.GROUP_DM,
-          name: name,
-        },
-        orderBy: { createdAt: 'asc' },
-      }),
-    );
+    return findGroupDmChannelByNameInWorkspace(this.db, name);
   }
 
   async checkDuplicateName(name: string, workspaceId: string): Promise<boolean> {
@@ -402,7 +374,7 @@ export class ChannelRepository extends BaseRepository<Channel, CreateChannelInpu
     return !!existingChannel;
   }
 
-  async findByName(name: string): Promise<Channel | null> {
+  async findByName(name: string): Promise<DbChannel | null> {
     return await this.db.channel.findFirst({
       where: {
         name: {

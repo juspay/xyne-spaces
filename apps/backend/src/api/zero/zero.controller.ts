@@ -1,4 +1,5 @@
-import { api, EncryptedFieldQueryError } from '@xyne/shared';
+import { EncryptedFieldQueryError } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import type { IncomingHttpHeaders } from 'node:http';
 import { ContractError, controller } from '@/framework/api';
 import { redisService } from '@/services/redisService';
@@ -48,6 +49,8 @@ type ZeroRequestInput = {
   route: { path: string };
   query: Record<string, unknown>;
   body: unknown;
+  /** Whom the request's client-encrypted mutations are for: the access token the login verified. */
+  transitCaller: TransitCaller;
 };
 
 /**
@@ -86,18 +89,6 @@ function webRequestFor(input: ZeroRequestInput): Request {
   });
 }
 
-/**
- * Whom the request's client-encrypted mutations are for (mutationEncryptionContext): the session's
- * access token, the workspace token cookie the login read (workspace from `x-workspace-id`, else
- * the last workspace cookie).
- */
-function mutationCaller(input: ZeroRequestInput): TransitCaller {
-  const workspaceHeader = input.headers['x-workspace-id'];
-  const workspaceId = (typeof workspaceHeader === 'string' ? workspaceHeader : undefined) || input.cookies[LAST_WORKSPACE_COOKIE];
-  const authToken = workspaceId ? input.cookies[workspaceTokenCookieName(workspaceId)] : undefined;
-  return authToken ? { authToken } : {};
-}
-
 /** A push or query failure: 429 when rate limited, 400 for a query on an encrypted field, else 500. */
 function zeroFailure(error: unknown, rateLimitMessage: string): ContractError {
   if (error instanceof Error && error.message === 'Rate limit exceeded') {
@@ -119,7 +110,7 @@ type ZeroAnswer = Record<string, unknown> | unknown[];
 /** POST /zero/push: zero-cache's mutation push. */
 export const zeroPush = controller(api.zero.push, async (input) => {
   try {
-    return (await handleMutate(webRequestFor(input), mutationCaller(input))) as ZeroAnswer;
+    return (await handleMutate(webRequestFor(input), input.transitCaller)) as ZeroAnswer;
   } catch (error) {
     throw zeroFailure(error, 'You have exceeded the maximum number of allowed mutations. Please try again later.');
   }
@@ -145,7 +136,7 @@ export const zeroPushFallback = controller(api.zero.pushFallback, async (input) 
         message: 'Mutations are disabled while fallback mode is active',
       });
     }
-    return (await handleMutateFallback(webRequestFor(input), mutationCaller(input))) as ZeroAnswer;
+    return (await handleMutateFallback(webRequestFor(input), input.transitCaller)) as ZeroAnswer;
   } catch (error) {
     if (error instanceof ContractError) throw error;
     logger.error('Fallback push error', error);

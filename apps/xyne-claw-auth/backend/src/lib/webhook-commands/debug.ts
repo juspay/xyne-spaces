@@ -9,6 +9,8 @@ import {
   type DebugTraceRun,
 } from "../debug-trace-html.js";
 import type { WebhookCommandCtx } from "./context.js";
+import { runtimeAuthHeaders } from "../internal-call.js";
+import { internalFetch } from "../safe-fetch.js";
 
 const REPLY_LABEL = "Failed to post /debug reply";
 const DEBUG_RUN_PREFIX = "claw-debug-runs";
@@ -155,10 +157,11 @@ async function fetchFromClaw(ctx: WebhookCommandCtx, run: ResolvedRun): Promise<
     `?agentSlug=${encodeURIComponent(run.agentSlug)}&limit=${CLAW_RUN_LIMIT}` +
     `${run.userId ? `&userId=${encodeURIComponent(run.userId)}` : ""}` +
     `${run.status === "running" ? `&sessionId=${encodeURIComponent(run.sessionId)}` : ""}`;
-  const res = await fetch(url, {
-    headers: { ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}) },
+  // stream: up to CLAW_RUN_LIMIT full trace snapshots can pass the 10 MB buffer cap.
+  const res = await internalFetch(url, {
+    headers: runtimeAuthHeaders("GET", url),
     signal: AbortSignal.timeout(Number(process.env["DEBUG_PROXY_TIMEOUT_MS"] ?? 30_000)),
-  });
+  }, { stream: true });
   if (!res.ok) {
     if (res.status !== 404) {
       ctx.log.warn("/debug claw lookup failed", { status: res.status, conversationId: run.conversationId });

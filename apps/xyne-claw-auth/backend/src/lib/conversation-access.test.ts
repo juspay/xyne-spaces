@@ -1,4 +1,17 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
+
+// The network is the stubbed global fetch here; the SSRF helpers hand straight to it
+// (their own policy is covered in lib/safe-fetch.test.ts).
+vi.mock("./safe-fetch.js", async (importOriginal) => {
+  const passThrough = (url: string | URL, init?: RequestInit) => fetch(String(url), init);
+  return {
+    ...(await importOriginal<typeof import("./safe-fetch.js")>()),
+    safeFetch: passThrough,
+    internalFetch: passThrough,
+    callbackFetch: passThrough,
+  };
+});
+vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: (aud: string, method: string) => ({ "x-service-assertion": `test:${aud}:${method}` }), serviceSigningConfigured: () => true }));
 
 vi.mock("../config.js", () => ({ CONFIG: { spacesInternalUrl: "http://spaces.test" } }));
 vi.mock("../logger.js", () => ({

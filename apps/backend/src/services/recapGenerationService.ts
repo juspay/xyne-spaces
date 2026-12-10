@@ -1,33 +1,18 @@
 import { db } from '../database/client';
 import { logger } from '../utils/logger';
 import { redisService } from './redisService';
-import { stripHtml } from '../agents/xyne-ai/tools/helpers';
 import {
-  summarizeThread,
+  summarizeThreadSealed,
   type ThreadSummaryInput,
   type SummarizerContext,
-  type SummaryOutput,
   type EnhancedEntityMetadata,
 } from '../agents/summariser';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { AgentsConfig } from '../agents/config';
 import { calculateUnreadCount } from '../utils/recapUtils';
 import { ChannelScopeType, RecapEntityType } from '@xyne/shared';
-
-interface RecapSummary {
-  points: Array<{
-    text: string;
-    messageId?: string; // Resolved message ID for direct linking
-    conversationId?: string; // Resolved conversation ID for navigation
-    citationIndex?: number; // The source entity index returned by the agent (for display)
-    // Entity-specific IDs for navigation (matches summariser Citation type)
-    entityType?: 'message' | 'email' | 'attachment' | 'call' | 'recording' | 'canvas' | 'ticket' | 'web_search' | 'knowledge_base';
-    canvasId?: string;
-    callId?: string;
-    ticketId?: string;
-    channelId?: string;
-  }>;
-  messageCount: number;
-}
+import { recapSummaryTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 
 /**
  * Get the start and end of day for a given date in IST
@@ -50,7 +35,6 @@ interface ChannelRecapResult {
   channelId: string;
   success: boolean;
   error?: string;
-  summary?: RecapSummary;
 }
 
 /**
@@ -61,28 +45,16 @@ interface ChannelRecapResult {
  */
 export class RecapGenerationService {
   /**
-   * Convert SummaryOutput to RecapSummary format with enhanced citation metadata
+   * The recap's stored JSON (`{ points, messageCount }`), sealed: the summariser's reply is never
+   * opened here; the recapSummary compose parses it and resolves each point's citation.
    */
-  private convertToRecapSummary(output: SummaryOutput): RecapSummary {
-    // Like ask AI: embed resolved IDs directly per point — no separate lookup table needed
-    const points = output.keyPoints.map((kp) => ({
-      text: kp.point,
-      messageId: kp.citation.messageId || undefined,
-      conversationId: kp.citation.conversationId || undefined,
-      citationIndex: kp.citation.messageIndex,
-      // Include all entity-specific IDs for navigation
-      entityType: kp.citation.entityType,
-      canvasId: kp.citation.canvasId || undefined,
-      callId: kp.citation.callId || undefined,
-      ticketId: kp.citation.ticketId || undefined,
-      channelId: kp.citation.channelId || undefined,
-    }));
-
-    return {
-      points,
-      messageCount: output.messageCount,
-    };
+  private async sealedRecapSummary(input: ThreadSummaryInput, context: SummarizerContext, workspaceId: string): Promise<UnreadableString> {
+    const { reply, messageCount, targets } = await summarizeThreadSealed(input, context);
+    const result = await composeSafe({ template: recapSummaryTemplate, inputs: { reply, targets, messageCount } }, { workspaceId });
+    if (result.unchanged) throw new Error('recapSummary compose returned unchanged');
+    return result.value;
   }
+
 
   /**
    * Generate recaps for all subscribed channels for a given date
@@ -246,10 +218,12 @@ export class RecapGenerationService {
     // Get channel info
     const channel = await db.channel.findUnique({
       where: { id: channelId },
-      select: { id: true, name: true },
+      select: { id: true, name: true, workspaceId: true },
     });
 
     const channelName = channel?.name || channelId;
+    // The keys the sealed message bodies (and custom prompts) are under.
+    const workspaceId = channel?.workspaceId ?? '';
 
     try {
       // Fetch entities for the channel
@@ -278,7 +252,6 @@ export class RecapGenerationService {
         return {
           channelId,
           success: true,
-          summary: { points: [], messageCount: 0 },
         };
       }
 
@@ -296,16 +269,16 @@ export class RecapGenerationService {
         channelId,
         summarizationType: 'recap',
         modelName: agentsConfig.summariserModelName,
+        workspaceId,
       };
 
-      const output = await summarizeThread(input, context);
-      const summary = this.convertToRecapSummary(output);
+      const summary = await this.sealedRecapSummary(input, context, workspaceId);
 
       // Persist base recap
       await this.persistRecap(channelId, targetDate, summary);
 
       // Generate custom recaps for users who have a custom prompt for this channel
-      await this.generateCustomRecapsForChannel(channelId, targetDate, input);
+      await this.generateCustomRecapsForChannel(channelId, targetDate, input, workspaceId);
 
       // Broadcast recap generation event to subscribed users for real-time updates
       await this.broadcastRecapGenerated(channelId, targetDate);
@@ -313,7 +286,6 @@ export class RecapGenerationService {
       return {
         channelId,
         success: true,
-        summary,
       };
     } catch (error) {
       logger.error(`Failed to generate recap for channel ${channelId}:`, error);
@@ -332,7 +304,8 @@ export class RecapGenerationService {
   private async generateCustomRecapsForChannel(
     channelId: string,
     targetDate: Date,
-    input: ThreadSummaryInput
+    input: ThreadSummaryInput,
+    workspaceId: string
   ): Promise<void> {
     const customUsers = await db.channelUserStatus.findMany({
       where: {
@@ -362,9 +335,9 @@ export class RecapGenerationService {
           summarizationType: 'recap',
           customPrompt: customRecapPrompt,
           modelName: agentsConfig.summariserModelName,
+          workspaceId,
         };
-        const customOutput = await summarizeThread(input, customContext);
-        const customSummary = this.convertToRecapSummary(customOutput);
+        const customSummary = await this.sealedRecapSummary(input, customContext, workspaceId);
         await this.persistRecap(channelId, targetDate, customSummary, userId ?? null);
         logger.info(`Custom recap generated for user ${userId} in channel ${channelId}`);
       } catch (error) {
@@ -428,10 +401,11 @@ export class RecapGenerationService {
   private async persistRecap(
     channelId: string,
     recapDate: Date,
-    summary: RecapSummary,
+    summary: UnreadableString,
     userId: string | null = null
   ): Promise<void> {
-    const summaryData = JSON.stringify(summary);
+    // The recap's JSON, sealed (built by the recapSummary compose): stored as it is.
+    const summaryData = summary;
 
     // Normalize date to midnight UTC to ensure consistent storage
     // Get the date string in IST timezone
@@ -566,7 +540,8 @@ export class RecapGenerationService {
       const user = userMap.get(msg.senderId);
       return {
         id: msg.messageId,
-        content: stripHtml(msg.content),
+        // Sealed: the summary prompt template strips its HTML next to the plaintext.
+        content: msg.content,
         authorName: user?.name || user?.email || 'Unknown User',
         createdAt: msg.createdAt,
         hasAttachment: msg.hasAttachment,

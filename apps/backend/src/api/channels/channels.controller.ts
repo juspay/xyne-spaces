@@ -1,4 +1,5 @@
-import { api, ChannelRole, ChannelScopeType, ChannelType } from '@xyne/shared';
+import { ChannelRole, ChannelScopeType, ChannelType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { hasProjectAdminAccess } from '@/database/acl/admin-access';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';

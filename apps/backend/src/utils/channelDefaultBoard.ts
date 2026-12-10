@@ -1,5 +1,5 @@
-import { PrismaClient } from '@prisma/client';
 import { logger } from '@/utils/logger';
+import type { Db } from '@/database/db';
 
 export interface ResolvedChannelBoard {
   boardId: string;
@@ -29,7 +29,7 @@ export interface ResolvedChannelBoard {
  * @param channelId The channel to resolve the default board for.
  */
 export async function resolveChannelDefaultBoard(
-  db: PrismaClient,
+  db: Db,
   channelId: string,
 ): Promise<ResolvedChannelBoard | null> {
   // ---- Primary: ChannelBoardMapping ----

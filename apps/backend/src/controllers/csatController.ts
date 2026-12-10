@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { recordCsatRating, getExistingCsatRating, CSAT_MAX_SCORE } from '@/services/csatFields';
 import { db } from '@/database/client';
 import { csatTokenService } from '@/services/csatTokenService';

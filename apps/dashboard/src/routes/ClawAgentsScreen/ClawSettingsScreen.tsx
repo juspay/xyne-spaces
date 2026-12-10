@@ -1,10 +1,10 @@
 import { ReactElement, useEffect, useId, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronRight,
   Code2,
   Copy,
   Github,
@@ -12,7 +12,6 @@ import {
   Loader2,
   Plane,
   Plug,
-  Settings,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -29,7 +28,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/Select';
+import { Tabs } from '@/components/ui/Tabs';
 import { useAuth } from '@/hooks/useAuth';
+import { useClawOrgManageAccess } from '@/hooks/useClawOrganization';
+import OrganizationV2 from '@/routes/AIScreen/organization/OrganizationV2';
 import { invalidateClawSettings, useClawSettings } from '@/hooks/useClawSettings';
 import {
   deleteProviderCredential,
@@ -63,6 +65,7 @@ import type {
   ReasoningEffort,
 } from '@/services/claw/clawSettingsTypes';
 import LocalHarnessSection from './LocalHarnessSection';
+import { ClawDevices } from '@/components/ClawDevices/ClawDevices';
 
 const PROVIDER_META: Record<ProviderId, { name: string; description: string; icon: typeof Plane }> =
   {
@@ -261,7 +264,7 @@ const AIProvidersSection = ({
       <SectionHeader
         icon={Sparkles}
         title='AI Providers'
-        description='Connect AI services your agents can use.'
+        description='Your own keys and logins, used on Xyne’s servers. When an agent you run uses one of these providers, your key replaces the agent’s and the cost goes to you. Leave a provider empty to use the agent’s own key.'
       />
 
       {loading ? (
@@ -1067,65 +1070,6 @@ const AuthMethodOption = ({
   </button>
 );
 
-const AdvancedSettingsSection = (): ReactElement => {
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <section>
-      <SectionHeader
-        icon={Settings}
-        title='Advanced Settings'
-        description='Execution limits, fallback providers, sandbox settings, and more.'
-      />
-
-      <button
-        type='button'
-        onClick={() => setExpanded(value => !value)}
-        data-track-category='claw-settings'
-        data-track-name='ToggleAdvancedSettings'
-        className='flex w-full items-center justify-between gap-3 rounded-2xl border border-border bg-muted/30 px-4 py-3 text-left transition-colors hover:bg-muted'
-      >
-        <div>
-          <p className='text-sm font-medium text-foreground'>Advanced options</p>
-          <p className='text-xs text-muted-foreground'>
-            Execution limits, approval rules, fallback providers, sandbox settings, token priority
-          </p>
-        </div>
-        <ChevronRight
-          className={cn(
-            'size-4 shrink-0 text-muted-foreground transition-transform',
-            expanded && 'rotate-90',
-          )}
-        />
-      </button>
-
-      {expanded && (
-        <div className='mt-3 rounded-2xl border border-border bg-muted/30 p-6'>
-          <p className='text-sm text-muted-foreground'>
-            Advanced settings will be available in a future release.
-          </p>
-          <div className='mt-4 grid grid-cols-2 gap-3 opacity-60 lg:grid-cols-3'>
-            {[
-              'Execution Limits',
-              'Approval Rules',
-              'Fallback Providers',
-              'Sandbox Settings',
-              'Token Priority',
-            ].map(label => (
-              <div
-                key={label}
-                className='flex min-h-12 items-center justify-center rounded-lg border border-dashed border-border bg-background px-4 py-3 text-center'
-              >
-                <p className='text-xs font-medium text-muted-foreground'>{label}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </section>
-  );
-};
-
 const LabeledInput = ({
   label,
   value,
@@ -1226,8 +1170,22 @@ async function listProviderCredentialsForDialog(
   return credentials.find(credential => credential.provider === provider);
 }
 
+const SETTINGS_TABS = [
+  { id: 'personal', label: 'Personal' },
+  { id: 'organization', label: 'Organization' },
+];
+
 const ClawSettingsScreen = (): ReactElement => {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Organization is for its owners and admins, as the sidebar entry it replaced was.
+  const { canManage: canManageOrg } = useClawOrgManageAccess();
+  const tab =
+    canManageOrg && searchParams.get('tab') === 'organization' ? 'organization' : 'personal';
+  const setTab = (next: string): void => {
+    // The organization view's own params (`view`, `q`) don't carry over.
+    setSearchParams(next === 'organization' ? { tab: next } : {}, { replace: true });
+  };
   const userId = user?.id ?? '';
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error } = useClawSettings();
@@ -1249,30 +1207,48 @@ const ClawSettingsScreen = (): ReactElement => {
 
   return (
     <div className='mx-auto w-full max-w-5xl px-6 pt-4 pb-16'>
-      <div className='mb-6 flex flex-col gap-1'>
+      <div className='mb-6 flex flex-col gap-3'>
         <h1 className='text-lg font-semibold text-foreground'>Settings</h1>
-        <p className='text-sm text-muted-foreground'>
-          Connect this machine and configure AI providers.
-        </p>
+        {canManageOrg && (
+          <Tabs
+            items={SETTINGS_TABS}
+            activeId={tab}
+            onSelect={setTab}
+            trackCategory='Claw Settings'
+            trackPrefix='Settings tab'
+          />
+        )}
+        {tab === 'personal' && (
+          <p className='text-sm text-muted-foreground'>
+            Your own AI setup. It applies only to runs you start; an agent&apos;s shared keys are on
+            its Model card.
+          </p>
+        )}
       </div>
 
-      {isError && (
-        <div className='mb-6 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive'>
-          {error?.message ?? 'Failed to load settings'}
-        </div>
+      {tab === 'organization' ? (
+        <OrganizationV2 />
+      ) : (
+        <>
+          {isError && (
+            <div className='mb-6 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive'>
+              {error?.message ?? 'Failed to load settings'}
+            </div>
+          )}
+
+          <div className='space-y-8'>
+            <LocalHarnessSection />
+            <AIProvidersSection
+              credentials={credentials}
+              defaultProvider={defaultProvider}
+              loading={isLoading}
+              userId={userId}
+              onMutate={invalidateSettings}
+            />
+            <ClawDevices />
+          </div>
+        </>
       )}
-
-      <div className='space-y-8'>
-        <LocalHarnessSection />
-        <AIProvidersSection
-          credentials={credentials}
-          defaultProvider={defaultProvider}
-          loading={isLoading}
-          userId={userId}
-          onMutate={invalidateSettings}
-        />
-        <AdvancedSettingsSection />
-      </div>
     </div>
   );
 };

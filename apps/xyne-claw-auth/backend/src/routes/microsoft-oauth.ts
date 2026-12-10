@@ -32,7 +32,6 @@ const { router, callbackRouter, provider } = createClassicOAuthProvider({
     "User.Read",
   ].join(" "),
   extraAuthParams: { response_mode: "query", prompt: "consent" },
-  rotatesRefreshToken: true,
   server: {
     name: "Microsoft",
     url: "",

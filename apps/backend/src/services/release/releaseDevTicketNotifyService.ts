@@ -1,7 +1,9 @@
 import { ActivityClassification, ActivityType, TicketStatusV2 } from '@xyne/shared';
-import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import {
+  findReleaseWithDevTickets,
+  findSubscribedConversationParticipants,
+} from '@/bypassAcl/workspace/services';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
 import { activityService } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
@@ -51,34 +53,7 @@ async function notifyDevTicketsOnReleaseStatusChange(params: NotifyParams): Prom
   // Service-scope the reads: the per-user tickets ACL would silently drop dev
   // tickets the status-changer cannot see (e.g. private channels), and this is
   // workspace work — every bundled dev ticket must be notified.
-  const { release, devTickets } = await withWorkspaceScope(async () => {
-    const release = await db.ticket.findUnique({
-      where: { id: params.releaseTicketId },
-      select: { id: true, xyneId: true },
-    });
-    if (!release) return { release: null, devTickets: [] };
-
-    const artRows = await db.applicationReleaseTicket.findMany({
-      where: { releaseId: params.releaseTicketId },
-      select: { ticketId: true },
-    });
-    const devTicketIds = Array.from(new Set(artRows.map(row => row.ticketId)));
-    if (devTicketIds.length === 0) return { release, devTickets: [] };
-
-    const devTickets = await db.ticket.findMany({
-      where: { id: { in: devTicketIds } },
-      select: {
-        id: true,
-        xyneId: true,
-        conversationId: true,
-        workspaceId: true,
-        channelId: true,
-        createdBy: true,
-        assignedTo: true,
-      },
-    });
-    return { release, devTickets };
-  });
+  const { release, devTickets } = await findReleaseWithDevTickets(params.releaseTicketId);
   if (!release || devTickets.length === 0) return;
 
   const bot = await unifiedBotUserService.getBotByBotId(TICKET_BOT_ID, params.workspaceId);
@@ -115,12 +90,7 @@ async function notifyDevTicketsOnReleaseStatusChange(params: NotifyParams): Prom
       // Activity feed (Activity panel -> Tickets tab): subscribed thread
       // participants + actors. Mirrors the tickets-handler recipient pattern.
       try {
-        const participants = await withWorkspaceScope(() =>
-          db.conversationParticipant.findMany({
-            where: { conversationId: dev.conversationId!, isSubscribed: true },
-            select: { userId: true },
-          }),
-        );
+        const participants = await findSubscribedConversationParticipants(dev.conversationId!);
         const feedRecipients = [...participants.map(p => p.userId), ...actorIds].filter(
           (id, index, arr) => arr.indexOf(id) === index && id !== bot.id,
         );

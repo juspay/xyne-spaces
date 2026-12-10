@@ -1,7 +1,10 @@
 import type { TransitKeyring } from './keyring.js';
-import { decryptField, isEncryptedField } from './field-decrypt.js';
+import { decryptField, encryptField, isEncryptedField } from './field-decrypt.js';
 import { parseTransitKeyId } from './keyring.js';
 import { getCryptoLogger } from './crypto-logger.js';
+import { getClientManifest } from './client-manifest.js';
+import type { ClientManifestRule } from './client-manifest.js';
+import { encryptBodyWithRule, findMutatorRule } from './manifest-encrypt.js';
 import { Event as LogEvent } from '../logger/events.js';
 
 /**
@@ -12,6 +15,9 @@ import { Event as LogEvent } from '../logger/events.js';
  * field would compare ciphertext. Decrypting each `pokePart` before Zero reads it keeps the
  * local store, and therefore every client-side filter, in plaintext. The wire (and the
  * Network tab) still carries ciphertext.
+ *
+ * The outgoing direction mirrors it: the args of the mutations in Zero's push frames are
+ * encrypted per the client manifest just before the frame is sent (`createEncryptingWebSocket`).
  */
 
 /** Zero's sync socket, e.g. `wss://host/sync/v51/connect?...`. Other sockets pass untouched. */
@@ -298,23 +304,169 @@ export function createDecryptingWebSocket(
   };
 }
 
+/** `WebSocket.OPEN`; the base class may be a stand-in without the static constants. */
+const SOCKET_OPEN = 1;
+const KEYRING_POLL_MS = 100;
+
+/** An entry of a push frame's `mutations`; a custom mutation's `args` is a one-element array. */
+interface PushMutation {
+  name?: unknown;
+  args?: unknown;
+  [key: string]: unknown;
+}
+
+/** Encrypts the fields of the mutation's args that the rule has the client encrypt; the rest stays as it is. */
+async function encryptMutation(
+  mutation: PushMutation,
+  rule: ClientManifestRule | undefined,
+  keyring: TransitKeyring,
+): Promise<PushMutation> {
+  if (!rule || !Array.isArray(mutation.args)) return mutation;
+  const [first, ...rest] = mutation.args as unknown[];
+  if (Array.isArray(first) || (first !== null && first !== undefined && typeof first !== 'object')) return mutation;
+  const { body } = await encryptBodyWithRule((first ?? {}) as Record<string, unknown>, rule, value =>
+    encryptField(value, keyring),
+  );
+  return { ...mutation, args: [body, ...rest] };
+}
+
+/**
+ * A WebSocket class that encrypts the args of the mutations in Zero's push frames, for the
+ * mutators the client manifest has a rule for, before the frame is sent. Frames leave in the
+ * order `send` was called: one that needs no encryption still waits behind an earlier one that
+ * is being encrypted. Pings never wait.
+ *
+ * A frame that cannot be encrypted is not sent: the socket closes and the frames still queued
+ * are dropped. Zero reconnects and sends again every mutation the server has not acknowledged,
+ * in order, from its own store.
+ */
+export function createEncryptingWebSocket(Base: typeof WebSocket, getKeyring: KeyringSource): typeof WebSocket {
+  return class EncryptingWebSocket extends Base {
+    readonly #syncSocket: boolean;
+    #pending = 0;
+    #tail: Promise<void> = Promise.resolve();
+    #closed = false;
+
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols);
+      this.#syncSocket = ZERO_SYNC_PATH.test(String(url));
+      if (this.#syncSocket) super.addEventListener('close', () => (this.#closed = true));
+    }
+
+    send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+      // A ping must not wait: Zero drops the connection if the pong is late.
+      if (!this.#syncSocket || typeof data !== 'string' || data.startsWith('["ping"') || this.readyState !== SOCKET_OPEN) {
+        super.send(data);
+        return;
+      }
+      const encrypting = this.#encryptPush(data);
+      if (!encrypting && this.#pending === 0) {
+        super.send(data);
+        return;
+      }
+      this.#sendInOrder(encrypting ?? Promise.resolve(data));
+    }
+
+    /** The frame with its mutations' args encrypted; null when no mutation in it needs that. */
+    #encryptPush(data: string): Promise<string> | null {
+      if (!data.startsWith('["push"') || getKeyring() === 'disabled') return null;
+      const manifest = getClientManifest();
+      if (!manifest) return null;
+      let frame: [string, { mutations?: PushMutation[] }];
+      try {
+        frame = JSON.parse(data);
+      } catch {
+        return null;
+      }
+      const mutations = frame[1]?.mutations;
+      if (!Array.isArray(mutations)) return null;
+      const rules = mutations.map(mutation =>
+        typeof mutation?.name === 'string' && Array.isArray(mutation.args) ? findMutatorRule(manifest, mutation.name) : undefined,
+      );
+      if (!rules.some(Boolean)) return null;
+
+      // Encryption starts at once (frames overlap); sending stays in call order.
+      return (async () => {
+        const keyring = await this.#keyringWhenReady();
+        if (!keyring || keyring === 'disabled') return data;
+        const encrypted = await Promise.all(mutations.map((mutation, index) => encryptMutation(mutation, rules[index], keyring)));
+        return JSON.stringify([frame[0], { ...frame[1], mutations: encrypted }, ...frame.slice(2)]);
+      })();
+    }
+
+    /** The keyring once there is one; null if the socket closes first. */
+    async #keyringWhenReady(): Promise<TransitKeyring | 'disabled' | null> {
+      for (;;) {
+        const keyring = getKeyring();
+        if (keyring !== null) return keyring;
+        if (this.#closed) return null;
+        await new Promise(resolve => setTimeout(resolve, KEYRING_POLL_MS));
+      }
+    }
+
+    #sendInOrder(ready: Promise<string>): void {
+      this.#pending += 1;
+      // Awaited by its step below; this keeps an early rejection from being reported as unhandled meanwhile.
+      ready.catch(() => undefined);
+      this.#tail = this.#tail.then(async () => {
+        try {
+          const data = await ready;
+          if (this.#closed || this.readyState !== SOCKET_OPEN) return;
+          Base.prototype.send.call(this, data);
+        } catch (error) {
+          getCryptoLogger().error(LogEvent.ENCRYPTION_MUTATION_ENCRYPT, {
+            outcome: 'failed',
+            error: error instanceof Error ? error.message : String(error),
+          });
+          // A later frame sent without this one would leave a gap in the mutation sequence.
+          this.#closed = true;
+          this.close();
+        } finally {
+          this.#pending -= 1;
+        }
+      });
+    }
+  };
+}
+
 let installed = false;
 let currentKeyring: KeyringSource = () => null;
 let currentEncryptedFields: EncryptedFieldsSource = () => ({});
+let currentMutationKeyring: KeyringSource | null = null;
 
 /**
- * Swaps the browser's WebSocket for one that decrypts Zero's sync messages. Zero looks up the
- * global WebSocket each time it connects, so call this before the Zero instance is created.
- * Each call replaces the keyring and config sources; the WebSocket is swapped only once.
+ * Whether Zero's sync socket encrypts the args of outgoing mutations: the WebSocket is swapped
+ * and `installSyncDecryption` got a mutation keyring source. Mutations are then handed to Zero
+ * as plaintext.
  */
-export function installSyncDecryption(getKeyring: KeyringSource, getEncryptedFields: EncryptedFieldsSource): void {
+export function isSyncEncryptionInstalled(): boolean {
+  return installed && currentMutationKeyring !== null;
+}
+
+/**
+ * Swaps the browser's WebSocket for one that decrypts Zero's sync messages and, given
+ * `getMutationKeyring`, encrypts the args of its outgoing mutations. That source returns
+ * `'disabled'` when mutation args are not encrypted and `null` while the keys are not ready,
+ * which holds the mutations that need them. Zero looks up the global WebSocket each time it
+ * connects, so call this before the Zero instance is created. Each call replaces the sources;
+ * the WebSocket is swapped only once.
+ */
+export function installSyncDecryption(
+  getKeyring: KeyringSource,
+  getEncryptedFields: EncryptedFieldsSource,
+  getMutationKeyring?: KeyringSource,
+): void {
   currentKeyring = getKeyring;
   currentEncryptedFields = getEncryptedFields;
+  currentMutationKeyring = getMutationKeyring ?? null;
   if (installed || typeof globalThis.WebSocket !== 'function') return;
-  globalThis.WebSocket = createDecryptingWebSocket(
-    globalThis.WebSocket,
-    () => currentKeyring(),
-    () => currentEncryptedFields(),
+  globalThis.WebSocket = createEncryptingWebSocket(
+    createDecryptingWebSocket(
+      globalThis.WebSocket,
+      () => currentKeyring(),
+      () => currentEncryptedFields(),
+    ),
+    () => currentMutationKeyring?.() ?? 'disabled',
   );
   installed = true;
 }

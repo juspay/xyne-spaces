@@ -1,6 +1,6 @@
-import type { PrismaClient, Prisma } from '@prisma/client';
 import { logger } from '@/utils/logger';
 import { asSystem, type TableName } from './base';
+import type { Db, DbTx } from '@/database/db';
 
 /**
  * Relocated from sdlc/sdlcNavTarget.ts. Keyed on the entity id alone, so every load runs as
@@ -46,7 +46,7 @@ export function memoizeAsSystem<A, T>(
  * cross-workspace parent FK) would otherwise be filtered to null and this would spuriously throw.
  */
 export async function resolveWorkspaceIdFromModel(
-  prisma: PrismaClient | Prisma.TransactionClient,
+  prisma: Db | DbTx,
   model: string,
   where: Record<string, unknown>,
 ): Promise<string> {
@@ -60,7 +60,9 @@ export async function resolveWorkspaceIdFromModel(
   const row = await asSystem(
     [model as TableName],
     'foreign-key-only resolution: row may legitimately belong to a workspace other than the ambient one',
-    () => delegate.findUnique({ where, select: { workspaceId: true } }),
+    // Awaited inside: a Prisma query starts when awaited, so returning it unawaited runs it outside
+    // the system scope.
+    async () => await delegate.findUnique({ where, select: { workspaceId: true } }),
   );
   if (!row?.workspaceId) {
     // Signal an un-backfilled/missing parent before throwing, so it's visible even if a

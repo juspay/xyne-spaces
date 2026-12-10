@@ -8,46 +8,29 @@
  * the resolver treats it as ambiguous (no rewrite, no false pings).
  */
 
-import type { MentionLookups } from "./mention-transform.js";
+import type { MentionLookups } from "xyne-claw-shared/mcp/mention-transform";
 import {
   getSpacesGroupByAlias,
   getSpacesUsersByName,
   getSpacesUserByEmail,
   getSpacesUsersByHandle,
 } from "./spaces-db.js";
+import type { DirectoryAuth } from "./spaces-agent-client.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("mention-lookups");
 
 /**
- * DB-backed mention lookups — read `public.users` directly. Needs no token and
- * no workspace scope (email is @unique; names resolve only when EXACTLY one
- * active human matches). Requires SPACES_DB_URL to be configured.
+ * Directory-backed mention lookups for the posting agent in its workspace (lib/spaces-db.ts →
+ * Spaces' signed directory routes, read as that agent's bot). Names resolve only when EXACTLY
+ * one active human matches.
  */
-export function buildSpacesMentionLookupsDb(workspaceId?: string): MentionLookups {
-  log.info(`[mention-lookups] using db lookups workspaceId=${workspaceId ?? "(none)"}`);
+export function buildSpacesMentionLookups(auth: DirectoryAuth): MentionLookups {
+  log.info(`[mention-lookups] agent=${auth.clawAgentId} workspaceId=${auth.workspaceId}`);
   return {
-    // Scope ALL people lookups to the agent's workspace when known. Names AND
-    // emails/handles collide across workspaces (the same person is imported into
-    // multiple workspaces, one users row each), so an unscoped email/handle
-    // returns ≥2 rows and the resolver leaves the @mention untagged — the prod
-    // bug where @email never resolved while @Name did.
-    byName: (name) => getSpacesUsersByName(name, workspaceId),
-    byEmail: (email) => getSpacesUserByEmail(email, workspaceId),
-    byHandle: (handle) => getSpacesUsersByHandle(handle, workspaceId),
-    byGroupAlias: getSpacesGroupByAlias,
+    byName: (name) => getSpacesUsersByName(name, auth),
+    byEmail: (email) => getSpacesUserByEmail(email, auth),
+    byHandle: (handle) => getSpacesUsersByHandle(handle, auth),
+    byGroupAlias: (alias) => getSpacesGroupByAlias(alias, auth),
   };
-}
-
-export interface SpacesMentionAuth {
-  /** Spaces user JWT of the human on whose behalf we search. */
-  token: string;
-  /** Session row id — sent as cookie for Spaces' legacy session checks. */
-  sessionId?: string;
-  /** Workspace scope for the searches. */
-  workspaceId?: string;
-}
-
-export function buildSpacesMentionLookups(auth: SpacesMentionAuth): MentionLookups {
-  return buildSpacesMentionLookupsDb(auth.workspaceId);
 }

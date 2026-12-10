@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { lazy, Suspense, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Refresh, StopCircle, UploadUp } from '@xyne/icons';
 import { Button } from '@/components/ui/Button/index';
@@ -13,15 +13,15 @@ import { DisableModal } from './components/DisableModal';
 import { UploadModal } from './components/UploadModal';
 import type { DigitalTwinStatus } from '@/services/claw/digitalTwinTypes';
 import DigitalTwinMemoriesTab from './tabs/DigitalTwinMemoriesTab';
-import DigitalTwinHotTab from './tabs/DigitalTwinHotTab';
 import DigitalTwinProposalsTab from './tabs/DigitalTwinProposalsTab';
-import DigitalTwinRecallTab from './tabs/DigitalTwinRecallTab';
-import DigitalTwinGraphTab from './tabs/DigitalTwinGraphTab';
 import DigitalTwinSettingsTab from './tabs/DigitalTwinSettingsTab';
 import DigitalTwinMetricsTab from './tabs/DigitalTwinMetricsTab';
 import DigitalTwinRepliesTab from './tabs/DigitalTwinRepliesTab';
+import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { Pill } from '../library/shared/primitives/Pill';
 import { DIGITAL_TWIN_TABS, resolveDigitalTwinTab, type DigitalTwinTabId } from './digitalTwinTabs';
+
+const DigitalTwinPersonaTab = lazy(() => import('./tabs/DigitalTwinPersonaTab'));
 
 const TRACK_CATEGORY = 'Claw Digital Twin';
 
@@ -29,8 +29,10 @@ const statusDetail = (
   status: DigitalTwinStatus,
   backfillRunning: boolean,
   backfillStalled: boolean,
+  backfillPaused: boolean,
 ): string => {
   if (backfillRunning) {
+    if (backfillPaused) return 'Backfill paused — resume it from the banner.';
     return backfillStalled
       ? 'Backfill stalled — no progress recently.'
       : 'Backfilling your Spaces history…';
@@ -59,9 +61,25 @@ const DigitalTwin = (): ReactElement => {
     status?.backfillState && Object.values(status.backfillState).some(s => !s.complete)
   );
 
+  const backfillPaused = Object.values(status?.backfillState ?? {}).some(
+    s => !s.complete && !!s.pausedAt,
+  );
+
+  const [personaDirty, setPersonaDirty] = useState(false);
+  const [leaveTo, setLeaveTo] = useState<DigitalTwinTabId | null>(null);
+
+  const switchTab = (nextTab: DigitalTwinTabId): void => {
+    if (activeTab === 'persona' && personaDirty && nextTab !== 'persona') {
+      setLeaveTo(nextTab);
+      return;
+    }
+    setActiveTab(nextTab);
+  };
+
   const setActiveTab = (nextTab: DigitalTwinTabId): void => {
     const next = new URLSearchParams(searchParams);
     next.set('tab', nextTab);
+    next.delete('view');
     setSearchParams(next, { replace: true });
   };
 
@@ -76,11 +94,17 @@ const DigitalTwin = (): ReactElement => {
             {enabled && status && (
               <Tooltip
                 side='bottom'
-                content={statusDetail(status, backfillRunning, backfillStalled)}
+                content={statusDetail(status, backfillRunning, backfillStalled, backfillPaused)}
               >
                 <span className='flex'>
                   <Pill tone={backfillRunning ? 'warning' : 'success'}>
-                    {backfillRunning ? (backfillStalled ? 'Stalled' : 'Backfilling') : 'Active'}
+                    {backfillRunning
+                      ? backfillPaused
+                        ? 'Paused'
+                        : backfillStalled
+                          ? 'Stalled'
+                          : 'Backfilling'
+                      : 'Active'}
                   </Pill>
                 </span>
               </Tooltip>
@@ -143,7 +167,7 @@ const DigitalTwin = (): ReactElement => {
             <Tabs
               items={DIGITAL_TWIN_TABS}
               activeId={activeTab}
-              onSelect={id => setActiveTab(id as DigitalTwinTabId)}
+              onSelect={id => switchTab(id as DigitalTwinTabId)}
               trackCategory={TRACK_CATEGORY}
               trackPrefix='Digital Twin tab'
             />
@@ -170,10 +194,12 @@ const DigitalTwin = (): ReactElement => {
 
           {activeTab === 'memories' && <DigitalTwinMemoriesTab />}
           {activeTab === 'replies' && <DigitalTwinRepliesTab />}
-          {activeTab === 'hot' && <DigitalTwinHotTab />}
           {activeTab === 'proposals' && <DigitalTwinProposalsTab />}
-          {activeTab === 'recall' && <DigitalTwinRecallTab />}
-          {activeTab === 'graph' && <DigitalTwinGraphTab />}
+          {activeTab === 'persona' && (
+            <Suspense fallback={<Skeleton className='h-72 w-full rounded-xl' />}>
+              <DigitalTwinPersonaTab onDirtyChange={setPersonaDirty} />
+            </Suspense>
+          )}
           {activeTab === 'metrics' && <DigitalTwinMetricsTab />}
           {activeTab === 'settings' && <DigitalTwinSettingsTab />}
         </div>
@@ -190,6 +216,19 @@ const DigitalTwin = (): ReactElement => {
       <EnableModal open={showBackfill} mode='backfill' onClose={() => setShowBackfill(false)} />
       <DisableModal open={showDisable} onClose={() => setShowDisable(false)} />
       <UploadModal open={showUpload} onClose={() => setShowUpload(false)} />
+      <ConfirmDialog
+        open={leaveTo !== null}
+        onOpenChange={open => !open && setLeaveTo(null)}
+        title='Discard unsaved changes?'
+        description='You have unsaved edits in a persona file.'
+        confirmLabel='Discard'
+        danger
+        trackCategory={TRACK_CATEGORY}
+        onConfirm={() => {
+          if (leaveTo) setActiveTab(leaveTo);
+          setLeaveTo(null);
+        }}
+      />
     </div>
   );
 };

@@ -17,10 +17,18 @@ import type {
 import { createWriteStream } from 'fs';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import { config } from '@/config/env';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { clientFileCaller, isUnencryptedFileWrite } from '@/middleware/clientFileEncryption';
 import { getEncryptionProvider, type TransitCaller } from '@/services/encryption';
-import { collect, MAX_HEADER_LENGTH, openFileForTransit, openFileRangeForTransit, sealFile } from './fileContainerStream';
+import {
+  collect,
+  MAX_HEADER_LENGTH,
+  decryptFile,
+  reencryptFileForClient,
+  reencryptFileRangeForClient,
+  sealFile,
+} from './fileContainerStream';
 import { FILE_CHUNK_OVERHEAD, filePlaintextLength, parseFileHeader, type FileContainerHeader } from '@xyne/shared';
 
 /** Custom-metadata keys that say how an object is encrypted. */
@@ -66,9 +74,9 @@ type StoredAs =
  *
  * Reads tell objects apart by their metadata: plaintext, a GCS CSEK object from before
  * (`enc-v: 1`, the key unwrapped by the encryption service and handed to GCS), or a
- * container (`enc-v: 2`), which only a clientFileEncryption request can read: it gets the
- * file re-encrypted for its transit key. Anything else reading a container fails; the backend
- * never decrypts one.
+ * container (`enc-v: 2`). A clientFileEncryption request gets a container re-encrypted for its
+ * transit key. Any other reader gets it as plaintext while API client encryption is off, and
+ * fails while it is on.
  */
 export class SafeStorageService implements StorageService {
   private readonly keys = createCache<string, Buffer>({
@@ -142,13 +150,12 @@ export class SafeStorageService implements StorageService {
   async getObject(path: string): Promise<ObjectRead | null> {
     const stored = await this.storedAs(path);
     if (stored.kind !== 'container') return this.inner.getObject(path, csekKey(stored));
-    const caller = readerCaller(path);
+    const reader = containerReader(path);
     const read = await this.inner.getObject(path);
     if (!read) return null;
     // The size GCS reports is the stored container's, not the file's.
     const info = { ...read.info, size: undefined };
-    const stream = openFileForTransit(read.stream as AsyncIterable<Buffer>, { workspaceId: requireWorkspaceId(), caller });
-    return { info, stream };
+    return { info, stream: openForReader(read.stream as AsyncIterable<Buffer>, reader) };
   }
 
   async moveFile(sourcePath: string, destinationPath: string): Promise<void> {
@@ -218,11 +225,8 @@ export class SafeStorageService implements StorageService {
   }
 
   private async openContainer(path: string): Promise<Readable> {
-    const caller = readerCaller(path);
-    return openFileForTransit((await this.inner.createReadStream(path)) as AsyncIterable<Buffer>, {
-      workspaceId: requireWorkspaceId(),
-      caller,
-    });
+    const reader = containerReader(path);
+    return openForReader((await this.inner.createReadStream(path)) as AsyncIterable<Buffer>, reader);
   }
 
   /**
@@ -256,7 +260,7 @@ export class SafeStorageService implements StorageService {
     const start = headerLength + first * record;
     const end = Math.min(headerLength + (last + 1) * record, layout.storedSize) - 1;
     const stored = await this.inner.createReadStream(path, { start, end });
-    return openFileRangeForTransit(stored as AsyncIterable<Buffer>, {
+    return reencryptFileRangeForClient(stored as AsyncIterable<Buffer>, {
       workspaceId: requireWorkspaceId(),
       caller,
       header: layout.header,
@@ -293,6 +297,27 @@ function readerCaller(path: string): TransitCaller {
   const caller = clientFileCaller();
   if (!caller) throw new Error(`Encrypted file can only be read by a client that decrypts it: ${path}`);
   return caller;
+}
+
+/** How a request reads a whole container. */
+type ContainerReader = { as: 'transitContainer'; caller: TransitCaller } | { as: 'plaintext' };
+
+/**
+ * A clientFileEncryption request reads a container under its transit key. Any other reader gets
+ * plaintext while API client encryption is off (clients then send and get files as plaintext),
+ * and is refused while it is on.
+ */
+function containerReader(path: string): ContainerReader {
+  const caller = clientFileCaller();
+  if (caller) return { as: 'transitContainer', caller };
+  if (!config.enc.apiClientEncryptionEnabled) return { as: 'plaintext' };
+  throw new Error(`Encrypted file can only be read by a client that decrypts it: ${path}`);
+}
+
+function openForReader(source: AsyncIterable<Buffer>, reader: ContainerReader): Readable {
+  const workspaceId = requireWorkspaceId();
+  if (reader.as === 'transitContainer') return reencryptFileForClient(source, { workspaceId, caller: reader.caller });
+  return decryptFile(source, { workspaceId });
 }
 
 /** New files go under their workspace's storage key, so a write without a workspace fails. */

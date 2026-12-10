@@ -12,6 +12,7 @@ import { useSummaryCache } from '../../hooks/useSummaryQuery';
 import { globalClickTracker } from '../../services/Analytics/globalClickTracker';
 import DOMPurify from 'dompurify';
 import { ChannelScopeType } from '@xyne/shared';
+import { decryptSocketPayload } from '../../services/encryptionInterceptors';
 
 // AI keypoints are markdown; convert **bold** → <strong>, then run through
 // DOMPurify with only <strong> allowed, so any HTML smuggled into the (prompt-injection-
@@ -97,7 +98,8 @@ interface SSEDeltaEvent {
 
 interface SSECompleteEvent {
   type: 'complete';
-  output?: SummaryOutput;
+  /** The summary's JSON (SummaryOutput), encrypted for this tab: read with readSummaryOutput. */
+  output?: unknown;
   conversationIdMapping?: Record<string, string>;
   messageIdMapping?: Record<string, string>; // For thread summaries
 }
@@ -142,6 +144,23 @@ function isValidSSEEvent(data: unknown): data is SSEEvent {
 // ============================================================================
 // Helper Functions
 // ============================================================================
+
+/**
+ * A summary stream's `output`: the summary's JSON as text, encrypted for this tab's transit key
+ * (the backend never opens it), or, for a summary cached before that, the object itself.
+ * Undefined when it cannot be read.
+ */
+export async function readSummaryOutput<T extends object>(output: unknown): Promise<T | undefined> {
+  if (output && typeof output === 'object') return output as T;
+  if (typeof output !== 'string') return undefined;
+  try {
+    const { output: text } = await decryptSocketPayload({ output });
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? (parsed as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 interface StreamingParsedContent {
   summary: string;
@@ -472,8 +491,9 @@ export const Summary = (props: SummaryProps): ReactElement => {
                     }
                     break;
 
-                  case 'complete':
-                    if (data.output) {
+                  case 'complete': {
+                    const output = await readSummaryOutput<SummaryOutput>(data.output);
+                    if (output) {
                       if (data.messageIdMapping) {
                         receivedMessageIdMapping = data.messageIdMapping;
                         setMessageIdMapping(data.messageIdMapping);
@@ -499,18 +519,15 @@ export const Summary = (props: SummaryProps): ReactElement => {
                       const finalKeyPoints =
                         keyPointsFromStream.length > 0
                           ? keyPointsFromStream
-                          : data.output.keyPoints || [];
+                          : output.keyPoints || [];
 
                       const completeOutput: SummaryOutput = {
-                        summary: finalParsed.summary || data.output.summary || '',
-                        messageCount:
-                          metadataRef.current.messageCount || data.output.messageCount || 0,
+                        summary: finalParsed.summary || output.summary || '',
+                        messageCount: metadataRef.current.messageCount || output.messageCount || 0,
                         participantCount:
-                          metadataRef.current.participantCount || data.output.participantCount || 0,
+                          metadataRef.current.participantCount || output.participantCount || 0,
                         ...(finalKeyPoints.length > 0 ? { keyPoints: finalKeyPoints } : {}),
-                        ...(data.output.topicSections
-                          ? { topicSections: data.output.topicSections }
-                          : {}),
+                        ...(output.topicSections ? { topicSections: output.topicSections } : {}),
                       };
 
                       setSummary(completeOutput);
@@ -529,7 +546,7 @@ export const Summary = (props: SummaryProps): ReactElement => {
                           participantCount: completeOutput.participantCount,
                           keyPointsCount: finalKeyPoints.length,
                           citationsCount: Object.keys(finalParsed.citations).length,
-                          hasTopicSections: !!data.output.topicSections,
+                          hasTopicSections: !!output.topicSections,
                           hasDateRange: !!(dateFrom || dateTo),
                           latencyMs: takeFetchLatencyMs(),
                         },
@@ -554,6 +571,7 @@ export const Summary = (props: SummaryProps): ReactElement => {
                       }
                     }
                     break;
+                  }
 
                   case 'error':
                     setError(data.error || 'An error occurred');

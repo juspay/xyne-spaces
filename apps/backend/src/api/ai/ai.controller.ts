@@ -1,0 +1,31 @@
+import type { z } from 'zod';
+import { api } from '@xyne/spec';
+import { ContractError, controller } from '@/framework/api';
+import { rewriteEmailText } from '@/agents/email-quick-rewrite/index';
+import { generateTitle } from '@/services/agents/title-generator';
+import { logger } from '@/utils/logger';
+
+/** Ticket titles and desk-composer rewrites (aiController before). */
+
+const invalidRequest = (issues: z.core.$ZodIssue[]) => new ContractError(400, { error: issues[0]?.message ?? 'Invalid request' });
+
+/** POST /ai/generate-title: a ticket title and type from its description. */
+export const generateTicketTitle = controller(api.ai.generateTitle, { invalidRequest }, async ({ body, user }) => {
+  try {
+    const result = await generateTitle({ description: body.description, maxLength: body.maxLength ?? 100 }, { userId: user?.id });
+    return { title: result.title, ticketType: result.ticketType };
+  } catch (error) {
+    logger.error('[AI] generate-title failed', { error: error instanceof Error ? error.message : error });
+    throw new ContractError(500, { error: 'Failed to generate title', message: 'An unexpected error occurred. Please try again later.' });
+  }
+});
+
+/** POST /ai/rewrite-email: the desk composer's rewrite of a draft. */
+export const rewriteEmail = controller(api.ai.rewriteEmail, { invalidRequest }, async ({ body, user }) => {
+  try {
+    return await rewriteEmailText({ query: body.query }, { userId: user?.id });
+  } catch (error) {
+    logger.error('[AI] rewrite-email failed', { error: error instanceof Error ? error.message : error });
+    throw new ContractError(500, { error: 'Failed to rewrite email', message: 'An unexpected error occurred. Please try again later.' });
+  }
+});

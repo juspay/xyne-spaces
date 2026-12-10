@@ -5,7 +5,7 @@ import {
   allowedSourcesForHostControls,
   hasTurnedOffHostControl,
   getHostControls,
-  isAgentParticipant,
+  isTranscriptionAgentParticipant,
   isHumanParticipant,
 } from '@/services/liveKitService';
 import { repositories } from '@/database/repositories';
@@ -21,9 +21,9 @@ import { userActivityTrackingService } from '@/services/userActivityTrackingServ
 import z from 'zod';
 import { SaveWhiteboardAttachmentSchema } from '@/validators/callValidator';
 import { normalizeStoragePath } from '@xyne/storage';
-import { api, sdlcCallLinkSchema, type SdlcCallLink } from '@xyne/shared';
+import { sdlcCallLinkSchema, type SdlcCallLink } from '@xyne/shared';
+import { api, type RouteResponse } from '@xyne/spec';
 import type { Readable } from 'node:stream';
-import { ContractError, controller, file } from '@/framework/api';
 import { uploadSingle } from '@/middleware/upload';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callEncryptionService } from '@/services/callEncryptionService';
@@ -56,9 +56,42 @@ import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptServic
 import { acquireSummaryGenerationLock } from '@/utils/summaryGenerationLock';
 import { releaseLock } from '@/utils/distributedLock';
 import { canvasAuthService } from '@/services/canvasAuthService';
+import { keyNewCanvas } from '@/utils/canvasContentWriter';
 import { validateOwnerInChannel } from '@/sdlc/entityLinkService';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
+import { ContractError, controller, file, sendCoreAnswer, type Reply } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
+
+/** What the call routes read from the request: the raw body, the caller, and the session token. */
+export type CallRequestInput = {
+  body: Record<string, any>;
+  user: AuthenticatedUser | undefined;
+  authToken: string | undefined;
+};
+
+/**
+ * Sets a header on the answer (initiate / join: `Cache-Control: no-store` when it hands out the
+ * call's media key). The Express route and the typed Claw route each pass their own.
+ */
+export type SetHeader = (name: string, value: string) => void;
+
+/** What initiate and join answer: the call's credentials, or `pending` while the caller waits to be let in. */
+type CallCredentials = RouteResponse<typeof api.calls.claw.initiate>;
+
+/** A stored recording file to download, or the refusal. */
+export type RecordingDownload =
+  | { ok: true; stream: NodeJS.ReadableStream; filename: string; mimetype: string }
+  | { ok: false; status: number; body: { success: false; error: string } };
+
+/** A recording download as the typed file answer (its headers set on `reply`), or its refusal thrown: the dashboard's and Claw's download routes. */
+export function recordingFile(download: RecordingDownload, reply: Reply) {
+  if (!download.ok) throw new ContractError(download.status, download.body);
+  reply.header('Content-Type', download.mimetype);
+  reply.header('Content-Disposition', `attachment; filename="${download.filename}"`);
+  // The framework pipes the stream (and ends the response if storage fails mid-stream).
+  return file(download.stream as Readable);
+}
 
 /** The upload step of POST /api/calls/:callId/save-whiteboard: one `file`, up to 15 MB, streamed to storage. */
 const saveWhiteboardUpload = uploadSingle({ fieldName: 'file', maxBytes: 15 * 1024 * 1024 });
@@ -156,6 +189,11 @@ export class CallController {
 
   // POST /api/calls/initiate - Start a new call
   initiateCall = async (req: Request, res: Response): Promise<void> => {
+    await sendCoreAnswer(res, () => this.initiate({ body: req.body, user: req.user, authToken: req.authToken }, (name, value) => res.setHeader(name, value)));
+  };
+
+  /** Starts (or rejoins) a call: POST /api/calls/initiate and POST /api/calls/claw/initiate. */
+  initiate = async (input: CallRequestInput, setHeader: SetHeader): Promise<CallCredentials> => {
     const correlationId = uuidv4();
     let callExternalId: string | undefined;
     let headlessNotesCanvasId: string | undefined;
@@ -178,22 +216,21 @@ export class CallController {
         summaryModelPreference,
         recordingType,
         supportsEncryption,
-      } = req.body;
+      } = input.body;
       // Recording summary LLM tier the client carried from its localStorage;
       // stamped onto the detailed summary canvas so headless call-end
       // auto-generation can honour a 'thinking' default. Anything but explicit
       // 'thinking' is 'fast'.
       const summaryModelPref: 'fast' | 'thinking' =
         summaryModelPreference === 'thinking' ? 'thinking' : 'fast';
-      const userId = req.user?.id;
-      const userName = req.user?.displayName || req.user?.name;
-      const userEmail = req.user?.email;
+      const userId = input.user?.id;
+      const userName = input.user?.displayName || input.user?.name;
+      const userEmail = input.user?.email;
 
       logger.info(`[${correlationId}] call_initiation_requested | user_id=${userId}, channel_id=${channelId}, call_type=${callType}, is_headless=${isHeadless}`);
 
       if (!userId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { success: false, error: 'Unauthorized' });
       }
 
       // NOTE_TAKER (HEADLESS / "Xyne Oats") recordings never live inside a channel
@@ -203,12 +240,10 @@ export class CallController {
       // flow below.
       if (isHeadless) {
         if (!['AUDIO', 'VIDEO'].includes(callType)) {
-          res.status(400).json({ success: false, error: 'Invalid call type' });
-          return;
+          throw new ContractError(400, { success: false, error: 'Invalid call type' });
         }
         if (recordingType !== undefined && !isRecordingType(recordingType)) {
-          res.status(400).json({ success: false, error: `Invalid recordingType. Must be one of: ${Object.values(RecordingType).join(', ')}` });
-          return;
+          throw new ContractError(400, { success: false, error: `Invalid recordingType. Must be one of: ${Object.values(RecordingType).join(', ')}` });
         }
 
         callExternalId = uuidv4();
@@ -223,11 +258,12 @@ export class CallController {
             isRecording: true,
           },
         });
+        await keyNewCanvas(notesCanvasId, { emptyRow: true });
 
         stage = 'detailed_summary_canvas_creation';
         const xyneAutomaticBot = await unifiedBotUserService.getBotByBotId(
           'xyne-automatic',
-          req.user!.workspaceId!,
+          input.user!.workspaceId!,
         );
         if (!xyneAutomaticBot) {
           throw new Error('Xyne Automatic bot not found - make sure bot registry is initialized');
@@ -242,7 +278,7 @@ export class CallController {
           userId,
           undefined,
           undefined,
-          req.user!.workspaceId,
+          input.user!.workspaceId,
           { summaryModelPreference: summaryModelPref, isRecording: true },
         );
         if (!detailedSummaryCanvasId) {
@@ -262,17 +298,15 @@ export class CallController {
           stage = 'thread_conversation_lookup';
           const conversation = await repositories.conversations.findByIdAndWorkspace(
             conversationId,
-            req.user!.workspaceId!,
+            input.user!.workspaceId!,
           );
           if (!conversation || conversation.channelId !== channelId) {
-            res.status(404).json({ success: false, error: 'Conversation not found' });
-            return;
+            throw new ContractError(404, { success: false, error: 'Conversation not found' });
           }
           stage = 'thread_channel_membership_check';
           const isMember = await repositories.channelParticipants.isParticipant(channelId, userId);
           if (!isMember) {
-            res.status(403).json({ success: false, error: 'Not a member of this channel' });
-            return;
+            throw new ContractError(403, { success: false, error: 'Not a member of this channel' });
           }
         }
 
@@ -282,14 +316,14 @@ export class CallController {
         const roomLink = buildCallInviteUrl(callExternalId);
         const sttRouting = await resolveCallSttRouting({
           requestedModel: sttModel,
-          workspaceId: req.user!.workspaceId,
+          workspaceId: input.user!.workspaceId,
           email: userEmail,
         });
         const roomMetadata = JSON.stringify({
           callType: CallType.HEADLESS,
           ...sttRouting,
           createdBy: userId,
-          workspaceId: req.user!.workspaceId,
+          workspaceId: input.user!.workspaceId,
           notesCanvasId,
           detailedSummaryCanvasId,
           ...(recordingType && { recordingType }),
@@ -313,7 +347,7 @@ export class CallController {
         await repositories.calls.createPendingCall({
           id: pendingCallId,
           externalId: callExternalId,
-          workspaceId: req.user!.workspaceId!,
+          workspaceId: input.user!.workspaceId!,
           createdByUserId: userId,
           channelId: null,
           callType: CallType.HEADLESS,
@@ -321,7 +355,7 @@ export class CallController {
           roomLink,
           intent: {
             createdBy: userId,
-            workspaceId: req.user!.workspaceId!,
+            workspaceId: input.user!.workspaceId!,
             callType: CallType.HEADLESS,
             notesCanvasId,
             detailedSummaryCanvasId,
@@ -366,25 +400,24 @@ export class CallController {
 
         // The media key travels only here, over the authenticated response; never via LiveKit.
         const headlessEncryption = await callEncryptionService.credentialsForState(
-          { externalId: callExternalId, workspaceId: req.user!.workspaceId! },
+          { externalId: callExternalId, workspaceId: input.user!.workspaceId! },
           headlessE2ee,
-          req.authToken,
+          input.authToken,
         );
-        if (headlessEncryption) res.set('Cache-Control', 'no-store');
-        res.json({
-          success: true,
-          token,
-          livekitUrl: livekitService.getServerUrl(),
-          externalId: callExternalId,
-          callId: callExternalId,
-          roomLink,
-          channelId: null,
-          notesCanvasId,
-          detailedSummaryCanvasId,
-          ...(conversationId ? { conversationId } : {}),
-          ...(headlessEncryption && { encryption: headlessEncryption }),
-        });
-        return;
+        if (headlessEncryption) setHeader('Cache-Control', 'no-store');
+        return {
+            success: true,
+            token,
+            livekitUrl: livekitService.getServerUrl(),
+            externalId: callExternalId,
+            callId: callExternalId,
+            roomLink,
+            channelId: null,
+            notesCanvasId,
+            detailedSummaryCanvasId,
+            ...(conversationId ? { conversationId } : {}),
+            ...(headlessEncryption && { encryption: headlessEncryption }),
+          };
       }
 
       let finalChannelId = channelId;
@@ -396,20 +429,18 @@ export class CallController {
           userId,
           invitedUserIds,
           repositories.channelParticipants,
-          req.user!.workspaceId!
+          input.user!.workspaceId!
         );
       }
 
       // Validate channelId is provided (either directly or resolved from invitedUserIds)
       if (!finalChannelId) {
-        res.status(400).json({ success: false, error: 'Either channelId or invitedUserIds is required' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Either channelId or invitedUserIds is required' });
       }
 
       // Validate call type
       if (!['AUDIO', 'VIDEO'].includes(callType)) {
-        res.status(400).json({ success: false, error: 'Invalid call type' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Invalid call type' });
       }
 
       // No pre-flight validation of artifactMessageId: every artifact write is
@@ -434,8 +465,7 @@ export class CallController {
       stage = 'channel_lookup';
       const channel = await repositories.channels.findById(finalChannelId);
       if (!channel) {
-        res.status(404).json({ success: false, error: 'Channel not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Channel not found' });
       }
 
       if (existingCall) {
@@ -450,8 +480,7 @@ export class CallController {
 
           if (participant?.response === InvitationResponse.REQUESTED) {
             await this.cancelOtherActiveJoinRequests(userId, existingCall.id, new Date());
-            res.json({ success: true, pending: true });
-            return;
+            return { success: true, pending: true };
           }
 
           if (participant && pMeta?.removedByHost && participant.response !== InvitationResponse.ACCEPTED) {
@@ -468,8 +497,7 @@ export class CallController {
             });
             queueCallVespaFeed(existingCall.id, { source: CallVespaFeedSource.CallControllerInitiateCallRemovedUserExistingRoom });
             logger.info(`[${existingCall.externalId}] removed user initiated existing call, set REQUESTED | user_id=${userId}, correlation_id=${correlationId}`);
-            res.json({ success: true, pending: true });
-            return;
+            return { success: true, pending: true };
           }
 
           if (participant && pMeta?.removedByHost && participant.response === InvitationResponse.ACCEPTED) {
@@ -523,20 +551,19 @@ export class CallController {
           });
 
           // Return credentials for existing call
-          const existingEncryption = await callEncryptionService.credentialsForJoin(existingCall, pinCallEncryptionKeyVersion, req.authToken);
-          if (existingEncryption) res.set('Cache-Control', 'no-store');
-          res.json({
-            success: true,
-            token,
-            livekitUrl: livekitService.getServerUrl(),
-            externalId: existingCall.externalId,
-            callId: existingCall.externalId,
-            roomLink: existingCall.roomLink,
-            channelId: finalChannelId,
-            scopeType: channel.scopeType, // Add scopeType for CallKit filtering
-            ...(existingEncryption && { encryption: existingEncryption }),
-          });
-          return;
+          const existingEncryption = await callEncryptionService.credentialsForJoin(existingCall, pinCallEncryptionKeyVersion, input.authToken);
+          if (existingEncryption) setHeader('Cache-Control', 'no-store');
+          return {
+              success: true,
+              token,
+              livekitUrl: livekitService.getServerUrl(),
+              externalId: existingCall.externalId,
+              callId: existingCall.externalId,
+              roomLink: existingCall.roomLink,
+              channelId: finalChannelId,
+              scopeType: channel.scopeType, // Add scopeType for CallKit filtering
+              ...(existingEncryption && { encryption: existingEncryption }),
+            };
         } else {
           // Room doesn't exist but call is marked as active - mark it as ended
           // (a PENDING row nobody ever joined is cancelled, not ended).
@@ -560,8 +587,7 @@ export class CallController {
       if (!channel) {
         const channelData = await repositories.channels.findById(finalChannelId);
         if (!channelData) {
-          res.status(404).json({ success: false, error: 'Channel not found' });
-          return;
+          throw new ContractError(404, { success: false, error: 'Channel not found' });
         }
         // This path should never execute since we already fetched channel above
       }
@@ -601,7 +627,7 @@ export class CallController {
       // The webhook will create all DB records when first participant joins
       const sttRouting = await resolveCallSttRouting({
         requestedModel: sttModel,
-        workspaceId: req.user!.workspaceId,
+        workspaceId: input.user!.workspaceId,
         email: userEmail,
       });
       const roomMetadata = JSON.stringify({
@@ -622,7 +648,7 @@ export class CallController {
       // and never reads the LiveKit room metadata above.
       stage = 'pending_call_record';
       const callOrigin = conversationId ? CallOrigin.CONVERSATION : CallOrigin.CHANNEL;
-      const callWorkspaceId = channel.workspaceId ?? req.user!.workspaceId!;
+      const callWorkspaceId = channel.workspaceId ?? input.user!.workspaceId!;
       // Pinned now, not at activation: this response hands out the key, and a master key
       // rotation before the first join must not give later joiners a different one.
       const e2eeState = callEncryptionService.stateAtActivation(
@@ -673,6 +699,7 @@ export class CallController {
       } else {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
+      void livekitService.dispatchColleagueForCall(callExternalId);
 
       setTimeout(async () => {
         try {
@@ -701,7 +728,7 @@ export class CallController {
             logger.info(`[${callExternalId}] agent_join_check_skipped | reason=no_human_participants`);
             return;
           }
-          const hasAgent = participants.some(isAgentParticipant);
+          const hasAgent = participants.some(isTranscriptionAgentParticipant);
           if (!hasAgent) {
             logger.error(`[${callExternalId}] agent_failed_to_join | reason=timeout_30s`);
             // Second safety net behind dispatchTranscriptionAgentForCall's own ~9s claim
@@ -737,21 +764,23 @@ export class CallController {
       const newCallEncryption = await callEncryptionService.credentialsForState(
         { externalId: callExternalId, workspaceId: callWorkspaceId },
         e2eeState,
-        req.authToken,
+        input.authToken,
       );
-      if (newCallEncryption) res.set('Cache-Control', 'no-store');
-      res.json({
-        success: true,
-        token,
-        livekitUrl: livekitService.getServerUrl(),
-        externalId: callExternalId,
-        callId: callExternalId,
-        roomLink,
-        channelId: finalChannelId,
-        scopeType: channel.scopeType, // Add scopeType for CallKit filtering
-        ...(newCallEncryption && { encryption: newCallEncryption }),
-      });
+      if (newCallEncryption) setHeader('Cache-Control', 'no-store');
+      return {
+          success: true,
+          token,
+          livekitUrl: livekitService.getServerUrl(),
+          externalId: callExternalId,
+          callId: callExternalId,
+          roomLink,
+          channelId: finalChannelId,
+          scopeType: channel.scopeType, // Add scopeType for CallKit filtering
+          ...(newCallEncryption && { encryption: newCallEncryption }),
+        };
     } catch (error) {
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
       const callIdForLog = callExternalId ?? correlationId;
       logger.error(`[${callIdForLog}] call_initiation_failed`, { stage, error: error, stack: error instanceof Error ? error.stack : undefined });
       // Past room creation the webhook owns the row (room_finished cancels it);
@@ -792,24 +821,27 @@ export class CallController {
       if (callExternalId && stage === 'token_generation_new_call') {
         logger.error(`[${callExternalId}] livekit_room_orphaned`, { reason: 'token_generation_failed_after_room_created', room_will_timeout_in: '120s' });
       }
-      res.status(500).json({ success: false, error: 'Failed to initiate call' });
+      throw new ContractError(500, { success: false, error: 'Failed to initiate call' });
     }
   };
 
   // POST /api/calls/join - Join an existing call
   joinCall = async (req: Request, res: Response): Promise<void> => {
+    await sendCoreAnswer(res, () => this.join({ body: req.body, user: req.user, authToken: req.authToken }, (name, value) => res.setHeader(name, value)));
+  };
+
+  /** Joins an existing call: POST /api/calls/join and POST /api/calls/claw/join (both workspace-scoped). */
+  join = async (input: CallRequestInput, setHeader: SetHeader): Promise<CallCredentials> => {
     try {
-      let callId: string = req.body.callId;
-      const user = req.user;
+      let callId: string = input.body.callId;
+      const user = input.user;
 
       if (!user?.id) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { success: false, error: 'Unauthorized' });
       }
 
       if (!callId) {
-        res.status(400).json({ success: false, error: 'Call ID is required' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Call ID is required' });
       }
 
       let call = await repositories.calls.findByExternalId(callId);
@@ -818,8 +850,7 @@ export class CallController {
       // LiveKit lookup so an authenticated user in workspace B cannot receive
       // a token for an already-running workspace A room whose UUID they know.
       if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call not found' });
       }
 
       // --- Recurring series link resolution ---
@@ -854,13 +885,11 @@ export class CallController {
         logger.warn(
           `[CallController] join denied, workspace mismatch | callId=${callId}, userId=${user.id}`,
         );
-        res.status(403).json({ success: false, error: 'You do not have access to this call' });
-        return;
+        throw new ContractError(403, { success: false, error: 'You do not have access to this call' });
       }
 
       if (call && call.status === CallStatus.ENDED) {
-        res.status(400).json({ success: false, error: 'Cannot join an ended call' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Cannot join an ended call' });
       }
 
       // Fetch channel to get scopeType for CallKit filtering and participant gating
@@ -877,8 +906,7 @@ export class CallController {
       if (!roomInfo || (call && call.status === CallStatus.SCHEDULED)) {
         // Room doesn't exist - create it if we have a call record
         if (!call) {
-          res.status(404).json({ success: false, error: 'Call not found' });
-          return;
+          throw new ContractError(404, { success: false, error: 'Call not found' });
         }
 
         logger.info(`Room not found for call ${callId}, creating from call metadata`);
@@ -886,8 +914,7 @@ export class CallController {
         // Fetch channel to get metadata (reuse callChannel if already fetched for the same id)
         const channel = callChannel ?? await repositories.channels.findById(call.channelId ?? '');
         if (!channel) {
-          res.status(404).json({ success: false, error: 'Channel not found' });
-          return;
+          throw new ContractError(404, { success: false, error: 'Channel not found' });
         }
 
         // Resolved from the call's creator, not the joining participant — so the agent
@@ -931,6 +958,7 @@ export class CallController {
         } else {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
         }
+        void livekitService.dispatchColleagueForCall(callId);
       }
 
       // Removed users re-enter through the admit queue.
@@ -940,8 +968,7 @@ export class CallController {
 
         if (participant?.response === InvitationResponse.REQUESTED) {
           await this.cancelOtherActiveJoinRequests(user.id, call.id, new Date());
-          res.json({ success: true, pending: true });
-          return;
+          return { success: true, pending: true };
         }
 
         if (participant && pMeta?.removedByHost && participant.response !== InvitationResponse.ACCEPTED) {
@@ -958,8 +985,7 @@ export class CallController {
           });
           queueCallVespaFeed(call.id, { source: CallVespaFeedSource.CallControllerJoinCallRemovedUserReknock });
           logger.info(`[CallController] removed user re-knocked, set REQUESTED | callId=${callId}, userId=${user.id}`);
-          res.json({ success: true, pending: true });
-          return;
+          return { success: true, pending: true };
         }
 
         if (participant && pMeta?.removedByHost && participant.response === InvitationResponse.ACCEPTED) {
@@ -1012,21 +1038,23 @@ export class CallController {
       });
 
       // Return credentials - participant record will be handled by webhook
-      const encryption = await callEncryptionService.credentialsForJoin(call, pinCallEncryptionKeyVersion, req.authToken);
-      if (encryption) res.set('Cache-Control', 'no-store');
-      res.json({
-        success: true,
-        token,
-        livekitUrl: livekitService.getServerUrl(),
-        externalId: callId,
-        roomLink: call?.roomLink,
-        channelId: call?.channelId,
-        scopeType, // Channel scope type for CallKit filtering
-        ...(encryption && { encryption }),
-      });
+      const encryption = await callEncryptionService.credentialsForJoin(call, pinCallEncryptionKeyVersion, input.authToken);
+      if (encryption) setHeader('Cache-Control', 'no-store');
+      return {
+          success: true,
+          token,
+          livekitUrl: livekitService.getServerUrl(),
+          externalId: callId,
+          roomLink: call?.roomLink,
+          channelId: call?.channelId,
+          scopeType, // Channel scope type for CallKit filtering
+          ...(encryption && { encryption }),
+        };
     } catch (error) {
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
       logger.error('Failed to join call:', error);
-      res.status(500).json({ success: false, error: 'Failed to join call' });
+      throw new ContractError(500, { success: false, error: 'Failed to join call' });
     }
   };
 
@@ -1346,39 +1374,44 @@ export class CallController {
     }
 
     try {
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        throw new ContractError(404, { success: false, error: 'Call not found' });
-      }
-
-      // Single-recording download path (used by the headless recording player and
-      // legacy links): resolve the call's most recent UPLOADED recording.
-      const latest = await repositories.callRecordings.findLatestUploadedByCallId(call.id);
-      if (!latest) {
-        throw new ContractError(404, { success: false, error: 'No recording available for this call' });
-      }
-
-      if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        throw new ContractError(403, { success: false, error: 'Access denied' });
-      }
-
-      const recording = await callRecordingService.streamRecordingById(latest.id);
-      if (!recording) {
-        logger.warn(`[${callId}] download_recording_no_file | user_id=${userId}, recordingId=${latest.id}`);
-        throw new ContractError(404, { success: false, error: 'Recording file not found in storage' });
-      }
-
-      const mimetype = latest.recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
-      reply.header('Content-Type', mimetype);
-      reply.header('Content-Disposition', `attachment; filename="${recording.filename}"`);
-      // The framework pipes the stream (and ends the response if storage fails mid-stream).
-      return file(recording.stream as Readable);
+      return recordingFile(await this.openLatestRecording(userId, callId), reply);
     } catch (error) {
       if (error instanceof ContractError) throw error;
       logger.error(`[${callId}] download_recording_failed | user_id=${userId}, error=${error}`);
       throw new ContractError(500, { success: false, error: 'Failed to download recording' });
     }
   });
+
+  /**
+   * The call's most recent UPLOADED recording, opened for download, for a user who may view the
+   * call's recordings: GET /api/calls/:callId/download-recording and its Claw twin.
+   */
+  async openLatestRecording(userId: string, callId: string): Promise<RecordingDownload> {
+    const call = await repositories.calls.findByExternalId(callId);
+    if (!call) {
+      return { ok: false, status: 404, body: { success: false, error: 'Call not found' } };
+    }
+
+    // Single-recording download path (used by the headless recording player and
+    // legacy links): resolve the call's most recent UPLOADED recording.
+    const latest = await repositories.callRecordings.findLatestUploadedByCallId(call.id);
+    if (!latest) {
+      return { ok: false, status: 404, body: { success: false, error: 'No recording available for this call' } };
+    }
+
+    if (!(await this.assertCanViewCallRecordings(callId, userId))) {
+      return { ok: false, status: 403, body: { success: false, error: 'Access denied' } };
+    }
+
+    const recording = await callRecordingService.streamRecordingById(latest.id);
+    if (!recording) {
+      logger.warn(`[${callId}] download_recording_no_file | user_id=${userId}, recordingId=${latest.id}`);
+      return { ok: false, status: 404, body: { success: false, error: 'Recording file not found in storage' } };
+    }
+
+    const mimetype = latest.recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
+    return { ok: true, stream: recording.stream, filename: recording.filename, mimetype };
+  }
 
   /**
    * POST /api/calls/:callId/generate-prd
@@ -1451,7 +1484,7 @@ export class CallController {
       }
 
       // 4. Get AI summary if available
-      const summary = call.aiSummary || null;
+      const summary = call.aiSummary ?? null;
 
       // 5. Generate PRD and post to conversation
       const { customPrompt } = z.object({
@@ -1651,9 +1684,14 @@ export class CallController {
    * The webhook handles all participant leave logic
    */
   leaveCall = async (_req: Request, res: Response): Promise<void> => {
-    logger.info(`[CallController] Legacy leave call endpoint called - returning success for backward compatibility`);
-    res.json({ success: true });
+    res.json(this.leave());
   };
+
+  /** The legacy leave answer, shared with POST /api/calls/claw/:callId/leave. */
+  leave(): { success: true } {
+    logger.info(`[CallController] Legacy leave call endpoint called - returning success for backward compatibility`);
+    return { success: true };
+  }
 
   /**
    * Ensure the user is a participant of (or the creator of) the call.
@@ -1691,31 +1729,36 @@ export class CallController {
     }
 
     try {
-      const call = await repositories.calls.findByExternalId(callId);
-      const recording = await repositories.callRecordings.findById(recordingId);
-      if (!call || !recording || recording.callId !== call.id) {
-        throw new ContractError(404, { success: false, error: 'Recording not found' });
-      }
-      if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        throw new ContractError(403, { success: false, error: 'Access denied' });
-      }
-
-      const recordingFile = await callRecordingService.streamRecordingById(recordingId);
-      if (!recordingFile) {
-        throw new ContractError(404, { success: false, error: 'Recording file not found in storage' });
-      }
-
-      const mimetype = recording.recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
-      reply.header('Content-Type', mimetype);
-      reply.header('Content-Disposition', `attachment; filename="${recordingFile.filename}"`);
-      // The framework pipes the stream (and ends the response if storage fails mid-stream).
-      return file(recordingFile.stream as Readable);
+      return recordingFile(await this.openCallRecording(userId, callId, recordingId), reply);
     } catch (error) {
       if (error instanceof ContractError) throw error;
       logger.error(`[CallController] downloadCallRecording failed | callId=${callId}, recordingId=${recordingId}, error=`, error);
       throw new ContractError(500, { success: false, error: 'Failed to download recording' });
     }
   });
+
+  /**
+   * One recording of the call, opened for download, for a user who may view the call's
+   * recordings: GET /api/calls/:callId/recordings/:recordingId/download and its Claw twin.
+   */
+  async openCallRecording(userId: string, callId: string, recordingId: string): Promise<RecordingDownload> {
+    const call = await repositories.calls.findByExternalId(callId);
+    const recording = await repositories.callRecordings.findById(recordingId);
+    if (!call || !recording || recording.callId !== call.id) {
+      return { ok: false, status: 404, body: { success: false, error: 'Recording not found' } };
+    }
+    if (!(await this.assertCanViewCallRecordings(callId, userId))) {
+      return { ok: false, status: 403, body: { success: false, error: 'Access denied' } };
+    }
+
+    const file = await callRecordingService.streamRecordingById(recordingId);
+    if (!file) {
+      return { ok: false, status: 404, body: { success: false, error: 'Recording file not found in storage' } };
+    }
+
+    const mimetype = recording.recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
+    return { ok: true, stream: file.stream, filename: file.filename, mimetype };
+  }
 
   deleteHeadlessRecordingCascade = async (
     call: { id: string; externalId: string; metadata: Prisma.JsonValue | null; createdByUserId: string },
@@ -1826,9 +1869,22 @@ export class CallController {
    * POST /api/calls/:callId/save-whiteboard
    * Idempotently saves an in-call whiteboard PNG page as a call thread reply.
    */
-  saveWhiteboardAttachment = controller(api.calls.saveWhiteboard, { upload: saveWhiteboardUpload }, async (input) => {
-    const uploadedFile = input.files?.[0];
-    const rawCallId = typeof input.params.callId === 'string' ? input.params.callId : 'unknown';
+  saveWhiteboardAttachment = controller(api.calls.saveWhiteboard, { upload: saveWhiteboardUpload }, async ({ params, body, files, user }) =>
+    this.saveWhiteboard({ user, callId: params.callId, file: files?.[0], body }),
+  );
+
+  /**
+   * Saves a whiteboard page (the uploaded PNG, already in storage): POST
+   * /api/calls/:callId/save-whiteboard and its Claw twin. The upload is deleted again on a refusal.
+   */
+  saveWhiteboard = async (input: {
+    user: AuthenticatedUser | undefined;
+    callId: unknown;
+    file: Express.Multer.File | undefined;
+    body: unknown;
+  }): Promise<RouteResponse<typeof api.calls.claw.saveWhiteboard>> => {
+    const uploadedFile = input.file;
+    const rawCallId = typeof input.callId === 'string' ? input.callId : 'unknown';
 
     const cleanupUploadedFile = async (): Promise<void> => {
       if (!uploadedFile?.path) return;
@@ -1845,7 +1901,7 @@ export class CallController {
     const validationResult = SaveWhiteboardAttachmentSchema.safeParse({
       userId: input.user?.id,
       requestWorkspaceId: input.user?.workspaceId,
-      callId: input.params.callId,
+      callId: input.callId,
       file: uploadedFile,
       body: input.body,
     });
@@ -1956,12 +2012,13 @@ export class CallController {
 
       return { success: true as const, attachmentId: attachment.id, pageId };
     } catch (error) {
+      // A refusal decided above, answered as it is.
       if (error instanceof ContractError) throw error;
       logger.error(`Failed to save whiteboard attachment for call ${callId}:`, error);
       await cleanupUploadedFile();
       throw new ContractError(500, { success: false, error: 'Failed to save whiteboard attachment' });
     }
-  });
+  };
 
   /**
    * POST /api/calls/:callId/pulse-actionable

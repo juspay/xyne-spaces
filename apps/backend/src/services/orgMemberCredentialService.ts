@@ -1,5 +1,5 @@
-import { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
+import type { DbTx } from '@/database/db';
 
 /**
  * Returns the stored password hash for a member from OrgMemberCredential, or null when none is set.
@@ -24,14 +24,14 @@ export interface SetPasswordHashInput {
  *
  * Goes through the normal ACL-wrapped client: callers keep the authorization they already had
  * (pre-auth flows run unscoped, change-password writes the caller's own row, the invite flow
- * runs under withWorkspaceScope).
+ * runs in workspace scope via bypassAcl inWorkspace).
  *
  * Pass `tx` when the caller already has an open interactive transaction; the write then joins
  * it.
  */
 export async function setPasswordHash(
   input: SetPasswordHashInput,
-  tx?: Prisma.TransactionClient,
+  tx?: DbTx,
 ): Promise<void> {
   const client = tx ?? db;
   await client.orgMemberCredential.upsert({

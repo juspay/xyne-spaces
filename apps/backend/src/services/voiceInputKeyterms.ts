@@ -1,7 +1,5 @@
-import { ChannelScopeType, UserType } from '@xyne/shared';
-import { DatabaseClient } from '@/database/client';
-import { runWithContext } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
+import { listPersonalNames, listWorkspaceBotNames } from '@/bypassAcl/voiceInputServices';
 
 const TAG = '[VoiceInputStream]';
 
@@ -99,45 +97,14 @@ const getBotNames = createNamesCache(
   'bot names',
   BOT_NAMES_TTL_MS,
   BOT_NAMES_MAX_WORKSPACES,
-  (user) =>
-    runWithContext({ userId: user.userId, workspaceId: user.workspaceId }, async () => {
-      const bots = await DatabaseClient.getInstance().user.findMany({
-        where: { userType: UserType.BOT, workspaceId: user.workspaceId },
-        select: { name: true },
-        orderBy: { name: 'asc' },
-      });
-      return bots.map((b) => (b.name || '').trim()).filter(Boolean);
-    })
+  (user) => listWorkspaceBotNames(user)
 );
 
 const getPersonalNames = createNamesCache(
   'personal names',
   PERSONAL_NAMES_TTL_MS,
   PERSONAL_NAMES_MAX_USERS,
-  (user) =>
-    runWithContext({ userId: user.userId, workspaceId: user.workspaceId }, async () => {
-      const db = DatabaseClient.getInstance();
-      const [self, dms] = await Promise.all([
-        db.user.findUnique({ where: { id: user.userId }, select: { name: true } }),
-        db.channel.findMany({
-          where: {
-            scopeType: ChannelScopeType.DM,
-            participants: { some: { userId: user.userId } },
-          },
-          orderBy: { lastActivityAt: 'desc' },
-          take: RECENT_DM_PARTNERS,
-          select: {
-            participants: {
-              where: { userId: { not: user.userId } },
-              select: { user: { select: { name: true } } },
-            },
-          },
-        }),
-      ]);
-      return [self?.name, ...dms.flatMap((d) => d.participants.map((p) => p.user.name))]
-        .map((name) => (name || '').trim())
-        .filter(Boolean);
-    })
+  (user) => listPersonalNames(user, RECENT_DM_PARTNERS)
 );
 
 // Names are often stored as handles ("vinit.khandal", "priya_s@acme.com"); a keyterm is

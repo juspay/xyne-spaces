@@ -1,7 +1,11 @@
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { parseNotificationKeywords, NotificationLevel, NotificationType } from '@xyne/shared';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import {
+  filterGlobalUsersInWorkspace,
+  filterUsersInWorkspace,
+  prefetchFilterDataInWorkspace,
+} from '@/bypassAcl/workspace/notificationServices';
 import { config } from '@/config/env';
 
 const prisma = DatabaseClient.getInstance();
@@ -76,10 +80,11 @@ export async function prefetchFilterData(
   channelId: string,
 ): Promise<PrefetchedFilterData> {
   // Reads notification state for every recipient, not just the caller.
-  return withWorkspaceScope(() => prefetchFilterDataInner(userIds, channelId));
+  return prefetchFilterDataInWorkspace(userIds, channelId);
 }
 
-async function prefetchFilterDataInner(
+/** Unscoped reader behind prefetchFilterData; call that, not this. */
+export async function prefetchFilterDataInner(
   userIds: string[],
   channelId: string,
 ): Promise<PrefetchedFilterData> {
@@ -326,10 +331,11 @@ export async function filterUsers(
   isGroupDM: boolean = false,
 ): Promise<{ desktopUsers: string[]; mobileUsers: string[] }> {
   // Reads notification state for every candidate recipient, not just the caller.
-  return withWorkspaceScope(() => filterUsersInner(userIds, channelId, isDMChannel, context, options, prefetchedData, isGroupDM));
+  return filterUsersInWorkspace(userIds, channelId, isDMChannel, context, options, prefetchedData, isGroupDM);
 }
 
-async function filterUsersInner(
+/** Unscoped reader behind filterUsers; call that, not this. */
+export async function filterUsersInner(
   userIds: string[],
   channelId: string,
   isDMChannel: boolean = false,
@@ -559,10 +565,11 @@ export async function filterGlobalUsers(
   context: NotificationContext = 'channel_message',
 ): Promise<{ desktopUsers: string[]; mobileUsers: string[] }> {
   // Reads notification state for every candidate recipient, not just the caller.
-  return withWorkspaceScope(() => filterGlobalUsersInner(userIds, notificationType, context));
+  return filterGlobalUsersInWorkspace(userIds, notificationType, context);
 }
 
-async function filterGlobalUsersInner(
+/** Unscoped reader behind filterGlobalUsers; call that, not this. */
+export async function filterGlobalUsersInner(
   userIds: string[],
   notificationType: NotificationType,
   context: NotificationContext = 'channel_message',

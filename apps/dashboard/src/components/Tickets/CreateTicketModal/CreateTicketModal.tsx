@@ -10,7 +10,6 @@ import { useStore } from '@tanstack/react-store';
 import { useZero } from '../../../hooks/useZero';
 import { isTestEnv } from '../../../config';
 import {
-  AttachmentEntityType,
   BaseTicketType,
   BoardType,
   ChannelScopeType,
@@ -20,8 +19,7 @@ import {
   LookupType,
   ReleaseTrackingMode,
   TicketPriority,
-  // Disabled (LLM)
-  // TicketReferenceRelation,
+  TicketReferenceRelation,
   TicketStatusV2,
   isFieldActive,
   orderFieldsWithBranchChildrenAfterParent,
@@ -52,8 +50,7 @@ import { useAuth } from '../../../hooks/useAuth';
 import { EntityLinkContext, type EntityLinkScope } from '../../../contexts/EntityLinkContext';
 import { useAllVisibleChannels } from '../../../hooks/useChannels';
 import { useTitleGenerator } from '../../../hooks/useTitleGenerator';
-// Disabled (LLM)
-// import { useTicketFieldSuggestions } from '../../../hooks/useTicketFieldSuggestions';
+import { useTicketFieldSuggestions } from '../../../hooks/useTicketFieldSuggestions';
 import { useChannelAssignGate } from '../../../hooks/useChannelAssignGate';
 import { useChannelBoards } from '../../../hooks/useChannelBoards';
 import { useActiveUsers, useUsers, useSelf } from '../../../hooks/useUsers';
@@ -64,12 +61,11 @@ import { cn } from '../../../utils/classNames';
 import { mutators } from '../../../zero/mutators';
 import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 import { loadRecentLabels, saveRecentLabels } from '../../../utils/recentLabels';
-// Disabled (LLM)
-// import {
-//   useDuplicateTicketCheck,
-//   type DuplicateSuggestion,
-// } from '../../../hooks/useDuplicateTicketCheck';
-// import { DuplicateSuggestions } from './DuplicateSuggestions';
+import {
+  useDuplicateTicketCheck,
+  type DuplicateSuggestion,
+} from '../../../hooks/useDuplicateTicketCheck';
+import { DuplicateSuggestions } from './DuplicateSuggestions';
 import { queries } from '../../../zero/queries';
 import { SubTicketCountIcon } from '../../../assets/icons';
 import Avatar from '../../ui/Avatar/Avatar';
@@ -86,7 +82,6 @@ import {
 import { AttachmentPreview } from '../../ui/files/AttachmentPreview';
 import type { UploadedFile } from '../../ui/files/Files.types';
 import Input from '../../ui/Input';
-import { ConversationWithTicket } from '../../ui/MessageBubble/MessageBubble.types';
 import Textarea from '../../ui/Textarea';
 import { getFilesDimensions } from '../../ui/utils/files';
 import {
@@ -128,7 +123,6 @@ interface CreateTicketModalProps {
   standalone?: boolean;
   standaloneSeed?: {
     workflowType?: string;
-    excludedChatAttachmentIds?: string[];
   };
   enableUrlSync?: boolean;
   channelId: string;
@@ -150,7 +144,6 @@ interface CreateTicketModalProps {
   initialTicketKind?: 'task' | 'release';
   releaseOnly?: boolean;
   releaseChannelIds?: string[];
-  sourceConversation?: ConversationWithTicket | undefined;
   sourceMessageId?: string | undefined;
   entityLinkContext?: EntityLinkScope | undefined;
   isFromSubTicket?: boolean;
@@ -266,7 +259,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   focusDescriptionOnOpen = false,
   ticketSequence,
   parentTicketId,
-  sourceConversation,
   sourceMessageId,
   entityLinkContext: entityLinkContextProp,
   onBeforeCreate,
@@ -300,32 +292,9 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
   const tab = searchParams.get('tab');
 
-  const displayConversation = useMemo(
-    () => (sourceConversation && isOpen ? sourceConversation : undefined),
-    [sourceConversation, isOpen],
-  );
-
-  // Determine if we're creating from conversation or tickets tab
-  const isFromTicketsTab = tab === 'tickets' && !sourceConversation;
+  const isFromTicketsTab = tab === 'tickets';
   const canSelectChannel = isFromSubTicket || isFromAI || releaseOnly || allowChannelSelection;
   const usesLocalAttachments = isFromTicketsTab || useLocalAttachments;
-  // Fetch existing CHAT attachments from INITIAL MESSAGE ONLY using Zero
-
-  const messageIdForQuery =
-    sourceConversation && isOpen && displayConversation?.initialMessageId
-      ? displayConversation.initialMessageId
-      : undefined;
-
-  const [chatAttachments] = useCachedQuery(
-    queries.attachmentsByInitialMessage({ initialMessageId: messageIdForQuery || 'nonexistent' }),
-    { enabled: !!messageIdForQuery },
-  );
-
-  // Track which chat attachments to exclude from the ticket
-  const [excludedChatAttachmentIds, setExcludedChatAttachmentIds] = useState<Set<string>>(
-    () => new Set(standaloneSeed?.excludedChatAttachmentIds ?? []),
-  );
-
   // Track assignee search
   const [assigneeSearchValue, setAssigneeSearchValue] = useState('');
   // Persist the selected option so the pill stays visible after search resets on close
@@ -397,10 +366,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       if (!usesLocalAttachments) {
         // Load from DraftProvider (DB-backed)
         try {
-          const map = getDroppedFilesForEntity(
-            channelId,
-            sourceConversation?.conversationId ?? null,
-          );
+          const map = getDroppedFilesForEntity(channelId, null);
           setAttachmentsMap(map);
           if (baselineAttachmentCountRef.current === null) {
             baselineAttachmentCountRef.current = map.size;
@@ -422,20 +388,20 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     };
 
     void loadAttachments();
-  }, [isOpen, usesLocalAttachments, sourceConversation, channelId, getDroppedFilesForEntity]);
+  }, [isOpen, usesLocalAttachments, channelId, getDroppedFilesForEntity]);
 
   // Unified add file handler
   const addFile = useCallback(
     async (file: File): Promise<void> => {
       if (!usesLocalAttachments) {
         // Use DraftProvider (DB-backed)
-        await providerAddDroppedFiles(file, channelId, sourceConversation?.conversationId);
+        await providerAddDroppedFiles(file, channelId);
       } else {
         // Use local state (memory only)
         setTicketLocalFiles(prev => [...prev, { id: newLocalFileId(), file }]);
       }
     },
-    [usesLocalAttachments, providerAddDroppedFiles, channelId, sourceConversation],
+    [usesLocalAttachments, providerAddDroppedFiles, channelId],
   );
 
   // Unified remove file handler
@@ -455,11 +421,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   // Clear all files handler
   const clearFiles = useCallback(async () => {
     if (!usesLocalAttachments) {
-      await providerClearDroppedFiles(channelId, sourceConversation?.conversationId ?? null);
+      await providerClearDroppedFiles(channelId, null);
     } else {
       setTicketLocalFiles([]);
     }
-  }, [usesLocalAttachments, providerClearDroppedFiles, channelId, sourceConversation]);
+  }, [usesLocalAttachments, providerClearDroppedFiles, channelId]);
 
   // Not filtered by whether the channel has boards: that lives in
   // channel_board_mappings and cannot be evaluated cheaply for every channel.
@@ -472,8 +438,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   );
 
   // Track if title has been auto-generated for this modal session
-  // Disabled (LLM)
-  // const [hasTitleBeenGenerated, setHasTitleBeenGenerated] = useState(false);
+  const [hasTitleBeenGenerated, setHasTitleBeenGenerated] = useState(false);
 
   const [newTags, setNewTags] = useState<string[]>([]);
 
@@ -482,8 +447,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     title: generatedTitle,
     ticketType: generatedTicketType,
     isGenerating: isTitleGenerating,
-    // Disabled (LLM)
-    // generateFromDescription,
+    generateFromDescription,
     cancelGeneration,
   } = useTitleGenerator({
     maxLength: 100,
@@ -807,48 +771,47 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     }
   }, [isOpen]);
 
-  // Disabled (LLM)
-  // const {
-  //   likely: likelyDuplicates,
-  //   similar: similarDuplicates,
-  //   checkId: duplicateCheckId,
-  //   duplicateCheck,
-  //   isCheckingDuplicate,
-  //   isDuplicateCheckInFlight,
-  // } = useDuplicateTicketCheck({
-  //   title: formValues.title ?? '',
-  //   description: formValues.description ?? '',
-  //   projectId: selectedBoard?.projectId ?? '',
-  //   ...(formValues.boardId ? { boardId: formValues.boardId } : {}),
-  //   isOpen: isOpen && !isReleaseLine,
-  // });
-  // const duplicateProjectId = selectedBoard?.projectId ?? '';
-  // const [duplicateChoice, setDuplicateChoice] = useState<{
-  //   suggestion: DuplicateSuggestion;
-  //   projectId: string;
-  // } | null>(null);
-  // const [duplicateNotSame, setDuplicateNotSame] = useState<ReadonlySet<string>>(() => new Set());
-  // useEffect(() => {
-  //   if (!isOpen) {
-  //     setDuplicateChoice(null);
-  //     setDuplicateNotSame(new Set());
-  //   }
-  // }, [isOpen]);
-  // const duplicateSameAs =
-  //   duplicateChoice &&
-  //   duplicateChoice.projectId === duplicateProjectId &&
-  //   duplicateCheck?.candidates?.some(
-  //     candidate => candidate.id === duplicateChoice.suggestion.candidate.id,
-  //   )
-  //     ? duplicateChoice.suggestion
-  //     : null;
-  // const duplicateDecisions =
-  //   duplicateSameAs || duplicateNotSame.size > 0
-  //     ? {
-  //         ...(duplicateSameAs ? { sameAs: duplicateSameAs.candidate.id } : {}),
-  //         ...(duplicateNotSame.size > 0 ? { notSame: [...duplicateNotSame] } : {}),
-  //       }
-  //     : undefined;
+  const {
+    likely: likelyDuplicates,
+    similar: similarDuplicates,
+    checkId: duplicateCheckId,
+    duplicateCheck,
+    isCheckingDuplicate,
+    isDuplicateCheckInFlight,
+  } = useDuplicateTicketCheck({
+    title: formValues.title ?? '',
+    description: formValues.description ?? '',
+    projectId: selectedBoard?.projectId ?? '',
+    ...(formValues.boardId ? { boardId: formValues.boardId } : {}),
+    isOpen: isOpen && !isReleaseLine,
+  });
+  const duplicateProjectId = selectedBoard?.projectId ?? '';
+  const [duplicateChoice, setDuplicateChoice] = useState<{
+    suggestion: DuplicateSuggestion;
+    projectId: string;
+  } | null>(null);
+  const [duplicateNotSame, setDuplicateNotSame] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (!isOpen) {
+      setDuplicateChoice(null);
+      setDuplicateNotSame(new Set());
+    }
+  }, [isOpen]);
+  const duplicateSameAs =
+    duplicateChoice &&
+    duplicateChoice.projectId === duplicateProjectId &&
+    duplicateCheck?.candidates?.some(
+      candidate => candidate.id === duplicateChoice.suggestion.candidate.id,
+    )
+      ? duplicateChoice.suggestion
+      : null;
+  const duplicateDecisions =
+    duplicateSameAs || duplicateNotSame.size > 0
+      ? {
+          ...(duplicateSameAs ? { sameAs: duplicateSameAs.candidate.id } : {}),
+          ...(duplicateNotSame.size > 0 ? { notSame: [...duplicateNotSame] } : {}),
+        }
+      : undefined;
 
   // Project-level tags — lazy-loaded when the label dropdown is first opened
   const [tagsQueried, setTagsQueried] = useState(false);
@@ -926,28 +889,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       size?: number;
       url?: string;
       thumbnailUrl?: string | undefined;
-      isFromChat?: boolean;
       file?: File | UploadedFile;
     }> = [];
-
-    // Add chat attachments only if creating from a conversation (draft)
-    // Exclude any that the user has chosen to remove
-    if (sourceConversation && chatAttachments) {
-      const chatAtts = chatAttachments
-        .filter(
-          a => a.entityType === AttachmentEntityType.CHAT && !excludedChatAttachmentIds.has(a.id),
-        )
-        .map(a => ({
-          id: a.id,
-          originalFilename: a.originalFilename,
-          mimetype: a.mimetype,
-          size: a.size,
-          url: a.url,
-          thumbnailUrl: a.thumbnailUrl ?? undefined,
-          isFromChat: true,
-        }));
-      result.push(...chatAtts);
-    }
 
     // Add newly uploaded files (from DraftProvider or local state)
     if (!usesLocalAttachments) {
@@ -961,7 +904,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           id: attachmentId,
           name: file instanceof File ? file.name : file.originalName,
           file,
-          isFromChat: false,
         });
       });
     } else {
@@ -971,28 +913,19 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           id,
           name: file.name,
           file,
-          isFromChat: false,
         });
       });
     }
 
     return result;
-  }, [
-    chatAttachments,
-    attachmentsMap,
-    sourceConversation,
-    excludedChatAttachmentIds,
-    usesLocalAttachments,
-    ticketLocalFiles,
-  ]);
+  }, [attachmentsMap, usesLocalAttachments, ticketLocalFiles]);
 
   // Reset form when modal opens/closes, and set initial values
   useEffect(() => {
     if (isOpen) {
       form.reset();
       setTicketKind(initialTicketKind);
-      // Disabled (LLM)
-      // setHasTitleBeenGenerated(false); // Reset flag when modal opens
+      setHasTitleBeenGenerated(false); // Reset flag when modal opens
       hasPopulatedDeployedCommitId.current = false;
       seedSnapshotRef.current = null;
       setShowDiscardConfirm(false);
@@ -1094,27 +1027,26 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     }
   }, [boards, form, markAutoApplied]);
 
-  // Disabled (LLM)
-  // // Auto-generate title when modal opens with a description but no title
-  // useEffect(() => {
-  //   if (
-  //     isOpen &&
-  //     initialDescription &&
-  //     !initialTitle &&
-  //     !hasTitleBeenGenerated &&
-  //     !isTitleGenerating
-  //   ) {
-  //     // Generate title from description
-  //     setHasTitleBeenGenerated(true); // Set flag to prevent re-triggering
-  //     void generateFromDescription(initialDescription);
-  //   }
+  // Auto-generate title when modal opens with a description but no title
+  useEffect(() => {
+    if (
+      isOpen &&
+      initialDescription &&
+      !initialTitle &&
+      !hasTitleBeenGenerated &&
+      !isTitleGenerating
+    ) {
+      // Generate title from description
+      setHasTitleBeenGenerated(true); // Set flag to prevent re-triggering
+      void generateFromDescription(initialDescription);
+    }
 
-  //   return () => {
-  //     if (isTitleGenerating) {
-  //       cancelGeneration();
-  //     }
-  //   };
-  // }, [isOpen, initialDescription, initialTitle, hasTitleBeenGenerated, isTitleGenerating]);
+    return () => {
+      if (isTitleGenerating) {
+        cancelGeneration();
+      }
+    };
+  }, [isOpen, initialDescription, initialTitle, hasTitleBeenGenerated, isTitleGenerating]);
 
   // Update form title and ticket type when generated values are ready
   useEffect(() => {
@@ -1403,7 +1335,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         source: trackSource,
         aiOriginated: isAiOriginatedSource(trackSource) || isFromAI,
         fromSourceMessage: !!sourceMessageId,
-        fromSourceConversation: !!sourceConversation,
         prefilledFromShareLink: enableUrlSync && hasCreateTicketFlag(searchParamsRef.current),
         isSubTicket: !!parentTicketId,
         isRelease: formData.workflowType === 'release' || releaseOnly,
@@ -1601,9 +1532,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         if (formData.eta) {
           formDataPayload.append('eta', formData.eta.toISOString());
         }
+        // List fields are repeated plain keys (the manifest rule names fields as sent; the backend
+        // reads one or several as a list).
         if (formData.tags && formData.tags.length > 0) {
           formData.tags.forEach(tag => {
-            formDataPayload.append('tags[]', tag);
+            formDataPayload.append('tags', tag);
           });
         }
         if (parentTicketId) {
@@ -1620,7 +1553,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         // Add draft attachment IDs if creating from conversation
         if (draftAttachmentIds.length > 0) {
           draftAttachmentIds.forEach(id => {
-            formDataPayload.append('draftAttachmentIds[]', id);
+            formDataPayload.append('draftAttachmentIds', id);
           });
         }
 
@@ -1630,15 +1563,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
         if (entityLinkScope) {
           formDataPayload.append('entityLinkContext', JSON.stringify(entityLinkScope));
-        }
-
-        if (sourceConversation) {
-          formDataPayload.append('sourceConversationId', sourceConversation.conversationId);
-          if (excludedChatAttachmentIds.size > 0) {
-            excludedChatAttachmentIds.forEach(id => {
-              formDataPayload.append('excludedChatAttachmentIds[]', id);
-            });
-          }
         }
 
         // Extract dimensions for all files (images/videos only)
@@ -1671,10 +1595,9 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         }
 
         formDataPayload.append('fromTicketsTab', String(isFromTicketsTab));
-        // Disabled (LLM)
-        // if (duplicateDecisions) {
-        //   formDataPayload.append('duplicateDecisions', JSON.stringify(duplicateDecisions));
-        // }
+        if (duplicateDecisions) {
+          formDataPayload.append('duplicateDecisions', JSON.stringify(duplicateDecisions));
+        }
         response = await apiInstance.post<TicketResponse>('/tickets', formDataPayload);
         createdTicketResponse = response.data;
         processTicketCreationResponse(response, formData.workflowType, effectiveChannelId);
@@ -1696,21 +1619,14 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           ...(selectedBoard?.projectId && { projectId: selectedBoard.projectId }),
           ticketType: formData.ticketType,
           ...(draftAttachmentIds.length > 0 && { draftAttachmentIds }),
-          ...(sourceConversation && { eta: formData.eta?.toISOString() }),
           ...(formData.tags && formData.tags.length > 0 && { tags: formData.tags }),
-          ...(sourceConversation && { sourceConversationId: sourceConversation.conversationId }),
           ...(sourceMessageId && { sourceMessageId }),
           ...(entityLinkScope && { entityLinkContext: entityLinkScope }),
           ...(formData.workflowType && { workflowType: formData.workflowType }),
-          ...(sourceConversation &&
-            excludedChatAttachmentIds.size > 0 && {
-              excludedChatAttachmentIds: Array.from(excludedChatAttachmentIds),
-            }),
           ...(parentTicketId && { parentTicketId }),
           // Include dynamic fields (pruned of any now-inactive branch field's stale value)
           dynamicFields: submitDynamicFields,
-          // Disabled (LLM)
-          // ...(duplicateDecisions && { duplicateDecisions }),
+          ...(duplicateDecisions && { duplicateDecisions }),
         });
 
         createdTicketResponse = response.data;
@@ -1743,21 +1659,20 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         });
       }
 
-      // Disabled (LLM)
-      // if (createdTicketResponse?.id && duplicateSameAs) {
-      //   void surfaceMutationError(
-      //     zero.mutate(
-      //       mutators.ticketReference.create({
-      //         sourceTicketId: createdTicketResponse.id,
-      //         targetTicketId: duplicateSameAs.candidate.id,
-      //         relationType: TicketReferenceRelation.DUPLICATE_CONFIRMED,
-      //         timestamp: Date.now(),
-      //         referenceId: uuidv4(),
-      //       }),
-      //     ),
-      //     `Failed to link the duplicate ${noun.singular}`,
-      //   );
-      // }
+      if (createdTicketResponse?.id && duplicateSameAs) {
+        void surfaceMutationError(
+          zero.mutate(
+            mutators.ticketReference.create({
+              sourceTicketId: createdTicketResponse.id,
+              targetTicketId: duplicateSameAs.candidate.id,
+              relationType: TicketReferenceRelation.DUPLICATE_CONFIRMED,
+              timestamp: Date.now(),
+              referenceId: uuidv4(),
+            }),
+          ),
+          `Failed to link the duplicate ${noun.singular}`,
+        );
+      }
 
       // Don't auto-close if part of a sequence - let the parent handle it
       if (!ticketSequence || ticketSequence.current === ticketSequence.total) {
@@ -1788,7 +1703,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     if (usesLocalAttachments) {
       void clearFiles();
     }
-    setExcludedChatAttachmentIds(new Set());
     setEditingSubTicketIndex(null);
     setEditingSubTicketTitle('');
     setEditingSubTicketDescription('');
@@ -1825,8 +1739,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     } else if (attachmentsMap.size > (baselineAttachmentCountRef.current ?? 0)) {
       return true;
     }
-    const seededExclusions = standaloneSeed?.excludedChatAttachmentIds?.length ?? 0;
-    if (excludedChatAttachmentIds.size !== seededExclusions) return true;
 
     return false;
   };
@@ -1860,17 +1772,13 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       channelId,
       ...(projectId ? { projectId } : {}),
       tab: tab || undefined,
-      sourceConversationId: sourceConversation?.conversationId,
       sourceMessageId,
       entityLinkContext: entityLinkScope ?? undefined,
-      initialMessageId: sourceConversation?.initialMessageId,
       parentTicketId,
       isFromSubTicket,
       isFromAI,
       trackSource,
       subTickets: subTickets.length > 0 ? subTickets : undefined,
-      excludedChatAttachmentIds:
-        excludedChatAttachmentIds.size > 0 ? Array.from(excludedChatAttachmentIds) : undefined,
       form: {
         title: values.title || undefined,
         description: descriptionTextareaRef.current?.value || values.description || undefined,
@@ -2103,9 +2011,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   const boardTouchedRef = useRef(false);
   const ticketTypeTouchedRef = useRef(false);
   // The description box writes to the form only on submit, so suggestions read it here.
-  // Disabled (LLM)
-  // const [typedDescription, setTypedDescription] = useState<string | null>(null);
-  const [, setTypedDescription] = useState<string | null>(null);
+  const [typedDescription, setTypedDescription] = useState<string | null>(null);
   const typedDescriptionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (isOpen) {
@@ -2128,48 +2034,47 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     form.setFieldValue('boardId', boardId);
     markAutoApplied({ boardId });
   }, [ticketKind, boardOptions, form, markAutoApplied]);
-  // Disabled (LLM)
-  // const suggestionBoards = useMemo(
-  //   () =>
-  //     taskBoards.map(board => {
-  //       const description = board.description?.trim();
-  //       return { id: board.id, name: board.name, ...(description ? { description } : {}) };
-  //     }),
-  //   [taskBoards],
-  // );
-  // const fieldSuggestions = useTicketFieldSuggestions({
-  //   title: formValues.title ?? '',
-  //   description: typedDescription ?? formValues.description ?? '',
-  //   boards: suggestionBoards,
-  //   enabled: isOpen && ticketKind === 'task',
-  // });
-  // useEffect(() => {
-  //   const boardId = fieldSuggestions.board?.id;
-  //   // Only an empty board: switching one resets the type and custom fields.
-  //   if (!boardId || boardTouchedRef.current || form.getFieldValue('boardId')) return;
-  //   if (!suggestionBoards.some(board => board.id === boardId)) return;
-  //   form.setFieldValue('boardId', boardId);
-  //   markAutoApplied({ boardId });
-  // }, [fieldSuggestions.board?.id, suggestionBoards, form, markAutoApplied]);
-  // // Must run after the board effect, which resets the type.
-  // useEffect(() => {
-  //   const type = fieldSuggestions.ticketType?.type;
-  //   if (!type || ticketTypeTouchedRef.current || generatedTicketType) return;
-  //   if (isFlowRootTicket || ticketKind === 'release' || isReleaseBoard(selectedBoard?.boardType))
-  //     return;
-  //   if (!ticketTypeOptions?.some(option => option.value === type)) return;
-  //   form.setFieldValue('ticketType', type);
-  //   markAutoApplied({ ticketType: type });
-  // }, [
-  //   fieldSuggestions.ticketType?.type,
-  //   generatedTicketType,
-  //   isFlowRootTicket,
-  //   ticketKind,
-  //   selectedBoard,
-  //   ticketTypeOptions,
-  //   form,
-  //   markAutoApplied,
-  // ]);
+  const suggestionBoards = useMemo(
+    () =>
+      taskBoards.map(board => {
+        const description = board.description?.trim();
+        return { id: board.id, name: board.name, ...(description ? { description } : {}) };
+      }),
+    [taskBoards],
+  );
+  const fieldSuggestions = useTicketFieldSuggestions({
+    title: formValues.title ?? '',
+    description: typedDescription ?? formValues.description ?? '',
+    boards: suggestionBoards,
+    enabled: isOpen && ticketKind === 'task',
+  });
+  useEffect(() => {
+    const boardId = fieldSuggestions.board?.id;
+    // Only an empty board: switching one resets the type and custom fields.
+    if (!boardId || boardTouchedRef.current || form.getFieldValue('boardId')) return;
+    if (!suggestionBoards.some(board => board.id === boardId)) return;
+    form.setFieldValue('boardId', boardId);
+    markAutoApplied({ boardId });
+  }, [fieldSuggestions.board?.id, suggestionBoards, form, markAutoApplied]);
+  // Must run after the board effect, which resets the type.
+  useEffect(() => {
+    const type = fieldSuggestions.ticketType?.type;
+    if (!type || ticketTypeTouchedRef.current || generatedTicketType) return;
+    if (isFlowRootTicket || ticketKind === 'release' || isReleaseBoard(selectedBoard?.boardType))
+      return;
+    if (!ticketTypeOptions?.some(option => option.value === type)) return;
+    form.setFieldValue('ticketType', type);
+    markAutoApplied({ ticketType: type });
+  }, [
+    fieldSuggestions.ticketType?.type,
+    generatedTicketType,
+    isFlowRootTicket,
+    ticketKind,
+    selectedBoard,
+    ticketTypeOptions,
+    form,
+    markAutoApplied,
+  ]);
 
   // Get status options and memomize them
   const statusOptions = [
@@ -2612,8 +2517,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                             : 'border-b-transparent!',
                         )}
                       />
-                      {/* Disabled (LLM) */}
-                      {/* <div
+                      <div
                         aria-hidden
                         className='xyne-duplicate-scan'
                         data-active={isDuplicateCheckInFlight ? 'true' : undefined}
@@ -2622,7 +2526,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                         <span className='shrink-0 text-[11px] leading-3 text-muted-foreground'>
                           Checking for duplicates
                         </span>
-                      </div> */}
+                      </div>
                     </div>
                   )}
                   <FieldError error={field.state.meta.errors[0]} />
@@ -2630,8 +2534,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
               )}
             </form.Field>
 
-            {/* Disabled (LLM) */}
-            {/* <DuplicateSuggestions
+            <DuplicateSuggestions
               likely={likelyDuplicates.filter(
                 suggestion => suggestion.candidate.id !== parentTicketId,
               )}
@@ -2649,7 +2552,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
               onNotSame={suggestion =>
                 setDuplicateNotSame(current => new Set([...current, suggestion.candidate.id]))
               }
-            /> */}
+            />
 
             {/* Description Field */}
             <form.Field
@@ -2955,32 +2858,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
             )}
           >
             {allAttachments.map(attachment => {
-              if (attachment.isFromChat) {
-                if (!attachment.id) return null;
-                const attachmentId = attachment.id;
-                return (
-                  <AttachmentPreview
-                    key={`chat-${attachmentId}`}
-                    file={{
-                      id: attachmentId,
-                      originalName: attachment.originalFilename || 'Unknown',
-                      fileName: attachment.originalFilename || 'Unknown',
-                      fileSize: attachment.size || 0,
-                      mimeType: attachment.mimetype || 'application/octet-stream',
-                      fileUrl: attachment.url || '',
-                      thumbnailUrl: attachment.thumbnailUrl ?? '',
-                    }}
-                    onRemove={() => {
-                      // Exclude this chat attachment from the ticket
-                      setExcludedChatAttachmentIds(prev => new Set([...prev, attachmentId]));
-                    }}
-                    onPreview={() => undefined}
-                    isUploading={form.state.isSubmitting}
-                    variant='detailed'
-                  />
-                );
-              }
-
               // Handle new uploaded files (removable)
               if (attachment.file) {
                 const isFileObject = attachment.file instanceof File;

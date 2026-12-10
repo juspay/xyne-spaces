@@ -1,5 +1,5 @@
 import { emitDomainEvent } from '@/events/emitDomainEvent';
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { extractEmailAddress } from '@/utils/email';
 import { CreateTicketRequest, ActivitySource } from '../../types/ticket';
 import { websocketService } from '@/services/websocketService';
@@ -15,11 +15,10 @@ import {
   ActivityType,
   PRStatusEvent,
   EmailType,
-  
-  
-  
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
+import { syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { generateKeyBetween } from 'fractional-indexing';
 import { TICKET_CREATED_EVENT } from '@/automations/triggers/ticket-created.trigger';
 import {
@@ -43,13 +42,16 @@ import {
 } from '@/services/etaManagement';
 import { createTicketTx, createTicketWithClient } from '@/bypassAcl/transactions/ticketRepository';
 import { updateTicketStageTx, updateTicketStageFlowGuardedTx } from '@/bypassAcl/transactions/ticketRepository';
+import type { Db, DbTx } from '@/database/db';
+import { descriptionActivityValue } from '@/utils/descriptionActivity';
+
 //import { queueTicketIngestion } from '@/queues/vespaQueue';
 
 export const prisma = DatabaseClient.getInstance();
 
 // Type for Prisma transaction client
 export type PrismaTransaction = Omit<
-  PrismaClient,
+  Db,
   '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
 >;
 
@@ -373,7 +375,7 @@ export class TicketRepository {
     if (options.allowedCurrentStatuses) {
       if (!options.allowedCurrentStatuses.includes(oldStatusV2)) return null;
       try {
-        const update = (client: Prisma.TransactionClient | PrismaClient) =>
+        const update = (client: DbTx | Db) =>
           client.ticket.update({
             where: {
               id: ticketId,
@@ -826,7 +828,7 @@ export class TicketRepository {
     let prevSnapshot: {
       statusV2: TicketStatusV2 | null;
       title: string | null;
-      description: string | null;
+      description: UnreadableString | null;
       priority: TicketPriority | null;
       eta: Date | null;
       ticketType?: string | null;
@@ -890,7 +892,7 @@ export class TicketRepository {
 
     // Consolidate all field changes into a single TICKET_UPDATED emit.
     if (prevSnapshot) {
-      const activities: Array<{ activityType: ActivityType; value: Prisma.InputJsonValue }> = [];
+      const activities: Array<{ activityType: ActivityType; value: Prisma.InputJsonValue | UnreadableString }> = [];
       const changes: TicketChanges = {};
 
       if (fields.statusV2 !== undefined && previousStatus !== fields.statusV2) {
@@ -913,22 +915,14 @@ export class TicketRepository {
         changes.title = { previousValue: prevSnapshot.title, newValue: fields.title };
       }
 
-      if (
-        fields.description !== undefined &&
-        prevSnapshot.description !== fields.description
-      ) {
-        activities.push({
-          activityType: ActivityType.DESCRIPTION,
-          value: {
-            field: 'description',
-            oldValue: prevSnapshot.description,
-            newValue: fields.description,
-          },
-        });
-        changes.description = {
-          previousValue: prevSnapshot.description,
-          newValue: fields.description,
-        };
+      if (fields.description !== undefined) {
+        // Sealed: changed-or-not is decided on digests, and the activity value is the whole
+        // old/new JSON encrypted once (descriptionActivity). The automation change carries no text.
+        const descriptionActivity = await descriptionActivityValue(prevSnapshot.description, fields.description, updatedTicket.workspaceId);
+        if (descriptionActivity) {
+          activities.push({ activityType: ActivityType.DESCRIPTION, value: descriptionActivity });
+          changes.description = {};
+        }
       }
 
       if (fields.priority !== undefined && prevSnapshot.priority !== fields.priority) {
@@ -1015,6 +1009,24 @@ export class TicketRepository {
       });
       if (metadataSnapshot.channelId) {
         websocketService.broadcastLabelUnreadCountsUpdate(metadataSnapshot.channelId);
+      }
+    }
+
+    // Only open (TODO/STARTED), unarchived tickets count toward workload, so a status change
+    // between open and closed, or an archive/restore, changes the counts of the assignee and
+    // the people in its role slots. Done here so every caller is covered. Best-effort: a failed
+    // refresh must not fail the update.
+    const isOpen = (status: TicketStatusV2 | null): boolean =>
+      status === TicketStatusV2.TODO || status === TicketStatusV2.STARTED;
+    const openChanged =
+      fields.statusV2 !== undefined && previousStatus !== null && isOpen(previousStatus) !== isOpen(fields.statusV2);
+    const archivedChanged =
+      fields.isArchived !== undefined && prevSnapshot !== null && prevSnapshot.isArchived !== fields.isArchived;
+    if (openChanged || archivedChanged) {
+      try {
+        await syncWorkloadForTicket(updatedTicket, updatedBy);
+      } catch (error) {
+        logger.error(`[Workload Sync] Failed after status or archive change on ticket ${ticketId}:`, error);
       }
     }
   }

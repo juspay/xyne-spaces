@@ -5,7 +5,11 @@ import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { v4 as uuidv4 } from 'uuid';
 import { type Prisma } from '@prisma/client';
-import { api, CallOrigin, CallStatus, ChannelScopeType, type RouteBody, type RouteQuery, type RouteResponse } from '@xyne/shared';
+import { CallOrigin, CallStatus, ChannelScopeType } from '@xyne/shared';
+import { extractTextDigest } from '@xyne/transform';
+import { api, derive, type RouteBody, type RouteQuery, type RouteResponse } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
+import { concatMailText, type MailText } from '@/services/email/sealedMail';
 import { z } from 'zod';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { recurringCallService } from '@/services/recurringCallService';
@@ -126,7 +130,8 @@ export class ScheduleCallController {
       'externalId' | 'callTitle' | 'startsAt' | 'endsAt' | 'timezone' | 'organizerUserId'
     >;
     actorUserId: string;
-    changeLines: string[];
+    /** May hold the call's sealed old title. */
+    changeLines: MailText[];
     previousInternalUserIds: string[];
     next: { externalEmails: string[]; internalUserIds: string[] };
     newlyAddedExternalEmails: string[];
@@ -155,6 +160,12 @@ export class ScheduleCallController {
         internalUserIds: addedInternal,
       });
     }
+  }
+
+  /** A call belongs to its channel, so putting one there takes being in it. */
+  private async assertInCallChannel(channelId: string, userId: string): Promise<void> {
+    if (await repositories.channelParticipants.isParticipant(channelId, userId)) return;
+    throw new ContractError(403, { success: false, error: 'Join this channel to schedule a call' });
   }
 
   /**
@@ -327,7 +338,9 @@ export class ScheduleCallController {
       // selective channel call can also post its updates to a different channel.
       let finalChannelId = channelId;
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
-      if (!channelId) {
+      if (channelId) {
+        await this.assertInCallChannel(channelId, userId);
+      } else {
         // No channel supplied → direct group call, create a GROUP_DM for the participants
         // (the organizer's self-DM for a guest-only series).
         finalChannelId = await repositories.channels.findOrCreateDMChannel(
@@ -456,7 +469,9 @@ export class ScheduleCallController {
       let finalChannelId = channelId;
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
 
-      if (!channelId) {
+      if (channelId) {
+        await this.assertInCallChannel(channelId, userId);
+      } else {
         if (conversationId && !targetUserIds?.length) {
           throw new ContractError(400, { success: false, error: 'channelId is required for a thread-linked call' });
         }
@@ -595,7 +610,7 @@ export class ScheduleCallController {
   }
 
   /**
-   * PATCH /api/calls/:callId
+   * POST /api/calls/:callId/update
    * Update a single SCHEDULED call instance (title, time, participants).
    * The organizer can edit every field. A non-organizer participant of a direct
    * (DM/GROUP_DM-backed) call may only change the invite list — adding anyone, and
@@ -687,6 +702,7 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the participant delta below, not by switching channels.
+          if (reqChannelId !== call.channelId) await this.assertInCallChannel(reqChannelId, userId);
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
           logger.info(`[updateScheduledCall] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);
@@ -766,7 +782,8 @@ export class ScheduleCallController {
           await repositories.calls.moveScheduledCallPill({
             callId: call.id,
             callExternalId: call.externalId,
-            callTitle: call.title,
+            // The title is sealed: the pill's metadata keeps the call id only.
+            callTitle: null,
             newChannelId: resolvedChannelId,
             workspaceId: await repositories.channels.getWorkspaceId(resolvedChannelId),
             senderId: call.createdByUserId,
@@ -812,9 +829,14 @@ export class ScheduleCallController {
       const emailEndsAt = updatedCall.endsAt ?? call.endsAt;
       if (emailOnEdit && emailStartsAt && emailEndsAt) {
         const emailTimezone = resolveEmailTimezone(updatedCall.timezone ?? call.timezone);
-        const changeLines: string[] = [];
-        if (title !== undefined && title !== call.title) {
-          changeLines.push(`Title: ${call.title ?? ''} → ${title}`);
+        const changeLines: MailText[] = [];
+        if (title !== undefined) {
+          // The stored title is sealed: whether it changed is decided on digests, and the old
+          // one goes into the mail as it is.
+          const facts = await readRowFacts('Call', call, { title: { textDigest: derive.textDigest } }, call.workspaceId);
+          if (facts.title?.textDigest !== extractTextDigest(title)) {
+            changeLines.push(concatMailText('Title: ', call.title ?? '', ` → ${title}`));
+          }
         }
         if (
           call.startsAt &&
@@ -851,10 +873,11 @@ export class ScheduleCallController {
       // Reschedule Bull jobs if time changed
       if (startsAt !== undefined) {
         try {
+          // The title is sealed: the reminder job and its notification carry a generic name.
           await scheduledCallNotificationService.rescheduleCallReminder(
             call.id,
             externalId,
-            title ?? call.title ?? 'Scheduled Call',
+            'Scheduled Call',
             new Date(startsAt),
             participantIds,
           );
@@ -880,7 +903,8 @@ export class ScheduleCallController {
         await scheduledCallNotificationService.sendCallUpdatedNotifications({
           callId: call.id,
           callExternalId: externalId,
-          title: title ?? call.title ?? 'Scheduled Call',
+          // The title is sealed: notifications use a generic name.
+          title: 'Scheduled Call',
           startsAt: startsAt !== undefined ? new Date(startsAt) : new Date(call.startsAt!),
           endsAt: endsAt !== undefined ? new Date(endsAt) : new Date(call.endsAt!),
           channelId: call.channelId ?? '',
@@ -901,7 +925,7 @@ export class ScheduleCallController {
   }
 
   /**
-   * PATCH /api/calls/series/:seriesId
+   * POST /api/calls/series/:seriesId/update
    * Update a recurring call series (title, recurrence rule, time, participants).
    * The organizer can edit every field. A non-organizer participant of a direct
    * (DM/GROUP_DM-backed) series may only change the invite list — adding anyone, and
@@ -1012,6 +1036,7 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the per-instance participant delta below, not by switching channels.
+          if (reqChannelId !== series.channelId) await this.assertInCallChannel(reqChannelId, userId);
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
           logger.info(`[updateRecurringSeries] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);
@@ -1272,7 +1297,7 @@ export class ScheduleCallController {
         : null;
       if (emailInstance?.startsAt && emailInstance.endsAt) {
         const seriesTimezone = timezone ?? series.timezone;
-        const changeLines: string[] = [];
+        const changeLines: MailText[] = [];
         if (title !== undefined && title !== series.title) {
           changeLines.push(`Title: ${series.title} → ${title}`);
         }

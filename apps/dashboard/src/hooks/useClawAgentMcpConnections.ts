@@ -1,6 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './useAuth';
-import { deleteAgentMcpConnection, listAgentMcpConnections } from '../services/claw/clawMcpService';
+import {
+  deleteAgentMcpConnection,
+  listAgentMcpConnections,
+  syncAgentMcpConnectionTools,
+  upsertAgentMcpConnection,
+  type AgentMcpConnectionInput,
+} from '../services/claw/clawMcpService';
 import type { AgentMcpConnectionMeta } from '../services/claw/clawMcpTypes';
 
 export const useClawAgentMcpConnections = (agentSlug: string | undefined) => {
@@ -21,5 +27,14 @@ export const useClawAgentMcpConnections = (agentSlug: string | undefined) => {
       void queryClient.invalidateQueries({ queryKey });
     },
   });
-  return { ...query, remove };
+  const save = useMutation({
+    mutationFn: (input: AgentMcpConnectionInput) =>
+      upsertAgentMcpConnection(agentSlug!, userId!, input),
+    onSuccess: saved => {
+      void queryClient.invalidateQueries({ queryKey });
+      // The new or replaced credentials' tools, into the catalog (silent, best-effort).
+      void syncAgentMcpConnectionTools(agentSlug!, userId!, saved.mcpServerType, saved.slug);
+    },
+  });
+  return { ...query, remove, save };
 };

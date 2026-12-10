@@ -1,0 +1,353 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const store = new Map<string, string>();
+
+vi.mock("../redis.js", () => ({
+  redisService: {
+    getConnection: () => ({
+      setex: async (k: string, _ttl: number, v: string) => void store.set(k, v),
+      // SET … PX ms NX: only when unset (the run-token lock).
+      set: async (k: string, v: string) => (store.has(k) ? null : (store.set(k, v), "OK")),
+      get: async (k: string) => store.get(k) ?? null,
+      del: async (k: string) => void store.delete(k),
+      exists: async (k: string) => (store.has(k) ? 1 : 0),
+    }),
+  },
+}));
+vi.mock("./service-assertion.js", () => ({
+  serviceAuthHeaders: (aud: string, method: string, path: string) => ({ "x-service-assertion": `${aud} ${method} ${path}` }),
+}));
+vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
+vi.mock("../config.js", () => ({
+  CONFIG: { clawDataPlaneUrl: "http://plane", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key" },
+}));
+
+vi.mock("./encryption-scope-token.js", () => ({
+  ENCRYPTION_SCOPE_TOKEN_HEADER: "x-claw-scope-token",
+  MAX_RUN_CREDENTIALS: 64,
+  runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
+}));
+
+const { credentialHandle } = await import("./provider-credential-scope.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf } = await import("./data-plane.js");
+const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
+
+describe("taskCommandName", () => {
+  it("reads the leading /command as the runtime's parser does", () => {
+    expect(taskCommandName("  /Design a landing page")).toBe("/design");
+    expect(taskCommandName("/record-skill")).toBe("/record-skill");
+    expect(taskCommandName("/spec\nwith details")).toBe("/spec");
+    expect(taskCommandName("/explainers please")).toBe("/explainers");
+    expect(taskCommandName("please /design")).toBeUndefined();
+    expect(taskCommandName("/")).toBeUndefined();
+  });
+});
+
+type Call = { path: string; headers: Record<string, string>; body: Record<string, unknown> };
+let calls: Call[] = [];
+let nextRef = 0;
+
+/** A data plane that mints ids and remembers what it was sent. */
+function fakePlane(status = 200) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: { headers: Record<string, string>; body: string }) => {
+      const path = new URL(url).pathname;
+      const body = JSON.parse(init.body) as Record<string, unknown>;
+      calls.push({ path, headers: init.headers, body });
+      const json = (v: unknown) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+      if (status !== 200) return json({ error: "nope" });
+      if (path === "/v1/runs/start") {
+        const keys = body["transitKeys"] as Array<{ id: string }> | undefined;
+        // The task and context are sealed there; files are saved by name.
+        const sealed = (text: string) => {
+          const ref = `r_${String(nextRef++).padStart(24, "0")}`;
+          return { ref, marker: `⟦ref:${ref}⟧`, facts: { chars: text.length, tokens: 1, empty: false } };
+        };
+        const files = body["files"] as Array<{ name: string }> | undefined;
+        return json({
+          runId: "run_1",
+          claimTicket: "discarded",
+          expiresAt: 1,
+          task: sealed(body["task"] as string),
+          ...(typeof body["context"] === "string" ? { context: sealed(body["context"]) } : {}),
+          ...(files ? { files: files.map((f) => f.name) } : {}),
+          ...(keys ? { streamKeys: keys.map((k) => ({ keyId: k.id, epk: "e", box: "b" })) } : {}),
+        });
+      }
+      if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
+      if (path === "/v1/refs/copy") {
+        const refs = body["refs"] as string[];
+        return json({ copied: refs.filter((r) => r !== "r_gone"), missing: refs.filter((r) => r === "r_gone"), failed: [] });
+      }
+      if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
+      const items = body["items"] as Array<{ text: string }>;
+      return json({
+        items: items.map((it) => {
+          const ref = `r_${String(nextRef++).padStart(24, "0")}`;
+          return { ref, marker: `⟦ref:${ref}⟧`, facts: { chars: it.text.length, tokens: 1, empty: false } };
+        }),
+      });
+    }),
+  );
+}
+
+/** A stored credential of user u1, and a run token scope listing `creds`. */
+const cred = (path: string) => ({ org: "org-a", user: "u1", path });
+const scope = (creds: Array<ReturnType<typeof cred>> = [], automation = false) => ({ sessionId: "s", orgId: "org-a", userId: "u1", creds, automation });
+
+beforeEach(() => {
+  calls = [];
+  nextRef = 0;
+  store.clear();
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("prepareDataPlaneRun", () => {
+  it("starts the run under the scope token, seals task and context, and hands out credential handles", async () => {
+    fakePlane();
+    const [claude, codex, copilot, unlisted] = [cred("creds/user/claude"), cred("creds/user/codex"), cred("creds/user/copilot"), cred("creds/user/openrouter")];
+    const tokenScope = scope([claude, codex, copilot]);
+    const run = await prepareDataPlaneRun({
+      sessionId: "sess-1",
+      scopeToken: "scope-jwt",
+      tokenScope,
+      task: "fix the login bug",
+      context: "ticket text",
+      providerConfigs: {
+        claude: { apiKey: "sk-ant-api", model: "m", authType: "api_key", credential: claude },
+        codex: { apiKey: "codex-bearer", model: "gpt", credential: codex },
+        copilot: { apiKey: "gh-token", model: "gpt", credential: copilot },
+        openrouter: { apiKey: "or-key", model: "x", credential: unlisted },
+      },
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ path: "/v1/runs/start", headers: { "x-claw-scope-token": "scope-jwt" }, body: { task: "fix the login bug", context: "ticket text" } });
+    expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!)).toEqual({ runId: "run_1", token: tokenScope, task: run.taskMeta });
+    expect(run.taskMeta.command).toBeUndefined();
+    expect(run.task.marker).toMatch(/^⟦ref:r_\d{24}⟧$/);
+    expect(run.context?.facts.chars).toBe("ticket text".length);
+
+    // Keys never leave: the runtime gets handles of credentials the token lists.
+    expect(JSON.stringify(run)).not.toMatch(/sk-ant-api|codex-bearer|gh-token|or-key|fix the login|ticket text/);
+    expect(run.providerConfigs?.["copilot"]).toBeUndefined();
+    expect(run.providerConfigs?.["openrouter"]).toBeUndefined();
+    expect(run.providerConfigs?.["claude"]).toEqual({ model: "m", authType: "api_key", apiKey: credentialHandle(claude) });
+    expect(run.providerConfigs?.["codex"]?.apiKey).toMatch(/^cred-[0-9a-f]{16}$/);
+    expect(run.platformCredentialRef).toBe("platform");
+    expect(run.classifierCredentialRef).toBe("classifier");
+  });
+
+  it("keeps whether the run uses the automation key, and seals no empty context", async () => {
+    fakePlane();
+    const run = await prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", tokenScope: scope([], true), task: "x", context: "  ", providerConfigs: undefined });
+    expect(run.context).toBeUndefined();
+    expect(calls[0]!.body).not.toHaveProperty("context");
+    expect(run.providerConfigs).toBeUndefined();
+    expect(JSON.parse(store.get("claw:data-plane-run:s")!).token.automation).toBe(true);
+  });
+
+  it("refuses a run without a scope token, and surfaces data-plane failures", async () => {
+    fakePlane();
+    await expect(prepareDataPlaneRun({ sessionId: "s", scopeToken: undefined, task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() })).rejects.toBeInstanceOf(DataPlaneError);
+    expect(calls).toHaveLength(0);
+    fakePlane(401);
+    await expect(prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() })).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe("claimTicketFor", () => {
+  it("reissues a ticket for the session's run", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
+    expect(await claimTicketFor("sess-1")).toMatchObject({ runId: "run_1", claimTicket: "ticket-2", expiresAt: 2, platformCredentialRef: "platform", task: { facts: { chars: 1 } } });
+    await expect(claimTicketFor("unknown")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("cancelDataPlaneRun", () => {
+  it("cancels the session's run; false when there is none or the data plane refuses", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
+    expect(await cancelDataPlaneRun("sess-1")).toBe(true);
+    expect(calls.at(-1)).toMatchObject({ path: "/v1/runs/cancel", body: { runId: "run_1" } });
+    expect(await cancelDataPlaneRun("unknown")).toBe(false);
+    vi.unstubAllGlobals();
+    fakePlane(500);
+    expect(await cancelDataPlaneRun("sess-1")).toBe(false);
+  });
+});
+
+describe("a stopped reply's words", () => {
+  it("are kept per run at the stream's end and taken once by the session", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
+    await markReplyStreaming("run_1");
+    await endReplyStream("run_1", [{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
+    expect(await takeUnfinished("sess-1")).toEqual([{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
+    expect(await takeUnfinished("sess-1")).toEqual([]);
+  });
+
+  it("wait for a stream still open to end", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-2", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
+    await markReplyStreaming("run_1");
+    setTimeout(() => void endReplyStream("run_1", [{ kind: "text", partId: "1:0", text: "late words" }]), 250);
+    expect(await takeUnfinished("sess-2")).toEqual([{ kind: "text", partId: "1:0", text: "late words" }]);
+  });
+});
+
+describe("transit runs", () => {
+  const key = { id: "laptop", publicKey: "B" + "A".repeat(86) };
+
+  it("pass the browser's key at run start; the wrapped run key goes to the run's own user only", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-t", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope(), transit: { key, userId: "u1" }, approval: { deviceSignature: "dev_1.p.s" } });
+    expect(calls.find((c) => c.path === "/v1/runs/start")!.body).toEqual({ task: "x", transitKeys: [key], deviceSignature: "dev_1.p.s" });
+    expect(await streamKeysForRun("run_1", ["u1", "spaces-u1"])).toEqual([{ keyId: "laptop", epk: "e", box: "b" }]);
+    expect(await streamKeysForRun("run_1", ["someone-else"])).toBeNull();
+    expect(await isTransitRun("sess-t")).toBe(true);
+  });
+
+  it("other runs start under the user's delegation for the agent, if they gave one", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-p", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
+    expect(calls.find((c) => c.path === "/v1/runs/start")!.body).toEqual({ task: "x", delegation: true });
+    expect(await isTransitRun("sess-p")).toBe(false);
+  });
+});
+
+describe("copyRefs", () => {
+  it("sends the ids in batches with the transfer token and adds up the outcome", async () => {
+    fakePlane();
+    const refs = [...Array.from({ length: 600 }, (_, i) => `r_${i}`), "r_gone"];
+    expect(await copyRefs("transfer-jwt", refs)).toEqual({ copied: 600, missing: 1, failed: 0 });
+    expect(calls.map((c) => [c.path, (c.body["refs"] as string[]).length, c.headers["x-claw-transfer-token"]])).toEqual([
+      ["/v1/refs/copy", 500, "transfer-jwt"],
+      ["/v1/refs/copy", 101, "transfer-jwt"],
+    ]);
+    vi.unstubAllGlobals();
+    fakePlane(401);
+    await expect(copyRefs("bad", ["r_1"])).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe("codex OAuth", () => {
+  it("passes the ChatGPT account id from the token, never the token", async () => {
+    fakePlane();
+    const token = ["e30", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" } })).toString("base64url"), "sig"].join(".");
+    const codex = cred("creds/user/codex");
+    const run = await prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", task: "x", context: undefined, providerConfigs: { codex: { apiKey: token, model: "gpt-5.5", authType: "oauth_token", credential: codex } }, tokenScope: scope([codex]) });
+    const standIn = run.providerConfigs!["codex"]!.apiKey;
+    const claims = JSON.parse(Buffer.from(standIn.split(".")[1]!, "base64url").toString());
+    expect(claims).toEqual({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" }, xyne_cref: credentialHandle(codex) });
+    expect(JSON.stringify(run)).not.toContain(token);
+  });
+});
+
+describe("reply streaming", () => {
+  it("keeps the run's progress target and gives it only for the session's current run", async () => {
+    fakePlane();
+    const progress = progressTargetOf({ progressUrl: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a" });
+    await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope(), progress });
+    expect(await progressTargetFor("sess-1", "run_1")).toEqual({ url: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a" });
+    expect(await progressTargetFor("sess-1", "run_other")).toBeNull();
+    expect(await progressTargetFor("sess-2", "run_1")).toBeNull();
+    expect(progressTargetOf({ conversationId: "conv-1", agentSlug: "a" })).toBeUndefined();
+  });
+
+  it("posts each delta in order, in the runtime's old progress shape", async () => {
+    const posted: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+      posted.push(JSON.parse(init.body) as Record<string, unknown>);
+      return new Response("{}", { status: posted.length === 2 ? 500 : 200 });
+    }));
+    const delivered = await forwardReplyDeltas({ url: "http://claw-auth/progress", conversationId: "conv-1" }, "sess-1", [
+      { kind: "reasoning", partId: "1:0", text: "thinking" },
+      { kind: "text", partId: "1:1", text: "Hello" },
+    ]);
+    expect(posted).toEqual([
+      { conversationId: "conv-1", sessionId: "sess-1", reasoningDelta: "thinking", partId: "1:0" },
+      { conversationId: "conv-1", sessionId: "sess-1", textDelta: "Hello", partId: "1:1" },
+    ]);
+    expect(delivered).toBe(false);
+    // Only to configured internal origins: a run's progressUrl can't send it anywhere else.
+    posted.length = 0;
+    expect(await forwardReplyDeltas({ url: "http://169.254.169.254/x" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
+    expect(posted).toEqual([]);
+  });
+});
+
+describe("what the user attached", () => {
+  it("goes to runs/start as files; the run gets their names", async () => {
+    fakePlane();
+    const run = await prepareDataPlaneRun({
+      sessionId: "s",
+      scopeToken: "t",
+      task: "x",
+      context: undefined,
+      providerConfigs: undefined,
+      tokenScope: scope(),
+      files: [{ name: "PROJ-1.md", text: "ticket body" }],
+    });
+    expect(calls[0]!.body["files"]).toEqual([{ name: "PROJ-1.md", text: "ticket body" }]);
+    expect(run.files).toEqual(["PROJ-1.md"]);
+    expect(JSON.stringify(run)).not.toContain("ticket body");
+  });
+});
+
+describe("claude OAuth", () => {
+  it("gives pi a stand-in it takes for a subscription token, carrying the reference, never the token", async () => {
+    fakePlane();
+    const token = "sk-ant-oat01-real-subscription-token";
+    const claude = cred("creds/user/claude");
+    const run = await prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", task: "x", context: undefined, providerConfigs: { claude: { apiKey: token, model: "claude-opus-4-8", authType: "oauth_token", credential: claude } }, tokenScope: scope([claude]) });
+    const standIn = run.providerConfigs!["claude"]!.apiKey;
+    expect(standIn).toBe(`sk-ant-oat01-xyne-${credentialHandle(claude)}`);
+    expect(JSON.stringify(run)).not.toContain(token);
+  });
+
+  it("keeps a plain handle for an API key", async () => {
+    fakePlane();
+    const claude = cred("creds/user/claude");
+    const run = await prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", task: "x", context: undefined, providerConfigs: { claude: { apiKey: "sk-ant-api03-key", model: "m", authType: "api_key", credential: claude } }, tokenScope: scope([claude]) });
+    expect(run.providerConfigs!["claude"]!.apiKey).toBe(credentialHandle(claude));
+  });
+});
+
+describe("addRunCredentials", () => {
+  it("swaps in a token listing a callee's credentials, only when it adds some", async () => {
+    fakePlane();
+    const own = cred("creds/user/claude");
+    await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", tokenScope: scope([own]), task: "x", context: undefined, providerConfigs: undefined });
+    const calleeKey = { org: "org-a", user: "agent", agent: "agent-2", path: "creds/agent/codex" };
+    const configs = await addRunCredentials("sess-1", { codex: { apiKey: "codex-bearer", model: "gpt", credential: calleeKey } });
+    expect(configs).toEqual({ codex: { apiKey: credentialHandle(calleeKey), model: "gpt" } });
+    const swap = calls.filter((c) => c.path === "/v1/runs/credentials");
+    expect(swap).toEqual([expect.objectContaining({ headers: expect.objectContaining({ "x-claw-scope-token": "token-with-2-creds" }), body: { runId: "run_1" } })]);
+    expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!).token.creds).toEqual([own, calleeKey]);
+
+    await addRunCredentials("sess-1", { codex: { apiKey: "codex-bearer", model: "gpt", credential: calleeKey } });
+    expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(1);
+    await expect(addRunCredentials("no-run", undefined)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("listRunCredential", () => {
+  it("lists an MCP connection in the run's token once, and serializes concurrent additions", async () => {
+    fakePlane();
+    const own = cred("creds/user/claude");
+    await prepareDataPlaneRun({ sessionId: "sess-2", scopeToken: "t", tokenScope: scope([own]), task: "x", context: undefined, providerConfigs: undefined });
+    const github = { org: "org-a", user: "user-1", path: "creds/mcp/user/srv-github" };
+    const grafana = { org: "org-a", user: "user-1", path: "creds/mcp/user/srv-grafana" };
+    await Promise.all([listRunCredential("sess-2", github), listRunCredential("sess-2", grafana)]);
+    expect(JSON.parse(store.get("claw:data-plane-run:sess-2")!).token.creds).toEqual(expect.arrayContaining([own, github, grafana]));
+    const swaps = calls.filter((c) => c.path === "/v1/runs/credentials").length;
+    await listRunCredential("sess-2", github);
+    expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(swaps);
+    expect(store.has("claw:data-plane-run-lock:sess-2")).toBe(false);
+    await expect(listRunCredential("no-run", github)).rejects.toMatchObject({ status: 409 });
+  });
+});

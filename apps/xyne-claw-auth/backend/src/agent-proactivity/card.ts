@@ -11,12 +11,14 @@ import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
+import { runtimeAuthHeaders } from "../lib/internal-call.js";
 import { createLogger } from "../logger.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { publicChannels } from "./spaces-scope.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
-import { readGeneratedCard, type GeneratedCard } from "./config.js";
+import { isProactivityEnabled, readGeneratedCard, type GeneratedCard } from "./config.js";
 import { usageHeaders } from "../lib/http.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const log = createLogger("agent-proactivity-card");
 
@@ -119,7 +121,8 @@ async function askedOf(slug: string, orgId: string, botUserId: string): Promise<
 }
 
 /**
- * Regenerates the card when it is missing or stale, or always with `force`. Only for
+ * Regenerates the card when it is missing or stale, or always with `force`, which also
+ * overrides a disabled agent. Only for
  * agents with a Spaces bot: no bot, no channel to answer in.
  */
 export async function refreshRoutingCard(agentId: string, opts: { force?: boolean } = {}): Promise<GeneratedCard | null> {
@@ -137,6 +140,8 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
     },
   });
   if (!agent?.spacesAppUserId) return null;
+  // No LLM call for an agent switched off; a manual regenerate (force) still writes.
+  if (!opts.force && !isProactivityEnabled(agent.config)) return null;
 
   const source = cardSource(agent);
   const sourceHash = hashOf(source);
@@ -146,11 +151,12 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
   const newQuestions = newest !== null && newest.getTime() > generatedAt && Date.now() - generatedAt > ASKED_REFRESH_MS;
   if (!opts.force && current?.sourceHash === sourceHash && !newQuestions) return current;
 
-  const res = await fetch(`${CONFIG.xyneClawUrl}/generate-routing-card`, {
+  const url = `${CONFIG.xyneClawUrl}/generate-routing-card`;
+  const res = await internalFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
+      ...runtimeAuthHeaders("POST", url),
       ...usageHeaders({ agentSlug: agent.slug, orgId: agent.orgId }),
     },
     body: JSON.stringify({ ...source, asked }),

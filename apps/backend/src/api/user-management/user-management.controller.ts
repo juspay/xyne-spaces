@@ -1,4 +1,5 @@
-import { AccessType, api, OrgRole, WorkspaceRole } from '@xyne/shared';
+import { AccessType, OrgRole, WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';

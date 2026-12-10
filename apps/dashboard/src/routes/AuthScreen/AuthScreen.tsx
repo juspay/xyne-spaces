@@ -43,6 +43,7 @@ const AuthScreen = (): ReactElement | null => {
     workspaces,
     isSelectingWorkspace,
     isCreatingOrg,
+    isSubmittingCreateOrg,
     isLoggingInToWorkspace,
     user,
     userExistsButRemoved,
@@ -52,7 +53,7 @@ const AuthScreen = (): ReactElement | null => {
     enterpriseJoinTarget,
   } = useAuth();
   const navigate = useNavigate();
-  const { data: providers } = useOAuthProviders();
+  const { data: providers, isPending: isProvidersPending } = useOAuthProviders();
   const [searchParams] = useSearchParams();
   const [isEnrollmentFlow, setIsEnrollmentFlow] = useState(false);
   const [orgName, setOrgName] = useState('');
@@ -75,6 +76,12 @@ const AuthScreen = (): ReactElement | null => {
     ?.toLowerCase()
     .includes('organization already exists for');
   const isPublicEmailDomainError = error?.toLowerCase().includes('public email domains');
+  const isNewOrgFlow =
+    isCreatingOrg &&
+    !userExistsButRemoved &&
+    !isOrganizationDomainConflictError &&
+    !isPublicEmailDomainError;
+  const isOrgCreationDisabled = isNewOrgFlow && providers?.orgCreationEnabled === false;
 
   // Forgot password flow
   const [showForgotPassword, setShowForgotPassword] = useState(false);
@@ -406,7 +413,9 @@ const AuthScreen = (): ReactElement | null => {
               {error &&
                 !(
                   isCreatingOrg &&
-                  (isOrganizationDomainConflictError || isPublicEmailDomainError)
+                  (isOrganizationDomainConflictError ||
+                    isPublicEmailDomainError ||
+                    isOrganizationNameTakenError)
                 ) && (
                   <div
                     className='p-3 sm:p-4 bg-red-50 border border-red-200 rounded-lg max-h-24 overflow-y-auto'
@@ -475,6 +484,34 @@ const AuthScreen = (): ReactElement | null => {
                     className='text-sm text-muted-foreground hover:text-foreground text-center cursor-pointer'
                     data-track-category='Auth'
                     data-track-name='TryDifferentAccount'
+                  >
+                    Try with a different account
+                  </button>
+                </div>
+              )}
+
+              {isNewOrgFlow && isProvidersPending && (
+                <div role='status' aria-label='Loading' className='flex justify-center py-6'>
+                  <Loader2 className='h-5 w-5 animate-spin text-muted-foreground' />
+                </div>
+              )}
+
+              {isOrgCreationDisabled && (
+                <div className='flex flex-col gap-4'>
+                  <div className='p-4 bg-amber-50 border border-amber-200 rounded-lg text-center'>
+                    <h3 className='text-base font-semibold text-amber-800 mb-2'>
+                      You don&apos;t have access to Xyne Spaces yet
+                    </h3>
+                    <p className='text-sm text-amber-700'>Ask your admin for an invite.</p>
+                  </div>
+
+                  <button
+                    type='button'
+                    onClick={handleTryDifferentAccount}
+                    className='text-sm text-muted-foreground hover:text-foreground text-center cursor-pointer'
+                    data-track-category='Auth'
+                    data-track-name='TryDifferentAccount'
+                    data-track-metadata={JSON.stringify({ reason: 'org_creation_disabled' })}
                   >
                     Try with a different account
                   </button>
@@ -615,7 +652,9 @@ const AuthScreen = (): ReactElement | null => {
               {((isCreatingOrg &&
                 !userExistsButRemoved &&
                 !isOrganizationDomainConflictError &&
-                !isPublicEmailDomainError) ||
+                !isPublicEmailDomainError &&
+                !isProvidersPending &&
+                !isOrgCreationDisabled) ||
                 showCreateOrgForm) && (
                 <form onSubmit={handleCreateOrg} className='flex flex-col gap-4'>
                   <div className='text-center'>
@@ -692,12 +731,12 @@ const AuthScreen = (): ReactElement | null => {
 
                   <button
                     type='submit'
-                    disabled={isLoading || !orgName.trim() || !workspaceName.trim()}
+                    disabled={isSubmittingCreateOrg || !orgName.trim() || !workspaceName.trim()}
                     className='w-full py-2.5 bg-black text-white font-medium rounded-lg hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
                     data-track-category='Auth'
                     data-track-name='CreateOrganization'
                   >
-                    {isLoading ? 'Creating...' : 'Create Organization'}
+                    {isSubmittingCreateOrg ? 'Creating...' : 'Create Organization'}
                   </button>
 
                   {workspaces.length > 0 && (
@@ -723,7 +762,7 @@ const AuthScreen = (): ReactElement | null => {
                         <button
                           disabled={isLoading}
                           onClick={handleGoogleSignIn}
-                          className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12'
+                          className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12 focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background'
                           data-track-category='Auth'
                           data-track-name='GoogleSignIn'
                         >
@@ -744,7 +783,7 @@ const AuthScreen = (): ReactElement | null => {
                           <button
                             disabled={isLoading}
                             onClick={handleMicrosoftSignIn}
-                            className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12'
+                            className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12 focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background'
                             data-track-category='Auth'
                             data-track-name='MicrosoftSignIn'
                           >

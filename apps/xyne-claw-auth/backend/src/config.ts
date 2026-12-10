@@ -44,6 +44,22 @@ export function encryptionKeys(): EncryptionKeys {
   return derived;
 }
 
+/** Parse a public-key map env var: JSON object {"<kid>": "<SPKI PEM>"}; invalid JSON yields no keys. */
+export function parseDelegationPublicKeys(raw: string | undefined): Record<string, string> {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [kid, pem] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof pem === "string" && pem.includes("BEGIN PUBLIC KEY")) out[kid] = pem.replace(/\\n/g, "\n");
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 export const CONFIG = {
   port: Number(process.env["AUTH_SERVICE_PORT"] ?? 3003),
   /**
@@ -83,14 +99,6 @@ export const CONFIG = {
   get legacyOauthStateSigningKey(): Buffer {
     return encryptionKeys().root;
   },
-  // Spaces' AES-256-CBC key — must equal xyne-spaces backend's ENCRYPTION_KEY
-  // value (the two services are independently keyed). Used ONLY to decrypt
-  // `installed_apps.signingSecret` read from the Spaces DB during the
-  // signing-secret backfill. Empty buffer when unset; the backfill
-  // short-circuits with a clear error if it needs this and it's missing.
-  spacesEncryptionKey: process.env["SPACES_ENCRYPTION_KEY"]
-    ? Buffer.from(process.env["SPACES_ENCRYPTION_KEY"]!, "hex")
-    : Buffer.alloc(0),
   xyneClawUrl: process.env["XYNE_CLAW_URL"] ?? "http://localhost:3002",
   // Public base URL of the claw SPA, used for post-OAuth browser redirects.
   // Precedence: explicit FRONTEND_URL override; else in production the SPA is
@@ -103,7 +111,55 @@ export const CONFIG = {
         : "http://localhost:5174/claw/");
     return configured.endsWith("/") ? configured : `${configured}/`;
   })(),
-  xyneClawS2sKey: process.env["XYNE_CLAW_S2S_KEY"] ?? "",
+  /** Public keys that verify Spaces-signed delegation tokens (lib/spaces-delegation.ts). */
+  spacesDelegationPublicKeys: parseDelegationPublicKeys(process.env["SPACES_DELEGATION_PUBLIC_KEYS"]),
+  /**
+   * claw-auth's own EC P-256 private key (PKCS#8 PEM) for service assertions to
+   * Spaces (lib/spaces-agent-client.ts). Spaces holds only the public key
+   * (CLAW_SERVICE_PUBLIC_KEYS there). Empty disables agent calls to Spaces.
+   */
+  clawServicePrivateKey: (process.env["CLAW_SERVICE_PRIVATE_KEY"] ?? "").replace(/\\n/g, "\n").trim(),
+  clawServiceKeyId: process.env["CLAW_SERVICE_KEY_ID"] ?? "claw-1",
+  /** Base URL of the MCP service, e.g. http://xyne-claw-mcp-service:3010. */
+  clawMcpUrl: (process.env["CLAW_MCP_URL"] ?? "").trim().replace(/\/+$/, ""),
+  // The xyne-claw runtime's public keys ({"<kid>": "<SPKI PEM>"}): verify its service assertions.
+  clawRuntimePublicKeys: parseDelegationPublicKeys(process.env["CLAW_RUNTIME_PUBLIC_KEYS"]),
+  // The data plane's public keys ({"<kid>": "<SPKI PEM>"}): it runs MCP tool calls (/mcp/call).
+  clawDataPlanePublicKeys: parseDelegationPublicKeys(process.env["CLAW_DATA_PLANE_PUBLIC_KEYS"]),
+  /**
+   * xyne-claw-encryption base URL. When set, every run gets a scope token for it
+   * (lib/encryption-scope-token.ts); unset, runs carry none and nothing is encrypted there.
+   */
+  clawEncryptionUrl: (process.env["CLAW_ENCRYPTION_URL"] ?? "").trim(),
+  /**
+   * xyne-claw data plane base URL (lib/data-plane.ts). Required: every run is started there,
+   * its task, context and provider keys are sealed there, and claw gets references only.
+   */
+  clawDataPlaneUrl: (process.env["CLAW_DATA_PLANE_URL"] ?? "").trim().replace(/\/+$/, ""),
+  /** Claw's data plane's Spaces transit lane (its key version there); MCP children's Spaces reads come back encrypted to it. */
+  clawSpacesTransitVersion: /^\d{1,9}$/.exec((process.env["CLAW_SPACES_TRANSIT_VERSION"] ?? "").trim())?.[0] ?? "",
+  /**
+   * Platform LiteLLM keys (the "spaces" provider). claw-auth seals them per run for the data
+   * plane; the runtime no longer holds them. The automation key serves automation and
+   * scheduled runs and falls back to the main key (same names as xyne-claw's config).
+   */
+  litellmApiKey: (process.env["LITELLM_API_KEY"] ?? "").trim(),
+  litellmAutomationApiKey: (process.env["LITELLM_AUTOMATION_API_KEY"] ?? "").trim() || (process.env["LITELLM_API_KEY"] ?? "").trim(),
+  /**
+   * The classifier endpoint (xyne-claw's xor.ts) and its key, sealed per run for the data
+   * plane. Same names and fallbacks as xyne-claw's xorConfig; unset, the platform LiteLLM.
+   */
+  xorUrl: (process.env["XOR_URL"] || process.env["OUR_NORMAL_JEV_URL"] || process.env["OUR_JEV_URL"] || "").trim(),
+  xorApiKey: (
+    process.env["XOR_API_KEY"] || process.env["OUR_NORMAL_JEV_API_KEY"] || process.env["OUR_JEV_API_KEY"] || process.env["LITELLM_API_KEY"] || ""
+  ).trim(),
+  /**
+   * Claw agent (prisma.agent.id) that "import from Spaces" eval jobs act as, on
+   * behalf of the importing user. It must be added to the workspace in Spaces;
+   * the import route primes it from the user's cookie (2-hour window), or the
+   * user gives it a stored delegation. Empty disables Spaces eval imports.
+   */
+  evalImportAgentId: (process.env["CLAW_EVAL_IMPORT_AGENT_ID"] ?? "").trim(),
   azureTtsEndpoint: (process.env["AZURE_TTS_ENDPOINT"] ?? "").replace(/\/+$/, ""),
   azureTtsApiKey: process.env["AZURE_TTS_API_KEY"] ?? "",
   azureTtsApiVersion: process.env["AZURE_TTS_API_VERSION"] ?? "",
@@ -115,6 +171,8 @@ export const CONFIG = {
   // key that lives on the platform proxy can leave the credential's baseUrl
   // blank and hit this. Trailing slashes stripped so `${base}/v1/models` joins
   // cleanly.
+  // TODO(claw-enc): move to the claw encryption service
+  // Accepted interim gap: LLM calls carrying decrypted canvas text leave via LiteLLM/squid, not the gateway.
   litellmBaseUrl: (process.env["LITELLM_BASE_URL"] ?? "").replace(/\/+$/, ""),
   /**
    * Flip the claw → claw-auth transport from per-chunk HTTP POSTs to a single
@@ -130,9 +188,6 @@ export const CONFIG = {
   clawSseTransport: ["1", "true", "on", "yes"].includes(
     (process.env["CLAW_SSE_TRANSPORT"] ?? "").trim().toLowerCase(),
   ),
-  cliTokensEnabled: ["1", "true", "on", "yes"].includes(
-    (process.env["CLI_TOKENS_ENABLED"] ?? "").trim().toLowerCase(),
-  ),
   localHarnessEnabled: ["1", "true", "on", "yes"].includes(
     (process.env["LOCAL_HARNESS_ENABLED"] ?? "").trim().toLowerCase(),
   ),
@@ -145,7 +200,6 @@ export const CONFIG = {
    *  follow-up suggestions (generated after the answer). 0 closes on `done`;
    *  the suggestions then only appear from conversation history. */
   followUpStreamHoldMs: Math.max(0, Number(process.env["FOLLOW_UP_STREAM_HOLD_MS"] ?? 30_000)),
-  xyneSpacesCallbackUrl: process.env["XYNE_SPACES_CALLBACK_URL"] ?? "",
   // Python agent (Azure STT behind /transcribe-audio). Same service the Spaces
   // voice input proxies to; empty disables voice-note transcription.
   pythonAgentUrl: (process.env["PYTHON_AGENT_URL"] ?? "").replace(/\/+$/, ""),
@@ -156,21 +210,11 @@ export const CONFIG = {
   // public ingress out of the path. Falls back to spacesBackendUrl so dev /
   // single-node deploys keep working without setting two envs.
   spacesInternalUrl: process.env["SPACES_INTERNAL_URL"] ?? process.env["SPACES_BACKEND_URL"] ?? "http://localhost:3001",
-  /**
-   * Read-only Postgres connection string to the Spaces DB. When set, claw-auth
-   * fetches fresh user session credentials (token, sessionId, workspaceId)
-   * directly from `workflow.user_sessions` at MCP-spawn time instead of relying
-   * on the stale cached copy in `userMcpConnection`. Recommended Postgres role:
-   *
-   *   CREATE ROLE claw_readonly WITH LOGIN PASSWORD '…';
-   *   GRANT CONNECT ON DATABASE spaces TO claw_readonly;
-   *   GRANT USAGE ON SCHEMA public, workflow TO claw_readonly;
-   *   GRANT SELECT ON public.users, workflow.user_sessions TO claw_readonly;
-   *
-   * If unset, claw-auth falls back to the stored credentials path (same
-   * behavior as today). Empty value = feature off.
-   */
-  spacesDbUrl: process.env["SPACES_DB_URL"] ?? "",
+  // Pinned role `claw`: `<version>:<64 hex P-256 scalar>` and Enc's PROXY_TRANSIT_SERVER_KEYS
+  // public halves `<version>:<base64 point>,...`. No ENC_S2S_KEY: Enc knows claw-auth by its mesh identity.
+  canvasClientKey: process.env["CLAW_CANVAS_CLIENT_KEY"] ?? "",
+  encProxyServerKeys: process.env["ENC_PROXY_SERVER_KEYS"] ?? "",
+  encryptionServiceUrl: (process.env["ENCRYPTION_SERVICE_URL"] ?? "").replace(/\/+$/, ""),
   // Public user-facing Spaces URL — used for citation links + ticket deep links
   // (anything a human will click). PUBLIC_SPACES_URL is the canonical env;
   // older deployments may still set SPACES_APP_URL / VITE_XYNE_BACKEND_URL /
@@ -413,48 +457,22 @@ export const CONFIG = {
         "are external ecosystem entities. Juspay itself is the operator, NOT an external " +
         "organisation — never classify Juspay (or its own products/teams) as ORGANISATION.",
   },
-  /**
-   * BITBOT — Juspay PR-analysis service. The MCP adapter spawns a stdio
-   * child (servers/bitbot-server.ts) that POSTs to {bitbotBaseUrl}/api/prs/bulk
-   * to fetch PRs across Bitbucket repos. Access is gated by NAT-IP allowlist
-   * on the pr-analysis side, so no token is required.
-   *
-   * Default is the externally-resolvable AWS-ALB-fronted hostname so the
-   * service works from anywhere with allowlisted egress. Override
-   * BITBOT_BASE_URL to point at a proxy / staging / in-cluster DNS.
-   *
-   * Trailing slashes stripped so endpoint joining stays trivial.
-   */
-  bitbotBaseUrl: (
-    process.env["BITBOT_BASE_URL"] ??
-    "<research-agent-url>"
-  ).replace(/\/+$/, ""),
-
   researchAgentBaseUrl: (
     process.env["RESEARCH_AGENT_BASE_URL"] ??
     "<research-agent-url>"
   ).replace(/\/+$/, ""),
   /** API key for Research Agent */
   researchAgentApiKey: process.env["RESEARCH_AGENT_API_KEY"] ?? "",
-  /** API key used by the global research-agent-mcp stdio proxy. */
-  researchAgentMcpApiKey: process.env["RESEARCH_AGENT_MCP_API_KEY"]
-    ?? process.env["research_agent_mcp_api_key"]
-    ?? "",
-  /** Global, credentialless Heisenberg pipeline REST API proxied by its MCP server. */
-  heisenbergBaseUrl: (
-    process.env["HEISENBERG_BASE_URL"] ??
-    "<heisenberg-url>"
-  ).replace(/\/+$/, ""),
 } as const;
 
 // Prod safety gate: the claw-auth → session-MCP relay and the run callbacks
-// authenticate to xyne-claw with x-s2s-key. If the local harness is enabled in
-// production without that shared secret, every relay/callback would be sent
-// UNAUTHENTICATED — fail fast at boot instead of shipping an open bridge.
-if (CONFIG.localHarnessEnabled && CONFIG.isProduction && !CONFIG.xyneClawS2sKey) {
+// authenticate to xyne-claw with claw-auth's signed service assertion. Without
+// the signing key every relay/callback would fail closed at runtime; fail fast
+// at boot instead.
+if (CONFIG.localHarnessEnabled && CONFIG.isProduction && !CONFIG.clawServicePrivateKey) {
   throw new Error(
-    "LOCAL_HARNESS_ENABLED=true in production requires XYNE_CLAW_S2S_KEY to be set " +
-    "(the local-harness MCP relay and run callbacks must be S2S-authenticated).",
+    "LOCAL_HARNESS_ENABLED=true in production requires CLAW_SERVICE_PRIVATE_KEY " +
+    "(the local-harness MCP relay and run callbacks are signed with it).",
   );
 }
 

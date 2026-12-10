@@ -1,4 +1,5 @@
 import { TicketPriority, TicketStatusV2, UserStatus } from "@xyne/shared";
+import type { CanvasBlob } from "@xyne/shared/crypto/canvasBlob";
 
 export const ticketSchema = 'ticket';
 export const messageSchema = 'chat_message';
@@ -392,6 +393,8 @@ export interface VespaFileDocument extends VespaDocument {
   ticketId?: string;
   callType?: string;
   documentOutline?: string;
+  /** A keyed canvas's DB blob instead of `chunks`: the vespa gateway decrypts and chunks it. */
+  canvasContent?: CanvasBlob;
 }
 
 export interface PullRequestReference {

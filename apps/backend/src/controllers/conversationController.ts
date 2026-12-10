@@ -1,9 +1,11 @@
+import { UnreadableString } from '@xyne/spec';
 import { Request, Response } from 'express';
-import type { replyToConversationClient } from '@xyne/shared';
-import type { AuthenticatedUser, ContractRequest } from '@/types/express';
-import { api, isEncryptedField } from '@xyne/shared';
+import type { AuthenticatedUser } from '@/types/express';
+import { isEncryptedField } from '@xyne/shared';
+import { api, type RouteResponse } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import type { DerivedFacts, FieldFacts } from '@xyne/shared';
+import type { DerivedFacts, FieldFacts } from '@xyne/spec';
+import { derive } from '@xyne/spec';
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import {
   ConversationRepository,
@@ -16,19 +18,17 @@ import {
   MessageAttachmentRepository,
   CreateMessageAttachmentInput,
 } from '../database/repositories/messageAttachmentRepository';
-import { ReactionRepository } from '../database/repositories/reactionRepository';
 import { UserRepository } from '../database/repositories/users';
-import { websocketService } from '../services/websocketService';
+import { openForSocket, websocketService } from '../services/websocketService';
 import { redisService } from '../services/redisService';
 import { clearConversationAgentProgress, readAgentProgress, requestClawAgentCancel } from '../services/agentProgressService';
 import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
 import { uploadMultiple } from '../middleware/upload';
-import { Message } from '@prisma/client';
 import { MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, WorkspaceRole } from '@xyne/shared';
 import { BotCommandParser, botProcessor, BotMessageMetadata } from '../services/bots';
 import { getBotInfo, isRegisteredBot } from '../bots/core/bot-utils';
 import { v4 as uuidv4 } from 'uuid';
-import { SendMessageResponse, GetMessagesResponse } from '../api/types/MessageTypes';
+import { SendMessageResponse } from '../api/types/MessageTypes';
 import { config } from '../config/env';
 import { z } from 'zod';
 import { logger } from '../utils/logger';
@@ -54,11 +54,8 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { messageSchema } from '@/vespa/src/types';
 import { db } from '@/database/client';
 import { NAMESPACE } from '@/vespa/vespaConfig';
-import { replaceTicketSuggestionWithCreated } from '../utils/ticketSuggestionMarkdownGenerator';
-import {
-  markPulseItemAsSent as rewritePulseItemAsSent,
-  updatePulseMerchant as rewritePulseMerchant,
-} from '../utils/markPulseItemAsSent';
+import { pulseItemSentTemplate, pulseMerchantTemplate, ticketSuggestionCreatedTemplate } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { ConversationV3Repository } from '../database/repositories/conversationV3Repository';
 import { RecentConversationsRepository } from '../database/repositories/recentConversationsRepository';
@@ -78,6 +75,10 @@ import {
   encodeThreadListCursor,
   type ThreadListCursor,
 } from '@/utils/threadListCursor';
+import { clawDelegationHeaders } from '@/services/clawDelegationToken';
+import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import type { DbMessage, DbMessageAttachment } from '@/database/db';
+import { readRowFacts } from '@/database/readFacts';
 
 // Local type definitions
 interface UserInfo {
@@ -90,7 +91,7 @@ interface UserInfo {
 /** What `reply` needs: the checked request, without req/res. */
 type ReplyInput = {
   conversationId: string;
-  content: string | undefined;
+  content: string | UnreadableString | undefined;
   msgType: MessageType | undefined;
   visibleTo: string | null | undefined;
   showInChannel: boolean;
@@ -101,8 +102,25 @@ type ReplyInput = {
   derived: DerivedFacts | undefined;
 };
 
+/** Attachment rows as a socket event carries them: the sealed filename opened for the socket. */
+const attachmentsForSocket = (rows: DbMessageAttachment[]) =>
+  rows.map(row => ({ ...row, originalFilename: openForSocket(row.originalFilename) }));
+
 /** An answer `reply` / `handleBotCommand` return instead of writing it: its status and JSON body. */
 type ReplyOutcome = { status: number; body: Record<string, unknown> };
+
+/**
+ * What the conversation reads (thread list, message, agent progress and cancel, reply drafts)
+ * take from the request, without req/res: shared by the Express routes (and the SDK dispatcher)
+ * and the typed Claw routes (api/conversations/claw). They return the answer and throw a
+ * ContractError for a refusal; `undefined` is an empty answer (204).
+ */
+export type ConversationRequest = {
+  params: Record<string, string | undefined>;
+  query: unknown;
+  body: unknown;
+  user: AuthenticatedUser | undefined;
+};
 
 // Zod schema for validating file metadata structure
 const fileMetadataSchema = z.array(
@@ -119,20 +137,12 @@ const fileMetadataSchema = z.array(
 /** The agent-cancel route's 400: no agent named (or no conversation or login). */
 const AGENT_CANCEL_REQUIRED = { success: false, error: 'conversationId, agentSlug, and auth are required' };
 
-/** A typed route's refusal as it is, anything else logged and answered as a 500. */
-const internalError = (error: unknown, logMessage: string): ContractError => {
-  if (error instanceof ContractError) return error;
-  logger.error(logMessage, error);
-  return new ContractError(500, { error: 'Internal server error' });
-};
-
 export class ConversationController {
   private conversationRepository: ConversationRepository;
   private channelRepository: ChannelRepository;
   private channelParticipantRepository: ChannelParticipantRepository;
   private messageRepository: MessageRepository;
   private messageAttachmentRepository: MessageAttachmentRepository;
-  private reactionRepository: ReactionRepository;
   private userRepository: UserRepository;
   private channelUserStatusRespository: ChannelUserStatusRepository;
   private conversationV3Repository: ConversationV3Repository;
@@ -145,7 +155,6 @@ export class ConversationController {
     this.channelParticipantRepository = new ChannelParticipantRepository();
     this.messageRepository = new MessageRepository();
     this.messageAttachmentRepository = new MessageAttachmentRepository();
-    this.reactionRepository = new ReactionRepository();
     this.userRepository = new UserRepository();
     this.channelUserStatusRespository = new ChannelUserStatusRepository();
     this.conversationV3Repository = new ConversationV3Repository();
@@ -162,32 +171,51 @@ export class ConversationController {
   getUserThreads = controller(
     api.conversations.threads,
     { invalidRequest: () => new ContractError(400, { error: 'Invalid thread list pagination parameters' }) },
-    async (input) => {
-      const { limit, sort } = input.query;
+    async ({ query, user }) => this.userThreads({ params: {}, query, body: undefined, user }),
+  );
 
-      let cursor: ThreadListCursor | null = null;
-      if (input.query.cursor) {
-        try {
-          cursor = decodeThreadListCursor(input.query.cursor);
-        } catch {
-          throw new ContractError(400, { error: 'Invalid thread list cursor' });
-        }
-      }
+  /** The caller's thread list page: GET /api/conversations/threads and its Claw twin. */
+  userThreads = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.threads>> => {
+    const queryResult = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(50).default(10),
+        cursor: z.string().min(1).max(2048).optional(),
+        sort: z.enum(['sections', 'recent']).default('sections'),
+      })
+      .safeParse(input.query);
 
+    if (!queryResult.success) {
+      throw new ContractError(400, { error: 'Invalid thread list pagination parameters' });
+    }
+
+    let cursor: ThreadListCursor | null = null;
+    if (queryResult.data.cursor) {
       try {
-        const page = await this.conversationParticipantRepository.findUserThreadsPage(limit, cursor, sort);
+        cursor = decodeThreadListCursor(queryResult.data.cursor);
+      } catch {
+        throw new ContractError(400, { error: 'Invalid thread list cursor' });
+      }
+    }
 
-        return {
+    try {
+      const page = await this.conversationParticipantRepository.findUserThreadsPage(
+        queryResult.data.limit,
+        cursor,
+        queryResult.data.sort
+      );
+
+      return {
           threads: page.threads,
           nextCursor: page.nextCursor ? encodeThreadListCursor(page.nextCursor) : null,
           hasMore: page.hasMore,
         };
-      } catch (error) {
-        logger.error('Failed to fetch user threads', { userId: input.user!.id, error });
-        throw new ContractError(500, { error: 'Failed to fetch user threads' });
-      }
+    } catch (error) {
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('Failed to fetch user threads', { userId: input.user!.id, error });
+      throw new ContractError(500, { error: 'Failed to fetch user threads' });
     }
-  );
+  };
 
   /**
    * Get a single message in a conversation with attachments and nudgeCounts.
@@ -195,7 +223,12 @@ export class ConversationController {
    * Used for mobile background prefetch of thread message data.
    * GET /api/conversations/:conversationId/message/:messageId
    */
-  getConversationMessage = controller(api.conversations.message, async (input) => {
+  getConversationMessage = controller(api.conversations.message, async ({ params, user }) =>
+    this.conversationMessage({ params, query: {}, body: undefined, user }),
+  );
+
+  /** One message of a conversation: GET /api/conversations/:conversationId/message/:messageId and its Claw twin. */
+  conversationMessage = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.message>> => {
     try {
       const { conversationId, messageId } = input.params;
       const userId = input.user!.id;
@@ -222,9 +255,9 @@ export class ConversationController {
         );
         if (!isParticipant) {
           throw new ContractError(403, {
-            error: 'Access denied - not a channel participant',
-            code: 'NOT_CHANNEL_PARTICIPANT',
-          });
+              error: 'Access denied - not a channel participant',
+              code: 'NOT_CHANNEL_PARTICIPANT',
+            });
         }
       }
 
@@ -261,11 +294,14 @@ export class ConversationController {
         nudgeCounts
       );
 
-      return { ...serialized };
+      return serialized;
     } catch (error) {
-      throw internalError(error, 'Error fetching conversation message:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('Error fetching conversation message:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  });
+  };
 
   /**
    * Get a conversation by message ID with its initialMessageAttachments and initialMessageNudgeCounts.
@@ -273,7 +309,12 @@ export class ConversationController {
    * Used for mobile background prefetch of conversation data.
    * GET /api/conversations/by-message/:messageId
    */
-  getConversationByMessageId = controller(api.conversations.byMessage, async (input) => {
+  getConversationByMessageId = controller(api.conversations.byMessage, async ({ params, user }) =>
+    this.conversationByMessageId({ params, query: {}, body: undefined, user }),
+  );
+
+  /** A conversation by one of its messages: GET /api/conversations/by-message/:messageId and its Claw twin. */
+  conversationByMessageId = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.byMessage>> => {
     try {
       const { messageId } = input.params;
 
@@ -288,13 +329,23 @@ export class ConversationController {
       }
 
       const { conversation, attachments, nudgeCounts } = result;
-      return { ...serializeConversationV3Row(conversation, attachments, nudgeCounts) };
-    } catch (error) {
-      throw internalError(error, 'Error fetching conversation by message ID:');
-    }
-  });
+      const serialized = serializeConversationV3Row(conversation, attachments, nudgeCounts);
 
-  getRecentVisitedConversations = controller(api.conversations.recentVisited, async (input) => {
+      return serialized;
+    } catch (error) {
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('Error fetching conversation by message ID:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
+    }
+  };
+
+  getRecentVisitedConversations = controller(api.conversations.recentVisited, async ({ user }) =>
+    this.recentVisitedConversations({ params: {}, query: {}, body: undefined, user }),
+  );
+
+  /** Recently visited channels' conversations: GET /api/conversations/recent-visited and its Claw twin. */
+  recentVisitedConversations = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.recentVisited>> => {
     try {
       const userId = input.user!.id;
       const days = config.recentVisitedConversations.lookbackDays;
@@ -307,13 +358,16 @@ export class ConversationController {
         );
 
       return {
-        days,
-        channels: serializeRecentChannelConversations(channels),
-      };
+          days,
+          channels: serializeRecentChannelConversations(channels),
+        };
     } catch (error) {
-      throw internalError(error, 'Error fetching recent visited conversations:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('Error fetching recent visited conversations:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  });
+  };
 
   // Helper method to get user info
   private async getUserInfo(userId: string): Promise<UserInfo> {
@@ -605,6 +659,7 @@ export class ConversationController {
           originalFilename: file.originalName,
           size: file.fileSize,
           mimetype: file.mimeType,
+          ...(file.attachmentId && { id: file.attachmentId }),
           url: file.fileUrl,
           thumbnailUrl: file.thumbnailUrl ?? undefined,
           width: file.width,
@@ -647,18 +702,24 @@ export class ConversationController {
         input.user?.workspaceId &&
         channel.scopeType === ChannelScopeType.DEFAULT
       ) {
-        void processMeetLinksFromChatMessage(
-          message.content,
-          input.user.workspaceId,
-          conversation.conversationId,
-          message.messageId,
-        ).catch((error) => {
-          logger.error('[ConversationController] Failed to process meet links from new conversation', {
-            error: error instanceof Error ? error.message : 'Unknown error',
-            conversationId: conversation.conversationId,
-            messageId: message.messageId,
+        const workspaceId = input.user.workspaceId;
+        // The content is sealed: its extracted Meet links stand in for it.
+        void readRowFacts('Message', message, { content: { meetLinks: derive.meetLinks } }, workspaceId)
+          .then((facts) =>
+            processMeetLinksFromChatMessage(
+              (facts.content?.meetLinks ?? []).join(' '),
+              workspaceId,
+              conversation.conversationId,
+              message.messageId,
+            ),
+          )
+          .catch((error) => {
+            logger.error('[ConversationController] Failed to process meet links from new conversation', {
+              error: error instanceof Error ? error.message : 'Unknown error',
+              conversationId: conversation.conversationId,
+              messageId: message.messageId,
+            });
           });
-        });
       }
 
       // Update channel last activity
@@ -678,10 +739,10 @@ export class ConversationController {
         senderId: message.senderId,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: message.content,
+        content: openForSocket(message.content),
         msgType: message.msgType,
         hasAttachment: message.hasAttachment,
-        attachments: attachments,
+        attachments: attachmentsForSocket(attachments),
         createdAt: message.createdAt,
       };
 
@@ -765,7 +826,7 @@ export class ConversationController {
           content: message.content,
           msgType: message.msgType,
           hasAttachment: message.hasAttachment,
-          edited: (message as Message & { edited?: boolean }).edited ?? false,
+          edited: (message as DbMessage & { edited?: boolean }).edited ?? false,
           attachments: attachments,
           createdAt: message.createdAt,
           sender: senderInfo,
@@ -780,272 +841,6 @@ export class ConversationController {
       return { status: 500, body: { error: 'Internal server error' } };
     }
   }
-
-  // GET /api/channels/{channelId}/conversations - Get conversations in channel
-  getChannelConversations = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { channelId } = req.params;
-      const userId = req.user!.id;
-
-      // Check if channel exists. The repository read is ACL-scoped, so a channel in
-      // another workspace already resolves to null; the explicit comparison keeps the
-      // boundary stated at the route rather than inherited from the layer below.
-      const channel = await this.channelRepository.findById(channelId);
-      if (!channel || channel.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'Channel not found' });
-        return;
-      }
-
-      // 🔒 SECURITY FIX: ENFORCE PARTICIPANT CHECK
-      const isParticipant = await this.channelParticipantRepository.isParticipant(
-        channelId,
-        userId
-      );
-      if (!isParticipant && channel.visibility === 'PRIVATE') {
-        res.status(403).json({
-          error: 'Access denied - not a channel participant',
-          code: 'NOT_CHANNEL_PARTICIPANT',
-        });
-        return;
-      }
-
-      // Get user's last viewed conversation for this channel
-      const participant = await this.channelUserStatusRespository.findParticipant(
-        channelId,
-        userId
-      );
-      const lastViewedConversationId = participant?.lastViewedConversationId || null;
-
-      const conversations = await this.conversationRepository.getChannelConversations(channelId);
-
-      // Collect all message IDs for bulk reaction loading
-      const messageIds = conversations
-        .map((conv) => conv.initialMessageId)
-        .filter((id) => id !== null);
-
-      // Load reactions for all initial messages in one call
-      const reactionsData =
-        messageIds.length > 0
-          ? await this.reactionRepository.getMessagesReactions(messageIds, userId)
-          : {};
-
-      // Get initial message for each conversation
-      const conversationsWithMessages = await Promise.all(
-        conversations.map(async (conversation) => {
-          try {
-            const initialMessage = await this.messageRepository.findById(
-              conversation.initialMessageId
-            );
-            const senderInfo = initialMessage
-              ? await this.getUserInfo(initialMessage.senderId)
-              : null;
-
-            // Get attachments for initial message
-            const attachments =
-              initialMessage && initialMessage.hasAttachment
-                ? await this.messageAttachmentRepository.findByMessageId(initialMessage.messageId)
-                : [];
-
-            // Get reactions for this message and map to frontend format
-            const reactions = initialMessage
-              ? (reactionsData[initialMessage.messageId] || []).map((r) => ({
-                  emoji: r.emojiName,
-                  count: r.count,
-                  users: r.users,
-                  reacted: r.userHasReacted,
-                }))
-              : [];
-
-            return {
-              conversationId: conversation.conversationId,
-              channelId: conversation.channelId,
-              createdBy: conversation.createdBy,
-              replyCount: conversation.replyCount,
-              pinned: conversation.pinned,
-              lastActivityAt: conversation.lastActivityAt,
-              createdAt: conversation.createdAt,
-              initialMessage: initialMessage
-                ? {
-                    messageId: initialMessage.messageId,
-                    content: initialMessage.content,
-                    msgType: initialMessage.msgType,
-                    hasAttachment: initialMessage.hasAttachment,
-                    edited: (initialMessage as Message & { edited?: boolean }).edited ?? false,
-                    attachments,
-                    createdAt: initialMessage.createdAt,
-                    sender: senderInfo,
-                    reactions,
-                  }
-                : null,
-            };
-          } catch (error) {
-            logger.error(
-              `Error getting initial message for conversation ${conversation.conversationId}:`,
-              error
-            );
-            return {
-              conversationId: conversation.conversationId,
-              channelId: conversation.channelId,
-              createdBy: conversation.createdBy,
-              replyCount: conversation.replyCount,
-              pinned: conversation.pinned,
-              lastActivityAt: conversation.lastActivityAt,
-              createdAt: conversation.createdAt,
-              initialMessage: null,
-            };
-          }
-        })
-      );
-
-      res.status(200).json({
-        channelId,
-        conversations: conversationsWithMessages,
-        total: conversationsWithMessages.length,
-        lastViewedConversationId,
-      });
-    } catch (error) {
-      logger.error('Error getting channel conversations:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  // GET /api/conversations/{conversationId} - Get conversation details
-  getConversationDetails = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { conversationId } = req.params;
-      const userId = req.user!.id;
-
-      const conversation = await this.conversationRepository.findById(conversationId);
-      if (!conversation) {
-        res.status(404).json({ error: 'Conversation not found' });
-        return;
-      }
-
-      // 🔒 SECURITY FIX: ENFORCE PARTICIPANT CHECK
-      const channel = await this.channelRepository.findById(conversation.channelId);
-      if (channel && channel.visibility === 'PRIVATE') {
-        const isParticipant = await this.channelParticipantRepository.isParticipant(
-          conversation.channelId,
-          userId
-        );
-        if (!isParticipant) {
-          res.status(403).json({
-            error: 'Access denied - not a channel participant',
-            code: 'NOT_CHANNEL_PARTICIPANT',
-          });
-          return;
-        }
-      }
-
-      // Get all messages in conversation
-      const messages = await this.messageRepository.getConversationMessages(conversationId, userId);
-
-      // Get sender info and attachments for each message
-      const messagesWithSenders = await Promise.all(
-        (Array.isArray(messages) ? messages : messages.data || []).map(async (message) => {
-          const attachments = message.hasAttachment
-            ? await this.messageAttachmentRepository.findByMessageId(message.messageId)
-            : [];
-
-          return {
-            messageId: message.messageId,
-            conversationId: message.conversationId,
-            senderId: message.senderId,
-            content: message.content,
-            msgType: message.msgType,
-            hasAttachment: message.hasAttachment,
-            edited: (message as Message & { edited?: boolean }).edited ?? false,
-            attachments: attachments.map((att) => ({
-              attachmentId: att.id,
-              fileName: att.originalFilename,
-              fileSize: att.size,
-              mimeType: att.mimetype,
-              fileUrl: att.url,
-              thumbnailUrl: att.thumbnailUrl,
-              uploadedBy: att.uploadedByUserId,
-              messageId: att.entityId,
-              conversationId: att.conversationId,
-              createdAt: att.createdAt,
-              metadata: att.metadata,
-            })),
-            createdAt: message.createdAt,
-            sender: await this.getUserInfo(message.senderId),
-          };
-        })
-      );
-
-      res.status(200).json({
-        conversationId: conversation.conversationId,
-        channelId: conversation.channelId,
-        createdBy: conversation.createdBy,
-        replyCount: conversation.replyCount,
-        pinned: conversation.pinned,
-        lastActivityAt: conversation.lastActivityAt,
-        createdAt: conversation.createdAt,
-        messages: messagesWithSenders,
-        messageCount: messagesWithSenders.length,
-      });
-    } catch (error) {
-      logger.error('Error getting conversation details:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  // POST /api/conversations/{conversationId}/messages - Reply to conversation (with optional file attachments)
-  replyToConversation = async (
-    req: ContractRequest<typeof replyToConversationClient>,
-    res: Response,
-  ): Promise<void> => {
-    try {
-      const { conversationId } = req.params;
-      const { content, msgType, visibleTo, fileMetadata: fileMetadataJson } = req.body;
-      const reqFiles =
-        (req as Express.Request & { files?: { [fieldname: string]: Express.Multer.File[] } })
-          .files || {};
-      const files = reqFiles['files'] || [];
-      const thumbnails = reqFiles['thumbnails'] || [];
-      const showInChannel = req.body.showInChannel === true || req.body.showInChannel === 'true';
-
-      // Parse file metadata if present
-      let fileMetadata:
-        | Array<{ fileIndex: number; hasThumbnail: boolean; thumbnailIndex?: number }>
-        | undefined;
-      if (fileMetadataJson) {
-        try {
-          const parsedMetadata = JSON.parse(fileMetadataJson);
-          fileMetadata = fileMetadataSchema.parse(parsedMetadata);
-          logger.info('Received valid file metadata', { metadata: fileMetadata });
-        } catch (error) {
-          logger.error('Failed to parse or validate fileMetadata', { error });
-          res.status(400).json({
-            error: 'Invalid file metadata format',
-            details:
-              error instanceof z.ZodError
-                ? error.issues
-                : 'File metadata must be a valid JSON array',
-          });
-          return;
-        }
-      }
-
-      const outcome = await this.reply({
-        conversationId,
-        content,
-        msgType,
-        visibleTo,
-        showInChannel,
-        files,
-        thumbnails,
-        fileMetadata,
-        user: req.user!,
-        derived: req.derived,
-      });
-      res.status(outcome.status).json(outcome.body);
-    } catch (error) {
-      logger.error('Error replying to conversation:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
 
   /**
    * A reply in a thread, from the checked request: the dashboard's POST
@@ -1067,8 +862,13 @@ export class ConversationController {
       });
     }
 
+    // A sealed content (Claw's reply) has no text to look at here: it is stored as it is, and
+    // whether it is a bot command is known only from its facts.
+    const sealedContent = content instanceof UnreadableString ? content : undefined;
+    const text = typeof content === 'string' ? content : undefined;
+
     // Validate required fields - either content or files must be present
-    if ((!content || content.trim() === '') && files.length === 0) {
+    if (!sealedContent && (!text || text.trim() === '') && files.length === 0) {
       return { status: 400, body: { error: 'Message content or files are required' } };
     }
 
@@ -1127,7 +927,7 @@ export class ConversationController {
     // Encrypted content is stored only with the visible length the encryption service measured;
     // a rule whose extraction policy leaves out `text` cannot be accepted (policy lives in the
     // encryption service's database, so this is a configuration error, not a client one).
-    if (content && isEncryptedField(content) && facts?.textLength === undefined) {
+    if (text && isEncryptedField(text) && facts?.textLength === undefined) {
       return { status: 400, body: {
         error: 'Encrypted content arrived without its derived length',
         code: 'ENC_DERIVED_INVALID',
@@ -1135,14 +935,14 @@ export class ConversationController {
     }
     const isBotCommand = facts?.isBotCommand !== undefined
       ? facts.isBotCommand
-      : Boolean(content && content.trim() && BotCommandParser.isBotCommand(content.trim()));
+      : Boolean(text && text.trim() && BotCommandParser.isBotCommand(text.trim()));
     if (isBotCommand) {
       const commandText = facts?.isBotCommand !== undefined
         ? facts.commandName
           ? `/${facts.commandName} ${facts.commandArgs ?? ''}`
           : '/'
         : undefined;
-      return this.handleBotCommand(content ? content.trim() : '', conversationId, userId, { commandText });
+      return this.handleBotCommand(text ? text.trim() : '', conversationId, userId, { commandText });
     }
 
     // Generate child conversation ID if showInChannel is true
@@ -1152,7 +952,7 @@ export class ConversationController {
     const messageData: CreateMessageInput = {
       conversationId,
       senderId: userId,
-      content: content ? content.trim() : '',
+      content: sealedContent ?? (text ? text.trim() : ''),
       msgType: msgType || MessageType.USER,
       hasAttachment: files.length > 0,
       showInChannel: showInChannel,
@@ -1172,6 +972,7 @@ export class ConversationController {
         originalFilename: file.originalName,
         size: file.fileSize,
         mimetype: file.mimeType,
+        ...(file.attachmentId && { id: file.attachmentId }),
         url: file.fileUrl,
         thumbnailUrl: file.thumbnailUrl ?? undefined,
         width: file.width,
@@ -1230,19 +1031,24 @@ export class ConversationController {
       user.workspaceId &&
       channel?.scopeType === ChannelScopeType.DEFAULT
     ) {
-      void processMeetLinksFromChatMessage(
-        // Extracted Meet links stand in for encrypted content.
-        facts?.meetLinks ? facts.meetLinks.join(' ') : message.content,
-        user.workspaceId,
-        conversationId,
-        message.messageId,
-      ).catch((error) => {
-        logger.error('[ConversationController] Failed to process meet links from reply', {
-          error: error instanceof Error ? error.message : 'Unknown error',
-          conversationId,
-          messageId: message.messageId,
+      const workspaceId = user.workspaceId;
+      // Extracted Meet links stand in for the sealed content: the request's facts, else the row's.
+      void (facts?.meetLinks
+        ? Promise.resolve(facts.meetLinks)
+        : readRowFacts('Message', message, { content: { meetLinks: derive.meetLinks } }, workspaceId).then(
+            (rowFacts) => rowFacts.content?.meetLinks ?? [],
+          )
+      )
+        .then((meetLinks) =>
+          processMeetLinksFromChatMessage(meetLinks.join(' '), workspaceId, conversationId, message.messageId),
+        )
+        .catch((error) => {
+          logger.error('[ConversationController] Failed to process meet links from reply', {
+            error: error instanceof Error ? error.message : 'Unknown error',
+            conversationId,
+            messageId: message.messageId,
+          });
         });
-      });
     }
 
     // Update reply count for previous message's child conversation if it exists
@@ -1270,10 +1076,10 @@ export class ConversationController {
       senderId: message.senderId,
       senderName: senderInfo.name,
       senderPicture: senderInfo.picture,
-      content: message.content,
+      content: openForSocket(message.content),
       msgType: message.msgType,
       hasAttachment: message.hasAttachment,
-      attachments: attachments,
+      attachments: attachmentsForSocket(attachments),
       createdAt: message.createdAt,
     };
 
@@ -1305,7 +1111,7 @@ export class ConversationController {
       content: message.content,
       msgType: message.msgType,
       hasAttachment: message.hasAttachment,
-      edited: (message as Message & { edited?: boolean }).edited ?? false,
+      edited: (message as DbMessage & { edited?: boolean }).edited ?? false,
       attachments: attachments.map((att) => ({
         attachmentId: att.id,
         fileName: att.originalFilename,
@@ -1370,102 +1176,6 @@ export class ConversationController {
       });
     } catch (error) {
       logger.error('Error toggling conversation pin:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  // GET /api/conversations/{conversationId}/messages - Get conversation messages with pagination
-  getConversationMessages = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { conversationId } = req.params;
-      const { page, limit, before } = req.query;
-      const userId = req.user!.id;
-
-      const conversation = await this.conversationRepository.findById(conversationId);
-      if (!conversation) {
-        res.status(404).json({ error: 'Conversation not found' });
-        return;
-      }
-
-      // 🔒 SECURITY FIX: ENFORCE PARTICIPANT CHECK
-      const channel = await this.channelRepository.findById(conversation.channelId);
-      if (channel && channel.visibility === 'PRIVATE') {
-        const isParticipant = await this.channelParticipantRepository.isParticipant(
-          conversation.channelId,
-          userId
-        );
-        if (!isParticipant) {
-          res.status(403).json({
-            error: 'Access denied - not a channel participant',
-            code: 'NOT_CHANNEL_PARTICIPANT',
-          });
-          return;
-        }
-      }
-
-      // Parse pagination parameters
-      const pageNum = page ? parseInt(page as string) : undefined;
-      const pageSize = limit ? parseInt(limit as string) : 50;
-      const beforeDate = before ? new Date(before as string) : undefined;
-
-      // Get messages with pagination if specified
-      const messagesResult = await this.messageRepository.getConversationMessages(
-        conversationId,
-        userId,
-        pageNum && pageSize
-          ? {
-              page: pageNum,
-              pageSize,
-              before: beforeDate,
-            }
-          : undefined
-      );
-
-      const messagesData = Array.isArray(messagesResult) ? messagesResult : messagesResult.data;
-
-      // Get sender info and attachments for each message
-      const messagesWithSenders = await Promise.all(
-        messagesData.map(async (message: Message) => {
-          const attachments = message.hasAttachment
-            ? await this.messageAttachmentRepository.findByMessageId(message.messageId)
-            : [];
-
-          return {
-            messageId: message.messageId,
-            conversationId: message.conversationId,
-            senderId: message.senderId,
-            content: message.content,
-            msgType: message.msgType,
-            hasAttachment: message.hasAttachment,
-            edited: (message as Message & { edited?: boolean }).edited ?? false,
-            attachments: attachments.map((att) => ({
-              attachmentId: att.id,
-              fileName: att.originalFilename,
-              fileSize: att.size,
-              mimeType: att.mimetype,
-              fileUrl: att.url,
-              thumbnailUrl: att.thumbnailUrl,
-              uploadedBy: att.uploadedByUserId,
-              messageId: att.entityId,
-              conversationId: att.conversationId,
-              createdAt: att.createdAt,
-              metadata: att.metadata,
-            })),
-            createdAt: message.createdAt,
-            sender: await this.getUserInfo(message.senderId),
-          };
-        })
-      );
-
-      const response: GetMessagesResponse = {
-        messages: messagesWithSenders,
-        pagination: Array.isArray(messagesResult) ? undefined : messagesResult.pagination,
-        total: messagesWithSenders.length,
-      };
-
-      res.status(200).json(response);
-    } catch (error) {
-      logger.error('Error getting conversation messages:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   };
@@ -1639,7 +1349,7 @@ export class ConversationController {
         senderId: senderInfo.id,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: triggerMessage.content,
+        content: openForSocket(triggerMessage.content),
         msgType: triggerMessage.msgType,
         createdAt: triggerMessage.createdAt,
       };
@@ -1704,127 +1414,6 @@ export class ConversationController {
     }
   }
 
-  // PUT /api/conversations/{conversationId}/messages/{messageId} - Update a message
-  updateMessage = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { conversationId, messageId } = req.params;
-      const { content }: { content: string } = req.body;
-      const userId = req.user!.id;
-
-      logger.info('🔄 [MESSAGE-UPDATE] Update message called:', {
-        conversationId,
-        messageId,
-        userId,
-        contentLength: content?.length || 0,
-      });
-
-      // Validate required fields
-      if (!content || content.trim() === '') {
-        res.status(400).json({ error: 'Message content is required' });
-        return;
-      }
-
-      // Check if conversation exists
-      const conversation = await this.conversationRepository.findById(conversationId);
-      if (!conversation) {
-        res.status(404).json({ error: 'Conversation not found' });
-        return;
-      }
-
-      // Check if message exists
-      const message = await this.messageRepository.findById(messageId);
-      if (!message) {
-        res.status(404).json({ error: 'Message not found' });
-        return;
-      }
-
-      // Verify message belongs to conversation
-      if (message.conversationId !== conversationId) {
-        res.status(400).json({ error: 'Message does not belong to this conversation' });
-        return;
-      }
-
-      // Verify user is the sender (only sender can edit their own messages)
-      if (message.senderId !== userId) {
-        res.status(403).json({ error: 'You can only edit your own messages' });
-        return;
-      }
-
-      // Don't allow editing bot messages
-      if (message.msgType === MessageType.BOT) {
-        res.status(403).json({ error: 'Bot messages cannot be edited' });
-        return;
-      }
-
-      // Update message and set edited flag
-      const updatedMessage = await this.messageRepository.update(messageId, {
-        content: content.trim(),
-        edited: true,
-      });
-
-      // Get sender info
-      const senderInfo = await this.getUserInfo(updatedMessage.senderId);
-
-      // Get attachments
-      const attachments = updatedMessage.hasAttachment
-        ? await this.messageAttachmentRepository.findByMessageId(updatedMessage.messageId)
-        : [];
-
-      // Broadcast message update via WebSocket
-      const chatMessage = {
-        messageId: updatedMessage.messageId,
-        conversationId: updatedMessage.conversationId,
-        channelId: conversation.channelId,
-        senderId: updatedMessage.senderId,
-        senderName: senderInfo.name,
-        senderPicture: senderInfo.picture,
-        content: updatedMessage.content,
-        msgType: updatedMessage.msgType,
-        hasAttachment: updatedMessage.hasAttachment,
-        edited: (updatedMessage as Message & { edited?: boolean }).edited ?? false,
-        attachments,
-        createdAt: message.createdAt,
-      };
-
-      logger.info('🚀 [MESSAGE-UPDATE] Broadcasting message_updated event:', {
-        conversationId,
-        messageId,
-        channelId: conversation.channelId,
-      });
-
-      // Real-time broadcast via WebSocket
-      await websocketService.broadcastToSession(conversationId, 'message_updated', chatMessage);
-
-      // Also broadcast via Redis for horizontal scaling
-      await redisService.broadcastMessageToSession(conversationId, chatMessage);
-
-      // Push Vespa job for message indexing
-      this.pushVespaJobForMessage(message.messageId, userId, req.user!.workspaceId!).catch(
-        (error) => {
-          logger.error(
-            `[ConversationController] Error pushing Vespa job for message ${message.messageId}:`,
-            error
-          );
-        }
-      );
-
-      res.status(200).json({
-        messageId: updatedMessage.messageId,
-        conversationId: updatedMessage.conversationId,
-        content: updatedMessage.content,
-        msgType: updatedMessage.msgType,
-        hasAttachment: updatedMessage.hasAttachment,
-        edited: (updatedMessage as Message & { edited?: boolean }).edited ?? false,
-        attachments,
-        createdAt: updatedMessage.createdAt,
-        sender: senderInfo,
-      });
-    } catch (error) {
-      logger.error('Error updating message:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
   // PUT /api/conversations/{conversationId}/messages/{messageId}/ticket-suggestion
   // Update ticket suggestion block to ticket-created block
   updateTicketSuggestion = async (req: Request, res: Response): Promise<void> => {
@@ -1869,22 +1458,29 @@ export class ConversationController {
       const userInfo = await this.getUserInfo(userId);
 
       // Replace ticket-suggestion block with ticket-created block (using suggestionId for identification)
-      const updatedContent = replaceTicketSuggestionWithCreated(
-        message.content,
-        suggestionId, // Use UUID to find the suggestion
+      // The content is sealed: the rewrite is composed (replaceTicketSuggestionWithCreated).
+      const updatedContent = await composeSafe(
         {
-          ticketId,
-          xyneId,
-          title,
-          conversationId: ticketConversationId,
-          createdBy: userInfo.email,
-          createdAt: new Date().toISOString(),
-        }
+          template: ticketSuggestionCreatedTemplate,
+          inputs: {
+            content: message.content,
+            suggestionId, // Use UUID to find the suggestion
+            ticket: {
+              ticketId,
+              xyneId,
+              title,
+              conversationId: ticketConversationId,
+              createdBy: userInfo.email,
+              createdAt: new Date().toISOString(),
+            },
+          },
+        },
+        { workspaceId: req.user!.workspaceId! },
       );
 
       // Update message content and set edited flag
       const updatedMessage = await this.messageRepository.update(messageId, {
-        content: updatedContent,
+        ...(updatedContent.unchanged ? {} : { content: updatedContent.value }),
         edited: true,
       });
 
@@ -1899,7 +1495,7 @@ export class ConversationController {
       res.status(200).json({
         messageId: updatedMessage.messageId,
         conversationId: updatedMessage.conversationId,
-        content: updatedMessage.content,
+        // The content is sealed and this route is untyped: clients get it through Zero sync.
         edited: true,
       });
     } catch (error) {
@@ -1942,21 +1538,23 @@ export class ConversationController {
       }
 
       // Rewrite frontmatter to mark this item as sent
-      const updatedContent = rewritePulseItemAsSent(
-        message.content,
-        itemId,
-        new Date().toISOString()
+      const updatedContent = await composeSafe(
+        {
+          template: pulseItemSentTemplate,
+          inputs: { content: message.content, itemId, sentAt: new Date().toISOString() },
+        },
+        { workspaceId: req.user!.workspaceId! },
       );
 
       const updatedMessage = await this.messageRepository.update(messageId, {
-        content: updatedContent,
+        ...(updatedContent.unchanged ? {} : { content: updatedContent.value }),
         edited: true,
       });
 
       res.status(200).json({
         messageId: updatedMessage.messageId,
         conversationId: updatedMessage.conversationId,
-        content: updatedMessage.content,
+        // The content is sealed and this route is untyped: clients get it through Zero sync.
         edited: true,
       });
     } catch (error) {
@@ -2020,15 +1618,20 @@ export class ConversationController {
       const productId =
         products.length > 0 ? (products[0].id ?? (products[0] as any).productId ?? null) : null;
 
-      const updatedContent = rewritePulseMerchant(message.content, localMerchantId, {
-        name: orgName,
-        orgId,
-        merchantId: pulseMerchantId,
-        productId,
-      });
+      const updatedContent = await composeSafe(
+        {
+          template: pulseMerchantTemplate,
+          inputs: {
+            content: message.content,
+            localMerchantId,
+            update: { name: orgName, orgId, merchantId: pulseMerchantId, productId },
+          },
+        },
+        { workspaceId: req.user!.workspaceId! },
+      );
 
       const updatedMessage = await this.messageRepository.update(messageId, {
-        content: updatedContent,
+        ...(updatedContent.unchanged ? {} : { content: updatedContent.value }),
         edited: true,
       });
 
@@ -2071,14 +1674,21 @@ export class ConversationController {
    * Proxies to xyne-claw-auth's cancel endpoint using conversationId lookup.
    * POST /api/conversations/:conversationId/agent-cancel
    */
-  cancelAgentRun = controller(api.conversations.agentCancel, { invalidRequest: () => new ContractError(400, AGENT_CANCEL_REQUIRED) }, async (input) => {
+  cancelAgentRun = controller(
+    api.conversations.agentCancel,
+    { invalidRequest: () => new ContractError(400, AGENT_CANCEL_REQUIRED) },
+    async ({ params, body, user }) => this.cancelAgent({ params, query: {}, body, user }),
+  );
+
+  /** Cancels an agent run: POST /api/conversations/:conversationId/agent-cancel and its Claw twin. */
+  cancelAgent = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.agentCancel>> => {
     try {
       const { conversationId } = input.params;
       const { agentSlug } = input.body as { agentSlug?: string };
       const userId = input.user?.id;
 
       if (!conversationId || !agentSlug || !userId) {
-        throw new ContractError(400, AGENT_CANCEL_REQUIRED);
+        throw new ContractError(400, { success: false, error: 'conversationId, agentSlug, and auth are required' });
       }
 
       const cancelRes = await requestClawAgentCancel({ conversationId, agentSlug, userId });
@@ -2109,14 +1719,15 @@ export class ConversationController {
         throw new ContractError(500, { success: false, error: 'Cancel succeeded but progress state cleanup failed' });
       }
 
-      const data = await cancelRes.json() as unknown;
-      return data;
+      // claw-auth's answer, passed through (a JSON object).
+      return z.record(z.string(), z.unknown()).parse(await cancelRes.json());
     } catch (error) {
+      // A refusal decided above, answered as it is.
       if (error instanceof ContractError) throw error;
       logger.error('[cancelAgentRun] error:', error);
       throw new ContractError(500, { success: false, error: 'Internal server error' });
     }
-  });
+  };
 
   /**
    * Snapshot of in-flight agent-progress signals for this conversation.
@@ -2125,7 +1736,12 @@ export class ConversationController {
    * leaving and re-entering the thread.
    * GET /api/conversations/:conversationId/agent-progress
    */
-  getAgentProgress = controller(api.conversations.agentProgress, async (input) => {
+  getAgentProgress = controller(api.conversations.agentProgress, async ({ params, user }) =>
+    this.agentProgress({ params, query: {}, body: undefined, user }),
+  );
+
+  /** The conversation's agent-progress snapshot: GET /api/conversations/:conversationId/agent-progress and its Claw twin. */
+  agentProgress = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.agentProgress>> => {
     try {
       const { conversationId } = input.params;
       if (!conversationId) {
@@ -2156,11 +1772,14 @@ export class ConversationController {
       }
 
       const data = await readAgentProgress(conversationId);
-      return { success: true as const, data };
+      return { success: true, data };
     } catch (error) {
-      throw internalError(error, '[agentProgress/get] error:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('[agentProgress/get] error:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  });
+  };
 
   getSummary = async (req: Request, res: Response): Promise<void> => {
     try {
@@ -2275,18 +1894,21 @@ export class ConversationController {
     const base = config.xyneClaw.authUrl.replace(/\/+$/, '');
     const url = `${base}/claw/api/v1/internal/twin-draft/action`;
     try {
+      const body = JSON.stringify({
+        action,
+        actorUserId,
+        ...(editedMessage !== undefined ? { editedMessage } : {}),
+        draft,
+      });
       const resp = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(config.internalS2sKey ? { 'x-s2s-key': config.internalS2sKey } : {}),
+          ...serviceAuthHeaders('xyne-claw-auth', 'POST', url),
+          // The acting user comes from a Spaces-signed delegation, not the body alone.
+          ...clawDelegationHeaders(actorUserId, { method: 'POST', url, body }),
         },
-        body: JSON.stringify({
-          action,
-          actorUserId,
-          ...(editedMessage !== undefined ? { editedMessage } : {}),
-          draft,
-        }),
+        body,
         signal: AbortSignal.timeout(30_000),
       });
       const text = await resp.text().catch(() => '');
@@ -2311,7 +1933,12 @@ export class ConversationController {
     }
   };
 
-  approveReplyDraft = controller(api.conversations.approveReplyDraft, async (input) => {
+  approveReplyDraft = controller(api.conversations.approveReplyDraft, async ({ params, body, user }) =>
+    this.approveDraft({ params, query: {}, body, user }),
+  );
+
+  /** Approves a twin reply draft: POST /api/conversations/reply-drafts/:draftId/approve and its Claw twin. */
+  approveDraft = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.approveReplyDraft>> => {
     try {
       const { draftId } = input.params;
       const userId = input.user!.id;
@@ -2322,7 +1949,7 @@ export class ConversationController {
       if (!draft) {
         throw new ContractError(404, { error: 'No draft to approve', code: 'NO_DRAFT' });
       }
-      const editedRaw = input.body.editedMessage;
+      const editedRaw = (input.body as { editedMessage?: unknown } | undefined)?.editedMessage;
       const editedMessage = typeof editedRaw === 'string' ? editedRaw : undefined;
 
       const result = await this.forwardTwinDraftAction(draft, 'approve', userId, editedMessage);
@@ -2330,13 +1957,25 @@ export class ConversationController {
         throw new ContractError(502, { error: 'Failed to deliver reply', detail: result.error });
       }
       await deleteTwinReplyDraftById(draftId, userId);
-      return { success: true as const, ...(result.posted ? { posted: result.posted } : {}) };
+      return { success: true, ...(result.posted ? { posted: result.posted } : {}) };
     } catch (error) {
-      throw internalError(error, '[approveReplyDraft] error:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('[approveReplyDraft] error:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
+  };
+
+  declineReplyDraft = controller(api.conversations.declineReplyDraft, async ({ params, user }, reply) => {
+    const declined = await this.declineDraft({ params, query: {}, body: undefined, user });
+    if (declined) return declined;
+    // Already gone: treat as success. A 204 is sent without a body.
+    reply.status(204);
+    return { success: true as const };
   });
 
-  declineReplyDraft = controller(api.conversations.declineReplyDraft, async (input, reply) => {
+  /** Declines a twin reply draft: POST /api/conversations/reply-drafts/:draftId/decline and its Claw twin. */
+  declineDraft = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.declineReplyDraft> | undefined> => {
     try {
       const { draftId } = input.params;
       const userId = input.user!.id;
@@ -2345,17 +1984,18 @@ export class ConversationController {
       }
       const draft = await getTwinReplyDraftById(draftId, userId);
       if (!draft) {
-        // Already gone: treat as success. A 204 is sent without a body.
-        reply.status(204);
-        return { success: true as const };
+        return undefined; // already gone — treat as success
       }
       await this.forwardTwinDraftAction(draft, 'decline', userId); // best-effort feedback
       await deleteTwinReplyDraftById(draftId, userId);
-      return { success: true as const };
+      return { success: true };
     } catch (error) {
-      throw internalError(error, '[declineReplyDraft] error:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('[declineReplyDraft] error:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  });
+  };
 }
 
 /** The shared instance the typed routes (api/routes.ts) mount. */

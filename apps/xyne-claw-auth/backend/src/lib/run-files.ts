@@ -1,0 +1,98 @@
+/**
+ * What the user attached to a run, as the data plane keeps it: uploads converted to markdown
+ * here (xyne-claw-shared/attachments) and the context files (tickets, threads, canvases,
+ * awakening windows) as they are, each as `{ name, text }` for runs/start. The data plane seals
+ * them and saves them by name for the conversation; claw only gets the names and reads them
+ * with its saved-result tools, so it never holds the upload or the text.
+ *
+ * Images and videos still go to claw as attachments: images become the model's image blocks,
+ * and /record-skill hands a video to the sandbox.
+ */
+import { convertAttachments, type AttachmentInput, type ResolvedAttachment } from "xyne-claw-shared/attachments";
+
+/** One file for runs/start. */
+export interface RunFile {
+  name: string;
+  text: string;
+}
+
+const MAX_NAME = 200;
+/**
+ * Within the data plane's request limit (MAX_BODY_BYTES, 16 MB by default) with room for the
+ * task, context and JSON escaping: a file is cut at MAX_FILE_BYTES, and once the files reach
+ * MAX_TOTAL_BYTES the rest are kept as a note only. A converted ZIP or workbook can be much
+ * larger than its upload.
+ */
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+
+/** `files` cut to the limits above; each cut says so in the file. */
+export function withinLimits(files: RunFile[]): RunFile[] {
+  let total = 0;
+  return files.map((f) => {
+    const size = Buffer.byteLength(f.text, "utf8");
+    if (total >= MAX_TOTAL_BYTES) {
+      return { name: f.name, text: `[Not kept: the attachments passed the ${MAX_TOTAL_BYTES / 1024 / 1024} MB limit before this file (${size} bytes).]` };
+    }
+    const keep = Math.min(size, MAX_FILE_BYTES, MAX_TOTAL_BYTES - total);
+    total += keep;
+    if (keep === size) return f;
+    // Cut on a character boundary: decode the kept bytes, dropping a split last character.
+    const kept = Buffer.from(f.text, "utf8").subarray(0, keep).toString("utf8").replace(/\uFFFD$/, "");
+    return { name: f.name, text: `${kept}\n\n[Truncated: this file is ${size} bytes; only the first ${keep} are kept.]` };
+  });
+}
+
+/**
+ * A data-plane file name for `path` (`.context/x/y.md` → `x-y.md`): letters, digits, `.`,
+ * `_` and `-` only, never starting with `.` (the data plane's files.rs `valid_name`).
+ */
+export function fileNameFor(path: string): string {
+  const parts = path.split(/[/\\]+/).filter((p) => p && p !== "." && p !== ".." && p !== ".context");
+  const name = parts.join("-").replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
+  return (name || "attached").slice(0, MAX_NAME);
+}
+
+// The images a model takes as an image block; any other image (SVG) is converted here.
+const MODEL_IMAGES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+const isImageOrVideo = (a: AttachmentInput) => {
+  const mime = a.mimeType.split(";")[0]!.trim().toLowerCase();
+  return MODEL_IMAGES.has(mime) || mime.startsWith("video/");
+};
+
+/** Each attachment with its bytes: inline `data`, or fetched by `gcsRef`; one that can't be is dropped. */
+async function resolve(attachments: AttachmentInput[], log: (m: string) => void): Promise<ResolvedAttachment[]> {
+  const out: ResolvedAttachment[] = [];
+  for (const a of attachments) {
+    if (typeof a.data === "string") {
+      out.push(a as ResolvedAttachment);
+      continue;
+    }
+    // Loaded only when needed: the storage client wants its bucket configured.
+    const storage = a.gcsRef ? await import("../services/storageService.js") : undefined;
+    const buf = a.gcsRef && storage ? await storage.gcsService.getFileBuffer(a.gcsRef).catch(() => null) : null;
+    if (!buf) {
+      log(`attachment ${a.fileName} could not be fetched; dropped`);
+      continue;
+    }
+    out.push({ ...a, data: buf.toString("base64") });
+  }
+  return out;
+}
+
+/**
+ * The run's files for the data plane, and the attachments claw still needs (images, videos).
+ * Throws when a document can't be converted, as claw did.
+ */
+export async function runFiles(
+  attachments: AttachmentInput[] | undefined,
+  contextFiles: Array<{ path: string; content: string }>,
+  log: (m: string) => void,
+): Promise<{ files: RunFile[]; forClaw: AttachmentInput[] }> {
+  const all = attachments ?? [];
+  const forClaw = all.filter(isImageOrVideo);
+  const documents = await resolve(all.filter((a) => !isImageOrVideo(a)), log);
+  const converted = documents.length > 0 ? (await convertAttachments(documents, log)).derivedContextFiles : [];
+  const files = withinLimits([...contextFiles, ...converted].map((f) => ({ name: fileNameFor(f.path), text: f.content })));
+  return { files, forClaw };
+}

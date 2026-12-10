@@ -19,10 +19,11 @@ import { ChannelParticipantRepository } from '@/database/repositories/channelPar
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import { ConversationParticipantRepository } from '@/database/repositories/conversationParticipantRepository';
 import { UserRepository } from '@/database/repositories/users';
-import { Conversation, Message } from '@prisma/client';
 import { ConversationParticipation, MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, VespaInsertionStatus, VespaOperationType, WorkspaceRole, buildInitialMessageMd } from '@xyne/shared';
+import { initialMessageMdTemplate, storedMessageContentTemplate, type ComposeInputs } from '@xyne/spec';
+import { derive, UnreadableString } from '@xyne/spec';
 import { uploadFiles, UploadedFileResult } from '@/services/fileUploadService';
-import { websocketService } from './websocketService';
+import { openForSocket, websocketService } from './websocketService';
 import { redisService } from './redisService';
 import { isRegisteredBot, getBotInfo } from '@/bots/core/bot-utils';
 import { config } from '@/config/env';
@@ -41,6 +42,49 @@ import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-h
 import { buildUserQueryContext } from '@/utils/queryContext';
 import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { channelsDeskTicketForConversation } from '@/bypassAcl/channelsDeskServices';
+import type { DbConversation, DbMessage } from '@/database/db';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { readRowFacts } from '@/database/readFacts';
+import { CustomEmojiRepository } from '@/database/repositories/customEmojiRepository';
+
+/** `initial_message_md` composed from its fields (the content sealed). */
+async function composeInitialMessageMd(inputs: ComposeInputs<typeof initialMessageMdTemplate>): Promise<UnreadableString> {
+  const result = await composeSafe({ template: initialMessageMdTemplate, inputs }, { workspaceId: inputs.workspaceId ?? '' });
+  if (result.unchanged) throw new Error('initial_message_md: compose returned unchanged without a current value');
+  return result.value;
+}
+
+/** `initial_message_md` for a conversation that starts at the stored `message`, composed: its content is sealed. */
+async function composeInitialMessageMdFor(message: DbMessage): Promise<UnreadableString> {
+  const result = await composeSafe(
+    {
+      template: initialMessageMdTemplate,
+      inputs: {
+        messageId: message.messageId,
+        conversationId: message.conversationId,
+        workspaceId: message.workspaceId,
+        senderId: message.senderId,
+        content: message.content,
+        msgType: message.msgType,
+        createdAt: message.createdAt.getTime(),
+        hasAttachment: message.hasAttachment,
+        edited: message.edited,
+        isDeleted: message.isDeleted,
+        showInChannel: message.showInChannel,
+        visibleTo: message.visibleTo,
+        metadata: message.metadata,
+        nudgeCount: message.nudgeCount,
+        isSent: message.isSent,
+        reactions_md: message.reactions_md,
+        link_preview_md: message.link_preview_md,
+        childConversationId: message.childConversationId,
+      },
+    },
+    { workspaceId: message.workspaceId },
+  );
+  if (result.unchanged) throw new Error('initial_message_md: compose returned unchanged without a current value');
+  return result.value;
+}
 
 interface UserInfo {
   id: string;
@@ -79,7 +123,8 @@ export function extractMentionedUserIdsFromContent(content?: string | null): str
 export interface CreateConversationWithMessageParams {
   channelId: string;
   userId: string;
-  content?: string;
+  /** Plain text, or a sealed value (a delayed / draft / scheduled message's stored content). */
+  content?: string | UnreadableString;
   msgType?: MessageType;
   files?: Express.Multer.File[];
   uploadedFiles?: UploadedFileResult[]; // For pre-uploaded files (external sources)
@@ -101,7 +146,8 @@ export interface CreateConversationWithMessageParams {
 export interface AddMessageToConversationParams {
   conversationId: string;
   userId: string;
-  content?: string;
+  /** Plain text, or a sealed value (a delayed / draft message's stored content). */
+  content?: string | UnreadableString;
   msgType?: MessageType;
   files?: Express.Multer.File[];
   uploadedFiles?: UploadedFileResult[]; // For pre-uploaded files (external sources)
@@ -124,7 +170,7 @@ export interface AddMessageToConversationParams {
 
 export interface UpdateMessageParams {
   messageId: string;
-  content?: string;
+  content?: string | UnreadableString;
   files?: Express.Multer.File[];
   uploadedFiles?: UploadedFileResult[]; // For pre-uploaded files (external sources)
   metadata?: Record<string, unknown>;
@@ -357,6 +403,59 @@ export class ConversationService {
     return keepMentionsWithin(content, new Set(participants.map((p) => p.userId)));
   }
 
+  /**
+   * What the plain path does to content before storing it (trim, custom emojis, guest mentions),
+   * for sealed content: composed (storedMessageContent) from the `emojiShortcodes` facts, with the
+   * mentions and meet links as facts. A guest's mention outside the channel cannot be stripped
+   * from text the server cannot read, so the send is refused instead (as the Zero mutators do).
+   */
+  private async prepareSealedContent(
+    content: UnreadableString,
+    senderRole: string | undefined,
+    channelId: string,
+    workspaceId: string,
+  ): Promise<{ content: UnreadableString; mentionedUserIds: string[]; meetLinks: string[] }> {
+    const facts =
+      (
+        await readRowFacts(
+          'Message',
+          { content },
+          {
+            content: {
+              spanMentionUserIds: derive.spanMentionUserIds,
+              spanMentionGroupIds: derive.spanMentionGroupIds,
+              userIds: derive.userIds,
+              groupIds: derive.groupIds,
+              handles: derive.handles,
+              emojiShortcodes: derive.emojiShortcodes,
+              meetLinks: derive.meetLinks,
+            },
+          },
+          workspaceId,
+        )
+      ).content;
+
+    if (senderRole === WorkspaceRole.GUEST && facts) {
+      const userIds = [...new Set([...facts.userIds, ...facts.spanMentionUserIds])];
+      if (facts.groupIds.length > 0 || facts.spanMentionGroupIds.length > 0 || facts.handles.length > 0) {
+        throw new Error('Guests can only mention members of this channel');
+      }
+      if (userIds.length > 0) {
+        const participants = await this.channelParticipantRepository.getChannelParticipants(channelId);
+        const allowed = new Set(participants.map((p) => p.userId));
+        if (userIds.some((id) => !allowed.has(id))) throw new Error('Guests can only mention members of this channel');
+      }
+    }
+
+    const names = [...new Set(facts?.emojiShortcodes ?? [])];
+    const emojis = names.length
+      ? (await new CustomEmojiRepository().findManyByNames(names)).map((emoji) => ({ name: emoji.name, id: emoji.id }))
+      : [];
+    const stored = await composeSafe({ template: storedMessageContentTemplate, inputs: { content, emojis } }, { workspaceId });
+    if (stored.unchanged) throw new Error('storedMessageContent: compose returned unchanged without a current value');
+    return { content: stored.value, mentionedUserIds: facts?.spanMentionUserIds ?? [], meetLinks: facts?.meetLinks ?? [] };
+  }
+
   async createConversationWithMessage(params: CreateConversationWithMessageParams) {
     const {
       channelId,
@@ -420,11 +519,17 @@ export class ConversationService {
 
     // Read once: the guest check and the author's participation below both need it.
     const sender = await this.userRepository.findById(userId);
-    const messageContent = await this.guestSafeContent(
-      sender?.role,
-      channelId,
-      await replaceEmojisInContent(content?.trim() || ''),
-    );
+    const sealed =
+      content instanceof UnreadableString
+        ? await this.prepareSealedContent(content, sender?.role, channelId, channel.workspaceId)
+        : null;
+    const messageContent: string | UnreadableString =
+      sealed?.content ??
+      (await this.guestSafeContent(
+        sender?.role,
+        channelId,
+        await replaceEmojisInContent(typeof content === 'string' ? content.trim() : ''),
+      ));
 
     // Both ids are minted here so the conversation can carry a complete
     // initial_message_md on its INSERT. The alternative — insert a placeholder,
@@ -444,6 +549,7 @@ export class ConversationService {
       messageId,
       conversationId,
       senderId: userId,
+      // Sealed content goes to the repository as it is: the database layer stores the text it holds.
       content: messageContent,
       msgType: resolvedMsgType,
       hasAttachment: processedFiles.length > 0,
@@ -456,23 +562,40 @@ export class ConversationService {
       channelId,
       createdBy: userId,
       initialMessageId: messageId,
-      initial_message_md: buildInitialMessageMd({
-        messageId,
-        conversationId,
-        workspaceId: channel.workspaceId,
-        senderId: userId,
-        content: (resolvedMessageMetadata as { contentFormat?: string } | null | undefined)?.contentFormat === 'markdown'
-          ? sanitizeMessageContent(messageContent)
-          : messageContent,
-        msgType: resolvedMsgType,
-        hasAttachment: processedFiles.length > 0,
-        createdAt: messageCreatedAt.getTime(),
-        metadata: resolvedMessageMetadata,
-        // Mirror the messages column defaults the insert below relies on, so the
-        // snapshot matches the row it describes.
-        isSent: true,
-        nudgeCount: 0,
-      }),
+      initial_message_md:
+        typeof messageContent === 'string'
+          ? buildInitialMessageMd({
+              messageId,
+              conversationId,
+              workspaceId: channel.workspaceId,
+              senderId: userId,
+              content: (resolvedMessageMetadata as { contentFormat?: string } | null | undefined)?.contentFormat === 'markdown'
+                ? sanitizeMessageContent(messageContent)
+                : messageContent,
+              msgType: resolvedMsgType,
+              hasAttachment: processedFiles.length > 0,
+              createdAt: messageCreatedAt.getTime(),
+              metadata: resolvedMessageMetadata,
+              // Mirror the messages column defaults the insert below relies on, so the
+              // snapshot matches the row it describes.
+              isSent: true,
+              nudgeCount: 0,
+            })
+          : // Sealed content: the snapshot is composed from it (markdown sealed content is
+            // stored as given: its sanitizing belongs to the caller's compose, e.g. markdownContent).
+            await composeInitialMessageMd({
+              messageId,
+              conversationId,
+              workspaceId: channel.workspaceId,
+              senderId: userId,
+              content: messageContent,
+              msgType: resolvedMsgType,
+              hasAttachment: processedFiles.length > 0,
+              createdAt: messageCreatedAt.getTime(),
+              metadata: resolvedMessageMetadata,
+              isSent: true,
+              nudgeCount: 0,
+            }),
       metadata,
       pinned: pinned || false,
       ...(createdAt && { createdAt }),
@@ -490,7 +613,8 @@ export class ConversationService {
       );
     }
 
-    const mentionedUserIds = extractMentionedUserIdsFromContent(messageContent);
+    const mentionedUserIds =
+      typeof messageContent === 'string' ? extractMentionedUserIdsFromContent(messageContent) : (sealed?.mentionedUserIds ?? []);
     for (const userId of mentionedUserIds) {
       if (await this.userRepository.findById(userId)) {
         await this.conversationParticipantRepository.createOrUpdateConversationParticipant(
@@ -516,6 +640,7 @@ export class ConversationService {
         originalFilename: file.originalName,
         size: file.fileSize,
         mimetype: file.mimeType,
+        ...(file.attachmentId && { id: file.attachmentId }),
         url: file.fileUrl,
         thumbnailUrl: file.thumbnailUrl,
         width: file.width,
@@ -558,7 +683,8 @@ export class ConversationService {
       channel.scopeType === ChannelScopeType.DEFAULT
     ) {
       void processMeetLinksFromChatMessage(
-        messageContent,
+        // Sealed content: its meet links (facts) stand in for the text.
+        typeof messageContent === 'string' ? messageContent : (sealed?.meetLinks ?? []).join(' '),
         channel.workspaceId,
         conversation.conversationId,
         message.messageId,
@@ -699,11 +825,18 @@ export class ConversationService {
 
     // Read once: the guest check and the author's participation below both need it.
     const sender = await this.userRepository.findById(userId);
-    const messageContent = await this.guestSafeContent(
-      sender?.role,
-      conversation.channelId,
-      await replaceEmojisInContent(content?.trim() || ''),
-    );
+    const sealedWorkspaceId = channel?.workspaceId ?? conversation.workspaceId;
+    const sealed =
+      content instanceof UnreadableString
+        ? await this.prepareSealedContent(content, sender?.role, conversation.channelId, sealedWorkspaceId)
+        : null;
+    const messageContent: string | UnreadableString =
+      sealed?.content ??
+      (await this.guestSafeContent(
+        sender?.role,
+        conversation.channelId,
+        await replaceEmojisInContent(typeof content === 'string' ? content.trim() : ''),
+      ));
 
     // Create message
     // Generate child conversation ID if replyBroadcast is true
@@ -712,6 +845,7 @@ export class ConversationService {
     const messageData: CreateMessageInput = {
       conversationId,
       senderId: userId,
+      // Sealed content goes to the repository as it is: the database layer stores the text it holds.
       content: messageContent,
       msgType: msgType || MessageType.USER,
       hasAttachment: processedFiles.length > 0,
@@ -731,7 +865,8 @@ export class ConversationService {
       );
     }
 
-    const mentionedUserIds = extractMentionedUserIdsFromContent(messageContent);
+    const mentionedUserIds =
+      typeof messageContent === 'string' ? extractMentionedUserIdsFromContent(messageContent) : (sealed?.mentionedUserIds ?? []);
     for (const userId of mentionedUserIds) {
       if (
         (await this.userRepository.findById(userId)) &&
@@ -761,6 +896,7 @@ export class ConversationService {
         originalFilename: file.originalName,
         size: file.fileSize,
         mimetype: file.mimeType,
+        ...(file.attachmentId && { id: file.attachmentId }),
         url: file.fileUrl,
         thumbnailUrl: file.thumbnailUrl,
         width: file.width,
@@ -803,7 +939,8 @@ export class ConversationService {
       channel.scopeType === ChannelScopeType.DEFAULT
     ) {
       void processMeetLinksFromChatMessage(
-        messageContent,
+        // Sealed content: its meet links (facts) stand in for the text.
+        typeof messageContent === 'string' ? messageContent : (sealed?.meetLinks ?? []).join(' '),
         channel.workspaceId,
         conversationId,
         message.messageId,
@@ -825,11 +962,7 @@ export class ConversationService {
         createdBy: userId,
         createdAt: message.createdAt,
         initialMessageId: message.messageId,
-        initial_message_md: buildInitialMessageMd({
-          ...message,
-          msgType: message.msgType as MessageType,
-          createdAt: message.createdAt.getTime(),
-        }),
+        initial_message_md: await composeInitialMessageMdFor(message),
         parentMessageId: conversation.initialMessageId,
         pinned: false,
       });
@@ -843,9 +976,10 @@ export class ConversationService {
     const replyAppliedAt = new Date();
     await this.conversationRepository.applyThreadReply({
       conversationId,
-      repliesMd: messageMetadataService.buildRepliesMdAfterReply(
+      repliesMd: await messageMetadataService.buildRepliesMdAfterReply(
         await this.conversationRepository.findRepliesMd(conversationId),
         userId,
+        message.workspaceId,
       ),
       lastActivityAt: lastActivityAt ?? replyAppliedAt,
       replyCreatedAt: createdAt === undefined ? replyAppliedAt : message.createdAt,
@@ -900,7 +1034,6 @@ export class ConversationService {
       void emitTicketCommented({
         messageId: message.messageId,
         conversationId,
-        content: message.content ?? undefined,
         msgType: message.msgType as MessageType,
         isBot,
         userId,
@@ -978,7 +1111,7 @@ export class ConversationService {
 
     // 4. Build update data object
     interface UpdateData {
-      content?: string;
+      content?: string | UnreadableString;
       metadata?: Record<string, unknown>;
       hasAttachment?: boolean;
     }
@@ -986,7 +1119,8 @@ export class ConversationService {
     const updateData: UpdateData = {};
 
     if (content !== undefined) {
-      updateData.content = await replaceEmojisInContent(content.trim());
+      // A sealed content had its emojis inlined by compose when it was built; it is stored as it is.
+      updateData.content = content instanceof UnreadableString ? content : await replaceEmojisInContent(content.trim());
     }
 
     if (metadata !== undefined) {
@@ -1014,6 +1148,7 @@ export class ConversationService {
         originalFilename: file.originalName,
         size: file.fileSize,
         mimetype: file.mimeType,
+        ...(file.attachmentId && { id: file.attachmentId }),
         url: file.fileUrl,
         thumbnailUrl: file.thumbnailUrl,
         width: file.width,
@@ -1123,8 +1258,8 @@ export class ConversationService {
    */
   async broadcastNewConversation(
     channelId: string,
-    conversation: Conversation,
-    message: Message,
+    conversation: DbConversation,
+    message: DbMessage,
     senderInfo: UserInfo,
     uploadedFiles: UploadedFileResult[]
   ): Promise<void> {
@@ -1136,7 +1271,7 @@ export class ConversationService {
       senderId: message.senderId,
       senderName: senderInfo.name,
       senderPicture: senderInfo.picture,
-      content: message.content,
+      content: openForSocket(message.content),
       msgType: message.msgType,
       hasAttachment: message.hasAttachment,
       attachments: uploadedFiles,
@@ -1161,8 +1296,8 @@ export class ConversationService {
    * EXACT extraction from conversationController.ts lines 448-470
    */
   async broadcastNewMessage(
-    conversation: Conversation,
-    message: Message,
+    conversation: DbConversation,
+    message: DbMessage,
     senderInfo: UserInfo,
     uploadedFiles: UploadedFileResult[]
   ): Promise<void> {
@@ -1174,7 +1309,7 @@ export class ConversationService {
       senderId: message.senderId,
       senderName: senderInfo.name,
       senderPicture: senderInfo.picture,
-      content: message.content,
+      content: openForSocket(message.content),
       msgType: message.msgType,
       hasAttachment: message.hasAttachment,
       attachments: uploadedFiles,

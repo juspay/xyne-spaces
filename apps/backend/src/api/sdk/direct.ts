@@ -18,7 +18,8 @@
 
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z, type ZodTypeAny } from 'zod';
-import { AccessType, api, BoardType, MAX_RULES, NotificationStatus, type AnyRouteContract } from '@xyne/shared';
+import { AccessType, BoardType, MAX_RULES, NotificationStatus } from '@xyne/shared';
+import { api, type AnyRouteContract } from '@xyne/spec';
 import { searchQuerySchema, searchSchemaQuerySchema } from './schemas/search';
 import { db } from '@/database/client';
 import type { AuthData } from '@/zero/mutators';
@@ -27,12 +28,11 @@ import { TicketController } from '@/controllers/ticketController';
 import { AttachmentController } from '@/controllers/attachmentController';
 import { DraftAttachmentController } from '@/controllers/draftAttachmentController';
 import { callController as callsController } from '@/controllers/callController';
-import { callTyped, ContractError, type TypedAnswer } from '@/framework/api';
+import { callTyped, ContractError, typedRateLimit, type TypedAnswer } from '@/framework/api';
 import { customEmojiController } from '@/controllers/customEmojiController';
 import { CanvasController } from '@/controllers/canvasController';
-// Disabled (LLM)
-// import { deskReportPanelController } from '@/controllers/deskReportPanelController';
-import { workspaceScopedRoute } from '@/database/tenant/context';
+import { serveDeskReportForSdk } from '@/api/desk-report/desk-report.controller';
+import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { repositories } from '@/database/repositories/index';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { authorize } from '@/middleware/authorize';
@@ -42,13 +42,11 @@ import { radarFeedService } from '@/services/radar/radarFeedService';
 import { radarRuleStore } from '@/services/radar/radarRuleStore';
 import { canReadTicket } from '@/services/subTicketLinkService';
 import { channelsDeskTicketsForThreads } from '@/channelsDesk/desk';
-import { cleanConditions, parsePageQuery } from '@/routes/radarExecution';
-import { searchHandler } from '@/services/vespaSearch';
+import { cleanConditions, parsePageQuery } from '@/services/radar/radarInput';
 import { schemaHandler } from '@/services/vespaSearch/schemaHandler';
 import {
   getS2SClawRunStatus,
   listScopedClawAgents,
-  runScopedClawAgent,
   ClawAgentNotAvailableError,
   ClawAgentNotInstalledError,
   type ScopedClawIdentity,
@@ -58,15 +56,17 @@ import {
   listConnectorTools,
   listConnectors,
   startConnectorConnect,
+  type ConnectorViewer,
   ConnectorNotConnectedError,
   ConnectorNotFoundError,
   ConnectorValidationError,
   ConnectorRateLimitedError,
   ConnectorWriteToolError,
 } from '@/services/clawConnectorsService';
-import { uploadMultiple, uploadSingle } from '@/middleware/upload';
+import { uploadDraftAttachmentFiles, uploadMultiple, uploadSingle } from '@/middleware/upload';
 import { config } from '@/config/env';
 import { SdkApiError } from './errors';
+import { sessionCookie } from './claw/session';
 import { handle } from './handler';
 
 const conversationController = new ConversationController();
@@ -88,15 +88,17 @@ const canvasController = new CanvasController(new MessageAttachmentRepository())
  * no cookie to derive it from. Without it the roster is not narrowed to one
  * org and the same agent comes back once per org the user belongs to.
  *
- * The cookie is still forwarded when there is one, so a browser caller keeps
- * whatever claw-auth infers from it.
+ * A session caller's cookie is sent too, built from the token the login verified
+ * (`sessionCookie`), never the request's own Cookie header: with a Bearer session
+ * that header can belong to another session, whose org claw-auth would then use.
  */
 function clawIdentity(req: Request, authData: AuthData): ScopedClawIdentity {
+  const cookie = sessionCookie(req);
   return {
     userId: authData.sub,
     ...(authData.orgId ? { orgId: authData.orgId } : {}),
     ...(authData.workspaceId ? { workspaceId: authData.workspaceId } : {}),
-    ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
+    ...(cookie ? { cookie } : {}),
   };
 }
 
@@ -230,20 +232,6 @@ const deskMetricsQuery = z.object({
     .optional(),
 });
 
-/**
- * A Claw run request.
- *
- * `channelId` is the one real bridge between the two services: supplying one
- * makes the agent post its reply into that Spaces thread as well as returning it.
- */
-const clawRunBody = z.object({
-  agent: z.string().min(1),
-  task: z.string().min(1),
-  conversationId: z.string().min(1).optional(),
-  channelId: z.string().min(1).optional(),
-  context: z.string().optional(),
-});
-
 /** A connector's `McpServer.type`, as it appears in `/connectors/:type/...`. */
 const CONNECTOR_TYPE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -279,6 +267,11 @@ function defaultReturnTo(req: Request): string {
 }
 
 /** The dashboard's connector page, where credential-form connectors are set up. */
+/** The viewer, as Spaces knows them; claw-auth maps this to their Claw user. */
+function connectorViewer(authData: AuthData): ConnectorViewer {
+  return { spacesUserId: authData.sub, ...(authData.workspaceId ? { workspaceId: authData.workspaceId } : {}) };
+}
+
 function connectorSettingsUrl(authData: AuthData, type: string): string {
   const base = config.frontendUrl.replace(/\/+$/, '');
   return `${base}/${encodeURIComponent(authData.workspaceId)}/ai/library/mcp/${encodeURIComponent(type)}`;
@@ -350,7 +343,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/draft-attachments',
-    middleware: [uploadMultiple],
+    middleware: [uploadDraftAttachmentFiles],
     controller: draftAttachmentController.uploadDraftAttachment.bind(draftAttachmentController),
   },
 
@@ -371,7 +364,7 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/calls/join',
     // As on the product route: the call link is the invitation, so the handler's
     // lookups run at workspace scope and joinCall checks the workspace itself.
-    middleware: [workspaceScopedRoute],
+    middleware: [inWorkspaceRoute('SDK calls/join: the call link is the invitation, lookups at workspace scope')],
     controller: callsController.joinCall,
     unwrap: unwrapEnvelope,
   },
@@ -384,7 +377,8 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/search',
-    controller: searchHandler,
+    // The product's typed GET /vespaSearch: its checks, and its contract opens the hits' sealed text.
+    typed: { contract: api.vespaSearch.search },
     query: searchQuerySchema,
     // The handler rejects an absent `q` even though it supports filter-only
     // searches behind an explicit flag. Set the flag so callers can omit `q`.
@@ -424,50 +418,16 @@ const ROUTES: readonly DirectRoute[] = [
   },
 
   /*
-   * Claw runs through Spaces rather than being reached directly.
-   *
-   * `clawAgentService` already speaks to claw-auth with the deployment's own
-   * service credential, so a caller needs no second login and Claw never
-   * sees the caller's session. The S2S variants are the ones that take an explicit
-   * identity — `userId`, `userName`, `userEmail`, and the three `spaces*` fields
-   * map one-to-one onto `AuthData` — and return a session id that can be polled.
-   * The non-S2S `runClawAgent` is the app-mention path: it requires a channel and
-   * conversation to post into and returns only whether it dispatched, so a result
-   * cannot be read back.
+   * Claw through Spaces rather than reached directly: `clawAgentService` speaks
+   * to claw-auth with the deployment's own service credential, so a caller needs
+   * no second login. Read-only: the SDK can't start a run, which needs a
+   * passkey-approved browser (or a scheduled job's delegation).
    */
   {
     method: 'get',
     path: '/claw/agents',
     // Scoped to the acting user; see clawIdentity.
     service: async (req, authData) => listScopedClawAgents(clawIdentity(req, authData)),
-  },
-  {
-    method: 'post',
-    path: '/claw/runs',
-    body: clawRunBody,
-    service: async (req, authData) => {
-      const input = clawRunBody.parse(req.body);
-      const result = await runScopedClawAgent({
-        identity: clawIdentity(req, authData),
-        agentSlug: input.agent,
-        task: input.task,
-        userId: authData.sub,
-        userName: authData.displayName || authData.name || authData.email,
-        userEmail: authData.email,
-        spacesWorkspaceId: authData.workspaceId,
-        spacesOrgId: authData.orgId,
-        spacesOrgMemberId: authData.memberId,
-        workspaceId: authData.workspaceId,
-        // Required by the webhook contract. The run is polled through
-        // `/claw/runs/:sessionId` rather than delivered here, but claw-auth
-        // rejects a run without somewhere to call back to.
-        callbackUrl: config.xyneClaw.callbackUrl,
-        ...(input.conversationId ? { conversationId: input.conversationId } : {}),
-        ...(input.channelId ? { channelId: input.channelId } : {}),
-        ...(input.context ? { context: input.context } : {}),
-      });
-      return { sessionId: result.sessionId };
-    },
   },
   {
     method: 'get',
@@ -490,13 +450,13 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/connectors',
-    service: async (_req, authData) => ({ connectors: await listConnectors(authData.sub) }),
+    service: async (_req, authData) => ({ connectors: await listConnectors(connectorViewer(authData)) }),
   },
   {
     method: 'get',
     path: '/connectors/:type/tools',
     service: async (req, authData) => ({
-      tools: await listConnectorTools(authData.sub, connectorType(req)),
+      tools: await listConnectorTools(connectorViewer(authData), connectorType(req)),
     }),
   },
   {
@@ -506,7 +466,7 @@ const ROUTES: readonly DirectRoute[] = [
     service: async (req, authData) => {
       const type = connectorType(req);
       const input = connectorCallBody.parse(req.body);
-      return callConnectorTool(authData.sub, type, input.tool, input.args ?? {});
+      return callConnectorTool(connectorViewer(authData), type, input.tool, input.args ?? {});
     },
   },
   {
@@ -516,7 +476,7 @@ const ROUTES: readonly DirectRoute[] = [
     service: async (req, authData) => {
       const type = connectorType(req);
       const input = connectorConnectBody.parse(req.body);
-      return startConnectorConnect(authData.sub, type, {
+      return startConnectorConnect(connectorViewer(authData), type, {
         returnTo: input.returnTo ?? defaultReturnTo(req),
         settingsUrl: connectorSettingsUrl(authData, type),
       });
@@ -689,9 +649,8 @@ const ROUTES: readonly DirectRoute[] = [
   },
 
   /*
-   * Radar. The product handlers are closures in routes/radarExecution.ts, so
-   * these call the same services with the same caller context, and share that
-   * router's query and rule-condition parsing.
+   * Radar. These call the radar services with the caller's context; query and
+   * rule-condition parsing is in services/radar/radarInput.ts.
    */
   {
     method: 'get',
@@ -834,7 +793,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/emojis',
-    middleware: [uploadSingle({ maxBytes: 256 * 1024 })],
+    middleware: [uploadSingle({ maxBytes: 256 * 1024, nameAfterNewRow: true })],
     controller: customEmojiController.createCustomEmoji,
     unwrap: (body) => field(body, 'emoji'),
   },
@@ -856,7 +815,8 @@ const ROUTES: readonly DirectRoute[] = [
     // No sdlcFolderId: SDLC is not exposed, and the schema strips it.
     body: z.object({
       title: z.string().min(1),
-      markdown: z.string().min(1),
+      // none from a transit client: it seals the content itself, with the PATCH below.
+      markdown: z.string().min(1).optional(),
       visibility: z.enum(['PUBLIC', 'PRIVATE']).optional(),
       channelId: z.string().min(1).optional(),
     }),
@@ -871,20 +831,25 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/canvases/:canvasId/markdown',
-    controller: canvasController.readCanvas,
+    // The product's typed route: its contract opens the sealed title.
+    typed: { contract: api.canvas.markdown },
   },
   {
     method: 'patch',
     path: '/canvases/:canvasId/markdown',
-    controller: canvasController.updateCanvas,
-    body: z.object({ markdown: z.string().min(1) }),
+    typed: { contract: api.canvas.updateMarkdown },
+    // a keyed canvas takes only `content` sealed under the key its GET returned, on that GET's `rev`.
+    body: z.union([
+      z.object({ markdown: z.string().min(1) }),
+      z.object({ content: z.object({ _enc: z.literal('v1'), keyVersion: z.number().int(), data: z.string().min(1) }), baseRev: z.number().int().min(0) }),
+    ]),
   },
   {
     method: 'post',
     path: '/canvases/upload',
     // Fields are checked by the controller, which also cleans up the stored
     // file when it refuses; a schema here would refuse after the upload.
-    middleware: [uploadSingle()],
+    middleware: [uploadSingle({ nameAfterNewRow: true })],
     controller: canvasController.uploadFile,
   },
   {
@@ -983,29 +948,28 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/desk-metrics/desks',
     typed: { contract: api.deskMetrics.desks },
   },
-  // Disabled (LLM)
-  // {
-  //   method: 'get',
-  //   path: '/desk-report/:channelId/latest',
-  //   controller: deskReportPanelController.getLatest,
-  //   unwrap: unwrapDeskReportLatest,
-  // },
-  // {
-  //   // HTML, not JSON: the controller sets a text/html Content-Type, so the
-  //   // router passes the body through untouched (see createDirectRouter).
-  //   method: 'get',
-  //   path: '/desk-report/:channelId/view',
-  //   controller: deskReportPanelController.serveReport,
-  //   // The controller reads `download === '1'`; anything else is inline.
-  //   query: z.object({ download: z.enum(['0', '1']).optional() }),
-  // },
-  // {
-  //   // Starts an agent run; owner / channel admin only, checked by the controller.
-  //   method: 'post',
-  //   path: '/desk-report/:channelId/generate',
-  //   controller: deskReportPanelController.generateNow,
-  //   unwrap: unwrapDeskReportGenerate,
-  // },
+  {
+    method: 'get',
+    path: '/desk-report/:channelId/latest',
+    typed: { contract: api.deskReport.latest },
+    unwrap: unwrapDeskReportLatest,
+  },
+  {
+    // HTML, not JSON: the controller sets a text/html Content-Type, so the
+    // router passes the body through untouched (see createDirectRouter).
+    method: 'get',
+    path: '/desk-report/:channelId/view',
+    controller: serveDeskReportForSdk,
+    // The controller reads `download === '1'`; anything else is inline.
+    query: z.object({ download: z.enum(['0', '1']).optional() }),
+  },
+  {
+    // Starts an agent run; owner / channel admin only, checked by the controller.
+    method: 'post',
+    path: '/desk-report/:channelId/generate',
+    typed: { contract: api.deskReport.generate },
+    unwrap: unwrapDeskReportGenerate,
+  },
 
   /*
    * The agent-facing desk metrics surface: the product's typed
@@ -1022,6 +986,20 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/claw/desk-metrics/query',
     typed: { contract: api.deskMetrics.claw.query },
   },
+
+  /*
+   * Transit encryption for SDK clients: the dashboard's /api/transit/* and
+   * /api/encryption-manifest routes, served here behind the SDK API's login,
+   * which also takes the session as a Bearer header (a browser SDK client has
+   * no cookie to send). Session callers only: the key and the manifest belong
+   * to a session. Register keeps its own rate limit (typedRateLimit). The
+   * artifact bridge never forwards these: an app's request runs with the
+   * viewer's dashboard session, whose key it would replace.
+   */
+  { method: 'get', path: '/transit/config', typed: { contract: api.transit.config }, guards: [requireSession] },
+  { method: 'get', path: '/transit/server-keys', typed: { contract: api.transit.serverKeys }, guards: [requireSession] },
+  { method: 'post', path: '/transit/register', typed: { contract: api.transit.register }, guards: [requireSession] },
+  { method: 'get', path: '/encryption-manifest', typed: { contract: api.encryptionManifest.get }, guards: [requireSession] },
 ];
 
 /** Build the router for every direct operation. */
@@ -1032,6 +1010,7 @@ export function createDirectRouter(): Router {
     router[route.method](
       route.path,
       ...(route.middleware ?? []),
+      ...(route.typed ? [typedLimit(route.typed.contract)] : []),
       handle(async (req: Request, res: Response) => {
         // Reached by operation id, the v1 handler has already named the call.
         req.sdkCall ??= { op: `${route.method.toUpperCase()} ${route.path}`, kind: 'direct' };
@@ -1039,7 +1018,9 @@ export function createDirectRouter(): Router {
 
         if (route.typed) {
           const { status, body, headers } = await runTyped(route, req);
-          if (headers) res.set(headers);
+          // Only caching headers: never one an answer could carry from the request, such as its Content-Type.
+          const cacheControl = headerValue(headers ?? {}, 'cache-control');
+          if (cacheControl) res.set('Cache-Control', cacheControl);
           if (status === 204 || body === undefined) {
             res.status(status).end();
             return;
@@ -1099,6 +1080,30 @@ export function createDirectRouter(): Router {
  * contract's), call the handler with the checked request, and answer in the SDK shape.
  */
 /** The typed handler's answer: its `withStatus` status and headers when it gave them, else the route's success status. */
+/** A caller with a Spaces session: an app guest token has none, and so no transit key or manifest. */
+async function requireSession(req: Request): Promise<void> {
+  if (!req.user?.sid) {
+    throw new SdkApiError('forbidden', 'Transit encryption needs a Spaces session; an app guest token has none.');
+  }
+}
+
+/**
+ * The typed route's own rate limit, looked up per request (the typed routes are mounted after
+ * this router is built), with its refusal in the SDK envelope (`rateLimitRefusal`).
+ */
+function typedLimit(contract: AnyRouteContract): RequestHandler {
+  return (req, res, next) => {
+    const limit = typedRateLimit(contract);
+    if (!limit) {
+      next();
+      return;
+    }
+    res.locals.onRateLimited = (pass: NextFunction): void =>
+      pass(new SdkApiError('rate_limited', 'Too many requests of this kind; wait a minute, then retry.'));
+    limit(req, res, next);
+  };
+}
+
 async function runTyped(
   route: DirectRoute & { typed: TypedHandler },
   req: Request,
@@ -1110,7 +1115,8 @@ async function runTyped(
 
   let answer: TypedAnswer;
   try {
-    answer = await callTyped(route.typed.contract, req, { params: req.params, query, body });
+    // typedLimit has run the route's own rate limit, if it has one.
+    answer = await callTyped(route.typed.contract, req, { params: req.params, query, body }, { rateLimited: true });
   } catch (error) {
     if (error instanceof ContractError) throw controllerError(error.status, error.body);
     throw error;
@@ -1441,31 +1447,29 @@ function unwrapEnvelope(raw: unknown): unknown {
  * `{ report, canGenerate }`, keeping the flag `unwrapEnvelope` would drop.
  * `report` is null when the desk has never had one.
  */
-// Disabled (LLM)
-// function unwrapDeskReportLatest(raw: unknown): unknown {
-//   const body = raw as { success?: boolean; data?: unknown; canGenerate?: unknown; error?: string } | undefined;
-//   if (body?.success === false) {
-//     throw new SdkApiError('internal', body.error ?? 'The request failed.');
-//   }
-//   return { report: body?.data ?? null, canGenerate: body?.canGenerate === true };
-// }
+function unwrapDeskReportLatest(raw: unknown): unknown {
+  const body = raw as { success?: boolean; data?: unknown; canGenerate?: unknown; error?: string } | undefined;
+  if (body?.success === false) {
+    throw new SdkApiError('internal', body.error ?? 'The request failed.');
+  }
+  return { report: body?.data ?? null, canGenerate: body?.canGenerate === true };
+}
 
 /**
  * "Generate now" reports a refusal — no desk owner, a run already in flight, the
  * agent not installed — as HTTP 200 with `success: false`. Each is a business
  * rule the caller can act on, so it is a 400 carrying the controller's message.
  */
-// Disabled (LLM)
-// function unwrapDeskReportGenerate(raw: unknown): unknown {
-//   const body = raw as { success?: boolean; error?: string } | undefined;
-//   if (body?.success !== true) {
-//     throw new SdkApiError('validation_failed', body?.error ?? 'The desk report could not be started.');
-//   }
-//   return { started: true };
-// }
+function unwrapDeskReportGenerate(raw: unknown): unknown {
+  const body = raw as { success?: boolean; error?: string } | undefined;
+  if (body?.success !== true) {
+    throw new SdkApiError('validation_failed', body?.error ?? 'The desk report could not be started.');
+  }
+  return { started: true };
+}
 
 function controllerError(status: number, body: unknown): SdkApiError {
-  const payload = body as { error?: unknown; message?: unknown } | undefined;
+  const payload = body as { error?: unknown; message?: unknown; code?: unknown } | undefined;
   const message =
     // Plain-text controllers (the desk report's HTML route) fail with a string body.
     (typeof body === 'string' && body) ||
@@ -1473,19 +1477,26 @@ function controllerError(status: number, body: unknown): SdkApiError {
     (typeof payload?.error === 'string' && payload.error) ||
     'Request failed.';
 
+  // A route's machine-readable code (e.g. TRANSIT_KEY_REQUIRED) is kept as the reason, which the
+  // SDK reads to recover.
+  const code = (body as { code?: unknown } | undefined)?.code;
+  const opts = typeof code === 'string' && code ? { reason: code } : {};
+
   switch (status) {
     case 400:
     case 409:
     case 422:
-      return new SdkApiError('validation_failed', message);
+      return new SdkApiError('validation_failed', message, opts);
     case 401:
-      return new SdkApiError('unauthenticated', message);
+      return new SdkApiError('unauthenticated', message, opts);
     case 403:
-      return new SdkApiError('forbidden', message);
+      return new SdkApiError('forbidden', message, opts);
     case 404:
-      return new SdkApiError('not_found', message);
+      return new SdkApiError('not_found', message, opts);
+    case 429:
+      return new SdkApiError('rate_limited', message, opts);
     default:
-      return new SdkApiError('internal', 'The handler failed.', { cause: body });
+      return new SdkApiError('internal', 'The handler failed.', { ...opts, cause: body });
   }
 }
 

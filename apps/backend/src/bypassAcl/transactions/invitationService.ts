@@ -1,7 +1,8 @@
 import { WorkspaceRole, AuthProvider, UserStatus } from '@xyne/shared';
+import { currentWorkspaceScope } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 import { InvitationService } from '@/services/invitationService';
-import { transaction } from '../base';
+import { transaction, inWorkspace } from '../base';
 export function acceptInvitationTx(self: InvitationService, invitationId: string, invitation: any, userData: { id: string; email: string; name: string; providerUserId: string; authProvider: string; }) {
   return transaction(['Canvas', 'CanvasParticipant', 'Channel', 'ChannelParticipant', 'ChannelUserStatus', 'GuestAccess', 'Invitation', 'OrgMember', 'Project', 'User'], 'acceptInvitation: invitation accept plus guest org-member, user and entity-access rows must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     await self.markInvitationAccepted(tx, invitationId);
@@ -119,11 +120,15 @@ export async function acceptInvitationTx4(invitationId: string, userData: { id: 
 }
 
 export function approveInvitationTx(self: InvitationService, invitationId: string, invitation: any) {
-  return transaction(['Invitation', 'OrgMember'], 'approveInvitation: org-member creation and approval flag must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
-    const existingOrgMember = await tx.orgMember.findUnique({
-      where: { email: invitation.email.toLowerCase() },
-      select: { memberId: true },
-    });
+  return transaction(['Invitation', 'OrgMember'], 'approveInvitation: org-member creation and approval flag must commit atomically', self.prisma, async (tx) => {
+    // Emails are unique across orgs, so this looks beyond the approver's own: an email already in
+    // another org (a community member, say) is upgraded when they accept, not added again here.
+    const existingOrgMember = await inWorkspace(['OrgMember'], 'invitation approval: an existing org member by email, beyond the approver\'s own row', currentWorkspaceScope(), async () =>
+      await tx.orgMember.findUnique({
+        where: { email: invitation.email.toLowerCase() },
+        select: { memberId: true },
+      }),
+    );
 
     if (!existingOrgMember) {
       await tx.orgMember.create({

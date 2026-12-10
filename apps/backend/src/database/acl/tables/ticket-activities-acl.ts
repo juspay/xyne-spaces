@@ -1,12 +1,13 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext, writableTicketWhere } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 export class TicketActivitiesACL extends BaseQueryACL<
   Prisma.TicketActivityWhereInput,
   Prisma.TicketActivityUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 
@@ -44,29 +45,7 @@ export class TicketActivitiesACL extends BaseQueryACL<
   async canCreate(data: Prisma.TicketActivityUncheckedCreateInput): Promise<boolean> {
     if (data.workspaceId !== this.ctx.workspaceId) return false
     const ticket = await this.prisma.ticket.findFirst({
-      where: {
-        id: data.ticketId,
-        workspaceId: this.ctx.workspaceId,
-        channel: {
-          OR: [
-            {
-              visibility: 'PRIVATE',
-              participants: { some: { userId: this.ctx.userId } },
-            },
-            {
-              visibility: 'PUBLIC',
-              project: {
-                channels: {
-                  some: {
-                    visibility: 'PUBLIC',
-                    participants: { some: { userId: this.ctx.userId } },
-                  },
-                },
-              },
-            },
-          ],
-        },
-      },
+      where: { AND: [{ id: data.ticketId }, await writableTicketWhere(this.prisma, this.ctx)] },
       select: { id: true },
     })
     return ticket !== null

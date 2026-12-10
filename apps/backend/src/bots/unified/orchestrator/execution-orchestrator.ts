@@ -7,6 +7,7 @@
 
 import { MessageRepository } from '@/database/repositories/messageRepository';
 import { MessageType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { websocketService } from '@/services/websocketService';
@@ -46,8 +47,12 @@ function serializeToolOutputsToHtml(outputs: unknown[]): string {
 export interface ExecutionRequest {
   /** Bot ID to execute */
   botId: string;
-  /** User's message/input */
-  message: string;
+  /**
+   * User's message/input: the stored message (sealed) or a plain text. A sealed message stays
+   * sealed on its way out: an external bot's request carries it as a whole value (egress
+   * gateway), an internal bot gets it in process, and a queued job carries ids only.
+   */
+  message: string | UnreadableString;
   /** Channel where execution occurs */
   channelId: string;
   /** Conversation ID */
@@ -218,7 +223,7 @@ class ExecutionOrchestrator {
     /**
      * Ensure bot message exists - creates lazily on first content
      */
-    const ensureMessageExists = async (initialContent: string): Promise<string> => {
+    const ensureMessageExists = async (initialContent: string | UnreadableString): Promise<string> => {
       if (messageId) return messageId;
 
       // Use the bot's DB user ID as sender
@@ -249,6 +254,16 @@ class ExecutionOrchestrator {
             // Forward event with messageId
             yield { ...event, messageId };
             break;
+
+          case 'sealed_content': {
+            // A reply through the egress gateway: stored as it is (workspace ciphertext), never
+            // opened here. No live update push: Zero delivers the stored message.
+            const existing = messageId;
+            const msgId = await ensureMessageExists(event.content);
+            if (existing) await messageRepository.update(msgId, { content: event.content });
+            yield { ...event, messageId };
+            break;
+          }
 
           case 'tool_input':
             // Forward tool input events (for thinking/processing UI)

@@ -1,6 +1,14 @@
 import type { TicketField } from '../BoardEditScreen/BoardEditScreen.types';
 
-export type FieldType = 'text' | 'select' | 'multiselect' | 'boolean' | 'date' | 'user' | 'ticket';
+export type FieldType =
+  | 'text'
+  | 'number'
+  | 'select'
+  | 'multiselect'
+  | 'boolean'
+  | 'date'
+  | 'user'
+  | 'ticket';
 
 export interface CustomFieldProps {
   mode: 'create' | 'edit';

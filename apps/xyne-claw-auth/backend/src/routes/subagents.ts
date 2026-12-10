@@ -14,12 +14,11 @@
  *    unambiguous.
  */
 
+import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError } from "../lib/http.js";
 import { prisma } from "../db.js";
-import { encrypt } from "../crypto.js";
-import { CONFIG } from "../config.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
 import { validateCredentials } from "../validation.js";
@@ -820,7 +819,10 @@ router.post("/:name/mcp/connections", asyncHandler(async (req: Request, res: Res
     throw new HttpError(verification.kind === "rejected" ? 400 : 502, verification.message);
   }
 
-  const { ciphertext, iv, authTag } = encrypt(JSON.stringify(credentials), CONFIG.encryptionKey);
+  const sealed = await sealMcpCredentials(
+    { kind: "subagent", subagentDefinitionId: subagent.id, mcpServerId: server.id, slug: instanceSlug },
+    credentials as Record<string, unknown>,
+  );
   const cleanDisplayName = typeof displayName === "string" && displayName.trim().length > 0
     ? displayName.trim()
     : null;
@@ -839,15 +841,11 @@ router.post("/:name/mcp/connections", asyncHandler(async (req: Request, res: Res
       slug: instanceSlug,
       displayName: cleanDisplayName,
       nonOverridable: nonOverridable ?? true,
-      encryptedCreds: ciphertext,
-      iv,
-      authTag,
+      ...sealed,
       createdByUserId: requesterId,
     },
     update: {
-      encryptedCreds: ciphertext,
-      iv,
-      authTag,
+      ...sealed,
       // Only overwrite optional fields when the caller explicitly sent them,
       // so a creds-only update doesn't clobber a previously-set label/flag.
       ...(cleanDisplayName !== null ? { displayName: cleanDisplayName } : {}),

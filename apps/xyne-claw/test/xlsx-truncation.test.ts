@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { xlsxBufferToMarkdown } from "../src/xlsx-attachment.js";
+import { xlsxBufferToMarkdown } from "xyne-claw-shared/attachments";
 import { writeAttachmentToContext } from "../src/attachment-write.js";
 
 async function workbook(sheets: number): Promise<Buffer> {

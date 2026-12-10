@@ -1,19 +1,14 @@
-import { randomUUID } from 'node:crypto';
-import { Prisma, type User } from '@prisma/client';
-import { ChannelScopeType, GuestEntity, UserStatus, WorkspaceRole } from '@xyne/shared';
-import { applyGuestChanges, findOrgMembers, insertGuest, isOrgEmailTaken } from '@/bypassAcl/appGuestServices';
+import { Prisma } from '@prisma/client';
+import { GuestEntity, UserStatus } from '@xyne/shared';
+import { findOrgMembers } from '@/bypassAcl/appGuestServices';
 import { db } from '@/database/client';
-import { repositories } from '@/database/repositories';
-import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
-import { grantPermissionsForRole } from '@/services/permissionMatrix';
-import { OrgMemberLimitError, organizationDomainService } from '@/services/organizationDomainService';
-import { logger } from '@/utils/logger';
 import { mintGuestToken } from './guestToken';
+import type { DbUser } from '@/database/db';
 
 /**
  * An app's guest users: people outside the workspace, owned by the installed app that created them
- * (providerUserId `app:<installedAppId>:<uuid>`). An app may only give its guests channels its bot
- * is a member of (ones it created, or was added to), never DMs or archived channels.
+ * (providerUserId `app:<installedAppId>:<uuid>`). Apps can list their guests and get tokens for
+ * them, but no longer create or change them.
  */
 
 /** The installed app acting, from its verified token: its install and its bot user. */
@@ -41,10 +36,10 @@ export interface GuestView {
 }
 
 const ownedPrefix = (app: GuestApp): string => `app:${app.installedAppId}:`;
-const isActive = (user: Pick<User, 'status' | 'leftAt'>): boolean => user.status === UserStatus.ACTIVE && !user.leftAt;
+const isActive = (user: Pick<DbUser, 'status' | 'leftAt'>): boolean => user.status === UserStatus.ACTIVE && !user.leftAt;
 const normalizeEmail = (email: string): string => email.trim().toLowerCase();
 
-function toView(user: User, channelIds: string[]): GuestView {
+function toView(user: DbUser, channelIds: string[]): GuestView {
   return {
     userId: user.id,
     email: user.email,
@@ -56,12 +51,12 @@ function toView(user: User, channelIds: string[]): GuestView {
   };
 }
 
-function findByEmail(workspaceId: string, email: string): Promise<User | null> {
+function findByEmail(workspaceId: string, email: string): Promise<DbUser | null> {
   return db.user.findFirst({ where: { workspaceId, email: { equals: email, mode: 'insensitive' } } });
 }
 
 /** 404 also for users the app doesn't own. */
-async function findOwnedGuest(app: GuestApp, email: string): Promise<User> {
+async function findOwnedGuest(app: GuestApp, email: string): Promise<DbUser> {
   const user = await findByEmail(app.workspaceId, normalizeEmail(email));
   if (!user || !user.providerUserId.startsWith(ownedPrefix(app))) {
     throw new GuestError(404, 'USER_NOT_FOUND', 'No user with that email.');
@@ -88,25 +83,6 @@ async function assertAppChannels(app: GuestApp, ids: string[]): Promise<void> {
   }
 }
 
-/** Channels a guest can be added to: live, and not a direct message. */
-async function assertGrantable(ids: string[]): Promise<void> {
-  if (ids.length === 0) return;
-  const channels = await db.channel.findMany({
-    where: { id: { in: ids } },
-    select: { id: true, isArchived: true, scopeType: true },
-  });
-  const archived = channels.filter((channel) => channel.isArchived).map((channel) => channel.id);
-  if (archived.length > 0) {
-    throw new GuestError(400, 'CHANNEL_ARCHIVED', `${archived.join(', ')} is archived.`);
-  }
-  const dms = channels
-    .filter((channel) => channel.scopeType === ChannelScopeType.DM || channel.scopeType === ChannelScopeType.GROUP_DM)
-    .map((channel) => channel.id);
-  if (dms.length > 0) {
-    throw new GuestError(400, 'CHANNEL_NOT_ALLOWED', `${dms.join(', ')} is a direct message.`);
-  }
-}
-
 /** Each guest's channels, from guest_access (oldest first). */
 async function guestChannels(workspaceId: string, userIds: string[]): Promise<Map<string, string[]>> {
   const rows = await db.guestAccess.findMany({
@@ -117,75 +93,6 @@ async function guestChannels(workspaceId: string, userIds: string[]): Promise<Ma
   const byUser = new Map<string, string[]>();
   for (const row of rows) byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row.accessibleEntityId]);
   return byUser;
-}
-
-/** Where each new member's read cursor starts, as for any channel join. */
-async function seenCutoffs(channelIds: string[]): Promise<Map<string, Date | null>> {
-  return new Map(
-    await Promise.all(
-      channelIds.map(async (id) => [id, await repositories.channelParticipants.resolveSeenCutoff(id)] as const),
-    ),
-  );
-}
-
-export async function createGuest(
-  app: GuestApp,
-  input: { email: string; displayName: string; channelIds: string[] },
-): Promise<GuestView> {
-  const { workspaceId } = app;
-  const email = normalizeEmail(input.email);
-  if (!isEmailDomainAllowed(email)) {
-    throw new GuestError(403, 'EMAIL_DOMAIN_NOT_ALLOWED', 'This email domain is not allowed.');
-  }
-  const channelIds = [...new Set(input.channelIds)];
-  await assertAppChannels(app, channelIds);
-  await assertGrantable(channelIds);
-
-  const existing = await findByEmail(workspaceId, email);
-  if (existing) {
-    // grantPermissionsForRole only logs failures; a retry of the create finishes it (it is add-only).
-    if (existing.providerUserId.startsWith(ownedPrefix(app))) {
-      await grantPermissionsForRole(existing.id, existing.email, WorkspaceRole.GUEST, workspaceId);
-    }
-    throw new GuestError(409, 'USER_EXISTS', 'A user with this email already exists.');
-  }
-  // org_members.email is globally unique. An existing membership is never reused: an app's
-  // assertion of an email must not attach it to a real person's identity.
-  if (await isOrgEmailTaken(app, email)) {
-    throw new GuestError(409, 'EMAIL_UNAVAILABLE', 'This email already belongs to a Spaces account.');
-  }
-  const workspace = await db.workspace.findUnique({ where: { id: workspaceId }, select: { orgId: true } });
-  if (!workspace) throw new Error(`Workspace ${workspaceId} not found`);
-  try {
-    await organizationDomainService.assertOrgMemberLimit(workspace.orgId, email);
-  } catch (err) {
-    if (err instanceof OrgMemberLimitError) {
-      throw new GuestError(403, 'SEAT_LIMIT_REACHED', 'The organization has no seats left.');
-    }
-    throw err;
-  }
-
-  let user: User;
-  try {
-    user = await insertGuest({
-      workspaceId,
-      orgId: workspace.orgId,
-      email,
-      displayName: input.displayName.trim(),
-      providerUserId: `${ownedPrefix(app)}${randomUUID()}`,
-      grantedBy: app.botUserId,
-      channelIds,
-      seenCutoffs: await seenCutoffs(channelIds),
-    });
-  } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-      throw new GuestError(409, 'USER_EXISTS', 'A user with this email already exists.');
-    }
-    throw err;
-  }
-  await grantPermissionsForRole(user.id, user.email, WorkspaceRole.GUEST, workspaceId);
-  logger.info('[app-guests] guest created', { installedAppId: app.installedAppId, userId: user.id });
-  return toView(user, channelIds);
 }
 
 export interface ListGuestsInput {
@@ -250,58 +157,6 @@ function decodeCursor(cursor: string): string {
     throw new GuestError(400, 'CURSOR_INVALID', 'cursor is not valid.');
   }
   return decoded;
-}
-
-export interface UpdateGuestInput {
-  email: string;
-  displayName?: string;
-  addChannelIds?: string[];
-  removeChannelIds?: string[];
-  status?: 'DEACTIVATED';
-}
-
-export async function updateGuest(app: GuestApp, input: UpdateGuestInput): Promise<GuestView> {
-  const { workspaceId } = app;
-  const add = [...new Set(input.addChannelIds ?? [])];
-  const remove = [...new Set(input.removeChannelIds ?? [])];
-  if (add.some((id) => remove.includes(id))) {
-    throw new GuestError(400, 'VALIDATION_ERROR', 'A channel is in both addChannelIds and removeChannelIds.');
-  }
-
-  const user = await findOwnedGuest(app, input.email);
-  // Channels given some other way aren't the app's to remove.
-  await assertAppChannels(app, [...add, ...remove]);
-  await assertGrantable(add);
-
-  const current = (await guestChannels(workspaceId, [user.id])).get(user.id) ?? [];
-  const toAdd = add.filter((id) => !current.includes(id));
-  const toRemove = remove.filter((id) => current.includes(id));
-  const after = current.filter((id) => !toRemove.includes(id)).concat(toAdd);
-  // Deactivating needs no channel, so an app can always cut a guest off.
-  if (toRemove.length > 0 && after.length === 0 && input.status !== 'DEACTIVATED') {
-    throw new GuestError(400, 'LAST_CHANNEL', 'A user must keep at least one channel.');
-  }
-
-  const data: Prisma.UserUpdateInput = {};
-  if (input.displayName !== undefined) data.name = data.displayName = input.displayName.trim();
-  // Deactivation only: reactivating is left to Spaces admins, so the app can't undo theirs.
-  if (input.status === 'DEACTIVATED' && isActive(user)) {
-    data.status = UserStatus.INACTIVE;
-    data.leftAt = new Date();
-  }
-
-  const updated = await applyGuestChanges({
-    workspaceId,
-    user,
-    data,
-    grantedBy: app.botUserId,
-    add: toAdd,
-    remove: toRemove,
-    seenCutoffs: await seenCutoffs(toAdd),
-  });
-  logger.info('[app-guests] guest updated', { installedAppId: app.installedAppId, userId: user.id });
-  const appChannels = await appChannelIds(app);
-  return toView(updated, after.filter((id) => appChannels.has(id)));
 }
 
 /** A Spaces token for one of the app's active guests. */

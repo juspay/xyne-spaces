@@ -11,9 +11,6 @@ export const DESIGN_SYSTEM_MAX_CHARS = 32_000;
 export const DESIGN_SYSTEM_SOURCES = ["manual", "url", "screenshot", "repo", "file", "library"] as const;
 export type DesignSystemSource = (typeof DESIGN_SYSTEM_SOURCES)[number];
 
-export const isDesignSystemSource = (value: unknown): value is DesignSystemSource =>
-  typeof value === "string" && (DESIGN_SYSTEM_SOURCES as readonly string[]).includes(value);
-
 /** Where a resolved system came from. "legacy" means the pre-migration
  *  `agent.config.designSystem` text, which has no row behind it. */
 export type DesignSystemOrigin = "conversation" | "agent" | "legacy";

@@ -1,13 +1,14 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { hasResourceAdminAccess } from '../admin-access'
 import { denyGuestWhere, isGuestContext } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 export class UserExpertiseMappingsACL extends BaseQueryACL<
   Prisma.UserExpertiseMappingWhereInput,
   Prisma.UserExpertiseMappingUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 
@@ -27,12 +28,19 @@ export class UserExpertiseMappingsACL extends BaseQueryACL<
     if (await hasResourceAdminAccess(this.prisma, this.ctx.userId, 'USER-GROUPS')) {
       return { workspaceId, userGroup: { workspaceId } }
     }
+    // A workspace admin clears the group rows of a user who has been deactivated.
+    const isWorkspaceAdmin = this.ctx.role === 'ADMIN' || this.ctx.role === 'OWNER'
     return {
       workspaceId,
-      userGroup: {
-        workspaceId,
-        userGroupMappings: { some: { userId: this.ctx.userId } },
-      },
+      OR: [
+        {
+          userGroup: {
+            workspaceId,
+            userGroupMappings: { some: { userId: this.ctx.userId } },
+          },
+        },
+        ...(isWorkspaceAdmin ? [{ user: { status: 'INACTIVE', workspaceId } }] : []),
+      ],
     }
   }
 

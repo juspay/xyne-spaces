@@ -49,7 +49,7 @@ interface PanelProps {
   workspaceId: string;
   invitedEmails: Set<string>;
   onInvited: (emails: string[]) => void;
-  onBack: () => void;
+  onBack: (() => void) | undefined;
   onNext: () => void;
 }
 
@@ -196,8 +196,10 @@ export const InviteContactsStepPanel = ({
 
   return (
     <div className='flex-1 flex flex-col justify-center max-w-[520px] w-full md:absolute md:left-12 lg:left-[100px] md:top-[276px] md:bottom-[38px] md:w-[calc(100%-96px)] lg:w-[calc(100%-200px)] md:max-w-[776px] md:justify-start'>
-      <h1 className='text-[28px] leading-[34px] font-bold text-[#242936]'>Bring your team along</h1>
-      <p className='mt-2 flex items-center gap-1.5 text-[14px] leading-[22px] text-[#777B85]'>
+      <h1 className='text-[28px] leading-[34px] font-bold text-foreground'>
+        Bring your team along
+      </h1>
+      <p className='mt-2 flex items-center gap-1.5 text-[14px] leading-[22px] text-muted-foreground'>
         {provider === 'MICROSOFT' ? (
           <MicrosoftLogo className='h-3.5 w-3.5 shrink-0' />
         ) : (
@@ -207,14 +209,14 @@ export const InviteContactsStepPanel = ({
       </p>
 
       <div className='relative mt-[24px]'>
-        <Search className='pointer-events-none absolute left-[13px] top-1/2 h-4 w-4 -translate-y-1/2 text-[#B2B6BE]' />
+        <Search className='pointer-events-none absolute left-[13px] top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground' />
         <input
           type='text'
           value={contactsSearch}
           onChange={event => setContactsSearch(event.target.value)}
           placeholder='Search contacts'
           autoComplete='off'
-          className='h-[44px] w-full pl-[38px] pr-[13px] border border-[#DDE3EC] rounded-[9px] bg-white text-[14px] text-[#272B35] placeholder:text-[#B2B6BE] focus:outline-hidden focus:border-[#AEB7C5] transition-colors'
+          className='h-[44px] w-full pl-[38px] pr-[13px] border border-border rounded-[9px] bg-background text-[14px] text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-foreground focus-visible:ring-1 focus-visible:ring-foreground transition-colors'
           data-track-category='Questionnaire'
           data-track-name='InviteContactsSearch'
         />
@@ -229,7 +231,7 @@ export const InviteContactsStepPanel = ({
           disabled={visibleContacts.length === 0}
           size='sm'
         />
-        <span className='text-[13px] leading-none font-medium text-[#8E939D]'>
+        <span className='text-[13px] leading-none font-medium text-muted-foreground'>
           {invitedEmails.size > 0
             ? `${invitedEmails.size} of ${contacts.length} invited`
             : `${contacts.length} contacts`}
@@ -238,7 +240,7 @@ export const InviteContactsStepPanel = ({
 
       <div className='-mr-2 mt-[6px] max-h-[240px] md:max-h-[280px] space-y-0.5 overflow-y-auto pr-2'>
         {visibleContacts.length === 0 ? (
-          <div className='flex h-[120px] items-center justify-center text-[14px] text-[#8E939D]'>
+          <div className='flex h-[120px] items-center justify-center text-[14px] text-muted-foreground'>
             {contactsSearch.trim()
               ? 'No contacts match your search.'
               : 'No contacts left to invite — you got them all!'}
@@ -254,7 +256,7 @@ export const InviteContactsStepPanel = ({
                 onClick={() => toggleContact(contact.email, !isSelected)}
                 onKeyDown={event => handleRowKeyDown(event, contact.email, isSelected)}
                 style={{ animationDelay: `${Math.min(index, 12) * 24}ms` }}
-                className='flex cursor-pointer select-none items-center gap-3 rounded-[10px] px-2 py-2 transition-colors hover:bg-[#F8FAFC] focus:outline-hidden focus-visible:bg-[#F8FAFC] animate-[fadeUp_.4s_ease-out_both]'
+                className='flex cursor-pointer select-none items-center gap-3 rounded-[10px] px-2 py-2 transition-colors hover:bg-accent focus:outline-hidden focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground animate-[fadeUp_.4s_ease-out_both]'
                 data-track-category='Questionnaire'
                 data-track-name='ToggleInviteContact'
               >
@@ -264,11 +266,11 @@ export const InviteContactsStepPanel = ({
                   {initialsFor(contact)}
                 </span>
                 <span className='min-w-0 flex-1'>
-                  <span className='block truncate text-[14px] font-medium leading-[18px] text-[#272B35]'>
+                  <span className='block truncate text-[14px] font-medium leading-[18px] text-foreground'>
                     {contact.name ?? contact.email}
                   </span>
                   {contact.name ? (
-                    <span className='block truncate text-[12px] leading-[16px] text-[#8E939D]'>
+                    <span className='block truncate text-[12px] leading-[16px] text-muted-foreground'>
                       {contact.email}
                     </span>
                   ) : null}
@@ -289,20 +291,22 @@ export const InviteContactsStepPanel = ({
       </div>
 
       <div className='mt-auto mb-4 md:mb-0 flex items-center gap-5 pt-[18px]'>
-        <button
-          type='button'
-          onClick={onBack}
-          className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors'
-          data-track-category='Questionnaire'
-          data-track-name='InviteContactsBack'
-        >
-          Back
-        </button>
+        {onBack && (
+          <button
+            type='button'
+            onClick={onBack}
+            className='text-[14px] text-muted-foreground hover:text-foreground transition-colors'
+            data-track-category='Questionnaire'
+            data-track-name='InviteContactsBack'
+          >
+            Back
+          </button>
+        )}
         <button
           type='button'
           onClick={handlePrimaryAction}
           disabled={isSending}
-          className='inline-flex h-[48px] items-center gap-2.5 px-5 bg-[#FF6868] text-white text-[15px] font-semibold rounded-[10px] hover:bg-[#FF5A5A] disabled:opacity-60 disabled:cursor-not-allowed transition-colors'
+          className='inline-flex h-[48px] items-center gap-2.5 px-5 bg-[#D93636] text-white text-[15px] font-semibold rounded-[10px] hover:bg-[#C42F2F] disabled:opacity-60 disabled:cursor-not-allowed transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background'
           data-track-category='Questionnaire'
           data-track-name='InviteContactsPrimary'
         >
@@ -324,7 +328,7 @@ export const InviteContactsStepPanel = ({
           <button
             type='button'
             onClick={onNext}
-            className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors'
+            className='text-[14px] text-muted-foreground hover:text-foreground transition-colors'
             data-track-category='Questionnaire'
             data-track-name='InviteContactsSkip'
           >
@@ -349,9 +353,9 @@ export const InviteContactsPreview = ({ contacts, invitedEmails }: PreviewProps)
 
   return (
     <div className='flex w-full max-w-[480px] flex-col items-center px-8'>
-      <div className='w-full rounded-[16px] border border-[#E2E5EA] bg-white shadow-[0_18px_38px_rgba(27,36,52,0.13)] overflow-hidden'>
-        <div className='flex h-[48px] items-center justify-center border-b border-[#ECEFF3]'>
-          <span className='text-[12px] font-semibold uppercase tracking-[0.08em] text-[#8E939D]'>
+      <div className='w-full rounded-[16px] border border-border bg-card shadow-[0_18px_38px_rgba(27,36,52,0.13)] overflow-hidden'>
+        <div className='flex h-[48px] items-center justify-center border-b border-border'>
+          <span className='text-[12px] font-semibold uppercase tracking-[0.08em] text-muted-foreground'>
             Joining your workspace
           </span>
         </div>
@@ -369,7 +373,7 @@ export const InviteContactsPreview = ({ contacts, invitedEmails }: PreviewProps)
                 </span>
               ))}
             </div>
-            <p className='text-[15px] leading-[22px] text-[#777B85]'>
+            <p className='text-[15px] leading-[22px] text-muted-foreground'>
               Pick people on the left — they&apos;ll get an email invite to join your workspace
             </p>
           </div>
@@ -383,23 +387,23 @@ export const InviteContactsPreview = ({ contacts, invitedEmails }: PreviewProps)
                   {initialsFor(contact)}
                 </span>
                 <span className='min-w-0 flex-1'>
-                  <span className='block truncate text-[15px] font-semibold leading-[19px] text-[#242936]'>
+                  <span className='block truncate text-[15px] font-semibold leading-[19px] text-foreground'>
                     {contact.name ?? contact.email}
                   </span>
                   {contact.name ? (
-                    <span className='block truncate text-[12px] leading-[16px] text-[#8E939D]'>
+                    <span className='block truncate text-[12px] leading-[16px] text-muted-foreground'>
                       {contact.email}
                     </span>
                   ) : null}
                 </span>
-                <span className='inline-flex shrink-0 items-center gap-1 rounded-full bg-[#E7F6EE] px-2.5 py-1 text-[11px] font-semibold text-[#22A06B]'>
-                  <Check className='h-3 w-3' strokeWidth={3} />
+                <span className='inline-flex shrink-0 items-center gap-1 rounded-full border border-status-success/30 bg-status-success/10 px-2.5 py-1 text-[11px] font-semibold text-foreground'>
+                  <Check className='h-3 w-3 text-status-success' strokeWidth={3} />
                   Invited
                 </span>
               </div>
             ))}
             {invited.length > 5 ? (
-              <p className='pt-1 pl-[48px] text-[13px] font-medium text-[#8E939D]'>
+              <p className='pt-1 pl-[48px] text-[13px] font-medium text-muted-foreground'>
                 +{invited.length - 5} more invited
               </p>
             ) : null}
@@ -407,7 +411,7 @@ export const InviteContactsPreview = ({ contacts, invitedEmails }: PreviewProps)
         )}
       </div>
 
-      <p className='mt-[18px] text-center text-[14px] leading-[20px] text-[#8E939D]'>
+      <p className='mt-[18px] text-center text-[14px] leading-[20px] text-foreground/70'>
         {invited.length === 1
           ? `${invited[0]?.name ?? invited[0]?.email} got an email invite`
           : invited.length > 1

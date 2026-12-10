@@ -4,28 +4,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 
-import { persistSpacesAttachmentIfMarker } from "../src/mcp.js";
+import { persistAttachmentFile } from "../src/mcp.js";
 import { parseSubagentArtifact, renderSubagentArtifacts } from "../src/subagent-tools.js";
 
 describe("spaces attachment persistence", () => {
-  it("writes a spaces-fetch-attachment marker to .context and returns a forwardable file marker", async () => {
+  it("writes a spaces-fetch-attachment file to .context and returns a forwardable file marker", async () => {
     const workspace = mkdtempSync(path.join(tmpdir(), "claw-artifact-"));
     const bytes = Buffer.from("png bytes");
-    const result = await persistSpacesAttachmentIfMarker(
-      workspace,
-      `[SPACES_ATTACHMENT:shot.png:image/png]\n${bytes.toString("base64")}`,
-    );
+    const result = await persistAttachmentFile(workspace, { fileName: "shot.png", mimeType: "image/png", data: bytes.toString("base64") });
 
-    expect(result).toContain("Saved attachment to `.context/shot.png` (image, 9 bytes)");
+    expect(result).toContain('Saved attachment as `shot.png` (image, 9 bytes) for the sandbox: copy it in with sandbox-copy-in, attachment "shot.png".');
     expect(result).toContain("Workspace file marker: {{file:.context/shot.png}}");
     expect(result).toContain(`"sha256":"${crypto.createHash("sha256").update(bytes).digest("hex")}"`);
     expect(existsSync(path.join(workspace, ".context", "shot.png"))).toBe(true);
     expect(readFileSync(path.join(workspace, ".context", "shot.png"))).toEqual(bytes);
-  });
-
-  it("ignores ordinary tool output", async () => {
-    const workspace = mkdtempSync(path.join(tmpdir(), "claw-artifact-"));
-    await expect(persistSpacesAttachmentIfMarker(workspace, "hello")).resolves.toBeNull();
   });
 });
 

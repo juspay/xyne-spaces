@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import type { DbChannel, DbConversation, DbDashboard, DbMessage, DbMessageAttachment, DbSubTicket, DbTicket, DbUser, DbUserPresence, DbWorkspace } from '@/database/db';
 
 // Common types for all entities
 export interface QueryOptions {
@@ -63,7 +64,7 @@ export type CreateAgentToolsMappingInput = Prisma.AgentToolsMappingCreateInput;
 export type UpdateAgentToolsMappingInput = Prisma.AgentToolsMappingUpdateInput;
 
 // Workflow types
-export type Ticket = Prisma.TicketGetPayload<{}>;
+export type Ticket = DbTicket<{}>;
 export type CreateTicketInput = Prisma.TicketCreateInput;
 export type UpdateTicketInput = Prisma.TicketUpdateInput;
 // Note: TicketWithWorkflows removed - no FK relation between Ticket and Workflow
@@ -89,7 +90,7 @@ export type UpdateWorkflowStepInput = Prisma.WorkflowStepUpdateInput;
 
 
 // Workspace types
-export type Workspace = Prisma.WorkspaceGetPayload<{}>;
+export type Workspace = DbWorkspace<{}>;
 export type CreateWorkspaceInput = Prisma.WorkspaceCreateInput;
 export type UpdateWorkspaceInput = Prisma.WorkspaceUpdateInput;
 
@@ -103,7 +104,7 @@ export type CreateOrgMemberInput = Prisma.OrgMemberCreateInput;
 export type UpdateOrgMemberInput = Prisma.OrgMemberUpdateInput;
 
 // Chat Feature types
-export type Channel = Prisma.ChannelGetPayload<{}>;
+export type Channel = DbChannel<{}>;
 export type CreateChannelInput = Prisma.ChannelCreateInput;
 export type UpdateChannelInput = Prisma.ChannelUpdateInput;
 
@@ -111,15 +112,15 @@ export type ChannelParticipant = Prisma.ChannelParticipantGetPayload<{}>;
 export type CreateChannelParticipantInput = Prisma.ChannelParticipantCreateInput;
 export type UpdateChannelParticipantInput = Prisma.ChannelParticipantUpdateInput;
 
-export type Conversation = Prisma.ConversationGetPayload<{}>;
+export type Conversation = DbConversation<{}>;
 export type CreateConversationInput = Prisma.ConversationCreateInput;
 export type UpdateConversationInput = Prisma.ConversationUpdateInput;
 
-export type Message = Prisma.MessageGetPayload<{}>;
+export type Message = DbMessage<{}>;
 export type CreateMessageInput = Prisma.MessageCreateInput;
 export type UpdateMessageInput = Prisma.MessageUpdateInput;
 
-export type MessageAttachment = Prisma.MessageAttachmentGetPayload<{}>;
+export type MessageAttachment = DbMessageAttachment<{}>;
 export type CreateMessageAttachmentInput = Prisma.MessageAttachmentCreateInput;
 export type UpdateMessageAttachmentInput = Prisma.MessageAttachmentUpdateInput;
 
@@ -151,7 +152,7 @@ export type CreateUserSessionInput = Prisma.UserSessionCreateInput;
 export type UpdateUserSessionInput = Prisma.UserSessionUpdateInput;
 
 // User Presence types
-export type UserPresence = Prisma.UserPresenceGetPayload<{}>;
+export type UserPresence = DbUserPresence<{}>;
 export type CreateUserPresenceInput = Prisma.UserPresenceCreateInput;
 export type UpdateUserPresenceInput = Prisma.UserPresenceUpdateInput;
 
@@ -172,7 +173,7 @@ export type UserGroupWithMappings = UserGroup & {
   }>;
 };
 
-export type User = Prisma.UserGetPayload<{}>;
+export type User = DbUser<{}>;
 export type CreateUserInput = Prisma.UserCreateInput;
 export type UpdateUserInput = Prisma.UserUpdateInput;
 
@@ -188,7 +189,7 @@ export type UserWithMappings = User & {
   }>;
 };
 
-export type UserWithAccess = Prisma.UserGetPayload<{
+export type UserWithAccess = DbUser<{
   include: { resourceAccess: { include: { resource: true } } };
 }>;
 
@@ -202,13 +203,17 @@ export type ResourceWithAccess = Prisma.ResourceGetPayload<{
 export type ResourceAccess = Prisma.ResourceAccessGetPayload<{}>;
 export type CreateResourceAccessInput = Prisma.ResourceAccessCreateInput;
 export type UpdateResourceAccessInput = Prisma.ResourceAccessUpdateInput;
-export type ResourceAccessWithDetails = Prisma.ResourceAccessGetPayload<{
-  include: {
-    userGroup: true;
-    user: true;
-    resource: true;
-  };
-}>;
+// The user is read through `db`, so its sealed columns (statusContent) are UnreadableString.
+export type ResourceAccessWithDetails = Omit<
+  Prisma.ResourceAccessGetPayload<{
+    include: {
+      userGroup: true;
+      user: true;
+      resource: true;
+    };
+  }>,
+  'user'
+> & { user: User | null };
 
 // ACL Audit Log types
 export type ACLAuditLog = Prisma.ACLAuditLogGetPayload<{}>;
@@ -232,7 +237,7 @@ export type CreateProjectInput = Prisma.ProjectCreateInput;
 export type UpdateProjectInput = Prisma.ProjectUpdateInput;
 
 // SubTicket types
-export type SubTicket = Prisma.SubTicketGetPayload<{}>;
+export type SubTicket = DbSubTicket<{}>;
 export type CreateSubTicketInput = Prisma.SubTicketCreateInput;
 export type UpdateSubTicketInput = Prisma.SubTicketUpdateInput;
 
@@ -267,7 +272,7 @@ export type CreateDataSourceRelationshipInput = Prisma.DataSourceRelationshipUnc
 export type UpdateDataSourceRelationshipInput = Prisma.DataSourceRelationshipUncheckedUpdateInput;
 
 // Dynamic Dashboard / Dashboards
-export type Dashboard = Prisma.DashboardGetPayload<{}>;
+export type Dashboard = DbDashboard<{}>;
 export type CreateDashboardInput = Prisma.DashboardUncheckedCreateInput;
 export type UpdateDashboardInput = Prisma.DashboardUncheckedUpdateInput;
 // Dashboard tiles were unified into the Query model (queryType='external');

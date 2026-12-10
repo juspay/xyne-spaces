@@ -65,11 +65,6 @@ export async function createWorkspace(sessionId: string): Promise<string> {
   return dir;
 }
 
-export interface WorkspaceTextFile {
-  path: string;
-  content: string;
-}
-
 function sanitizeRelativePath(input: string): string {
   const rawSegments = input.split(/[/\\]+/);
   const cleaned: string[] = [];
@@ -84,22 +79,6 @@ function sanitizeRelativePath(input: string): string {
   return cleaned.join("/");
 }
 
-export async function writeWorkspaceTextFiles(baseDir: string, files: WorkspaceTextFile[]): Promise<string[]> {
-  const root = path.resolve(baseDir);
-  const written: string[] = [];
-
-  for (const file of files) {
-    const safeRelative = sanitizeRelativePath(file.path);
-    const destination = path.resolve(root, safeRelative);
-    if (!destination.startsWith(`${root}${path.sep}`)) continue;
-    await mkdir(path.dirname(destination), { recursive: true });
-    await writeFile(destination, file.content, "utf8");
-    written.push(safeRelative);
-  }
-
-  return written;
-}
-
 export interface WorkspaceBinaryFile {
   /** Relative path under .context/ (already namespaced — same sanitizer as text). */
   path: string;
@@ -107,10 +86,8 @@ export interface WorkspaceBinaryFile {
 }
 
 /**
- * Write raw binary blobs under .context/ — used to keep the original PDF
- * bytes alongside the extracted markdown so tools that need the raw file
- * (fill-pdf-form, inspect-pdf-form) can read it directly. Text path stays
- * unchanged. Same path-traversal protection as writeWorkspaceTextFiles.
+ * Write raw binary blobs under .context/: only a /record-skill recording, staged for its
+ * sandbox analyzer. Path traversal is refused (sanitizeRelativePath).
  */
 export async function writeWorkspaceBinaryFiles(baseDir: string, files: WorkspaceBinaryFile[]): Promise<string[]> {
   const root = path.resolve(baseDir);

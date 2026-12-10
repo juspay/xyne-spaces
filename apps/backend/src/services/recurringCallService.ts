@@ -1,8 +1,7 @@
 import rruleLib from 'rrule';
 const { RRule } = rruleLib;
 import { v4 as uuidv4 } from 'uuid';
-import { type Call, type Prisma } from '@prisma/client';
-import { CallOrigin, CallType, RecurringCallSeriesStatus } from '@xyne/shared';
+import { RecurringCallSeriesStatus } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
@@ -10,12 +9,13 @@ import { addHHMMDuration } from '@/utils/dateUtils';
 import { DatabaseClient } from '@/database/client';
 import { CallVespaFeedSource, queueCallVespaFeed } from '@/services/callVespaQueue';
 import { queueCallCalendarPush, queueCallCalendarPushMany } from '@/queues/callCalendarPushQueue';
-import { runWithContext } from '@/database/tenant/context';
+import { createRecurringInstanceInWorkspace } from '@/bypassAcl/workspace/recurringCallServices';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { replenishInstanceBufferTx } from '@/bypassAcl/transactions/recurringCallService';
 import { regenerateFutureInstancesTx } from '@/bypassAcl/transactions/recurringCallService';
 import { scheduleJobsForNextInstanceTx } from '@/bypassAcl/transactions/recurringCallService';
 import { cancelSeriesTx } from '@/bypassAcl/transactions/recurringCallService';
+import type { DbCall, DbTx } from '@/database/db';
 import { deleteSeriesTx } from '@/bypassAcl/transactions/recurringCallService';
 
 // Number of milliseconds to buffer recurring call instances ahead of time (60 days)
@@ -71,7 +71,7 @@ export class RecurringCallService {
     startsAt: Date,
     endsAt: Date,
     notifyParticipants: boolean,
-    tx: Prisma.TransactionClient,
+    tx: DbTx,
     scheduleJobs = true,
     callUpdatesChannel?: string | null,
   ): Promise<string> {
@@ -102,74 +102,18 @@ export class RecurringCallService {
       throw new Error(`recurringCallService: no resolvable workspaceId for series ${recurringSeries.id} (channel ${recurringSeries.channelId})`);
     }
 
-    return runWithContext({ userId: recurringSeries.organizerId, workspaceId }, async () => {
-      const { participantUserIds } = await repositories.calls.createCallWithParticipants({
-        callId,
-        externalId,
-        title: recurringSeries.title,
-        createdByUserId: recurringSeries.organizerId,
-        workspaceId: workspaceId ?? undefined,
-        channelId: recurringSeries.channelId,
-        callType: CallType.AUDIO,
-        callOrigin: CallOrigin.CHANNEL,
-        roomLink,
-        timezone: recurringSeries.timezone,
-        isRecurring: true,
-        recurringSeriesId: recurringSeries.id,
-        startsAt,
-        endsAt,
-        targetUserIds,
-        participantInviters,
-        participantRingNotifications,
-        ...(externalInvitees.length > 0 && { externalInvitees }),
-        callUpdatesChannel: callUpdatesChannel ?? null,
-        ...(recurringSeries.summaryTemplateId && { summaryTemplateId: recurringSeries.summaryTemplateId }),
-      }, tx);
-
-      queueCallVespaFeed(callId, { source: CallVespaFeedSource.RecurringCallServiceCreateInstance });
-      // Every materialized instance — first creation, buffer replenishment,
-      // regeneration, the auto-end chain — passes through here, so this one
-      // hook puts the whole series on the organizer's calendar.
-      queueCallCalendarPush(callId, externalId, 'recurringCallService.createInstance');
-
-      // Send immediate CALL_SCHEDULED notifications + activities for the first instance only
-      if (notifyParticipants) {
-        try {
-          await scheduledCallNotificationService.sendScheduledCallNotifications({
-            callId,
-            callExternalId: externalId,
-            title: recurringSeries.title,
-            startsAt,
-            endsAt,
-            channelId: recurringSeries.channelId,
-            organizerUserId: recurringSeries.organizerId,
-            participantUserIds,
-          });
-        } catch (err) {
-          logger.error(`Failed to send scheduled notifications for recurring instance ${externalId}:`, err);
-        }
-      }
-
-      // Schedule 10-min reminder and auto-end Bull jobs (only if requested)
-      if (scheduleJobs) {
-        try {
-          await scheduledCallNotificationService.scheduleCallReminder(
-            callId,
-            externalId,
-            recurringSeries.title,
-            startsAt,
-            participantUserIds,
-          );
-          await scheduledCallNotificationService.scheduleCallAutoEnd(callId, externalId, endsAt);
-        } catch (err) {
-          logger.error(`Failed to schedule jobs for recurring instance ${externalId}:`, err);
-        }
-      }
-
-      logger.info(
-        `Created recurring instance ${externalId} for series ${recurringSeries.id} at ${startsAt.toISOString()}`,
-      );
-      return callId;
+    return createRecurringInstanceInWorkspace(tx, {
+      recurringSeries,
+      workspaceId,
+      callId,
+      externalId,
+      roomLink,
+      startsAt,
+      endsAt,
+      notifyParticipants,
+      scheduleJobs,
+      callUpdatesChannel,
+      seed: { targetUserIds, participantInviters, participantRingNotifications, externalInvitees },
     });
   }
 
@@ -188,7 +132,7 @@ export class RecurringCallService {
     afterDate: Date,
     inclusive: boolean,
     notifyParticipants: boolean,
-    tx: Prisma.TransactionClient,
+    tx: DbTx,
   ): Promise<string | null> {
     const recurringSeries = await repositories.recurringCallSeries.findById(seriesId, tx);
 
@@ -331,7 +275,7 @@ export class RecurringCallService {
    * status checks; `context` labels the calendar push for tracing.
    */
   async cancelScheduledCall(
-    call: Pick<Call, 'id' | 'externalId' | 'recurringSeriesId' | 'endsAt'>,
+    call: Pick<DbCall, 'id' | 'externalId' | 'recurringSeriesId' | 'endsAt'>,
     context: string,
   ): Promise<void> {
     // Remove Bull jobs for this instance

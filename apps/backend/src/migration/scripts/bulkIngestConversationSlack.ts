@@ -25,6 +25,9 @@
 import { logger } from '../../utils/logger';
 import { ExternalEntityType, MessageDirection, MessageType } from '@xyne/shared';
 import { buildInitialMessageMd, serializeRepliesMd, serializeParentMessageMd, type InitialMessageSummary } from '@xyne/shared';
+import { parentMessageMdTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { createId } from '@paralleldrive/cuid2';
 import { replaceCustomEmojiShortcodesWithImg } from '@/utils/customEmojiUtils';
 import { isSupportedMimeType } from '@/services/fileProcessor';
@@ -47,6 +50,28 @@ import { parseSlackTimestamp, findOrCreateUser, findOrCreateApp, type IngestConv
 const VESPA_BACKFILL_AGE_DAYS = config.vespa.backfillAgeDays;
 
 /** Historical (migrated) timestamps go to the backfill queue, matching conversationService.pickVespaQueue. */
+/**
+ * A child conversation's parent_message_md. A resumed thread's parent is a stored message whose
+ * content is sealed, so its md is composed (parentMessageMdTemplate); a fresh parent's content is
+ * the imported text and is serialized here.
+ */
+async function parentMessageMd(
+  parent: { messageId: string; senderId: string; content: string | UnreadableString; createdAt: Date },
+  conversationId: string,
+  workspaceId: string,
+): Promise<string | UnreadableString | null> {
+  const summary = {
+    messageId: parent.messageId, conversationId, senderId: parent.senderId,
+    msgType: MessageType.USER, createdAt: parent.createdAt.getTime(),
+  };
+  if (typeof parent.content === 'string') return serializeParentMessageMd({ ...summary, content: parent.content });
+  const md = await composeSafe(
+    { template: parentMessageMdTemplate, inputs: { ...summary, content: parent.content } },
+    { workspaceId },
+  );
+  return md.unchanged ? null : md.value;
+}
+
 function enqueueMessageVespa(messageId: string, workspaceId: string | undefined, createdAt: Date): void {
   const historical = Date.now() - createdAt.getTime() > VESPA_BACKFILL_AGE_DAYS * 86_400_000;
   const q = historical ? vespaBackfillQueue : vespaQueue;
@@ -150,7 +175,9 @@ export async function bulkIngestConversationSlack(input: IngestConversationSlack
 
   // Bounded accumulators — flushed at BATCH so memory never grows with conversation size.
   // Typed with the Prisma CreateMany inputs so the compiler validates every field name against the schema.
-  let convRows: Prisma.ConversationCreateManyInput[] = [], msgRows: Prisma.MessageCreateManyInput[] = [];
+  // parent_message_md may be composed from a stored (sealed) parent on resume: the row takes a box there.
+  type ConversationRow = Omit<Prisma.ConversationCreateManyInput, 'parent_message_md'> & { parent_message_md?: string | UnreadableString | null };
+  let convRows: ConversationRow[] = [], msgRows: Prisma.MessageCreateManyInput[] = [];
   let attRows: Prisma.MessageAttachmentCreateManyInput[] = [], extRows: Prisma.ExternalMessageCreateManyInput[] = [];
   let partMap = new Map<string, Prisma.ConversationParticipantCreateManyInput>();
   const pendingVespa: Array<{ id: string; createdAt: Date }> = [];
@@ -262,7 +289,8 @@ export async function bulkIngestConversationSlack(input: IngestConversationSlack
       // Resolve the thread's conversationId: reuse if the parent was already migrated (resume), else create a new thread.
       // parentRef carries the thread-root message so a replyBroadcast reply can point its child conversation back at it.
       let convId: string;
-      let parentRef: { messageId: string; senderId: string; content: string; createdAt: Date };
+      // content is the imported text for a fresh thread, the stored (sealed) content on resume.
+      let parentRef: { messageId: string; senderId: string; content: string | UnreadableString; createdAt: Date };
       if (parentDone) {
         const threadRow = await externalMessageRepo.findByThreadId(externalSourceId, m.externalId, ExternalEntityType.MESSAGE);
         const parentMsg = threadRow?.entityId ? await new MessageRepository().findById(threadRow.entityId) : null;
@@ -348,10 +376,7 @@ export async function bulkIngestConversationSlack(input: IngestConversationSlack
               parentMessageId: parentRef.messageId, pinned: false, createdAt: replyCreatedAt, lastActivityAt: replyCreatedAt,
               replyCount: r.externalThreadId === lastReplyExternalId ? 0 : 1,
               initial_message_md: childInitialMessageMd,
-              parent_message_md: serializeParentMessageMd({
-                messageId: parentRef.messageId, conversationId: convId, senderId: parentRef.senderId,
-                content: parentRef.content, msgType: MessageType.USER, createdAt: parentRef.createdAt.getTime(),
-              }),
+              parent_message_md: await parentMessageMd(parentRef, convId, workspaceId),
             }); pending++;
           }
           addAttachments(replyMsgId, replySender, replyCreatedAt, replyFiles, convId);

@@ -1,8 +1,8 @@
-import { PrismaClient } from '@prisma/client';
+import type { Db } from '@/database/db';
 
 // Type for Prisma transaction client
 export type PrismaTransaction = Omit<
-  PrismaClient,
+  Db,
   '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
 >;
 

@@ -55,6 +55,7 @@ export * from './release/releaseReport';
 export * from './utils/notificationKeywords';
 export * from './utils/hostControls';
 export * from './utils/slashCommandArtifact';
+export * from './utils/messageFrontmatter';
 export {
   parseTicketMd,
   serializeTicketMd,
@@ -70,10 +71,7 @@ export * from './types/research';
 export * from './tickets';
 export * from './nudges';
 export * from './crypto/index.js';
-export * from './enc-contracts/index.js';
-export * from './encryption-transformation/index.js';
 export * from './templates/callInvitation';
-export * from './templates/callInvitationIcs';
 export * from './templates/callSummary';
 export * from './templates/summaryTemplateSections';
 export * from './types/flowUI';
@@ -83,6 +81,3 @@ export * from './sdlc';
 export * from './sdlcFolderAncestry';
 export { refileSdlcFolderEdges } from './zero/sdlcFolderAncestry';
 export * from './validation/etaManagementSchema';
-export * from './slack/index.js';
-export { sanitizeMessageContent } from './sanitize/messageContent.js';
-export { applyCustomEmojis, collectShortcodeNames, type CustomEmojiRef } from './utils/customEmoji.js';

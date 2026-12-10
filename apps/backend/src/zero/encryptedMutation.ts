@@ -3,15 +3,15 @@ import { randomUUID } from 'crypto';
 import { defineMutator } from '@rocicorp/zero';
 import type { DefaultContext, DefaultWrappedTransaction, MutatorDefinition, ReadonlyJSONValue } from '@rocicorp/zero';
 import type { z } from 'zod';
+import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import {
-  deriveFactsFromPlaintext,
   derivedFactsSchema,
   derivedNames,
   UnreadableString,
   isMutatorName,
   mutatorContracts,
-} from '@xyne/shared';
-import type { DerivedFacts, FieldDerived, MutatorName, RequestContract } from '@xyne/shared';
+} from '@xyne/spec';
+import type { DerivedFacts, FieldDerived, MutatorName, RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider, runWithDekPassthrough } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption';
@@ -22,8 +22,8 @@ import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnre
 
 /**
  * The Zero-mutation counterpart of middleware/encryptedRoute.ts. A mutator is
- * `defineContractMutator('<name>', fn)`, its contract in mutatorContracts (shared
- * enc-contracts/mutator-contracts.ts): the args schema, `unreadableString()` marking the sensitive
+ * `defineContractMutator('<name>', fn)`, its contract in mutatorContracts (@xyne/spec,
+ * contract/mutators.ts): the args schema, `unreadableString()` marking the sensitive
  * args, and `sourceToDerived` naming the facts the mutator decides on instead of their text.
  *
  * - Client encryption on (API_CLIENT_ENCRYPTION_ENABLED, the client gets the manifest): the client
@@ -99,7 +99,7 @@ type MutatorFn<N extends MutatorName> = (options: {
 export function defineContractMutator<N extends MutatorName>(
   name: N,
   mutator: MutatorFn<N>,
-): MutatorDefinition<z.input<MutatorContract<N>['schema']>, z.input<MutatorContract<N>['schema']>, DefaultContext, DefaultWrappedTransaction> {
+): ContractMutator<N> {
   const contract: RequestContract = mutatorContracts[name];
   // Zero hands the validator's output to the mutator as it is: the unreadable fields arrive as
   // `UnreadableString`, which only Zero's types say must be JSON.
@@ -118,6 +118,42 @@ export function defineContractMutator<N extends MutatorName>(
       facts: (mutationDerivedContext.getStore()?.fields ?? {}) as never,
     });
   }) as never;
+}
+
+declare const contractMutatorName: unique symbol;
+
+/**
+ * What defineContractMutator returns: Zero's mutator definition, branded with the contract it was
+ * defined from. Nothing else carries the brand, so contractMutators() below can require it.
+ */
+export type ContractMutator<N extends MutatorName = MutatorName> = MutatorDefinition<
+  z.input<MutatorContract<N>['schema']>,
+  z.input<MutatorContract<N>['schema']>,
+  DefaultContext,
+  DefaultWrappedTransaction
+> & { readonly [contractMutatorName]: N };
+
+/**
+ * The server's mutator tree, checked: every leaf (anything with Zero's `fn`) a ContractMutator for
+ * the contract named by its dotted path (`cleanupStageApprovals`, `channel.joinChannel`); every
+ * other entry a namespace object. A plain function is neither, so it fails.
+ */
+type ContractMutatorTree<T, Path extends string = ''> = {
+  [Key in keyof T & string]: T[Key] extends { fn: unknown }
+    ? ContractMutator<`${Path}${Key}` & MutatorName>
+    : T[Key] extends (...args: never[]) => unknown
+      ? never
+      : ContractMutatorTree<T[Key], `${Path}${Key}.`>;
+};
+
+/**
+ * The server's mutators, as defineMutators gets them. Every mutator must be defined with
+ * defineContractMutator under its own contract's name, so a mutator without a contract in
+ * @xyne/spec (contract/mutators.ts), a plain function or Zero's own defineMutator, or a key that
+ * differs from its contract's name, is a compile error.
+ */
+export function contractMutators<T extends ContractMutatorTree<T>>(tree: T): T {
+  return tree;
 }
 
 /** An encryption-service verdict on the mutation (stale manifest, rule violation, drift). */

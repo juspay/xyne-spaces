@@ -10,7 +10,7 @@
  * returns the right branch id for a given leaf.
  */
 
-import { CONFIG } from "../../config.js";
+import { cloneSession } from "../../lib/run-control.js";
 
 export type ChatTreeMessage = {
   id: string;
@@ -85,53 +85,15 @@ export function resolvePiConversationIdForPath(
 }
 
 /**
- * POST /clone-session via the internal S2S proxy. Returns true on success.
- * Callers are expected to mark the pre-created assistant placeholder as
- * "failed" and short-circuit the run dispatch on failure.
- */
-export async function cloneSessionViaProxy(args: {
-  sourceConversationId: string;
-  targetConversationId: string;
-  branchMode: BranchMode;
-  internalUrl: string;
-  s2sKey?: string;
-}): Promise<{ success: boolean; error?: string; targetExisted?: boolean }> {
-  const res = await fetch(`${args.internalUrl}/claw/api/v1/clone-session`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(args.s2sKey ? { "x-s2s-key": args.s2sKey } : {}),
-    },
-    body: JSON.stringify({
-      sourceConversationId: args.sourceConversationId,
-      targetConversationId: args.targetConversationId,
-      branchMode: args.branchMode,
-    }),
-  });
-  const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; targetExisted?: boolean };
-  if (!res.ok || !body.success) {
-    const errResult: { success: boolean; error?: string } = {
-      success: false,
-      error: body.error ?? `clone-session HTTP ${res.status}`,
-    };
-    return errResult;
-  }
-  return { success: true, ...(body.targetExisted ? { targetExisted: true } : {}) };
-}
-
-/**
- * Convenience: clone-session against the platform's INTERNAL_URL (default
- * caller in this codebase). Wraps `cloneSessionViaProxy` so callers don't
- * have to thread CONFIG through. Exists purely as a default-args shim.
+ * Copy the runtime session for a new branch. Returns success; callers are
+ * expected to mark the pre-created assistant placeholder as "failed" and
+ * short-circuit the run dispatch on failure.
  */
 export function cloneBranchSession(args: {
   sourceConversationId: string;
   targetConversationId: string;
   branchMode: BranchMode;
+  encryptionTransferToken?: string | undefined;
 }): Promise<{ success: boolean; error?: string; targetExisted?: boolean }> {
-  return cloneSessionViaProxy({
-    ...args,
-    internalUrl: CONFIG.internalUrl,
-    ...(CONFIG.xyneClawS2sKey ? { s2sKey: CONFIG.xyneClawS2sKey } : {}),
-  });
+  return cloneSession(args);
 }

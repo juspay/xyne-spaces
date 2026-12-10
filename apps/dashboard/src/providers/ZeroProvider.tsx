@@ -41,6 +41,7 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
     installSyncDecryption(
       () => (encryptionConfig?.clientEncryptionEnabled ? keyring : 'disabled'),
       () => encryptionConfig?.encryptedFields ?? {},
+      () => (encryptionConfig?.apiClientEncryptionEnabled ? keyring : 'disabled'),
     );
   }, [encryptionConfig, keyring]);
 

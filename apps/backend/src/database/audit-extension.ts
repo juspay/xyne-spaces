@@ -317,7 +317,8 @@ async function emitPrismaAudit(
   if (groups.length === 0) return;
 
   const tenantCtx = getContextOrNull();
-  const actorUserId = tenantCtx?.actor === 'user' ? tenantCtx.userId : null;
+  // A workspace-scope context records the user it acts for; synthetic service actors record none.
+  const actorUserId = tenantCtx?.actor === 'user' ? tenantCtx.userId : (tenantCtx?.auditUserId ?? null);
   const workspaceId = tenantCtx?.workspaceId ?? firstWorkspaceId(writes);
   if (!workspaceId) return;
 

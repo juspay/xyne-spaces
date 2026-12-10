@@ -6,7 +6,8 @@
  */
 
 import { Request, Response } from 'express';
-import { api, MessageType } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import {
   executionOrchestrator,
@@ -238,6 +239,10 @@ function formatEventForSSE(event: BotEvent): Record<string, unknown> {
         toolName: event.toolName,
         messageId: event.messageId,
       };
+
+    case 'sealed_content':
+      // The reply is stored sealed; the client gets the message through Zero, never its text here.
+      return { type: 'sealed_content', messageId: event.messageId };
 
     case 'message_created':
       return {

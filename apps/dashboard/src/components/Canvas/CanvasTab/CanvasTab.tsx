@@ -51,6 +51,7 @@ import { queries } from '../../../zero/queries';
 import { ReadonlyJSONObject } from '@rocicorp/zero';
 import { PresentToolbar } from 'blocknote-layout-extensions';
 import { mutators } from '../../../zero/mutators';
+import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useChannel } from '../../../hooks/useChannels';
 import { useIsDmReadOnly } from '../../../hooks/useIsDmReadOnly';
@@ -1022,16 +1023,10 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
               onSelect={handleSelectCanvas}
               currentUserId={user?.id}
               onDelete={id => {
-                const deleteCanvas = (): void => {
-                  try {
-                    z.mutate(mutators.canvas.delete({ id }));
-                  } catch {
-                    toast.error('Error', {
-                      description: 'Failed to delete canvas',
-                    });
-                  }
-                };
-                void deleteCanvas();
+                void surfaceMutationError(
+                  z.mutate(mutators.canvas.delete({ id })),
+                  'Failed to delete canvas. Please try again.',
+                );
               }}
               activeFilter={activeFilter}
               onFilterChange={setActiveFilter}

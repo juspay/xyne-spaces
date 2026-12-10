@@ -199,7 +199,8 @@ const JSON_END = "SLIDE_JSON_END";
 export const CREATE_PPT_CONFIG_SCHEMA = {
   // Provider/key/base-url for slide-JSON generation are no longer configured
   // here — the tool inherits the agent's resolved provider via
-  // ToolExecutionContext.providerConfig (set by xyne-claw's run dispatcher).
+  // ToolExecutionContext.providerConfig (set by xyne-claw: the platform model, through
+  // the data plane in a run).
   // Only the LiteLLM fallback (used when the run has no BYO provider) and an
   // optional model override for that fallback remain.
   LITELLM_URL: {
@@ -257,6 +258,8 @@ function resolveLlmConfig(context: ToolExecutionContext | undefined): LlmConfig 
       return { endpoint: base, apiKey: pc.apiKey, model: pc.model, api: "anthropic-messages", authType };
     }
     let base = (pc.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
+    // A full endpoint (claw's run endpoint through the data plane) is used as is.
+    if (base.endsWith("/chat/completions")) return { endpoint: base, apiKey: pc.apiKey, model: pc.model, api: "openai-completions", authType };
     if (!/\/v\d+$/.test(base)) base = `${base}/v1`;
     return { endpoint: `${base}/chat/completions`, apiKey: pc.apiKey, model: pc.model, api: "openai-completions", authType };
   }

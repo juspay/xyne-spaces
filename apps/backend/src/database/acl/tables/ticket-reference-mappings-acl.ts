@@ -1,12 +1,13 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext, writableTicketWhere } from './channel-access-helper'
+import type { Db } from '@/database/db';
 
 export class TicketReferenceMappingsACL extends BaseQueryACL<
   Prisma.TicketReferenceMappingWhereInput,
   Prisma.TicketReferenceMappingUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 
@@ -29,64 +30,16 @@ export class TicketReferenceMappingsACL extends BaseQueryACL<
   }
 
   async getMutateWhere(): Promise<Prisma.TicketReferenceMappingWhereInput> {
-    const workspaceId = this.ctx.workspaceId
     return {
-      workspaceId,
-      sourceTicket: {
-        workspaceId,
-        OR: [
-          {
-            channel: {
-              visibility: 'PRIVATE',
-              participants: { some: { userId: this.ctx.userId } },
-            },
-          },
-          {
-            channel: {
-              visibility: 'PUBLIC',
-              project: {
-                channels: {
-                  some: {
-                    visibility: 'PUBLIC',
-                    participants: { some: { userId: this.ctx.userId } },
-                  },
-                },
-              },
-            },
-          },
-        ],
-      },
+      workspaceId: this.ctx.workspaceId,
+      sourceTicket: await writableTicketWhere(this.prisma, this.ctx),
     }
   }
 
   async canCreate(data: Prisma.TicketReferenceMappingUncheckedCreateInput): Promise<boolean> {
     if (data.workspaceId !== this.ctx.workspaceId) return false
     const ticket = await this.prisma.ticket.findFirst({
-      where: {
-        id: data.sourceTicketId,
-        workspaceId: this.ctx.workspaceId,
-        OR: [
-          {
-            channel: {
-              visibility: 'PRIVATE',
-              participants: { some: { userId: this.ctx.userId } },
-            },
-          },
-          {
-            channel: {
-              visibility: 'PUBLIC',
-              project: {
-                channels: {
-                  some: {
-                    visibility: 'PUBLIC',
-                    participants: { some: { userId: this.ctx.userId } },
-                  },
-                },
-              },
-            },
-          },
-        ],
-      },
+      where: { AND: [{ id: data.sourceTicketId }, await writableTicketWhere(this.prisma, this.ctx)] },
       select: { id: true },
     })
     return ticket !== null

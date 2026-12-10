@@ -3,9 +3,7 @@ import { asyncHandler, ok, unauthorized } from "../lib/http.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { fetchAccessibleKb } from "../lib/spaces-kb.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
-import { createLogger } from "../logger.js";
 
-const log = createLogger("knowledge-base");
 const router = Router();
 
 /**
@@ -38,6 +36,7 @@ router.get("/tree", asyncHandler(async (req: Request, res: Response) => {
     ...(scopeType ? { scopeType } : {}),
     ...(scopeId ? { scopeId } : {}),
     ...(requestWorkspaceHint(req) ? { workspaceHint: requestWorkspaceHint(req) } : {}),
+    access: { cookie: req.headers.cookie },
   });
   if (tree === null) {
     // No active spaces session — the picker should ask the user to log in

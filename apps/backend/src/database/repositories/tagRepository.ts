@@ -3,8 +3,9 @@ import { Prisma, Tag, TagsConfig } from '@prisma/client';
 import { TagMethod } from '@xyne/shared';
 import { logger } from '../../utils/logger';
 import { queryConversationIdsByEmailTags } from '@/bypassAcl/tagRawServices';
+import type { DbTx } from '@/database/db';
 
-export type TxClient = Prisma.TransactionClient;
+export type TxClient = DbTx;
 
 export interface MirrorTagRow {
   tagCategory: string;

@@ -1,11 +1,12 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
+import type { Db } from '@/database/db';
 
 export class ChannelUserStatusACL extends BaseQueryACL<
   Prisma.ChannelUserStatusWhereInput,
   Prisma.ChannelUserStatusUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 
@@ -21,6 +22,10 @@ export class ChannelUserStatusACL extends BaseQueryACL<
       OR: [
         { userId: this.ctx.userId },
         { channel: { participants: { some: { userId: this.ctx.userId, role: 'ADMIN' } } } },
+        // A workspace admin manages the workspace's guests in any of its channels.
+        ...(this.ctx.role === 'ADMIN' || this.ctx.role === 'OWNER'
+          ? [{ user: { role: 'GUEST', workspaceId: this.ctx.workspaceId } }]
+          : []),
       ],
     }
   }

@@ -1,5 +1,4 @@
 import { PassThrough } from 'stream';
-import { randomUUID } from 'node:crypto';
 import readline from 'readline';
 import fetch from 'node-fetch';
 import { WebClient, LogLevel } from '@slack/web-api';
@@ -9,6 +8,7 @@ import { config } from '@/config/env';
 import { decrypt } from '@/services/encryptionService';
 import { getStorageService } from '@/services/storage';
 import { createRedisClient } from '@/services/redisFactory';
+import { withWaitingLock } from '@/utils/waitingLock';
 import { loadSlackConversation } from '@/bypassAcl/migrationServices';
 import { UserRepository } from '@/database/repositories/users';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
@@ -161,27 +161,9 @@ export class SlackMigrationEngine {
   // Storage-keys already uploaded per job (listed once) so a resume skips re-fetching them from Slack.
   private readonly uploadedFiles = new Map<string, Promise<Set<string>>>();
 
-  // Serialize writes per target channel so two jobs ingesting the same group DM don't race past dedup. TTL avoids
-  // deadlock on a crashed holder; refreshed while held so a long ingest keeps it.
+  // Serialize writes per target channel so two jobs ingesting the same group DM don't race past dedup.
   private async withChannelLock<T>(workspaceId: string, scope: string, fn: () => Promise<T>): Promise<T> {
-    const key = `slackmig:inglock:${workspaceId}:${scope}`;
-    const token = randomUUID();
-    const TTL_MS = 60_000, RETRY_MS = 200, MAX_WAIT_MS = 15 * 60_000;
-    const deadline = Date.now() + MAX_WAIT_MS;
-    while ((await this.lockRedis.set(key, token, 'PX', TTL_MS, 'NX')) === null) {
-      if (Date.now() > deadline) throw new Error(`ingest lock timeout: ${key}`);
-      await sleep(RETRY_MS);
-    }
-    const KEEP = "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('pexpire',KEYS[1],ARGV[2]) else return 0 end";
-    const DROP = "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end";
-    const refresh = setInterval(() => void this.lockRedis.eval(KEEP, 1, key, token, String(TTL_MS)).catch(() => undefined), TTL_MS / 2);
-    refresh.unref?.();
-    try {
-      return await fn();
-    } finally {
-      clearInterval(refresh);
-      await this.lockRedis.eval(DROP, 1, key, token).catch(() => undefined);
-    }
+    return withWaitingLock(this.lockRedis, `slackmig:inglock:${workspaceId}:${scope}`, fn);
   }
 
   async getOfflineReference(migrationId: string, gcsPrefix: string): Promise<SlackOfflineReference> {

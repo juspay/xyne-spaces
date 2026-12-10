@@ -3,6 +3,7 @@ export * from './callMetrics';
 export * from './zeroMetrics';
 export * from './httpMetrics';
 export * from './dbMetrics';
+export * from './aclMetrics';
 export * from './notificationMetrics';
 export * from './aiMetrics';
 export * from './nudgeMetrics';

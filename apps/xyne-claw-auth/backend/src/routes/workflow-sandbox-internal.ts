@@ -6,8 +6,8 @@
  * `/internal/workflow-sandbox/run`, which runs it in a fresh sandbox and returns stdout/stderr and
  * output files.
  *
- * Mounted under `requireInternalS2S`: the caller is the Spaces backend (INTERNAL_S2S_KEY). The
- * onward hop uses the runtime's own S2S key (XYNE_CLAW_S2S_KEY), same as the other proxies here.
+ * Mounted under `requireSpacesService`: the caller is the Spaces backend (its service assertion).
+ * The onward hop to the runtime is signed with claw-auth's own key, same as the other proxies here.
  */
 
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -15,6 +15,8 @@ import { parseWorkflowSandboxRunRequest, WorkflowSandboxRequestError } from "xyn
 import { CONFIG } from "../config.js";
 import { streamDispatcher } from "../lib/consume-claw-stream.js";
 import { createLogger } from "../logger.js";
+import { serviceAuthHeaders } from "../lib/service-assertion.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const log = createLogger("workflow-sandbox");
 
@@ -56,11 +58,12 @@ workflowSandboxInternalRouter.post("/run", exactPathOnly, async (req: Request, r
   }
 
   try {
-    const clawRes = await fetch(`${CONFIG.xyneClawUrl}/internal/workflow-sandbox/run`, {
+    const clawUrl = `${CONFIG.xyneClawUrl}/internal/workflow-sandbox/run`;
+    const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
+        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
       },
       body: JSON.stringify(req.body),
       signal: AbortSignal.timeout(timeoutMs + OVERHEAD_MS),

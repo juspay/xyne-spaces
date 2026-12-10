@@ -1,4 +1,5 @@
-import { api, ChannelRole } from '@xyne/shared';
+import { ChannelRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';

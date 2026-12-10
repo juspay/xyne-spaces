@@ -1,9 +1,7 @@
-import { Prisma, Conversation, Email, ExternalSource } from '@prisma/client';
-import {
-  EmailType,
-  ActivityType,
-  ChannelType,
-} from '@xyne/shared';
+import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
+import { Prisma, Email, ExternalSource } from '@prisma/client';
+import { EmailType, ActivityType, ChannelType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { randomUUID } from 'crypto';
 import { DatabaseClient } from '@/database/client';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
@@ -18,6 +16,12 @@ import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { AppEventType, BaseAppEvent, DeskReplyEventPayload, DeskReplyAttachment } from '@/apps/types';
 import { logger } from '@/utils/logger';
 import { sendAppReplyTx } from '@/bypassAcl/transactions/appDeskService';
+import type { DbConversation } from '@/database/db';
+import { readFacts } from '@/database/readFacts';
+
+/** A name for an attachment whose filename is sealed: its id, and its extension when it has one. */
+const genericAttachmentName = (id: string, extension: string | null | undefined): string =>
+  extension ? `attachment-${id}.${extension}` : `attachment-${id}`;
 
 const TAG = '[AppDeskService]';
 
@@ -90,8 +94,16 @@ export class AppDeskService {
           select: { id: true, originalFilename: true, url: true, mimetype: true, size: true },
         })
       : [];
-    const attachments: DeskReplyAttachment[] = stagedAttachments.map(a => ({
-      name: a.originalFilename,
+    // The filename is sealed, and the webhook body is signed here over its text, so the app gets a
+    // generic name keeping the extension (a fact) instead of the original.
+    const filenameFacts = await readFacts(
+      'MessageAttachment',
+      stagedAttachments,
+      { originalFilename: { fileExtension: derive.fileExtension } },
+      conversation.workspaceId,
+    );
+    const attachments: DeskReplyAttachment[] = stagedAttachments.map((a, index) => ({
+      name: genericAttachmentName(a.id, filenameFacts[index]?.originalFilename?.fileExtension),
       url: a.url,
       mimeType: a.mimetype,
       ...(a.size != null && { size: a.size }),
@@ -142,10 +154,9 @@ export class AppDeskService {
       ? await sendWebhookNotification(installedApp.webhookUrl!, event, decrypt(signingSecret!))
       : null;
 
-    const ackExternalId =
-      ack?.body && typeof ack.body === 'object' && typeof (ack.body as { externalId?: unknown }).externalId === 'string'
-        ? (ack.body as { externalId: string }).externalId
-        : externalMessageId;
+    // The app's id for the message, as a fact: its ack comes back encrypted through the gateway.
+    const ackFacts = ack ? await gatewayAnswerFacts('appWebhookAck', ack, conversation.workspaceId) : {};
+    const ackExternalId = ackFacts.externalId?.externalId ?? externalMessageId;
 
     // Stored form of the app's id. The webhook payload above carries the bare id —
     // that is the wire contract — while storage namespaces it by source, identically
@@ -211,7 +222,7 @@ export class AppDeskService {
   }
 
   private async resolveConversationAppSource(
-    conversation: Conversation,
+    conversation: DbConversation,
     emails: Email[],
   ): Promise<ExternalSource> {
     const channelSources = await this.externalSourceRepo.listChannelAppSources(conversation.channelId);

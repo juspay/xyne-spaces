@@ -9,6 +9,7 @@ import { TextField } from "./ui/TextField";
 import { useAuth } from "../../hooks/useAuth";
 import { LinkNumberPanel } from "./LinkNumberPanel";
 import { MessagingChannelsCard } from "./MessagingChannelsCard";
+import { DevicesCard } from "./DevicesCard";
 import {
   listProviderCredentials,
   upsertProviderCredential,
@@ -156,6 +157,8 @@ export function SettingsPageV3() {
           )}
 
           {auth.status === "authenticated" && <MessagingChannelsCard userId={auth.user.id} scope="user" />}
+
+          {auth.status === "authenticated" && <DevicesCard userId={auth.user.id} />}
 
           <AdvancedSettingsSection />
         </div>
