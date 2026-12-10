@@ -210,7 +210,7 @@ Thumbs.db
 # Electron builds
 apps/electron/release/
 apps/electron/dist/
-apps/electron/ui-active/
+apps/electron/build.prod.json
 
 # App Specific
 apps/xyne-spaces/.yarn/*

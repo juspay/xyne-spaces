@@ -1,13 +1,14 @@
 import { createECDH, createHash, type ECDH } from 'crypto';
-import { app, safeStorage } from 'electron';
+import { safeStorage } from 'electron';
 import { existsSync, promises as fs } from 'fs';
 import path from 'path';
 import log from 'electron-log/main';
+import { onOrgDeactivating, orgDataPath } from '../org/org-context';
 import { isBrokenKey, isUnsupported } from './helper-process';
 import { createEnclaveKey, enclaveAgree, hasSecureEnclave } from './secure-enclave';
 import {
-  DEVICE_KEY_NAME,
   deleteWindowsKey,
+  deviceKeyName,
   hasTpm,
   scopedKeyName,
   windowsAgree,
@@ -79,13 +80,13 @@ const SCOPED_DIR = 'transit-keys';
 const ENCLAVE_FILE = 'transit-key.bin';
 
 // Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
-const DEVICE_SLOT: KeySlot = {
+const deviceSlot = (): KeySlot => ({
   label: 'the device key',
   enclaveFile: ENCLAVE_FILE,
   keyringFile: 'transit-key-software.bin',
-  windowsKeyName: DEVICE_KEY_NAME,
+  windowsKeyName: deviceKeyName(),
   windowsRecord: () => null,
-};
+});
 
 const TRANSIT_KEY_SCOPE = /^[A-Za-z0-9_-]{1,48}$/;
 
@@ -147,7 +148,8 @@ function unavailable(storage: TransitKeyStorage | 'unknown', error: unknown): Er
   return new TransitKeyUnavailable(storage, reason);
 }
 
-const userDataPath = (fileName: string): string => path.join(app.getPath('userData'), fileName);
+// Each organization keeps its own keys, in its own data directory.
+const userDataPath = (fileName: string): string => orgDataPath(fileName);
 
 /** A 65-byte uncompressed P-256 point, as the encryption service publishes its keys. */
 export function isP256Point(value: unknown): value is Uint8Array {
@@ -434,7 +436,7 @@ function openBackend(slot: KeySlot): Promise<TransitKeyBackend> {
 
 // Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
 function getBackend(): Promise<TransitKeyBackend> {
-  backend ??= openBackend(DEVICE_SLOT).catch((error: unknown) => {
+  backend ??= openBackend(deviceSlot()).catch((error: unknown) => {
     // A failure is not kept, so the next call (from any window) tries the same store again.
     backend = null;
     throw error;
@@ -538,6 +540,15 @@ async function deleteScopedKeys(): Promise<void> {
  * Deletes every scope's key and forgets them. Calls already running finish first (on the keys
  * they had); calls made meanwhile wait, then open new keys. The device key is kept.
  */
+// Keys opened for one organization are let go before another's are opened; calls still
+// running finish against the keys they started with.
+onOrgDeactivating(async () => {
+  while (clearing) await clearing.catch(() => undefined);
+  await Promise.allSettled([...scopedCalls, ...(backend ? [backend] : [])]);
+  scopedBackends.clear();
+  backend = null;
+});
+
 export function clearScopedTransitKeys(): Promise<void> {
   clearing ??= (async () => {
     scopedBackends.clear();

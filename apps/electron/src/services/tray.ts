@@ -3,6 +3,8 @@ import path from 'path';
 import Store from 'electron-store';
 import log from 'electron-log/main';
 import { getMainWindow, createMainWindow, setWindowReferences } from '../window/manager';
+import { activeOrg } from '../org/active-org';
+import { showOrgPicker } from '../org/picker-window';
 import {
   focusMainWindow,
   getRecordingSnapshot,
@@ -41,6 +43,10 @@ function formatLabel(snapshot: RecordingSnapshot): string {
 }
 
 async function openXyne(): Promise<void> {
+  if (!activeOrg()) {
+    showOrgPicker();
+    return;
+  }
   const existing = getMainWindow();
   if (!existing || existing.isDestroyed()) {
     await createMainWindow();

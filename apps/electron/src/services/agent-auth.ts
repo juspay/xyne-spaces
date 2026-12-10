@@ -1,6 +1,7 @@
 import { createServer, IncomingMessage, ServerResponse } from 'http';
 import { randomBytes } from 'crypto';
-import { dialog, BrowserWindow, session, net, app } from 'electron';
+import { dialog, BrowserWindow, net, app } from 'electron';
+import { orgSession } from '../org/org-context';
 import log from 'electron-log/main';
 import { config } from '../app/config';
 import { Logger } from './logger/Logger';
@@ -118,6 +119,14 @@ class AgentAuthService {
         resolve(this.port);
       });
     });
+  }
+
+  /**
+   * Ends every agent's session: an authorization is for the organization it was given in.
+   */
+  clearSessions(): void {
+    this.sessions.clear();
+    this.denyCooldowns.clear();
   }
 
   /**
@@ -658,7 +667,7 @@ class AgentAuthService {
     }
 
     try {
-      const cookies = await session.defaultSession.cookies.get({});
+      const cookies = await orgSession().cookies.get({});
       const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
 
       const backendUrl = `${config.BACKEND_URL}/api/memory/search`;
@@ -707,7 +716,7 @@ class AgentAuthService {
     log.info(`[AgentAuth] Buffering session ${body?.sessionId}`);
 
     try {
-      const cookies = await session.defaultSession.cookies.get({});
+      const cookies = await orgSession().cookies.get({});
       const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
 
       const backendUrl = `${config.BACKEND_URL}/api/memory/turn`;
@@ -752,7 +761,7 @@ class AgentAuthService {
     log.info(`[AgentAuth] Session history request: sessionId=${sessionId}`);
 
     try {
-      const cookies = await session.defaultSession.cookies.get({});
+      const cookies = await orgSession().cookies.get({});
       const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
 
       const backendUrl = `${config.BACKEND_URL}/api/memory/sessionHistory?sessionId=${encodeURIComponent(sessionId)}`;
@@ -806,7 +815,7 @@ class AgentAuthService {
     log.info(`[AgentAuth] Memory update request: docId=${docId}`);
 
     try {
-      const cookies = await session.defaultSession.cookies.get({});
+      const cookies = await orgSession().cookies.get({});
       const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
 
       const backendUrl = `${config.BACKEND_URL}/api/memory/${encodeURIComponent(docId)}`;
@@ -861,7 +870,7 @@ class AgentAuthService {
     log.info(`[AgentAuth] replaceSession request: sessionId=${body.sessionId} docs=${body.docs.length}`);
 
     try {
-      const cookies = await session.defaultSession.cookies.get({});
+      const cookies = await orgSession().cookies.get({});
       const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
 
       const backendUrl = `${config.BACKEND_URL}/api/memory/replaceSession`;
@@ -1403,7 +1412,7 @@ class AgentAuthService {
    * calls; the backend accepts the JWT only as that cookie.
    */
   private async getUserAuthCookie(): Promise<string | null> {
-    const cookies = await session.defaultSession.cookies.get({});
+    const cookies = await orgSession().cookies.get({});
     const readCookie = (name: string): string | undefined =>
       cookies.find((cookie) => cookie.name === name)?.value;
 

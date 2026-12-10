@@ -1,4 +1,5 @@
-import Store from 'electron-store';
+import type Store from 'electron-store';
+import { orgStore } from '../org/org-context';
 
 export interface BrowserSettings {
   popups: boolean;
@@ -11,10 +12,8 @@ const defaultSettings: BrowserSettings = {
 };
 
 class BrowserSettingsService {
-  private store: Store;
-
-  constructor() {
-    this.store = new Store();
+  private get store(): Store {
+    return orgStore();
   }
 
   getSettings(): BrowserSettings {

@@ -1,27 +1,35 @@
-import { app } from 'electron';
 import { X509Certificate } from 'crypto';
-import * as fs from 'fs';
-import * as path from 'path';
-import { config } from '../app/config';
+import { activeOrg } from '../org/active-org';
 
 /**
- * The CA that issues this build's device client certificates, bundled under certs/.
+ * The CA that issues the organization's device client certificates, from its config.
  * The device identity is the keychain certificate, with its private key, that this CA
  * issued; its subject belongs to the enrollment server and is not used for lookup.
  */
-export function deviceCaPath(): string {
-    const name = config.USER_DATA_SUFFIX === '-sandbox' ? 'ca.sbx.cert' : 'ca.cert';
-    return path.join(app.getAppPath(), 'certs', name);
+export function deviceCaPem(): string {
+    return activeOrg()?.config.deviceCaPem ?? '';
 }
 
-let deviceCaName: string | null = null;
+let probedCaName: string | null = null;
+
+/**
+ * Runs a keychain query against the named CA instead of the organization's: how the app
+ * looks for an identity issued for an organization it is not working in.
+ */
+export async function withDeviceCaName<T>(commonName: string, run: () => Promise<T>): Promise<T> {
+    probedCaName = commonName;
+    try {
+        return await run();
+    } finally {
+        probedCaName = null;
+    }
+}
 
 export function deviceCaCommonName(): string {
-    if (deviceCaName === null) {
-        const pem = fs.readFileSync(deviceCaPath(), 'utf8');
-        deviceCaName = commonNameOf(new X509Certificate(pem).subject);
-    }
-    return deviceCaName;
+    if (probedCaName !== null) return probedCaName;
+    const pem = deviceCaPem();
+    if (!pem) throw new Error('The organization has no device CA');
+    return commonNameOf(new X509Certificate(pem).subject);
 }
 
 // X509Certificate.subject and .issuer are newline-separated "KEY=value" lines.

@@ -1,9 +1,14 @@
-import { BrowserWindow, screen, ipcMain, session, shell } from "electron";
+import { BrowserWindow, screen, ipcMain, shell } from "electron";
+import { activeOrg } from "../org/active-org";
+import {
+  onOrgDeactivating,
+  onOrgStarted,
+  orgSession,
+} from "../org/org-context";
 import path from "path";
 import Store from "electron-store";
 import log from "electron-log/main";
 import { config } from "../app/config";
-import { getBundledUIUrl } from "./custom-protocol";
 import { getMainWindow } from "../window/manager";
 
 const clawStore = new Store({ name: "claw-overlay" });
@@ -392,6 +397,7 @@ function createClawOverlay(): BrowserWindow {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, "..", "preload.js"),
+      session: orgSession(),
 
       backgroundThrottling: false,
     },
@@ -407,9 +413,7 @@ function createClawOverlay(): BrowserWindow {
     MIN_PANEL_HEIGHT + SHADOW_GUTTER,
   );
 
-  const targetUrl = config.useBundledUI
-    ? `${getBundledUIUrl()}newWindow/claw`
-    : new URL("/newWindow/claw", config.FRONTEND_URL).toString();
+  const targetUrl = new URL("/newWindow/claw", config.FRONTEND_URL).toString();
   void clawWindow.loadURL(targetUrl);
 
   clawWindow.webContents.on("dom-ready", () => {
@@ -601,7 +605,7 @@ const AUTH_COOKIE_NAME = "xs";
 let authGateInitialized = false;
 
 async function isUserAuthenticated(): Promise<boolean> {
-  const cookies = await session.defaultSession.cookies.get({});
+  const cookies = await orgSession().cookies.get({});
   return cookies.some((c) => c.name === AUTH_COOKIE_NAME && !!c.value);
 }
 
@@ -614,11 +618,25 @@ export function initClawOverlayAuthGate(): void {
     setClawOverlayEnabled(!!enabled),
   );
 
-  if (isClawOverlayEnabled()) void showClawOverlay();
+  onOrgStarted(() => {
+    watchAuthCookie();
+    if (isClawOverlayEnabled()) void showClawOverlay();
+  });
+  onOrgDeactivating(destroyClawOverlay);
+}
 
-  session.defaultSession.cookies.on(
+const watchedOrgs = new Set<string>();
+
+// The overlay follows the sign-in of the organization in use, on that organization's session.
+function watchAuthCookie(): void {
+  const orgId = activeOrg()?.config.id;
+  if (!orgId || watchedOrgs.has(orgId)) return;
+  watchedOrgs.add(orgId);
+
+  orgSession().cookies.on(
     "changed",
     (_event, cookie, _cause, removed) => {
+      if (activeOrg()?.config.id !== orgId) return;
       if (cookie.name !== AUTH_COOKIE_NAME) return;
       if (!removed && cookie.value) {
         if (isClawOverlayEnabled()) void showClawOverlay();

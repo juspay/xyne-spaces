@@ -1,4 +1,9 @@
-import { app, net, session, BrowserWindow, IncomingMessage } from 'electron';
+import { app, dialog, net, BrowserWindow, IncomingMessage } from 'electron';
+import { activeOrg } from '../org/active-org';
+import { orgSession } from '../org/org-context';
+import { orgForHost, switchOrganization } from '../org/org-manager';
+import { showOrgPicker } from '../org/picker-window';
+import { takeLinkHost } from '../utils/linkHost';
 import path from 'path';
 import { config } from '../app/config';
 import { setCookiesFromHeaders } from './cookies';
@@ -40,6 +45,43 @@ function isAllowedDeepLinkRoute(pathStr: string): boolean {
 
 function isSafeDeepLinkPath(pathStr: string): boolean {
   return isSafeInAppPath(pathStr) && isAllowedDeepLinkRoute(pathStr);
+}
+
+/**
+ * Brings the organization a link belongs to into use. A link is externally triggerable, so
+ * leaving the organization in use is the reader's decision. Returns false when the link is not
+ * to be followed.
+ */
+async function enterLinkOrganization(host: string): Promise<boolean> {
+  const org = orgForHost(host);
+  if (!org) {
+    log.info('[DeepLinks] Link is for an organization this app has not opened:', host);
+    showOrgPicker();
+    return false;
+  }
+  const current = activeOrg()?.config;
+  if (!current || current.id === org.id) return true;
+
+  const options: Electron.MessageBoxOptions = {
+    type: 'question',
+    buttons: ['Cancel', 'Switch'],
+    defaultId: 1,
+    cancelId: 0,
+    noLink: true,
+    title: 'Switch organization',
+    message: `This link opens in ${org.name}.`,
+    detail: `Switching closes ${current.name}.`,
+  };
+  const { response } = await (mainWindow && !mainWindow.isDestroyed()
+    ? dialog.showMessageBox(mainWindow, options)
+    : dialog.showMessageBox(options));
+  if (response !== 1) return false;
+  try {
+    return await switchOrganization(org.id);
+  } catch (error) {
+    log.error('[DeepLinks] Could not switch organization for a link:', error);
+    return false;
+  }
 }
 
 /** Parse JSON body from an Electron IncomingMessage stream */
@@ -126,11 +168,14 @@ export function setupDeepLinks(createWindowFn: () => void): boolean {
 /**
  * Handles incoming deep links
  */
-async function handleDeepLink(url: string): Promise<void> {
-  log.info('Handling deep link URL:', url);
+async function handleDeepLink(rawUrl: string): Promise<void> {
+  log.info('Handling deep link URL:', rawUrl);
 
   // Ensure app is ready and services (like mTLS) are initialized
   await app.whenReady();
+
+  const { url, host } = takeLinkHost(rawUrl);
+  if (host && !(await enterLinkOrganization(host))) return;
 
   const INVITATION_ID_BYTE_SIZE = 16;
 
@@ -222,11 +267,11 @@ async function handleDeepLink(url: string): Promise<void> {
         });
 
         try {
-          await session.defaultSession.cookies.set(cookie);
+          await orgSession().cookies.set(cookie);
           log.info('[DeepLinks] Set pending_invitation_id cookie successfully:', cookie);
           
           // Verify the cookie was set
-          const cookies = await session.defaultSession.cookies.get({
+          const cookies = await orgSession().cookies.get({
             url: config.BACKEND_URL,
             name: 'pending_invitation_id'
           });
@@ -326,7 +371,7 @@ function exchangeAuthCode(code: string, state: string, invitationId: string | nu
       const request = net.request({
         method: 'POST',
         url: url,
-        session: session.defaultSession,
+        session: orgSession(),
       });
 
       request.setHeader('Content-Type', 'application/json');
@@ -437,7 +482,7 @@ function exchangeMTLSAuthCode(code: string, state: string, invitationId: string 
     const request = net.request({
       method: 'POST',
       url: `${config.MTLS_BACKEND_URL}/api/auth/exchange-electron`,
-      session: session.defaultSession,
+      session: orgSession(),
     });
 
     request.setHeader('Content-Type', 'application/json');

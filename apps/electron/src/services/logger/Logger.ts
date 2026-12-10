@@ -15,6 +15,7 @@ import si from 'systeminformation';
 import { config } from '../../app/config';
 import type { ElectronEventType } from './electron-events';
 import Store from 'electron-store';
+import { onOrgActivated, onOrgDeactivating, orgStore } from '../../org/org-context';
 
 const MAX_LIBRARY_STACK_FRAMES = 3;
 
@@ -120,7 +121,7 @@ class LoggerService {
   // private maxBatchSize: number = 20;
   private maxRetries: number = 3;
   private flushTimer: NodeJS.Timeout | null = null;
-  private loggerUrl: string;
+  private postEnrollment: boolean = false;
   private isEnabled: boolean = true;
   private store: Store;
   private consecutiveFailures: number = 0;
@@ -131,24 +132,40 @@ class LoggerService {
   constructor() {
     this.store = new Store();
     this.clientSessionId = this.getOrCreateClientSessionId();
-    this.emailId = (this.store.get('userEmail') as string | undefined) ?? null;
     this.preProdEnabled = this.store.get(config.preProdKey) === true;
     this.electronVersion = app.getVersion();
     this.platformName = 
       os.platform() === 'win32' ? 'windows' : 
       os.platform() === 'darwin' ? 'macos' : 
       os.platform();
-    // Use a non-mTLS endpoint for pre-enrollment logs
-    this.loggerUrl = `${config.UNPROTECTED_URL}/godel/events`;
     void this.loadSerialNumber();
     this.startBackgroundFlush();
+    onOrgActivated(() => {
+      this.emailId = (orgStore().get('userEmail') as string | undefined) ?? null;
+    });
+    // What was logged in one organization goes to that organization only.
+    onOrgDeactivating(() => {
+      this.flushLogs();
+      this.logs = [];
+      this.postEnrollment = false;
+      this.emailId = null;
+    });
+  }
+
+  /**
+   * Where logs go: a non-mTLS endpoint before enrollment, the backend after. Empty until an
+   * organization is in use.
+   */
+  private get loggerUrl(): string {
+    const base = this.postEnrollment ? config.BACKEND_URL : config.UNPROTECTED_URL;
+    return base ? `${base}/godel/events` : '';
   }
 
   /**
    * Switch to post-enrollment (mTLS protected) endpoint
    */
   enablePostEnrollmentLogging(): void {
-    this.loggerUrl = `${config.BACKEND_URL}/godel/events`;
+    this.postEnrollment = true;
     log.info('[EnrollmentLogger] Switched to post-enrollment endpoint:', this.loggerUrl);
   }
 
@@ -173,7 +190,7 @@ class LoggerService {
    */
   setEmailId(email: string): void {
     this.emailId = email;
-    this.store.set('userEmail', email);
+    orgStore().set('userEmail', email);
   }
 
   /**
@@ -314,7 +331,8 @@ class LoggerService {
    * Flush logs to backend
    */
   flushLogs(): void {
-    if (this.flushInProgress || this.logs.length === 0) {
+    const url = this.loggerUrl;
+    if (this.flushInProgress || this.logs.length === 0 || !url) {
       return;
     }
 
@@ -322,7 +340,7 @@ class LoggerService {
     const logsToPush = [...this.logs];
     this.logs = [];
 
-    this.sendLogsWithRetry(logsToPush)
+    this.sendLogsWithRetry(logsToPush, url)
       .then(() => {
         this.consecutiveFailures = 0;
       })
@@ -344,12 +362,12 @@ class LoggerService {
   /**
    * Send logs with retry logic
    */
-  private async sendLogsWithRetry(logs: LogEntry[]): Promise<void> {
+  private async sendLogsWithRetry(logs: LogEntry[], url: string): Promise<void> {
     let lastError: unknown = null;
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       try {
-        await this.sendLogs(logs);
+        await this.sendLogs(logs, url);
         return;
       } catch (error) {
         lastError = error;
@@ -368,8 +386,8 @@ class LoggerService {
   /**
    * Send logs to backend
   */
- private async sendLogs(logs: LogEntry[]): Promise<void> {
-    const response = await net.fetch(this.loggerUrl, {
+ private async sendLogs(logs: LogEntry[], url: string): Promise<void> {
+    const response = await net.fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -381,7 +399,7 @@ class LoggerService {
       const text = await response.text();
       throw new Error(`HTTP ${response.status}: ${text}`);
     }
-    log.info(`[Logger] sent logs to backend url: ${this.loggerUrl}`);
+    log.info(`[Logger] sent logs to backend url: ${url}`);
   }
 
   /**

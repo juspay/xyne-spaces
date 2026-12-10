@@ -1,4 +1,6 @@
+import { createHash } from 'crypto';
 import { config } from '../app/config';
+import { activeOrg } from '../org/active-org';
 import { availableField, base64Field, runHelper } from './helper-process';
 
 /**
@@ -10,18 +12,30 @@ import { availableField, base64Field, runHelper } from './helper-process';
 const HELPER = 'transit-key.exe';
 
 /**
- * Keys are named per app flavor (XyneTransitKey, XyneTransitKey-dev, XyneTransitKey-sandbox), as
- * on macOS where each flavor keeps its own Enclave handles in its own userData.
+ * Keys are named per app flavor (XyneTransitKey, XyneTransitKey-dev) and per organization
+ * (a 10-character tag; none for the legacy org), as on macOS where each keeps its own Enclave
+ * handles in its own data directory.
  */
+function keyNamePrefix(): string {
+  const org = activeOrg();
+  const tag =
+    org && !org.legacy
+      ? `-o${createHash('sha256').update(org.config.id).digest('hex').slice(0, 8)}`
+      : '';
+  return `XyneTransitKey${config.USER_DATA_SUFFIX}${tag}`;
+}
+
 // Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
-export const DEVICE_KEY_NAME = `XyneTransitKey${config.USER_DATA_SUFFIX}`;
+export function deviceKeyName(): string {
+  return keyNamePrefix();
+}
 
 /**
- * A scope's key: the flavor's name and the scope's 32-hex-digit id, at most 55 characters, within
- * the helper's 64 and its letters, digits and '-'.
+ * A scope's key: the prefix and the scope's 32-hex-digit id, at most 61 characters, within the
+ * helper's 64 and its letters, digits and '-'.
  */
 export function scopedKeyName(scopeId: string): string {
-  return `XyneTransitKey${config.USER_DATA_SUFFIX}-${scopeId}`;
+  return `${keyNamePrefix()}-${scopeId}`;
 }
 
 export type WindowsKeyProvider = 'tpm' | 'software';

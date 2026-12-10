@@ -16,8 +16,6 @@
   "files": [
     "dist",
     "assets",
-    "certs",
-    "ui-active",
     "native/mic-monitor/mic-monitor"
   ],
 

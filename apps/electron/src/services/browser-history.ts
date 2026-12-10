@@ -1,6 +1,6 @@
-import { app, safeStorage, session, type WebContents } from 'electron';
+import { safeStorage, type WebContents } from 'electron';
+import { onOrgDeactivating, orgBrowserTabsSession, orgDataPath } from '../org/org-context';
 import { promises as fs } from 'fs';
-import path from 'path';
 import log from 'electron-log/main';
 
 /**
@@ -16,7 +16,6 @@ import log from 'electron-log/main';
  * key is available it is kept in memory only, never written in the clear.
  */
 
-const BROWSER_TABS_PARTITION = 'persist:browser-tabs';
 const FILE_NAME = 'browser-history.bin';
 const STORE_VERSION = 1;
 const MAX_VISITS = 5000;
@@ -61,7 +60,21 @@ let generation = 0;
 /** The address each page last recorded, so a reload or a fragment isn't a new visit. */
 const lastRecorded = new Map<number, string>();
 
-const storePath = (): string => path.join(app.getPath('userData'), FILE_NAME);
+const storePath = (): string => orgDataPath(FILE_NAME);
+
+// Each organization keeps its own history: what is in memory is written out and let go
+// before another organization's is read.
+onOrgDeactivating(async () => {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    await save();
+  }
+  visits = new Map();
+  searches = new Map();
+  loaded = null;
+  lastRecorded.clear();
+});
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -233,7 +246,7 @@ function notePage(raw: string, change: { title?: string; favicon?: string }): vo
  * their own partition, are not browsing and are left out.
  */
 export function trackBrowserHistory(contents: WebContents): void {
-  if (contents.session !== session.fromPartition(BROWSER_TABS_PARTITION)) return;
+  if (contents.session !== orgBrowserTabsSession()) return;
   const pageId = contents.id;
   contents.on('did-navigate', (_event, url, httpResponseCode) => {
     // An error page is nowhere to go back to.

@@ -5,7 +5,6 @@ import log from 'electron-log/main';
 
 import { keychain } from '../keychain';
 import { config } from '../app/config';
-import { getBundledUIUrl } from '../services/custom-protocol';
 import { getMainWindow } from '../window/manager';
 import { Logger } from '../services/logger/Logger';
 import { EnrollmentEvent } from '../services/logger/enrollment-events';
@@ -133,8 +132,7 @@ export function setupMTLSIpcHandlers(): void {
                 next_step: 'loading_frontend'
             });
             
-            const bundledUrl = getBundledUIUrl();
-            const frontendUrl = config.useBundledUI ? bundledUrl : config.FRONTEND_URL;
+            const frontendUrl = config.FRONTEND_URL;
             const mainWindow = getMainWindow();
             if (mainWindow && !mainWindow.isDestroyed()) {
                 await urlLoadWithRetry(async () => {
@@ -142,7 +140,7 @@ export function setupMTLSIpcHandlers(): void {
                     await mainWindow.loadURL(frontendUrl);
                 });
             } else {
-                // Fallback: reload the sender with bundled UI
+                // Fallback: reload the sender
                 Logger.info(EnrollmentEvent.LOAD_URL, { fallback: true });
                 void event.sender.loadURL(frontendUrl);
             }

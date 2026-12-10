@@ -50,8 +50,6 @@ function isFirstPartyHostname(hostname: string): boolean {
 function isTrustedOrigin(): boolean {
   try {
     const { protocol, hostname } = window.location;
-    // Bundled UI custom scheme: xyne-spaces / xyne-spaces-dev / xyne-spaces-sandbox
-    if (protocol.startsWith('xyne-spaces')) return true;
     // Bundled local HTML: loading/error pages, meeting popup, recording pill, recorder
     if (protocol === 'file:') return true;
     // First-party Xyne web app + auth origins of this deployment

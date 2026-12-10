@@ -1,4 +1,5 @@
-import { app, nativeImage, session } from 'electron';
+import { app, nativeImage } from 'electron';
+import { orgBrowserTabsSession } from '../org/org-context';
 import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -9,7 +10,6 @@ import { Logger } from './logger/Logger';
 
 const execFileAsync = promisify(execFile);
 
-const BROWSER_TABS_PARTITION = 'persist:browser-tabs';
 const KDF_SALT = 'saltysalt';
 const KDF_ITERATIONS = 1003;
 const KDF_KEY_LENGTH = 16;
@@ -552,7 +552,7 @@ async function readSafari(): Promise<ImportedCookie[]> {
 
 /** Sets each cookie in the in-app browsers' jar for outside sites, skipping expired ones. */
 async function store(cookies: readonly ImportedCookie[]): Promise<BrowserImportResult> {
-  const target = session.fromPartition(BROWSER_TABS_PARTITION);
+  const target = orgBrowserTabsSession();
   const now = Date.now() / 1000;
   let imported = 0;
   let skipped = 0;

@@ -3,9 +3,10 @@ import { basename, dirname, join } from 'path';
 import { safeChildPath, safePathSegment } from '../../utils/safePath';
 import { hostname } from 'os';
 import { app, net, safeStorage } from 'electron';
-import Store from 'electron-store';
+import type Store from 'electron-store';
 import log from 'electron-log/main';
 import { config } from '../../app/config';
+import { orgStore } from '../../org/org-context';
 import {
   LOCAL_HARNESS_PROTOCOL_VERSION,
   type LocalHarnessInstallation,
@@ -108,7 +109,10 @@ interface PersistedState {
 }
 
 export class LocalHarnessBridge {
-  private readonly store = new Store<PersistedState>({ name: 'local-harness' });
+  // The connection, its token and the allowed folders belong to the organization in use.
+  private get store(): Store<PersistedState> {
+    return orgStore<PersistedState>('local-harness');
+  }
   private installations: LocalHarnessInstallation[] = [];
   private polling = false;
   private readonly surfaceWatcher = new SurfaceCallWatcher(

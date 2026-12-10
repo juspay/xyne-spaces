@@ -1,4 +1,4 @@
-import { ipcMain, shell, app, session, BrowserView, BrowserWindow, desktopCapturer, dialog, clipboard, powerMonitor } from 'electron';
+import { ipcMain, shell, app, BrowserView, BrowserWindow, desktopCapturer, dialog, clipboard, powerMonitor } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import { promises as fs } from 'fs';
 import * as path from 'path';
@@ -28,7 +28,8 @@ import {
 import { setupMTLSIpcHandlers } from './mtls-handlers';
 import { setupSpacesMcpIpcHandlers } from './spaces-mcp-handlers';
 import { setupTransitKeyIpcHandlers } from './transit-key-handlers';
-import { config, ENABLE_LOCAL_HARNESS, FIRST_PARTY_HOSTS, isFirstPartyHostname } from '../app/config';
+import { config, ENABLE_LOCAL_HARNESS, firstPartyHosts, isFirstPartyHostname } from '../app/config';
+import { orgBrowserTabsSession, orgSession } from '../org/org-context';
 import { performHardReload } from '../services/version-checker';
 import { Logger, errorLogger } from '../services/logger/Logger';
 import ElectronEvent from '../services/logger/electron-events';
@@ -244,7 +245,7 @@ export function setupIpcHandlers(): void {
   // The sandboxed preload cannot require app/config, so it asks for the
   // first-party host list over sync IPC before deciding whether to expose the bridge.
   ipcMain.on('get-first-party-hosts', (event) => {
-    event.returnValue = FIRST_PARTY_HOSTS;
+    event.returnValue = firstPartyHosts();
   });
 
   // Focus the embedder. A <webview> guest holds focus in its own web contents,
@@ -262,8 +263,8 @@ export function setupIpcHandlers(): void {
     event.sender.focus();
   });
 
-  // Copy Xyne auth cookies from defaultSession to the persist:xyne-spaces
-  // partition before opening a Xyne URL in the browser panel. Called by the
+  // Copy Xyne auth cookies from the organization's main session to its
+  // persist:xyne-spaces partition before opening a Xyne URL in the browser panel. Called by the
   // renderer (CMD+click / open-in-panel flow) right before dispatching the
   // browserPanelActor OPEN event.
   ipcMain.handle('sync-xyne-cookies-to-browser-panel', async (event, url: string) => {
@@ -941,7 +942,7 @@ export function setupIpcHandlers(): void {
     try {
       const parsed = new URL(url);
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
-      session.fromPartition('persist:browser-tabs').preconnect({ url: parsed.origin, numSockets: 1 });
+      orgBrowserTabsSession().preconnect({ url: parsed.origin, numSockets: 1 });
     } catch {
       /* not an address */
     }
@@ -1079,6 +1080,6 @@ export function setupIpcHandlers(): void {
 }
 
 async function xyneCookieHeader(): Promise<string> {
-  const cookies = await session.defaultSession.cookies.get({ url: config.FRONTEND_URL });
+  const cookies = await orgSession().cookies.get({ url: config.FRONTEND_URL });
   return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
 }
