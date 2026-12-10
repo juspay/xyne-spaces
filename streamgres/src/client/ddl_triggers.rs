@@ -4,7 +4,10 @@
 //! zero-cache serves ([`crate::sync::pg::ddl`] reads the messages).
 //!
 //! Ported statement for statement from zero-cache's
-//! `change-source/pg/schema/{ddl,published}.ts` (Rocicorp, Apache-2.0).
+//! `change-source/pg/schema/{ddl,published}.ts` (Rocicorp, Apache-2.0),
+//! with one addition: the published schema also carries each
+//! publication's flags (`publications`), so that a change to what the
+//! publication sends is a schema change the server hears of.
 
 use crate::sync::pg::sql::{quote_ident, quote_literal};
 
@@ -169,6 +172,10 @@ WITH RECURSIVE type_base(oid, base_oid, typtype, typbasetype, depth) AS (
   pg_get_expr(pd.adbin, pd.adrelid) as "dflt",
   NULLIF(ARRAY_POSITION(conkey, attnum), -1) AS "keyPos",
   pb.rowfilter as "rowFilter",
+  ARRAY(SELECT a.attname::text FROM pg_attribute a
+    WHERE a.attrelid = pc.oid AND a.attnum > 0 AND NOT a.attisdropped
+      AND a.attgenerated = '' AND NOT (a.attname = ANY(pb.attnames))
+    ORDER BY a.attnum) AS "leftOut",
   pb.pubname as "publication"
 FROM pg_attribute
 JOIN pg_class pc ON pc.oid = attrelid
@@ -232,7 +239,7 @@ tables AS (SELECT json_build_object(
   'publications', json_object_agg(
     DISTINCT
     "publication",
-    jsonb_build_object('rowFilter', "rowFilter") ORDER BY "publication"
+    jsonb_build_object('rowFilter', "rowFilter", 'leftOut', to_jsonb("leftOut")) ORDER BY "publication"
   )
 ) AS "table", "schema", "name" FROM published_columns
   GROUP BY "schema", "schemaOID", "name", "oid", "replicaIdentity"),
@@ -298,7 +305,11 @@ tables AS (SELECT json_build_object(
 
     SELECT json_build_object(
       'tables', COALESCE((SELECT json_agg("table" ORDER BY "schema", "name") FROM tables), '[]'::json),
-      'indexes', COALESCE((SELECT json_agg("index" ORDER BY "schema", "tableName", "name") FROM indexes), '[]'::json)
+      'indexes', COALESCE((SELECT json_agg("index" ORDER BY "schema", "tableName", "name") FROM indexes), '[]'::json),
+      'publications', COALESCE((SELECT json_object_agg(pubname, json_build_object(
+          'insert', pubinsert, 'update', pubupdate, 'delete', pubdelete,
+          'truncate', pubtruncate, 'viaRoot', pubviaroot) ORDER BY pubname)
+        FROM pg_publication WHERE pubname IN (@PUBLICATIONS@)), '{}'::json)
     ) as "publishedSchema"
 $$ LANGUAGE sql;
 
@@ -423,7 +434,8 @@ BEGIN
       INTO relevant;
 
   ELSIF target.object_type = 'publication' THEN
-    SELECT 1 WHERE target.object_identity = ANY (publications)
+    SELECT pb.pubname FROM pg_publication AS pb
+      WHERE pb.oid = target.objid AND pb.pubname = ANY (publications)
       INTO relevant;
 
   ELSIF TG_TAG LIKE 'CREATE %' AND target.object_type IS NULL THEN
@@ -494,6 +506,7 @@ mod tests {
         assert!(sql.contains("json_agg(\"table\" ORDER BY \"schema\", \"name\")"));
         assert!(sql.contains("json_agg(\"index\" ORDER BY \"schema\", \"tableName\", \"name\")"));
         assert!(sql.contains("json_object_agg(\"col\", \"dir\" ORDER BY \"pos\")"));
+        assert!(sql.contains("FROM pg_publication WHERE pubname IN ('zero_public_0', 'zero_meta')"));
         let unfilled = sql
             .split('@')
             .skip(1)
