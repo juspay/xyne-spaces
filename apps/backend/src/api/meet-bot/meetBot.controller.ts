@@ -1,0 +1,49 @@
+import { api } from '@xyne/spec';
+import { ContractError, controller, type CheckInput } from '@/framework/api';
+import { MeetBotError, meetBotService } from '@/services/meetBotService';
+import { logger } from '@/utils/logger';
+
+// ─── The Xyne Automatic Meet bot's callbacks (/meet-bot/sessions/:sessionId/...) ───
+
+/**
+ * The bot's key (x-meet-bot-key) and the session's own callback token (Bearer): the bot may
+ * act on this session only. Gives the handler the session's carrier call.
+ */
+async function meetBotSession(input: CheckInput<typeof api.meetBot.status>) {
+  const header = (name: string) => {
+    const value = input.headers[name];
+    return typeof value === 'string' ? value : undefined;
+  };
+  try {
+    return await meetBotService.authenticate(input.params.sessionId, header('x-meet-bot-key'), header('authorization'));
+  } catch (error) {
+    if (error instanceof MeetBotError) {
+      logger.warn('[MEET-BOT] callback_refused', { sessionId: input.params.sessionId, code: error.code });
+      throw new ContractError(error.status, { error: error.code });
+    }
+    throw error;
+  }
+}
+
+const options = { checks: { meetBotSession } };
+
+/** POST /meet-bot/sessions/:sessionId/status: the bot's progress in the meeting. */
+export const meetBotStatus = controller(api.meetBot.status, options, async ({ body, access }) => {
+  await meetBotService.reportStatus(access.meetBotSession, {
+    status: body.status,
+    ...(body.reason && { reason: body.reason }),
+    ...(body.message && { message: body.message }),
+  });
+  return { success: true as const };
+});
+
+/** POST /meet-bot/sessions/:sessionId/livekit: LiveKit credentials for the bot (or one speaker). */
+export const meetBotLivekit = controller(api.meetBot.livekit, options, async ({ body, access }) => {
+  try {
+    const credentials = await meetBotService.livekitCredentials(access.meetBotSession, body.speaker);
+    return { success: true as const, ...credentials };
+  } catch (error) {
+    if (error instanceof MeetBotError) throw new ContractError(error.status, { error: error.code });
+    throw error;
+  }
+});

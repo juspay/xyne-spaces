@@ -6,6 +6,8 @@
   "description": "Xyne Automatic notetaker bot: signs its Google account in with SSO and joins meetings in Chrome",
   "type": "module",
   "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "node --import tsx/esm src/main.ts",
     "sso:setup": "tsx src/ssoSetup.ts",
     "sso:check": "tsx src/ssoCheck.ts",
     "join": "tsx src/join.ts",
@@ -13,6 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@livekit/rtc-node": "0.13.32",
     "@xmldom/xmldom": "0.8.15",
     "playwright": "1.63.0",
     "tsx": "4.23.1",

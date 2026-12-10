@@ -9,6 +9,14 @@ export const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const envFile = path.join(APP_ROOT, ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
+function int(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number.parseInt(raw, 10);
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
+  return value;
+}
+
 function bool(name: string, fallback: boolean): boolean {
   const raw = process.env[name]?.trim().toLowerCase();
   if (!raw) return fallback;
@@ -71,20 +79,42 @@ function loadSso(): SsoConfig | null {
 }
 
 export interface Config {
+  port: number;
+  /** Shared with the backend (its MEET_BOT_API_KEY): on requests to the bot and on callbacks. */
+  apiKey: string;
+  /** Where the backend is; callbacks go only here, never to a URL a request names. */
+  backendUrl: string;
   /** How the bot signs its Google account in (src/sso.ts); null when SSO_EMAIL isn't set. */
   sso: SsoConfig | null;
   chromePath: string | undefined;
   browserChannel: string | undefined;
   muteAudio: boolean;
+  /**
+   * Local docker only: the LiveKit URL the backend hands out can say "localhost",
+   * which inside the container is the container itself (e.g. ws://livekit:7880).
+   */
+  livekitUrlOverride: string | undefined;
+  maxConcurrentSessions: number;
+  waitingRoomTimeoutMs: number;
+  aloneTimeoutMs: number;
+  maxMeetingMs: number;
 }
 
 export function loadConfig(): Config {
   const chromePath = process.env.CHROME_PATH?.trim() || undefined;
   return {
+    port: int("PORT", 3010),
+    apiKey: process.env.MEET_BOT_API_KEY?.trim() ?? "",
+    backendUrl: (process.env.BACKEND_URL?.trim() ?? "").replace(/\/+$/, ""),
     sso: loadSso(),
     chromePath,
     // Real Google Chrome looks like any desktop browser to Google; bundled Chromium is a fallback.
     browserChannel: chromePath ? undefined : process.env.BROWSER_CHANNEL?.trim() || "chrome",
     muteAudio: bool("MUTE_AUDIO", true),
+    livekitUrlOverride: process.env.LIVEKIT_URL_OVERRIDE?.trim() || undefined,
+    maxConcurrentSessions: int("MAX_CONCURRENT_SESSIONS", 4),
+    waitingRoomTimeoutMs: int("WAITING_ROOM_TIMEOUT_SECONDS", 600) * 1000,
+    aloneTimeoutMs: int("ALONE_TIMEOUT_SECONDS", 60) * 1000,
+    maxMeetingMs: int("MAX_MEETING_MINUTES", 240) * 60_000,
   };
 }

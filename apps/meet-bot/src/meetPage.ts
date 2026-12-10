@@ -5,9 +5,11 @@ import type { Page } from "playwright";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-/** A meeting participant Meet shows as speaking (tile id + display name). */
+/** A meeting participant, as identified by their tile in the Meet page. */
 export interface Speaker {
+  /** Meet's participant id: stable for the meeting. */
   key: string;
+  /** Their name as Meet shows it. */
   name: string;
 }
 

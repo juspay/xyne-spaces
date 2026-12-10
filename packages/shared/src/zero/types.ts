@@ -282,6 +282,8 @@ export enum CallOrigin {
   CONVERSATION = 'CONVERSATION',
   GOOGLE_CALENDAR = 'GOOGLE_CALENDAR',
   MICROSOFT_CALENDAR = 'MICROSOFT_CALENDAR',
+  /** The Xyne Automatic Meet bot's own recording of a Google Meet (services/meetBotService.ts). */
+  MEET_BOT = 'MEET_BOT',
 }
 
 // @ts-ignore TS1294

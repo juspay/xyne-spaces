@@ -62,6 +62,7 @@ import { xyneAi } from './xyne-ai/index.js';
 import { collections } from './collections/index.js';
 import { calls } from './calls/index.js';
 import { meet } from './meet/index.js';
+import { meetBot } from './meet-bot/index.js';
 import { attachments } from './attachments/index.js';
 import { voiceInput } from './voice-input/index.js';
 import { tts } from './tts/index.js';
@@ -189,6 +190,7 @@ export const api = route('', {
   memory,
   canvas,
   meet,
+  meetBot,
   externalSourceSync,
   sdlc,
   internal,
@@ -505,6 +507,8 @@ export const auth = defineAuth(api, {
   tickets: { claw: 'app', create: 'session', update: 'session', emails: 'session' },
   query: { claw: 'app' },
   meet: 'sam-service',
+  // The bot's key and the session's callback token: the controllers' access check (meetBotSession).
+  meetBot: { status: 'public', livekit: 'public' },
   externalSourceSync: 'session',
   memory: {
     claw: 'app',

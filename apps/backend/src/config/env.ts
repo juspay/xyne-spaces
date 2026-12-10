@@ -600,6 +600,14 @@ const envSchema = Joi.object({
   // two Meet scopes to "Connect Google Calendar": the Google Cloud project must have the
   // Meet REST API enabled and both scopes on its OAuth consent screen first.
   GOOGLE_MEET_TRANSCRIPTS_ENABLED: Joi.boolean().default(false),
+  // The Xyne Automatic Meet bot (apps/meet-bot). With MEET_BOT_URL set, meeting transcripts
+  // come from the bot joining the Meet instead of from the Meet REST API (services/meetBotService.ts).
+  MEET_BOT_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
+  // Shared with the bot both ways (its MEET_BOT_API_KEY). Required with MEET_BOT_URL.
+  MEET_BOT_API_KEY: Joi.string()
+    .allow('')
+    .default('')
+    .when('MEET_BOT_URL', { is: Joi.string().min(1), then: Joi.string().min(32).required() }),
   VESPA_QUEUE_NAMES: Joi.string().default('vespa-ingestion,vespa-files'),
   // 8083, not 8080: y-sweet owns 8080, so docker-compose.dev.yml publishes Vespa's feed port on 8083.
   VESPA_FEED_URL: Joi.string().uri().default('http://127.0.0.1:8083'),
@@ -1571,6 +1579,12 @@ export const config = {
   },
   meetTranscripts: {
     enabled: envVars.GOOGLE_MEET_TRANSCRIPTS_ENABLED as boolean,
+  },
+  meetBot: {
+    /** The bot is the source of Meet transcripts when its URL is set; else the Meet REST API is. */
+    enabled: !!envVars.MEET_BOT_URL,
+    url: (envVars.MEET_BOT_URL as string).replace(/\/+$/, ''),
+    apiKey: envVars.MEET_BOT_API_KEY as string,
   },
   email: {
     clientId: envVars.GOOGLE_CLIENT_ID as string,
