@@ -70,15 +70,24 @@ export const leafStepId = (nodePath: string): string => {
   return leaf.length > 0 ? leaf : nodePath;
 };
 
+/** `null` for an absent or unparseable config, so a config is parsed once and searched many times. */
+export const parseConfigOrNull = (config: string | null): unknown => {
+  if (!config) return null;
+  try {
+    return JSON.parse(config);
+  } catch {
+    return null;
+  }
+};
+
 /**
- * The author's own title for a step, from the workflow's stored config.
+ * The author's own title for a step, from the workflow's parsed config.
  *
  * The leaf id is what the engine addresses; the title is what a reviewer
  * recognises. Searched rather than indexed because a step may sit at any depth
  * inside parallels and loops. An unparseable config costs the label, never the row.
  */
-export const readStepTitleFromConfig = (config: string | null, stepId: string): string | null => {
-  if (!config) return null;
+export const findStepTitle = (parsedConfig: unknown, stepId: string): string | null => {
   let found: string | null = null;
   const walk = (node: unknown): void => {
     if (found !== null || node === null || typeof node !== 'object') return;
@@ -93,11 +102,7 @@ export const readStepTitleFromConfig = (config: string | null, stepId: string): 
     }
     for (const value of Object.values(record)) walk(value);
   };
-  try {
-    walk(JSON.parse(config));
-  } catch {
-    return null;
-  }
+  walk(parsedConfig);
   return found;
 };
 
