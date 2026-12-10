@@ -5,7 +5,6 @@ import {
   Edit2,
   Hash,
   Mail,
-  MapPin,
   Phone,
   User as UserIcon,
   X,
@@ -23,7 +22,6 @@ import {
   SectionCard,
   SectionLabel,
 } from '@/src/components/ui/settings-list';
-import { useEmployeeDetails } from '@/src/hooks/useEmployeeDetails';
 import { useZero } from '@/src/hooks/useZero';
 import { mutators } from '@/src/zero/mutators';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
@@ -63,11 +61,8 @@ const Contact = memo(({ className }: ContactProps): ReactElement | null => {
   const { accentText } = useBubbleAccent();
   const { userId, user, profile, isOwnProfile } = useUserProfile();
   const zero = useZero();
-  const employeeLocation = useEmployeeDetails(user?.email);
   const mutedIconColor = useCSSVariable('--color-muted') as string;
   const primaryColor = useCSSVariable('--color-action-primary') as string;
-  const labelColor = useCSSVariable('--color-settings-label') as string;
-  const descriptionColor = useCSSVariable('--color-settings-description') as string;
   const [editingField, setEditingField] = useState<EditableField | null>(null);
   const [editValue, setEditValue] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
@@ -77,9 +72,6 @@ const Contact = memo(({ className }: ContactProps): ReactElement | null => {
   const hasEmail = Boolean(user.email);
   const hasDisplayName = Boolean(profile?.displayName);
   const hasPhone = Boolean(profile?.phoneNumber);
-  const hasLocation = Boolean(
-    employeeLocation?.current_location || employeeLocation?.current_landmark,
-  );
 
   const startEdit = (field: EditableField, value: string | null | undefined): void => {
     setEditingField(field);
@@ -238,22 +230,6 @@ const Contact = memo(({ className }: ContactProps): ReactElement | null => {
       ? [
           <ContactRow key='phone' icon={Phone} label='Phone Number'>
             {editableValue('phoneNumber', profile?.phoneNumber, '+ Add Phone Number')}
-          </ContactRow>,
-        ]
-      : []),
-    ...(hasLocation
-      ? [
-          <ContactRow key='location' icon={MapPin} label='Current Location'>
-            {employeeLocation?.current_location ? (
-              <Text className='text-sm' style={{ color: labelColor }}>
-                {employeeLocation.current_location}
-              </Text>
-            ) : null}
-            {employeeLocation?.current_landmark ? (
-              <Text className='mt-1 text-xs' style={{ color: descriptionColor }}>
-                Landmark: {employeeLocation.current_landmark}
-              </Text>
-            ) : null}
           </ContactRow>,
         ]
       : []),
