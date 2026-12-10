@@ -1,13 +1,6 @@
 import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import {
-  EllipsisVertical,
-  SearchX,
-  ShieldMinus,
-  ShieldPlus,
-  UserX,
-  Users,
-} from 'lucide-react-native';
+import { EllipsisVertical, ShieldMinus, ShieldPlus, UserX } from 'lucide-react-native';
 import { memo, useCallback, useDeferredValue, useMemo, useState, type ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,6 +25,7 @@ import { ListEmpty } from '../list-empty';
 import { LIST_LINE_LEADING, LIST_LINE_TEXT_INSET, ListLine, ListLineDetail } from '../list-line';
 import { SearchHeader } from '../search-header';
 import { searchMembers, useMemberList, type Member } from './use-member-list';
+import { PersonGlyph } from '@/src/ui/icons';
 
 /** A row: 8 above and under a 48 face. */
 const ROW_HEIGHT = 64;
@@ -128,12 +122,12 @@ export function MembersScreen(): ReactElement {
           ListEmptyComponent={
             filtering ? (
               <ListEmpty
-                icon={SearchX}
+                icon={PersonGlyph}
                 title='No one found'
                 body={`No member matches "${deferredQuery.trim()}".`}
               />
             ) : (
-              <ListEmpty icon={Users} title='No members' body='Nobody is in here yet.' />
+              <ListEmpty icon={PersonGlyph} title='No members' body='Nobody is in here yet.' />
             )
           }
         />

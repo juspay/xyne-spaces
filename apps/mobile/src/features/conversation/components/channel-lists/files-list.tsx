@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { Paperclip, Play } from 'lucide-react-native';
+import { Play } from 'lucide-react-native';
 import { memo, useCallback, useMemo, type ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -18,6 +18,7 @@ import { ChannelInfoGroup } from '../channel-info/channel-info-group';
 import { LIST_LINE_LEADING, LIST_LINE_TEXT_INSET, ListLine, ListLineDetail } from './list-line';
 import { ListEmpty } from './list-empty';
 import { usePageLimit, type ListPageProps } from './use-page-limit';
+import { FileGlyph } from '@/src/ui/icons';
 
 const BATCH = 30;
 
@@ -89,7 +90,7 @@ export function FilesList({ channelId, endToken }: ListPageProps): ReactElement 
   if (files.length === 0) {
     return (
       <ListEmpty
-        icon={Paperclip}
+        icon={FileGlyph}
         title='No files yet'
         body='Pictures, videos and files shared here will appear here.'
       />

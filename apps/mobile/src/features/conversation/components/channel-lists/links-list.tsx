@@ -1,4 +1,3 @@
-import { Link as LinkIcon } from 'lucide-react-native';
 import { memo, useMemo, type ReactElement } from 'react';
 import { Alert, Linking, Text } from 'react-native';
 import { LinkVisibility } from '@xyne/shared';
@@ -14,6 +13,7 @@ import { ListEmpty } from './list-empty';
 import { LetterTile } from './letter-tile';
 import { groupByMonth, MonthSections } from './month-sections';
 import type { ListPageProps } from './use-page-limit';
+import { LinkGlyph } from '@/src/ui/icons';
 
 type LinkRow = QueryResultType<ReturnType<typeof queries.channelLinks>>[number];
 
@@ -44,7 +44,7 @@ export function LinksList({ channelId }: ListPageProps): ReactElement {
   if (sections.length === 0) {
     return (
       <ListEmpty
-        icon={LinkIcon}
+        icon={LinkGlyph}
         title='No links yet'
         body='Links shared in this conversation will appear here.'
       />
