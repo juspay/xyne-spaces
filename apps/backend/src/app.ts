@@ -6,21 +6,18 @@ import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { aclMiddleware } from '@/middleware/acl';
 import { authMiddleware } from '@/middleware/auth';
-import { backfillMountGuard } from '@/middleware/backfillAdminAuth';
 import { DatabaseClient } from '@/database/client';
 import { CommonDatabaseClient } from '@/database/commonClient';
 import userManagementRoutes from '@/routes/userManagement';
 // Disabled (Secrets vault) — re-enable together with the route mount below.
 // import secretsVaultRoutes from '@/routes/secretsVault';
 // Disabled (LLM)
-import invitationRoutes from '@/routes/invitations';
 import { workflowsPublicRouter, workflowsRouter } from '@/workflowsV2/router';
 import { configSyncService } from '@/services/configSyncService';
 import { websocketService } from '@/services/websocketService';
 import { redisService } from '@/services/redisService';
 import { superpositionClient } from '@/services/superpositionClient';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
-import googleAuthRoutes from '@/integrations/routes/google-auth';
 // Side-effect import: boots the self-serve Slack migration workers when RUN_SLACK_MIGRATION_WORKERS
 // is set (previously pulled in via the now-removed /api/migration router).
 // DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
@@ -33,14 +30,12 @@ import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import { notificationService } from '@/notification-service';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
-import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 // Disabled (LLM)
 // import adminBackfillRoutes from '@/routes/adminBackfill';
 import { registerDeskEmailTags } from '@/tags';
 import { tagGenerationPipeline } from '@/tags/pipeline';
 import { initializeAutomations } from '@/automations';
 // Disabled (LLM)
-import memoryRoutes from '@/routes/memory';
 import { initializeBotRegistry } from '@/bots/registry';
 import { unifiedBotUserService, botCatalog } from '@/bots/unified/index.js';
 // Disabled (LLM)
@@ -110,7 +105,6 @@ export class App {
     // /api/external-source-sync is typed (api.externalSourceSync).
 
     // Google OAuth routes (public - no auth required)
-    this.app.use('/api/integrations/google', googleAuthRoutes);
 
     // Desk integration management (disconnect / reconnect-init) — auth-gated
     // per-route via the desk-owner check inside each handler.
@@ -143,21 +137,14 @@ export class App {
 
     // /internal/transcription-agent/* is typed (api/internal-api/transcription-agent).
 
-    this.app.use('/api/admin', backfillMountGuard);
-    this.app.use('/migrate/api/admin', backfillMountGuard);
-
-    // Internal-only migration/backfill admin routes (Postman/curl-invoked one-off
-    // data-fix endpoints, not part of the public product). Real implementation
-    // lives in the private overlay repo; the checked-in stub here no-ops when
-    // it isn't present (i.e. in a standalone public build).
-    registerPrivateBackfillRoutes(this.app);
+    // The private overlay's backfill routes (its routes/privateBackfillRoutes.ts) are not mounted:
+    // every /api address is a typed route, and the one-off backfills are not served.
 
     // Ticket migration route (admin-only)
     // No inWorkspaceRoute: the controller opens its own runAsSystem scope, since
-    // this one-off repair links summary canvases across every workspace. The
-    // '-backfill' path suffix also puts it behind backfillMountGuard above.
+    // this one-off repair links summary canvases across every workspace.
     // Copies custom-field values written before the typed columns existed; spans every workspace
-    // (runs as the system actor), and the '-backfill' suffix puts it behind backfillMountGuard.
+    // (runs as the system actor).
     // /api/admin/call-routing-backfill is typed (api.admin.callRoutingBackfill).
     // Same shape: the one-off SDLC multi-repo data migration spans every workspace,
     // so it opens its own runAsSystem scope rather than taking inWorkspaceRoute.
@@ -174,7 +161,6 @@ export class App {
 
     // New chat schema routes
     // Disabled (LLM)
-    this.app.use('/api/invitations', invitationRoutes);
     // POST /api/flow/action (flow card actions) is typed (api.flow); kept out of /api/apps on purpose.
 
     // /api/calls is all typed (api.calls).
@@ -225,7 +211,6 @@ export class App {
     // Knowledge routes (auth required)
 
     // Memory routes (auth handled internally by dualAuthenticate middleware)
-    this.app.use('/api/memory', memoryRoutes);
 
 
     // Generic query route (auth required)

@@ -116,7 +116,7 @@ function makeApp(withGate = true) {
     res.setHeader('x-test-app-ts', '1');
     next();
   });
-  app.post('/api/legacy/ping', express.json(), (req, res) => {
+  app.post('/legacy/ping', express.json(), (req, res) => {
     res.json({ legacy: true, body: req.body });
   });
   return app;
@@ -317,31 +317,30 @@ describe('contract gate matching', () => {
 });
 
 describe('contract gate', () => {
-  function gated(enforce: boolean) {
+  function gated() {
     const app = express();
-    app.use(contractGate({ enforce }));
+    app.use(contractGate());
     app.use((req, res) => {
       res.json({ contract: req.apiContract?.key ?? null });
     });
     return app;
   }
 
-  it('tags typed requests and lets untyped ones through while not enforcing', async () => {
-    expect((await request(gated(false)).post('/api/test/echo/1')).body).toEqual({ contract: 'POST /test/echo/:id' });
-    expect((await request(gated(false)).get('/api/legacy/thing')).body).toEqual({ contract: null });
+  it('tags typed requests with their contract', async () => {
+    expect((await request(gated()).post('/api/test/echo/1')).body).toEqual({ contract: 'POST /test/echo/:id' });
   });
 
   it('passes OPTIONS (CORS preflight) through untagged', async () => {
-    const res = await request(gated(true)).options('/api/test/echo/1');
+    const res = await request(gated()).options('/api/test/echo/1');
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ contract: null });
   });
 
-  it('when enforcing, answers 404 for untyped /api addresses in any case, and leaves other paths alone', async () => {
-    expect((await request(gated(true)).get('/api/legacy/thing')).status).toBe(404);
-    expect((await request(gated(true)).get('/API/legacy/thing')).status).toBe(404);
-    expect((await request(gated(true)).post('/api/test/echo/1')).status).toBe(200);
-    expect((await request(gated(true)).get('/health')).status).toBe(200);
+  it('answers 404 for untyped /api addresses in any case, and leaves other paths alone', async () => {
+    expect((await request(gated()).get('/api/legacy/thing')).status).toBe(404);
+    expect((await request(gated()).get('/API/legacy/thing')).status).toBe(404);
+    expect((await request(gated()).post('/api/test/echo/1')).status).toBe(200);
+    expect((await request(gated()).get('/health')).status).toBe(200);
   });
 });
 
@@ -628,7 +627,7 @@ describe('typed routes depend on nothing app.ts adds', () => {
   });
 
   it('an untyped request goes on to what app.ts adds, with the common steps', async () => {
-    const res = await request(makeApp()).post('/api/legacy/ping').send({ a: 1 });
+    const res = await request(makeApp()).post('/legacy/ping').send({ a: 1 });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ legacy: true, body: { a: 1 } });
     expect(res.headers['x-content-type-options']).toBe('nosniff');

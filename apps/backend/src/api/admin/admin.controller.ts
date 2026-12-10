@@ -15,7 +15,7 @@ import { emailReadFlagBackfillOptions, startEmailReadFlagBackfill } from '@/cont
 
 const TAG = '[sdlc-repo-credential-backfill]';
 
-/** The backfill admins (TICKET-MIGRATION admin), as backfillMountGuard and the router's own check required. */
+/** The backfill admins (TICKET-MIGRATION admin). */
 const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
 
 /** GET /admin/sdlc-repo-credential-backfill/status: `pending` is the work left. */

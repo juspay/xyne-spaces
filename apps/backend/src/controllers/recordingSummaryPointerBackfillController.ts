@@ -75,7 +75,7 @@ type CandidateCall = {
   metadata: Prisma.JsonValue;
 };
 
-/** The backfill admins (TICKET-MIGRATION admin), as backfillMountGuard and the router's own check required. */
+/** The backfill admins (TICKET-MIGRATION admin). */
 const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
 
 type LinkablePair = {
