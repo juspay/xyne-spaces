@@ -50,6 +50,8 @@ export function configOrigins(): string[] {
     CONFIG.researchAgentBaseUrl,
     CONFIG.vespaFeedEndpoint,
     CONFIG.bitbucketDashboardBaseUrl,
+    // The python agent's /transcribe-audio (surfaces/messaging/transcribe.ts).
+    CONFIG.pythonAgentUrl,
     ...extra,
   ]
     .map(toOrigin)
@@ -75,6 +77,28 @@ export async function internalFetch(
     throw new SafeFetchError("Target is not a configured internal origin", "not-config-origin", rawUrl);
   }
   return safeFetch(rawUrl, init, { ...opts, allowPrivate: true });
+}
+
+/**
+ * A call to a fixed third-party API, or to a URL that API handed back (a media link, a next
+ * page): https on one of the provider's own hosts, through the egress proxy like any other
+ * outbound call (boot/egress-proxy.ts; safeFetch pins its own connection and would skip it).
+ * These requests carry our token for the provider, so the host must be the provider's.
+ */
+export async function providerFetch(rawUrl: string, hosts: readonly string[], init: RequestInit = {}): Promise<Response> {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new SafeFetchError("Invalid URL", "invalid-url", rawUrl);
+  }
+  if (url.protocol !== "https:") throw new SafeFetchError("Only https is allowed", "blocked-scheme", rawUrl);
+  if (url.username || url.password) throw new SafeFetchError("URL carries credentials", "blocked-userinfo", rawUrl);
+  const host = url.hostname.toLowerCase();
+  if (!hosts.some((allowed) => host === allowed.toLowerCase())) {
+    throw new SafeFetchError(`${host} is not one of the provider's hosts`, "blocked-address", rawUrl);
+  }
+  return fetch(url, init);
 }
 
 /**

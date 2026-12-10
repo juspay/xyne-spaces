@@ -117,6 +117,53 @@ jobs:
         run: pnpm --filter xyne-spaces-backend run build
 
   # ---------------------------------------------------------------------------
+  # Transcription agent (Python): its pytest tests (`make agent-checks`), with
+  # the image's hash-pinned requirements plus the dev group (pytest).
+  # ---------------------------------------------------------------------------
+  transcription-agent:
+    name: Transcription agent checks
+    runs-on: ${{ vars.USE_SELF_HOSTED_CI == 'true' && 'ci-cluster-github-runners-mini' || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: apps/backend/python-agent
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Not a pnpm package, so not ci-affected: on a pull request, skip when the
+      # agent's directory did not change (the checkout is a merge commit; HEAD^1 is the base).
+      - name: Check if affected
+        id: affected
+        working-directory: .
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && base=$(git rev-parse --verify -q HEAD^1) \
+            && git diff --quiet "$base" HEAD -- apps/backend/python-agent; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        if: steps.affected.outputs.run == 'true'
+        with:
+          python-version: "3.11"
+          # pip's download cache, keyed on the pinned requirements (hashes are still checked).
+          cache: pip
+          cache-dependency-path: apps/backend/python-agent/requirements*.txt
+
+      - name: Install
+        if: steps.affected.outputs.run == 'true'
+        run: |
+          pip install --require-hashes -r requirements.txt
+          pip install --require-hashes -r requirements-dev.txt
+
+      - name: Checks
+        if: steps.affected.outputs.run == 'true'
+        run: python -m pytest -q tests
+
+  # ---------------------------------------------------------------------------
   # Dashboard: depends on @xyne/shared and @xyne/icons, consumed from dist/.
   # ---------------------------------------------------------------------------
   dashboard:

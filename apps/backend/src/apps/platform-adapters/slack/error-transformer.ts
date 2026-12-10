@@ -1,5 +1,3 @@
-import type { Request, Response } from "express";
-import { logger } from "@/utils/logger";
 import type { SlackErrorResponse } from "./types";
 
 export function transformSlackError(error: unknown): SlackErrorResponse {
@@ -46,18 +44,4 @@ export function transformSlackError(error: unknown): SlackErrorResponse {
 	}
 
 	return { ok: false, error: "internal_error" };
-}
-
-type AsyncHandler = (req: Request, res: Response) => Promise<void>;
-
-export function wrapSlackHandler(handler: AsyncHandler): AsyncHandler {
-	return async (req: Request, res: Response): Promise<void> => {
-		try {
-			await handler(req, res);
-		} catch (error) {
-			logger.error("[SlackAdapter] Unhandled error:", error);
-			const slackError = transformSlackError(error);
-			res.status(200).json(slackError);
-		}
-	};
 }

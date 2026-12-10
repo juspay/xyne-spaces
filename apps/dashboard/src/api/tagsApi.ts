@@ -46,7 +46,7 @@ export const tagsApi = {
 
   /** Confirm an AI-suggested tag (flips its method from `llm` to `manual` in place, same id). */
   confirmTag: async (tagId: string): Promise<{ id: string; tag: string; method: TagMethod }> => {
-    const res = await apiInstance.patch<{ tag: { id: string; tag: string; method: TagMethod } }>(
+    const res = await apiInstance.post<{ tag: { id: string; tag: string; method: TagMethod } }>(
       '/tags/confirm',
       {
         tagId,
@@ -78,6 +78,6 @@ export const tagsApi = {
     category: string,
     tag: string,
   ): Promise<void> => {
-    await apiInstance.delete(`/tags/entity/${sourceType}/${sourceId}`, { data: { category, tag } });
+    await apiInstance.post(`/tags/entity/${sourceType}/${sourceId}/remove`, { category, tag });
   },
 };

@@ -75,6 +75,24 @@ export type StorageObjectKey = {
 };
 
 /**
+ * The storage key of what the transcription agent writes for a call: `wrappedKey` to store
+ * beside the object, and `grant`, the key for the agent's pinned key alone (derived with the
+ * proxy lane's server key `keyVersion`). The backend relays it and cannot open it.
+ */
+export type CallStorageKey = {
+  wrappedKey: string;
+  grant: string;
+  keyVersion: number;
+};
+
+export type SealCallStorageKeyInput = {
+  workspaceId: string;
+  /** The call's room name (externalId), as for the `CALL` key. */
+  callId: string;
+  proxyClient: { role: 'transcription'; version: number };
+};
+
+/**
  * A call recording's storage key for one of its two pinned clients: the recorder (egress),
  * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
  * only with that client's pinned key (derived with the proxy lane's server key `keyVersion`).
@@ -147,6 +165,15 @@ export type SealEventInput = {
   /** required with `canvasRefs`; the proxy fills in only `{{canvasRef:<nonce>:N}}` tokens. */
   canvasRefNonce?: string;
   replyCanvas?: ReplyCanvas;
+  /**
+   * A call's sealed transcript (`ai-call` only, needs `workspaceId`): the agent's object as
+   * stored, base64 (the file container, XEF1, under the call's transcript key, key id
+   * `transcript:<callId>`), which the backend cannot open. The encryption service opens it with the call's key
+   * and fills it into `body`'s strings at `{{xyne:transcript:<nonce>}}` (formatted lines) and
+   * `{{xyne:transcript_numbered:<nonce>}}` (numbered for citations), this `nonce` only, so text
+   * a user typed is never taken for a placeholder.
+   */
+  transcript?: { callId: string; sealed: string; nonce: string };
 };
 
 /**
@@ -451,6 +478,12 @@ export interface EncryptionProvider {
    * belong to the workspace.
    */
   sealYSweetDocKey(input: SealYSweetDocKeyInput): Promise<YSweetDocKey>;
+  /**
+   * A call's transcript key for the transcription agent: one key per call under the workspace's
+   * storage key, created by the agent's first request. The backend relaying `grant` can read
+   * neither the key nor the transcript.
+   */
+  sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
   /**
    * A call recording's storage key for its recorder or stitch worker: one key per recording
    * under the workspace's storage key, created by the recorder's first request. The backend

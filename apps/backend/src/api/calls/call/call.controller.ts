@@ -2,6 +2,8 @@ import {
   CallOrigin,
   CallStatus,
   CallType,
+  FILE_ENCRYPTION_HEADER,
+  FILE_ENCRYPTION_HEADER_VALUE,
   InvitationResponse,
   MeetingStatus,
   NotificationType,
@@ -11,13 +13,14 @@ import {
   SUPPORTED_TRANSCRIPT_LANGUAGES,
 } from '@xyne/shared';
 import { api } from '@xyne/spec';
+import { Readable } from 'stream';
 import { TrackSource } from 'livekit-server-sdk';
 import { v4 as uuidv4 } from 'uuid';
 import { hideCallTx } from '@/bypassAcl/transactions/callController';
 import { callController } from '@/controllers/callController';
 import { DatabaseClient, db } from '@/database/client';
 import { repositories } from '@/database/repositories';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, file } from '@/framework/api';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { callNotesCanvasService } from '@/services/callNotesCanvasService';
 import { callRecordingService } from '@/services/callRecordingService';
@@ -29,6 +32,11 @@ import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptServic
 import { notificationService } from '@/services/notificationService';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { transcriptService } from '@/services/transcriptService';
+import { reencryptFileForClient } from '@/services/storage/fileContainerStream';
+import type { TransitCaller } from '@/services/encryption';
+import { clientFileCaller } from '@/middleware/clientFileEncryption';
+import { transitCaller } from '@/middleware/decryptionMiddleware';
+import { currentRequest } from '@/database/tenant/context';
 import { isRecording } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { logger } from '@/utils/logger';
@@ -837,6 +845,81 @@ export const processTranscript = controller(
 );
 
 /**
+ * GET /calls/:callId/sealed-transcript: a sealed transcript downloaded like any encrypted file.
+ * The backend checks access exactly as for translate-transcript, then streams the agent's object
+ * as stored through the encryption service (`open-chunks`), which re-encrypts each chunk from the
+ * call's transcript key to this session's transit key; the browser decrypts it. The backend never
+ * holds the text, and never answers plaintext: a request that names no transit key is refused.
+ */
+export const sealedTranscript = controller(api.calls.call.sealedTranscript, async ({ params, user }, reply) => {
+  const { callId } = params;
+  const userId = user!.id;
+  const call = await repositories.calls.findByExternalId(callId);
+  if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });
+  if (call.callType !== CallType.HEADLESS && !(await callShareService.isCallAudience(call, userId))) {
+    throw new ContractError(403, { success: false, error: 'You do not have access to this call' });
+  }
+  if (!(await callController.assertCanViewCallRecordings(callId, userId))) {
+    throw new ContractError(403, { success: false, error: 'Access denied' });
+  }
+  if (isTranscriptUnlinked(call)) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
+
+  const caller = sealedTranscriptCaller();
+  if (!caller) throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+  const source = await transcriptService.openSealedTranscriptObject(callId);
+  if (!source) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
+
+  let stream: Readable;
+  try {
+    // The first batch carries every refusal (no transit key, no transcript key): answer it as a
+    // status rather than a download cut short.
+    stream = await startedStream(reencryptFileForClient(source, { workspaceId: call.workspaceId, caller }));
+  } catch (error) {
+    const { status, body } = error as { status?: number; body?: { code?: unknown } };
+    logger.warn(`[${callId}] sealed_transcript_open_failed`, { status, userId });
+    if (status === 409 || body?.code === 'TRANSIT_KEY_REQUIRED') {
+      throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+    }
+    if (status === 404) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
+    throw new ContractError(503, { success: false, error: 'Transcript unavailable' });
+  }
+  logger.info(`[${callId}] e2ee: backend_transcript_streamed_to_viewer`, {
+    userId,
+    // Re-encrypted by the encryption service for this session: opened only by its browser.
+    transcriptHeldByBackend: 'sealed_only',
+  });
+  reply.header('Content-Type', 'application/octet-stream');
+  reply.header('Cache-Control', 'no-store');
+  return file(stream);
+});
+
+/**
+ * The transit caller a sealed transcript is re-encrypted for: a browser session that asked for an
+ * encrypted file (`x-file-encryption: XEF1`). Not tied to the storage-encryption switches the
+ * clientFileEncryption middleware follows: a sealed transcript is only ever sent encrypted.
+ */
+function sealedTranscriptCaller(): TransitCaller | null {
+  const caller = clientFileCaller();
+  if (caller) return caller;
+  const req = currentRequest();
+  if (!req || req.headers[FILE_ENCRYPTION_HEADER] !== FILE_ENCRYPTION_HEADER_VALUE) return null;
+  const fromRequest = transitCaller(req);
+  return fromRequest.authToken && !fromRequest.proxyClient ? fromRequest : null;
+}
+
+/** `stream` once its first bytes arrived (an error before then is thrown here), as a stream again. */
+async function startedStream(stream: Readable): Promise<Readable> {
+  const chunks = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+  const first = await chunks.next();
+  return Readable.from(
+    (async function* () {
+      if (!first.done) yield first.value;
+      for (let next = await chunks.next(); !next.done; next = await chunks.next()) yield next.value;
+    })(),
+  );
+}
+
+/**
  * POST /calls/:callId/translate-transcript: only ever the main transcript. 'original' returns it
  * as-is, synchronously (no LLM). Any other language is async: this starts the translation in the
  * background and answers 202 `pending`; the client asks again until the cached result is `ready`.
@@ -862,6 +945,12 @@ export const translateTranscript = controller(
       }
       if (!(await callController.assertCanViewCallRecordings(callId, userId))) {
         throw new ContractError(403, { success: false, error: 'Access denied' });
+      }
+
+      // A sealed transcript is never read here: the browser opens it (sealed-transcript), and the
+      // backend cannot translate what it cannot read.
+      if (!isTranscriptUnlinked(call) && (await transcriptService.transcriptIsSealed(callId))) {
+        throw new ContractError(409, { success: false, error: 'TRANSCRIPT_SEALED' });
       }
 
       // An admin-unlinked transcript still sits in storage (translations included); treat it as absent.

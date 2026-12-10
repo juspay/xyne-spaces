@@ -530,7 +530,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
 
   /**
    * Create Zero-side notification activities when a ticket is merged into another.
-   * Called from ticketController.mergeTicket after the Prisma transaction commits.
+   * Called from TicketController.mergeTickets after the Prisma transaction commits.
    * This is a static method - does not use side effect context.
    */
   static async handleTicketMerged(params: {
@@ -590,7 +590,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
 
   /**
    * Create Zero-side notification activities when a ticket is unmerged.
-   * Called from ticketController.unmergeTicket after the Prisma transaction commits.
+   * Called from TicketController.unmergeTickets after the Prisma transaction commits.
    * This is a static method - does not use side effect context.
    */
   static async handleTicketUnmerged(params: {

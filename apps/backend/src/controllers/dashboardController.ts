@@ -1,5 +1,4 @@
 import type { DbDynamicDashboard } from '@/database/db';
-import { Request, Response } from 'express';
 import { X509Certificate } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
@@ -9,7 +8,7 @@ import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, stream } from '@/framework/api';
 import { AppError } from '@/middleware/errorHandler';
 import { AgentsConfig } from '@/agents/config';
 import { runClawAgentStream, cancelClawAgentRun, type ClawRunRequest } from '@/services/clawAgentService';
@@ -216,17 +215,6 @@ export class DashboardController {
     const workspaceId = user?.workspaceId;
     if (!userId || !workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
     return { userId, workspaceId };
-  }
-
-  /** authOf for the untyped AI chat stream: writes the 401 and answers null. */
-  private requireAuth(req: Request, res: Response): { userId: string; workspaceId: string } | null {
-    try {
-      return this.authOf(req.user);
-    } catch (error) {
-      if (!(error instanceof ContractError)) throw error;
-      res.status(error.status).json(error.body);
-      return null;
-    }
   }
 
   /** The 400 for a body that fails the handler's own schema (its field errors in `details`). */
@@ -562,155 +550,162 @@ export class DashboardController {
   // AI CHAT (SSE proxy to the dashboard-ai Claw agent)
   // =====================================================================
 
-  aiCreate = async (req: Request, res: Response): Promise<void> => {
-    const ctx = this.requireAuth(req, res);
-    if (!ctx) return;
-    const { userId, workspaceId } = ctx;
-    const user = req.user!;
+  aiCreate = controller(
+    api.dashboard.ai.create,
+    {
+      // The chat's own 400 for a body that breaks its contract, as before.
+      invalidRequest: (issues) =>
+        new ContractError(400, {
+          error: 'BadRequest',
+          message: issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        }),
+    },
+    async (input) => {
+      const { userId, workspaceId } = this.authOf(input.user);
+      const user = input.user!;
 
-    const parsed = DashboardAiCreateRequestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        error: 'BadRequest',
-        message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
-      });
-      return;
-    }
-    const { prompt, dataSourceId, currentPlan, sessionId, lastError, dashboardId, focusedComponentId, newThread } =
-      parsed.data;
-    if (!dashboardId) {
-      res.status(400).json({ error: 'BadRequest', message: 'dashboardId is required for the dashboard AI chat' });
-      return;
-    }
-
-    const dataSource = await this.dataSourceService.findWorkspace(dataSourceId, workspaceId);
-    if (!dataSource) {
-      res.status(404).json({ error: 'NotFound', message: 'Data source not found' });
-      return;
-    }
-
-    try {
-      await aiCreateTx(dashboardId, userId, workspaceId);
-    } catch (e) {
-      if (e instanceof AppError) {
-        res.status(e.statusCode).json({ error: 'Forbidden', message: e.message });
-        return;
+      // The shared schema checks what the contract leaves open (the plan's visual types and query plans).
+      const parsed = DashboardAiCreateRequestSchema.safeParse(input.body);
+      if (!parsed.success) {
+        throw new ContractError(400, {
+          error: 'BadRequest',
+          message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        });
       }
-      throw e;
-    }
+      const { prompt, dataSourceId, currentPlan, sessionId, lastError, dashboardId, focusedComponentId, newThread } =
+        parsed.data;
+      if (!dashboardId) {
+        throw new ContractError(400, { error: 'BadRequest', message: 'dashboardId is required for the dashboard AI chat' });
+      }
 
-    const cacConfig = await AgentsConfig.fetch().catch(() => AgentsConfig.defaults());
-    const [tables, relationships] = await Promise.all([
-      db.dataSourceTable.findMany({
-        where: { dataSourceId },
-        include: { columns: true },
-        orderBy: [{ schemaName: 'asc' }, { tableName: 'asc' }],
-        take: cacConfig.dataSourceIngestTableLimit,
-      }),
-      db.dataSourceRelationship.findMany({
-        where: { dataSourceId },
-        include: {
-          fromColumn: { include: { table: true } },
-          toColumn: { include: { table: true } },
-        },
-      }),
-    ]);
+      const dataSource = await this.dataSourceService.findWorkspace(dataSourceId, workspaceId);
+      if (!dataSource) {
+        throw new ContractError(404, { error: 'NotFound', message: 'Data source not found' });
+      }
 
-    const dashboardContext = buildDashboardContext({
-      dataSourceName: dataSource.name,
-      sourceType: dataSource.sourceType,
-      tables,
-      relationships,
-      currentPlan,
-      focusedComponentId,
-    });
-
-    const errorBlock = lastError
-      ? `Previous attempt failed at execution. Error:\n${lastError.slice(0, 500)}\n\nPlease correct the queryPlan and retry (re-check table/column names and join types with get_table_schema).\n\n`
-      : '';
-
-    const effectiveSessionId = newThread
-      ? `dashboard-${dashboardId}-${uuidv4().slice(0, 8)}`
-      : (sessionId ?? `dashboard-${dashboardId}`);
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.setHeader('Content-Encoding', 'none');
-    if (res.socket) res.socket.setNoDelay(true);
-    res.flushHeaders();
-
-    const pingInterval = setInterval(() => {
-      if (!res.writableEnded) {
-        res.write(`data: ${JSON.stringify({ type: 'ping' })}\n\n`);
-        if (typeof (res as { flush?: () => void }).flush === 'function') {
-          (res as unknown as { flush: () => void }).flush();
+      try {
+        await aiCreateTx(dashboardId, userId, workspaceId);
+      } catch (e) {
+        if (e instanceof AppError) {
+          throw new ContractError(e.statusCode, { error: 'Forbidden', message: e.message });
         }
+        throw e;
       }
-    }, config.dashboard.aiSsePingIntervalMs);
 
-    // Tear down the upstream claw-auth fetch the moment the dashboard's SSE
-    // connection drops — same safety net as xyneAIControllerV2.
-    const upstreamAbort = new AbortController();
-    const onClientClose = (): void => {
-      if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
-    };
-    res.on('close', onClientClose);
+      const cacConfig = await AgentsConfig.fetch().catch(() => AgentsConfig.defaults());
+      const [tables, relationships] = await Promise.all([
+        db.dataSourceTable.findMany({
+          where: { dataSourceId },
+          include: { columns: true },
+          orderBy: [{ schemaName: 'asc' }, { tableName: 'asc' }],
+          take: cacConfig.dataSourceIngestTableLimit,
+        }),
+        db.dataSourceRelationship.findMany({
+          where: { dataSourceId },
+          include: {
+            fromColumn: { include: { table: true } },
+            toColumn: { include: { table: true } },
+          },
+        }),
+      ]);
 
-    const runReq: ClawRunRequest = {
-      userId,
-      spacesWorkspaceId: req.user?.workspaceId,
-      userName: user.name ?? user.displayName ?? 'Unknown',
-      userEmail: user.email ?? '',
-      query: `${errorBlock}${prompt}`,
-      agentSlug: 'dashboard-ai',
-      provider: 'spaces',
-      conversationId: effectiveSessionId,
-      channelId: '',
-      sessionId: effectiveSessionId,
-      dataSourceId,
-      draftId: dashboardId,
-      ...(focusedComponentId ? { focusedComponentId } : {}),
-      dashboardContext,
-      webSearchEnabled: false,
-      deepResearchEnabled: false,
-      createCanvasEnabled: false,
-    };
-
-    try {
-      const result = await runClawAgentStream(req, res, runReq, {
-        signal: upstreamAbort.signal,
+      const dashboardContext = buildDashboardContext({
+        dataSourceName: dataSource.name,
+        sourceType: dataSource.sourceType,
+        tables,
+        relationships,
+        currentPlan,
+        focusedComponentId,
       });
-      if (result.error) {
-        res.write(
-          `data: ${JSON.stringify({ type: 'error', message: result.error, recoverable: false })}\n\n`,
-        );
-      }
-    } catch (streamError) {
-      const message = streamError instanceof Error ? streamError.message : String(streamError);
-      logger.error('[DashboardAI] stream failed', {
+
+      const errorBlock = lastError
+        ? `Previous attempt failed at execution. Error:\n${lastError.slice(0, 500)}\n\nPlease correct the queryPlan and retry (re-check table/column names and join types with get_table_schema).\n\n`
+        : '';
+
+      const effectiveSessionId = newThread
+        ? `dashboard-${dashboardId}-${uuidv4().slice(0, 8)}`
+        : (sessionId ?? `dashboard-${dashboardId}`);
+
+      const runReq: ClawRunRequest = {
         userId,
-        dashboardId,
+        spacesWorkspaceId: user.workspaceId,
+        userName: user.name ?? user.displayName ?? 'Unknown',
+        userEmail: user.email ?? '',
+        query: `${errorBlock}${prompt}`,
+        agentSlug: 'dashboard-ai',
+        provider: 'spaces',
+        conversationId: effectiveSessionId,
+        channelId: '',
+        sessionId: effectiveSessionId,
         dataSourceId,
-        error: message,
+        draftId: dashboardId,
+        ...(focusedComponentId ? { focusedComponentId } : {}),
+        dashboardContext,
+        webSearchEnabled: false,
+        deepResearchEnabled: false,
+        createCanvasEnabled: false,
+      };
+
+      return stream(async (res) => {
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.setHeader('Content-Encoding', 'none');
+        if (res.socket) res.socket.setNoDelay(true);
+        res.flushHeaders();
+
+        const pingInterval = setInterval(() => {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ type: 'ping' })}\n\n`);
+            if (typeof (res as { flush?: () => void }).flush === 'function') {
+              (res as unknown as { flush: () => void }).flush();
+            }
+          }
+        }, config.dashboard.aiSsePingIntervalMs);
+
+        // Tear down the upstream claw-auth fetch the moment the dashboard's SSE
+        // connection drops — same safety net as xyneAIControllerV2.
+        const upstreamAbort = new AbortController();
+        const onClientClose = (): void => {
+          if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
+        };
+        res.on('close', onClientClose);
+
+        try {
+          const result = await runClawAgentStream(input, res, runReq, {
+            signal: upstreamAbort.signal,
+          });
+          if (result.error) {
+            res.write(
+              `data: ${JSON.stringify({ type: 'error', message: result.error, recoverable: false })}\n\n`,
+            );
+          }
+        } catch (streamError) {
+          const message = streamError instanceof Error ? streamError.message : String(streamError);
+          logger.error('[DashboardAI] stream failed', {
+            userId,
+            dashboardId,
+            dataSourceId,
+            error: message,
+          });
+          if (!res.writableEnded) {
+            res.write(
+              `data: ${JSON.stringify({ type: 'error', message, recoverable: false })}\n\n`,
+            );
+          }
+        } finally {
+          res.off('close', onClientClose);
+          clearInterval(pingInterval);
+        }
+
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify({ type: 'end' })}\n\n`);
+          res.end();
+        }
       });
-      if (!res.writableEnded) {
-        res.write(
-          `data: ${JSON.stringify({ type: 'error', message, recoverable: false })}\n\n`,
-        );
-      }
-    } finally {
-      res.off('close', onClientClose);
-      clearInterval(pingInterval);
-    }
-
-    if (!res.writableEnded) {
-      res.write(`data: ${JSON.stringify({ type: 'end' })}\n\n`);
-      res.end();
-    }
-  };
-
+    },
+  );
 
   aiCancel = controller(api.dashboard.ai.cancel, async (input) => {
     const ctx = this.authOf(input.user);

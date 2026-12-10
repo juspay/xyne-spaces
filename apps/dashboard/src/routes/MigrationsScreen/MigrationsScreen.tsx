@@ -1,64 +1,36 @@
 import { ReactElement } from 'react';
 import { NavLink, Navigate, Outlet } from 'react-router-dom';
-import { SwapArrowHorizontal, ChatChatting } from '@xyne/icons';
+import { SwapArrowHorizontal } from '@xyne/icons';
 import { cn } from '../../utils/classNames';
-import { useHasResourceAccess } from '../../hooks/usePermissions';
 import { useDisabledToolbarPaths } from '../../hooks/useDisabledToolbarPaths';
 import NotFoundScreen from '../NotFoundScreen/NotFoundScreen';
 import type { PikaIcon } from '../../components/AppSidebar/navigationConfig';
 
 interface MigrationTabDef {
-  key: 'jira' | 'whatsapp' | 'slack' | 'notion';
+  key: 'notion';
   label: string;
   icon: PikaIcon;
-  /** Jira and WhatsApp migration both sit behind TICKET-MIGRATION ADMIN, same as their
-   *  standalone routes did before being folded into this hub. Slack has no resource gate. */
-  requiresTicketMigration: boolean;
 }
 
+/** Each tab is gated by its own toolbar path, `/migrations/<key>`. */
 const TABS: MigrationTabDef[] = [
-  {
-    key: 'jira',
-    label: 'Jira Migration',
-    icon: SwapArrowHorizontal,
-    requiresTicketMigration: true,
-  },
-  {
-    key: 'whatsapp',
-    label: 'WhatsApp Migration',
-    icon: ChatChatting,
-    requiresTicketMigration: true,
-  },
-  {
-    key: 'slack',
-    label: 'Slack Migration',
-    icon: SwapArrowHorizontal,
-    requiresTicketMigration: false,
-  },
   {
     key: 'notion',
     label: 'Notion Migration',
     icon: SwapArrowHorizontal,
-    requiresTicketMigration: false,
   },
 ];
 
 /** `/migrations` has no content of its own — land on the first tab the user can actually open. */
 export const MigrationsIndexRedirect = (): ReactElement => {
-  const hasTicketMigration = useHasResourceAccess('TICKET-MIGRATION');
-  const slackDisabled = useDisabledToolbarPaths().has('/migrations/slack');
-  if (hasTicketMigration) return <Navigate to='jira' replace />;
-  return slackDisabled ? <NotFoundScreen /> : <Navigate to='slack' replace />;
+  const disabledToolbarPaths = useDisabledToolbarPaths();
+  const firstTab = TABS.find(tab => !disabledToolbarPaths.has(`/migrations/${tab.key}`));
+  return firstTab ? <Navigate to={firstTab.key} replace /> : <NotFoundScreen />;
 };
 
 const MigrationsScreen = (): ReactElement => {
-  const hasTicketMigration = useHasResourceAccess('TICKET-MIGRATION');
   const disabledToolbarPaths = useDisabledToolbarPaths();
-  const visibleTabs = TABS.filter(tab =>
-    tab.requiresTicketMigration
-      ? hasTicketMigration
-      : !disabledToolbarPaths.has(`/migrations/${tab.key}`),
-  );
+  const visibleTabs = TABS.filter(tab => !disabledToolbarPaths.has(`/migrations/${tab.key}`));
 
   return (
     <div className='h-full w-full flex flex-col'>

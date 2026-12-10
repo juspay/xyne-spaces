@@ -127,6 +127,27 @@ export async function setCallGoogleCalendarPushState(callId: string, state: Goog
 }
 
 /**
+ * Records the entry count of the sealed transcript a call's outputs were made from, as a jsonb
+ * update of that one key (an unrelated metadata write landing meanwhile is kept), and never
+ * lowers it: a slower run for a shorter version cannot undo a later one.
+ */
+export async function recordCallSealedTranscriptEntryCount(callId: string, entryCount: number): Promise<number> {
+  return rawQuery(
+    ['Call'],
+    'call sealed transcript: raise calls.metadata.sealedTranscriptEntryCount in place, without round-tripping the object',
+    () => DatabaseClient.getInstance().$executeRaw`
+      UPDATE "calls"
+      SET "metadata" = jsonb_set(
+        COALESCE("metadata", '{}'::jsonb),
+        '{sealedTranscriptEntryCount}',
+        to_jsonb(GREATEST(COALESCE(("metadata"->>'sealedTranscriptEntryCount')::int, -1), ${entryCount}::int))
+      )
+      WHERE "id" = ${callId}
+    `,
+  );
+}
+
+/**
  * Pins the master key version of an encrypted call that has not been activated yet, the first
  * time a key is handed out for it. Writes only when no version is stored, then reads the stored
  * one back, so two pods racing (for example mid-rotation, with different current versions) both

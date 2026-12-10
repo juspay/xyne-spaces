@@ -5,21 +5,22 @@ import { AppError } from './errorHandler';
 import { validateProjectIds, validateChannelIds, validateUserIds, validateUserGroupIds, validateBoardIds, validateTicketIds, validateDocTypes, parseIds } from '@/utils/idValidator';
 import { parseDateToTimestamp, parseTimeKeyword } from '@/vespa/src/utils/dateParser';
 
-export const validate = (schema: Joi.ObjectSchema) => {
-  return (req: Request, _res: Response, next: NextFunction): void => {
-    const { error } = schema.validate(req.body);
-
-    if (error) {
-      const errorMessage = error.details
-        .map((detail) => detail.message)
-        .join(', ');
-
-      throw new AppError(`Validation error: ${errorMessage}`, 400);
-    }
-
-    next();
-  };
-};
+// DISABLED: route removed (POST /api/assistant/route, POST /api/vespaSearch/related, POST /api/vespaSearch/discussion-title); kept for reference. Re-enable by uncommenting.
+// export const validate = (schema: Joi.ObjectSchema) => {
+//   return (req: Request, _res: Response, next: NextFunction): void => {
+//     const { error } = schema.validate(req.body);
+//
+//     if (error) {
+//       const errorMessage = error.details
+//         .map((detail) => detail.message)
+//         .join(', ');
+//
+//       throw new AppError(`Validation error: ${errorMessage}`, 400);
+//     }
+//
+//     next();
+//   };
+// };
 
 export const validateParams = (schema: Joi.ObjectSchema) => {
   return (req: Request, _res: Response, next: NextFunction): void => {
@@ -37,45 +38,47 @@ export const validateParams = (schema: Joi.ObjectSchema) => {
   };
 };
 
-export const validateQuery = (schema: Joi.ObjectSchema) => {
-  return (req: Request, _res: Response, next: NextFunction): void => {
-    const { error, value } = schema.validate(req.query, {
-      stripUnknown: true,
-      convert: true
-    });
+// DISABLED: route removed (GET /api/vespaSearch, GET /api/vespaSearch/intent); kept for reference. Re-enable by uncommenting.
+// export const validateQuery = (schema: Joi.ObjectSchema) => {
+//   return (req: Request, _res: Response, next: NextFunction): void => {
+//     const { error, value } = schema.validate(req.query, {
+//       stripUnknown: true,
+//       convert: true
+//     });
+//
+//     if (error) {
+//       const errorMessage = error.details
+//         .map((detail) => detail.message)
+//         .join(', ');
+//
+//       throw new AppError(`Query validation error: ${errorMessage}`, 400);
+//     }
+//
+//     // Assign validated and transformed values back to req.query
+//     req.query = value;
+//
+//     next();
+//   };
+// };
 
-    if (error) {
-      const errorMessage = error.details
-        .map((detail) => detail.message)
-        .join(', ');
-
-      throw new AppError(`Query validation error: ${errorMessage}`, 400);
-    }
-
-    // Assign validated and transformed values back to req.query
-    req.query = value;
-
-    next();
-  };
-};
-
-/**
- * Middleware to validate search filters and return empty results for invalid values
- */
-export const validateSearchFilters = () => {
-  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const checked = await checkSearchFilters(req.query as Record<string, any>);
-    if (checked.kind === 'answer') {
-      res.json(checked.body);
-      return;
-    }
-    if (checked.kind === 'error') {
-      next(checked.error);
-      return;
-    }
-    next();
-  };
-};
+// DISABLED: route removed (GET /api/vespaSearch, GET /api/vespaSearch/intent); kept for reference. Re-enable by uncommenting.
+// /**
+//  * Middleware to validate search filters and return empty results for invalid values
+//  */
+// export const validateSearchFilters = () => {
+//   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+//     const checked = await checkSearchFilters(req.query as Record<string, any>);
+//     if (checked.kind === 'answer') {
+//       res.json(checked.body);
+//       return;
+//     }
+//     if (checked.kind === 'error') {
+//       next(checked.error);
+//       return;
+//     }
+//     next();
+//   };
+// };
 
 /**
  * The search filter checks, from the query (validateSearchFilters, and the typed

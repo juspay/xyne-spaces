@@ -18,7 +18,7 @@ const DEFAULT_DELAY_MS = 1_000;
 /** Keeps one request under proxy timeouts. */
 const DEFAULT_MAX_BATCHES = 20;
 
-/** The backfill admins (TICKET-MIGRATION admin), as backfillMountGuard and the router's own check required. */
+/** The backfill admins (TICKET-MIGRATION admin). */
 const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
 
 export class FormEntityValueBackfillController {

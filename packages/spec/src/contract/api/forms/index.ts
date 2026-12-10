@@ -83,7 +83,7 @@ export const forms = route('/forms', {
       ),
     }) },
   update: {
-    method: 'PUT',
+    method: 'POST',
     path: '/:id',
     params: z.object({ id: z.string().min(1) }),
     body: z.object({ formName: z.string().min(1, 'Form name is required'), formDescription: z.string().optional(), fields, projectId: z.string().optional() }),

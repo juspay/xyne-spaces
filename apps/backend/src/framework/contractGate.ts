@@ -59,7 +59,7 @@ export function registerContract(contract: AnyRouteContract, prefix: string = AP
   return true;
 }
 
-/** The contracts registered so far, by method and full address (tests, and the later enforcement step). */
+/** The contracts registered so far, by method and full address . */
 export function registeredContracts(): ReadonlyMap<string, AnyRouteContract> {
   return contracts;
 }
@@ -70,22 +70,16 @@ export function findContract(method: string, path: string): AnyRouteContract | u
   return byMethod.get(lookup)?.find(({ regexp }) => regexp.test(path))?.contract;
 }
 
-export type ContractGateOptions = {
-  /**
-   * true: a request to an /api address no contract covers gets 404 here, before any route.
-   * Off until every API has a contract (migration plan, phase 4); until then untyped routes
-   * go on to their old mounts.
-   */
-  enforce: boolean;
-};
-
 /**
  * The first middleware of the app (createApp). It finds the contract for the request's method
  * and address and puts it on `req.apiContract`; a typed route serves a request only when the
  * gate matched it to that route's contract (`route(s)`), so a typed route cannot be reached
  * past the gate. OPTIONS (CORS preflight) passes straight through to the cors middleware.
+ *
+ * Every /api address must be a typed route: a request no contract covers gets 404 here, before
+ * any route, so an Express route under /api can never be served.
  */
-export function contractGate(options: ContractGateOptions): RequestHandler {
+export function contractGate(): RequestHandler {
   return function contractGateMiddleware(req: Request, res: Response, next: NextFunction): void {
     req.apiContract = undefined;
     if (req.method === 'OPTIONS') {
@@ -95,7 +89,7 @@ export function contractGate(options: ContractGateOptions): RequestHandler {
     req.apiContract = findContract(req.method, req.path);
     // Any case: Express mounts are case-insensitive, so /API/... still reaches the /api mounts.
     const path = req.path.toLowerCase();
-    if (!req.apiContract && options.enforce && (path === API_PREFIX || path.startsWith(`${API_PREFIX}/`))) {
+    if (!req.apiContract && (path === API_PREFIX || path.startsWith(`${API_PREFIX}/`))) {
       res.status(404).json({ error: 'Not found' });
       return;
     }

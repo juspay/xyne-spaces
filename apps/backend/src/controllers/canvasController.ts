@@ -1,11 +1,11 @@
-import { Request, Response } from 'express';
-import { MessageAttachmentRepository } from '../database/repositories/messageAttachmentRepository.js';
+// import { Request, Response } from 'express';
+// import { MessageAttachmentRepository } from '../database/repositories/messageAttachmentRepository.js';
 import { logger } from '../utils/logger';
 import { canvasAuthService } from '../services/canvasAuthService.js';
 import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
 import { api, type UnreadableString } from '@xyne/spec';
-import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
+// import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
 import { readCanvasContent, withCanvasWriteLock, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { isEncryptedBlob, type CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
@@ -26,40 +26,41 @@ const CANVAS_ENCRYPTED = {
 };
 const CANVAS_MIGRATING = { error: 'The canvas is being encrypted; try again shortly', code: 'CANVAS_MIGRATING' };
 
-export class CanvasController {
-  private messageAttachmentRepository: MessageAttachmentRepository;
-
-  constructor(messageAttachmentRepository: MessageAttachmentRepository) {
-    this.messageAttachmentRepository = messageAttachmentRepository;
-  }
-
-  /**
-   * POST /api/canvas/claw/create (Claw: app or user login) and the SDK's canvas create: the typed
-   * session route's step (createCanvasFromMarkdown), answered on Express.
-   */
-  createCanvas = async (req: Request, res: Response): Promise<void> => {
-    try {
-      res.status(201).json(await createCanvasFromMarkdown(req.user, req.body));
-    } catch (error) {
-      if (!(error instanceof ContractError)) throw error;
-      res.status(error.status).json(error.body);
-    }
-  };
-
-  /**
-   * The SDK's canvas upload (Express): the typed POST /canvas/upload's step (uploadCanvasFile),
-   * answered on Express.
-   */
-  uploadFile = async (req: Request, res: Response): Promise<void> => {
-    try {
-      res.status(200).json(await uploadCanvasFile(req.user, req.body ?? {}, req.file, this.messageAttachmentRepository));
-    } catch (error) {
-      if (!(error instanceof ContractError)) throw error;
-      res.status(error.status).json(error.body);
-    }
-  };
-
-}
+// DISABLED: route removed (/api/canvas/create, /api/canvas/upload); kept for reference. Re-enable by uncommenting.
+// export class CanvasController {
+//   private messageAttachmentRepository: MessageAttachmentRepository;
+//
+//   constructor(messageAttachmentRepository: MessageAttachmentRepository) {
+//     this.messageAttachmentRepository = messageAttachmentRepository;
+//   }
+//
+//   /**
+//    * POST /api/canvas/claw/create (Claw: app or user login) and the SDK's canvas create: the typed
+//    * session route's step (createCanvasFromMarkdown), answered on Express.
+//    */
+//   createCanvas = async (req: Request, res: Response): Promise<void> => {
+//     try {
+//       res.status(201).json(await createCanvasFromMarkdown(req.user, req.body));
+//     } catch (error) {
+//       if (!(error instanceof ContractError)) throw error;
+//       res.status(error.status).json(error.body);
+//     }
+//   };
+//
+//   /**
+//    * The SDK's canvas upload (Express): the typed POST /canvas/upload's step (uploadCanvasFile),
+//    * answered on Express.
+//    */
+//   uploadFile = async (req: Request, res: Response): Promise<void> => {
+//     try {
+//       res.status(200).json(await uploadCanvasFile(req.user, req.body ?? {}, req.file, this.messageAttachmentRepository));
+//     } catch (error) {
+//       if (!(error instanceof ContractError)) throw error;
+//       res.status(error.status).json(error.body);
+//     }
+//   };
+//
+// }
 
 /**
  * GET /canvas/:canvasId/markdown (and the SDK's GET /canvases/:canvasId/markdown, through the

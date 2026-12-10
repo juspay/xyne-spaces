@@ -84,7 +84,7 @@ export const aiCategories = controller(api.channels.classification.aiCategories,
   }
 });
 
-/** PATCH /channels/:channelId/classification/tickets/:ticketId/raw-field: edits one field the AI already wrote. */
+/** POST /channels/:channelId/classification/tickets/:ticketId/raw-field: edits one field the AI already wrote. */
 export const patchClassificationRawField = controller(
   api.channels.classification.patchRawField,
   { checks: { desk: member }, invalidRequest },
@@ -108,7 +108,7 @@ export const patchClassificationRawField = controller(
   },
 );
 
-/** PUT /channels/:channelId/classification/tickets/:ticketId/override-values: sets the category by hand. */
+/** POST /channels/:channelId/classification/tickets/:ticketId/override-values: sets the category by hand. */
 export const overrideClassificationValues = controller(
   api.channels.classification.overrideValues,
   { checks: { desk: member }, invalidRequest },
@@ -173,7 +173,7 @@ export const previewPriorityClassification = controller(
   },
 );
 
-/** PUT /channels/:channelId/priority-classification/config: the desk's priority settings. */
+/** POST /channels/:channelId/priority-classification/config: the desk's priority settings. */
 export const updatePriorityClassificationConfig = controller(
   api.channels.priorityClassification.updateConfig,
   { checks: { desk: deskAccess('Only the desk owner can manage priority settings') }, invalidRequest },

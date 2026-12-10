@@ -20,7 +20,8 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from livekit import rtc
 
 from config.logging import get_logger
-from infra.agent_transit import AgentTransitError, agent_transit
+from infra.agent_transit import AgentTransit, AgentTransitError, agent_transit
+from transcription.sealed import SealedTranscriptError, TranscriptKey
 
 logger = get_logger(__name__)
 
@@ -37,9 +38,12 @@ class CallSessionError(Exception):
 class CallSession:
     # The call key as the clients receive it (base64 text), or None for an unencrypted call.
     call_key: Optional[str]
+    # The call's transcript key (encryption service grant, relayed by the backend), or None when
+    # the backend sent none: everything stored for the call is sealed with it (transcription.sealed).
+    transcript_key: Optional[TranscriptKey] = None
 
-    def __repr__(self) -> str:  # keep the key out of any accidental log line
-        return f"CallSession(encrypted={self.call_key is not None})"
+    def __repr__(self) -> str:  # keep the keys out of any accidental log line
+        return f"CallSession(encrypted={self.call_key is not None}, sealed={self.transcript_key is not None})"
 
     def encryption_options(self) -> Optional[rtc.E2EEOptions]:
         if self.call_key is None:
@@ -52,6 +56,36 @@ class CallSession:
                 ratchet_window_size=0,
             )
         )
+
+
+def _open_transcript_key(room_name: str, transit: Optional[AgentTransit], data: dict) -> Optional[TranscriptKey]:
+    """The transcript key from `/session`'s `transcriptKey: {wrappedKeyBase64, grant, keyVersion}`, if sent.
+
+    A grant that doesn't open is an error, not "no key": the backend meant this call to be sealed.
+    """
+    grant = data.get("transcriptKey")
+    if not grant:
+        logger.info("e2ee: agent_transcript_key_absent | transcript=plaintext_unless_required")
+        return None
+    if transit is None:
+        raise CallSessionError("transcript key sent but the agent transit key is not configured")
+    encoded, sealed_grant, version = grant.get("wrappedKeyBase64"), grant.get("grant"), grant.get("keyVersion")
+    if not isinstance(encoded, str) or not isinstance(sealed_grant, str) or not isinstance(version, int):
+        raise CallSessionError("invalid transcript key in session response")
+    try:
+        wrapped_key = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        raise CallSessionError("invalid transcript key in session response") from None
+    try:
+        key = transit.open_call_storage_grant(room_name, sealed_grant, version, wrapped_key)
+    except AgentTransitError as e:  # messages carry no key material
+        raise CallSessionError(f"transcript key: {e}") from None
+    try:
+        transcript_key = TranscriptKey(room_name, wrapped_key, key)
+        logger.info(f"e2ee: agent_transcript_key_opened | key_version={version}")
+        return transcript_key
+    except SealedTranscriptError as e:
+        raise CallSessionError(f"transcript key: {e}") from None
 
 
 def _unseal(room_name: str, private_key: X25519PrivateKey, sealed: dict) -> str:
@@ -102,13 +136,20 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                 ) as response:
                     if response.status == 200:
                         data = await response.json()
+                        transcript_key = _open_transcript_key(room_name, transit, data)
                         if not data.get("encrypted"):
-                            return CallSession(call_key=None)
+                            return CallSession(call_key=None, transcript_key=transcript_key)
                         if data.get("encryptedKey"):
                             if transit is None:
                                 raise CallSessionError(transit_error)
-                            return CallSession(call_key=transit.open_call_key(room_name, data["encryptedKey"]))
-                        return CallSession(call_key=_unseal(room_name, private_key, data["sealedKey"]))
+                            return CallSession(
+                                call_key=transit.open_call_key(room_name, data["encryptedKey"]),
+                                transcript_key=transcript_key,
+                            )
+                        return CallSession(
+                            call_key=_unseal(room_name, private_key, data["sealedKey"]),
+                            transcript_key=transcript_key,
+                        )
                     reason = ""
                     if response.status == 403:
                         try:

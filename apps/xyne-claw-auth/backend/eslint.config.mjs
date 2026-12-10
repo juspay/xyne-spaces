@@ -3,7 +3,7 @@ import tseslint from "typescript-eslint";
 const slackFiles = ["src/surfaces/slack/**/*.ts"];
 
 const SSRF_SAFE_FETCH_MESSAGE =
-  "Raw fetch is not SSRF-safe: use safeFetch() for any URL a user, agent or stored config can influence, or internalFetch() for configured internal origins (lib/safe-fetch.ts)";
+  "Raw fetch is not SSRF-safe: use safeFetch() for any URL a user, agent or stored config can influence, internalFetch() for configured internal origins, or providerFetch() for a fixed provider API (lib/safe-fetch.ts)";
 
 // claw-auth never opens a person's MCP connection (lib/mcp-credential-vault.ts): only the data
 // plane does, on the person's proof. No opener may come back, and no MCP row may be decrypted
@@ -39,6 +39,13 @@ export default [
       "no-restricted-imports": [
         "error",
         {
+          // A raw HTTP client under another name skips the fetch rules below (an import is a
+          // local binding, not the global). undici's Agent/EnvHttpProxyAgent stay allowed.
+          paths: [
+            { name: "undici", importNames: ["fetch", "request", "stream", "pipeline"], message: SSRF_SAFE_FETCH_MESSAGE },
+            { name: "node-fetch", message: SSRF_SAFE_FETCH_MESSAGE },
+            { name: "axios", message: SSRF_SAFE_FETCH_MESSAGE },
+          ],
           patterns: [
             {
               group: ["xyne-claw-mcp-common", "xyne-claw-mcp-common/*"],

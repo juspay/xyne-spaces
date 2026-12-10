@@ -36,6 +36,7 @@ import {
 import { isPreviewableDocument } from '../../../services/documentThumbnailService';
 import { isHeicAttachment } from '../../../services/heicAttachmentService';
 import { createPreviewUrl } from '../../../services/clients/fileFetchService';
+import { recordingService } from '../../../services/Recording/recordingService';
 import { queryClient } from '../../../services/clients/queryClient';
 import { AttachmentRef } from '../../../machines/attachmentViewerMachine';
 import TxtViewer from '../../FileViewer/TxtViewer';
@@ -56,6 +57,7 @@ import { isCsvFile } from './csvPreview';
 import { CopyCopied, CopyDefault } from '@xyne/icons';
 import { useClipboard } from '../../../hooks/useClipboard';
 import { cn } from '../../../utils/classNames';
+import { sealedTranscriptCallId } from '../../../utils/callMessage';
 import { useSelector } from '@xstate/react';
 import {
   attachmentViewerActor,
@@ -510,6 +512,18 @@ const ActionTray: React.FC<{
   );
 };
 
+/** Save a file the browser already holds (a sealed transcript's opened text). */
+function saveFileLocally(file: Blob, fileName: string): void {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 /**
  * Inline Text File Renderer - Uses existing TxtViewer component with collapse
  * Only shows inline viewer for files under MAX_INLINE_TEXT_SIZE bytes
@@ -551,7 +565,12 @@ const InlineTextFile: React.FC<{
     return fileName;
   };
 
-  const isLargeFile = fileData ? fileData.size > 10 * 1024 : false; // 10KB
+  // A sealed (end-to-end encrypted) call transcript: the attachment points at the agent's sealed
+  // object, which the server cannot read. Its text is opened here, in this browser session, and
+  // downloads are saved from that text; the server's download route is never used for it.
+  const sealedCallId = sealedTranscriptCallId(metadata);
+  // The attachment viewer modal re-reads the file from the server, so a sealed one stays inline.
+  const isLargeFile = fileData && !sealedCallId ? fileData.size > 10 * 1024 : false; // 10KB
   const [refetchTrigger, setRefetchTrigger] = useState(0);
 
   const meta = metadata as { type?: string; version?: number } | undefined;
@@ -569,9 +588,13 @@ const InlineTextFile: React.FC<{
   useEffect(() => {
     const fetchFile = async (): Promise<void> => {
       try {
-        const blob = await createPreviewUrl(attachmentId, {
-          forceRefresh: refetchTrigger > 0,
-        });
+        const blob = sealedCallId
+          ? new Blob([await recordingService.openSealedTranscript(sealedCallId)], {
+              type: 'text/plain',
+            })
+          : await createPreviewUrl(attachmentId, {
+              forceRefresh: refetchTrigger > 0,
+            });
         const file = new File([blob], fileName, { type: 'text/plain' });
         setFileData(file);
         // Clear any previous error when data is successfully received
@@ -584,7 +607,25 @@ const InlineTextFile: React.FC<{
     };
 
     void fetchFile();
-  }, [attachmentId, fileName, refetchTrigger]);
+  }, [attachmentId, fileName, refetchTrigger, sealedCallId]);
+
+  const download = (): void => {
+    if (!sealedCallId) {
+      void downloadAttachment(attachmentId, fileName);
+      return;
+    }
+    // Never through the server's download route: it would hand back the encrypted object.
+    if (fileData) {
+      saveFileLocally(fileData, fileName);
+      return;
+    }
+    void recordingService
+      .openSealedTranscript(sealedCallId)
+      .then(text => saveFileLocally(new Blob([text], { type: 'text/plain' }), fileName))
+      .catch((err: unknown) =>
+        setError(err instanceof Error ? err.message : 'Failed to download file'),
+      );
+  };
 
   if (isLoading) {
     return (
@@ -657,7 +698,7 @@ const InlineTextFile: React.FC<{
             type='button'
             onClick={e => {
               e.stopPropagation();
-              void downloadAttachment(attachmentId, fileName);
+              download();
             }}
             data-ph-capture-attribute-track-id='download_text_file'
             className='p-2 hover:bg-accent rounded-lg transition-colors'
@@ -697,7 +738,7 @@ const InlineTextFile: React.FC<{
           type='button'
           onClick={e => {
             e.stopPropagation();
-            void downloadAttachment(attachmentId, fileName);
+            download();
           }}
           data-ph-capture-attribute-track-id='download_text_file_inline'
           className='p-2 hover:bg-accent rounded-lg transition-colors'
@@ -1337,8 +1378,12 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
     );
   }
 
-  // Render inline text viewer for .txt files on PC only (mobile shows as regular attachment)
-  if (isTextFile && !compact && !isMobile) {
+  // Render inline text viewer for .txt files on PC only (mobile shows as regular attachment).
+  // A sealed call transcript always renders here: only this viewer opens it in the browser.
+  if (
+    (isTextFile && !compact && !isMobile) ||
+    sealedTranscriptCallId(attachment.metadata as Record<string, unknown> | null) !== null
+  ) {
     const metadata = attachment.metadata as Record<string, unknown> | null;
     return (
       <InlineTextFile

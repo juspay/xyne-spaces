@@ -8,6 +8,7 @@ import { Pill, type PillTone } from '../../../../shared/primitives/Pill';
 import { V2Dialog } from '../../../../shared/primitives/V2Dialog';
 import type { AgentProviderCredentialStatus } from './agentCredentialsService';
 import { CredentialFormFields } from './CredentialFormFields';
+import { useLlmEndpointPolicy } from '@/services/claw/llmEndpointPolicy';
 import type { CredentialScope } from './credentialScope';
 import {
   CREDENTIAL_PROVIDERS,
@@ -77,6 +78,7 @@ export function AgentKeysDialog({
   const isUserScope = scope.kind === 'user';
   const { data: credentials, isLoading } = useAgentCredentials(scope, open);
   const { save, remove, saving, removing } = useAgentCredentialMutations(scope);
+  const customEndpoints = useLlmEndpointPolicy(open)?.customEndpoints ?? true;
 
   const [form, setForm] = useState<CredentialForm | null>(null);
   const [editingProvider, setEditingProvider] = useState<string | null>(null);
@@ -132,7 +134,8 @@ export function AgentKeysDialog({
       provider: form.provider,
       ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
       ...(form.model.trim() ? { model: form.model.trim() } : {}),
-      ...(form.baseUrl.trim() ? { baseUrl: form.baseUrl.trim() } : {}),
+      // With custom endpoints off the field is disabled: send none, so the provider's own endpoint is used.
+      ...(customEndpoints && form.baseUrl.trim() ? { baseUrl: form.baseUrl.trim() } : {}),
       authType: form.authType,
       ...(supportsReasoning(form.provider)
         ? { reasoningEffort: form.reasoningEffort === '' ? null : form.reasoningEffort }

@@ -5,9 +5,8 @@ import { transformSlackError } from "./error-transformer";
 import { resolveSlackChannelForUser } from "./middleware";
 
 /**
- * Access checks and error answers for typed Slack-compatible routes (/apps/slack/...). Every
- * answer is HTTP 200 with Slack's `{ ok: false, error }`, as slackChannelValidation and
- * wrapSlackHandler answer for the untyped ones.
+ * Access checks and error answers for the Slack-compatible routes (/apps/slack/...). Every
+ * answer is HTTP 200 with Slack's `{ ok: false, error }`.
  */
 
 /** A Slack-style error answer: HTTP 200, `{ ok: false, error: <slack_code> }`. */
@@ -20,9 +19,8 @@ export type SlackChannel = { channelId: string; isDM: boolean };
 
 /**
  * The body's `channel` (a channel id, `#name`, or a user id meaning the bot's DM with them)
- * must resolve, and the bot must be a participant of it (always so for its own DM). Same
- * answers as slackChannelValidation: `channel_not_found`, `not_in_channel`, or the error's
- * Slack code.
+ * must resolve, and the bot must be a participant of it (always so for its own DM). Answers
+ * `channel_not_found`, `not_in_channel`, or the error's Slack code.
  */
 export function slackChannel(source: "body" | "query" = "body"): AccessCheck<SlackChannel> {
 	return async ({ body, query, user }) => {
@@ -46,8 +44,7 @@ export function slackChannel(source: "body" | "query" = "body"): AccessCheck<Sla
 }
 
 /**
- * Runs a Slack-style handler body: an unexpected error becomes its Slack code (HTTP 200), as
- * wrapSlackHandler does for the untyped routes.
+ * Runs a Slack-style handler body: an unexpected error becomes its Slack code (HTTP 200).
  */
 export async function slackHandle<T>(run: () => Promise<T>): Promise<T> {
 	try {

@@ -30,7 +30,7 @@ import { plainMailText, type MailText } from '@/services/email/sealedMail';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { redisService } from './redisService';
 import {
   clearConversationAgentProgress,
@@ -93,7 +93,7 @@ import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/service
 import { tagGenerationPipeline } from '@/tags/pipeline';
 import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { buildDraftEmailClawTask, buildOpeningDraftEmailClawTask } from '@/agents/xyne-ai/prompts/draft';
-import { runClawAgent } from '@/services/clawAgentService';
+import { clawClient } from '@/automations/services/claw-client';
 import { convert as htmlToText } from 'html-to-text';
 import type { UserInfo as AgentUserInfo } from '@/agents/xyne-ai/tools/types';
 import { computeSlaDueDates } from '@/utils/slaCalculator';
@@ -805,16 +805,15 @@ export class EmailService {
             conversationId,
           });
       const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
-      const { dispatched } = await runClawAgent({
+      const dispatched = await clawClient.runAgentForAutomation({
+        sessionId: randomUUID(),
         agentSlug: effectiveAgentSlug,
         task: clawTask,
-        userId: personaUserId,
-        userName: userInfo.userName,
         conversationId,
         channelId,
         workspaceId,
-        resultForwardUrl: callbackUrl,
-      });
+        callbackUrl,
+      }).then(() => true, () => false);
       if (!dispatched) {
         logger.warn('[AutoDraft] no installed-app webhook for agent — skipping', {
           mode: 'autodraft',

@@ -6,6 +6,7 @@ import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { ContractError, controller } from '@/framework/api';
 import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
+import { callTranscriptionService, type CallSummaryOutcome } from '@/services/ozonetel/callTranscriptionService';
 import { findCallTranscriptAttachment } from '@/services/ozonetel/callTranscript';
 import { telephonyEmailService } from '@/services/ozonetel/telephonyEmailService';
 import { logger } from '@/utils/logger';
@@ -81,5 +82,61 @@ export const transcribeCallRecording = controller(api.tickets.emails.transcribe,
     if (error instanceof ContractError) throw error;
     logger.error('[TicketController] transcribeCallRecording failed:', error);
     throw new ContractError(500, { error: 'Failed to start transcription' });
+  }
+});
+
+/** What the dashboard is told when the call has no summary to give. */
+const SUMMARY_REFUSALS: Record<Extract<CallSummaryOutcome, { ok: false }>['code'], { status: number; error: string }> = {
+  call_not_found: { status: 404, error: 'Call not found in this ticket' },
+  no_transcript: { status: 409, error: 'Transcribe the call before summarizing it' },
+  empty_transcript: { status: 409, error: 'The transcript is empty, nothing to summarize' },
+  generation_failed: { status: 502, error: 'Summary could not be generated right now' },
+};
+
+/**
+ * POST /tickets/:ticketId/emails/:emailId/summarize: the AI summary of a call that already has a
+ * transcript (transcribed before summaries existed, or whose automatic summary failed).
+ * Synchronous: one LLM round trip; the summary is written into the call email body
+ * (`transcription.summary`) and returned. A call that already has one gets it back.
+ */
+export const summarizeCallTranscript = controller(api.tickets.emails.summarize, async ({ params, user }) => {
+  const { ticketId, emailId } = params;
+  const userId = user?.id;
+  const workspaceId = user?.workspaceId;
+  if (!userId || !workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
+
+  try {
+    const ticket = await DatabaseClient.getInstance().ticket.findUnique({
+      where: { id: ticketId },
+      select: { conversationId: true, channelId: true, workspaceId: true },
+    });
+    if (!ticket || ticket.workspaceId !== workspaceId) throw new ContractError(404, { error: 'Ticket not found' });
+
+    // ACL: Private channels require membership; public channels are open
+    const channel = await channelRepository.findById(ticket.channelId);
+    if (channel && channel.visibility === 'PRIVATE') {
+      const isParticipant = await channelParticipantRepository.isParticipant(ticket.channelId, userId);
+      if (!isParticipant) {
+        throw new ContractError(403, { error: 'Access denied - you do not have permission to access this conversation' });
+      }
+    }
+
+    const email = await telephonyEmailService.getCallEmailWithPayload(emailId, workspaceId);
+    if (!email || email.conversationId !== ticket.conversationId) {
+      throw new ContractError(404, { error: 'Call not found in this ticket' });
+    }
+
+    const outcome = await callTranscriptionService.summarizeExistingTranscript(emailId, workspaceId);
+    if (!outcome.ok) {
+      const { status, error } = SUMMARY_REFUSALS[outcome.code];
+      throw new ContractError(status, { error });
+    }
+
+    logger.info(`[TicketController] call summary ${outcome.alreadyExisted ? 'reused' : 'generated'} | ticketId=${ticketId} | emailId=${emailId} | userId=${userId}`);
+    return { summary: outcome.summary };
+  } catch (error) {
+    if (error instanceof ContractError) throw error;
+    logger.error('[TicketController] summarizeCallTranscript failed:', error);
+    throw new ContractError(500, { error: 'Failed to generate summary' });
   }
 });

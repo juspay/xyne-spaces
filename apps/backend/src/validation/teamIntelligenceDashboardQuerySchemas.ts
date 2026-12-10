@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/team-intelligence-dashboard); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { z } from 'zod';
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -86,3 +89,4 @@ export const formatTeamIntelligenceQueryErrors = (error: z.ZodError) =>
     path: issue.path.join('.'),
     message: issue.message,
   }));
+*/

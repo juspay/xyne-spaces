@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { api, type RouteBody } from '@xyne/spec';
+import { api, type RouteBody, type RouteResponse } from '@xyne/spec';
 import type { z } from 'zod';
 import { TicketController } from '@/controllers/ticketController';
 import { ContractError, controller, type Reply } from '@/framework/api';
@@ -32,7 +32,7 @@ export async function createTicketAnswer(
     supportTicket: boolean;
   },
   reply: Reply,
-): Promise<Record<string, unknown>> {
+): Promise<RouteResponse<typeof api.tickets.create>> {
   const outcome = await tickets.createTicketOutcome({
     user: input.user,
     body: input.body,
@@ -41,10 +41,10 @@ export async function createTicketAnswer(
   });
   if (outcome.status >= 400) throw new ContractError(outcome.status, outcome.body as ContractError['body']);
   reply.status(outcome.status);
-  return outcome.body as Record<string, unknown>;
+  return outcome.body as RouteResponse<typeof api.tickets.create>;
 }
 
-/** A ticket's update (TicketController.applyTicketUpdate): the dashboard's PATCH /tickets/:ticketId and Claw's twin. */
+/** A ticket's update (TicketController.applyTicketUpdate): the dashboard's POST /tickets/:ticketId and Claw's twin. */
 export async function updateTicketAnswer(
   user: AuthenticatedUser | undefined,
   ticketId: string,
@@ -73,7 +73,7 @@ export const ticketCreate = controller(
     createTicketAnswer({ user, body, files, supportTicket: headers['x-support-ticket'] === 'true' }, reply),
 );
 
-/** PATCH /tickets/:ticketId */
+/** POST /tickets/:ticketId */
 export const ticketUpdate = controller(
   api.tickets.update,
   { encryption, invalidRequest, checks: acl },

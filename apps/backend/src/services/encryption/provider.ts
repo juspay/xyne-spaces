@@ -27,7 +27,9 @@ import type {
   WrappedKey,
   YSweetDocKey,
   SealYSweetDocKeyInput,
+  CallStorageKey,
   RecordingStorageKey,
+  SealCallStorageKeyInput,
   SealRecordingStorageKeyInput,
   OpenClawUserEnvelopeInput,
   OpenClawUserEnvelopeResult,
@@ -157,6 +159,10 @@ const provider: EncryptionProvider = {
 
   async sealYSweetDocKey(_input: SealYSweetDocKeyInput): Promise<YSweetDocKey> {
     return unsupported('sealYSweetDocKey');
+  },
+
+  async sealCallStorageKey(_input: SealCallStorageKeyInput): Promise<CallStorageKey> {
+    return unsupported('sealCallStorageKey');
   },
 
   async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {

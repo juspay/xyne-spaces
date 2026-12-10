@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { createWriteStream } from 'fs';
 import { mkdir, mkdtemp, rm } from 'fs/promises';
 import { tmpdir } from 'os';
@@ -122,3 +125,4 @@ export async function extractWhatsAppArchive(
 export async function cleanupWhatsAppExtraction(extractionDir: string): Promise<void> {
   await rm(extractionDir, { recursive: true, force: true });
 }
+*/

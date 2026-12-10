@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { tagsConfig } from './tags-config/index.js';
 import { aiRetrigger, classification, priorityClassification } from './classification/index.js';
@@ -199,7 +200,13 @@ export const channels = route('/channels', {
       visibleTo: z.unknown().optional(),
       fileMetadata: z.unknown().optional(),
     }),
-    response: z.record(z.string(), z.unknown()),
+    // The message text is sealed: `initialMessage.content` for a conversation, `content` for a bot command's trigger message.
+    response: z
+      .object({
+        content: unreadableString().optional(),
+        initialMessage: z.object({ content: unreadableString() }).catchall(z.unknown()).optional(),
+      })
+      .catchall(z.unknown()),
   },
   tagsConfig,
   desk,

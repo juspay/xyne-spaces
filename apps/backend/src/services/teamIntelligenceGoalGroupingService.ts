@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/team-intelligence-dashboard); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { db } from '@/database/client';
 import { MettleTeamGoal, mettleTeamGoalsService } from '@/services/mettleTeamGoalsService';
 import { MettleTeam, mettleTeamSyncService } from '@/services/mettleTeamSyncService';
@@ -201,3 +204,4 @@ class TeamIntelligenceGoalGroupingService {
 }
 
 export const teamIntelligenceGoalGroupingService = new TeamIntelligenceGoalGroupingService();
+*/

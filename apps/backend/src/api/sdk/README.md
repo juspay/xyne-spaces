@@ -1,5 +1,15 @@
 # `/api/sdk` — the Xyne Spaces public API
 
+> **Not served.** Every HTTP route under `/api/sdk` has been removed: the retired v1/v2
+> routers, the public and authenticated routers, the v3 query/mutate dispatch, the direct
+> routes, `GET /v3/encryption-rules`, the Claw proxy, and the typed `api.sdk` routes
+> (`/health`, `/version`, the SSO device flow). The code behind them stays in this directory
+> as plain, unmounted functions and data — `sdkOperationHandler` and `SDK_V3` (v1/, v3/),
+> `DIRECT_ROUTES`, `directRouteHandlers` and `findDirectRoute` (direct.ts), `encryptionRules`
+> / `v3EncryptionRules`, `relayClawRequest` (claw/proxy.ts), `retiredSdkVersionError`,
+> `sdkVersionInfo` / `sdkHealthReport` (sdk.controller.ts), and the `sdkSso*` functions
+> (auth-sso/). The rest of this document describes the surface as it was served.
+
 The HTTP surface behind [`@xyne/spaces-sdk`](https://www.npmjs.com/package/@xyne/spaces-sdk).
 It authenticates the caller's Spaces session (the dashboard's cookie, or the same JWT as a
 Bearer header), then hands the work to code the product itself already runs.
@@ -18,7 +28,7 @@ same function within a few frames of stack.
 |---|---|
 | `v1/mapper.ts` | SDK operation id → catalog operation or route |
 | `v1/parser.ts` | SDK operation id → the arguments its target expects |
-| `v1/index.ts` | The versioned router (`createSdkVersionRouter`) every version builds on |
+| `v1/index.ts` | The operation dispatch (`sdkOperationHandler`) every version builds on |
 | `v1/types.ts` | Shared types for the two above |
 | `v3/index.ts` | v3, the live version: v1's operation ids and routes, the Claw routes below, and `GET /encryption-rules` |
 | `operations.ts` | v3's operation resolver, importable without the router (the request-body decrypt uses it) |
@@ -33,7 +43,6 @@ same function within a few frames of stack.
 | `handler.ts` | Request id, and the one error envelope |
 | `errors.ts` | The error catalog, and `SdkApiError` |
 | `schemas/search.ts` | The search request schema |
-| `index.ts` | Router assembly |
 
 `v1/` is the half that matters. Everything else is plumbing shared with the
 product.
@@ -528,7 +537,7 @@ under `/api/sdk` — a URL-keyed ACL, or nothing.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SDK_API_ENABLED` | `false` | Master switch. The router is not mounted when false |
+| `SDK_API_ENABLED` | `false` | Was the master switch for mounting the routes; nothing reads it now that no route is mounted |
 | `DATABASE_READ_REPLICA_POOL_URL` | — | Where reads go. Required in production; outside it, falls back to the primary pool |
 | `JWT_SECRET` | — | Signs and verifies session tokens. Already required by the app |
 
@@ -572,7 +581,7 @@ it inside the published package would hand every consumer a list of internal
 operation names and the reasons each is withheld — which is the opposite of what
 the versioned surface is for.
 
-**A new direct route** is one entry in `ROUTES` in `direct.ts`, backed by either a
+**A new direct route** is one entry in `DIRECT_ROUTES` in `direct.ts`, backed by either a
 `controller` (writes an Express response, gets captured) or a `service` (returns a
 value). Never both — the type enforces it.
 

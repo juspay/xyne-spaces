@@ -44,7 +44,7 @@ export const tagsConfigApi = {
   },
 
   updateConfig: async (channelId: string, categories: TagCategories): Promise<TagCategories> => {
-    const res = await apiInstance.patch<{ categories: TagCategories }>(
+    const res = await apiInstance.post<{ categories: TagCategories }>(
       `/channels/${channelId}/tags-config`,
       { categories },
     );

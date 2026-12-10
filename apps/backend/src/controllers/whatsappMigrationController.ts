@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { randomUUID } from 'crypto';
 import { readFile, rm } from 'fs/promises';
 import type { Request, Response } from 'express';
@@ -400,3 +403,4 @@ export class WhatsAppMigrationController {
     }
   };
 }
+*/

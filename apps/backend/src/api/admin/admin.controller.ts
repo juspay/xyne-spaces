@@ -7,6 +7,7 @@ import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
 import { logger } from '@/utils/logger';
 import { backfillSdlcRepoCredentials as backfill } from '@/bypassAcl/sdlcServices';
 import { backfillYSweetDocKeys } from '@/services/ysweetDocKeys';
+import { emailReadFlagBackfillOptions, startEmailReadFlagBackfill } from '@/controllers/emailReadFlagBackfillController';
 
 // ─── SDLC repo credential backfill (/admin/sdlc-repo-credential-backfill) ─────
 // Moved from routes/sdlcRepoCredentialBackfill.ts. The service opens its own runAsSystem scope
@@ -14,7 +15,7 @@ import { backfillYSweetDocKeys } from '@/services/ysweetDocKeys';
 
 const TAG = '[sdlc-repo-credential-backfill]';
 
-/** The backfill admins (TICKET-MIGRATION admin), as backfillMountGuard and the router's own check required. */
+/** The backfill admins (TICKET-MIGRATION admin). */
 const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
 
 /** GET /admin/sdlc-repo-credential-backfill/status: `pending` is the work left. */
@@ -50,5 +51,28 @@ export const ysweetDocKeyBackfillRun = controller(
     const result = await backfillYSweetDocKeys(opts);
     logger.info('[ysweet-doc-key-backfill] page done', { ...opts, ...result, failed: result.failed.length });
     return { success: true as const, dryRun: opts.dryRun, ...result };
+  },
+);
+
+// ─── email_reads.hasNewEmail backfill (/admin/email-read-flag-backfill) ─────────
+// Moved from routes/emailReadFlagBackfill.ts (mounted by the private overlay). The backfill runs
+// as the system actor across every workspace, so the route is not workspace-scoped.
+
+/** POST /admin/email-read-flag-backfill: answers 202 with the run's options, then runs it in the background. */
+export const emailReadFlagBackfillRun = controller(
+  api.admin.emailReadFlagBackfill.run,
+  { checks: backfillAdmin },
+  async (input, reply) => {
+    const options = emailReadFlagBackfillOptions(input.body);
+    startEmailReadFlagBackfill(options);
+    reply.status(202);
+    return {
+      success: true as const,
+      message: options.dryRun
+        ? 'Email read flag backfill dry run started in background'
+        : 'Email read flag backfill started in background',
+      data: options,
+      timestamp: new Date().toISOString(),
+    };
   },
 );

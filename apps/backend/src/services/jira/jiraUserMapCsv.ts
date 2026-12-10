@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { readFile } from 'fs/promises';
 import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage';
@@ -139,3 +142,4 @@ export const getCachedJiraUserEmailMappings = async (): Promise<ManualUserEmailM
 
   return inflight;
 };
+*/

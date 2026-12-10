@@ -132,7 +132,6 @@ import { EncryptionBootstrapProvider } from '../providers/EncryptionBootstrapPro
 import { EncryptionInit } from '../components/EncryptionInit';
 
 const HomeScreen = lazy(() => import('./HomeScreen'));
-const SlackMigration = lazy(() => import('../pages/SlackMigration'));
 const NotionMigration = lazy(() => import('../pages/NotionMigration'));
 const AuthScreen = lazy(() => import('./AuthScreen/AuthScreen'));
 const TermsOfServiceScreen = lazy(() => import('./TermsOfServiceScreen/TermsOfServiceScreen'));
@@ -284,18 +283,11 @@ const DynamicDashboardScreen = lazy(() =>
 const RCADetailScreen = lazy(() => import('./RCAScreen/RCAScreen.tsx'));
 const RCAListScreen = lazy(() => import('./RCAScreen/RCAListScreen.tsx'));
 const StreamsScreen = lazy(() => import('../components/Streams/StreamsScreen'));
-const JiraMigrationScreen = lazy(() => import('./JiraMigrationScreen/JiraMigrationScreen'));
-const WhatsAppBulkMigrationScreen = lazy(
-  () => import('./WhatsAppBulkMigrationScreen/WhatsAppBulkMigrationScreen'),
-);
 const MigrationsScreen = lazy(() => import('./MigrationsScreen/MigrationsScreen'));
 const MigrationsIndexRedirect = lazy(() =>
   import('./MigrationsScreen/MigrationsScreen').then(m => ({
     default: m.MigrationsIndexRedirect,
   })),
-);
-const ConfluenceMigrationScreen = lazy(
-  () => import('./ConfluenceMigrationScreen/ConfluenceMigrationScreen'),
 );
 const AIScreen = lazy(() => import('./AIScreen/AIScreen'));
 const AILibraryScreen = lazy(() => import('./AIScreen/screens/AILibraryScreen'));
@@ -1184,20 +1176,7 @@ export const router = createBrowserRouter([
                 element: <ArtifactAppHostRoute placement={{ surface: 'toolbar' }} />,
               },
               {
-                // Standalone migration/insights URLs from before these were
-                // folded into /migrations or removed; bookmarks still land here.
-                path: 'slack-migration',
-                element: <Navigate to='../migrations/slack' replace />,
-              },
-              {
-                path: 'jira-migration',
-                element: <Navigate to='../migrations/jira' replace />,
-              },
-              {
-                path: 'migration/whatsapp',
-                element: <Navigate to='../migrations/whatsapp' replace />,
-              },
-              {
+                // Standalone insights URL from before it was removed; bookmarks still land here.
                 path: 'product-insights',
                 element: <Navigate to='..' replace />,
               },
@@ -2061,45 +2040,12 @@ export const router = createBrowserRouter([
               // ),
               // },
               {
-                path: 'migration/confluence',
-                element: (
-                  <ResourceProtectedRoute resourceName='CONFLUENCE-MIGRATION'>
-                    <ConfluenceMigrationScreen />
-                  </ResourceProtectedRoute>
-                ),
-              },
-              {
-                // No toolbar guard on the hub itself: Jira/WhatsApp are gated by
-                // TICKET-MIGRATION, Slack by its own toolbar path, and the index
-                // redirect 404s when neither is reachable.
+                // No toolbar guard on the hub itself: each tab has its own toolbar
+                // path, and the index redirect 404s when none is reachable.
                 path: 'migrations',
                 element: <MigrationsScreen />,
                 children: [
                   { index: true, element: <MigrationsIndexRedirect /> },
-                  {
-                    path: 'jira',
-                    element: (
-                      <ResourceProtectedRoute resourceName='TICKET-MIGRATION'>
-                        <JiraMigrationScreen />
-                      </ResourceProtectedRoute>
-                    ),
-                  },
-                  {
-                    path: 'whatsapp',
-                    element: (
-                      <ResourceProtectedRoute resourceName='TICKET-MIGRATION'>
-                        <WhatsAppBulkMigrationScreen />
-                      </ResourceProtectedRoute>
-                    ),
-                  },
-                  {
-                    path: 'slack',
-                    element: (
-                      <ToolbarProtectedRoute path='/migrations/slack'>
-                        <SlackMigration />
-                      </ToolbarProtectedRoute>
-                    ),
-                  },
                   {
                     path: 'notion',
                     element: (

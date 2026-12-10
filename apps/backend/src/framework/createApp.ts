@@ -26,13 +26,13 @@ import { mountTypedRoutes } from './api';
  *    check, error answers): see framework/api.ts.
  *
  * app.ts then adds the routes that have no contract yet; they get every request the typed
- * routes did not answer. The gate does not enforce yet (migration plan, phase 4).
+ * routes did not answer, but only outside /api: the gate answers 404 to any /api address with no contract.
  */
 export function createApp(): Application {
   const app = express();
 
   // 1. Contract gate.
-  app.use(contractGate({ enforce: false }));
+  app.use(contractGate());
 
   // 2. Every request.
   app.use(helmet());

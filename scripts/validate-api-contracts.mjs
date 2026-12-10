@@ -4,10 +4,9 @@
 // the request against the contract and opens nothing it does not mark. Legacy Express routes
 // (router.get('/path', handler)) have no contract, so no new one may be added.
 //
-// The routes that exist today are listed in apps/backend/src/framework/legacyRoutes.list.ts
-// (LEGACY_ROUTES), one `<file> <METHOD> <path>` string per registration (a route registered twice
-// is listed twice). The backend imports the list too: at startup it checks the routes it really
-// mounted against it (src/framework/legacyRoutes.ts).
+// There is no list of exceptions: every Express route was migrated or deleted, so any registration
+// found fails. The backend checks the routes it really mounts at startup too
+// (src/framework/legacyRoutes.ts, checkNoExpressRoutes).
 //
 // This check reads every Express route registration in apps/backend/src:
 //   - a .get/.post/.put/.patch/.delete/.all/.options/.head call (also as x['get'](...)) with a
@@ -20,16 +19,11 @@
 //     file) never passes the request on: it has no `next` parameter, or never uses it. It answers
 //     like a route, listed as `USE <path>`. Middleware, which calls `next`, is not a route.
 // Literal paths start with `/`; any other path (a template, a constant) is listed by its source text.
-// and fails when:
-//   - a route is not in the list: write it as a typed route instead;
-//   - a listed route no longer exists (migrated or deleted): remove its line, so the list only
-//     shrinks. When it is empty, delete it and this check bans Express routes outright.
+// and fails when it finds any: write it as a typed route instead.
 //
-// `--write` rewrites the list from the code (for the owners, when they agree to a change).
-// The list and this script are owned in .github/CODEOWNERS. Runs in the backend prebuild (CI)
-// and the pre-commit hook.
+// The script is owned in .github/CODEOWNERS. Runs in the backend prebuild (CI) and the pre-commit hook.
 import { createRequire } from 'node:module';
-import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,9 +32,6 @@ const require = createRequire(join(REPO_ROOT, 'apps/backend/package.json'));
 const ts = require('typescript');
 
 const SRC = join(REPO_ROOT, 'apps/backend/src');
-const LIST = join(REPO_ROOT, 'apps/backend/src/framework/legacyRoutes.list.ts');
-// The private overlay's own legacy routes; empty in the public repo (see the file).
-const PRIVATE_LIST = join(REPO_ROOT, 'apps/backend/src/framework/legacyRoutes.private.ts');
 const METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all', 'options', 'head']);
 const EXCLUDED = /(^|\/)(node_modules|dist|__tests__|test)\/|\.(test|spec)\.ts$/;
 
@@ -178,67 +169,12 @@ function routesOf(path) {
 // mounted routes one for one.
 const found = sourceFiles(SRC).filter((path) => !EXCLUDED.test(relative(SRC, path))).flatMap(routesOf).sort();
 
-const quote = (text) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
-const unquote = (text) => text.slice(1, -1).replace(/\\(.)/g, '$1');
-
-if (process.argv.includes('--write')) {
-  const privateRoutes = new Map();
-  for (const route of (existsSync(PRIVATE_LIST) ? readFileSync(PRIVATE_LIST, 'utf8').split('\n') : []).map((line) => line.trim()).filter((line) => line.startsWith("'"))) {
-    const key = unquote(route.replace(/,$/, ''));
-    privateRoutes.set(key, (privateRoutes.get(key) ?? 0) + 1);
-  }
-  // The private overlay's routes are kept in its own file, never written to the public list.
-  const publicFound = found.filter((route) => {
-    const n = privateRoutes.get(route) ?? 0;
-    if (n > 0) privateRoutes.set(route, n - 1);
-    return n === 0;
-  });
-  const lines = [
-    '// Legacy Express routes: no contract in @xyne/spec. This list only shrinks: a new route is a typed',
-    '// route (its contract in packages/spec/src/contract/api/, its controller through controller(api.<route>, ...)).',
-    '// Migrated or deleted a route? Remove its line. Written by scripts/validate-api-contracts.mjs --write;',
-    '// checked at commit and in CI (that script) and at startup (legacyRoutes.ts). Owned in .github/CODEOWNERS.',
-    'export const LEGACY_ROUTES: readonly string[] = [',
-    ...publicFound.map((route) => `  ${quote(route)},`),
-    '];',
-  ];
-  writeFileSync(LIST, `${lines.join('\n')}\n`);
-  console.log(`wrote ${publicFound.length} routes to ${relative(REPO_ROOT, LIST)}`);
-  process.exit(0);
-}
-
-const readList = (file) =>
-  existsSync(file)
-    ? readFileSync(file, 'utf8').split('\n').map((line) => line.trim()).filter((line) => line.startsWith("'")).map((line) => unquote(line.replace(/,$/, '')))
-    : [];
-const privateListed = readList(PRIVATE_LIST);
-const listed = [...readList(LIST), ...privateListed];
-/** `a` minus `b`, counting repeats: what `a` has more of. */
-function minus(a, b) {
-  const left = new Map();
-  for (const route of b) left.set(route, (left.get(route) ?? 0) + 1);
-  return a.filter((route) => {
-    const n = left.get(route) ?? 0;
-    if (n > 0) left.set(route, n - 1);
-    return n === 0;
-  });
-}
-const added = minus(found, listed);
-const gone = minus(listed, found);
-
-if (added.length > 0 || gone.length > 0) {
-  console.error(`❌ API contracts: Express routes do not match ${relative(REPO_ROOT, LIST)}`);
-  if (added.length > 0) {
-    console.error('\n  New Express routes (no contract):');
-    for (const route of added) console.error(`    ${route}`);
-    console.error('\n  Write each as a typed route instead: its contract in packages/spec/src/contract/api/<segment>/,');
-    console.error('  its controller through controller(api.<route>, ...) in apps/backend/src/api/.');
-  }
-  if (gone.length > 0) {
-    console.error('\n  Listed routes that no longer exist (migrated or deleted): remove their lines from the list:');
-    for (const route of gone) console.error(`    ${route}`);
-  }
+if (found.length > 0) {
+  console.error('❌ API contracts: Express routes with no contract (there must be none):');
+  for (const route of found) console.error(`    ${route}`);
+  console.error('\n  Write each as a typed route instead: its contract in packages/spec/src/contract/api/<segment>/,');
+  console.error('  its controller through controller(api.<route>, ...) in apps/backend/src/api/.');
   process.exit(1);
 }
 
-console.log(`✅ API contracts: no new Express routes (${found.length} legacy routes left to migrate).`);
+console.log('✅ API contracts: no Express routes; every route is a typed route.');

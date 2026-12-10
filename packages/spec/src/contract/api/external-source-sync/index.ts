@@ -2,9 +2,19 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
 // ─── A desk's external sources (/external-source-sync/...): dashboard login; channel participants, checked by the
-// handlers. The providers' webhooks (`/:sourceName/ingest`) need the raw body and stay untyped. ───
+// handlers. And the providers' webhooks (`/:sourceName/ingest`): no login, each provider's
+// adapter checks the request (an HMAC over the JSON body as sent, a JWT, a client state...)
+// against the source's stored credentials. Their answers are the providers' own handshakes
+// (plain text, or the adapter's JSON) besides the ingest results, so the controller writes them
+// (`stream`). ───
 
 const channelId = z.object({ channelId: z.string().min(1) });
+const sourceName = z.object({ sourceName: z.string() });
+/**
+ * The providers' query parameters (Meta's `hub.mode` / `hub.challenge`, Microsoft Graph's
+ * `validationToken`...): each adapter reads its own, so they are open here.
+ */
+const providerQuery = z.record(z.string(), z.unknown());
 
 /** `/external-source-sync`: listing a desk's external sources and fetching from them. */
 export const externalSourceSync = route('/external-source-sync', {
@@ -42,5 +52,30 @@ export const externalSourceSync = route('/external-source-sync', {
       jobId: z.string().optional(),
       skippedUnsupported: z.array(z.object({ sourceId: z.string(), sourceType: z.string(), reason: z.string() })).optional(),
     }),
+  },
+  /**
+   * A provider checking the webhook address: plain-text `OK`, or with `hub.mode` (Meta's
+   * subscription handshake) the adapter's answer (its challenge, or 404 for an unknown provider).
+   */
+  ingestCheck: {
+    method: 'GET',
+    path: '/:sourceName/ingest',
+    params: sourceName,
+    query: providerQuery,
+    response: z.never(),
+    stream: true,
+  },
+  /**
+   * A provider's event (JSON up to 5mb, or urlencoded up to 50mb), ingested for the source it
+   * authenticates as. The body is each provider's own payload, read by its adapter.
+   */
+  ingest: {
+    method: 'POST',
+    path: '/:sourceName/ingest',
+    params: sourceName,
+    query: providerQuery,
+    body: z.unknown(),
+    response: z.never(),
+    stream: true,
   },
 });

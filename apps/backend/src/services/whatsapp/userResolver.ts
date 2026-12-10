@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { DatabaseClient } from '@/database/client';
 import { UserRepository } from '@/database/repositories/users';
 import { Prisma } from '@prisma/client';
@@ -153,3 +156,4 @@ export async function resolveWhatsAppUsers(params: {
     unresolvedNames,
   };
 }
+*/

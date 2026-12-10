@@ -377,16 +377,8 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
   {
     path: '/migrations',
     label: 'Migrations',
-    description: 'Data moved in from Jira, WhatsApp and Slack',
+    description: 'Data moved in from Notion',
     icon: SwapArrowHorizontal,
-    iconSize: 18,
-    popout: true,
-  },
-  {
-    path: '/migration/confluence',
-    label: 'Confluence Migration',
-    description: 'Confluence spaces moved into channels',
-    icon: Notebook,
     iconSize: 18,
     popout: true,
   },
@@ -415,32 +407,19 @@ export const LEGACY_TOOLBAR_PATH_ALIASES: Readonly<Record<string, string>> = {
   '/resource-access': '/organisations',
   '/user-groups': '/organisations',
   '/roles': '/organisations',
-  '/jira-migration': '/migrations',
-  '/migration/whatsapp': '/migrations',
-  '/slack-migration': '/migrations',
 };
 
 // Old entries in a workspace's disabled_toolbar_paths, read as their new path.
-// Slack Migration could be disabled on its own (Jira/WhatsApp are permission-
-// gated instead), so it maps to its tab, not to the whole Migrations screen.
-export const LEGACY_DISABLED_TOOLBAR_PATH_ALIASES: Readonly<Record<string, string>> = {
-  '/slack-migration': '/migrations/slack',
-};
+export const LEGACY_DISABLED_TOOLBAR_PATH_ALIASES: Readonly<Record<string, string>> = {};
 
 // Rail items a workspace can't switch off as a whole, so the admin Toolbar tab
-// leaves them out. Migrations' tabs are gated individually (TICKET-MIGRATION
-// for Jira/WhatsApp, /migrations/slack for Slack).
+// leaves them out. Migrations' tabs are gated individually (/migrations/notion
+// for Notion).
 export const TOOLBAR_UNMANAGED_PATHS: ReadonlySet<string> = new Set(['/migrations']);
 
 // Toolbar-guarded screens that aren't rail items of their own but can still be
 // disabled per workspace, so the admin Toolbar tab keeps listing them.
 export const NON_RAIL_TOOLBAR_ITEMS: NavigationItem[] = [
-  {
-    path: '/migrations/slack',
-    label: 'Slack Migration',
-    description: 'Slack channels and messages moved in',
-    icon: SwapArrowHorizontal,
-  },
   {
     path: '/scheduled-messages',
     label: 'Scheduled Messages',
@@ -480,7 +459,6 @@ export const TOOLBAR_ITEM_DESCRIPTIONS: Record<string, string> = {
   '/apps-marketplace': 'Apps built on Xyne data, and creating your own',
   '/guide': 'Product documentation and onboarding guide',
   '/knowledge-base': 'File and folder knowledge base for Ask AI',
-  '/migrations/slack': 'Slack Migration tab under Migrations',
   '/scheduled-messages': 'Messages scheduled for later delivery (Inbox)',
 };
 

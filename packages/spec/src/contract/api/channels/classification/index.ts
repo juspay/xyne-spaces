@@ -41,7 +41,7 @@ export const classification = route('/:channelId/classification', {
   },
   /** Edits one field the AI already wrote on a ticket. */
   patchRawField: {
-    method: 'PATCH',
+    method: 'POST',
     path: '/tickets/:ticketId/raw-field',
     params: ticketParams,
     body: z.object({
@@ -52,7 +52,7 @@ export const classification = route('/:channelId/classification', {
   },
   /** Sets a ticket's category by hand and re-resolves its group. */
   overrideValues: {
-    method: 'PUT',
+    method: 'POST',
     path: '/tickets/:ticketId/override-values',
     params: ticketParams,
     body: z.object({
@@ -74,7 +74,7 @@ export const priorityClassification = route('/:channelId/priority-classification
   },
   /** Desk owner or channel creator only. */
   updateConfig: {
-    method: 'PUT',
+    method: 'POST',
     path: '/config',
     params: channelId,
     body: z.object({

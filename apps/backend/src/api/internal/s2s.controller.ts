@@ -265,17 +265,17 @@ export const internalConversationAccess = controller(api.internal.conversationAc
 });
 
 /** POST /internal/email/autodraft-callback/:conversationId/:channelId: Claw's auto-draft result. */
-export const internalAutodraftCallback = controller(api.internal.autodraftCallback, options, async ({ params, body }) =>
+export const internalAutodraftCallback = controller(api.internal.autodraftCallback, clawOptions, async ({ params, body }) =>
   handleAutoDraftCallback(params, body),
 );
 
 /** POST /internal/desk-report/callback/:channelId/:attachmentId: Claw's desk report result. */
-export const internalDeskReportCallback = controller(api.internal.deskReportCallback, options, async ({ params, body }) =>
+export const internalDeskReportCallback = controller(api.internal.deskReportCallback, clawOptions, async ({ params, body }) =>
   handleDeskReportCallback(params, body),
 );
 
 /** POST /internal/desk-canvas/callback/:canvasId: Claw's desk thread canvas result. */
-export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, options, async ({ params, body }) =>
+export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, body }) =>
   handleDeskThreadCanvasCallback(params, body),
 );
 

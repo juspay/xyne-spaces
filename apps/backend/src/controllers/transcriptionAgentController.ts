@@ -5,12 +5,13 @@ import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { answerTranscriptionAgentInCallWorkspace, type TranscriptionAgentRequest } from '@/bypassAcl/workspace/transcriptionAgent';
 import { logger } from '@/utils/logger';
-import { transcriptService } from '@/services/transcriptService';
-import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
+import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
+import { config } from '@/config/env';
+import { getEncryptionProvider, type CallStorageKey } from '@/services/encryption';
 // import { CallController } from './callController';
 
 /**
@@ -81,8 +82,10 @@ class TranscriptionAgentController {
 
   /**
    * POST /internal/transcription-agent/:callId/transcript-ready
-   * Webhook called by Python transcription agent when transcript file is uploaded to GCS
-   * The agent calls this after successfully closing the GCS stream
+   * Webhook called by Python transcription agent when transcript file is uploaded to GCS.
+   * Answers once the processing (summary, or the note-taker pipeline) is queued: a slow summary
+   * never makes the agent retry, and a backend restart mid-run retries the job instead of
+   * losing it. A sealed transcript is queued once per stored entry count.
    */
   transcriptReadyAnswer = async (callId: string, body: unknown): Promise<AgentAnswer> => {
     if (!callId) {
@@ -102,6 +105,14 @@ class TranscriptionAgentController {
       // Validate request body
       const transcriptReadySchema = z.object({
         hasTranscript: z.boolean().optional(),
+        // A sealed transcript: where it is and its counts. Processing reads the object's own header.
+        sealed: z
+          .object({ path: z.string(), stats: z.object({ entryCount: z.number() }).passthrough().optional() })
+          .passthrough()
+          .optional(),
+        // This session's transcript could not be stored without overwriting what is there
+        // (base_unreadable, base_load_failed, write_conflict).
+        notStored: z.object({ reason: z.string().regex(/^[a-z_]{1,64}$/) }).optional(),
       });
 
       const validationResult = transcriptReadySchema.safeParse(body);
@@ -110,31 +121,33 @@ class TranscriptionAgentController {
         return { status: 400, body: { success: false, error: 'hasTranscript must be a boolean if provided' } };
       }
 
-      const { hasTranscript } = validationResult.data;
-      logger.info(`[TranscriptReady] hasTranscript=${hasTranscript} for call ${callId}`);
-
-      // NOTE_TAKER (HEADLESS / "Xyne Oats") calls never have a channel or message —
-      // route straight to their own pipeline, skipping the message lookup entirely.
-      if (call.callType === CallType.HEADLESS) {
-        await noteTakerTranscriptService.processTranscript(call, hasTranscript ?? true);
-        return { status: 200, body: { success: true, message: 'Note taker call processed' } };
+      const { hasTranscript, sealed, notStored } = validationResult.data;
+      if (notStored) {
+        // Logged (alertable), not kept on the call: nothing reads it there.
+        logger.error(`[${call.externalId}] transcript_not_stored | reason=${notStored.reason}`);
       }
+      logger.info(`[TranscriptReady] hasTranscript=${hasTranscript} sealed=${!!sealed} entries=${sealed?.stats?.entryCount ?? 'n/a'} for call ${callId}`);
+      logger.info(`[${callId}] e2ee: backend_transcript_ready`, {
+        transcript: sealed ? 'sealed' : hasTranscript ? 'PLAINTEXT' : 'none',
+        entries: sealed?.stats?.entryCount,
+      });
 
-      // Find the call system message
-      const callMessage = await repositories.messages.findHeadMessageByCallId(callId);
-
-      if (!callMessage) {
+      // NOTE_TAKER (HEADLESS / "Xyne Oats") calls never have a channel or message; any other
+      // call needs its system message, checked now so the agent hears about a missing one.
+      if (call.callType !== CallType.HEADLESS && !(await repositories.messages.findHeadMessageByCallId(callId))) {
         logger.error(`[TranscriptReady] Call message not found for call: ${callId}`);
         return { status: 404, body: { success: false, error: 'Call message not found' } };
       }
 
-      // Process transcript and generate AI summary
-      await transcriptService.processCallWithSummary(callId, callMessage.messageId, hasTranscript);
-
-      return { status: 200, body: { success: true, message: 'Transcript processed successfully' } };
+      // Success only once the job is in Redis; if it can't be queued the agent gets a 500 and retries.
+      const queued = await transcriptReadyQueue.enqueue(
+        { callId, hasTranscript: hasTranscript ?? true },
+        sealed?.stats?.entryCount,
+      );
+      return { status: 200, body: { success: true, message: queued ? 'Transcript queued' : 'Transcript already queued' } };
     } catch (error) {
-      logger.error(`[TranscriptReady] Failed to process transcript for call ${callId}:`, error);
-      return { status: 500, body: { success: false, error: 'Failed to process transcript' } };
+      logger.error(`[TranscriptReady] Failed to accept transcript for call ${callId}:`, error);
+      return { status: 500, body: { success: false, error: 'Failed to accept transcript' } };
     }
   };
 
@@ -176,21 +189,64 @@ class TranscriptionAgentController {
       }
 
       // Xyne Colleague's dispatches get the call key on its own pinned key (role voice-agent).
-      const encryption = (await redisService.agentDispatchRole(dispatchId)) === 'voice-agent'
+      const isVoiceAgent = (await redisService.agentDispatchRole(dispatchId)) === 'voice-agent';
+
+      // Sealed transcripts: the call's transcript key, as a grant only the agent's pinned key
+      // opens. Without it the agent would store plaintext, so a session that should carry one
+      // and can't is refused (409: misconfigured, final) or retried (503: service unavailable).
+      // Xyne Colleague stores no transcript, and the grant is for the transcription agent's key
+      // (role transcription), which the colleague's own key could not open: it gets none.
+      let transcriptKey: CallStorageKey | undefined;
+      if (config.internal.transcriptSealingEnabled && !isVoiceAgent) {
+        if (!transitKeyVersion) {
+          logger.error(`[${callId}] agent_call_session_refused | reason=no_agent_transit_key, transcript_sealing=true`);
+          return { status: 409, body: { success: false, error: 'Transcript sealing needs the agent transit key', reason: 'transcript_key_unavailable' } };
+        }
+        try {
+          transcriptKey = await getEncryptionProvider().sealCallStorageKey({
+            workspaceId: call.workspaceId,
+            callId,
+            proxyClient: { role: 'transcription', version: transitKeyVersion },
+          });
+        } catch (error) {
+          logger.error(`[${callId}] agent_call_session_failed | reason=transcript_key, dispatch_id=${dispatchId}`, error);
+          return { status: 503, body: { success: false, error: 'Transcript key unavailable' } };
+        }
+      }
+      // `wrappedKey` is storage (DEK) ciphertext; the typed answer step refuses that to a caller with
+      // no transit key (framework/answerEncryption.ts). The agent only stores it beside the object
+      // (the encryption service alone unwraps it), so it travels base64-encoded, as opaque bytes.
+      const sealing = transcriptKey
+        ? {
+            transcriptKey: {
+              wrappedKeyBase64: Buffer.from(transcriptKey.wrappedKey, 'utf8').toString('base64'),
+              grant: transcriptKey.grant,
+              keyVersion: transcriptKey.keyVersion,
+            },
+          }
+        : {};
+      logger.info(`[${callId}] e2ee: backend_agent_key_relayed`, {
+        transcriptSealing: transcriptKey ? 'on' : 'off',
+        keyVersion: transcriptKey?.keyVersion,
+        // The backend only relays: the grant opens with the agent's own key, never here.
+        backendHoldsKey: false,
+      });
+
+      const encryption = isVoiceAgent
         ? await callEncryptionService.credentialsForVoiceAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion)
         : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
-        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: false } };
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
+        return { status: 200, body: { success: true, encrypted: false, ...sealing } };
       }
 
       if (encryption.encryptedKey) {
-        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey } };
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
+        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...sealing } };
       }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
-      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sealedKey } };
+      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
+      return { status: 200, body: { success: true, encrypted: true, sealedKey, ...sealing } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
       return { status: 500, body: { success: false, error: 'Failed to open call session' } };

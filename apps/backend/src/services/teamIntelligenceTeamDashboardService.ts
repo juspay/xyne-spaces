@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/team-intelligence-dashboard); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 // import { LLMClient, createUserMessage } from '@framework'; // framework removed
 // import { config as appConfig } from '@/config/env';
 import {
@@ -443,3 +446,4 @@ class TeamIntelligenceTeamDashboardService {
 }
 
 export const teamIntelligenceTeamDashboardService = new TeamIntelligenceTeamDashboardService();
+*/

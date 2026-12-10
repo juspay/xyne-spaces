@@ -1,5 +1,4 @@
 import type { UnreadableString } from '@xyne/spec';
-import { Request, Response } from 'express';
 import { z } from 'zod';
 import { logger } from '@/utils/logger';
 import { findOrCreateConversation, updateConversation, deleteConversationMessage, getChannelHistory, getConversationReplies } from '../core/conversationUtils';
@@ -16,11 +15,8 @@ import { checkBotMessageDelete } from '../core/botMessageDelete';
 import { buildBotMarkdown, buildBotMessage, storedContentFacts } from '../core/botMessageContent';
 import { openForSocket } from '@/services/websocketService';
 import { ContentFormat, type ChatActionResponse } from '../types';
-import { updateAppActionStatus } from '@/utils/appActionMarkdownUtils';
 import { isAlphanumericId, encodeHtmlAttr } from '@/utils/contentUtils';
 import { redisService } from '@/services/redisService';
-import { safeWebhookFetch } from '@/utils/ssrfGuard';
-import { isPrCheckActionableUrl, runPrCheckAction } from '../core/prCheckAction';
 
 const ChatActionBodySchema = z.object({
   text: z.string().optional(), // plain text or Slack BlockKit — processed through parser
@@ -618,67 +614,6 @@ export class ChatController {
     } catch (error) {
       logger.error('Error fetching conversation replies:', error);
       throw historyError(error);
-    }
-  };
-
-  /**
-   * Proxy an app action to the external actionableUrl and update frontmatter.
-   * POST /api/app-management/chat/action
-   */
-  dispatchAction = async (req: Request, res: Response): Promise<void> => {
-    const body = req.body as {
-      actionId?: unknown;
-      actionableUrl?: unknown;
-      context?: unknown;
-      messageId?: unknown;
-      conversationId?: unknown;
-    };
-
-    const actionId = typeof body.actionId === 'string' ? body.actionId : '';
-    const actionableUrl = typeof body.actionableUrl === 'string' ? body.actionableUrl : '';
-    const context = typeof body.context === 'object' && body.context !== null ? body.context : {};
-    const messageId = typeof body.messageId === 'string' ? body.messageId : '';
-    const conversationId = typeof body.conversationId === 'string' ? body.conversationId : '';
-    const callerUserId = req.user?.id;
-
-    if (!actionId || !actionableUrl || !messageId || !conversationId) {
-      res.status(400).json({ error: 'actionId, actionableUrl, messageId, conversationId are required' });
-      return;
-    }
-
-
-    // Acknowledge immediately so the frontend isn't blocked
-    res.status(200).json({ success: true });
-
-    // "Run PR Check" buttons are handled in-process. Any other `actionableUrl` is
-    // caller-supplied, so it is forwarded via `safeWebhookFetch`, which validates
-    // the destination and pins the connection to it (rebinding-safe).
-    // callerUserId is derived from the authenticated session (XYNE-12145).
-    try {
-      if (isPrCheckActionableUrl(actionableUrl)) {
-        await runPrCheckAction({ context: context as Record<string, unknown>, callerUserId });
-      } else {
-        const callbackRes = await safeWebhookFetch(actionableUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ actionId, context, messageId, conversationId, callerUserId }),
-          redirect: 'manual', // don't follow 3xx redirects
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!callbackRes.ok) {
-          const text = await callbackRes.text().catch(() => '');
-          logger.error(`[dispatchAction] Callback failed ${callbackRes.status}: ${text.slice(0, 300)}`);
-        }
-      }
-    } catch (err) {
-      logger.error('[dispatchAction] Error calling actionableUrl:', err);
-    }
-
-    // Update message frontmatter (action → actioned)
-    try {
-      await updateAppActionStatus(messageId, actionId);
-    } catch (err) {
-      logger.error('[dispatchAction] Error updating app action status:', err);
     }
   };
 }
