@@ -21,8 +21,6 @@ export interface TransitCrypto {
     data: Uint8Array<ArrayBuffer>,
     aad?: Uint8Array<ArrayBuffer>,
   ): Promise<Uint8Array>;
-  /** A raw 32-byte AES-256-GCM key (one a grant carried) as a decrypt-only key. */
-  importRawKey(raw: Uint8Array<ArrayBuffer>): Promise<TransitAesKey>;
 }
 
 const aesGcm = (iv: Uint8Array<ArrayBuffer>, aad?: Uint8Array<ArrayBuffer>): AesGcmParams =>
@@ -44,8 +42,5 @@ export const webCryptoTransitCrypto: TransitCrypto = {
   },
   async decrypt(key, iv, data, aad) {
     return new Uint8Array(await crypto.subtle.decrypt(aesGcm(iv, aad), key as CryptoKey, data));
-  },
-  async importRawKey(raw) {
-    return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['decrypt']);
   },
 };

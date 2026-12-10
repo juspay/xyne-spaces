@@ -13,7 +13,6 @@ const nobleTransitCrypto: TransitCrypto = {
   deriveKey: async (secret, salt, info) => hkdf(sha256, new Uint8Array(secret), salt, info, 32),
   encrypt: async (key, iv, data, aad) => gcm(key as Uint8Array, iv, aad).encrypt(data),
   decrypt: async (key, iv, data, aad) => gcm(key as Uint8Array, iv, aad).decrypt(data),
-  importRawKey: async raw => new Uint8Array(raw),
 };
 
 const toResponse = (status: number, data?: unknown): TransitResponse => ({

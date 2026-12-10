@@ -7,11 +7,6 @@
  * file interceptor decrypts it. The backend never holds the text.
  */
 
-/** The key id a call's sealed transcript names in its container header. */
-export function sealedTranscriptKeyId(callId: string): string {
-  return `transcript:${callId}`;
-}
-
 export interface SealedTranscriptStats {
   entryCount: number;
   /** Numbered segments; absent on objects sealed before it existed. */

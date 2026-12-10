@@ -74,7 +74,6 @@ export {
   filePlaintextLength,
   encryptFileForUpload,
   decryptDownloadedFile,
-  openFileContainer,
 } from './file-container.js';
 export type { FileContainerHeader } from './file-container.js';
 export { webCryptoTransitCrypto } from './transit-crypto.js';
@@ -84,7 +83,6 @@ export type { TransitPlatform, TransitHttp, TransitResponse } from './transit-pl
 export {
   parseOpenedTranscript,
   SealedTranscriptError,
-  sealedTranscriptKeyId,
 } from './sealed-transcript.js';
 export type {
   OpenedTranscript,
