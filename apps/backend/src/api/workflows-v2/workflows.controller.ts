@@ -21,9 +21,9 @@ import type { XyneCtx } from '@/workflowsV2/types';
 
 // ─── Workflow definitions and folders (/workflows-v2/...), session ────────────────────────────────
 // The dashboard's side of @xyne/workflow-sdk's router for workflows and folders (was the session
-// mount of workflowsV2/router.ts, `workflowsRouter` at /api/workflows-v2). Each controller runs the
-// package's own route handler on the checked request, with the helpers that mount uses
-// (workflowsV2/router.ts), and answers what it answered: the success as the contract's JSON, a
+// Express mount at /api/workflows-v2, now removed). Each controller runs the package's own route
+// handler on the checked request, with the helpers in workflowsV2/router.ts, and answers what that
+// mount answered: the success as the contract's JSON, a
 // refusal as its status and body.
 //
 // No checks of their own: the session is the route's login, and what the user may see and do is

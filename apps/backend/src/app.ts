@@ -1,18 +1,14 @@
-import express, { Application } from 'express';
+import type { Application } from 'express';
 import { createServer, Server as HttpServer } from 'http';
 
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
-import { aclMiddleware } from '@/middleware/acl';
-import { authMiddleware } from '@/middleware/auth';
 import { DatabaseClient } from '@/database/client';
 import { CommonDatabaseClient } from '@/database/commonClient';
-import userManagementRoutes from '@/routes/userManagement';
 // Disabled (Secrets vault) — re-enable together with the route mount below.
 // import secretsVaultRoutes from '@/routes/secretsVault';
 // Disabled (LLM)
-import { workflowsPublicRouter, workflowsRouter } from '@/workflowsV2/router';
 import { configSyncService } from '@/services/configSyncService';
 import { websocketService } from '@/services/websocketService';
 import { redisService } from '@/services/redisService';
@@ -73,7 +69,6 @@ import { checkLegacyRoutes } from '@/framework/legacyRoutes';
 import { mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
-import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
@@ -100,149 +95,9 @@ export class App {
   }
 
   private initializeRoutes(): void {
-    // Public routes (no ACL protection)
-
-    // /api/external-source-sync is typed (api.externalSourceSync).
-
-    // Google OAuth routes (public - no auth required)
-
-    // Desk integration management (disconnect / reconnect-init) — auth-gated
-    // per-route via the desk-owner check inside each handler.
-    // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
-
-    // Google Calendar webhook route (Microsoft's is a typed route)
-
-    this.app.use('/api/workflows-v2', workflowsPublicRouter);
-
-    // Body parsing for all other routes (10mb limit)
-    this.app.use(express.json({ limit: '10mb' }));
-    this.app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-    // Request-body decryption needs the auth session (JWT sid), so the auth middlewares run
-    // it after authenticating instead of it being mounted here.
-    this.app.use(encryptResponseBodyMiddleware);
-
-
-
-
-
-    // Commit analysis routes (auth and ACL required)
-
-
-    // Meet callback route (API key auth - called by SAM service)
-
-    // Mettle employee details route (JWT auth - fetch employee information)
-
-    // External call lobby — PUBLIC, no auth middleware
-
-
-    // /internal/transcription-agent/* is typed (api/internal-api/transcription-agent).
-
-    // The private overlay's backfill routes (its routes/privateBackfillRoutes.ts) are not mounted:
-    // every /api address is a typed route, and the one-off backfills are not served.
-
-    // Ticket migration route (admin-only)
-    // No inWorkspaceRoute: the controller opens its own runAsSystem scope, since
-    // this one-off repair links summary canvases across every workspace.
-    // Copies custom-field values written before the typed columns existed; spans every workspace
-    // (runs as the system actor).
-    // /api/admin/call-routing-backfill is typed (api.admin.callRoutingBackfill).
-    // Same shape: the one-off SDLC multi-repo data migration spans every workspace,
-    // so it opens its own runAsSystem scope rather than taking inWorkspaceRoute.
-
-    // Apply general rate limiter to all API routes from this point onward
-
-    // Apply general rate limiter to all API routes from this point onward
-    // /api/join-requests and the legacy /api/community join request paths are typed (api/join-requests).
-
-    // /api/tickets is typed (api.tickets): the route ACL is each controller's access check.
-    this.app.use('/api/workflows-v2', authMiddleware.authenticate, workflowsRouter);
-
-    // Chat routes (auth only, no ACL for now)
-
-    // New chat schema routes
-    // Disabled (LLM)
-    // POST /api/flow/action (flow card actions) is typed (api.flow); kept out of /api/apps on purpose.
-
-    // /api/calls is all typed (api.calls).
-
-    // The Xyne Apps bot API, /api/apps, is all typed (api.apps). With the ingress transit proxy
-    // deployed, every call to it must come through the proxy: the framework puts
-    // requireTransitProxyIngress in front of every /apps route (framework/api.ts behindTransitProxy).
-    // The dashboard side of Xyne Apps (a user's login), /api/app-management, is all typed (api.appManagement).
-    // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
-
-    // /api/claw-agents is typed (api.clawAgents).
-
-    // /api/internal/{postAsUser,reactAsUser,content/*,getOrCreateDm,twin-reply-draft,conversation-access}
-    // and the email auto-draft, desk report and desk canvas callbacks are typed (api/internal/s2s.controller.ts).
-
-    // The Claw callbacks (automations, workflows-v2, call AI) and /api/internal/claw/user-profile
-    // are typed too (api/internal/s2s.controller.ts), behind claw-auth's service assertion.
-    // /api/internal/sdlc/{vcs,agent,wiki,artifact-versions} are typed (api/internal/sdlc.controller.ts).
-
-    // Internal canvas read/update (S2S-only, used by MCP tools) is typed (api/internal/canvas.controller.ts).
-
-
-    // /api/ysweet/validate and /internal/ysweet/validate are typed (api/ysweet,
-    // api/internal-api/ysweet); the y-sweet server's calls take the `ysweet-token` login.
-    // The session login for every /api route below that has none of its own,
-    // as the attachment routers mounted here used to run it (their uploads are typed routes now).
-    this.app.use('/api', authMiddleware.authenticate);
-
-    // User management routes - admin operations with ACL protection
-    this.app.use(
-      '/api/user-management',
-      authMiddleware.authenticate,
-      aclMiddleware.checkAccess,
-      userManagementRoutes
-    );
-
-
-    // Disabled (Secrets vault): access survives role downgrade and the vault is platform-wide;
-    // blocked until access control is fixed. Router logic in routes/secretsVault.ts is untouched.
-    // this.app.use('/api/secrets-vault', authMiddleware.authenticate, secretsVaultRoutes);
-
-    // /api/sdlc/claw (the SDLC screen's artifact, artifact type and link writes) is typed
-    // (api/sdlc/claw). User auth only: 25c3a5cc3 took it away from Claw app tokens
-    // (the Claw app login), and that stays so (auth map: sdlc 'session').
-    // The rest of /api/sdlc is typed (api/sdlc).
-
-
-    // Knowledge routes (auth required)
-
-    // Memory routes (auth handled internally by dualAuthenticate middleware)
-
-
-    // Generic query route (auth required)
-
-
-
-
-
-
-
-
-    // Custom instruction routes (auth required)
-
-
-
-
-
-
-    // /api/form-field-values and /api/office-conversion/pdf are typed (api.formFieldValues, api.officeConversion).
-
-
-
-    // Chat routes (auth only, no ACL for now)
-
-    // New chat schema routes
-
-    // /api/vespaSearch is all typed (api.vespaSearch).
-
-    // GET /api/user-management/users is typed (api.userManagement.users, behind the URL ACL).
-
-    // /internal/org-members/check and /internal/auth/email/login are typed (api/internal-api).
-
+    // Every route is a typed route (src/api/routes.ts and src/api/internal-routes.ts, mounted by
+    // createApp and the constructor): the contract gate answers 404 to any /api address with no
+    // contract, so no Express route is mounted here.
   }
 
   private initializeErrorHandling(): void {

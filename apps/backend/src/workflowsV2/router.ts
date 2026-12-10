@@ -1,15 +1,13 @@
 import { pipeline } from 'node:stream/promises';
-import express, { type Request, type Response, type Router } from 'express';
+import type express from 'express';
+import type { Request, Response } from 'express';
 import {
   createWorkflowRouter,
-  type RouteAccess,
   type RouteDefinition,
   type RouteRequest,
   type RouteResponse,
 } from '@xyne/workflow-sdk';
 import { logger } from '@/utils/logger';
-import { webhookLimiter } from '@/middleware/rateLimiters';
-import { workflowAttachmentUpload } from '@/middleware/upload';
 import { ShareableEntityType } from '@xyne/shared';
 import { appResourceAccessService } from '@/services/appResourceAccessService';
 import { persistence, workflowRuntime } from './runtime';
@@ -45,16 +43,6 @@ export const ctxOf = (user: AuthenticatedUser | undefined): XyneCtx => {
 };
 
 const ctxFromRequest = (req: Request): XyneCtx => ctxOf(req.user);
-
-/**
- * Routes that create a resource must carry the tenant it belongs to.
- *
- * Injected here from the session and **overwriting anything the client sent**: the SDK
- * passes `attributes` through to the persistence adapter opaquely, so a browser-supplied
- * value would decide which workspace a workflow lands in. `createdByUserId` is consumed at
- * create to stamp ownership and is not persisted.
- */
-const ATTRIBUTE_INJECTED_ROUTES = new Set(['POST /workflows', 'POST /folders', 'POST /credentials']);
 
 /** Mirrors the SDK's `str()`: blank counts as absent. */
 export const nonBlank = (v: unknown): string | undefined =>
@@ -302,23 +290,9 @@ export const sendRouteResponse = async (
   res.status(response.status).json(response.body);
 };
 
-const PUBLIC_ALLOWED_ROUTES = new Set([
-  'POST /webhooks/:workflowId',
-  'GET /webhooks/:workflowId',
-]);
-
-const needsSession = (access: RouteAccess): boolean => {
-  switch (access) {
-    case 'session':
-      return true;
-    case 'provider':
-      return false;
-  }
-};
-
 /**
  * The package's route definitions, built once. Stateless (the conversation service only holds
- * the runtime), so the Express mounts below and the typed routes share them.
+ * the runtime), so every typed route shares them.
  */
 const packageRoutes: readonly RouteDefinition<XyneCtx>[] = createWorkflowRouter<XyneCtx>(workflowRuntime, {
   authenticate: () => {
@@ -349,131 +323,6 @@ export const routeFailure = (err: unknown, key: string): { status: number; body:
   return { status, body: { error: message } };
 };
 
-/**
- * The package's routes that are typed routes (api.workflowsV2, src/api/workflows-v2): served by the
- * typed router, so the Express mounts below must not register them again. A route the package adds
- * later is still mounted here, and the startup check (legacyRoutes.ts) stops it until it is typed.
- */
-const TYPED_ROUTES: ReadonlySet<string> = new Set([
-  'DELETE /folders/:id',
-  'GET /analytics/approvals',
-  'GET /analytics/conversations',
-  'GET /analytics/summary',
-  'GET /analytics/top-errors',
-  'GET /attachments',
-  'GET /capabilities',
-  'GET /conversations/:id',
-  'GET /credentials',
-  'GET /events',
-  'GET /executions',
-  'GET /executions/:execId',
-  'GET /executions/:execId/steps/:stepName/events',
-  'GET /executions/:execId/stream',
-  'GET /executions/pending-approvals',
-  'GET /executions/pending-approvals/count',
-  'GET /executions/pending-approvals/facets',
-  'GET /folders',
-  'GET /folders/:id',
-  'GET /schema/credentials',
-  'GET /schema/operators',
-  'GET /schema/steps',
-  'GET /schema/steps/:type',
-  'GET /schema/triggers',
-  'GET /schema/triggers/:type',
-  'GET /webhooks/:workflowId',
-  'GET /workflows',
-  'GET /workflows/:id',
-  'GET /workflows/counts',
-  'GET /workflows/last-runs',
-  'GET /workflows/pending',
-  'POST /conversations',
-  'POST /conversations/:id/end',
-  'POST /credentials',
-  'POST /credentials/:name/revoke',
-  'POST /executions/:execId/cancel',
-  'POST /executions/:execId/rerun',
-  'POST /executions/:execId/resume',
-  'POST /folders',
-  'POST /move-batch',
-  'POST /schema/:kind/:type/options',
-  'POST /schema/available-context',
-  'POST /uploads',
-  'POST /webhooks/:workflowId',
-  'POST /workflows',
-  'POST /workflows/:id/activate',
-  'POST /workflows/:id/approve',
-  'POST /workflows/:id/deactivate',
-  'POST /workflows/:id/reject',
-  'POST /workflows/:id/trigger',
-  'POST /workflows/validate',
-  'PUT /credentials/:name',
-  'PUT /folders/:id',
-  'PUT /workflows/:id',
-]);
-
-const mount = (
-  router: Router,
-  authenticated: boolean,
-  allow?: ReadonlySet<string>,
-  guards: readonly express.RequestHandler[] = [],
-): void => {
-  for (const route of packageRoutes) {
-    const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'delete';
-    const key = `${route.method} ${route.path}`;
-
-    if (needsSession(route.access) !== authenticated) continue;
-    if (allow && !allow.has(key)) continue;
-    if (TYPED_ROUTES.has(key)) continue;
-
-    const middleware: express.RequestHandler[] = route.multipart
-      ? [
-          resolveWorkflowUploadScope,
-          workflowAttachmentUpload.any(),
-          express.json({ limit: '10mb' }),
-        ]
-      : route.rawBody
-        ? [express.raw({ type: () => true, limit: '10mb' })]
-        : [express.json({ limit: '10mb' })];
-
-    router[method](route.path, ...guards, ...middleware, (req: Request, res: Response) => {
-      void (async () => {
-        try {
-          const ctx = authenticated ? ctxFromRequest(req) : null;
-
-          const routeRequest = buildRouteRequest(
-            {
-              params: req.params as Record<string, string>,
-              query: req.query as Record<string, string | string[] | undefined>,
-              body: req.body as unknown,
-              headers: req.headers as Record<string, string | string[] | undefined>,
-              files: Array.isArray(req.files) ? req.files : undefined,
-            },
-            route.rawBody === true,
-          );
-
-          if (ctx && ATTRIBUTE_INJECTED_ROUTES.has(key)) {
-            const body = (routeRequest.body ?? {}) as Record<string, unknown>;
-            body['attributes'] = { workspaceId: ctx.workspaceId, createdByUserId: ctx.userId };
-            (routeRequest as { body: unknown }).body = body;
-          }
-
-          const response = await route.handler(routeRequest, ctx);
-          const name = typeof req.query['name'] === 'string' ? req.query['name'] : 'download';
-          await sendRouteResponse(res, response, route.path, name);
-        } catch (err) {
-          const failure = routeFailure(err, key);
-          if (!res.headersSent) res.status(failure.status).json(failure.body);
-        }
-      })();
-    });
-  }
-};
-
-export const workflowsRouter: Router = express.Router();
-mount(workflowsRouter, true);
-
-export const workflowsPublicRouter: Router = express.Router();
-mount(workflowsPublicRouter, false, PUBLIC_ALLOWED_ROUTES, [webhookLimiter]);
 
 // The routes a bot calls (the API trigger, a wait's answer, the conversations) are typed routes
 // at /api/apps/workflows (src/api/apps/workflows), served by packageRoute with the helpers above.
