@@ -5,7 +5,7 @@ import {
   allowedSourcesForHostControls,
   hasTurnedOffHostControl,
   getHostControls,
-  isAgentParticipant,
+  isTranscriptionAgentParticipant,
   isHumanParticipant,
 } from '@/services/liveKitService';
 import { repositories } from '@/database/repositories';
@@ -699,6 +699,7 @@ export class CallController {
       } else {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
+      void livekitService.dispatchColleagueForCall(callExternalId);
 
       setTimeout(async () => {
         try {
@@ -727,7 +728,7 @@ export class CallController {
             logger.info(`[${callExternalId}] agent_join_check_skipped | reason=no_human_participants`);
             return;
           }
-          const hasAgent = participants.some(isAgentParticipant);
+          const hasAgent = participants.some(isTranscriptionAgentParticipant);
           if (!hasAgent) {
             logger.error(`[${callExternalId}] agent_failed_to_join | reason=timeout_30s`);
             // Second safety net behind dispatchTranscriptionAgentForCall's own ~9s claim
@@ -957,6 +958,7 @@ export class CallController {
         } else {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
         }
+        void livekitService.dispatchColleagueForCall(callId);
       }
 
       // Removed users re-enter through the admit queue.
