@@ -33,23 +33,12 @@ import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import { notificationService } from '@/notification-service';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
-// Disabled (LLM)
-// import vespaSearchRoutes, {
-//   discussionTitleRouter,
-//   relatedContextRouter,
-// } from '@/routes/vespaSearch';
-import vespaSearchRoutes from '@/routes/vespaSearch';
-// Disabled (LLM)
-// import assistantRouteRoutes from '@/routes/assistantRoute';
 import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 // Disabled (LLM)
 // import adminBackfillRoutes from '@/routes/adminBackfill';
-import canvasRoutes from '@/routes/canvas';
 import { registerDeskEmailTags } from '@/tags';
 import { tagGenerationPipeline } from '@/tags/pipeline';
 import { initializeAutomations } from '@/automations';
-// Disabled (LLM)
-// import mettleTeamMembersRoutes from '@/routes/mettleTeamMembersRoutes';
 // Disabled (LLM)
 import memoryRoutes from '@/routes/memory';
 import { initializeBotRegistry } from '@/bots/registry';
@@ -147,10 +136,6 @@ export class App {
 
     // Meet callback route (API key auth - called by SAM service)
 
-    // Mettle team members lookup route (authenticated wrapper around external Mettle API)
-    // Disabled (LLM)
-    // this.app.use('/api/mettle/team-members', authMiddleware.authenticate, mettleTeamMembersRoutes);
-
     // Mettle employee details route (JWT auth - fetch employee information)
 
     // External call lobby — PUBLIC, no auth middleware
@@ -245,12 +230,9 @@ export class App {
 
     // Generic query route (auth required)
 
-    // Canvas file upload routes (auth required)
-    this.app.use('/api/canvas', authMiddleware.authenticate, canvasRoutes);
 
 
 
-    // Summarization routes (auth required, uses JAF agent)
 
 
 
@@ -270,19 +252,7 @@ export class App {
 
     // New chat schema routes
 
-    // Vespa search routes (auth required)
-    // Ahead of the general mount, so a lookup is answered here and nothing else runs.
-    // Disabled (LLM)
-    // this.app.use('/api/vespaSearch/related', authMiddleware.authenticate, relatedContextRouter);
-    // this.app.use(
-    //   '/api/vespaSearch/discussion-title',
-    //   authMiddleware.authenticate,
-    //   discussionTitleRouter
-    // );
-    this.app.use('/api/vespaSearch', authMiddleware.authenticate, vespaSearchRoutes);
-
-    // Disabled (LLM)
-    // this.app.use('/api/assistant/route', authMiddleware.authenticate, assistantRouteRoutes);
+    // /api/vespaSearch is all typed (api.vespaSearch).
 
     // GET /api/user-management/users is typed (api.userManagement.users, behind the URL ACL).
 

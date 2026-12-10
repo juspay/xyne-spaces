@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { Request, Response } from 'express';
+// import { Request, Response } from 'express';
 import { classifyQueryIntent } from './index';
 import { cacContextOf } from '@/services/cacConfigService';
 import type { AuthenticatedUser } from '@/types/express';
@@ -30,8 +30,9 @@ export const queryIntentFor = async (
   return { status: 200, body: { success: true, data: intent } };
 };
 
-/** GET /api/vespaSearch/intent?q= → `{ success, data: QueryIntent | null }` */
-export const queryIntentHandler = async (req: Request, res: Response): Promise<void> => {
-  const { status, body } = await queryIntentFor(req.query.q as string, (req as any).user, req.headers);
-  res.status(status).json(body);
-};
+// DISABLED: route removed (GET /api/vespaSearch/intent); kept for reference. Re-enable by uncommenting.
+// /** GET /api/vespaSearch/intent?q= → `{ success, data: QueryIntent | null }` */
+// export const queryIntentHandler = async (req: Request, res: Response): Promise<void> => {
+//   const { status, body } = await queryIntentFor(req.query.q as string, (req as any).user, req.headers);
+//   res.status(status).json(body);
+// };

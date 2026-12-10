@@ -127,33 +127,35 @@ export const webhookLimiter: RateLimitRequestHandler = rateLimit({
   legacyHeaders: false,
 });
 
-/** Per-user limiter for the composer's related-context lookup: each call runs up to two Jev calls and four searches. The client sends one per pause in typing — a request it cancels still counts — so this sits well above steady typing and only stops a stuck loop or a script. */
-export const relatedContextLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 120,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  // A function, so the timestamp is when the limit was hit rather than server start.
-  message: () => ({
-    success: false,
-    error: 'Too many related-context requests. Please slow down.',
-    timestamp: new Date().toISOString(),
-  }),
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+// DISABLED: route removed (POST /api/vespaSearch/related); kept for reference. Re-enable by uncommenting.
+// /** Per-user limiter for the composer's related-context lookup: each call runs up to two Jev calls and four searches. The client sends one per pause in typing — a request it cancels still counts — so this sits well above steady typing and only stops a stuck loop or a script. */
+// export const relatedContextLimiter: RateLimitRequestHandler = rateLimit({
+//   windowMs: 60 * 1000, // 1 minute
+//   max: 120,
+//   keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+//   // A function, so the timestamp is when the limit was hit rather than server start.
+//   message: () => ({
+//     success: false,
+//     error: 'Too many related-context requests. Please slow down.',
+//     timestamp: new Date().toISOString(),
+//   }),
+//   standardHeaders: true,
+//   legacyHeaders: false,
+// });
 
-export const discussionTitleLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000,
-  max: 120,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: () => ({
-    success: false,
-    error: 'Too many discussion title requests. Please slow down.',
-    timestamp: new Date().toISOString(),
-  }),
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+// DISABLED: route removed (POST /api/vespaSearch/discussion-title); kept for reference. Re-enable by uncommenting.
+// export const discussionTitleLimiter: RateLimitRequestHandler = rateLimit({
+//   windowMs: 60 * 1000,
+//   max: 120,
+//   keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+//   message: () => ({
+//     success: false,
+//     error: 'Too many discussion title requests. Please slow down.',
+//     timestamp: new Date().toISOString(),
+//   }),
+//   standardHeaders: true,
+//   legacyHeaders: false,
+// });
 
 // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
 // /** Per-IP limiter for starting an SDK SSO sign-in: unauthenticated, and each call writes two Redis keys. */
@@ -197,19 +199,20 @@ export const discussionTitleLimiter: RateLimitRequestHandler = rateLimit({
 //   legacyHeaders: false,
 // });
 
-/** Per-user limiter for Ask AI routing (one Jev call per typed message). */
-export const assistantRouteLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 120,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: () => ({
-    success: false,
-    error: 'Too many assistant routing requests. Please slow down.',
-    timestamp: new Date().toISOString(),
-  }),
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+// DISABLED: route removed (POST /api/assistant/route); kept for reference. Re-enable by uncommenting.
+// /** Per-user limiter for Ask AI routing (one Jev call per typed message). */
+// export const assistantRouteLimiter: RateLimitRequestHandler = rateLimit({
+//   windowMs: 60 * 1000, // 1 minute
+//   max: 120,
+//   keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+//   message: () => ({
+//     success: false,
+//     error: 'Too many assistant routing requests. Please slow down.',
+//     timestamp: new Date().toISOString(),
+//   }),
+//   standardHeaders: true,
+//   legacyHeaders: false,
+// });
 
 /** Per-user limiter for search feedback. Each post @-mentions the whole search group, so a script or a stuck key must not be able to flood them. */
 export const searchFeedbackLimiter: RateLimitRequestHandler = rateLimit({
