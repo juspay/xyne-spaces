@@ -62,13 +62,12 @@ export const guestProjectAccessWhere = (ctx: Context): GuestPredicate => ({ or, 
 
 // A board is visible to a guest only through a channel it is linked to (a channel can
 // link several boards) — never through the board's project.
-const guestBoardAccessWhere = (ctx: Context): GuestPredicate => ({ exists }: any) =>
-  exists('channelMappings', (mapping: any) =>
-    mapping.whereExists('channel', (channel: any) => channel.where(guestChannelAccessWhere(ctx))),
-  );
-
 const guestBoard = (ctx: Context) => (board: any) =>
-  board.where('workspaceId', '=', ctx.workspaceId).where(guestBoardAccessWhere(ctx));
+  board
+    .where('workspaceId', '=', ctx.workspaceId)
+    .whereExists('channelMappings', (mapping: any) =>
+      mapping.whereExists('channel', (channel: any) => channel.where(guestChannelAccessWhere(ctx))),
+    );
 
 // A form reaches a guest through the board it is bound to: directly for board-level
 // custom fields (contextType BOARD), or via the stage for stage-level forms.
