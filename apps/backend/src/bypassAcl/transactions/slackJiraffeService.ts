@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { transaction } from '../base';
 import { conversationService } from '@/services/conversationService';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
@@ -80,3 +83,4 @@ export function ingestTicketTx(db: Db, boardProjectId: any, channelRepo: Channel
     return newTicket;
   });
 }
+*/

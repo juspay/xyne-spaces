@@ -104,31 +104,33 @@ export function getBotConfigByWorkspaceId(workspaceId: string): SlackMigrationBo
   return getDefaultConfig();
 }
 
-/**
- * Resolve config by Slack team_id (T-prefixed).
- * Used in command handlers and the verify middleware before workspaceId is known.
- */
-export function getBotConfigByTeamId(teamId: string): SlackMigrationBotConfig {
-  if (teamId) {
-    for (const entry of Object.values(getParsedConfigs())) {
-      if (entry.slackTeamId === teamId) return entry;
-    }
-  }
-  return getDefaultConfig();
-}
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// /**
+//  * Resolve config by Slack team_id (T-prefixed).
+//  * Used in command handlers and the verify middleware before workspaceId is known.
+//  */
+// export function getBotConfigByTeamId(teamId: string): SlackMigrationBotConfig {
+//   if (teamId) {
+//     for (const entry of Object.values(getParsedConfigs())) {
+//       if (entry.slackTeamId === teamId) return entry;
+//     }
+//   }
+//   return getDefaultConfig();
+// }
 
-/**
- * Resolve the Xyne workspaceId for a given Slack team_id.
- * Returns config.defaultWorkspaceId as fallback.
- */
-export function getWorkspaceIdByTeamId(teamId: string): string {
-  if (teamId) {
-    for (const [workspaceId, entry] of Object.entries(getParsedConfigs())) {
-      if (entry.slackTeamId === teamId) return workspaceId;
-    }
-  }
-  return config.defaultWorkspaceId || '';
-}
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// /**
+//  * Resolve the Xyne workspaceId for a given Slack team_id.
+//  * Returns config.defaultWorkspaceId as fallback.
+//  */
+// export function getWorkspaceIdByTeamId(teamId: string): string {
+//   if (teamId) {
+//     for (const [workspaceId, entry] of Object.entries(getParsedConfigs())) {
+//       if (entry.slackTeamId === teamId) return workspaceId;
+//     }
+//   }
+//   return config.defaultWorkspaceId || '';
+// }
 
 /**
  * Returns all configured bot tokens (deduplicated).

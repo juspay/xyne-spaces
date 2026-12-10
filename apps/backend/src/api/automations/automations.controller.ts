@@ -40,7 +40,9 @@ import { AppError } from '@/middleware/errorHandler';
 import {
   AutomationTemplateInputError,
   releaseAutomationTemplate,
+  storeAutomationTemplates,
 } from '@/automations/services/automation-template.service';
+import { uploadAutomationTemplates } from '@/middleware/upload';
 import {
   deskLabelRulesService,
   DeskLabelRulesPayloadSchema,
@@ -157,6 +159,35 @@ export const schemaOperators = controller(api.automations.schemaOperators, async
 });
 
 
+/**
+ * POST /automations/attachments: a step's text templates (multipart `stepId` and `files`), streamed
+ * to storage by the upload step; the service checks them, records them, and removes the stored
+ * files on any refusal.
+ */
+export const uploadAttachment = controller(
+  api.automations.uploadAttachment,
+  { upload: uploadAutomationTemplates },
+  async (input, reply) => {
+    reply.header('Cache-Control', 'no-store, max-age=0');
+    const auth = authOf(input.user);
+    try {
+      const stepId = typeof input.body.stepId === 'string' ? input.body.stepId : '';
+      const attachments = await storeAutomationTemplates({
+        files: input.files ?? [],
+        stepId,
+        userId: auth.userId,
+        workspaceId: auth.workspaceId,
+      });
+      return { success: true, data: attachments, timestamp: new Date().toISOString() };
+    } catch (error) {
+      if (error instanceof AutomationTemplateInputError) {
+        throw new ContractError(error.statusCode, { success: false, error: error.message });
+      }
+      logger.error('[automations] template attachment upload failed', error);
+      throw new AppError('Failed to upload template attachment', 500);
+    }
+  },
+);
 
 /** DELETE /automations/attachments/:attachmentId */
 export const releaseAttachment = controller(api.automations.releaseAttachment, async (input, reply) => {

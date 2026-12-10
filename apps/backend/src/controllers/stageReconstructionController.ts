@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { stageReconstructionService } from '@/services/stageReconstructionService';
@@ -69,3 +72,4 @@ export class StageReconstructionController {
     }
   };
 }
+*/

@@ -3,12 +3,12 @@ import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import type { z } from 'zod';
 import { createTicketAnswer, updateTicketAnswer } from '@/api/tickets/tickets.controller';
+import { workflowMetricsAnswer } from '@/api/tickets/workflow-metrics/workflow-metrics.controller';
 import { DeskThreadCanvasController } from '@/controllers/deskThreadCanvasController';
 import { createFlowRunPdf } from '@/controllers/flowRunExportController';
 import { trackKanbanCounts } from '@/controllers/kanbanTicketController';
 import { ReleaseReportController } from '@/controllers/releaseReportController';
 import { TicketController } from '@/controllers/ticketController';
-import { AnalyticsRepository } from '@/database/repositories/analyticsRepository';
 import { ContractError, controller, file } from '@/framework/api';
 import { analyticsWorkspace, resourceAccess } from '@/framework/dashboardAccess';
 import { AppError } from '@/middleware/errorHandler';
@@ -25,7 +25,6 @@ import { logger } from '@/utils/logger';
 const tickets = new TicketController();
 const releaseReports = new ReleaseReportController();
 const deskThreadCanvases = new DeskThreadCanvasController();
-const analyticsRepository = new AnalyticsRepository();
 
 /** Changing tickets (tags, Flow groups, release reports) needs the TICKETS write grant. */
 const ticketsWrite = { tickets: resourceAccess('TICKETS', AccessType.WRITE) };
@@ -102,29 +101,12 @@ export const clawBoardFields = controller(api.tickets.claw.boardFields, { invali
 
 // ─── Workflow metrics ────────────────────────────────────────────────────────
 
-/** GET /tickets/claw/workflow-metrics: workflow runs by type and status (AnalyticsController.getWorkflowMetrics). */
+/** GET /tickets/claw/workflow-metrics: workflow runs by type and status (as the dashboard's GET /tickets/workflow-metrics). */
 export const clawWorkflowMetrics = controller(
   api.tickets.claw.workflowMetrics,
   { checks: { workspace: analyticsWorkspace() } },
-  async ({ query, user }) => {
-    try {
-      const data = await analyticsRepository.getWorkflowMetrics({
-        timeRange: query.timeRange as string,
-        startDate: query.startDate as string,
-        endDate: query.endDate as string,
-        // The workspace check (analyticsWorkspace) has run.
-        workspaceId: user!.workspaceId!,
-      });
-      return { success: true as const, data, timestamp: new Date().toISOString() };
-    } catch (error) {
-      logger.error('Error fetching workflow metrics analytics:', error);
-      throw new ContractError(500, {
-        success: false,
-        error: 'Failed to fetch workflow metrics analytics',
-        timestamp: new Date().toISOString(),
-      });
-    }
-  },
+  // The workspace check (analyticsWorkspace) has run.
+  async ({ query, user }) => workflowMetricsAnswer(query, user!.workspaceId!),
 );
 
 // ─── Tags ────────────────────────────────────────────────────────────────────

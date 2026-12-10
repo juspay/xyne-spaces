@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import type { ConfluenceContentRestrictions, ConfluencePage } from './confluenceClient';
 import { CanvasVisibility } from '@xyne/shared';
 
@@ -54,3 +57,4 @@ export const resolveConfluenceCanvasVisibility = async (
 
 const uniqueIds = (values: Array<string | undefined | null>): string[] =>
   [...new Set(values.filter((value): value is string => Boolean(value)))];
+*/

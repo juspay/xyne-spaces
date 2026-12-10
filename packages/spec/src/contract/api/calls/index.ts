@@ -5,13 +5,14 @@ import { backgrounds } from './backgrounds/index.js';
 import { call } from './call/index.js';
 import { chat } from './chat/index.js';
 import { claw } from './claw/index.js';
+import { callCredentials, callInitiateBody, callJoinBody } from './credentials.js';
 import { recordings } from './recordings/index.js';
 import { schedule } from './schedule/index.js';
 import { series } from './series/index.js';
 import { user } from './user/index.js';
 
 /**
- * `/calls`: calls. The literal paths (`/claw`, `/admin`, `/series`, `/schedule`, ...) come before `call`'s
+ * `/calls`: calls. The literal paths (`/claw`, `/admin`, `/series`, `/schedule`, `/initiate`, `/join`, ...) come before `call`'s
  * `/:callId/...`; the call file answers (transcript and recording downloads, background images) and
  * the whiteboard upload are typed here too. Key order is the mount order.
  */
@@ -24,6 +25,26 @@ export const calls = route('/calls', {
   backgrounds,
   chat,
   user,
+  /**
+   * Start a call in a channel (or a DM with `invitedUserIds`), or a headless recording; joins the
+   * channel's running call. Answers the LiveKit credentials and, for an encrypted call, its media key.
+   */
+  initiate: {
+    method: 'POST',
+    path: '/initiate',
+    body: callInitiateBody,
+    response: callCredentials,
+  },
+  /**
+   * Join a call by its external id. Workspace-scoped: the call link is the invitation, so anyone in
+   * the call's workspace may join, invited or not (the handler checks the workspace itself).
+   */
+  join: {
+    method: 'POST',
+    path: '/join',
+    body: callJoinBody,
+    response: callCredentials,
+  },
   call,
   /** A preset background image (`?variant=thumb` for the thumbnail), streamed from storage. */
   backgroundImage: {

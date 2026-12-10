@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/team-intelligence-dashboard); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { teamIntelligenceUserRepository } from '@/database/repositories/teamIntelligenceUserRepository';
 import { logger } from '@/utils/logger';
 
@@ -88,3 +91,4 @@ class TeamIntelligenceUserDashboardService {
 }
 
 export const teamIntelligenceUserDashboardService = new TeamIntelligenceUserDashboardService();
+*/

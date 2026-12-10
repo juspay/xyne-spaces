@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { transaction } from '../base';
 import type { Channel, Prisma } from '@prisma/client';
 import type { CanvasContentWrite } from '@/bypassAcl/ysweetServices';
@@ -228,3 +231,4 @@ export function postMigrationReportTx(conversationId: string, channelId: string,
     });
   });
 }
+*/

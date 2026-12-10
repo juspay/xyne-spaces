@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/team-intelligence-dashboard); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 export type LeadershipScope = 'org' | 'team' | 'user';
 
 export interface LeadershipSectionPage {
@@ -173,3 +176,4 @@ export const paginateLeadershipSection = ({
     items: allItems.slice(start, start + limit),
   };
 };
+*/

@@ -43,7 +43,9 @@ function buildTokenFallbackList(primaryToken: string): string[] {
 }
 
 // Moved to @xyne/shared (src/slack/mentions.ts); re-exported for existing importers.
-export { extractAllSlackIds, extractAllSlackChannelIds } from '@xyne/transform';
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// export { extractAllSlackIds } from '@xyne/transform';
+export { extractAllSlackChannelIds } from '@xyne/transform';
 
 export interface SlackUserInfo {
   id: string;

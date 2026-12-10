@@ -10,7 +10,7 @@ import { dashboardAi } from './ai/index.js';
 // Dynamic dashboards (dashboard login): data sources and query execution (/dashboard), and the
 // dashboards themselves with their participants and tiles (/dashboards). The bodies are checked by
 // the controller with its own schemas (its 400 is `ValidationError` with the field errors), so they
-// are declared loosely here. The AI chat (POST /dashboard/ai/create) streams and stays untyped.
+// are declared loosely here. The AI chat (POST /dashboard/ai/create) streams its answer (dashboard/ai).
 
 const body = z.record(z.string(), z.unknown());
 const dateish = z.union([z.date(), z.string()]);

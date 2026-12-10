@@ -64,14 +64,6 @@ export interface GetTicketDetailsResponse {
   updatedAt: Date;
 }
 
-export interface TicketDuplicateCheckRequest {
-  title: string;
-  description: string;
-  projectId: string;
-  limit?: number;
-  channelId?: string;
-}
-
 export interface TicketDuplicateCandidate {
   id: string;
   xyneId?: string;
@@ -101,11 +93,6 @@ export interface TicketDuplicateCheckAnalysis {
   }>;
 }
 
-export interface TicketDuplicateCheckResponse {
-  candidates: TicketDuplicateCandidate[];
-  analysis: TicketDuplicateCheckAnalysis;
-}
-
 /**
  * Source/origin of ticket stage updates
  * Used to determine activity creation behavior and provide audit trail
@@ -132,15 +119,4 @@ export interface TicketBoardAnalysis {
   suggestedBoardId: string | null;
   suggestedBoardName: string | null;
   error?: string;
-}
-
-export interface TicketBoardSuggestionRequest {
-  title: string;
-  description: string;
-  projectId: string;
-}
-
-export interface TicketBoardSuggestionResponse {
-  candidates: TicketBoardCandidate[];
-  analysis: TicketBoardAnalysis;
 }

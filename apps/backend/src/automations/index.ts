@@ -113,4 +113,3 @@ export { triggerRegistry } from './triggers/trigger-registry';
 export { stepRegistry } from './steps/step-registry';
 export { eventRouter } from './engine/event-router';
 export { automationService } from './services/automation.service';
-export { default as automationRoutes } from './routes/automation.routes';

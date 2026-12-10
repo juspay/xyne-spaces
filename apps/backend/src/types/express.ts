@@ -90,10 +90,6 @@ declare global {
   }
 }
 
-export interface RawBodyRequest extends Request {
-  rawBody: string;
-}
-
 /**
  * What a handler on a contracted route receives: the contract's RequestOf (body as the
  * client sends it, derived facts the contract names) on the Express request.

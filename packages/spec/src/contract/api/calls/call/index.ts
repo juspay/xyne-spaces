@@ -4,8 +4,7 @@ import { CallRingNotification, MeetingStatus, RecordingType, RingStatus } from '
 import { recordingEmailContext, recordingSendEmail, recordingSharing } from '../recordings/index.js';
 
 // ── One call's actions (/calls/:callId/...) ──
-// Not moved: the downloads (files), the whiteboard (an upload), and initiate/join/leave (shared
-// with the SDK).
+// The downloads (files) and the whiteboard (an upload) are in ../index.ts.
 
 const callParams = z.object({ callId: z.string().min(1) });
 const done = z.object({ success: z.literal(true) });
@@ -268,6 +267,8 @@ export const call = route('', {
   sharing: recordingSharing,
   emailContext: recordingEmailContext,
   sendEmail: recordingSendEmail,
+  /** Legacy leave (older app versions): answers success and does nothing; the LiveKit webhook records the leave. */
+  leave: { method: 'POST', path: '/:callId/leave', params: callParams, response: done },
   /** The host removes a participant; rejoining needs re-admission. */
   removeParticipant: {
     method: 'POST',
