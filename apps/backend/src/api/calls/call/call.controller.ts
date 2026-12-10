@@ -2,6 +2,8 @@ import {
   CallOrigin,
   CallStatus,
   CallType,
+  FILE_ENCRYPTION_HEADER,
+  FILE_ENCRYPTION_HEADER_VALUE,
   InvitationResponse,
   MeetingStatus,
   NotificationType,
@@ -11,18 +13,18 @@ import {
   SUPPORTED_TRANSCRIPT_LANGUAGES,
 } from '@xyne/shared';
 import { api } from '@xyne/spec';
+import { Readable } from 'stream';
 import { TrackSource } from 'livekit-server-sdk';
 import { v4 as uuidv4 } from 'uuid';
 import { hideCallTx } from '@/bypassAcl/transactions/callController';
 import { callController } from '@/controllers/callController';
 import { DatabaseClient, db } from '@/database/client';
 import { repositories } from '@/database/repositories';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, file } from '@/framework/api';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { callNotesCanvasService } from '@/services/callNotesCanvasService';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callShareService } from '@/services/callShareService';
-import { getEncryptionProvider } from '@/services/encryption';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { CallVespaFeedSource, queueCallVespaFeed } from '@/services/callVespaQueue';
 import { livekitService } from '@/services/liveKitService';
@@ -30,6 +32,11 @@ import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptServic
 import { notificationService } from '@/services/notificationService';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { transcriptService } from '@/services/transcriptService';
+import { reencryptFileForClient } from '@/services/storage/fileContainerStream';
+import type { TransitCaller } from '@/services/encryption';
+import { clientFileCaller } from '@/middleware/clientFileEncryption';
+import { transitCaller } from '@/middleware/decryptionMiddleware';
+import { currentRequest } from '@/database/tenant/context';
 import { isRecording } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { logger } from '@/utils/logger';
@@ -838,10 +845,11 @@ export const processTranscript = controller(
 );
 
 /**
- * POST /calls/:callId/sealed-transcript: a sealed transcript for the caller's own browser session
- * to open. The backend checks access exactly as for translate-transcript, then relays the agent's
- * object as stored and a grant of the call's transcript key that only this session's registered
- * transit key opens (encryption service `/transcription/session-grant`). It never sees the text.
+ * GET /calls/:callId/sealed-transcript: a sealed transcript downloaded like any encrypted file.
+ * The backend checks access exactly as for translate-transcript, then streams the agent's object
+ * as stored through the encryption service (`open-chunks`), which re-encrypts each chunk from the
+ * call's transcript key to this session's transit key; the browser decrypts it. The backend never
+ * holds the text, and never answers plaintext: a request that names no transit key is refused.
  */
 export const sealedTranscript = controller(api.calls.call.sealedTranscript, async ({ params, user }, reply) => {
   const { callId } = params;
@@ -856,38 +864,60 @@ export const sealedTranscript = controller(api.calls.call.sealedTranscript, asyn
   }
   if (isTranscriptUnlinked(call)) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
 
-  const sealed = await transcriptService.loadSealedTranscript(callId);
-  if (!sealed) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
-  const sessionId = user?.sid;
-  if (!sessionId) throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+  const caller = sealedTranscriptCaller();
+  if (!caller) throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+  const source = await transcriptService.openSealedTranscriptObject(callId);
+  if (!source) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
 
-  let key;
+  let stream: Readable;
   try {
-    key = await getEncryptionProvider().sealCallViewKey({ workspaceId: call.workspaceId, callId, sessionId });
+    // The first batch carries every refusal (no transit key, no transcript key): answer it as a
+    // status rather than a download cut short.
+    stream = await startedStream(reencryptFileForClient(source, { workspaceId: call.workspaceId, caller }));
   } catch (error) {
-    const status = (error as { status?: number }).status;
-    logger.warn(`[${callId}] sealed_transcript_grant_failed`, { status, userId });
-    if (status === 409) throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+    const { status, body } = error as { status?: number; body?: { code?: unknown } };
+    logger.warn(`[${callId}] sealed_transcript_open_failed`, { status, userId });
+    if (status === 409 || body?.code === 'TRANSIT_KEY_REQUIRED') {
+      throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+    }
     if (status === 404) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
-    throw new ContractError(503, { success: false, error: 'Transcript key unavailable' });
+    throw new ContractError(503, { success: false, error: 'Transcript unavailable' });
   }
-  logger.info(`[${callId}] sealed_transcript_granted`, { userId, key_version: key.keyVersion, bytes: sealed.sealed.length });
-  logger.info(`[${callId}] e2ee: backend_viewer_grant_relayed`, {
+  logger.info(`[${callId}] e2ee: backend_transcript_streamed_to_viewer`, {
     userId,
-    keyVersion: key.keyVersion,
-    sealedObjectBytes: sealed.sealed.length,
-    // Relayed as stored: opened only by this session's browser.
+    // Re-encrypted by the encryption service for this session: opened only by its browser.
     transcriptHeldByBackend: 'sealed_only',
   });
+  reply.header('Content-Type', 'application/octet-stream');
   reply.header('Cache-Control', 'no-store');
-  return {
-    success: true as const,
-    callId,
-    sealed: sealed.sealed,
-    grant: key.grant,
-    keyVersion: key.keyVersion,
-  };
+  return file(stream);
 });
+
+/**
+ * The transit caller a sealed transcript is re-encrypted for: a browser session that asked for an
+ * encrypted file (`x-file-encryption: XEF1`). Not tied to the storage-encryption switches the
+ * clientFileEncryption middleware follows: a sealed transcript is only ever sent encrypted.
+ */
+function sealedTranscriptCaller(): TransitCaller | null {
+  const caller = clientFileCaller();
+  if (caller) return caller;
+  const req = currentRequest();
+  if (!req || req.headers[FILE_ENCRYPTION_HEADER] !== FILE_ENCRYPTION_HEADER_VALUE) return null;
+  const fromRequest = transitCaller(req);
+  return fromRequest.authToken && !fromRequest.proxyClient ? fromRequest : null;
+}
+
+/** `stream` once its first bytes arrived (an error before then is thrown here), as a stream again. */
+async function startedStream(stream: Readable): Promise<Readable> {
+  const chunks = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+  const first = await chunks.next();
+  return Readable.from(
+    (async function* () {
+      if (!first.done) yield first.value;
+      for (let next = await chunks.next(); !next.done; next = await chunks.next()) yield next.value;
+    })(),
+  );
+}
 
 /**
  * POST /calls/:callId/translate-transcript: only ever the main transcript. 'original' returns it

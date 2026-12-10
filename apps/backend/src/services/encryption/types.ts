@@ -85,15 +85,6 @@ export type CallStorageKey = {
   keyVersion: number;
 };
 
-/** A call's transcript key for a viewer's browser session (`/transcription/session-grant`). */
-export type SealCallViewKeyInput = {
-  workspaceId: string;
-  /** The call's room name (externalId). */
-  callId: string;
-  /** The viewer's auth session: the grant opens only with the transit key it registered. */
-  sessionId: string;
-};
-
 export type SealCallStorageKeyInput = {
   workspaceId: string;
   /** The call's room name (externalId), as for the `CALL` key. */
@@ -493,11 +484,6 @@ export interface EncryptionProvider {
    * neither the key nor the transcript.
    */
   sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
-  /**
-   * The same key for a viewer's browser session, after the backend's own access check: `grant`
-   * opens only with the session's registered transit key. Never creates a key (404).
-   */
-  sealCallViewKey(input: SealCallViewKeyInput): Promise<CallStorageKey>;
   /**
    * A call recording's storage key for its recorder or stitch worker: one key per recording
    * under the workspace's storage key, created by the recorder's first request. The backend

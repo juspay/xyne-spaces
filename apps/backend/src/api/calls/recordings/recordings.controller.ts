@@ -300,7 +300,7 @@ export const getRecordingDetail = controller(api.calls.recordings.detail, async 
       hasIdentifiedTranscript = !!identifiedTranscriptContent;
     }
 
-    // A sealed transcript is opened in the browser (POST /calls/:callId/sealed-transcript): the
+    // A sealed transcript is opened in the browser (GET /calls/:callId/sealed-transcript): the
     // backend has no text for it, nor citation segments; the dashboard builds those itself.
     const transcriptSealed = !transcriptUnlinked && (await transcriptService.transcriptIsSealed(call.externalId));
     if (transcriptSealed) hasTranscript = true;

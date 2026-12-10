@@ -7,9 +7,12 @@ import { apiInstance } from '../clients/apiClient';
 import type { AxiosResponse } from 'axios';
 import { waitFor } from 'xstate';
 import {
-  openSealedTranscript,
+  decryptDownloadedFile,
+  FILE_ENCRYPTION_HEADER,
+  FILE_ENCRYPTION_HEADER_VALUE,
+  hasFileContainerMagic,
+  parseOpenedTranscript,
   type OpenedTranscript,
-  type SealedTranscriptGrant,
 } from '@xyne/shared';
 import { encryptionActor, getEncryptionState } from '../../machines/encryptionMachine';
 import type {
@@ -485,20 +488,33 @@ class RecordingService {
     }
   }
 
-  /** A call's sealed transcript, opened with this session's transit key (never by the server). */
+  /**
+   * A call's sealed transcript, downloaded like any encrypted file: the encryption service
+   * re-encrypts it for this session's transit key and only this tab decrypts it (never the server).
+   */
   async openSealedTranscript(callId: string): Promise<OpenedTranscript> {
-    const response: AxiosResponse<{ success: true } & SealedTranscriptGrant> =
-      await apiInstance.post(`/calls/${callId}/sealed-transcript`, {});
     // The transcript can be asked for before the transit key registration finishes.
     await waitFor(encryptionActor, s => s.matches('ready'), { timeout: 10_000 });
     const { keyring } = getEncryptionState();
     if (!keyring) throw new Error('Transit keys are not ready to open this transcript');
-    const opened = await openSealedTranscript(keyring, response.data);
+    const response: AxiosResponse<ArrayBuffer> = await apiInstance.get(
+      `/calls/${callId}/sealed-transcript`,
+      {
+        responseType: 'arraybuffer',
+        // Asked for whatever the file-encryption switches: a sealed transcript only comes encrypted.
+        headers: { [FILE_ENCRYPTION_HEADER]: FILE_ENCRYPTION_HEADER_VALUE },
+      },
+    );
+    const bytes = new Uint8Array(response.data);
+    // The file interceptor decrypts the transit container; decrypt here if it left it.
+    const plain = hasFileContainerMagic(bytes)
+      ? await decryptDownloadedFile(bytes, keyring)
+      : bytes;
+    const opened = parseOpenedTranscript(plain);
     // Counts only: the text never leaves this tab.
     // eslint-disable-next-line no-console -- the e2ee trace's browser hop (counts only, never text)
     console.info('[e2ee] transcript opened in this browser', {
       callId,
-      keyVersion: response.data.keyVersion,
       entries: opened.stats?.entryCount,
       chars: opened.formatted.length,
     });

@@ -1,31 +1,15 @@
-import { openFileContainer } from './file-container.js';
-import { fromBase64, type TransitKeyring } from './keyring.js';
-import { getTransitPlatform } from './transit-platform.js';
-
 /**
- * A call's sealed transcript, opened in the viewer's own session (python-agent
- * transcription/sealed.py writes it; the backend and the egress proxy never open it here).
- *
- * The backend answers `POST /calls/:callId/sealed-transcript` with the object as stored and a
- * grant: the call's transcript key encrypted by the encryption service under a key only this
- * session derives (`keyring.callViewKey`, info "call-view-storage/v1" || callId). The grant is
- * `{ k, call, exp }` (base64 iv(12) || ciphertext || tag(16)); the object is the encryption
- * service's file container (XEF1, the format of every encrypted file) under `k`, its key id
- * `transcript:<callId>`.
+ * A call's sealed transcript (python-agent transcription/sealed.py writes it): the encryption
+ * service's file container (XEF1, the format of every encrypted file) under the call's transcript
+ * key, its key id `transcript:<callId>`. A viewer reads it like any other encrypted file:
+ * `GET /calls/:callId/sealed-transcript` streams it through the encryption service, which
+ * re-encrypts each chunk from the call's key to the session's transit key, and the dashboard's
+ * file interceptor decrypts it. The backend never holds the text.
  */
 
 /** The key id a call's sealed transcript names in its container header. */
 export function sealedTranscriptKeyId(callId: string): string {
   return `transcript:${callId}`;
-}
-
-/** What `POST /calls/:callId/sealed-transcript` answers. */
-export interface SealedTranscriptGrant {
-  callId: string;
-  /** The agent's object exactly as stored (an XEF1 container), base64. */
-  sealed: string;
-  grant: string;
-  keyVersion: number;
 }
 
 export interface SealedTranscriptStats {
@@ -55,55 +39,15 @@ export class SealedTranscriptError extends Error {
   }
 }
 
-const IV_LENGTH = 12;
-const TAG_LENGTH = 16;
-
-async function openAesGcm(key: Awaited<ReturnType<TransitKeyring['callViewKey']>>, combined: Uint8Array<ArrayBuffer>, aad?: Uint8Array<ArrayBuffer>) {
-  if (combined.length < IV_LENGTH + TAG_LENGTH) throw new SealedTranscriptError('ciphertext too short');
-  return getTransitPlatform().crypto.decrypt(key, combined.slice(0, IV_LENGTH), combined.slice(IV_LENGTH), aad);
-}
-
-/**
- * Clock skew allowed between the encryption service (which sets a grant's `exp`) and the
- * viewer's browser, as the transcription agent allows: a browser clock somewhat fast still opens
- * a fresh grant.
- */
-const GRANT_CLOCK_SKEW_MS = 30_000;
-
-/**
- * The transcript in `answer`, opened with this session's keyring. Refuses a grant for another
- * call or past its expiry, and an object for another call; a wrong key or any tampering fails
- * AES-GCM. Nothing it throws carries transcript text.
- */
-export async function openSealedTranscript(
-  keyring: Pick<TransitKeyring, 'callViewKey'>,
-  answer: SealedTranscriptGrant,
-  now: () => number = Date.now,
-): Promise<OpenedTranscript> {
-  const grantKey = await keyring.callViewKey(answer.keyVersion, answer.callId);
-  let grant: { k?: unknown; call?: unknown; exp?: unknown };
-  try {
-    grant = JSON.parse(new TextDecoder().decode(await openAesGcm(grantKey, fromBase64(answer.grant))));
-  } catch {
-    throw new SealedTranscriptError('grant does not open with this session key');
-  }
-  if (grant.call !== answer.callId) throw new SealedTranscriptError('grant is for another call');
-  if (typeof grant.exp !== 'number' || grant.exp + GRANT_CLOCK_SKEW_MS <= now()) throw new SealedTranscriptError('grant has expired');
-  if (typeof grant.k !== 'string') throw new SealedTranscriptError('grant has no key');
-  const raw = fromBase64(grant.k);
-  if (raw.length !== 32) throw new SealedTranscriptError('grant key is not 32 bytes');
-  const key = await getTransitPlatform().crypto.importRawKey(raw);
-  raw.fill(0);
-
+/** The decrypted sealed transcript (the agent's JSON) as the viewer shows it; nothing it throws carries text. */
+export function parseOpenedTranscript(bytes: Uint8Array): OpenedTranscript {
   let plain: { entries?: unknown; formatted?: unknown; numbered?: unknown; stats?: unknown };
   try {
-    const bytes = await openFileContainer(fromBase64(answer.sealed), key, sealedTranscriptKeyId(answer.callId));
-    plain = JSON.parse(new TextDecoder().decode(bytes));
-  } catch (error) {
-    // Another call's object, another key or any tampering; the message never carries text.
-    const reason = error instanceof Error && /another key id/.test(error.message) ? 'is for another call' : "does not open with this call's key";
-    throw new SealedTranscriptError(`sealed transcript ${reason}`);
+    plain = JSON.parse(new TextDecoder().decode(bytes)) as typeof plain;
+  } catch {
+    throw new SealedTranscriptError('sealed transcript is not a transcript');
   }
+  if (!plain || typeof plain !== 'object') throw new SealedTranscriptError('sealed transcript is not a transcript');
   return {
     entries: Array.isArray(plain.entries) ? (plain.entries as Array<Record<string, unknown>>) : [],
     formatted: typeof plain.formatted === 'string' ? plain.formatted : '',

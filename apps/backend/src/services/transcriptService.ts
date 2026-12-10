@@ -680,6 +680,16 @@ export class TranscriptService {
     return { callId, sealed: buffer.toString('base64'), nonce: newSealedTranscriptNonce(), stats: bounded };
   }
 
+  /**
+   * The call's sealed transcript object as stored (its XEF1 bytes, never opened here), streamed
+   * for the viewer's download; null when the agent wrote none.
+   */
+  async openSealedTranscriptObject(callId: string): Promise<AsyncIterable<Buffer> | null> {
+    const path = this.sealedTranscriptPath(callId);
+    if (!(await this.transcriptStorage.fileExists(path))) return null;
+    return (await this.transcriptStorage.createReadStream(path)) as unknown as AsyncIterable<Buffer>;
+  }
+
   async transcriptIsSealed(callId: string): Promise<boolean> {
     return this.transcriptStorage.fileExists(this.sealedTranscriptPath(callId));
   }

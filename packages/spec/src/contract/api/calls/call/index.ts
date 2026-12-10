@@ -222,24 +222,19 @@ export const call = route('', {
     response: z.object({ success: z.literal(true), status: z.enum(['ready', 'pending']), text: z.string().optional() }),
   },
   /**
-   * A call's sealed transcript for this browser session to open (crypto/sealed-transcript.ts):
-   * the agent's object as stored and a grant of the call's transcript key that only this
-   * session's transit key opens. Same access as `translateTranscript`. 404 when the call has no
-   * sealed transcript (an older plaintext one is read through `translateTranscript`); 409
-   * `TRANSIT_KEY_REQUIRED` when the session has registered no transit key yet.
+   * A call's sealed transcript as an encrypted file download (crypto/sealed-transcript.ts): the
+   * agent's container streamed through the encryption service, re-encrypted from the call's
+   * transcript key to this session's transit key, as every encrypted file is. The client sends
+   * `x-file-encryption: XEF1` and decrypts the answer. Same access as `translateTranscript`. 404
+   * when the call has no sealed transcript (an older plaintext one is read through
+   * `translateTranscript`); 409 `TRANSIT_KEY_REQUIRED` when the request names no transit key.
    */
   sealedTranscript: {
-    method: 'POST',
+    method: 'GET',
     path: '/:callId/sealed-transcript',
     params: callParams,
-    body: z.object({}).passthrough(),
-    response: z.object({
-      success: z.literal(true),
-      callId: z.string(),
-      sealed: z.string(),
-      grant: z.string(),
-      keyVersion: z.number(),
-    }),
+    response: z.never(),
+    file: true,
   },
   /** Its starter renames a recording. */
   renameRecording: {
