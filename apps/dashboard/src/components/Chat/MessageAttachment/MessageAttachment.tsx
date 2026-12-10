@@ -621,8 +621,12 @@ const InlineTextFile: React.FC<{
     }
     void recordingService
       .openSealedTranscript(sealedCallId)
-      .then(opened => saveFileLocally(new Blob([opened.formatted], { type: 'text/plain' }), fileName))
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Failed to download file'));
+      .then(opened =>
+        saveFileLocally(new Blob([opened.formatted], { type: 'text/plain' }), fileName),
+      )
+      .catch((err: unknown) =>
+        setError(err instanceof Error ? err.message : 'Failed to download file'),
+      );
   };
 
   if (isLoading) {

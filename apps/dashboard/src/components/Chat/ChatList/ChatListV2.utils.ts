@@ -233,7 +233,8 @@ export function estimateMessageHeight(
   if (isCallMessage) {
     height += CALL_MSG_HEIGHT;
 
-    const hasCallEndedText = callMessageTitle(metadata as Record<string, unknown> | null, message.content) !== null;
+    const hasCallEndedText =
+      callMessageTitle(metadata as Record<string, unknown> | null, message.content) !== null;
     const hasCallCanvas = !!metadata?.['detailedSummaryCanvasUrl'];
     const hasCallAttachments = !!message.hasAttachment;
 

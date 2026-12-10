@@ -1,9 +1,8 @@
 import Bull from 'bull';
-import { CallType } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { repositories } from '@/database/repositories';
-import { inTranscriptReadyCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
+import { processTranscriptReadyInCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
 
 export interface TranscriptReadyJobData {
   /** The call's room name (Call.externalId). */
@@ -115,21 +114,7 @@ export async function processTranscriptReady({ callId, hasTranscript }: Transcri
     logger.warn(`${TAG} skipped | call_id=${callId}, reason=call_not_found`);
     return;
   }
-  await inTranscriptReadyCallWorkspace(call, async () => {
-    // Imported here: both services pull in most of the backend, which the queue module should not.
-    if (call.callType === CallType.HEADLESS) {
-      const { noteTakerTranscriptService } = await import('@/services/noteTakerTranscriptService');
-      await noteTakerTranscriptService.processTranscript(call, hasTranscript);
-      return;
-    }
-    const callMessage = await repositories.messages.findHeadMessageByCallId(callId);
-    if (!callMessage) {
-      logger.error(`${TAG} skipped | call_id=${callId}, reason=no_call_message`);
-      return;
-    }
-    const { transcriptService } = await import('@/services/transcriptService');
-    await transcriptService.processCallWithSummary(callId, callMessage.messageId, hasTranscript, { rethrowSealedSummaryFailure: true });
-  });
+  await processTranscriptReadyInCallWorkspace(call, hasTranscript);
 }
 
 export const transcriptReadyQueue = new TranscriptReadyQueue();

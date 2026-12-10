@@ -221,7 +221,10 @@ export const CallBubble: React.FC<CallBubbleProps> = ({
   attachments,
 }) => {
   const metadata = message.metadata;
-  const callTitleLine = callMessageTitle(metadata as Record<string, unknown> | null, message.content);
+  const callTitleLine = callMessageTitle(
+    metadata as Record<string, unknown> | null,
+    message.content,
+  );
   const speakerIdentificationEnabled = useSpeakerIdentificationEnabled();
   const askAIAvailable = useAskAIAvailable();
 
@@ -266,7 +269,9 @@ export const CallBubble: React.FC<CallBubbleProps> = ({
         <>
           {/* The AI title, under the call-ended header, once it has replaced the message's content. */}
           {callTitleLine && (
-            <div className='jp-message-html text-sm leading-6 whitespace-pre-wrap'>{callTitleLine}</div>
+            <div className='jp-message-html text-sm leading-6 whitespace-pre-wrap'>
+              {callTitleLine}
+            </div>
           )}
 
           {/* Detailed summary canvas preview */}
@@ -328,15 +333,18 @@ export const CallBubble: React.FC<CallBubbleProps> = ({
                               )}
                               */}
                               {/* Ask AI reads the file on the server: not a sealed transcript. */}
-                              {askAIAvailable && !sealedTranscriptCallId(attachment.metadata as Record<string, unknown> | null) && (
-                                <ChatWithAskAIButton
-                                  channelId={channelId}
-                                  conversationId={conversationId}
-                                  metadata={metadata}
-                                  content={message.content}
-                                  attachments={attachments}
-                                />
-                              )}
+                              {askAIAvailable &&
+                                !sealedTranscriptCallId(
+                                  attachment.metadata as Record<string, unknown> | null,
+                                ) && (
+                                  <ChatWithAskAIButton
+                                    channelId={channelId}
+                                    conversationId={conversationId}
+                                    metadata={metadata}
+                                    content={message.content}
+                                    attachments={attachments}
+                                  />
+                                )}
                               {recordingAttachment && (
                                 <AudioPlayer
                                   onLoad={signal =>

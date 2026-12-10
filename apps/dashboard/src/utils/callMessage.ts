@@ -8,7 +8,8 @@ type Metadata = Record<string, unknown> | null | undefined;
 /** The call id of a sealed call-transcript attachment (metadata `{ type: 'transcript', sealed: true, callId }`). */
 export function sealedTranscriptCallId(metadata: Metadata): string | null {
   if (!metadata || metadata['sealed'] !== true) return null;
-  if (metadata['type'] !== 'transcript' && metadata['type'] !== 'identified_transcript') return null;
+  if (metadata['type'] !== 'transcript' && metadata['type'] !== 'identified_transcript')
+    return null;
   const callId = metadata['callId'];
   return typeof callId === 'string' && callId ? callId : null;
 }
@@ -20,7 +21,10 @@ export function sealedTranscriptCallId(metadata: Metadata): string | null {
  * call ends together with `content`. The AI title later replaces `content`. Until it does, the two
  * hold the same text, which is shown once, as the header.
  */
-export function callMessageTitle(metadata: Metadata, content: string | null | undefined): string | null {
+export function callMessageTitle(
+  metadata: Metadata,
+  content: string | null | undefined,
+): string | null {
   const callEndedText = metadata?.['callEndedText'];
   if (typeof callEndedText !== 'string' || !callEndedText || !content) return null;
   return content === callEndedText ? null : content;

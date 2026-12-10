@@ -4,7 +4,9 @@ import { callMessageTitle, sealedTranscriptCallId } from '../callMessage';
 describe('sealedTranscriptCallId', () => {
   it('returns the call id of a sealed transcript or identified transcript', () => {
     expect(sealedTranscriptCallId({ type: 'transcript', sealed: true, callId: 'c1' })).toBe('c1');
-    expect(sealedTranscriptCallId({ type: 'identified_transcript', sealed: true, callId: 'c2' })).toBe('c2');
+    expect(
+      sealedTranscriptCallId({ type: 'identified_transcript', sealed: true, callId: 'c2' }),
+    ).toBe('c2');
   });
 
   it('is null for a plaintext transcript, another attachment, or no call id', () => {

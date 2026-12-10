@@ -2,7 +2,7 @@ const findByExternalId = jest.fn();
 const findHeadMessageByCallId = jest.fn();
 const processCallWithSummary = jest.fn();
 const processTranscript = jest.fn();
-const inTranscriptReadyCallWorkspace = jest.fn((_call: unknown, fn: () => unknown) => fn());
+const inWorkspace = jest.fn((_tables: unknown, _reason: unknown, _scope: unknown, fn: () => unknown) => fn());
 const getJob = jest.fn();
 const add = jest.fn();
 
@@ -10,7 +10,7 @@ jest.mock('bull', () => jest.fn().mockImplementation(() => ({ getJob, add, on: j
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/services/redisService', () => ({ redisService: { getRedisConfig: jest.fn() } }));
 jest.mock('@/database/repositories', () => ({ repositories: { calls: { findByExternalId }, messages: { findHeadMessageByCallId } } }));
-jest.mock('@/bypassAcl/workspace/transcriptionAgent', () => ({ inTranscriptReadyCallWorkspace }));
+jest.mock('@/bypassAcl/base', () => ({ inWorkspace }));
 jest.mock('@/services/transcriptService', () => ({ transcriptService: { processCallWithSummary } }));
 jest.mock('@/services/noteTakerTranscriptService', () => ({ noteTakerTranscriptService: { processTranscript } }));
 jest.mock('@xyne/shared', () => ({ CallType: { HEADLESS: 'HEADLESS' } }));
@@ -28,11 +28,13 @@ describe('transcript-ready job', () => {
   it("runs a live call's summary in the call's workspace", async () => {
     findByExternalId.mockResolvedValue(liveCall);
     await processTranscriptReady({ callId: 'room-1', hasTranscript: true });
-    expect(inTranscriptReadyCallWorkspace).toHaveBeenCalledWith(
-      expect.objectContaining({ createdByUserId: 'u-1', workspaceId: 'ws-1' }),
+    expect(inWorkspace).toHaveBeenCalledWith(
+      [],
+      expect.any(String),
+      { userId: 'u-1', workspaceId: 'ws-1' },
       expect.any(Function),
     );
-    expect(processCallWithSummary).toHaveBeenCalledWith('room-1', 'm-1', true);
+    expect(processCallWithSummary).toHaveBeenCalledWith('room-1', 'm-1', true, { rethrowSealedSummaryFailure: true });
     expect(processTranscript).not.toHaveBeenCalled();
   });
 
