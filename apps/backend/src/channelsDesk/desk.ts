@@ -8,7 +8,7 @@ import type { TicketLike } from '@/automations/triggers/ticket-context';
 import { insertChannelsDeskTicket, readChannelsDeskTicketsForThreads, type ChannelsDeskThreadTicket } from '@/bypassAcl/channelsDeskServices';
 import { db } from '@/database/client';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
-import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
+import { CLASSIFICATION_PRIORITY, emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { messageMetadataService } from '@/services/messageMetadataService';
@@ -163,7 +163,7 @@ async function enqueueClassification(ticket: DbTicket, sourceChannelId: string):
       emailId: email.id,
       groupId: ticket.userGroupId ?? null,
       sourceChannelId,
-    });
+    }, { priority: CLASSIFICATION_PRIORITY.live });
   } catch (err) {
     logger.error('[channels-desk] Classification enqueue failed', { ticketId: ticket.id, err });
   }

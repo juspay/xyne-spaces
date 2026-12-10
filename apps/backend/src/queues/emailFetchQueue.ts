@@ -12,6 +12,15 @@ export interface EmailFetchJobData {
   targetChannelId?: string;
   dlEmail?: string;
   isDlMemberSync?: boolean;
+  /** Set on the follow-up jobs of a pull that runs as several slices. */
+  slice?: {
+    /** 2 for the first follow-up. */
+    number: number;
+    /** Id of the job that started the pull; follow-ups derive their ids from it. */
+    rootJobId: string;
+    /** Pages fetched by the earlier slices. */
+    pages: number;
+  };
 }
 
 export interface SocialMediaFetchJobData {

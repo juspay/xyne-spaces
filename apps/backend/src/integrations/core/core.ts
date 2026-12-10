@@ -11,6 +11,7 @@ import {
   type IngestionOptions,
 } from './types';
 import { SourceNotFoundError } from './errors';
+import type { IngestOrigin } from '@/queues/emailClassificationQueue';
 import { isMetaMessagingPlatform } from '../social-media/constants';
 import { appendFailedAttachmentLinks } from '../adapters/social-media/shared/metaDmAttachments';
 import { ExternalSourceRepository } from '../../database/repositories/externalSourceRepository';
@@ -128,7 +129,7 @@ export class ExternalSourceCore {
         : [parseResult.data];
       for (const normalizedData of normalizedItems) {
         try {
-          const results = await this.sync(adapter, sourceName, normalizedData, source);
+          const results = await this.sync(adapter, sourceName, normalizedData, source, options?.ingestOrigin);
           allResults.push(...results);
         } catch (error) {
           failedExternalIds.push(normalizedData.externalId);
@@ -176,6 +177,7 @@ export class ExternalSourceCore {
     sourceName: string,
     normalizedData: NormalizedData,
     resolvedSource?: ExternalSource,
+    ingestOrigin?: IngestOrigin,
   ): Promise<IngestionResult[]> {
     logger.info(`Syncing ${sourceName}`, {
       externalId: normalizedData.externalId,
@@ -197,13 +199,13 @@ export class ExternalSourceCore {
       const results: IngestionResult[] = [];
       for (const channelId of resolvedChannelIds) {
         const channelSource = { ...source, channelId };
-        const result = await this.processChannel(adapter, sourceName, normalizedData, channelSource);
+        const result = await this.processChannel(adapter, sourceName, normalizedData, channelSource, ingestOrigin);
         results.push(result);
       }
       return results;
     }
 
-    return [await this.processChannel(adapter, sourceName, normalizedData, source)];
+    return [await this.processChannel(adapter, sourceName, normalizedData, source, ingestOrigin)];
   }
 
   private async processChannel(
@@ -211,6 +213,7 @@ export class ExternalSourceCore {
     sourceName: string,
     normalizedData: NormalizedData,
     source: ExternalSource,
+    ingestOrigin?: IngestOrigin,
   ): Promise<IngestionResult> {
     if (!source.channelId) {
        throw new Error(`External source ${sourceName} does not have a channel binding`);
@@ -360,7 +363,8 @@ export class ExternalSourceCore {
         source,
         normalizedData,
         downloadedAttachments,
-        isDeskChannel
+        isDeskChannel,
+        ingestOrigin,
       );
 
     if (blocked) {
@@ -536,7 +540,8 @@ export class ExternalSourceCore {
     source: ExternalSource,
     normalizedData: NormalizedData,
     downloadedAttachments: DownloadedAttachment[],
-    isDeskChannel: boolean
+    isDeskChannel: boolean,
+    ingestOrigin?: IngestOrigin,
   ) {
 
     if (!source.channelId) {
@@ -573,6 +578,7 @@ export class ExternalSourceCore {
         const uploadedFilesForTarget =
           AttachmentConversionService.convertDownloadedToUploaded(downloadedAttachments);
         const { email } = await emailService.addEmailToConversation({
+          ingestOrigin,
           conversationId: conversation.conversationId,
           emailSubject: normalizedData.emailData.subject || '',
           emailBody: normalizedData.content,
@@ -654,6 +660,7 @@ export class ExternalSourceCore {
           );
         }
         const { email } = await emailService.addEmailToConversation({
+          ingestOrigin,
           conversationId: conversation.conversationId,
           emailSubject: normalizedData.emailData.subject || "",
           emailBody: normalizedData.content,
@@ -709,6 +716,7 @@ export class ExternalSourceCore {
             AttachmentConversionService.convertDownloadedToUploaded(downloadedAttachments);
 
           const { email } = await emailService.addEmailToConversation({
+            ingestOrigin,
             conversationId: conversation.conversationId,
             emailSubject: normalizedData.emailData.subject || '',
             emailBody: normalizedData.content,
@@ -765,6 +773,7 @@ export class ExternalSourceCore {
             AttachmentConversionService.convertDownloadedToUploaded(downloadedAttachments);
 
           const { email } = await emailService.addEmailToConversation({
+            ingestOrigin,
             conversationId: conversation.conversationId,
             emailSubject: normalizedData.emailData.subject || '',
             emailBody: normalizedData.content,
@@ -836,6 +845,7 @@ export class ExternalSourceCore {
 
         // Add email to existing conversation
         const { email } = await emailService.addEmailToConversation({
+          ingestOrigin,
           conversationId: conversation.conversationId,
           emailSubject: normalizedData.emailData.subject || "",
           emailBody: normalizedData.content,
@@ -906,6 +916,7 @@ export class ExternalSourceCore {
       }
 
       const createResult = await emailService.createConversationWithEmail({
+        ingestOrigin,
         channelId: source.channelId,
         boardId: source.boardId || undefined, // @deprecated - boardId now fetched from EmailChannelPreference table. Kept for backward compatibility.
         userId,

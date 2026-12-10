@@ -552,6 +552,20 @@ export const refetchChannelSources = controller(api.externalSourceSync.refetch, 
         if (isCallPull && (await emailFetchQueue.getQueue().getJob(callPullJobId))) {
           throw new ContractError(409, { success: false, error: 'A call fetch is already running. Try again when it finishes.' });
         }
+        // Bull drops a duplicate of slice 1 by its job id, but later slices run
+        // as <root>-slice-N, so look for any slice of this pull before adding.
+        // (getJobs can return null for a job removed while it lists.)
+        const rootJobId = isCallPull ? callPullJobId : refetchJobIdFor(source.id, jobData);
+        const running = isCallPull
+          ? undefined
+          : (await emailFetchQueue.getQueue().getJobs(['waiting', 'active', 'delayed'])).find(
+              j => j && (j.id === rootJobId || String(j.id).startsWith(`${rootJobId}-slice-`)),
+            );
+        if (running) {
+          logger.info('Fetch already running', { jobId: running.id, sourceId: source.id, channelId });
+          jobs.push({ sourceId: source.id, installedAppId, jobId: String(running.id) });
+          continue;
+        }
         const job = await emailFetchQueue.getQueue().add(
           isCallPull ? 'ozonetel-refetch' : 'refetch',
           {
@@ -564,7 +578,7 @@ export const refetchChannelSources = controller(api.externalSourceSync.refetch, 
             ...jobData,
           },
           {
-            jobId: isCallPull ? callPullJobId : refetchJobIdFor(source.id, jobData),
+            jobId: rootJobId,
             removeOnComplete: true,
             removeOnFail: true,
           },

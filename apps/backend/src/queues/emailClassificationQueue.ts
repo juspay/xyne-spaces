@@ -14,6 +14,25 @@ export interface EmailClassificationJobData {
   sourceChannelId?: string;
 }
 
+/**
+ * Where the email behind a classification job came from. Live mail is what an
+ * agent is waiting on; backfill (history fetches) can run whenever the workers
+ * have room.
+ */
+export type IngestOrigin = 'live' | 'backfill';
+
+/**
+ * Bull priorities (1 = highest). Every producer must pass one: Bull queues a job
+ * that has no priority behind every job that has one, so an unprioritized live
+ * job would wait out the whole backfill. Priority is not preemptive — at most
+ * the jobs already in flight finish first.
+ */
+export const CLASSIFICATION_PRIORITY: Record<IngestOrigin | 'manual', number> = {
+  live: 1,
+  manual: 5,
+  backfill: 10,
+};
+
 class EmailClassificationQueue {
   private queue: Bull.Queue<EmailClassificationJobData> | null = null;
   private isInitialized = false;

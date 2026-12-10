@@ -7,7 +7,7 @@ import { EmailClassificationRepository } from '../database/repositories/emailCla
 import { assertChannelMembership, assertDeskOwner } from '@/utils/channelMembership';
 import { EmailChannelPreferenceRepository } from '../database/repositories/emailChannelPreferenceRepository.js';
 import { DatabaseClient } from '../database/client.js';
-import { emailClassificationQueue } from '../queues/emailClassificationQueue.js';
+import { CLASSIFICATION_PRIORITY, emailClassificationQueue } from '../queues/emailClassificationQueue.js';
 import { autoDraftQueue } from '../queues/autoDraftQueue.js';
 import { redisService } from '../services/redisService.js';
 import { logger } from '../utils/logger.js';
@@ -223,6 +223,8 @@ export class AiRetriggerController {
                   {
                     jobId: `retrigger:classify:${ticket.id}:${today}`,
                     delay: staggerIdx * STAGGER_MS,
+                    // A manager-triggered re-run: ahead of history fetches, behind live mail.
+                    priority: CLASSIFICATION_PRIORITY.manual,
                   },
                 );
                 if (needsClassification) classifyEnqueued++;

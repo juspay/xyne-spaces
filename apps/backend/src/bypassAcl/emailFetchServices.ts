@@ -38,13 +38,20 @@ export function catchUpEmailSource(
  * second write would drop the first window's cursor. The `FOR UPDATE` lock
  * serializes them so every write merges into the latest map.
  *
+ * `lastSyncCursor` means something different per source type (a Gmail
+ * historyId, an Outlook receivedDateTime, a review-sync timestamp…), so the
+ * caller names the type it expects and a row of any other type is left alone —
+ * checked under the lock, so it can't race a type change.
+ *
  * `mutate` gets the current raw value and returns the new one; `undefined`
- * means "no change" and skips the write.
+ * means "no change" and skips the write. Resolves false when the row is missing
+ * or of another type (mutate never ran), true otherwise.
  */
 export function updateSourceSyncCursorLocked(
   sourceId: string,
+  expectedSourceType: string,
   mutate: (current: string | null) => string | null | undefined,
-): Promise<void> {
+): Promise<boolean> {
   return transaction(
     ['ExternalSource'],
     'refetch resume cursors: FOR UPDATE row lock so concurrent windows merge into one map instead of overwriting it',
@@ -53,15 +60,16 @@ export function updateSourceSyncCursorLocked(
       await lockExternalSourceRow(tx, sourceId);
       const row = await tx.externalSource.findUnique({
         where: { id: sourceId },
-        select: { lastSyncCursor: true },
+        select: { lastSyncCursor: true, sourceType: true },
       });
-      if (!row) return;
+      if (!row || row.sourceType !== expectedSourceType) return false;
       const next = mutate(row.lastSyncCursor);
-      if (next === undefined || next === row.lastSyncCursor) return;
+      if (next === undefined || next === row.lastSyncCursor) return true;
       await tx.externalSource.update({
         where: { id: sourceId },
         data: { lastSyncCursor: next },
       });
+      return true;
     },
     { maxWait: 10_000, timeout: 10_000 },
   );

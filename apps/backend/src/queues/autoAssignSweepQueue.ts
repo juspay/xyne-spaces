@@ -3,7 +3,11 @@ import { EmailType, TicketStatusV2 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { DatabaseClient } from '@/database/client';
-import { emailClassificationQueue, type EmailClassificationJobData } from '@/queues/emailClassificationQueue';
+import {
+  CLASSIFICATION_PRIORITY,
+  emailClassificationQueue,
+  type EmailClassificationJobData,
+} from '@/queues/emailClassificationQueue';
 
 export interface AutoAssignSweepJobData {
   channelId: string;
@@ -233,7 +237,7 @@ class AutoAssignSweepQueue {
       const jobs: Array<{
         name: string;
         data: EmailClassificationJobData;
-        opts: { delay: number; jobId: string; removeOnFail: boolean };
+        opts: { delay: number; jobId: string; removeOnFail: boolean; priority: number };
       }> = [];
 
       for (const ticket of page) {
@@ -271,6 +275,8 @@ class AutoAssignSweepQueue {
             delay: totalJobs * STAGGER_MS,
             jobId,
             removeOnFail: true,
+            // A manager-triggered sweep: ahead of history fetches, behind live mail.
+            priority: CLASSIFICATION_PRIORITY.manual,
           },
         });
         lastJobId = jobId;
