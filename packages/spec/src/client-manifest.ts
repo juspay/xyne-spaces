@@ -167,20 +167,17 @@ function answersJson(schema: unknown): boolean {
 function answerPlaintext(schema: unknown): { paths: string[] } | { why: string } {
   const found: AnswerPaths = { plain: new Set(), unreadable: new Set(), problems: new Set() };
   walkAnswer(schema, [], found, new Set());
-  // A listed path covers what is under it, and the same path can be both in a union.
+  // A listed path covers what is under it, and `*` stands for every key: an unreadable field
+  // there (the same path in another form of a union, or a field beside a record's keys) would
+  // be sent as plaintext.
+  const segments = (path: string): string[] => path.split(/\.|(?=\[\])/);
   for (const plain of found.plain) {
+    const listed = segments(plain);
     for (const unreadable of found.unreadable) {
-      if (unreadable === plain || unreadable.startsWith(`${plain}.`) || unreadable.startsWith(`${plain}[]`)) {
-        found.problems.add(`"${plain}" is plaintext in one form of the answer and holds the unreadable "${unreadable}" in another`);
+      const hidden = segments(unreadable);
+      if (listed.length <= hidden.length && listed.every((segment, index) => segment === '*' || segment === hidden[index])) {
+        found.problems.add(`"${plain}" is plaintext and covers the unreadable "${unreadable}"`);
       }
-    }
-  }
-  // `*` stands for every key: an unreadable field beside it would be covered too.
-  for (const plain of found.plain) {
-    if (!plain.includes('*')) continue;
-    const pattern = new RegExp(`^${plain.replace(/[.[\]]/g, '\\$&').replace(/\*/g, '[^.[\\]]+')}(\\.|\\[|$)`);
-    for (const unreadable of found.unreadable) {
-      if (pattern.test(unreadable)) found.problems.add(`"${plain}" also covers the unreadable "${unreadable}"`);
     }
   }
   return found.problems.size > 0 ? { why: [...found.problems].sort().join('; ') } : { paths: [...found.plain].sort() };
