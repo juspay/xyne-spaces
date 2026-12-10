@@ -11,6 +11,7 @@ import { DropdownMenu } from '@/src/ui/dropdown-menu';
 import { CLOSE_DURATION } from '@/src/ui/dropdown-menu/motion';
 import { TAB_BAR_FADE_ALPHAS } from '@/src/features/bottom-navigation/constants';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
+import { GlassRim } from '@/src/ui/glass-rim';
 import { GLASS_BUTTON_SIZE } from '@/src/ui/glass-button';
 import { GlassHeader, useGlassHeaderHeight } from '@/src/ui/glass-header';
 import { withAlpha } from '@/src/utils/color';
@@ -85,13 +86,12 @@ export function HeaderGlass({
 
 /**
  * The glass itself, filling the surface it is laid first in: the bar's glass
- * in the conversation's chrome colour, with Telegram's rim along its top and bottom
+ * in the conversation's chrome colour, with the glass rim along its top and bottom
  * (thinning to nothing round the ends). The surface draws the shadow.
  */
 export function ChromeGlass({ radius }: { radius: number }): ReactElement {
   const scheme = useIsDark() ? 'dark' : 'light';
   const surface = CONVERSATION_CHROME_COLOR[scheme];
-  const rim = CONVERSATION_HEADER_RIM[scheme];
   return (
     <View pointerEvents='none' style={[styles.glassFill, { borderRadius: radius }]}>
       <ChromeBlur variant='bar' color={surface} cornerRadius={radius} />
@@ -101,12 +101,7 @@ export function ChromeGlass({ radius }: { radius: number }): ReactElement {
           { backgroundColor: withAlpha(surface, CONVERSATION_HEADER_GLASS_FILL) },
         ]}
       />
-      <View
-        style={[
-          styles.rim,
-          { borderRadius: radius, borderTopColor: rim.top, borderBottomColor: rim.bottom },
-        ]}
-      />
+      <GlassRim radius={radius} />
     </View>
   );
 }
@@ -367,12 +362,6 @@ const styles = StyleSheet.create({
   fadeRamp: { height: CONVERSATION_HEADER_FADE_HEIGHT },
   glass: { height: GLASS_BUTTON_SIZE, borderRadius: RADIUS },
   glassFill: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
-  // Top and bottom only, so it thins to nothing round the ends, as Telegram's rim.
-  rim: {
-    ...StyleSheet.absoluteFill,
-    borderTopWidth: CONVERSATION_HEADER_RIM.width,
-    borderBottomWidth: CONVERSATION_HEADER_RIM.width,
-  },
   glassContent: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   // Without actions the field runs to the bar's edge inset, as back does on the left.
   middle: { flex: 1, minWidth: 0, marginLeft: CONVERSATION_HEADER_GAP },

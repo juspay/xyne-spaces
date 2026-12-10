@@ -14,6 +14,7 @@ import { useCSSVariable } from 'uniwind';
 import { Portal } from '@/src/components/primitives/portal';
 import { cssVar } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
+import { GlassRim } from '@/src/ui/glass-rim';
 import { useGlassColors } from '@/src/ui/glass-button';
 import { withAlpha } from '@/src/utils/color';
 
@@ -243,6 +244,8 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
             ]}
           >
             <ChromeBlur variant='bar' color={colors.surface} cornerRadius={trigger.height / 2} />
+            {/* The trigger's own rim: its stand-in here looks just like it, rim and all. */}
+            <GlassRim radius={trigger.height / 2} />
             {session.icon}
           </Animated.View>
         ) : null}
