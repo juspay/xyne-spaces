@@ -28,12 +28,12 @@ export interface RecorderJob {
 }
 
 export function recorderRedisOptions(): RedisOptions {
-  const { host, port, password, tls, ca } = config.callRecorder.redis;
+  const { host, port, password, tls } = config.redis;
   return {
     host,
     port,
     ...(password && { password }),
-    ...(tls && { tls: ca ? { ca, checkServerIdentity: () => undefined } : { rejectUnauthorized: false } }),
+    ...(tls && { tls: { rejectUnauthorized: false } }),
   };
 }
 
