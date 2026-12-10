@@ -13,17 +13,19 @@
  *    templates go through; the rejection is surfaced to the agent verbatim.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { fetch as httpFetch, FormData } from "undici";
 import { MAX_INBOUND_BYTES, TYPING_MAX_MS } from "../messaging/const.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
+import { providerFetch } from "../../lib/safe-fetch.js";
 import type { ChannelPlugin, InboundAttachment, InteractiveCard, OutboundFile, AuthStateStore } from "../messaging/plugin.js";
 import { formatForWhatsApp, WHATSAPP_RESULT_SECTIONS } from "../whatsapp-shared/format.js";
 import { publishQuestionForm } from "./forms.js";
 import { parseCloudWebhook, type CloudMediaRef } from "./messages.js";
 import {
+  GRAPH_HOSTS,
   GRAPH_ORIGIN,
   GRAPH_VERSION,
+  MEDIA_HOSTS,
   SECRET_ACCESS_TOKEN,
   SECRET_APP_SECRET,
   SECRET_PHONE_NUMBER_ID,
@@ -87,7 +89,7 @@ function messagesUrl(handle: CloudHandle): string {
 }
 
 async function graphRequest<T>(handle: CloudHandle, url: string, body: Record<string, unknown>, label: string): Promise<T> {
-  const response = await httpFetch(url, {
+  const response = await providerFetch(url, GRAPH_HOSTS, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${handle.accessToken}` },
     body: JSON.stringify(body),
@@ -113,7 +115,7 @@ async function uploadMedia(handle: CloudHandle, file: OutboundFile): Promise<str
   form.append("messaging_product", "whatsapp");
   form.append("type", file.mimeType);
   form.append("file", new Blob([new Uint8Array(file.data)], { type: file.mimeType }), file.fileName);
-  const response = await httpFetch(`${GRAPH_ORIGIN}/${GRAPH_VERSION}/${handle.phoneNumberId}/media`, {
+  const response = await providerFetch(`${GRAPH_ORIGIN}/${GRAPH_VERSION}/${handle.phoneNumberId}/media`, GRAPH_HOSTS, {
     method: "POST",
     headers: { authorization: `Bearer ${handle.accessToken}` },
     body: form,
@@ -149,7 +151,7 @@ async function fetchCloudMedia(
   }
   const auth = { Authorization: `Bearer ${token}` };
   try {
-    const metaRes = await httpFetch(`${GRAPH_ORIGIN}/${GRAPH_VERSION}/${media.mediaId}`, { headers: auth });
+    const metaRes = await providerFetch(`${GRAPH_ORIGIN}/${GRAPH_VERSION}/${media.mediaId}`, GRAPH_HOSTS, { headers: auth });
     if (!metaRes.ok) {
       log.warn(`[whatsapp-cloud] media lookup failed ${media.mediaId}: HTTP ${metaRes.status}`);
       return null;
@@ -160,7 +162,8 @@ async function fetchCloudMedia(
       log.info(`[whatsapp-cloud] media too large (${info.file_size} bytes) id=${media.mediaId}`);
       return null;
     }
-    const fileRes = await httpFetch(info.url, { headers: auth });
+    // The url comes from Graph and gets our token: only Meta's own hosts.
+    const fileRes = await providerFetch(info.url, MEDIA_HOSTS, { headers: auth });
     if (!fileRes.ok) {
       log.warn(`[whatsapp-cloud] media download failed ${media.mediaId}: HTTP ${fileRes.status}`);
       return null;
@@ -251,7 +254,7 @@ export const whatsappCloudPlugin: ChannelPlugin<CloudHandle, WhatsAppCloudConfig
    *  and `display_phone_number` is what a person has to message. */
   async describeHandle(handle) {
     const url = `${GRAPH_ORIGIN}/${GRAPH_VERSION}/${handle.phoneNumberId}?fields=display_phone_number,verified_name`;
-    const response = await httpFetch(url, { headers: { authorization: `Bearer ${handle.accessToken}` } });
+    const response = await providerFetch(url, GRAPH_HOSTS, { headers: { authorization: `Bearer ${handle.accessToken}` } });
     const payload = (await response.json().catch(() => null)) as
       | ({ display_phone_number?: string; verified_name?: string } & GraphError)
       | null;

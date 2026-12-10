@@ -1,10 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 const fetchMock = vi.fn();
-vi.mock("undici", async () => {
-  const actual = await vi.importActual<typeof import("undici")>("undici");
-  return { ...actual, fetch: fetchMock };
-});
+vi.mock("../../lib/safe-fetch.js", () => ({ internalFetch: fetchMock }));
 vi.mock("../../config.js", () => ({ CONFIG: { pythonAgentUrl: "http://agent:8080" } }));
 
 const { isAudio, transcribeAudio, transcriptionEnabled } = await import("./transcribe.js");
