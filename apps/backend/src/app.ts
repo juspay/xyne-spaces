@@ -258,14 +258,6 @@ export class App {
 
     // /internal/org-members/check and /internal/auth/email/login are typed (api/internal-api).
 
-    // API versioning placeholder
-    this.app.use('/api/v1', (_req, res) => {
-      res.json({
-        success: true,
-        message: 'API v1 endpoint - ready for implementation',
-        timestamp: new Date().toISOString(),
-      });
-    });
   }
 
   private initializeErrorHandling(): void {
