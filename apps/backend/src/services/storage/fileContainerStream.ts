@@ -174,6 +174,7 @@ export type SealOptions = {
   caller: TransitCaller | null;
   /** Plaintext bytes per chunk, for plaintext sources. */
   chunkSize: number;
+  purpose?: 'migrationBackup';
 };
 
 /**
@@ -208,6 +209,7 @@ export function sealFile(source: Source, options: SealOptions): { stream: Readab
         workspaceId: options.workspaceId,
         ...(header ? { header } : { chunkSize: options.chunkSize }),
         ...(sourceHeader ? { sourceHeader } : {}),
+        ...(options.purpose ? { purpose: options.purpose } : {}),
         chunks: batch,
       });
       if (!header) {

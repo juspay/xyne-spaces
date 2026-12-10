@@ -1,6 +1,7 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { keyNewCanvas, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
+import { readCanvasRowForWrite } from '@/bypassAcl/ysweetServices';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
@@ -9509,6 +9510,8 @@ export function createMutators(
           if (content !== undefined && content !== null && !Array.isArray(content)) {
             throw new Error('canvas.create takes content as plain blocks');
           }
+          // the Y-Sweet write below would replace that canvas's doc before the insert fails on the id.
+          if (await readCanvasRowForWrite(id)) throw new Error(`Canvas ${id} already exists`);
           await keyNewCanvas(id, { workspaceId: authData.workspaceId });
           const written = await writeCanvasContent(id, (content ?? []) as BlockNoteBlock[], { dbWrite: false, workspaceId: authData.workspaceId });
           if (!written) throw new Error(`Saving canvas ${id} to Y-Sweet failed`);
@@ -10111,7 +10114,7 @@ export function createMutators(
             });
           }
 
-          // Analytics: isCollaborative is always false at creation and only flipped to true here
+          // Analytics: an older canvas (created with isCollaborative false) turning collaborative
           const isEnablingCollaboration =
             params.isCollaborative === true && !canvas.isCollaborative;
           let collaborationCreatorName: string | null = null;

@@ -1,8 +1,12 @@
 import type { Prisma } from '@prisma/client';
 import { canvasContentRev } from '@xyne/shared/zero/mutators';
+import { isPreconditionFailed } from '@xyne/storage';
+import { config } from '@/config/env';
 import { DatabaseClient, db } from '@/database/client';
+import { SYSTEM_USER_ID } from '@/database/tenant/context';
 import { AppError } from '@/middleware/errorHandler';
-import { asSystem, transaction } from './base';
+import { getStorageService } from '@/services/storage';
+import { asSystem, inWorkspace, transaction } from './base';
 
 // array_contains [] compiles to `@> '[]' AND jsonb_typeof = 'array'`: plain blocks only.
 const plainBlocks = { array_contains: [] } satisfies Prisma.JsonFilter;
@@ -37,3 +41,120 @@ export function restoreCanvasRow(canvasId: string, content: unknown, isCollabora
 }
 
 export const canvasRevConflict = () => new AppError('The canvas content changed; read it again and retry', 409, 'CANVAS_REV_CONFLICT');
+
+// one canvas of M1 or its restore, in the canvas's workspace: its versions, and the backup's migration backup key
+const M1_REASON = 'canvas migration M1: one canvas, admin checked by the route';
+const inCanvasWorkspace = (workspaceId: string) => ({ userId: SYSTEM_USER_ID, workspaceId, auditUserId: null });
+
+function backupStore() {
+  if (!config.gcs.canvasBackupBucketName) throw new Error('GCS_CANVAS_BACKUP_BUCKET_NAME is not set');
+  // the backup of a legacy canvas is plaintext: Enc seals it under the workspace's migration backup key
+  if (!config.enc.enableStorageEncryption) throw new Error('The canvas migration backup needs ENABLE_STORAGE_ENCRYPTION');
+  return getStorageService(config.gcs.canvasBackupBucketName);
+}
+
+/** G1: the first backup file is never overwritten, so a rerun keeps the original. False when it was already there. */
+export function putCanvasMigrationBackup(workspaceId: string, path: string, body: Buffer, contentType: string): Promise<boolean> {
+  return inWorkspace(['Canvas'], M1_REASON, inCanvasWorkspace(workspaceId), async () => {
+    try {
+      await backupStore().uploadFileV2(body, { path, contentType, ifNotExists: true });
+      return true;
+    } catch (error) {
+      if (!isPreconditionFailed(error)) throw error;
+      return false;
+    }
+  });
+}
+
+export function getCanvasMigrationBackup(workspaceId: string, path: string): Promise<Buffer> {
+  return inWorkspace(['Canvas'], M1_REASON, inCanvasWorkspace(workspaceId), () => backupStore().getFileBuffer(path));
+}
+
+/** Every column restore needs to create a version M1 deleted. */
+export function readCanvasMigrationVersions(workspaceId: string, canvasId: string) {
+  return inWorkspace(['CanvasVersion'], M1_REASON, inCanvasWorkspace(workspaceId), async () =>
+    await db.canvasVersion.findMany({
+      where: { canvasId },
+      select: { id: true, name: true, content: true, contentHash: true, createdBy: true, canvasConnectId: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    }),
+  );
+}
+
+export function resealCanvasMigrationVersion(workspaceId: string, versionId: string, content: Prisma.InputJsonValue, contentHash: string): Promise<void> {
+  return inWorkspace(['CanvasVersion'], M1_REASON, inCanvasWorkspace(workspaceId), async () => {
+    await db.canvasVersion.update({ where: { id: versionId }, data: { content, contentHash } });
+  });
+}
+
+export function deleteCanvasMigrationVersion(workspaceId: string, versionId: string): Promise<void> {
+  return inWorkspace(['CanvasVersion'], M1_REASON, inCanvasWorkspace(workspaceId), async () => {
+    await db.canvasVersion.delete({ where: { id: versionId } });
+  });
+}
+
+/** The backed-up version, created again when M1 deleted it as a hash duplicate. */
+export function restoreCanvasMigrationVersion(
+  workspaceId: string,
+  canvasId: string,
+  v: { id: string; name: string; content: unknown; contentHash: string; createdBy: string | null; canvasConnectId: string | null; createdAt: Date },
+): Promise<void> {
+  const data = { content: v.content as Prisma.InputJsonValue, contentHash: v.contentHash };
+  return inWorkspace(['CanvasVersion'], M1_REASON, inCanvasWorkspace(workspaceId), async () => {
+    await db.canvasVersion.upsert({
+      where: { id: v.id },
+      update: data,
+      create: { ...data, id: v.id, canvasId, workspaceId, name: v.name, createdBy: v.createdBy, canvasConnectId: v.canvasConnectId, createdAt: v.createdAt },
+    });
+  });
+}
+
+export function readCanvasMigrationRow(canvasId: string) {
+  return asSystem(['Canvas'], 'canvas migration M1 spans every workspace', async () =>
+    await db.canvas.findUnique({
+      where: { id: canvasId },
+      select: { id: true, workspaceId: true, content: true, isCollaborative: true, lastEditedAt: true, updatedAt: true },
+    }),
+  );
+}
+
+export function readCanvasMigrationPage(cursor: string | null, take: number) {
+  return asSystem(['Canvas'], 'canvas migration M1 walks every canvas', async () =>
+    await db.canvas.findMany({ where: cursor ? { id: { gt: cursor } } : {}, select: { id: true }, orderBy: { id: 'asc' }, take }),
+  );
+}
+
+/** One page of version rows by id, every workspace. No DB FK: rows of a canvas already deleted are only counted. */
+export function readCanvasVersionMigrationPage(cursor: string | null, take: number) {
+  return asSystem(['CanvasVersion', 'Canvas'], 'canvas migration M2 spans every workspace', async () => {
+    const page = await db.canvasVersion.findMany({ where: cursor ? { id: { gt: cursor } } : {}, select: { id: true }, orderBy: { id: 'asc' }, take });
+    const rows = await db.canvasVersion.findMany({
+      where: { id: { in: page.map(r => r.id) }, canvas: { is: {} } },
+      select: { id: true, canvasId: true, workspaceId: true, content: true },
+      orderBy: { id: 'asc' },
+    });
+    return { rows, scanned: page.length, lastId: page.at(-1)?.id ?? cursor };
+  });
+}
+
+export function countCanvasVersionsM2() {
+  return asSystem(['CanvasVersion', 'Canvas'], 'canvas migration M2 status: counts across every workspace', async () => {
+    const [total, orphanRows, v2Rows] = await Promise.all([
+      db.canvasVersion.count(),
+      db.canvasVersion.count({ where: { canvas: { isNot: {} } } }),
+      db.canvasVersion.findMany({ where: { content: { path: ['v'], equals: 2 }, canvas: { is: {} } }, select: { id: true } }),
+    ]);
+    return { total, orphanRows, v2Rows };
+  });
+}
+
+/** Which of these canvas and version ids still have a row, every workspace: the version object sweep. */
+export function findLiveCanvasVersionIds(canvasIds: string[], versionIds: string[]) {
+  return asSystem(['Canvas', 'CanvasVersion'], 'canvas version orphan sweep spans every workspace', async () => {
+    const [canvases, versions] = await Promise.all([
+      db.canvas.findMany({ where: { id: { in: canvasIds } }, select: { id: true } }),
+      db.canvasVersion.findMany({ where: { id: { in: versionIds } }, select: { id: true } }),
+    ]);
+    return { canvases: canvases.map(c => c.id), versions: versions.map(v => v.id) };
+  });
+}

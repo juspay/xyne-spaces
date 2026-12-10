@@ -72,7 +72,8 @@ export const canvas = route('/canvas', {
     path: '/:canvasId/versions',
     params: canvasId,
     body: z.object({
-      id: z.string().min(1),
+      // the GCS object name: {canvasId}/{id}.json
+      id: z.string().uuid(),
       name: z.string().min(1).max(120),
       content: canvasStoredContentSchema.optional(),
       contentHash: z.string().min(1).optional(),

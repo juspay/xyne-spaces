@@ -319,6 +319,8 @@ export type SealFileChunksInput = TransitCaller & {
   sourceHeader?: string;
   /** Plaintext bytes per chunk, for the first call of a plaintext file. */
   chunkSize?: number;
+  /** `migrationBackup`: under the workspace's canvas migration backup key, which only the restore opens. Plaintext chunks only. */
+  purpose?: 'migrationBackup';
   chunks: FileChunk[];
 };
 

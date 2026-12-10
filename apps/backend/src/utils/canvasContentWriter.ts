@@ -152,6 +152,8 @@ async function writeOnce(
   const keyed = row ? isCanvasContentKeyed(row) : false;
 
   const { state, diff, empty } = await replaceBlocksDiff(canvasId, blocks);
+  // no row: a new canvas. A doc with items is another canvas's (a deleted one, or an id reused).
+  if (!row && !empty) throw new Error(`Canvas ${canvasId} has no row but its Y-Sweet doc has items`);
   // only a canvas with no versions gets its key here; versions are re-sealed only in the browser.
   // A retry after a create keeps it: the doc may already hold this key's items. The same key comes back.
   // TODO: non-collaborative canvases move to y-sweet with the DB-to-GCS migration.
