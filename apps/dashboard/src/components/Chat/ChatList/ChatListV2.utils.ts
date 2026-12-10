@@ -8,6 +8,7 @@ import { CombinedMessageItem, shouldShowAvatar } from './ChatListUtils';
 import { MessageMetadata } from '../../ui/MessageBubble/MessageBubble.utils';
 import { MessageType, parseReactionsMd } from '@xyne/shared';
 import { getInitialMessageFromConversation } from '../../../utils/conversationMessageHelpers';
+import { callMessageTitle } from '../../../utils/callMessage';
 import { isPreviewableDocument } from '../../../services/documentThumbnailService';
 
 type CombinedMesseges = {
@@ -221,7 +222,7 @@ export function estimateMessageHeight(
   // ── Call message ──
   // CallBubble renders either an active-call overlay (~30–40 px) or, for ended
   // calls, a flex-col wrapper that conditionally renders:
-  //   • transcript text  (only when metadata.callEndedText is set)
+  //   • AI title line    (only once it differs from metadata.callEndedText)
   //   • CanvasPreview    (only when metadata.detailedSummaryCanvasUrl is set)
   //   • attachments      (only when present)
   // For simple calls with none of the above, the bubble is essentially empty
@@ -232,7 +233,8 @@ export function estimateMessageHeight(
   if (isCallMessage) {
     height += CALL_MSG_HEIGHT;
 
-    const hasCallEndedText = !!metadata?.['callEndedText'] && !!message.content;
+    const hasCallEndedText =
+      callMessageTitle(metadata as Record<string, unknown> | null, message.content) !== null;
     const hasCallCanvas = !!metadata?.['detailedSummaryCanvasUrl'];
     const hasCallAttachments = !!message.hasAttachment;
 

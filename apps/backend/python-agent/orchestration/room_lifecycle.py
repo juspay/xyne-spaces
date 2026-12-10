@@ -3,14 +3,14 @@ LiveKit room lifecycle management
 """
 import asyncio
 import logging
-from typing import Dict, Optional, Union
+from typing import Optional
 
 from livekit import rtc
 from livekit.agents import JobContext
 
 from .participants import ParticipantTracker
 from .cleanup import CleanupManager
-from modules import EarModule, MultiUserTranscriber
+from modules import MultiUserTranscriber
 from domain import CallContext
 from config import get_logger
 
@@ -28,8 +28,6 @@ class RoomLifecycle:
         tracker: ParticipantTracker,
         cleanup_manager: CleanupManager,
         call_context: CallContext,
-        # Support both old EarModule and new MultiUserTranscriber
-        ear_module: Optional[EarModule] = None,
         multi_user_transcriber: Optional[MultiUserTranscriber] = None,
         ai_manager=None,
     ):
@@ -39,13 +37,7 @@ class RoomLifecycle:
         self.call_context = call_context
         self.ai_manager = ai_manager
         self._call_id = call_context.call_id
-        
-        # Support both transcription approaches
-        self.ear_module = ear_module
         self.multi_user_transcriber = multi_user_transcriber
-        
-        # Only used with EarModule (legacy)
-        self.stt_tasks: Dict[str, asyncio.Task] = {}
 
     def register_handlers(self):
         @self.ctx.room.on("participant_connected")
@@ -80,34 +72,13 @@ class RoomLifecycle:
                 logger.info(f"room_empty | trigger_reason=all_participants_left")
                 asyncio.create_task(self.cleanup_manager.run(reason="room_empty"))
 
-        # Only register track_subscribed handler if using legacy EarModule
-        # MultiUserTranscriber handles track subscription internally
-        if self.ear_module is not None:
-            @self.ctx.room.on("track_subscribed")
-            def on_track_subscribed(  # pyright: ignore[reportUnusedFunction]
-                track: rtc.Track,
-                publication: rtc.TrackPublication,
-                participant: rtc.RemoteParticipant,
-            ):
-                if track.kind != rtc.TrackKind.KIND_AUDIO:
-                    return
-
-                if isinstance(track, rtc.RemoteAudioTrack):
-                    task = asyncio.create_task(
-                        self.ear_module.listen(participant, track)
-                    )
-                    self.stt_tasks[participant.sid] = task
-        
+        # MultiUserTranscriber subscribes to tracks itself.
         # MultiUserTranscriber event handlers will be registered in main.py after agent is fully ready
         if self.multi_user_transcriber is not None:
             logger.info(f"room_lifecycle_initialized | initial_participants={len(self.tracker.active_participants)}")
 
-    def get_stt_tasks(self) -> Dict[str, asyncio.Task]:
-        return self.stt_tasks
-    
     async def cleanup(self):
         """Clean up transcription resources."""
         if self.multi_user_transcriber is not None:
             await self.multi_user_transcriber.aclose()
             logger.info(f"transcriber_cleanup_completed")
-        return self.stt_tasks

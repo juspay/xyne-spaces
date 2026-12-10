@@ -8,12 +8,21 @@ import logging
 import queue
 import threading
 import time
-from typing import Optional, Any
+from collections import Counter
+from typing import Any, Dict, Optional, Tuple, Union
 
 import aiofiles
 
 from config import set_call_id, get_logger
-from infra.storage_base import StorageBucket
+from infra.storage_base import ObjectChangedError, StorageBucket
+from transcription.sealed import (
+    CONTENT_TYPE as SEALED_CONTENT_TYPE,
+    SealedTranscriptError,
+    TranscriptKey,
+    legacy_path,
+    parse_jsonl,
+    sealed_path,
+)
 
 logger = get_logger(__name__)
 
@@ -250,6 +259,8 @@ class TranscriptionStorage:
         flush_every_n: int = 5,
         base_load_max_retries: int = 5,
         base_load_backoff_cap_s: float = 5.0,
+        transcript_key: Optional[TranscriptKey] = None,
+        require_sealed: bool = False,
     ):
         """
         Initialize transcription storage.
@@ -261,23 +272,44 @@ class TranscriptionStorage:
             use_buffer: True = buffer for cloud, False = stream to cloud
             flush_every_n: In buffered mode, upload the buffer to GCS every N events
                 (event-count based, not time based). 0 disables incremental flush.
-            base_load_max_retries: On rejoin, how many times to retry reading the prior
-                transcript when the read errors (transient GCS failure) before accepting
-                data loss and overwriting it. A definitive "does not exist" never retries.
+            base_load_max_retries: On rejoin, how many times one flush retries reading the
+                prior transcript when the read errors (transient GCS failure). If it still
+                fails, nothing is written and the next flush tries again: a prior transcript
+                is never overwritten. A definitive "does not exist" never retries.
             base_load_backoff_cap_s: Upper bound on the exponential backoff between
                 base-load retries.
+            transcript_key: The call's transcript key. When set, the only thing written
+                anywhere is the sealed object (transcription.sealed); no plaintext .jsonl,
+                no local file. A plaintext .jsonl left by an earlier session is folded in
+                and deleted.
+            require_sealed: Never store plaintext: without a transcript_key nothing is
+                stored at all.
         """
         self.call_id = call_id
         self.safe_call_id = safe_call_id
         self.bucket = bucket
-        self.use_buffer = use_buffer
-        
-        # Local storage path (fallback only)
-        self.local_path = f"transcriptions/{safe_call_id}.jsonl"
-        
+        self.transcript_key = transcript_key
+        self.require_sealed = require_sealed
+        self.sealed = transcript_key is not None
+        # Sealed objects are rewritten whole on each upload, so sealed storage always buffers.
+        self.use_buffer = use_buffer or self.sealed
+        use_buffer = self.use_buffer
+        # Stats of the last sealed upload (counts only), for transcript-ready.
+        self.last_stats: Optional[dict] = None
+        self._legacy_filename = legacy_path(safe_call_id)
+        self._sealed_filename = sealed_path(safe_call_id)
+        self._delete_legacy = False
+
+        # Local storage path (plaintext fallback, only when not sealed and not required)
+        self.local_path = legacy_path(safe_call_id)
+
         # Cloud storage settings
-        self.storage_filename = f"transcriptions/{safe_call_id}.jsonl" if bucket else None
+        if bucket:
+            self.storage_filename = sealed_path(safe_call_id) if self.sealed else legacy_path(safe_call_id)
+        else:
+            self.storage_filename = None
         self.storage_buffer = [] if use_buffer else None
+        self._dropped_unsealed = 0
 
         # Cloud streamer for production mode (real-time streaming)
         self.cloud_streamer: Optional[CloudStreamer] = None
@@ -308,10 +340,21 @@ class TranscriptionStorage:
         # Prior-session transcript, downloaded once, so repeated full re-uploads append
         # to (rather than overwrite) content written before this session on rejoin.
         self._base_content: Optional[str] = None
+        # Version of the object as this session last read or wrote it (None: it did not
+        # exist). Every upload is conditional on it, so nothing another writer stored is lost.
+        self._version: Optional[str] = None
+        # Why this session's transcript is not being stored, while it isn't (None: it is).
+        # Each is retried on every flush. write_conflict: another session of the call wrote the
+        # object twice in a row while this one re-read and merged (see _upload_current).
+        self.not_stored_reason: Optional[str] = None
         self._base_load_max_retries = max(1, base_load_max_retries)
         self._base_load_backoff_cap_s = base_load_backoff_cap_s
 
-        if use_buffer:
+        if self.sealed:
+            logger.info(f"storage_sealed | mode=buffered, cloud_available={bucket is not None}")
+        elif require_sealed:
+            logger.error("storage_unsealed_refused | reason=no_transcript_key, transcript_stored=false")
+        elif use_buffer:
             logger.info(f"storage_buffering_enabled | mode=buffered, cloud_available=true")
         elif bucket:
             logger.info(f"storage_streaming_enabled | mode=streaming, cloud_available=true")
@@ -329,6 +372,13 @@ class TranscriptionStorage:
         # buffering them where they would never be flushed and would leak memory.
         if self._closed:
             logger.warning(f"transcription_write_after_close | call_id={self.call_id}, dropped=true")
+            return
+
+        # Plaintext is never stored once sealing is required and there is no key.
+        if self.require_sealed and not self.sealed:
+            self._dropped_unsealed += 1
+            if self._dropped_unsealed == 1:
+                logger.error("transcription_unsealed_dropped | reason=no_transcript_key")
             return
 
         # Streaming mode: write directly to cloud via background thread
@@ -354,8 +404,9 @@ class TranscriptionStorage:
                     task.add_done_callback(self._on_flush_task_done)
             return
 
-        # Local storage fallback (only when cloud storage is not configured)
-        if self.bucket is None:
+        # Local storage fallback (only when cloud storage is not configured, and never
+        # for a sealed call: plaintext on the pod's disk is what sealing exists to avoid)
+        if self.bucket is None and not self.sealed:
             try:
                 json_line = json.dumps(event) + "\n"
                 os.makedirs("transcriptions", exist_ok=True)
@@ -404,35 +455,75 @@ class TranscriptionStorage:
                 except Exception as e:
                     logger.error(f"Error uploading transcript: {e}")
 
-    async def _ensure_base_loaded(self):
+    def _set_not_stored(self, reason: Optional[str]) -> None:
+        """Record (and log once per change) whether this session's transcript is being stored."""
+        if reason == self.not_stored_reason:
+            return
+        if reason is None:
+            logger.info(f"transcript_storing_resumed | after={self.not_stored_reason}, file={self.storage_filename}")
+        else:
+            logger.error(
+                f"transcript_not_stored | reason={reason}, file={self.storage_filename}, "
+                f"buffered_entries={len(self.storage_buffer or [])}"
+            )
+        self.not_stored_reason = reason
+
+    async def _ensure_base_loaded(self) -> bool:
         """
-        Download any pre-existing transcript exactly once into self._base_content.
+        Load any pre-existing transcript once into self._base_content, so repeated full-object
+        uploads append to (rather than overwrite) what an earlier session of this call stored.
+        Returns whether it is loaded.
 
-        Re-uploads prepend this base so repeated full-object writes append to (rather
-        than overwrite) content from a prior session when rejoining a call.
-
-        Fail-closed on read errors: a transient GCS failure (can't connect / read error
-        on an object that DOES exist) is not "empty" — treating it as empty would make the
-        next full-object PUT overwrite and destroy the earlier session's transcript. So a
-        failed read is retried up to self._base_load_max_retries times with exponential
-        backoff. Only a definitive "object does not exist" starts fresh immediately; only
-        after all retries are exhausted do we accept the data loss and overwrite.
+        A prior transcript is never overwritten. A read that errors (transient failure on an
+        object that may exist) is retried with backoff; if it keeps failing, or a sealed object
+        does not open, nothing is uploaded, this session's entries stay buffered, and the next
+        flush tries again. Only a definitive "does not exist" starts fresh.
         """
         if self._base_content is not None:
-            return
+            return True
 
         last_error: Optional[Exception] = None
         for attempt in range(1, self._base_load_max_retries + 1):
             try:
-                exists = await asyncio.to_thread(self.bucket.blob_exists, self.storage_filename)
-                if not exists:
+                if not self.sealed and await asyncio.to_thread(self.bucket.read_object, self._sealed_filename) is not None:
+                    # An earlier session sealed this call's transcript and this one has no key (the
+                    # flag was turned off meanwhile): a plaintext object beside it would be ignored
+                    # by the backend and would put the text in storage. Store nothing; reported.
+                    logger.error(
+                        f"[STORAGE:APPEND] sealed_transcript_exists_without_key | file={self._sealed_filename}, "
+                        f"action=not_writing_plaintext"
+                    )
+                    self._set_not_stored("sealed_exists_no_key")
+                    return False
+                existing = await asyncio.to_thread(self.bucket.read_object, self.storage_filename)
+                if existing is None and self.sealed:
+                    # A plaintext transcript from a session before sealing: fold it in, then
+                    # delete it once the sealed object holding it is written.
+                    legacy = await asyncio.to_thread(self.bucket.read_object, self._legacy_filename)
+                    if legacy is not None:
+                        base = legacy.data.decode("utf-8")
+                        if base and not base.endswith("\n"):
+                            base += "\n"
+                        logger.info(f"[STORAGE:APPEND] Folding in plaintext transcript | size={len(base)} bytes")
+                        self._base_content = base
+                        self._version = None
+                        self._delete_legacy = True
+                        self._set_not_stored(None)
+                        return True
+                if existing is None:
                     # Definitive: nothing to append to. Safe to start fresh.
                     logger.info(f"[STORAGE:APPEND] No existing transcript found, starting fresh")
                     self._base_content = ""
-                    return
+                    self._version = None
+                    self._set_not_stored(None)
+                    return True
 
-                raw = await asyncio.to_thread(self.bucket.download_as_bytes, self.storage_filename)
-                base = raw.decode("utf-8")
+                if self.sealed:
+                    # Same call, same key: the agent reopens what it sealed in an earlier session.
+                    entries = self.transcript_key.open_transcript(existing.data, self.call_id)
+                    base = "".join(json.dumps(e) + "\n" for e in entries)
+                else:
+                    base = existing.data.decode("utf-8")
                 if base and not base.endswith("\n"):
                     base += "\n"
                 line_count = len(base.strip().split("\n")) if base.strip() else 0
@@ -441,7 +532,15 @@ class TranscriptionStorage:
                     f"size={len(base)} bytes | attempt={attempt}/{self._base_load_max_retries}"
                 )
                 self._base_content = base
-                return
+                self._version = existing.version
+                self._set_not_stored(None)
+                return True
+            except SealedTranscriptError as e:
+                # Another key, call or format, or tampered: never written over. Retried on the
+                # next flush like any unreadable base, and reported meanwhile.
+                logger.error(f"[STORAGE:APPEND] base_unreadable | file={self.storage_filename}, reason={e}")
+                self._set_not_stored("base_unreadable")
+                return False
             except Exception as e:
                 # The object may well exist — we just couldn't read it. Retry rather than
                 # risk overwriting a prior session's transcript with an empty base.
@@ -450,23 +549,21 @@ class TranscriptionStorage:
                     backoff = min(2 ** (attempt - 1), self._base_load_backoff_cap_s)
                     logger.warning(
                         f"[STORAGE:APPEND] base_load_failed | attempt={attempt}/{self._base_load_max_retries}, "
-                        f"retry_in={backoff}s, error={e}"
+                        f"retry_in={backoff}s, error={type(e).__name__}"
                     )
                     await asyncio.sleep(backoff)
 
-        # All retries exhausted while the object may still exist. We cannot preserve what
-        # we cannot read, so — as an explicit, last-resort trade-off — accept the data loss
-        # and start fresh. This session's subsequent full-object PUT will overwrite the
-        # unreadable prior content.
         logger.error(
-            f"[STORAGE:APPEND] base_load_giving_up | retries={self._base_load_max_retries}, "
-            f"accepting_data_loss=true, last_error={last_error}"
+            f"[STORAGE:APPEND] base_load_deferred | retries={self._base_load_max_retries}, "
+            f"action=retry_next_flush, last_error={type(last_error).__name__}"
         )
-        self._base_content = ""
+        self._set_not_stored("base_load_failed")
+        return False
 
     async def _upload_current(self, stage: str):
         """
-        Atomically upload base + the entire current buffer as one complete GCS object.
+        Atomically upload base + the entire current buffer as one complete object, only if the
+        object is still the version this session last read or wrote.
 
         Uses upload_from_string (a single, atomic object PUT) — never an open resumable
         stream — so the object is always fully finalized and readable; a crash simply
@@ -474,26 +571,106 @@ class TranscriptionStorage:
         """
         if self.bucket is None or self.storage_filename is None:
             return
+        # Another session of this call may write the object between our read and our write (a
+        # rejoin overlapping the old session's cleanup). Then re-read it, keep what it holds,
+        # append this session's entries it doesn't have yet, and write once more.
+        for attempt in (1, 2):
+            written = await self._upload_once(stage)
+            if written is True and self.not_stored_reason == "write_conflict":
+                self._set_not_stored(None)
+            if written is not False:
+                return
+            if attempt == 1:
+                logger.warning(f"transcript_write_conflict | file={self.storage_filename}, action=reread_and_merge")
+                self._base_content = None
+                if not await self._ensure_base_loaded():
+                    return
+                self._drop_entries_already_in_base()
+        logger.error(f"transcript_write_conflict | file={self.storage_filename}, action=retry_next_flush")
+        self._set_not_stored("write_conflict")
 
-        await self._ensure_base_loaded()
+    def _drop_entries_already_in_base(self) -> None:
+        """After a re-read: the other session may have folded in entries this one stored before
+        (it read our earlier version), so drop those from the buffer rather than store them twice."""
+        if not self.storage_buffer or not self._base_content:
+            return
+        in_base = Counter(line + "\n" for line in self._base_content.splitlines() if line)
+        kept = []
+        for line in self.storage_buffer:
+            if in_base[line] > 0:
+                in_base[line] -= 1
+            else:
+                kept.append(line)
+        dropped = len(self.storage_buffer) - len(kept)
+        if dropped:
+            # In place: write() keeps appending to this same list.
+            self.storage_buffer[:] = kept
+            logger.info(f"[STORAGE:APPEND] merged_after_conflict | already_stored={dropped}, kept={len(kept)}")
+
+    async def _upload_once(self, stage: str) -> Optional[bool]:
+        """One conditional upload of base + buffer. False only on a write conflict; None when
+        there was nothing to do or the base could not be loaded; True once written."""
+        if not await self._ensure_base_loaded():
+            return None
 
         # Snapshot on the event loop before handing the string to the worker thread,
         # so concurrent appends to the buffer can't be observed half-written.
         content = (self._base_content or "") + "".join(self.storage_buffer or [])
         if not content:
-            return
+            return None
 
-        await asyncio.to_thread(
-            self.bucket.upload_from_string,
-            self.storage_filename,
-            content,
-            "application/x-ndjson",
-        )
+        if self.sealed:
+            # Parsing, formatting and AES-GCM over the whole transcript grow with the call: off
+            # the event loop, so audio handling never waits on them.
+            container, stats = await asyncio.to_thread(self._seal, content)
+            if not await self._put(container, SEALED_CONTENT_TYPE, self.transcript_key.object_metadata(stats)):
+                return False
+            self.last_stats = stats
+            self._has_uploaded = True
+            if self._delete_legacy:
+                try:
+                    await asyncio.to_thread(self.bucket.delete_blob, self._legacy_filename)
+                    self._delete_legacy = False
+                    logger.info("legacy_plaintext_transcript_deleted")
+                except Exception:
+                    logger.error("legacy_plaintext_transcript_delete_failed", exc_info=True)
+            logger.info(
+                f"transcript_uploaded | stage={stage}, sealed=true, file={self.storage_filename}, "
+                f"entries={stats['entryCount']}"
+            )
+            logger.info(
+                f"e2ee: agent_sealed_upload | stage={stage}, entries={stats['entryCount']}, "
+                f"bytes={len(container)}, plaintext_written=false"
+            )
+            return True
+
+        if not await self._put(content, "application/x-ndjson"):
+            return False
         self._has_uploaded = True
         logger.info(
             f"transcript_uploaded | stage={stage}, file={self.storage_filename}, "
             f"buffered_entries={len(self.storage_buffer or [])}"
         )
+        return True
+
+    def _seal(self, content: str) -> Tuple[bytes, Dict[str, Any]]:
+        return self.transcript_key.seal_transcript(parse_jsonl(content), self.call_id)
+
+    async def _put(self, content: Union[str, bytes], content_type: str, metadata: Optional[Dict[str, str]] = None) -> bool:
+        """Write the object if it is still the version last seen; False (and stop writing) if
+        another session of this call changed it meanwhile."""
+        try:
+            self._version = await asyncio.to_thread(
+                self.bucket.upload_from_string,
+                self.storage_filename,
+                content,
+                content_type,
+                self._version,
+                metadata,
+            )
+            return True
+        except ObjectChangedError:
+            return False
 
     def _on_flush_task_done(self, task: "asyncio.Task") -> None:
         """Done-callback for background incremental-flush tasks.

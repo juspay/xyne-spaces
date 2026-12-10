@@ -177,7 +177,7 @@ class AISessionManager:
                             "role": "assistant",
                         }
                     )
-                    logger.debug(f"ai_response_sent_to_redis | text_preview={ai_text[:50]}")
+                    logger.debug(f"ai_response_sent_to_redis | text_length={len(ai_text)}")
 
                 if self._transcription_emitter:
                     await self._transcription_emitter(
@@ -190,7 +190,7 @@ class AISessionManager:
                             "source": "ai",
                         },
                     )
-                    logger.debug(f"ai_response_sent_to_transcription | text_preview={ai_text[:50]}")
+                    logger.debug(f"ai_response_sent_to_transcription | text_length={len(ai_text)}")
 
             asyncio.create_task(handle_item())
 
@@ -277,7 +277,7 @@ class AISessionManager:
             return
 
         try:
-            logger.info(f"ai_response_reply_started | user_input_preview={transcript_with_speaker[:50]}")
+            logger.info(f"ai_response_reply_started | user_input_length={len(transcript_with_speaker)}")
             self.agent_session.generate_reply(user_input=transcript_with_speaker)
         except Exception as e:
             logger.error(f"ai_reply_generation_failed | error={str(e)[:100]}", exc_info=True)

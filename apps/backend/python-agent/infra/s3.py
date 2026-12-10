@@ -8,7 +8,7 @@ from typing import Optional
 import boto3
 from botocore.config import Config as BotoConfig
 from config import get_logger
-from .storage_base import StorageBucket, BlobWriter
+from .storage_base import ANY_VERSION, BlobWriter, ObjectChangedError, StorageBucket, VersionedObject
 
 logger = get_logger(__name__)
 
@@ -120,13 +120,36 @@ class S3StorageBucket(StorageBucket):
         response = self._s3.get_object(Bucket=self._bucket_name, Key=filename)
         return response['Body'].read()
 
-    def upload_from_string(self, filename: str, content: str, content_type: str) -> None:
-        self._s3.put_object(
-            Bucket=self._bucket_name,
-            Key=filename,
-            Body=content.encode('utf-8'),
-            ContentType=content_type,
-        )
+    def read_object(self, filename: str) -> Optional[VersionedObject]:
+        try:
+            response = self._s3.get_object(Bucket=self._bucket_name, Key=filename)
+        except self._s3.exceptions.NoSuchKey:
+            return None
+        return VersionedObject(data=response['Body'].read(), version=response['ETag'])
+
+    def upload_from_string(self, filename: str, content, content_type: str, if_version=ANY_VERSION, metadata=None) -> Optional[str]:
+        condition = {}
+        if if_version is not ANY_VERSION:
+            # S3 conditional writes: replace only the ETag last seen, or create only if absent.
+            condition = {'IfMatch': if_version} if if_version is not None else {'IfNoneMatch': '*'}
+        try:
+            response = self._s3.put_object(
+                Bucket=self._bucket_name,
+                Key=filename,
+                Body=content.encode('utf-8') if isinstance(content, str) else content,
+                ContentType=content_type,
+                **({'Metadata': dict(metadata)} if metadata else {}),
+                **condition,
+            )
+        except self._s3.exceptions.ClientError as e:
+            if e.response.get('Error', {}).get('Code') in ('PreconditionFailed', 'ConditionalRequestConflict'):
+                raise ObjectChangedError(filename) from None
+            raise
+        return response.get('ETag')
+
+    def delete_blob(self, filename: str) -> None:
+        # S3 DeleteObject succeeds for a missing key.
+        self._s3.delete_object(Bucket=self._bucket_name, Key=filename)
 
     def open_writer(self, filename: str, content_type: str) -> BlobWriter:
         return S3BlobWriter(self._s3, self._bucket_name, filename, content_type)
