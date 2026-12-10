@@ -7,7 +7,7 @@ import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, HttpError 
 import { requireClawAdmin, getRequesterId, getOrgId, isClawAdmin, isOrgAdmin, hasSearchEvalAccess , requireRequester} from "../middleware/agent-acl.js";
 import { windowFromDays } from "../lib/time-window.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { reviewLlmEndpoint } from "../lib/llm-endpoints.js";
+import { LlmCustomEndpointsOffError, orgLlmEndpointPolicy, reviewLlmEndpoint, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
 import { userRoleRepository, userRepository, auditLogRepository, agentRunRepository, agentRepository, sharedProviderCredentialRepository, agentProviderCredentialsRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
 import { encryptionTransferToken } from "../lib/encryption-scope-token.js";
@@ -191,9 +191,26 @@ router.get("/llm-endpoints", asyncHandler(async (req: Request, res: Response) =>
   ok(res, rows);
 }));
 
+// The org's policy: the deployment's ceiling (CLAW_CUSTOM_LLM_ENDPOINTS, CLAW_ALLOWED_LLM_PROVIDERS)
+// and the org's own switch, which can only tighten it.
+router.get("/llm-endpoints/policy", asyncHandler(async (req: Request, res: Response) => {
+  const { orgId } = await requireOrgAdminOrg(req);
+  ok(res, await orgLlmEndpointPolicy(orgId));
+}));
+
+router.put("/llm-endpoints/policy", asyncHandler(async (req: Request, res: Response) => {
+  const { userId, orgId } = await requireOrgAdminOrg(req);
+  const { customEndpoints } = (req.body ?? {}) as { customEndpoints?: unknown };
+  if (typeof customEndpoints !== "boolean") throw badRequest("customEndpoints must be a boolean");
+  ok(res, await setOrgCustomLlmEndpoints(orgId, customEndpoints, userId));
+}));
+
 router.post("/llm-endpoints/:id/approve", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { userId, orgId } = await requireOrgAdminOrg(req);
-  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, true, userId);
+  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, true, userId).catch((err: unknown) => {
+    if (err instanceof LlmCustomEndpointsOffError) throw badRequest(err.message);
+    throw err;
+  });
   if (!reviewed) throw notFound("LLM endpoint request not found");
   ok(res, reviewed);
 }));

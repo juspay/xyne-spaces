@@ -271,6 +271,9 @@ model Organization {
   /// the deployment default (CONFIG.dailyBriefAgentSlug / env, default "ask-ai").
   /// Changed at runtime via the daily-brief settings API (org-admin only).
   dailyBriefAgentSlug String?
+  /// Whether the org's admins may approve custom LLM endpoints (lib/llm-endpoints.ts). Only
+  /// tightens the deployment's CLAW_CUSTOM_LLM_ENDPOINTS: true does nothing where that is off.
+  customLlmEndpoints  Boolean   @default(false)
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
@@ -1871,6 +1874,8 @@ enum AgentAuditEvent {
   LLM_ENDPOINT_REQUESTED
   LLM_ENDPOINT_APPROVED
   LLM_ENDPOINT_REJECTED
+  LLM_CUSTOM_ENDPOINTS_ON
+  LLM_CUSTOM_ENDPOINTS_OFF
   SUBAGENT_MCP_UPDATED
   SUBAGENT_MCP_DELETED
   // Org-level design systems. Added by migration
