@@ -1,0 +1,26 @@
+{
+  "name": "meet-bot",
+  "license": "Apache-2.0",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Xyne Automatic notetaker bot: signs its Google account in with SSO and joins meetings in Chrome",
+  "type": "module",
+  "scripts": {
+    "sso:setup": "tsx src/ssoSetup.ts",
+    "sso:check": "tsx src/ssoCheck.ts",
+    "join": "tsx src/join.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "0.8.15",
+    "playwright": "1.63.0",
+    "tsx": "4.23.1",
+    "xml-crypto": "6.3.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}
