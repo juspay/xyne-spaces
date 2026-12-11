@@ -54,9 +54,17 @@ function isWebUrl(src: string): boolean {
 }
 
 /** A remote image, not loaded: a link to it the reader can open (plain text if it isn't http(s)). */
-export function RemoteImageLink({ src, alt }: { src: string; alt?: string | undefined }): ReactElement {
+export function RemoteImageLink({
+  src,
+  alt,
+}: {
+  src: string;
+  alt?: string | undefined;
+}): ReactElement {
   if (!isWebUrl(src)) {
-    return <span className='text-muted-foreground'>{alt ? `Image: ${alt}` : 'Image'} (not shown)</span>;
+    return (
+      <span className='text-muted-foreground'>{alt ? `Image: ${alt}` : 'Image'} (not shown)</span>
+    );
   }
   return (
     <a
@@ -73,7 +81,12 @@ export function RemoteImageLink({ src, alt }: { src: string; alt?: string | unde
 }
 
 /** react-markdown's `img`: our own images render, remote ones become a link. */
-export function AnswerImage({ node: _node, src, alt, ...rest }: ImgHTMLAttributes<HTMLImageElement> & { node?: unknown }): ReactElement {
+export function AnswerImage({
+  node: _node,
+  src,
+  alt,
+  ...rest
+}: ImgHTMLAttributes<HTMLImageElement> & { node?: unknown }): ReactElement {
   const source = typeof src === 'string' ? src : undefined;
   if (!isOwnImageSrc(source)) return <RemoteImageLink src={source ?? ''} alt={alt} />;
   return <img src={source} alt={alt ?? ''} loading='lazy' {...rest} />;
