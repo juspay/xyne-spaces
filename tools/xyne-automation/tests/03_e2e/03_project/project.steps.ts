@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { Step } from 'gauge-ts';
 import { config } from '@/config';
 import {
@@ -75,7 +76,13 @@ export default class ProjectSteps {
     // session cookie lands in this browser context, same as the UI flow.
     const response = await page.request.post(
       `${config.dashboard.baseUrl}/api/test/auth/login?${params.toString()}`,
-      { data: {}, timeout: 60000 }
+      {
+        data: {},
+        timeout: 60000,
+        headers: {
+          'x-device-id': randomUUID(),
+        },
+      }
     );
     assert.equal(
       response.ok(),
