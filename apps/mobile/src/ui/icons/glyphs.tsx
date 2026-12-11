@@ -311,3 +311,15 @@ export function CanvasGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactEl
     </Line>
   );
 }
+
+/** Sliders, for filters. */
+export function FiltersGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M3 12h8m3-7h7m-9 14h9M3 5h7m0 0V3m0 2v2M3 19h5m0 0v-2m0 2v2m7-9h6m-6 0v-2m0 2v2'
+      />
+    </Line>
+  );
+}

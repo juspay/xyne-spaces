@@ -6,6 +6,7 @@ export {
   CanvasGlyph,
   CopyGlyph,
   FileGlyph,
+  FiltersGlyph,
   HashGlyph,
   LayersUpGlyph,
   LinkGlyph,
