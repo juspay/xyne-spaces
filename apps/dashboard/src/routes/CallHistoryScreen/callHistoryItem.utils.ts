@@ -529,6 +529,8 @@ export function hasCallEnded(call: Call): call is Call & { endedAt: NonNullable<
 }
 
 export function canJoinCall(call: Call): boolean {
+  // Xyne Automatic is the one in a Meet sent to by link; the call holds its notes.
+  if (call.callOrigin === CallOrigin.MEET_LINK) return false;
   return (
     call.status === CallStatus.SCHEDULED ||
     call.status === CallStatus.ACTIVE ||

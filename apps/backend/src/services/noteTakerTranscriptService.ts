@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { CallOrigin } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
 import { noteTakerCallRepository } from '@/database/repositories/noteTakerCallRepository';
@@ -163,6 +164,14 @@ class NoteTakerTranscriptService {
           current_entry_count: entries.length,
           stored_entry_count: storedEntryCount,
         });
+        return;
+      }
+
+      // The Meet bot's carrier: its transcript belongs to the attendees' own calendar calls.
+      // Imported here: meetBotService runs this pipeline on those calls itself.
+      if (call.callOrigin === CallOrigin.MEET_BOT) {
+        const { meetBotService } = await import('@/services/meetBotService');
+        await meetBotService.deliverTranscript(call, entries);
         return;
       }
 

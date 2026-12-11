@@ -38,7 +38,7 @@ export { createBoard } from '@/api/boards/boards.controller';
 export { getBot, listBots } from '@/api/bots/bots.controller';
 export { cacConfig } from '@/api/cac-config/cac-config.controller';
 export { googleCallback, init, microsoftCallback } from '@/api/calendar/oauth/oauth.controller';
-export { calendarProvider, meetTranscripts, setMeetTranscripts, syncGoogle, syncMicrosoft } from '@/api/calendar/sync/sync.controller';
+export { calendarProvider, meetBot, meetTranscripts, sendMeetBot, sendMeetBotToLink, setMeetTranscripts, stopMeetBot, syncGoogle, syncMicrosoft } from '@/api/calendar/sync/sync.controller';
 export { disconnect, watchGoogle, watchMicrosoft, watchStatus } from '@/api/calendar/watch/watch.controller';
 
 export { canLinkBoards, channelMembers, checkDuplicate, connectedEmail, emailAlias, memberCounts, publishTargets, searchForMentions, shareAgentStatus, vespaParticipants } from '@/api/channels/channels.controller';
@@ -208,6 +208,7 @@ export { declineCall, deleteCallRecording, endCallForAll, getCallChatHistory, ge
 export { cancelScheduledCall, updateScheduledCall } from '@/api/calls/call/scheduled.controller';
 export { removeCallParticipant, setHostControls, setTranscriptDisposition, setTranscriptionState } from '@/api/calls/call/host-controls.controller';
 export { meetCallback } from '@/api/meet/meet.controller';
+export { meetBotLivekit, meetBotStatus } from '@/api/meet-bot/meetBot.controller';
 export { addCanvasLabels, canvasLabels, canvasLabelSuggestions, canvasMentions, createCanvas, removeCanvasLabels, uploadCanvasAttachment } from '@/api/canvas/canvas.controller';
 export { canvasMarkdownRead, canvasMarkdownUpdate } from '@/controllers/canvasController';
 export { listDeskMetricsDesks } from '@/api/desk-metrics/desk-metrics.controller';

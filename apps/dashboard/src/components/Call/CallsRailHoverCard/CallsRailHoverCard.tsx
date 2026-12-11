@@ -18,6 +18,7 @@ import { HoverCard } from '../../ui/HoverCard';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import Avatar from '../../ui/Avatar/Avatar';
 import Button from '../../ui/Button';
+import { isMeetNotetakerCall } from '../../../utils/meetNotetaker';
 import { cn } from '../../../utils/classNames';
 
 const MAX_AVATARS = 3;
@@ -44,9 +45,13 @@ export const useRailActiveCalls = (): ActiveCallWithRelations[] => {
     if (currentCall) return [currentCall];
     if (isInCall) return [];
 
-    return activeCalls
-      .filter(call => getUserCallAccessLevel(call.participants, user?.id) === 'canJoin')
-      .slice(0, MAX_JOINABLE_CALLS);
+    return (
+      activeCalls
+        // Xyne Automatic takes notes in a Meet sent to by link: nothing to join here.
+        .filter(call => !isMeetNotetakerCall(call))
+        .filter(call => getUserCallAccessLevel(call.participants, user?.id) === 'canJoin')
+        .slice(0, MAX_JOINABLE_CALLS)
+    );
   }, [activeCalls, currentCallId, isInCall, user?.id]);
 };
 

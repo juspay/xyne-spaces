@@ -1,4 +1,4 @@
-import { AuthProvider } from '@xyne/shared';
+import { AuthProvider, CallOrigin } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { USER_PREFERENCE_NOTIFICATION_DEFAULTS } from '@/constants/userPreferenceDefaults';
@@ -9,6 +9,7 @@ import { ContractError, controller } from '@/framework/api';
 import { pubSubWatchService } from '@/pubsub';
 import { enqueueGoogleCalendarManualSync } from '@/queues/googleCalendarSyncQueue';
 import { enqueueMicrosoftCalendarManualSync } from '@/queues/microsoftCalendarSyncQueue';
+import { MeetBotError, meetBotService } from '@/services/meetBotService';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 
@@ -157,9 +158,11 @@ export const meetTranscripts = controller(api.calendar.sync.meetTranscripts, asy
     ]);
     return {
       success: true as const,
-      available: config.meetTranscripts.enabled,
+      available: config.meetBot.enabled || config.meetTranscripts.enabled,
       enabled: preference?.meetTranscripts === true,
       calendarConnected,
+      // With the Meet bot on, it is the source: the Meet REST API flow doesn't run.
+      source: config.meetBot.enabled ? ('bot' as const) : ('meet_api' as const),
     };
   } catch (err) {
     logger.error('[CALENDAR_SYNC][ROUTE] Failed to read Meet transcripts setting:', err);
@@ -190,4 +193,83 @@ export const setMeetTranscripts = controller(api.calendar.sync.setMeetTranscript
     logger.error('[CALENDAR_SYNC][ROUTE] Failed to save Meet transcripts setting:', err);
     throw new ContractError(500, { success: false, error: 'Failed to save the setting' });
   }
+});
+
+// ─── Xyne Automatic, the Meet bot, in one of the caller's meetings (services/meetBotService.ts) ───
+
+/**
+ * The caller's own synced Google Calendar copy of a meeting, or their own Call for a Meet
+ * they sent the bot to by link. Only someone with the event on their calendar (organizer
+ * or attendee), or who sent the bot there, may see, send or stop it.
+ */
+async function ownCalendarMeeting(
+  user: AuthenticatedUser | undefined,
+  callId: string,
+  // Sending again is from the calendar only: a link Call ends with its session, and a new
+  // paste makes a new one.
+  origins: CallOrigin[] = [CallOrigin.GOOGLE_CALENDAR, CallOrigin.MEET_LINK],
+) {
+  if (!user) throw new ContractError(401, { success: false, error: 'Unauthorized' });
+  const call = await db.call.findFirst({
+    where: { id: callId, createdByUserId: user.id, callOrigin: { in: origins } },
+    select: {
+      id: true,
+      externalId: true,
+      workspaceId: true,
+      createdByUserId: true,
+      title: true,
+      roomLink: true,
+      startsAt: true,
+      endsAt: true,
+      status: true,
+      metadata: true,
+    },
+  });
+  if (!call) throw new ContractError(404, { success: false, error: 'not_found', message: 'Meeting not found' });
+  return { user, call };
+}
+
+/** MeetBotError as the API's answer; anything else is a 500. */
+async function meetBotAnswer<T>(action: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof MeetBotError) {
+      throw new ContractError(error.status, { success: false, error: error.code, message: error.message });
+    }
+    logger.error(`[CALENDAR_SYNC][ROUTE] meet_bot_${action}_failed`, { error });
+    throw new ContractError(500, { success: false, error: 'Something went wrong with Xyne Automatic' });
+  }
+}
+
+/** GET /calendar/sync/calls/:callId/meet-bot: the bot in that meeting, if it was sent. */
+export const meetBot = controller(api.calendar.sync.meetBot, async ({ params, user }) => {
+  const { call } = await ownCalendarMeeting(user, params.callId);
+  return meetBotAnswer('state', async () => ({
+    success: true as const,
+    available: meetBotService.enabled,
+    bot: meetBotService.enabled ? await meetBotService.stateFor(call) : null,
+  }));
+});
+
+/** POST /calendar/sync/calls/:callId/meet-bot: sends the bot into that meeting now. */
+export const sendMeetBot = controller(api.calendar.sync.sendMeetBot, async ({ params, user }) => {
+  const { user: caller, call } = await ownCalendarMeeting(user, params.callId, [CallOrigin.GOOGLE_CALENDAR]);
+  return meetBotAnswer('send', async () => ({ success: true as const, bot: await meetBotService.sendFor(caller.id, call) }));
+});
+
+/** DELETE /calendar/sync/calls/:callId/meet-bot: asks the bot to leave that meeting. */
+export const stopMeetBot = controller(api.calendar.sync.stopMeetBot, async ({ params, user }) => {
+  const { user: caller, call } = await ownCalendarMeeting(user, params.callId);
+  return meetBotAnswer('stop', async () => ({ success: true as const, bot: await meetBotService.stopFor(caller.id, call) }));
+});
+
+/** POST /calendar/sync/meet-bot/link: sends the bot into a Google Meet by its link. */
+export const sendMeetBotToLink = controller(api.calendar.sync.sendMeetBotToLink, async ({ body, user }) => {
+  if (!user?.workspaceId) throw new ContractError(401, { success: false, error: 'Unauthorized' });
+  const caller = { id: user.id, workspaceId: user.workspaceId };
+  return meetBotAnswer('send_link', async () => ({
+    success: true as const,
+    ...(await meetBotService.sendToLink(caller, body.meetingUrl)),
+  }));
 });

@@ -5,12 +5,19 @@ import { LinkChainSlant, ThreeDotsMenuHorizontal, CheckTickDouble } from '@xyne/
 import { Pencil, Trash2 } from 'lucide-react';
 import { CallStatus, InvitationResponse, type User } from '@xyne/shared';
 import { toast } from 'sonner';
+import { useNavigate } from 'react-router-dom';
 import { roomActor } from '../../../machines/roomMachine';
 import { xyneCalendarActor } from '../../../machines/xyneCalendarMachine';
 import { cn } from '../../../utils/classNames';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { buildCallInviteText } from '../../../utils/callControls';
 import { dateToIso } from '../../../utils/dateUtils';
+import {
+  isMeetNotetakerCall,
+  meetNotetakerFallbackTitle,
+  meetNotetakerStatusText,
+} from '../../../utils/meetNotetaker';
+import { GoogleMeetTag } from '../../../components/Call/GoogleMeetTag';
 import {
   buildParticipantSummary,
   getParticipantDisplayData,
@@ -69,6 +76,10 @@ export function UpcomingCallRowV2({
 
   const isActive = isCallActive(call);
   const isEnded = call.status === CallStatus.ENDED;
+  // A Meet sent Xyne Automatic by link: the bot is the one in the meeting, so the row shows
+  // its progress and opens the notes; there is nothing to join or share here.
+  const isNotetaker = isMeetNotetakerCall(call);
+  const navigate = useNavigate();
 
   const previewParticipantUsers = getPreviewParticipantUsers(
     call.participantPreviewUserIds,
@@ -101,13 +112,18 @@ export function UpcomingCallRowV2({
     participantDisplayNames,
     otherParticipantCount,
   );
-  const title = call.title || participantSummary;
+  // A notetaker call has no title until its AI title arrives: show "Google Meet (<code>)".
+  const title = call.title || meetNotetakerFallbackTitle(call) || participantSummary;
   const startedAtOrScheduled = call.startsAt || call.startedAt;
   const startTime = startedAtOrScheduled ? format(new Date(startedAtOrScheduled), 'h:mm a') : '';
 
   const [isCopied, setIsCopied] = useState(false);
 
   const handleOpenCallDetail = (): void => {
+    if (isNotetaker) {
+      void navigate(`/calls/${call.externalId}/detail`, { state: { call } });
+      return;
+    }
     xyneCalendarActor.send({
       type: 'OPEN',
       ...(startedAtOrScheduled ? { date: dateToIso(new Date(startedAtOrScheduled)) } : {}),
@@ -156,6 +172,7 @@ export function UpcomingCallRowV2({
       <div className='min-w-0 flex-1'>
         <div className='flex items-center gap-2'>
           <p className='truncate text-sm font-semibold tracking-tight text-foreground'>{title}</p>
+          {isNotetaker && <GoogleMeetTag />}
           {isActive && (
             <span className='inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/50 bg-primary/10 py-px pl-1 pr-1.5 text-[10px] font-bold text-status-failure uppercase'>
               <span className='size-1 shrink-0 animate-live-pulse rounded-full bg-status-failure' />
@@ -164,31 +181,39 @@ export function UpcomingCallRowV2({
           )}
         </div>
         <p className='mt-0.5 truncate text-xs text-muted-foreground'>
-          {participants}
-          {channelName && ` · #${channelName}`}
+          {isNotetaker ? (
+            meetNotetakerStatusText(call)
+          ) : (
+            <>
+              {participants}
+              {channelName && ` · #${channelName}`}
+            </>
+          )}
         </p>
       </div>
       <div className='flex shrink-0 items-center gap-1'>
-        <button
-          type='button'
-          onClick={handleCopyLink}
-          data-track-category='CALLS'
-          data-track-name='COPY_UPCOMING_CALL_LINK'
-          aria-label='Copy call link'
-          className={cn(
-            'flex size-8 items-center justify-center rounded-lg border transition-colors',
-            isCopied
-              ? 'text-status-success'
-              : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
-          )}
-        >
-          {isCopied ? (
-            <CheckTickDouble className='size-4' />
-          ) : (
-            <LinkChainSlant className='size-4' />
-          )}
-        </button>
-        {!isEnded && isUserInvited && (
+        {!isNotetaker && (
+          <button
+            type='button'
+            onClick={handleCopyLink}
+            data-track-category='CALLS'
+            data-track-name='COPY_UPCOMING_CALL_LINK'
+            aria-label='Copy call link'
+            className={cn(
+              'flex size-8 items-center justify-center rounded-lg border transition-colors',
+              isCopied
+                ? 'text-status-success'
+                : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
+            )}
+          >
+            {isCopied ? (
+              <CheckTickDouble className='size-4' />
+            ) : (
+              <LinkChainSlant className='size-4' />
+            )}
+          </button>
+        )}
+        {!isEnded && isUserInvited && !isNotetaker && (
           <Button
             onClick={e => {
               e.stopPropagation();

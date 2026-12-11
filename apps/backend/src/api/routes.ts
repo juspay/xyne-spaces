@@ -391,6 +391,9 @@ import {
   markAllRead,
   markRead,
   me,
+  meetBot,
+  meetBotLivekit,
+  meetBotStatus,
   meetCallback,
   meetTranscripts,
   memberCounts,
@@ -563,7 +566,10 @@ import {
   setHostControls,
   setInstalledPermissions,
   setManualTags,
+  sendMeetBot,
+  sendMeetBotToLink,
   setMeetTranscripts,
+  stopMeetBot,
   setMeta,
   setSkillEnabled,
   setSlackTriggerMode,
@@ -1247,6 +1253,10 @@ export const routes = implement(api, {
       microsoft: syncMicrosoft,
       meetTranscripts,
       setMeetTranscripts,
+      meetBot,
+      sendMeetBot,
+      stopMeetBot,
+      sendMeetBotToLink,
     },
     watch: {
       status: watchStatus,
@@ -1897,6 +1907,10 @@ export const routes = implement(api, {
   },
   meet: {
     callback: meetCallback,
+  },
+  meetBot: {
+    status: meetBotStatus,
+    livekit: meetBotLivekit,
   },
   conversations: {
     claw: {
