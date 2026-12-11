@@ -19,6 +19,7 @@ const LIST_SCAN_LIMIT = 2000;
 const DEFAULT_MAX_CLAIMS = 200;
 const DEFAULT_BUDGET_MS = 20_000;
 const ENQUEUE_RETRY_EVERY_MS = 60_000;
+const INLINE_DRAIN_BUDGET_MS = 3_000;
 const GROUPS_KEY = 'autoassign:groups';
 const DROP_CONTEXT_SCRIPT = "if redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end return redis.call('HDEL', KEYS[2], ARGV[1])";
 
@@ -154,6 +155,17 @@ export async function queueTicketForAutoAssign(params: QueueTicketParams): Promi
       retryTimer.unref();
     }
   }
+}
+
+export async function queueTicketAndAssignNow(params: QueueTicketParams): Promise<string | null> {
+  await queueTicketForAutoAssign(params);
+  try {
+    await drainGroup(params.userGroupId, { budgetMs: INLINE_DRAIN_BUDGET_MS });
+  } catch (error) {
+    logger.error(`${TAG} Inline drain failed for group ${params.userGroupId}; ticket ${params.ticketId} stays queued`, error);
+  }
+  const ticket = await prisma.ticket.findUnique({ where: { id: params.ticketId }, select: { assignedTo: true } });
+  return ticket?.assignedTo || null;
 }
 
 export async function clearAutoAssignQueue(ticketId: string, userGroupId: string | null | undefined): Promise<void> {

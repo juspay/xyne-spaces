@@ -21,7 +21,7 @@ import {
   validateUserCustomFieldReferences,
   type CustomFieldWritePayload,
 } from '@/services/ticketCustomFieldService';
-import { boardUsesRoleSlots, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
+import { boardUsesRoleSlots, queueTicketAndAssignNow, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 import { ticketService } from '@/services/ticketService';
 import { getTicketBotActorId } from '@/utils/etaNotificationUtils';
@@ -312,8 +312,9 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
         });
     }
 
+    let queuedAssignee: string | null = null;
     if (!pendingFullRoleAssignment && userGroupId && !assignedTo && result.ticketId) {
-      await queueTicketForAutoAssign({ ticketId: result.ticketId, userGroupId, source: 'Ticket created' });
+      queuedAssignee = await queueTicketAndAssignNow({ ticketId: result.ticketId, userGroupId, source: 'Ticket created' });
     }
 
     if (pendingFullRoleAssignment && userGroupId && result.ticketId) {
@@ -340,7 +341,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
     }
 
     reply.status(201);
-    return result;
+    return { ...result, assignedTo: assignedTo ?? queuedAssignee };
   } catch (error) {
     if (error instanceof ContractError) throw error;
     logger.error('Error creating ticket:', error);

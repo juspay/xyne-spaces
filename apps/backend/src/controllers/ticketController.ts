@@ -21,7 +21,7 @@ import {
 } from '../types/ticket';
 import { syncUserWorkload, syncWorkloadForTicket } from '../utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf, secondaryAssignmentsOf } from '../services/ticketAssignmentService';
-import { boardUsesRoleSlots, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
+import { boardUsesRoleSlots, queueTicketAndAssignNow, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 import {
   buildPartialCustomFieldWritePayload,
   syncCustomFieldValues,
@@ -986,8 +986,9 @@ export class TicketController {
         }
       }
 
+      let queuedAssignee: string | null = null;
       if (!pendingFullRoleAssignment && userGroupId && !ticket.assignedTo) {
-        await queueTicketForAutoAssign({ ticketId: ticket.id, userGroupId, source: 'Ticket created' });
+        queuedAssignee = await queueTicketAndAssignNow({ ticketId: ticket.id, userGroupId, source: 'Ticket created' });
       }
 
       // Sync workload mapping if ticket was assigned to a user
@@ -1059,7 +1060,7 @@ export class TicketController {
         status: ticket.statusV2 as TicketStatusV2,
         createdBy: ticket.createdBy,
         updatedBy: ticket.updatedBy,
-        assignedTo: ticket.assignedTo,
+        assignedTo: ticket.assignedTo || queuedAssignee,
         conversationId: ticket.conversationId,
         eta: ticket.eta,
         priority: ticket.priority as TicketPriority,

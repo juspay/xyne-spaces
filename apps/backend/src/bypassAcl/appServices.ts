@@ -43,7 +43,7 @@ import { asService, rawQuery } from './base';
 import type { BoardMetadata } from '@xyne/shared';
 import { ticketService } from '@/services/ticketService';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
-import { queueTicketForAutoAssign } from '@/services/assignmentDrainService';
+import { queueTicketAndAssignNow } from '@/services/assignmentDrainService';
 import { syncWorkloadForTicket } from '@/utils/workloadUtils';
 
 const blockKitParser = new SlackBlockKitParser();
@@ -477,7 +477,7 @@ export function applyAppDeskInboundAssignment(params: {
   workspaceId: string;
   assigneeId: string | undefined;
   groupId: string | undefined;
-}): Promise<void> {
+}): Promise<string | null> {
   const { ticket, botUserId, workspaceId, assigneeId, groupId } = params;
   return asService(
     ['Ticket', 'TicketAssignment', 'UserWorkloadMapping'],
@@ -511,7 +511,7 @@ export function applyAppDeskInboundAssignment(params: {
           const primaryUserId = primaryUserIdOf(fullRoles);
           if (primaryUserId) await ticketService.updateTicketAssignee(ticket.id, botUserId, primaryUserId);
         } else {
-          await queueTicketForAutoAssign({ ticketId: ticket.id, userGroupId: groupId, source: 'App desk' });
+          await queueTicketAndAssignNow({ ticketId: ticket.id, userGroupId: groupId, source: 'App desk' });
         }
       }
 
@@ -520,6 +520,7 @@ export function applyAppDeskInboundAssignment(params: {
         select: { id: true, assignedTo: true, userGroupId: true, boardId: true },
       });
       if (current) await syncWorkloadForTicket(current, botUserId);
+      return current?.assignedTo ?? null;
     },
   );
 }

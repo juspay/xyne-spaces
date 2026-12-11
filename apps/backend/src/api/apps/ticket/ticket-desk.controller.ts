@@ -22,7 +22,7 @@ import {
   type CustomFieldWritePayload,
 } from '@/services/ticketCustomFieldService';
 import type { DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
-import { boardUsesRoleSlots, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
+import { boardUsesRoleSlots, queueTicketAndAssignNow } from '@/services/assignmentDrainService';
 import { acquireLock, releaseLock, type LockHandle } from '@/utils/distributedLock';
 import { extractEmailAddress } from '@/utils/email';
 import { logger } from '@/utils/logger';
@@ -311,8 +311,9 @@ export const createEmailTicket = controller(
         }
       }
 
+      let queuedAssignee: string | null = null;
       if (!pendingFullRoleAssignment && userGroupId && !assignedTo) {
-        await queueTicketForAutoAssign({ ticketId: ticket.id, userGroupId, source: 'Ticket created' });
+        queuedAssignee = await queueTicketAndAssignNow({ ticketId: ticket.id, userGroupId, source: 'Ticket created' });
       }
 
       if (pendingFullRoleAssignment && userGroupId && ticket.id) {
@@ -343,6 +344,7 @@ export const createEmailTicket = controller(
         ticketId: ticket?.id,
         xyneId: ticket?.xyneId,
         conversationId: conversation?.conversationId,
+        assignedTo: assignedTo ?? queuedAssignee,
       };
     } catch (error) {
       if (error instanceof ContractError) throw error;
@@ -894,8 +896,9 @@ export const appDeskInbound = controller(
       }
 
       // Best-effort: the message is already stored, so a failed assignment must not fail the request.
+      let assignedTo: string | null = null;
       if (hasExplicitAssignment && ticket?.id) {
-        await applyAppDeskInboundAssignment({
+        assignedTo = await applyAppDeskInboundAssignment({
           ticket,
           botUserId: userId,
           workspaceId,
@@ -903,6 +906,7 @@ export const appDeskInbound = controller(
           groupId: assignedGroupId,
         }).catch(error => {
           logger.error('[AppDeskInbound] failed to apply assignment to new ticket', { ticketId: ticket.id, error });
+          return null;
         });
       }
 
@@ -925,6 +929,7 @@ export const appDeskInbound = controller(
         xyneId: ticket?.xyneId,
         conversationId: conversation?.conversationId,
         isNew: true,
+        assignedTo,
         ...(additionalFormFieldValidationErrors.length > 0 && {
           validationErrors: additionalFormFieldValidationErrors,
         }),
