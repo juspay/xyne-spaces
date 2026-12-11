@@ -92,6 +92,7 @@ import {
   DraggableChannelCanvas,
 } from '../ChannelCanvasList/ChannelCanvasMoveDnd';
 import { isElectronApp, toStandalonePath } from '../../../utils/electronApp';
+import { useShareableOrigin } from '../../../hooks/useShareableOrigin';
 
 type FilterTab = 'all' | 'created_by_me' | 'shared';
 type CanvasCreatorFilter = 'me' | 'others';
@@ -901,6 +902,7 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
   onMoveCanvas,
 }) => {
   const navigate = useNavigate();
+  const shareableOrigin = useShareableOrigin();
   const { isMobile } = usePlatform();
   const allUsers = useUsers();
   const activeUsers = useActiveUsers();
@@ -1797,10 +1799,16 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
     [currentUserId, onToggleStar],
   );
 
-  const handleOpenCanvasInNewTab = useCallback((canvas: Canvas): void => {
-    const canvasPath = `/chat/canvas/${canvas.id}`;
-    window.open(isElectronApp() ? toStandalonePath(canvasPath) : canvasPath, '_blank');
-  }, []);
+  const handleOpenCanvasInNewTab = useCallback(
+    (canvas: Canvas): void => {
+      const canvasPath = `/chat/canvas/${canvas.id}`;
+      window.open(
+        isElectronApp() ? toStandalonePath(canvasPath) : `${shareableOrigin}${canvasPath}`,
+        '_blank',
+      );
+    },
+    [shareableOrigin],
+  );
 
   const renderCanvasItem = useCallback(
     (canvas: Canvas): React.ReactNode => {

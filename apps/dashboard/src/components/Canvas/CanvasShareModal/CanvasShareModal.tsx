@@ -171,6 +171,7 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
     const groups: AddCandidate[] = allUserGroups
       .filter(
         g =>
+          g.isActive !== false &&
           !sharedGroupIds.has(g.id) &&
           !pendingIds.has(`group:${g.id}`) &&
           (g.name.toLowerCase().includes(ql) || (g.alias?.toLowerCase().includes(ql) ?? false)),
@@ -182,6 +183,7 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
       .filter(
         ch =>
           ch?.id &&
+          !ch.isArchived &&
           ch.scopeType !== ChannelScopeType.DM &&
           ch.scopeType !== ChannelScopeType.GROUP_DM &&
           !sharedChannelIds.has(ch.id) &&
