@@ -6,6 +6,7 @@ import type { SandboxProfileConfig } from '@xyne/shared';
 import { config } from '@/config/env';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { AppError } from '@/middleware/errorHandler';
+import { internalFetch } from '@/utils/outboundHttp';
 
 export interface ClawSandboxProfile {
   key: string;
@@ -20,7 +21,7 @@ export interface ClawSandboxProfile {
 async function call<T>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown): Promise<T> {
   const base = config.xyneClaw.authUrl.replace(/\/+$/, '');
   const url = `${base}/claw/api/v1/internal/sandbox-profiles${path}`;
-  const res = await fetch(url, {
+  const res = await internalFetch(base, url, {
     method,
     headers: { ...serviceAuthHeaders('xyne-claw-auth', method, url), 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

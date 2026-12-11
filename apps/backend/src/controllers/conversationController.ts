@@ -69,6 +69,7 @@ import { getCallTicketsCreatedFromSuggestionsTotal } from '@/services/otel/sugge
 import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { handleUnreadCount } from '@/zero/utils/unreadCountUtlis';
 import { ensureDmConversationAuthorParticipant } from '@/utils/dmConversationParticipants';
+import { internalFetch } from '@/utils/outboundHttp';
 import { ConversationParticipantRepository } from '@/database/repositories/conversationParticipantRepository';
 import {
   decodeThreadListCursor,
@@ -1901,7 +1902,7 @@ export class ConversationController {
         ...(editedMessage !== undefined ? { editedMessage } : {}),
         draft,
       });
-      const resp = await fetch(url, {
+      const resp = await internalFetch(base, url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

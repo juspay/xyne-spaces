@@ -1,7 +1,8 @@
-import axios from 'axios';
+import { isAxiosError } from 'axios';
 import FormData from 'form-data';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { internalAxios } from '@/utils/outboundHttp';
 
 interface PythonTranscriptionResponse {
   text: string;
@@ -44,7 +45,7 @@ export class VoiceInputService {
     const _t0 = Date.now();
 
     try {
-      const response = await axios.post<PythonTranscriptionResponse>(
+      const response = await internalAxios(pythonAgentUrl).post<PythonTranscriptionResponse>(
         `${pythonAgentUrl}/transcribe-audio`,
         form,
         {
@@ -61,7 +62,7 @@ export class VoiceInputService {
       );
       return response.data;
     } catch (error) {
-      if (axios.isAxiosError(error)) {
+      if (isAxiosError(error)) {
         const status = error.response?.status;
         const body = error.response?.data as { error?: string } | undefined;
 

@@ -5,7 +5,7 @@ import { ConversationParticipation, MessageType } from '@xyne/shared';
 import { CommandAccessibility, CommandType } from '@/database/repositories/appCommandRepository';
 import { db } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';
-import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
+import { internalAppFetch, prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { decrypt } from '@/services/encryptionService';
@@ -337,7 +337,7 @@ export const dispatchChannelCommand = controller(
           signal: AbortSignal.timeout(30_000),
         };
         const appResponse = dispatchIsInternal
-          ? await fetch(dispatchUrl, dispatchInit)
+          ? await internalAppFetch(match.webhookUrl, dispatchUrl, dispatchInit)
           : await safeWebhookFetch(dispatchUrl, dispatchInit);
         appStatus = appResponse.status;
         if (!appResponse.ok) errorBody = await appResponse.text().catch(() => 'unknown error');

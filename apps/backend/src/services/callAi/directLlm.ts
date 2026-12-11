@@ -1,4 +1,5 @@
 import { config } from '@/config/env';
+import { internalFetch } from '@/utils/outboundHttp';
 import { chatMessages, type SealedChatMessage, type SealedText } from '@/services/encryption/egress';
 
 /**
@@ -32,7 +33,7 @@ export async function runLlmDirect(task: DirectLlmTask): Promise<string> {
   ];
   const messages = chatMessages(prompts, false);
   const timeout = AbortSignal.timeout(LLM_TIMEOUT_MS);
-  const response = await fetch(`${config.llm.litellmBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
+  const response = await internalFetch(config.llm.litellmBaseUrl, `${config.llm.litellmBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.llm.callLitellmApiKey}` },
     body: JSON.stringify({ model: task.model, stream: false, messages }),

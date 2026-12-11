@@ -1,7 +1,10 @@
 import https from 'node:https';
 import { logger } from '@/utils/logger';
+import { hostFetch } from '@/utils/outboundHttp';
 
 export class OzonetelError extends Error {}
+
+const OZONETEL_SUBSCRIBE_HOSTS = ['subscription.ccaas.ozonetel.com', 'subscription.ozonetel.com'] as const;
 
 /** What the Ozonetel APIs need from a connection's credentials. */
 export interface OzonetelApiCredentials {
@@ -100,7 +103,7 @@ export const ozonetelService = {
     assertAllowedBaseUrl(credentials.baseUrl);
 
     const subscribeBaseUrl = getSubscribeBaseUrl(credentials.baseUrl);
-    const res = await fetch(`${subscribeBaseUrl}/events/subscribe`, {
+    const res = await hostFetch(`${subscribeBaseUrl}/events/subscribe`, OZONETEL_SUBSCRIBE_HOSTS, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

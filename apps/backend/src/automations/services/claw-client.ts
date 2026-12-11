@@ -2,6 +2,7 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import crypto from 'crypto';
 
@@ -73,7 +74,7 @@ class ClawClient {
     const url = `${this.authUrl}/claw/api/v1/agents`;
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await internalFetch(this.authUrl, url, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('GET', url) },
         signal: AbortSignal.timeout(15_000),
@@ -116,7 +117,7 @@ class ClawClient {
     const signature = signWebhookPayload(body, signingSecret);
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await internalFetch(config.xyneClaw.clawAuthCallbackUrlAutomation, url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -150,7 +151,7 @@ class ClawClient {
     const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await internalFetch(this.authUrl, url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
         body: JSON.stringify(req),

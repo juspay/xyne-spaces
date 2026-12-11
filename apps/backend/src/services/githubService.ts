@@ -1,4 +1,5 @@
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import { config } from '@/config/env';
 import { resolveSecret } from '@/config/secretResolver';
 
@@ -61,6 +62,7 @@ interface GitHubServiceConfig {
   apiUrl?: string;
 }
 
+// apiUrl is always the deployment's configured GitHub API (config.github.apiUrl).
 export class GitHubService {
   private config: GitHubServiceConfig;
   private graphqlUrl: string;
@@ -96,7 +98,7 @@ export class GitHubService {
     }
 
     try {
-      const response = await fetch(this.graphqlUrl, {
+      const response = await internalFetch(this.restBaseUrl, this.graphqlUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify({ query, variables }),
@@ -215,7 +217,7 @@ export class GitHubService {
 
     for (let attempt = 0; attempt < this.MAX_RETRIES; attempt++) {
       try {
-        const res = await fetch(url, {
+        const res = await internalFetch(this.restBaseUrl, url, {
           method: 'GET',
           headers,
           signal: AbortSignal.timeout(this.REQUEST_TIMEOUT_MS),

@@ -16,6 +16,7 @@ import { createHash, randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { findActiveAgentInstallRows } from '@/bypassAcl/workspace/claw';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import type { BaseAppEvent } from '@/apps/types';
 import { externalBody } from '@/services/encryption/egress';
 import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, SPACES_ISSUER, signSpacesJwt } from './jwt';
@@ -86,7 +87,7 @@ export async function dispatchAgentEvent(
   const token = mintEventToken({ agent, ...(senderUserId ? { senderUserId } : {}), eventType: String(event.eventType), body });
   if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent events');
 
-  const response = await fetch(agentEventUrl(agent.appId), {
+  const response = await internalFetch(config.xyneClaw.authUrl, agentEventUrl(agent.appId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Source': 'XyneSpaces' },
     body,
@@ -120,7 +121,7 @@ export function agentFlowActionUrl(appId: string): string {
 export async function postAgentFlowAction(agent: AgentInstall, clickingUserId: string, body: string): Promise<globalThis.Response> {
   const token = mintEventToken({ agent, senderUserId: clickingUserId, eventType: 'flow_action', body });
   if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent flow actions');
-  return fetch(agentFlowActionUrl(agent.appId), {
+  return internalFetch(config.xyneClaw.authUrl, agentFlowActionUrl(agent.appId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Xyne-Event': 'flow_action', 'X-Source': 'XyneSpaces' },
     body,

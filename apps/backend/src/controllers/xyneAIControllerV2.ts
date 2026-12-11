@@ -6,6 +6,7 @@ import { ContractError, controller, file, stream } from '@/framework/api';
 import { config } from '@/config/env';
 import { chatProjectsLimiter, designSharesLimiter } from '@/middleware/rateLimiters';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import { db } from '@/database/client';
 import { getOtelTraceId } from '@/agents/llmClient';
 import {
@@ -849,7 +850,7 @@ export class XyneAIControllerV2 {
         `[XyneAIv2] Submitting feedback to: ${periscopeUrl}, traceId: ${otelTraceId}, value: ${value}`
       );
 
-      const response = await fetch(periscopeUrl, {
+      const response = await internalFetch(baseUrl, periscopeUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

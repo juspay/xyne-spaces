@@ -2,6 +2,7 @@
 export {};
 /*
 import { logger } from '../../utils/logger';
+import { internalFetch } from '../../utils/outboundHttp';
 import { resolveChannelDefaultBoard } from '../../utils/channelDefaultBoard';
 import { VespaInsertionStatus, VespaOperationType } from '@xyne/shared';
 import { ChannelRepository } from '../../database/repositories/channelRepository';
@@ -152,7 +153,7 @@ async function fetchTicketsFromBitbot(
     url.searchParams.set('date', syncDate);
   }
 
-  const response = await fetch(url.toString(), {
+  const response = await internalFetch(baseUrl, url.toString(), {
     method: 'GET',
     headers: { Accept: 'application/json' },
   });

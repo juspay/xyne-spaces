@@ -20,8 +20,9 @@ import { db } from '@/database/client';
 import { ingestExternalSource } from '@/bypassAcl/webhookIngestServices';
 import { acquireLeadership, releaseLock, renewLock, type LockHandle } from '@/utils/distributedLock';
 import { logger } from '@/utils/logger';
+import { hostFetch } from '@/utils/outboundHttp';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
-import { XApiError, isXCreditsDepleted, isXRateLimited, xApiClient, xAppKey } from './client';
+import { X_API_HOSTS, XApiError, isXCreditsDepleted, isXRateLimited, xApiClient, xAppKey } from './client';
 import { X_API_BASE } from './constants';
 import { fromActivityEvent, unwrapActivityEvent } from './normalizer';
 import { X_CREDITS_RETRY_MS, XStreamLineParser, xReconnectDelayMs, type XStreamFailure } from './streamParser';
@@ -460,7 +461,7 @@ export const xStreamDeps: XStreamDeps = {
   releaseLease: (lease) => releaseLock(lease),
   getBearer: (app) => xApiClient.getAppBearer(app),
   openStream: (bearer, signal) =>
-    fetch(`${X_API_BASE}/2/activity/stream`, { headers: { authorization: `Bearer ${bearer}` }, signal }),
+    hostFetch(`${X_API_BASE}/2/activity/stream`, X_API_HOSTS, { headers: { authorization: `Bearer ${bearer}` }, signal }),
   ingest: ingestXItem,
   // The stream cannot replay on self-serve, so every (re)connect polls what may have been missed.
   onGap: async (sourceIds, gap, enqueue, isStopped) => {

@@ -14,6 +14,8 @@ import { decrypt, encrypt } from './encryptionService';
 import { redisService } from './redisService';
 import { db } from '../database/client';
 import { config } from '../config/env';
+import { safeProviderFetch } from '../utils/ssrfGuard';
+import { hostFetch } from '@/utils/outboundHttp';
 import { ExternalSourceRepository } from '../database/repositories/externalSourceRepository';
 import { AttachmentUploadError, type OutgoingAttachment } from '../integrations/core/baseMailReplySender';
 import {
@@ -124,6 +126,18 @@ const PENDING_CHANNEL_TTL = 600; // 10 minutes
 const PENDING_CHANNEL_PREFIX = 'email_channel:';
 const GRAPH_SUBSCRIPTION_MAX_MINUTES = 4230; // ~3 days
 
+/** Graph's own host: an @odata.nextLink carries our token, so it may only point here. */
+function graphHosts(): string[] {
+  return [new URL(config.microsoftGraph.baseUrl).hostname];
+}
+
+const MICROSOFT_LOGIN_HOSTS = ['login.microsoftonline.com'] as const;
+
+/** Where createUploadSession's uploadUrl may point: Graph, or Outlook's upload service. */
+function graphUploadHosts(): string[] {
+  return [...graphHosts(), 'outlook.office.com', 'outlook.office365.com'];
+}
+
 export const MICROSOFT_OAUTH_SCOPES = [
   'openid',
   'email',
@@ -215,7 +229,7 @@ export class MicrosoftDeskService {
   }
 
   async resolveEmail(accessToken: string, idToken?: string): Promise<string | null> {
-    const graphResponse = await fetch(`${config.microsoftGraph.baseUrl}/me`, {
+    const graphResponse = await hostFetch(`${config.microsoftGraph.baseUrl}/me`, graphHosts(), {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
 
@@ -260,7 +274,7 @@ export class MicrosoftDeskService {
     const expirationDateTime = new Date();
     expirationDateTime.setMinutes(expirationDateTime.getMinutes() + GRAPH_SUBSCRIPTION_MAX_MINUTES);
 
-    const response = await fetch(`${config.microsoftGraph.baseUrl}/subscriptions`, {
+    const response = await hostFetch(`${config.microsoftGraph.baseUrl}/subscriptions`, graphHosts(), {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -500,8 +514,9 @@ export class MicrosoftDeskService {
       throw new Error('MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET required for token refresh');
     }
 
-    const response = await fetch(
+    const response = await hostFetch(
       `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
+      MICROSOFT_LOGIN_HOSTS,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -583,7 +598,7 @@ export class MicrosoftDeskService {
       let url: string | null =
         `${config.microsoftGraph.baseUrl}/me/contacts?$top=${PAGE_SIZE}&$select=displayName,emailAddresses`;
       while (url) {
-        const res: Response = await fetch(url, {
+        const res: Response = await safeProviderFetch(url, graphHosts(), {
           headers: { Authorization: `Bearer ${accessToken}` },
         });
         if (!res.ok) {
@@ -618,7 +633,7 @@ export class MicrosoftDeskService {
         let url: string | null =
           `${config.microsoftGraph.baseUrl}/me/people?$top=${PAGE_SIZE}&$select=displayName,scoredEmailAddresses`;
         while (url) {
-          const res: Response = await fetch(url, {
+          const res: Response = await safeProviderFetch(url, graphHosts(), {
             headers: { Authorization: `Bearer ${accessToken}` },
           });
           if (!res.ok) {
@@ -660,7 +675,7 @@ export class MicrosoftDeskService {
 
   private static async deleteDraft(accessToken: string, draftId: string): Promise<void> {
     try {
-      const res = await fetch(`${config.microsoftGraph.baseUrl}/me/messages/${draftId}`, {
+      const res = await hostFetch(`${config.microsoftGraph.baseUrl}/me/messages/${draftId}`, graphHosts(), {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${accessToken}` },
       });
@@ -822,7 +837,7 @@ export class MicrosoftDeskService {
       const chunk = buffer.subarray(offset, end);
       const contentRange = `bytes ${offset}-${end - 1}/${totalSize}`;
 
-      const putRes = await fetch(uploadUrl, {
+      const putRes = await safeProviderFetch(uploadUrl, graphUploadHosts(), {
         method: 'PUT',
         headers: {
           'Content-Length': String(chunk.length),
@@ -925,8 +940,9 @@ export class MicrosoftDeskService {
         let graphMessageId: string | null = null;
 
         // 1. Primary: lookup by internetMessageId.
-        const searchResponse = await fetch(
+        const searchResponse = await hostFetch(
           `${config.microsoftGraph.baseUrl}/me/messages?$filter=internetMessageId eq '${encodeURIComponent(latestExternalMessageId.replace(/'/g, "''"))}'&$select=id`,
+          graphHosts(),
           { headers: { Authorization: `Bearer ${accessToken}` } }
         );
         if (searchResponse.ok) {
@@ -936,8 +952,9 @@ export class MicrosoftDeskService {
 
         // 2. Fallback: look up any message in the conversation.
         if (!graphMessageId && threadId) {
-          const conversationResponse = await fetch(
+          const conversationResponse = await hostFetch(
             `${config.microsoftGraph.baseUrl}/me/messages?$filter=conversationId eq '${encodeURIComponent(threadId.replace(/'/g, "''"))}'&$orderby=receivedDateTime desc&$top=1&$select=id`,
+            graphHosts(),
             { headers: { Authorization: `Bearer ${accessToken}` } }
           );
           if (conversationResponse.ok) {
@@ -998,8 +1015,9 @@ export class MicrosoftDeskService {
           //     here before send so the user gets a clear "permission
           //     missing" error instead of a silently-from-my-mailbox mail.
           if (fromEmailAddress) {
-            const patchResponse = await fetch(
+            const patchResponse = await hostFetch(
               `${config.microsoftGraph.baseUrl}/me/messages/${draft.id}`,
+              graphHosts(),
               {
                 method: 'PATCH',
                 headers: {
@@ -1048,8 +1066,9 @@ export class MicrosoftDeskService {
           }
 
           // 2. Send the draft.
-          const sendResponse = await fetch(
+          const sendResponse = await hostFetch(
             `${config.microsoftGraph.baseUrl}/me/messages/${draft.id}/send`,
+            graphHosts(),
             {
               method: 'POST',
               headers: { Authorization: `Bearer ${accessToken}` },
@@ -1071,8 +1090,9 @@ export class MicrosoftDeskService {
           //    of every successful send.
           if (fromEmailAddress) {
             try {
-              const sentLookup = await fetch(
+              const sentLookup = await hostFetch(
                 `${config.microsoftGraph.baseUrl}/me/messages/${draft.id}?$select=from`,
+                graphHosts(),
                 { headers: { Authorization: `Bearer ${accessToken}` } },
               );
               if (sentLookup.ok) {
@@ -1130,8 +1150,9 @@ export class MicrosoftDeskService {
           throw new Error(`Failed to send email: ${sendMailResponse.status}`);
         }
 
-        const sentItemsResponse = await fetch(
+        const sentItemsResponse = await hostFetch(
           `${config.microsoftGraph.baseUrl}/me/mailFolders/sentitems/messages?$top=1&$orderby=sentDateTime desc&$select=internetMessageId,conversationId,from`,
+          graphHosts(),
           { headers: { Authorization: `Bearer ${accessToken}` } }
         );
 
@@ -1225,8 +1246,9 @@ export class MicrosoftDeskService {
           throw new Error(`Failed to send email: ${sendMailResponse.status}`);
         }
 
-        const sentItemsResponse = await fetch(
+        const sentItemsResponse = await hostFetch(
           `${config.microsoftGraph.baseUrl}/me/mailFolders/sentitems/messages?$top=1&$orderby=sentDateTime desc&$select=internetMessageId,conversationId,from`,
+          graphHosts(),
           { headers: { Authorization: `Bearer ${accessToken}` } },
         );
 

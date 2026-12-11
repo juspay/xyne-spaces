@@ -6,16 +6,13 @@
  */
 
 import { type MSCalEvent, type MSCalListResponse } from '@/services/microsoftCalendarCallStore';
+import { hostFetch } from '@/utils/outboundHttp';
 
 const GRAPH_SELECT = 'id,subject,bodyPreview,start,end,location,organizer,attendees,isAllDay,isCancelled,isOnlineMeeting,onlineMeetingUrl,onlineMeeting,webLink';
-const GRAPH_ORIGIN = 'https://graph.microsoft.com';
+const GRAPH_HOSTS = ['graph.microsoft.com'] as const;
 
 function graphFetch(url: string, init: RequestInit): Promise<Response> {
-  const origin = new URL(url).origin;
-  if (origin !== GRAPH_ORIGIN) {
-    throw new Error(`Refusing to call non-Graph origin ${origin}`);
-  }
-  return fetch(url, init);
+  return hostFetch(url, GRAPH_HOSTS, init);
 }
 
 interface CalendarFetchResult<TEvent> {

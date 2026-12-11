@@ -6,8 +6,9 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
 import { decrypt } from '@/services/encryptionService';
-import { prepareAppWebhookDispatch } from './appUrlResolver';
+import { internalAppFetch, prepareAppWebhookDispatch } from './appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
+import { internalFetch } from '@/utils/outboundHttp';
 import { externalBody, type ExternalResponse } from '@/services/encryption/egress';
 import crypto from 'crypto';
 import { repositories } from '@/database/repositories';
@@ -64,7 +65,7 @@ export async function sendWebhookNotification(
         // Internal targets are trusted-config pod URLs (plain client); external
         // targets are user-supplied, so validate + pin the connection (rebinding-safe).
         const response = isInternal
-            ? await fetch(url, init)
+            ? await internalAppFetch(webhookUrl, url, init)
             : await safeWebhookFetch(url, init);
 
         const text = await response.text().catch(() => '');
@@ -106,7 +107,7 @@ async function deliverViaEgressProxy(
         ...('workspaceId' in event.payload && event.payload.workspaceId ? { workspaceId: event.payload.workspaceId } : {}),
         target: { type: 'webhook', url: webhookUrl, signingSecret },
     });
-    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+    const response = await internalFetch(config.internal.transitProxyEgressUrl, `${config.internal.transitProxyEgressUrl}/deliver`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sealed }),

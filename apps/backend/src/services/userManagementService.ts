@@ -9,7 +9,8 @@ import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '../utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { config } from '@/config/env';
-import axios from 'axios';
+import { isAxiosError } from 'axios';
+import { internalAxios } from '@/utils/outboundHttp';
 import FormData from 'form-data';
 import {
   User,
@@ -914,7 +915,7 @@ export class UserManagementService {
         contentType: file.mimetype,
       });
 
-      const embedResponse = await axios.post<{ embedding: number[]; dim: number }>(
+      const embedResponse = await internalAxios(pythonAgentUrl).post<{ embedding: number[]; dim: number }>(
         `${pythonAgentUrl}/embed-voice`,
         form,
         {
@@ -961,7 +962,7 @@ export class UserManagementService {
     } catch (error) {
       let msg = error instanceof Error ? error.message : String(error);
       // Surface axios response body for easier debugging
-      if (axios.isAxiosError(error)) {
+      if (isAxiosError(error)) {
         const status = error.response?.status;
         const body = error.response?.data;
         const detail = body?.detail ? `\n${body.detail}` : '';

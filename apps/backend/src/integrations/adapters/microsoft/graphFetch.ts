@@ -1,4 +1,6 @@
+import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { hostFetch } from '@/utils/outboundHttp';
 
 const TAG = '[MicrosoftGraph]';
 const MAX_RETRIES = 5;
@@ -6,13 +8,17 @@ const BACKOFF_BASE_MS = 1000;
 const MAX_RETRY_AFTER_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 
+function graphHosts(): string[] {
+  return [new URL(config.microsoftGraph.baseUrl).hostname];
+}
+
 export async function graphFetchWithRetry(
   url: string,
   init: RequestInit,
 ): Promise<Response> {
   let lastResponse: Response | null = null;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
-    const response = await fetch(url, {
+    const response = await hostFetch(url, graphHosts(), {
       ...init,
       signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });

@@ -2,6 +2,7 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { assertWebhookUrlSafe } from '@/utils/ssrfGuard';
+import { internalFetch } from '@/utils/outboundHttp';
 
 export interface ResolvedAppWebhook {
   url: string;
@@ -43,6 +44,12 @@ export function resolveAppWebhookUrl(webhookUrl: string): ResolvedAppWebhook {
     resolvedUrl: resolved,
   });
   return { url: resolved, isInternal: true };
+}
+
+/** fetch to an in-cluster app: `url` must be on the pod base `webhookUrl`'s host maps to. */
+export function internalAppFetch(webhookUrl: string, url: string, init: RequestInit): Promise<Response> {
+  const base = config.apps.internalHostMap[new URL(webhookUrl).hostname.toLowerCase()] ?? '';
+  return internalFetch(base, url, init);
 }
 
 /**

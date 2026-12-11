@@ -26,8 +26,10 @@ import {
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { redisService } from '@/services/redisService';
 import { ContractError, controller } from '@/framework/api';
+import { hostFetch } from '@/utils/outboundHttp';
 
 const TAG = '[SlackDesk]';
+const SLACK_API_HOSTS = ['slack.com'] as const;
 
 /**
  * GET /api/integrations/slack-desk/channels
@@ -55,7 +57,7 @@ export const listSlackChannels = controller(api.integrations.slackDesk.channels,
         limit: '200',
       });
 
-      const response = await fetch(`https://slack.com/api/users.conversations?${params}`, {
+      const response = await hostFetch(`https://slack.com/api/users.conversations?${params}`, SLACK_API_HOSTS, {
         headers: { Authorization: `Bearer ${botToken}` },
       });
 

@@ -11,7 +11,10 @@
  * the entries served here 30 days after the meeting ends.
  */
 
+import { hostFetch } from '@/utils/outboundHttp';
+
 const MEET_API = 'https://meet.googleapis.com/v2';
+const MEET_HOSTS = ['meet.googleapis.com'] as const;
 
 export class GoogleMeetApiError extends Error {
   constructor(
@@ -92,7 +95,7 @@ export function meetParticipantName(participant: MeetParticipant | undefined): s
 }
 
 async function meetFetch<T>(accessToken: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const res = await fetch(`${MEET_API}/${path}`, {
+  const res = await hostFetch(`${MEET_API}/${path}`, MEET_HOSTS, {
     method: init.method ?? 'GET',
     headers: {
       Authorization: `Bearer ${accessToken}`,

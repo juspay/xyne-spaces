@@ -1,6 +1,6 @@
-import axios from 'axios';
 import { config as appConfig } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { internalAxios } from '@/utils/outboundHttp';
 
 export type MettleTeamGoalTrack = '2X' | '5X' | '10X' | string;
 
@@ -60,7 +60,7 @@ class MettleTeamGoalsService {
         url,
       });
 
-      const response = await axios.get<unknown>(url, {
+      const response = await internalAxios(this.baseUrl).get<unknown>(url, {
         headers: {
           mettleToken: this.token,
           'Content-Type': 'application/json',

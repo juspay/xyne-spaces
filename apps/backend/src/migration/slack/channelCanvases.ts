@@ -1,4 +1,3 @@
-import fetch from 'node-fetch';
 import { createId } from '@paralleldrive/cuid2';
 import { AttachmentEntityType, CanvasRole, CanvasVisibility } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -6,6 +5,8 @@ import { newConnectId } from '@/database/connectGroup';
 import { createCanvasWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { hostFetch } from '@/utils/outboundHttp';
+import { safeProviderFetch } from '@/utils/ssrfGuard';
 import { uploadFiles } from '@/services/fileUploadService';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { withServerEditor } from '@/utils/serverBlockNoteEditor';
@@ -17,13 +18,16 @@ import type { MigrationTarget } from './migrationTarget';
 
 export interface ChannelCanvas { slackFileId: string; title: string; slackUserId?: string; html: string; createdTs?: number; updatedTs?: number }
 
+const SLACK_API_HOSTS = ['slack.com'] as const;
+const SLACK_FILE_HOSTS = ['files.slack.com'] as const;
+
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const attachmentRepo = new MessageAttachmentRepository();
 
 /** files.info → { downloadUrl, name, mimetype } for a Slack file. */
 async function slackFileInfo(token: string, fileId: string): Promise<{ url?: string; name?: string; mimetype?: string } | undefined> {
   try {
-    const resp = await fetch('https://slack.com/api/files.info?file=' + fileId, { headers: { Authorization: `Bearer ${token}` } });
+    const resp = await hostFetch('https://slack.com/api/files.info?file=' + fileId, SLACK_API_HOSTS, { headers: { Authorization: `Bearer ${token}` } });
     const j = (await resp.json()) as { ok?: boolean; file?: { url_private_download?: string; url_private?: string; name?: string; mimetype?: string } };
     if (!j.ok || !j.file) return undefined;
     return { url: j.file.url_private_download || j.file.url_private, name: j.file.name, mimetype: j.file.mimetype };
@@ -55,7 +59,7 @@ async function rehostCanvasImages(html: string, canvasId: string, createdBy: str
     try {
       const info = await slackFileInfo(token, fileId);
       if (!info?.url) continue;
-      const resp = await fetch(info.url, { headers: { Authorization: `Bearer ${token}` } });
+      const resp = await safeProviderFetch(info.url, SLACK_FILE_HOSTS, { headers: { Authorization: `Bearer ${token}` } });
       if (!resp.ok) continue;
       const buffer = Buffer.from(await resp.arrayBuffer());
       const [up] = await uploadFiles([{ originalname: info.name || fileId, mimetype: info.mimetype || 'application/octet-stream', size: buffer.length, buffer } as Express.Multer.File]);
@@ -132,7 +136,7 @@ async function resolveMentions(blocks: BlockNoteBlock[], target: MigrationTarget
 async function fetchFileText(token: string, url?: string): Promise<string | undefined> {
   if (!url) return undefined;
   try {
-    const resp = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const resp = await safeProviderFetch(url, SLACK_FILE_HOSTS, { headers: { Authorization: `Bearer ${token}` } });
     return resp.ok ? await resp.text() : undefined;
   } catch (e) {
     logger.warn('[ChannelCanvases] canvas fetch failed', { url, error: msg(e) });
@@ -142,7 +146,7 @@ async function fetchFileText(token: string, url?: string): Promise<string | unde
 
 async function fileDownloadUrl(token: string, fileId: string): Promise<string | undefined> {
   try {
-    const resp = await fetch('https://slack.com/api/files.info?file=' + fileId, { headers: { Authorization: `Bearer ${token}` } });
+    const resp = await hostFetch('https://slack.com/api/files.info?file=' + fileId, SLACK_API_HOSTS, { headers: { Authorization: `Bearer ${token}` } });
     const j = (await resp.json()) as { ok?: boolean; file?: { url_private_download?: string; url_private?: string } };
     return j.ok ? (j.file?.url_private_download || j.file?.url_private) : undefined;
   } catch (e) {

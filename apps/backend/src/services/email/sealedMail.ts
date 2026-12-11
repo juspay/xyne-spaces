@@ -12,6 +12,7 @@ import { buildMailMime, toBase64Url } from '@xyne/transform';
 import { mailTextTemplate, mailMimeTemplate, type ComposeInputs } from '@xyne/spec';
 import { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
+import { hostFetch } from '@/utils/outboundHttp';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sendExternal } from '@/services/encryption/egress';
@@ -298,7 +299,7 @@ export async function graphJsonRequest(params: {
 }): Promise<GraphAnswer> {
   const authorization = `Bearer ${params.accessToken}`;
   if (!holdsBox(params.body)) {
-    const res = await fetch(params.url, {
+    const res = await hostFetch(params.url, [new URL(config.microsoftGraph.baseUrl).hostname], {
       method: params.method,
       headers: { Authorization: authorization, 'Content-Type': 'application/json' },
       body: JSON.stringify(params.body),

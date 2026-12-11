@@ -10,6 +10,7 @@ import { ServerBlockNoteEditor } from '@blocknote/server-util';
 import { createCanvasServerSchema } from '@xyne/shared/canvas/serverSchema';
 import { config } from '@/config/env.js';
 import { logger } from '@/utils/logger.js';
+import { internalFetch } from '@/utils/outboundHttp';
 import { prepareYSweetDocKey } from '@/services/ysweetDocKeys.js';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes.js';
 
@@ -53,7 +54,7 @@ function withDocId(base: string, path: string, docId: string): string {
 }
 
 async function ysweetRequest(url: string, path: string, init: RequestInit): Promise<Response> {
-  const res = await fetch(url, init);
+  const res = await internalFetch(config.ysweet.url, url, init);
   if (!res.ok) {
     throw new YSweetHttpError(res.status, path);
   }

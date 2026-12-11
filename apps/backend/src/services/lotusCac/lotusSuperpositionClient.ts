@@ -1,5 +1,6 @@
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import type { LotusCacContext, ResolvedLotusConfig } from './types';
 
 type CacheEntry = {
@@ -58,7 +59,7 @@ export class LotusSuperpositionClient {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
-      const response = await fetch(`${this.endpoint}/config/resolve`, {
+      const response = await internalFetch(this.endpoint, `${this.endpoint}/config/resolve`, {
         method: 'POST',
         headers: {
           Accept: 'application/json',

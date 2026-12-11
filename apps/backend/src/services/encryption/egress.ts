@@ -19,6 +19,7 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
 /** One part of a text: plain, or a sealed value. */
@@ -160,7 +161,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
       target,
     });
-    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+    const response = await internalFetch(config.internal.transitProxyEgressUrl, `${config.internal.transitProxyEgressUrl}/deliver`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sealed }),

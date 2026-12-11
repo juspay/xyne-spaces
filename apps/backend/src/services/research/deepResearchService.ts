@@ -12,6 +12,7 @@
  */
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 
 /** The xyne-ai-extended gateway. Set per deployment; there is no sensible default. */
 function baseUrl(): string {
@@ -62,7 +63,7 @@ async function jsonFetch<T>(url: string, init: RequestInit, outerSignal?: AbortS
     else outerSignal.addEventListener('abort', onAbort, { once: true });
   }
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(baseUrl(), url, {
       ...init,
       headers: {
         'Content-Type': 'application/json',

@@ -17,8 +17,11 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { logger } from '@/utils/logger';
+import { hostFetch } from '@/utils/outboundHttp';
+import { safeWebhookFetch } from '@/utils/ssrfGuard';
 
 const API = 'https://api.notion.com/v1';
+const NOTION_API_HOSTS = ['api.notion.com'] as const;
 export const NOTION_VERSION = '2022-06-28';
 const MIN_GAP_MS = 350;
 
@@ -132,7 +135,7 @@ export class NotionApiCollector {
       const wait = this.lastRequestAt + MIN_GAP_MS - Date.now();
       if (wait > 0) await sleep(wait);
       this.lastRequestAt = Date.now();
-      const res = await fetch(`${API}${pathname}`, {
+      const res = await hostFetch(`${API}${pathname}`, NOTION_API_HOSTS, {
         method,
         headers: {
           Authorization: `Bearer ${typeof this.auth === 'string' ? this.auth : await this.auth.get()}`,
@@ -561,7 +564,7 @@ export class NotionApiCollector {
   private async download(url: string | undefined, name: string, ctx: RenderCtx): Promise<string | null> {
     if (!url) return null;
     try {
-      const res = await fetch(url);
+      const res = await safeWebhookFetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const fromUrl = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? 'file');
       const filename = safeName(name && path.extname(name) ? name : fromUrl);

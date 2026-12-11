@@ -4,7 +4,7 @@ import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
 import { signWebhookPayload } from '@/apps/core/eventSubscriptionUtils';
-import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
+import { internalAppFetch, prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
 import { decrypt } from '@/services/encryptionService';
 import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
 import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
@@ -254,7 +254,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
         signal: AbortSignal.timeout(30_000),
       };
       appResponse = dispatchIsInternal
-        ? await fetch(dispatchUrl, dispatchInit)
+        ? await internalAppFetch(installedApp.webhookUrl, dispatchUrl, dispatchInit)
         : await safeWebhookFetch(dispatchUrl, dispatchInit);
     }
 

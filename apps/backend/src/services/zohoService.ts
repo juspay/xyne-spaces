@@ -3,9 +3,12 @@
  * Sends email replies via Zoho API with sourceId to prevent webhook loops
  */
 
-import axios, { AxiosInstance } from 'axios';
+import { type AxiosInstance } from 'axios';
 import { decrypt } from './encryptionService';
 import { logger } from '@/utils/logger';
+import { hostAxios } from '@/utils/outboundHttp';
+
+const ZOHO_HOSTS = ['desk.zoho.com', 'accounts.zoho.com'] as const;
 
 interface ZohoCredentials {
   refreshToken: string;
@@ -41,7 +44,7 @@ export class ZohoService {
     private sourceId: string
   ) {
     this.credentials = credentials;
-    this.client = axios.create({
+    this.client = hostAxios(ZOHO_HOSTS, {
       baseURL: 'https://desk.zoho.com/api/v1',
       headers: {
         'Content-Type': 'application/json',
@@ -79,7 +82,7 @@ export class ZohoService {
       params.append('grant_type', 'refresh_token');
       params.append('scope', scope);
 
-      const response = await axios.post(
+      const response = await hostAxios(ZOHO_HOSTS).post(
         'https://accounts.zoho.com/oauth/v2/token',
         params,
         {

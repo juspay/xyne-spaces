@@ -26,6 +26,7 @@ import fs from 'fs/promises';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { escapeHtml as esc } from '@/utils/htmlEscape';
+import { hostFetch } from '@/utils/outboundHttp';
 import {
   canvasCreatorInWorkspace,
   importNotionTreeInWorkspace,
@@ -119,6 +120,7 @@ export async function startJob(
 export const STATE_TTL_MS = 10 * 60 * 1000;
 export const NOTION_AUTHORIZE = 'https://api.notion.com/v1/oauth/authorize';
 const NOTION_TOKEN_URL = 'https://api.notion.com/v1/oauth/token';
+const NOTION_HOSTS = ['api.notion.com'] as const;
 
 export interface OAuthState {
   u: string; // Spaces user id
@@ -147,7 +149,7 @@ export interface NotionTokenResponse {
 
 /** POST /v1/oauth/token with the app's credentials (code exchange and refresh). */
 export async function notionTokenRequest(oauth: NonNullable<ReturnType<typeof oauthConfig>>, body: Record<string, unknown>) {
-  const res = await fetch(NOTION_TOKEN_URL, {
+  const res = await hostFetch(NOTION_TOKEN_URL, NOTION_HOSTS, {
     method: 'POST',
     headers: {
       Authorization: `Basic ${Buffer.from(`${oauth.clientId}:${oauth.clientSecret}`).toString('base64')}`,

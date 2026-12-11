@@ -7,6 +7,7 @@
 import { ExternalSource } from '@prisma/client';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { safeProviderFetch } from '@/utils/ssrfGuard';
 import { MicrosoftDeskService } from '@/services/microsoftDeskService';
 import { BaseRefetch, RefetchOptions, RefetchResult } from '../../core/baseRefetch';
 import { MicrosoftTransformer } from './transformer';
@@ -358,7 +359,8 @@ export class MicrosoftRefetch extends BaseRefetch {
     let droppedNoMatch = 0;
 
     while (nextLink && (maxMessages === null || collected.length < maxMessages)) {
-      const response = await fetch(nextLink, {
+      // nextLink comes back from Graph and carries our token: Graph's own host only.
+      const response = await safeProviderFetch(nextLink, [new URL(config.microsoftGraph.baseUrl).hostname], {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (!response.ok) {
