@@ -376,7 +376,7 @@ test('the API table is a tree of routers: paths compose from the folders', () =>
   assert.equal(api.channels.tagsConfig.get.key, 'GET /channels/:channelId/tags-config');
   assert.equal(api.messages.reactions.bulk.key, 'POST /messages/reactions/bulk');
   assert.equal(api.organizations.list.key, 'GET /organizations');
-  assert.equal(routeContracts(api).length, 875);
+  assert.equal(routeContracts(api).length, 874);
 });
 
 test('compose: content is trimmed and its custom emojis inlined, as conversationService does; not in a flow card', () => {
@@ -439,4 +439,10 @@ test('/apps is the bot API only; the dashboard side is /app-management', () => {
   }
   assert.equal(api.appManagement.installed.permissions.key, 'GET /app-management/installed/:installedAppId/permissions');
   assert.equal(api.appManagement.channel.commands.key, 'GET /app-management/channel/:channelId/commands');
+});
+
+test('SDLC: no route hands a git login or repository access to a sandbox', () => {
+  // a sandbox's git goes through git-gateway; the credential envelope and repository-access routes are gone
+  assert.deepEqual(Object.keys(api.internal.sdlc.vcs).sort(), ['pullRequests']);
+  assert.deepEqual(routeContracts(api.internal.sdlc).filter((c) => /credential|repository-access/i.test(c.path)).map((c) => c.key), []);
 });

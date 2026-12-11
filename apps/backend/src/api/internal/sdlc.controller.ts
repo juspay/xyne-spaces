@@ -1,7 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { z, ZodError, type ZodType } from 'zod';
 import {
-  bootstrapSdlcRuntimeCredentialSchema,
   createSdlcPullRequestSchema,
   listSdlcWikiPagesSchema,
   resolveSdlcAgentRepositorySchema,
@@ -216,16 +215,6 @@ export const internalSdlcArtifactsList = controller(api.internal.sdlc.artifactVe
 );
 
 // ─── /internal/sdlc/vcs ─────────────────────────────────────────────────────
-
-export const internalSdlcRuntimeCredentialsBootstrap = controller(api.internal.sdlc.vcs.runtimeCredentialsBootstrap, options, async ({ body }) =>
-  asBefore(async () => {
-    const input = bootstrapSdlcRuntimeCredentialSchema.parse(body);
-    const { envelope, repository } = await sdlcVcs.bootstrapSandboxCredential(input);
-    return envelope
-      ? { success: true as const, envelope, repository }
-      : { success: true as const, anonymous: true as const, repository };
-  }),
-);
 
 export const internalSdlcPullRequests = controller(api.internal.sdlc.vcs.pullRequests, options, async ({ body, headers }, reply) =>
   asBefore(async () => {

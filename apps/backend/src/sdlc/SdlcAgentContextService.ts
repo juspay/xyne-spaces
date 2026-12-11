@@ -79,7 +79,7 @@ export class SdlcAgentContextService {
     };
   }
 
-  /** No repository is pinned: the agent picks one with sdlc-repository-access when it needs code. */
+  /** No repository is pinned in the hub: code work uses the agent's pinned sandbox profile. */
   async buildForHub(
     actor: SdlcActor,
     channelId: string,

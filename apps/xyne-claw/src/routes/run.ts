@@ -47,7 +47,6 @@ import { parseReplyFormat,
   type Todo,
   type UiWidget,
   type ToolExecutionContext,
-  cleanupSdlcSandboxCredentialsForContext,
   openPaletteAdmits,
   openPaletteMode,
   openPaletteModeFromTools,
@@ -189,6 +188,7 @@ import {
   // scope; this shared util is the single-source scheduled/automation check.
   isReadOnlyJob as isScheduledOrAutomationRun,
   type SetupStep,
+  cleanRepoAddress,
 } from "xyne-claw-shared";
 import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
 import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
@@ -1559,7 +1559,6 @@ async function processBoundTask(
   // the run — without explicit cleanup, up-to-1GB screen captures accumulate
   // under <cwd>/.context/recordings/ forever.
   const stagedRecordingAbsPaths: string[] = [];
-  let sdlcSandboxCleanupContext: ToolExecutionContext | undefined;
   const tid = traceId ?? sessionId.slice(0, 8);
   const log = (msg: string) => clog.info(`[run] [${tid}] ${msg}`);
   const logErr = (msg: string, err?: unknown) =>
@@ -1930,9 +1929,6 @@ async function processBoundTask(
     const sbxGitRepos = agentConfig?.["sbxGitRepos"];
     if (Array.isArray(sbxGitRepos) && sbxGitRepos.length > 0) {
       meta["sbxGitRepos"] = JSON.stringify(sbxGitRepos.filter((r) => typeof r === "string"));
-    }
-    if (trustedSdlcContext) {
-      sdlcSandboxCleanupContext = { config: {}, meta };
     }
     const spacesConversationId = agentConfig?.["SPACES_CONVERSATION_ID"];
     if (spacesConversationId && typeof spacesConversationId === "string")
@@ -3656,22 +3652,15 @@ async function processBoundTask(
       // sandbox-* slug in tools.custom.
       return customList.some((s) => s.startsWith("sandbox-"));
     })();
-    const sdlcRepositoryAccessEnabled =
-      Boolean(meta[SDLC_META_KEYS.actorUserId]) &&
-      (((agentConfig?.["tools"] as Record<string, unknown> | undefined)?.["custom"] ?? []) as unknown[]).includes(
-        "sdlc-repository-access",
-      );
     if (sandboxEnabledForPrompt) {
       const sandboxLines: string[] = [
         "## Sandbox usage",
-        sdlcRepositoryAccessEnabled
-          ? "SDLC hub repositories: follow the SDLC Run Context section for sandbox, repository access and pull requests. Capability is not authorization: inspect only unless the task explicitly requires implementation. Follow the repository's declared package manager and setup instructions. If a required package-manager command is unavailable, make one bounded attempt to install/enable it; use npm as a fallback only when the repository's scripts and lockfiles support npm. Do not loop on environment repair. If setup or verification still fails, stop cleanly and report the exact command/error, changes already completed, checks not run, and branch/commit/PR state."
-          : "READ vs WRITE — this matters. For read-first repos (e.g. xyne-spaces) `sandbox-repo-setup` DEFAULTS to an instant READ-ONLY git sandbox (no wait): use it for reading, grepping, and inspecting code / PR review — which is almost everything. Only call `sandbox-repo-setup` with `write:true` when you must actually EDIT files, build, run tests, or commit — that claims a short-lived, auto-expiring writable dev sandbox. Do NOT request write just to look at code; default to read and escalate to write only when you're about to change something.",
+        "READ vs WRITE — this matters. For read-first repos (e.g. xyne-spaces) `sandbox-repo-setup` DEFAULTS to an instant READ-ONLY git sandbox (no wait): use it for reading, grepping, and inspecting code / PR review — which is almost everything. Only call `sandbox-repo-setup` with `write:true` when you must actually EDIT files, build, run tests, or commit — that claims a short-lived, auto-expiring writable dev sandbox. Do NOT request write just to look at code; default to read and escalate to write only when you're about to change something.",
         "Sandbox tools (sandbox-create, sandbox-run, sandbox-write-file, sandbox-read-file, sandbox-deliver-files, sandbox-pw-*) run code/commands in an isolated VM. Use them whenever you need execution, file generation, screenshots, or browser automation.",
         "- To send a file BACK to the user, you MUST call `sandbox-deliver-files` with the path(s). Returning file contents as text in your reply is NOT delivery — Spaces won't render it as an attachment.",
         "- Reuse a single sandbox session across many commands when possible. Avoid one-shot `sandbox-run` calls if you need to keep state.",
         "- For URLs of the form `http://localhost:<port>` (dashboard :5173, backend :3001) use `sandbox-pw-*` tools, NOT `sandbox-run` with inline Playwright. The browser inside the sandbox can reach those addresses.",
-        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox has push credentials). There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
+        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
         "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
       ];
       // Surface an active session for this conversation so the agent reuses
@@ -3736,7 +3725,7 @@ async function processBoundTask(
           );
         } else {
           sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${pinnedRepo.repoUrl}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`.` +
+            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`.` +
               (setupLines.length > 0
                 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
                 : "") +
@@ -5213,9 +5202,6 @@ async function processBoundTask(
       });
     }
   } finally {
-    if (sdlcSandboxCleanupContext) {
-      await cleanupSdlcSandboxCredentialsForContext(sdlcSandboxCleanupContext).catch(() => {});
-    }
     if (mcpCleanup) {
       await mcpCleanup().catch(() => {});
     }

@@ -18,6 +18,8 @@ const ONE_SHOT_SESSION_TIMEOUT_MS = 60 * 1000;
 // throttles per-source-snapshot CreateVolume ops, so bursts trip a
 // self-sustaining retry loop. 10s spacing keeps callers under the budget.
 const DEFAULT_MIN_CREATE_SPACING_MS = 10_000;
+/** Claim annotation that carries the signed list of repositories the sandbox may use through the git-gateway. */
+export const GIT_SCOPE_ANNOTATION = "xyne.ai/git-scope";
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -114,6 +116,24 @@ export class KataClient {
 
     await this.claimCreateSlot();
 
+    // The claim's end time is worked out the same way with or without a list.
+    // A claim without a list keeps exactly the body it always had.
+    const endTime = new Date(Date.now() + timeoutMs);
+    const shutdownTime = endTime.toISOString();
+    let annotations: Record<string, string> | undefined;
+    if (options.gitScope) {
+      // ask for the signed list now, before the claim exists. if this throws,
+      // we stop here and no claim is created.
+      const token = await options.gitScope({ claimName, namespace, template, endTime });
+      // an empty answer is a failure too: never create the claim without its list
+      if (typeof token !== "string" || token.length === 0) {
+        throw new Error(`No git scope was returned for SandboxClaim ${claimName}; the claim was not created.`);
+      }
+      // the list goes on the claim as the xyne.ai/git-scope annotation, in this
+      // same create call, so the claim never exists without it
+      annotations = { [GIT_SCOPE_ANNOTATION]: token };
+    }
+
     await this.k8sClient.createNamespacedCustomObject({
       group: GROUP,
       version: VERSION,
@@ -125,6 +145,8 @@ export class KataClient {
         metadata: {
           name: claimName,
           namespace,
+          // only a claim with a list gets the annotation
+          ...(annotations ? { annotations } : {}),
         },
         spec: {
           sandboxTemplateRef: {
@@ -132,7 +154,7 @@ export class KataClient {
           },
           lifecycle: {
             shutdownPolicy: "Delete",
-            shutdownTime: new Date(Date.now() + timeoutMs).toISOString(),
+            shutdownTime,
           },
         },
       },

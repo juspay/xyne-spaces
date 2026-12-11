@@ -14,10 +14,10 @@ rules:
       - get
       - list
       - watch
+      # create and delete only: a claim is never edited after it is created (its signed repo
+      # list, annotation xyne.ai/git-scope, must not be replaceable on a running sandbox)
       - create
       - delete
-      - patch
-      - update
   - apiGroups:
       - agents.x-k8s.io
     resources:

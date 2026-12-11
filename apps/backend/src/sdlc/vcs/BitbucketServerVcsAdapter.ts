@@ -2,7 +2,6 @@ import { createHash } from 'crypto';
 import type {
   CapabilityEvidence,
   FirstParentHistory,
-  GitAuthentication,
   ParsedRepository,
   PullRequestInput,
   PullRequestInspection,
@@ -275,20 +274,6 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
         bitbucketWritePermission: canPush,
       },
     };
-  }
-
-  buildGitAuthentication(credential: {
-    token: string;
-    identityLogin: string | null;
-  }): GitAuthentication {
-    if (!credential.identityLogin) {
-      throw new VcsProviderError(
-        'BITBUCKET_IDENTITY_INVALID',
-        'Revalidate this Bitbucket credential before using it',
-        409
-      );
-    }
-    return { username: credential.identityLogin, password: credential.token };
   }
 
   async createPullRequest(token: string, input: PullRequestInput): Promise<PullRequestResult> {
