@@ -452,7 +452,15 @@ export const auth = defineAuth(api, {
   customInstruction: 'session',
   analyticsQuery: 'session',
   xyneAi: 'session',
-  collections: 'session',
+  collections: {
+    claw: 'app',
+    accessible: 'session',
+    items: 'session',
+    search: 'session',
+    upload: 'session',
+    uploadDriveLink: 'session',
+    driveImportStatus: 'session',
+  },
   calls: {
     claw: 'app',
     admin: 'session',
