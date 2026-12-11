@@ -57,6 +57,18 @@ describe("Tabs (shadcn base-nova)", () => {
     expect(html).toContain("First panel")
   })
 
+  it("puts no gap between the list and the panels; the page spaces its own tab row", () => {
+    const root = render().match(/<div[^>]*data-slot="tabs"[^>]*class="([^"]*)"|<div[^>]*class="([^"]*)"[^>]*data-slot="tabs"/)
+    const cls = (root?.[1] ?? root?.[2] ?? "").split(/\s+/)
+    expect(cls).toContain("group/tabs")
+    expect(cls.some((c) => /(^|:)gap-/.test(c))).toBe(false)
+  })
+
+  it("keeps vertical tabs at their size height: no flex-1 stretching or shrinking in a column", () => {
+    // flex-1 in a column list sets flex-basis 0, which overrides the tab height
+    expect(allClasses()).toContain("group-data-vertical/tabs:flex-none")
+  })
+
   it("marks the list with its variant and the root with its orientation", () => {
     expect(render("line")).toContain('data-variant="line"')
     expect(render("default", "vertical")).toContain('data-orientation="vertical"')
@@ -89,13 +101,18 @@ describe("Tabs (shadcn base-nova)", () => {
     expect(render()).toContain('data-size="default"')
   })
 
-  it("matches the dashboard Tabs at the default size: 12px padding, 14px text, 8px corners", () => {
+  it("matches the channel header's tabs at the default size: 10px inset, 14px icons and text, -0.28px tracking", () => {
     const list = tabsListVariants({})
-    // icon rows in the dashboard use 14px icons with an 8px gap
-    for (const v of ["[--tabs-px:0.75rem]", "[--tabs-text:0.875rem]", "[--tabs-radius:--theme(--radius-lg)]", "[--tabs-icon:0.875rem]", "[--tabs-gap:0.5rem]"])
+    // 9px padding inside the 1px border puts the content 10px from the edge on both sides
+    for (const v of ["[--tabs-px:0.5625rem]", "[--tabs-px-icon:0.5625rem]", "[--tabs-text:0.875rem]", "[--tabs-radius:--theme(--radius-lg)]", "[--tabs-icon:0.875rem]", "[--tabs-gap:0.5rem]", "[--tabs-tracking:-0.0175rem]"])
       expect(list).toContain(v)
+    // other sizes keep normal tracking
+    for (const size of ["xs", "sm", "lg", "xl"] as const)
+      expect(tabsListVariants({ size })).toContain("[--tabs-tracking:normal]")
+    // 2px between tabs
+    expect(tabsListVariants({ variant: "default" })).toContain("gap-0.5")
     const classes = allClasses()
-    for (const c of ["h-(--tabs-h)", "px-(--tabs-px)", "text-(length:--tabs-text)", "rounded-(--tabs-radius)", "gap-(--tabs-gap)"])
+    for (const c of ["h-(--tabs-h)", "px-(--tabs-px)", "text-(length:--tabs-text)", "rounded-(--tabs-radius)", "gap-(--tabs-gap)", "tracking-(--tabs-tracking)"])
       expect(classes).toContain(c)
   })
 
@@ -108,10 +125,10 @@ describe("Tabs (shadcn base-nova)", () => {
     expect(classes).toContain("group-data-[variant=enclosed]/tabs-list:rounded-md")
   })
 
-  it("uses regular weight and a soft hover fill on the default variant, medium weight elsewhere", () => {
+  it("uses medium weight in every variant and a soft hover fill on the default variant", () => {
     const classes = allClasses()
     expect(classes).toContain("font-medium")
-    expect(classes).toContain("group-data-[variant=default]/tabs-list:font-normal")
+    expect(classes).not.toContain("font-normal")
     expect(classes).toContain("group-data-[variant=default]/tabs-list:hover:bg-muted/60")
     expect(classes).toContain("text-muted-foreground")
     expect(classes).not.toContain("text-foreground/60")
@@ -146,22 +163,25 @@ describe("Tabs (shadcn base-nova)", () => {
     expect(classes).toContain("group-data-animated/tabs:after:hidden")
   })
 
-  it("slides panels from the side the user moved towards, faster on exit", () => {
+  it("slides panels like Base UI's animated-panels demo: half their size, 175ms fade, 350ms move", () => {
     const classes = allClasses()
-    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-starting-style:data-[activation-direction=right]:translate-x-3")
-    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-ending-style:data-[activation-direction=right]:-translate-x-3")
-    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-starting-style:opacity-0")
-    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-ending-style:duration-150")
+    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-starting-style:data-[activation-direction=right]:translate-x-1/2")
+    expect(classes).toContain("group-data-animate-panels/tabs:motion-safe:data-ending-style:data-[activation-direction=right]:-translate-x-1/2")
+    expect(classes).toContain("group-data-animate-panels/tabs:data-starting-style:opacity-0")
+    expect(classes).toContain("group-data-animate-panels/tabs:[transition:opacity_175ms_ease,translate_350ms_cubic-bezier(0.22,1,0.36,1)]")
     expect(classes).toContain("group-data-animate-panels/tabs:row-start-2")
+    // the root clips the slide along its axis
+    expect(classes).toContain("data-animate-panels:data-horizontal:overflow-x-clip")
   })
 
-  it("turns motion off for prefers-reduced-motion", () => {
+  it("keeps only the crossfade for prefers-reduced-motion, as Base UI's demo does", () => {
     const classes = allClasses()
     expect(classes).toContain("motion-reduce:transition-none") // indicator
-    // every panel transition and offset sits behind motion-safe
-    const panelMotion = classes.filter((c) => /data-(starting|ending)-style|transition-\[opacity/.test(c))
-    expect(panelMotion.length).toBeGreaterThan(0)
-    expect(panelMotion.filter((c) => !c.includes("motion-safe:"))).toEqual([])
+    expect(classes).toContain("group-data-animate-panels/tabs:motion-reduce:[transition:opacity_175ms_ease]")
+    // every panel offset sits behind motion-safe
+    const offsets = classes.filter((c) => /data-(starting|ending)-style.*translate/.test(c))
+    expect(offsets.length).toBeGreaterThan(0)
+    expect(offsets.filter((c) => !c.includes("motion-safe:"))).toEqual([])
   })
 
   it("lets indicatorClassName restyle the indicator", () => {
