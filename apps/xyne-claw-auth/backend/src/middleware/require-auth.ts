@@ -6,6 +6,7 @@ import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/use
 import { authenticateCaller } from "../lib/service-assertion.js";
 import { checkResultCallbackToken, verifySessionToken } from "../lib/session-tokens.js";
 import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegation.js";
+import { checkDelegationPurpose, reportPurposeFailure, PURPOSE_MODE } from "../lib/delegation-purpose.js";
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { prisma } from "../db.js";
 
@@ -308,6 +309,28 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
       "delegation",
     );
     log.debug?.(`[require-auth] delegation kid=${delegation.keyId} jti=${delegation.jti ?? "-"} purpose=${delegation.purpose ?? "-"}`);
+    // What this token was minted FOR. Binding a token to one request without
+    // also binding it to one PURPOSE leaves it as powerful as the widest route
+    // it can reach (lib/delegation-purpose.ts). Warn-mode until the Spaces
+    // backend mints purposes — it does not today, so rejecting here would 401
+    // every Spaces call.
+    const purposeVerdict = checkDelegationPurpose({
+      method: req.method,
+      path: req.originalUrl ?? req.url,
+      purpose: delegation.purpose,
+    });
+    if (!purposeVerdict.ok) {
+      reportPurposeFailure({
+        method: req.method,
+        path: req.originalUrl ?? req.url,
+        purpose: delegation.purpose,
+        verdict: purposeVerdict,
+        userId: delegation.spacesUserId,
+        keyId: delegation.keyId,
+        mode: PURPOSE_MODE,
+      });
+      if (PURPOSE_MODE === "enforce") return "rejected";
+    }
     return "delegation";
   }
 

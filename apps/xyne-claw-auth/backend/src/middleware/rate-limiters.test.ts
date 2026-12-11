@@ -338,10 +338,16 @@ describe("isUnlimitedSpacesCall", () => {
   // The cases above mirror the mount; this pins the real one in http/routes.ts.
   it("is wired into routes.ts ahead of apiLimiter", () => {
     const source = readFileSync(fileURLToPath(new URL("../http/routes.ts", import.meta.url)), "utf8");
-    const mount = source.slice(source.indexOf("app.use(BASE, (req: Request, res: Response, next: NextFunction)"));
+    const mount = source.slice(
+      source.indexOf("const rateLimitBase = (req: Request, res: Response, next: NextFunction)"),
+    );
     const skip = mount.indexOf("if (isUnlimitedSpacesCall(req))");
     const limiter = mount.indexOf("apiLimiter(req, res, next)");
     expect(skip).toBeGreaterThan(0);
     expect(limiter).toBeGreaterThan(skip);
+    // One named handler, mounted on both bases: v2 is a new base, so it would
+    // otherwise escape the limiter entirely.
+    expect(source).toContain("app.use(BASE, rateLimitBase)");
+    expect(source).toContain("app.use(BASE_V2, rateLimitBase)");
   });
 });

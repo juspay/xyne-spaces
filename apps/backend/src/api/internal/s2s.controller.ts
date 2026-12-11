@@ -227,7 +227,10 @@ export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, op
  * before binding its session. Answers whether the conversation exists and whether the user is a
  * member of its channel (or it is a PUBLIC channel in the user's workspace). Spaces owns this ACL.
  */
-export const internalConversationAccess = controller(api.internal.conversationAccess, options, async ({ body }) => {
+// clawOptions, not the legacy s2sKey gate: the only caller is claw-auth's
+// conversation-access.ts, which signs a service assertion and sends no shared
+// key — on the legacy gate every check 401s and fail-closed callers refuse.
+export const internalConversationAccess = controller(api.internal.conversationAccess, clawOptions, async ({ body }) => {
   try {
     const { conversationId, userId } = (body ?? {}) as { conversationId?: string; userId?: string };
     if (!conversationId || !userId) {

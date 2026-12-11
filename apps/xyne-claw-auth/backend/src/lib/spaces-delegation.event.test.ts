@@ -13,12 +13,12 @@ beforeAll(async () => {
   state.keys = { "spaces-1": await exportSPKI(pair.publicKey) };
 });
 
-const body = Buffer.from(JSON.stringify({ eventType: "APP_MENTION", payload: { userId: "alice", workspaceId: "ws1" } }));
+const body = Buffer.from(JSON.stringify({ eventType: "APP_MENTIONED", payload: { userId: "alice", workspaceId: "ws1" } }));
 const bh = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 async function eventToken(o: { typ?: string; app?: string; bh?: string; sub?: string; noJti?: boolean } = {}) {
   const now = Math.floor(Date.now() / 1000);
-  const j = new SignJWT({ ws: "ws1", app: o.app ?? "app1", bh: o.bh ?? bh(body), prp: "event:APP_MENTION" })
+  const j = new SignJWT({ ws: "ws1", app: o.app ?? "p1", bh: o.bh ?? bh(body), prp: "event:APP_MENTIONED" })
     .setProtectedHeader({ alg: "ES256", kid: "spaces-1", typ: o.typ ?? "claw-event+jwt" })
     .setIssuer("xyne-spaces").setAudience("xyne-claw-auth").setSubject(o.sub ?? "alice")
     .setIssuedAt(now).setExpirationTime(now + 300);
@@ -27,24 +27,24 @@ async function eventToken(o: { typ?: string; app?: string; bh?: string; sub?: st
 }
 
 describe("verifySpacesEvent", () => {
-  it("accepts a token for this agent app over this exact body", async () => {
+  it("accepts a token for this app over this exact body", async () => {
     const { verifySpacesEvent } = await import("./spaces-delegation.js");
-    const r = await verifySpacesEvent(await eventToken(), "app1", body);
-    expect(r).toMatchObject({ spacesUserId: "alice", workspaceId: "ws1", appId: "app1", jti: "jti-1" });
+    const r = await verifySpacesEvent(await eventToken(), "p1", body);
+    expect(r).toMatchObject({ spacesUserId: "alice", workspaceId: "ws1", appId: "p1", jti: "jti-1" });
   });
   it.each([
-    ["for another agent app", { app: "app2" }, "wrong-app"],
+    ["for another app", { app: "p2" }, "wrong-app"],
     ["over a different body", { bh: "00" }, "body-mismatch"],
     ["of a different type (a plain delegation token)", { typ: "JWT" }, "invalid"],
     ["without jti", { noJti: true }, "invalid"],
   ])("rejects a token %s", async (_n, o, reason) => {
     const { verifySpacesEvent } = await import("./spaces-delegation.js");
-    expect(await verifySpacesEvent(await eventToken(o), "app1", body)).toBe(reason);
+    expect(await verifySpacesEvent(await eventToken(o), "p1", body)).toBe(reason);
   });
   it("rejects when the body was changed after signing", async () => {
     const { verifySpacesEvent } = await import("./spaces-delegation.js");
     const tampered = Buffer.from(body.toString().replace("alice", "mallory"));
-    expect(await verifySpacesEvent(await eventToken(), "app1", tampered)).toBe("body-mismatch");
+    expect(await verifySpacesEvent(await eventToken(), "p1", tampered)).toBe("body-mismatch");
   });
 });
 

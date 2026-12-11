@@ -5,7 +5,13 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const mcpSrc = readFileSync(resolve(here, "./mcp.ts"), "utf8");
-const webhookSrc = readFileSync(resolve(here, "./webhook.ts"), "utf8");
+// The handlers moved to surfaces/spaces/mention-dispatch.ts in the
+// XYNE-67486 pure-move split. These pins search text and slice between
+// markers that pair up inside one function, so reading the two files
+// concatenated keeps every assertion's meaning unchanged.
+const webhookSrc =
+  readFileSync(resolve(here, "./webhook.ts"), "utf8") +
+  readFileSync(resolve(here, "../surfaces/spaces/mention-dispatch.ts"), "utf8");
 
 // The automation app-mode swap is decided at ENTRY BUILD (which servers get
 // listed), not by splicing the finished listing. These tests pin the load-

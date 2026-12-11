@@ -14,6 +14,7 @@ import { spacesSyncRouter } from "../routes/spaces-sync.js";
 import { gatewaysRouter } from "../routes/gateways.js";
 import { webhookRouter } from "../routes/webhook.js";
 import { agentFlowActionRouter, flowActionRouter } from "../routes/flow-action.js";
+import { canvasInternalRouter, canvasSdkRouter, deskCanvasCallbackRouter, requireLoopback } from "../routes/canvas-internal.js";
 import { twinDraftInternalRouter } from "../routes/twin-draft-internal.js";
 import { attachmentsInternalRouter } from "../routes/attachments.js";
 import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js";
@@ -43,8 +44,6 @@ import { organizationsRouter } from "../routes/organizations.js";
 // backfill has run everywhere and `agent.config.designSystem` is dropped.
 import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-design-systems.js";
 import { dashboardRouter } from "../routes/dashboard.js";
-// TODO(claw-enc): move to the claw encryption service
-import { canvasInternalRouter, canvasSdkRouter, deskCanvasCallbackRouter, requireLoopback } from "../routes/canvas-internal.js";
 import { messagingRouter } from "../surfaces/messaging/routes/index.js";
 import { agentChatRouter, agentChatInternalRouter } from "../routes/agent-chat.js";
 import { devicesRouter } from "../routes/devices.js";
@@ -105,6 +104,8 @@ import { entityExtractionRouter } from "../routes/entity-extraction.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 import { mcpGatewayRouter } from "../mcpgateway/index.js";
 import { requireAuth, requireUserAuth } from "../middleware/require-auth.js";
+import { runsV2Router } from "../routes/runs-v2.js";
+import { conversationsV2Router } from "../routes/conversations-v2.js";
 import { requireClawAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
@@ -112,6 +113,11 @@ import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
 
 const BASE = "/claw/api/v1";
+
+// The credential-bearing door (T-01). A separate base because it is a different
+// contract, not a different version of the same one: v1 routes pass bodies
+// through, v2 refuses anything it does not name.
+const BASE_V2 = "/claw/api/v2";
 
 function mountRequestContext(app: Express): void {
   // Per-request structured log context (requestId) + request start/end.
@@ -133,7 +139,7 @@ function mountRequestContext(app: Express): void {
     res.json({ status: "ok", service: "xyne-claw-auth", uptime: process.uptime() });
   });
 
-  app.use(BASE, (req: Request, res: Response, next: NextFunction) => {
+  const rateLimitBase = (req: Request, res: Response, next: NextFunction): void => {
     if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
       next();
       return;
@@ -144,7 +150,10 @@ function mountRequestContext(app: Express): void {
       return;
     }
     apiLimiter(req, res, next);
-  });
+  };
+  app.use(BASE, rateLimitBase);
+  // v2 is a new base, so it would otherwise escape the limiter entirely.
+  app.use(BASE_V2, rateLimitBase);
 }
 
 function mountCoreApi(app: Express): void {
@@ -153,6 +162,15 @@ function mountCoreApi(app: Express): void {
   // token hash and serves HTML under a CSP sandbox.
   // The link alone is not enough: the viewer must be signed in to Spaces, and
   // `review_room` shares additionally require org membership in-router.
+  // T-01: the credential-bearing run-start. requireAuth accepts a Spaces
+  // session cookie, a delegation token or a run token, and stamps the verified
+  // user — which is the only identity this route reads.
+  app.use(`${BASE_V2}/runs`, requireAuth, runsV2Router);
+  // T-08 — where a run's output is READ. Same credential rules as the start
+  // (requireAuth: session or delegation); the route itself refuses a run token,
+  // which proves which RUN is calling rather than which person is reading.
+  app.use(`${BASE_V2}/conversations`, requireAuth, conversationsV2Router);
+
   app.use(`${BASE}/public/design-shares`, requireUserAuth, publicDesignSharesRouter);
 
   // MCP connector CRUD. requireUserAuth verifies a real Spaces session cookie and
@@ -244,11 +262,6 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/skills`, skillsInternalRouter);
   app.use(`${BASE}/internal/artifact-apps`, artifactAppsInternalRouter);
   app.use(`${BASE}/internal/runs`, runsInternalRouter);
-  // Interim canvas read/edit only from this pod's xyne-spaces MCP child (its loopback secret);
-  // desk result from xyne-claw; SDK markdown routes for keyed canvases.
-  app.use(`${BASE}/internal/canvas`, requireLoopback, canvasInternalRouter);
-  app.use(`${BASE}/internal/desk-canvas`, requireRuntime, deskCanvasCallbackRouter);
-  app.use(`${BASE}/canvases`, requireUserAuth, canvasSdkRouter);
 }
 
 function mountOAuthProviders(app: Express): void {
@@ -327,6 +340,11 @@ function mountRunAndWebhooks(app: Express): void {
   // Must stay above the service-gated /flow mount.
   app.use(`${BASE}/flow/app`, agentFlowActionRouter);
   app.use(`${BASE}/flow`, requireRuntime, flowActionRouter);
+  // Interim canvas read/edit only from this pod's xyne-spaces MCP child (its loopback secret);
+  // desk result from xyne-claw; SDK markdown routes for keyed canvases.
+  app.use(`${BASE}/internal/canvas`, requireLoopback, canvasInternalRouter);
+  app.use(`${BASE}/internal/desk-canvas`, requireRuntime, deskCanvasCallbackRouter);
+  app.use(`${BASE}/canvases`, requireUserAuth, canvasSdkRouter);
   // Each job runs under a delegation its owner signs in the Claw UI (the data plane checks it).
   app.use(`${BASE}/scheduled-jobs`, requireAuth, scheduledJobsRouter);
   // Runtime only: the ask-question tool stores questions here (service assertion);

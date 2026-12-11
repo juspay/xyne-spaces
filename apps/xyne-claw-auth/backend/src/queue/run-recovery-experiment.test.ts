@@ -47,7 +47,9 @@ describe("experiment context survives recovery", () => {
     // enqueue side: recovery → QueuedMessage
     expect(read("./run-recovery-worker.ts")).toContain("experiment: dispatchPayload.experiment");
     // drain side: QueuedMessage → /internal/run
-    expect(read("../routes/webhook.ts")).toContain("experiment: msg.experiment");
+    expect(
+      read("../routes/webhook.ts") + read("../surfaces/spaces/mention-dispatch.ts"),
+    ).toContain("experiment: msg.experiment");
     // and the carrier type must declare it
     expect(read("../lib/message-queue.ts")).toContain("experiment?:");
   });

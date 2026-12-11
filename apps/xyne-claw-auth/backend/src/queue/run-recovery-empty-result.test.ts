@@ -10,7 +10,11 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string): string => readFileSync(resolve(here, rel), "utf8");
-const webhook = (): string => read("../routes/webhook.ts");
+// The handlers and queue drains moved to surfaces/spaces/mention-dispatch.ts
+// in the XYNE-67486 pure-move split; reading the pair concatenated keeps
+// these source pins pointed at their targets wherever they now live.
+const webhook = (): string =>
+  read("../routes/webhook.ts") + read("../surfaces/spaces/mention-dispatch.ts");
 const worker = (): string => read("./run-recovery-worker.ts");
 
 describe("empty completed callbacks defer to run recovery", () => {

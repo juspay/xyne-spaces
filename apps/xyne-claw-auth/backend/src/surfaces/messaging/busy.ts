@@ -1,6 +1,7 @@
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
 import { claimOrQueue } from "../../lib/conversation-gate.js";
+import { queuedRunPayloadForPersist } from "../../lib/queued-run-payload.js";
 import { attachSlotSession, releaseSlot } from "../../lib/message-queue.js";
 import { rememberActiveRun, rememberChatTarget } from "./commands.js";
 import { enqueueOutbound, typingFinished, typingStarted } from "./delivery.js";
@@ -34,7 +35,13 @@ export async function dispatchOrQueueChannelRun(input: ChannelRunInput): Promise
       task: input.task,
       eventType: input.eventType,
       responseMode: "conversation",
-      dispatchPayload: run.body,
+      // Only what a drain may replay is persisted (lib/queued-run-payload.ts),
+      // which leaves out two things on purpose: identity, because the
+      // top-level userId/orgId above are the authority, and the resolved
+      // providerConfigs, so no decrypted credential is written to Redis.
+      // Filtered here rather than in buildChannelRun because the LIVE path
+      // (postChannelRun) still reads both from this body.
+      dispatchPayload: queuedRunPayloadForPersist(run.body as unknown as Record<string, unknown>),
       sessionContext: run.sessionContext as unknown as Record<string, unknown>,
     },
     place: "chat",

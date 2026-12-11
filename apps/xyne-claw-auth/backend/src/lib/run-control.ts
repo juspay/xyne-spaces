@@ -15,9 +15,12 @@ import { errMsg } from "./errors.js";
 import { fetchClawRunWithRetry } from "./claw-fetch.js";
 import { consumeAlreadyOpenStream, type ConsumeClawStreamOptions, type ConsumeClawStreamResult } from "./consume-claw-stream.js";
 import { cancelDataPlaneRun, copyRefs } from "./data-plane.js";
+import { AGENT_RUN_USER } from "./agent-owned-run.js";
+import { publishLiveEvent } from "./live-conversation-bus.js";
 import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTerminalCallback } from "./run-bridge.js";
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
+import type { VerifiedActor } from "./run-actor.js";
 import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 
@@ -31,9 +34,17 @@ export interface RunFor {
   resolveSpacesAuth?: StartRunInput["resolveSpacesAuth"];
   /** The browser's transit key and device signature, when the turn came from a chat route (transit.ts). */
   browser?: BrowserRun | undefined;
+  /**
+   * Who is starting this run, for callers that have proved it.
+   *
+   * Typed here so a plain object cannot be passed without a cast; the run layer
+   * still verifies it at runtime and falls to least privilege if it is not one
+   * it sealed. Typed at the API boundary, checked at the trust boundary.
+   */
+  actor?: VerifiedActor | undefined;
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, actor }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -41,6 +52,7 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     isInternalRun: true,
     wantsSse,
     authenticatedUserId: user,
+    ...(actor ? { actor } : {}),
     ...(resolveSpacesAuth ? { resolveSpacesAuth } : {}),
     ...(browser ? { browser } : {}),
   };
@@ -201,18 +213,79 @@ async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: 
 }
 
 /**
- * Cancel `userId`'s run. The runtime aborts the run; the data plane is what
- * makes it stop, and only for the run's owner (any of `userIds`).
+ * Cancel a run, if the caller owns it.
+ *
+ * `userIds` is every identity the caller may act as (its own id plus aliases);
+ * it defaults to `userId`, which is what internal callers pass after reading the
+ * run row themselves.
+ *
+ * Two bugs this shape exists to close, both arriving with #3536 :
+ *
+ * ONE — anyone could cancel anyone. The stop was sent to the runtime FIRST,
+ * unconditionally, and ownership gated only the data-plane stop. So any
+ * authenticated caller could halt another user's run at the runtime and merely
+ * fail to stop its data plane. Ownership is now decided BEFORE the runtime is
+ * told anything, against the run ROW rather than the caller's claim.
+ *
+ * TWO — a run with no user could not be cancelled at all. `controlRun` refuses a
+ * blank user with a 400, and the owner lookup could not match one either, so
+ * `cancelRun(sessionId, run.userId ?? "")` stopped nothing and said so in a way
+ * its callers discard. A run with no user has no owner to protect, so it stays
+ * cancellable and acts as the agent user.
+ *
+ * Missing and not-yours both answer 404, deliberately: telling them apart is a
+ * probe for which session ids exist. A row that was never written is therefore
+ * not cancellable — the trade is intentional, and the canonical run-start path
+ * now awaits that row for every chat surface rather than writing it
+ * fire-and-forget.
  */
 export async function cancelRun(sessionId: string, userId: string, userIds: string[] = [userId]): Promise<RunControlResult> {
-  const result = await controlRun("cancel", sessionId, userId);
-  const owners = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
-  const owned = owners.length
-    ? await prisma.agentRun
-        .findFirst({ where: { sessionId, userId: { in: owners } }, select: { sessionId: true } })
-        .catch(() => null)
-    : null;
-  if (owned) await cancelDataPlaneRun(sessionId);
+  if (!sessionId) return { status: 400, body: { success: false, error: "sessionId is required" } };
+
+  // try/catch rather than `.catch()`: this must not depend on the repository
+  // returning a thenable, so a lookup failure is a refusal and never a throw.
+  let run: { sessionId: string; userId: string | null; conversationId: string | null } | null = null;
+  try {
+    run = await prisma.agentRun.findFirst({ where: { sessionId }, select: { sessionId: true, userId: true, conversationId: true } });
+  } catch (err) {
+    log.warn(`[run-control] cancel: run lookup failed for ${sessionId}: ${errMsg(err)}`);
+    run = null;
+  }
+  const notFound: RunControlResult = { status: 404, body: { success: false, error: "Run not found" } };
+  if (!run) {
+    log.warn(`[run-control] cancel refused: no run row for ${sessionId}`);
+    return notFound;
+  }
+
+  const rowUser = run.userId?.trim() ?? "";
+  // Bug TWO: nothing to protect, so nothing to refuse.
+  const ownerless = !rowUser || rowUser === AGENT_RUN_USER;
+  const claimed = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
+  const owned = ownerless || claimed.includes(rowUser);
+  if (!owned) {
+    log.warn(`[run-control] cancel refused: ${sessionId} belongs to another user`);
+    return notFound;
+  }
+
+  // Bug ONE: only now does the runtime hear about it.
+  const result = await controlRun("cancel", sessionId, rowUser || AGENT_RUN_USER);
+  // Ownership is proven, so the data plane always stops — this used to be the
+  // only owner-gated half, which is what made the runtime stop unauthenticated.
+  await cancelDataPlaneRun(sessionId);
+  // Tell live readers NOW. The legacy driving stream sent a `cancelled` event
+  // from its held connection; a T-08 reader has no held connection, so the bus
+  // carries it — the spec folds cancellation into `done` with its status, and a
+  // late runtime callback (if one still lands) republishes the same terminal
+  // state rather than contradicting it.
+  if (run.conversationId) {
+    publishLiveEvent(run.conversationId, {
+      type: "done",
+      conversationId: run.conversationId,
+      userId: rowUser || AGENT_RUN_USER,
+      status: "cancelled",
+      ts: Date.now(),
+    });
+  }
   return result;
 }
 

@@ -493,7 +493,20 @@ function clawErrorMessage(body: string): string | null {
   }
 }
 
-function extractUserIdHeader(userId: string, workspaceId?: string): Record<string, string> {
+function extractUserIdHeader(
+  userId: string,
+  workspaceId?: string,
+  /**
+   * What the delegation token this request carries is FOR (its `prp` claim).
+   *
+   * claw-auth checks it per route (lib/delegation-purpose.ts) so a token minted
+   * to start a chat turn is not equally good on every other route that accepts
+   * delegation. Left off where no purpose contract is defined yet — claw-auth
+   * logs those rather than refusing them, so omitting it is honest about the gap
+   * instead of inventing a purpose.
+   */
+  purpose?: string
+): Record<string, string> {
   // `userId` is the raw, workspace-scoped Spaces user id. Keep the legacy
   // x-user-id header for older Claw deployments, and send the explicit source
   // identity for Claw versions that canonicalize it at the auth boundary.
@@ -506,14 +519,18 @@ function extractUserIdHeader(userId: string, workspaceId?: string): Record<strin
     'x-spaces-user-id': userId,
     ...(workspaceId ? { 'x-spaces-workspace-id': workspaceId } : {}),
     // The delegation token is bound to the request it rides on, so clawFetch mints it.
-    [DELEGATION_FOR]: JSON.stringify({ userId, workspaceId }),
+    [DELEGATION_FOR]: JSON.stringify({ userId, workspaceId, purpose }),
   };
 }
 
 /** Marks headers whose delegation token clawFetch mints; never sent. */
 const DELEGATION_FOR = 'x-claw-delegation-for';
 /** The DELEGATION_FOR value extractUserIdHeader writes. */
-const DelegationFor = z.object({ userId: z.string(), workspaceId: z.string().optional() });
+const DelegationFor = z.object({
+  userId: z.string(),
+  workspaceId: z.string().optional(),
+  purpose: z.string().optional(),
+});
 
 /**
  * fetch for claw-auth calls: headers from extractUserIdHeader get a delegation
@@ -528,14 +545,14 @@ function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Resp
   const pending = headers[DELEGATION_FOR];
   if (pending === undefined) return fetch(url, init);
   delete headers[DELEGATION_FOR];
-  const { userId, workspaceId } = DelegationFor.parse(JSON.parse(pending));
+  const { userId, workspaceId, purpose } = DelegationFor.parse(JSON.parse(pending));
   const body = init.body;
   if (body != null && typeof body !== 'string' && !(body instanceof Uint8Array)) {
     throw new Error('[ClawAgentService] a claw-auth call with a user carries a string or byte body');
   }
   Object.assign(
     headers,
-    clawDelegationHeaders(userId, { method: init.method ?? 'GET', url, body }, workspaceId)
+    clawDelegationHeaders(userId, { method: init.method ?? 'GET', url, body }, workspaceId, purpose)
   );
   return fetch(url, { ...init, headers });
 }
@@ -665,7 +682,6 @@ export function browserRunHeaders(
   );
 }
 /** claw-auth's `meta` event, as a transit browser needs it to open history. */
-const ClawMetaEvent = z.object({ agentSlug: z.string(), conversationId: z.string() });
 /** A transit run's citation tokens on claw-auth's `done` event. */
 const ClawCitationTokens = z.object({ citationTokens: z.array(z.string()) });
 
@@ -687,62 +703,56 @@ export async function runClawAgentStream(
     /** Forward debugger frames (`debug_event`, `debug_artifacts_ready`). The
      *  dashboard draws them; SDK callers have no debugger, so it passes false. */
     includeDebug?: boolean;
+    /** How long to hold for late follow-ups after a followUpsPending done.
+     *  Tests shrink it; production keeps the default. */
+    followUpsWaitMs?: number;
   } = {}
 ): Promise<ClawRunStreamResult> {
   const includeDebug = opts.includeDebug !== false;
-  const clawAuthUrl = `${getClawBaseUrl()}/claw/api/v1/run/stream`;
+  // Flipped to the canonical v2 run-start: POST /claw/api/v2/runs, answer on
+  // the T-08 events stream. The frames this function WRITES are unchanged
+  // (clawAgentServiceV2Stream.test.ts pins the translation). Identity travels
+  // only as the delegation credential (purpose 'chat'); `instant` and the
+  // agentConfig webSearch/deepResearch echoes are dropped as proven dead. One
+  // behavior change on purpose: a dropped dashboard connection no longer tears
+  // down the run — the answer persists server-side; explicit cancel still cancels.
   const clawConversationId = request.sessionId || `chat-${randomUUID()}`;
 
-  logger.info(`[ClawAgentService] Streaming to ${clawAuthUrl}`, {
+  logger.info(`[ClawAgentService] v2 run-start for ${request.agentSlug}`, {
     userId: request.userId,
-    agentSlug: request.agentSlug,
     conversationId: clawConversationId,
   });
 
-  // Normalize attachments. Single channel — claw-auth persists them to GCS
-  // here, and claw ingests them into `.context/` + advertises under
-  // `## Attached Files` on the other side.
   const normalizedAttachments = normalizeAttachmentsForRun(request.attachments);
-
+  // Sealed parts (SDLC context, artifact titles) resolve to one value here —
+  // the v2 door takes a plain string (delegation-gated additionalInstructions).
   const additionalInstructionsText = buildAdditionalInstructions(request);
   const additionalInstructions = additionalInstructionsText
     ? await runTextValue(additionalInstructionsText, request.spacesWorkspaceId, 'additionalInstructions')
     : undefined;
 
-  // Branching: the dashboard's v1 (JAF) path uses one `parentMessageId` slot
-  // that the JAF server interprets per `isRegenerate`. claw-auth's tree model
-  // expects the two parents separately:
-  //   - isRegenerate=true → `parentUserMessageId` is the user msg replayed
-  //   - normal send       → `parentAssistantMessageId` is the tree parent
-  // The dashboard sends parentAssistantMessageId explicitly when it has it,
-  // so we trust that field when present; otherwise we split parentMessageId
-  // by the flag.
+  // Branching: same split the legacy payload performed (one parentMessageId
+  // slot, interpreted per isRegenerate).
   const parentUserMessageId = request.isRegenerate ? request.parentMessageId : undefined;
   const parentAssistantMessageId =
     request.parentAssistantMessageId ??
     (!request.isRegenerate ? request.parentMessageId : undefined);
 
   const payload: Record<string, unknown> = {
-    userId: request.userId,
-    ...(request.spacesWorkspaceId && { spacesWorkspaceId: request.spacesWorkspaceId }),
-    userName: request.userName,
-    userEmail: request.userEmail,
-    task: request.query,
-    agentSlug: request.agentSlug,
-    provider: request.provider,
+    agent: request.agentSlug,
+    input: { text: request.query },
+    conversation: { id: clawConversationId },
+    source: { type: 'chat' },
+    ...(request.provider && { provider: request.provider }),
     ...(request.providerOverride && { providerOverride: request.providerOverride }),
-    conversationId: clawConversationId,
-    channelId: request.channelId,
+    ...(request.channelId && { channelId: request.channelId }),
     ...(request.canvasIds?.length && { canvasIds: request.canvasIds }),
     ...(request.ticketIds?.length && { ticketIds: request.ticketIds }),
     ...(request.callIds?.length && { callIds: request.callIds }),
     ...(request.attachedContext?.length && { attachedContext: request.attachedContext }),
-    ...(normalizedAttachments.length > 0 && {
-      attachments: normalizedAttachments,
-    }),
+    ...(normalizedAttachments.length > 0 && { attachments: normalizedAttachments }),
     ...(request.webSearchEnabled && { webSearchEnabled: true }),
     ...(request.deepResearchEnabled && { deepResearchEnabled: true }),
-    ...(request.instant && { instant: true }),
     ...(request.researchContext && { researchContext: request.researchContext }),
     ...(request.thinkingLevel && { thinkingLevel: request.thinkingLevel }),
     ...(request.speed && { speed: request.speed }),
@@ -754,20 +764,17 @@ export async function runClawAgentStream(
     ...(request.designSelection !== undefined && { designSelection: request.designSelection }),
     ...(request.pageSelection !== undefined && { pageSelection: request.pageSelection }),
     ...(request.openItems !== undefined && { openItems: request.openItems }),
-    agentConfig: {
-      webSearchEnabled: String(request.webSearchEnabled),
-      deepResearchEnabled: String(request.deepResearchEnabled),
-      ...(request.answerScope && { answerScope: request.answerScope }),
-      ...(request.answerContext && { answerContext: request.answerContext }),
-      ...(config.xyneAiExtended.url && { XYNE_AI_EXTENDED_URL: config.xyneAiExtended.url }),
-      ...(request.conversationId && { SPACES_CONVERSATION_ID: request.conversationId }),
-      ...(request.canvasId && { SPACES_CANVAS_ID: request.canvasId }),
-      ...(request.dataSourceId && { SPACES_DATA_SOURCE_ID: request.dataSourceId }),
-      ...(request.draftId && { SPACES_DASHBOARD_DRAFT_ID: request.draftId }),
-      ...(request.focusedComponentId && {
-        SPACES_FOCUSED_COMPONENT_ID: request.focusedComponentId,
-      }),
-    },
+    // The cmd+K / surface scalars, as the NAMED fields the canonical path turns
+    // into the server-built agentConfig entries claw reads. The client-built
+    // agentConfig object is gone — v2 refuses it.
+    ...(request.answerScope && { answerScope: request.answerScope }),
+    ...(request.answerContext && { answerContext: request.answerContext }),
+    ...(config.xyneAiExtended.url && { extendedAiUrl: config.xyneAiExtended.url }),
+    ...(request.conversationId && { spacesConversationId: request.conversationId }),
+    ...(request.canvasId && { canvasId: request.canvasId }),
+    ...(request.dataSourceId && { dataSourceId: request.dataSourceId }),
+    ...(request.draftId && { draftId: request.draftId }),
+    ...(request.focusedComponentId && { focusedComponentId: request.focusedComponentId }),
     ...(additionalInstructions && { additionalInstructions }),
     ...(request.generateFollowUpSuggestions === true && { generateFollowUpSuggestions: true }),
     ...(request.generateTitle === false && { generateTitle: false }),
@@ -780,8 +787,8 @@ export async function runClawAgentStream(
 
   const cookieHeader = extractCookieHeader(req);
   // The debugger must become visible when this request starts, not after
-  // claw-auth has created/restored the agent session. The later `run` event
-  // still supplies the trace id, and claw's duplicate session_start is ignored.
+  // claw-auth has accepted the run. The later `start` event still supplies the
+  // trace id.
   if (includeDebug) {
     res.write(
       `data: ${JSON.stringify({
@@ -806,234 +813,274 @@ export async function runClawAgentStream(
   // Transit: deltas and tool cards then pass through here as ciphertext and markers.
   const transitHeader = browserRunHeaders(req.headers);
   const transitKey = transitHeader[CLAW_TRANSIT_KEY_HEADER];
-  const response = await clawFetch(clawAuthUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-      ...cookieHeader,
-      ...extractUserIdHeader(request.userId, request.spacesWorkspaceId),
-      ...transitHeader,
-      // The token Claw calls /internal/claw/user/... with, as this user, for this run.
-      ...clawUserTokenHeader(req.user),
-    },
-    // Any sealed value goes as the value it holds (the text, while nothing is encrypted).
-    body: externalBody(payload),
-    ...(opts.signal ? { signal: opts.signal } : {}),
-  });
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`xyne-claw returned ${response.status}: ${errorText}`);
+  // The events stream opens BEFORE the start (a brand-new conversation passes
+  // the ACL as `absent`), so no frame can fall between the 202 and the
+  // subscription — a gap the single legacy SSE never had.
+  const eventsAbort = new AbortController();
+  const onCallerAbort = () => eventsAbort.abort();
+  if (opts.signal) {
+    if (opts.signal.aborted) eventsAbort.abort();
+    else opts.signal.addEventListener('abort', onCallerAbort, { once: true });
   }
+  const eventsUrl = `${getClawBaseUrl()}/claw/api/v2/conversations/${encodeURIComponent(clawConversationId)}/events`;
+  const openEvents = (lastEventId?: string) =>
+    clawFetch(eventsUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'text/event-stream',
+        ...cookieHeader,
+        ...extractUserIdHeader(request.userId, request.spacesWorkspaceId, 'chat'),
+        // The token Claw calls /internal/claw/user/... with, as this user.
+        ...clawUserTokenHeader(req.user),
+        ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}),
+      },
+      signal: eventsAbort.signal,
+    });
 
-  if (!response.body) {
-    throw new Error('No response body from xyne-claw');
-  }
-  const eventStream: ReadableStream<Uint8Array> = response.body;
-
-  // Forward SSE events
-  const reader = eventStream.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let currentEventType = '';
-  let eventCount = 0;
-
+  let eventsResponse: globalThis.Response;
   try {
-    while (true) {
-      if (opts.signal?.aborted) break;
-      const { done, value } = await reader.read();
-      if (done) break;
+    eventsResponse = await openEvents();
+    if (!eventsResponse.ok || !eventsResponse.body) {
+      const errorText = await eventsResponse.text().catch(() => '');
+      throw new Error(`xyne-claw events stream returned ${eventsResponse.status}: ${errorText}`);
+    }
 
-      const chunk = decoder.decode(value, { stream: true });
-      buffer += chunk;
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
+    const startUrl = `${getClawBaseUrl()}/claw/api/v2/runs`;
+    const startResponse = await clawFetch(startUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...cookieHeader,
+        ...extractUserIdHeader(request.userId, request.spacesWorkspaceId, 'chat'),
+        ...clawUserTokenHeader(req.user),
+        ...transitHeader,
+      },
+      // A sealed value goes as the value it holds (the text, while nothing is encrypted).
+      body: externalBody(payload),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
+    if (!startResponse.ok) {
+      const errorText = await startResponse.text();
+      throw new Error(`xyne-claw returned ${startResponse.status}: ${errorText}`);
+    }
+    const accepted = (await startResponse.json()) as {
+      data?: { runId?: string; conversationId?: string; userMessageId?: string; assistantMessageId?: string };
+    };
+    const runId = accepted.data?.runId;
+    const acceptedUserMessageId = accepted.data?.userMessageId;
+    const assistantMessageId = accepted.data?.assistantMessageId;
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) {
-          currentEventType = '';
-          continue;
-        }
+    // A transit browser opens this conversation's history by agent and conversation.
+    if (transitKey) {
+      res.write(
+        `data: ${JSON.stringify({ type: 'transit_meta', agentSlug: request.agentSlug, conversationId: clawConversationId })}\n\n`
+      );
+    }
+    res.write(
+      `data: ${JSON.stringify({ type: 'start', sessionId: clawConversationId, traceId: runId })}\n\n`
+    );
+    if (typeof (res as any).flush === 'function') (res as any).flush();
 
-        if (trimmed.startsWith('event:')) {
-          currentEventType = trimmed.slice(6).trim();
-          continue;
-        } else if (trimmed.startsWith('data:')) {
-          const data = trimmed.slice(5).trim();
-          try {
-            const parsed = JSON.parse(data);
-            eventCount++;
-
-            const eventType = currentEventType;
-            if (eventType === 'meta') {
-              logger.debug('[ClawAgentService] SSE meta:', parsed);
-              // A transit browser opens the conversation's history by agent and conversation.
-              const meta = transitKey ? ClawMetaEvent.safeParse(parsed).data : undefined;
-              if (meta) {
-                res.write(`data: ${JSON.stringify({ type: 'transit_meta', ...meta })}\n\n`);
-              }
-            } else if (eventType === 'run') {
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'start',
-                  sessionId: clawConversationId,
-                  traceId: parsed.sessionId,
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'delta') {
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'delta',
-                  content: parsed.content || parsed.delta,
-                  ...(typeof parsed.partId === 'string' && { partId: parsed.partId }),
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'reasoning') {
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'reasoning_delta',
-                  reasoningDelta: parsed.delta || parsed.reasoningDelta,
-                  // The thinking block it belongs to — the client builds the
-                  // turn's ordered step timeline from these.
-                  ...(typeof parsed.partId === 'string' && { partId: parsed.partId }),
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'invocation') {
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'tool_invocation',
-                  toolInvocation: parsed,
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'plan') {
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'plan',
-                  todos: parsed.todos,
-                  ...(parsed.title ? { title: parsed.title } : {}),
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'attachment') {
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'attachment',
-                  attachment: parsed,
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'ui-flow') {
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'ui_flow',
-                  flow: attachXyneAiFlowToken(parsed.flow, request.userId),
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'debug') {
-              if (includeDebug && parsed.debugEvent?.kind !== 'session_start') {
-                res.write(
-                  `data: ${JSON.stringify({
-                    type: 'debug_event',
-                    debugEvent: parsed.debugEvent,
-                  })}\n\n`
-                );
-              }
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'debug_artifacts_ready') {
-              if (includeDebug) {
-                res.write(
-                  `data: ${JSON.stringify({
-                    type: 'debug_artifacts_ready',
-                    sessionId: parsed.sessionId,
-                    conversationId: parsed.conversationId || clawConversationId,
-                  })}\n\n`
-                );
-              }
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'done') {
-              logger.info('[follow-ups] forwarding completion', {
-                conversationId: clawConversationId,
-                received: Array.isArray(parsed.followUpSuggestions)
-                  ? parsed.followUpSuggestions.length
-                  : 0,
-              });
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'complete',
-                  sessionId: clawConversationId,
-                  content: parsed.content,
-                  status: parsed.status,
-                  // Branching ids — XyneAIStreamManager already swaps these
-                  // (it expects `messageId` / `userMessageId`). The `parentId`
-                  // is informational; the manager re-stitches parent links
-                  // from the local optimistic ids during the swap.
-                  ...(parsed.id && { messageId: parsed.id }),
-                  ...(parsed.userMessageId && { userMessageId: parsed.userMessageId }),
-                  ...(parsed.parentId && { parentId: parsed.parentId }),
-                  ...(parsed.attachments?.length && { attachments: parsed.attachments }),
-                  ...(parsed.pendingActions?.length && { pendingActions: parsed.pendingActions }),
-                  ...(parsed.followUpSuggestions?.length && {
-                    followUpSuggestions: parsed.followUpSuggestions,
-                  }),
-                  ...(parsed.followUpsPending === true && { followUpsPending: true }),
-                  // The turn as ordered thinking / text / tool parts.
-                  ...(Array.isArray(parsed.parts) && { parts: parsed.parts }),
-                  // A transit run: the browser checks the opened answer's citations.
-                  ...ClawCitationTokens.safeParse(parsed).data,
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'follow-ups') {
-              // Generated after the answer; claw-auth holds the stream open
-              // past `done` and delivers them here.
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'follow_ups',
-                  followUpSuggestions: parsed.suggestions,
-                  ...(parsed.id && { messageId: parsed.id }),
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else if (eventType === 'error') {
-              res.write(
-                `data: ${JSON.stringify({
-                  type: 'error',
-                  error: parsed.error || 'Unknown error',
-                })}\n\n`
-              );
-              if (typeof (res as any).flush === 'function') (res as any).flush();
-            } else {
-              logger.warn(`[ClawAgentService] Unknown SSE event type: ${eventType}`);
-            }
-          } catch (e) {
-            logger.warn('[ClawAgentService] Failed to parse SSE data:', data);
+    const flush = () => {
+      if (typeof (res as any).flush === 'function') (res as any).flush();
+    };
+    const emit = (frame: Record<string, unknown>) => {
+      res.write(`data: ${JSON.stringify(frame)}\n\n`);
+      flush();
+    };
+    /** chunks → one downstream frame per thinking/text fragment, partId intact. */
+    const emitDeltaFrames = (
+      kind: 'text' | 'reasoning',
+      data: { delta?: unknown; chunks?: Array<{ type?: string; partId?: string; delta?: string }> }
+    ) => {
+      if (Array.isArray(data.chunks) && data.chunks.length > 0) {
+        for (const chunk of data.chunks) {
+          if (typeof chunk?.delta !== 'string' || !chunk.delta) continue;
+          if (chunk.type === 'reasoning') {
+            emit({ type: 'reasoning_delta', reasoningDelta: chunk.delta, ...(chunk.partId ? { partId: chunk.partId } : {}) });
+          } else {
+            emit({ type: 'delta', content: chunk.delta, ...(chunk.partId ? { partId: chunk.partId } : {}) });
           }
         }
+        return;
       }
+      if (typeof data.delta !== 'string' || !data.delta) return;
+      if (kind === 'reasoning') emit({ type: 'reasoning_delta', reasoningDelta: data.delta });
+      else emit({ type: 'delta', content: data.delta });
+    };
+
+    let eventCount = 0;
+    let lastEventId: string | undefined;
+    let completed = false;
+    let awaitingFollowUps = false;
+    // The legacy stream held past `done` while follow-ups generated; cap the
+    // equivalent wait so a lost late callback cannot hold this response forever.
+    let followUpsDeadline: ReturnType<typeof setTimeout> | undefined;
+
+    readLoop: for (;;) {
+      const reader = eventsResponse.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let eventType = '';
+      let eventData = '';
+      let reauth = false;
+      try {
+        for (;;) {
+          if (opts.signal?.aborted) break readLoop;
+          const { done: streamDone, value } = await reader.read();
+          if (streamDone) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (trimmed.startsWith('id:')) {
+              lastEventId = trimmed.slice(3).trim();
+              continue;
+            }
+            if (trimmed.startsWith('event:')) {
+              eventType = trimmed.slice(6).trim();
+              continue;
+            }
+            if (trimmed.startsWith('data:')) {
+              eventData = trimmed.slice(5).trim();
+              continue;
+            }
+            if (trimmed !== '') continue;
+            // Blank line: the frame is complete.
+            if (!eventType || !eventData) {
+              eventType = '';
+              eventData = '';
+              continue;
+            }
+            let parsed: Record<string, unknown>;
+            try {
+              parsed = JSON.parse(eventData) as Record<string, unknown>;
+            } catch {
+              logger.warn('[ClawAgentService] Failed to parse v2 SSE data:', eventData);
+              eventType = '';
+              eventData = '';
+              continue;
+            }
+            eventCount++;
+            const frameType = eventType;
+            eventType = '';
+            eventData = '';
+
+            if (frameType === 'open' || frameType === 'snapshot' || frameType === 'label') {
+              // `open`/`snapshot` are the viewer bootstrap; `label` frames the
+              // legacy client also received and never forwarded.
+              continue;
+            }
+            if (frameType === 'text') {
+              emitDeltaFrames('text', parsed as { delta?: unknown; chunks?: [] });
+            } else if (frameType === 'reasoning') {
+              emitDeltaFrames('reasoning', parsed as { delta?: unknown; chunks?: [] });
+            } else if (frameType === 'tool') {
+              emit({ type: 'tool_invocation', toolInvocation: (parsed as { toolInvocation?: unknown }).toolInvocation });
+            } else if (frameType === 'plan') {
+              emit({
+                type: 'plan',
+                todos: (parsed as { todos?: unknown }).todos,
+                ...((parsed as { title?: unknown }).title ? { title: (parsed as { title?: unknown }).title } : {}),
+              });
+            } else if (frameType === 'attachment') {
+              emit({ type: 'attachment', attachment: (parsed as { attachment?: unknown }).attachment });
+            } else if (frameType === 'ui_flow') {
+              emit({ type: 'ui_flow', flow: attachXyneAiFlowToken((parsed as { flow?: unknown }).flow, request.userId) });
+            } else if (frameType === 'debug') {
+              const debugEvent = (parsed as { debugEvent?: { kind?: string } }).debugEvent;
+              if (includeDebug && debugEvent?.kind !== 'session_start') {
+                emit({ type: 'debug_event', debugEvent });
+              }
+            } else if (frameType === 'follow_ups') {
+              const msgId = (parsed as { messageId?: unknown }).messageId;
+              if (assistantMessageId && typeof msgId === 'string' && msgId !== assistantMessageId) continue;
+              emit({
+                type: 'follow_ups',
+                followUpSuggestions: (parsed as { suggestions?: unknown }).suggestions,
+                ...(typeof msgId === 'string' ? { messageId: msgId } : {}),
+              });
+              if (awaitingFollowUps) break readLoop;
+            } else if (frameType === 'done') {
+              const d = parsed as Record<string, unknown>;
+              // Conversation-scoped stream: only OUR turn's finalization ends it.
+              if (assistantMessageId && typeof d['messageId'] === 'string' && d['messageId'] !== assistantMessageId) {
+                continue;
+              }
+              const followUpSuggestions = Array.isArray(d['followUpSuggestions']) ? (d['followUpSuggestions'] as unknown[]) : undefined;
+              logger.info('[follow-ups] forwarding completion', {
+                conversationId: clawConversationId,
+                received: followUpSuggestions?.length ?? 0,
+              });
+              emit({
+                type: 'complete',
+                sessionId: clawConversationId,
+                content: d['content'],
+                status: d['status'],
+                ...(d['messageId'] || assistantMessageId ? { messageId: d['messageId'] ?? assistantMessageId } : {}),
+                // Regenerates create no user message; the 202 is the authority.
+                ...(acceptedUserMessageId ? { userMessageId: acceptedUserMessageId } : {}),
+                ...(d['parentId'] ? { parentId: d['parentId'] } : {}),
+                ...(Array.isArray(d['attachments']) && (d['attachments'] as unknown[]).length ? { attachments: d['attachments'] } : {}),
+                ...(Array.isArray(d['pendingActions']) && (d['pendingActions'] as unknown[]).length ? { pendingActions: d['pendingActions'] } : {}),
+                ...(followUpSuggestions?.length ? { followUpSuggestions } : {}),
+                ...(d['followUpsPending'] === true ? { followUpsPending: true } : {}),
+                ...(Array.isArray(d['parts']) ? { parts: d['parts'] } : {}),
+                ...ClawCitationTokens.safeParse(d).data,
+              });
+              completed = true;
+              if (d['followUpsPending'] === true && !followUpSuggestions?.length) {
+                awaitingFollowUps = true;
+                followUpsDeadline = setTimeout(() => eventsAbort.abort(), opts.followUpsWaitMs ?? 90_000);
+                continue;
+              }
+              break readLoop;
+            } else if (frameType === 'error') {
+              emit({ type: 'error', error: (parsed as { error?: unknown }).error || 'Unknown error' });
+              if ((parsed as { fatal?: unknown }).fatal === true) break readLoop;
+            } else if (frameType === 'reauth') {
+              reauth = true;
+              break;
+            } else {
+              logger.warn(`[ClawAgentService] Unknown v2 SSE event type: ${frameType}`);
+            }
+          }
+          if (reauth) break;
+        }
+      } catch (err) {
+        // Our own teardown (the follow-ups deadline, or the caller's abort
+        // propagated onto eventsAbort) rejects the pending read — that is a
+        // clean end, not a stream failure. Anything else still throws.
+        if (!eventsAbort.signal.aborted) throw err;
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          /* already released */
+        }
+      }
+      if (reauth && !opts.signal?.aborted) {
+        // T-08 caps a stream's lifetime; Last-Event-ID resumes with nothing lost.
+        eventsResponse = await openEvents(lastEventId);
+        if (!eventsResponse.ok || !eventsResponse.body) break;
+        continue;
+      }
+      break;
     }
-  } catch (err) {
-    if (opts.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+
+    if (followUpsDeadline) clearTimeout(followUpsDeadline);
+    if (opts.signal?.aborted && !completed) {
       logger.info(`[ClawAgentService] Stream aborted by caller (events=${eventCount})`);
       return { success: false, sessionId: clawConversationId, error: 'aborted' };
     }
-    throw err;
+    logger.info(`[ClawAgentService] Stream complete, events=${eventCount}`);
+    return { success: true, sessionId: clawConversationId };
   } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      /* already released */
-    }
+    eventsAbort.abort();
+    if (opts.signal) opts.signal.removeEventListener('abort', onCallerAbort);
   }
-
-  logger.info(`[ClawAgentService] Stream complete, events=${eventCount}`);
-  return { success: true, sessionId: clawConversationId };
 }
 
 /**

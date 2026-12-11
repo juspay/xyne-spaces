@@ -5,7 +5,12 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const flowActionSrc = readFileSync(resolve(here, "./flow-action.ts"), "utf8");
-const webhookSrc = readFileSync(resolve(here, "./webhook.ts"), "utf8");
+// The handlers and queue drains moved to surfaces/spaces/mention-dispatch.ts
+// in the XYNE-67486 pure-move split; reading the pair concatenated keeps
+// these source pins pointed at their targets wherever they now live.
+const webhookSrc =
+  readFileSync(resolve(here, "./webhook.ts"), "utf8") +
+  readFileSync(resolve(here, "../surfaces/spaces/mention-dispatch.ts"), "utf8");
 
 // Regression pin for the 2026-08-19 "App backend error 409" incident: the
 // plan-approval staleness guard (introduced in the 2026-08-18 sync) required

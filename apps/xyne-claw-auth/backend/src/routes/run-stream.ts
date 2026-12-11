@@ -44,7 +44,7 @@ import {
   isInternalFollowUpInvocation,
   parseLateFollowUpCallback,
 } from "../lib/follow-up-suggestions.js";
-import { mintChatSessionId, beginChatRun, failChatRun } from "../lib/chat-run-record.js";
+import { failChatRun } from "../lib/chat-run-record.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
@@ -69,6 +69,12 @@ import { createLogger } from "../logger.js";
 import { internalServiceHeaders } from "../lib/internal-service-auth.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { designModeTask, designSelectionInstructionFor, openItemsInstructionFor, pageSelectionInstructionFor } from "../lib/ai-screen-request.js";
+import type { VerifiedActor } from "../lib/run-actor.js";
+import { prepareCanonicalRun } from "../lib/canonical-run-start.js";
+import { agentRepository } from "../repositories/index.js";
+import { authorizeSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import { spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
@@ -541,6 +547,14 @@ export async function persistRunStreamResult(args: {
  * Spaces backend connects via SSE, and we internally handle the webhook callbacks
  * from xyne-claw, proxying them as SSE events.
  */
+/**
+ * DEPRECATED RUN-START (T-01.6). Every in-repo caller now starts runs on
+ * POST /claw/api/v2/runs; this handler stays only for the deploy window in
+ * which an older Spaces backend may still call it — remove it once no pre-flip
+ * backend serves traffic. The /internal/run-stream/* handlers below and /cancel
+ * are NOT deprecated (running legacy runs, late follow-ups, harness fallbacks,
+ * the SDK's cancel surface).
+ */
 publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
   const streamId = randomUUID();
   // Periodic keepalive on the frontend leg (Spaces backend ← claw-auth).
@@ -635,124 +649,16 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     }
 
 
-    const normalizedDesignSelection = (() => {
-      if (studioMode !== "design" || !designSelection || typeof designSelection !== "object") return null;
-      const value = designSelection as Record<string, unknown>;
-      const scope = value["scope"];
-      const selector = value["selector"];
-      const tagName = value["tagName"];
-      if (
-        (scope !== "element" && scope !== "component" && scope !== "design-system") ||
-        typeof selector !== "string" || !selector.trim() || selector.length > 600 ||
-        typeof tagName !== "string" || !tagName.trim() || tagName.length > 80
-      ) return null;
-      const strings = (input: unknown, limit: number, itemLimit: number): string[] =>
-        Array.isArray(input)
-          ? input.filter((item): item is string => typeof item === "string").slice(0, limit).map((item) => item.slice(0, itemLimit))
-          : [];
-      const styles = Object.fromEntries(
-        Object.entries(value["styles"] && typeof value["styles"] === "object" ? value["styles"] as Record<string, unknown> : {})
-          .filter((entry): entry is [string, string] => typeof entry[1] === "string")
-          .slice(0, 30)
-          .map(([key, styleValue]) => [key.slice(0, 80), styleValue.slice(0, 240)]),
-      );
-      return {
-        scope,
-        selector: selector.trim(),
-        tagName: tagName.trim(),
-        label: typeof value["label"] === "string" ? value["label"].slice(0, 240) : tagName.trim(),
-        id: typeof value["id"] === "string" ? value["id"].slice(0, 160) : undefined,
-        classes: strings(value["classes"], 16, 120),
-        text: typeof value["text"] === "string" ? value["text"].slice(0, 1200) : "",
-        ancestors: strings(value["ancestors"], 6, 600),
-        styles,
-      };
-    })();
+    // Shared with the canonical run-start (lib/ai-screen-request.ts); the
+    // equivalence suite keeps the two doors on one implementation.
+    const designSelectionInstruction = designSelectionInstructionFor(studioMode, designSelection);
 
-    const designSelectionInstruction = normalizedDesignSelection
-      ? [
-          "## Design Studio selection (captured by the preview inspector)",
-          `- Edit scope: ${normalizedDesignSelection.scope}`,
-          `- Stable selector: ${normalizedDesignSelection.selector}`,
-          `- Node: ${normalizedDesignSelection.tagName}`,
-          `- Label: ${normalizedDesignSelection.label}`,
-          ...(normalizedDesignSelection.id ? [`- ID: ${normalizedDesignSelection.id}`] : []),
-          ...(normalizedDesignSelection.classes.length ? [`- Classes: ${normalizedDesignSelection.classes.join(" ")}`] : []),
-          ...(normalizedDesignSelection.ancestors.length ? [`- Ancestors: ${normalizedDesignSelection.ancestors.join(" -> ")}`] : []),
-          ...(normalizedDesignSelection.text ? [`- Current text: ${normalizedDesignSelection.text}`] : []),
-          `- Computed styles: ${JSON.stringify(normalizedDesignSelection.styles)}`,
-          "Apply the user's instruction to this exact node. For component scope, update the reusable component/pattern behind it. " +
-            "For design-system scope, update shared tokens/rules and every semantically matching instance; do not merely patch one inline style.",
-        ].join("\n")
-      : "";
+    const openItemsInstruction = openItemsInstructionFor(openItems);
 
-    // What the reader has open on the surface that sent this turn. Without it a
-    // question about "this page" can only be answered from the route name.
-    const openItemsInstruction = (() => {
-      if (!openItems || typeof openItems !== "object") return "";
-      const value = openItems as { container?: unknown; items?: unknown };
-      const rows = Array.isArray(value.items) ? value.items : [];
-      const lines = rows
-        .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
-        .slice(0, 20)
-        .map((row) => {
-          const title = typeof row["title"] === "string" ? row["title"].slice(0, 200) : "";
-          if (!title) return "";
-          const kind = typeof row["kind"] === "string" ? row["kind"] : "";
-          const url = typeof row["url"] === "string" ? row["url"].slice(0, 500) : "";
-          const active = row["active"] === true;
-          return `- ${active ? "[open now] " : ""}${title}${kind ? ` (${kind.toLowerCase()})` : ""}${url ? ` — ${url}` : ""}`;
-        })
-        .filter(Boolean);
-      if (lines.length === 0) return "";
-      const container = typeof value.container === "string" ? value.container.slice(0, 200) : "";
-      const placement = (openItems as { placement?: Record<string, unknown> }).placement;
-      const channelId =
-        placement && typeof placement["channelId"] === "string" ? placement["channelId"] : "";
-      const folderId =
-        placement && typeof placement["folderId"] === "string" ? placement["folderId"] : "";
-      return [
-        "## Open on the user's screen",
-        container ? `They are in "${container}".` : "",
-        "These are the tabs they have open; the one marked [open now] is what they are looking at:",
-        ...lines,
-        'When they say "this page", "this doc" or "what is open", they mean that one.',
-        channelId && folderId
-          ? `Anything you create for them belongs here too: create it with spaces-sdlc-write-artifact create, ` +
-            `channelId="${channelId}", trackFolderId="${folderId}" and that folder's trackId, never spaces-create-canvas.`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    })();
-
-    const pageSelectionInstruction = (() => {
-      if (!pageSelection || typeof pageSelection !== "object") return "";
-      const value = pageSelection as Record<string, unknown>;
-      const text = typeof value["text"] === "string" ? value["text"].trim().slice(0, 4000) : "";
-      const url = typeof value["url"] === "string" ? value["url"].trim().slice(0, 2000) : "";
-      if (!text || !url) return "";
-      const title = typeof value["title"] === "string" ? value["title"].trim().slice(0, 240) : "";
-      const intent = value["intent"] === "edit" ? "edit" : "ask";
-      return [
-        "## Page selection (captured from the workspace browser)",
-        `- Page: ${title || url}`,
-        `- URL: ${url}`,
-        "- Selected passage:",
-        text,
-        intent === "edit"
-          ? "The user picked this passage to change. Apply their instruction to this exact passage using the " +
-            "connector tool for this document (for Google Docs, google-docs-edit), anchoring the change on this " +
-            "text rather than rewriting the whole document."
-          : "The user picked this passage to ask about. This is a page they were reading, not a document you can " +
-            "write to, so answer about it rather than trying to edit it. Quote it back only when it helps.",
-      ].join("\n");
-    })();
+    const pageSelectionInstruction = pageSelectionInstructionFor(pageSelection);
 
     const compactRequested = parseSlashCommand(task)?.kind === "compact";
-    const effectiveTask = studioMode === "design" && !/^\/design(?:\s|$)/i.test(task.trim())
-      ? `/design ${task.trim()}`
-      : applyAiScreenCommand(task).task;
+    const effectiveTask = designModeTask(studioMode, task) ?? applyAiScreenCommand(task).task;
 
     const sessionUserId = req.headers["x-user-id"];
     // Spaces sends its workspace membership ID in the body while requireAuth
@@ -807,24 +713,28 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       res.status(404).json({ success: false, error: "Agent not found" });
       return;
     }
-    const agentRow = await prisma.agent.findUnique({
-      where: { orgId_slug: { orgId: requestOrgId, slug } },
-      select: {
-        id: true,
-        orgId: true,
-        name: true,
-        description: true,
-        config: true,
-        systemPrompt: true,
-        delegationTier: true,
-      },
-    }).catch(() => null);
+    // Visibility-checked, not a bare orgId_slug lookup: this route used to
+    // resolve any agent in the org, so a user could start a run on one that was
+    // never shared with them. findBySlugVisibleTo applies the
+    // owner/share/global rule the dashboard chat door already applied, and the
+    // row it returns is handed to the canonical path below so the same row is
+    // used rather than fetched twice.
+    const agentRow = await agentRepository
+      .findBySlugVisibleTo(slug, requestOrgId, userId)
+      .catch(() => null);
     if (!agentRow) {
       log.warn(`[run-stream/chat] agent org-scoped miss slug=${slug} orgId=${requestOrgId ?? "none"} userId=${userId}`);
       res.status(404).json({ success: false, error: "Agent not found" });
       return;
     }
     const orgId = agentRow.orgId;
+
+    // Browser-started turn: the user's own Spaces cookie is the live proof.
+    // Exchange it with Spaces for this agent so the run's Spaces calls can act
+    // for the user (on-behalf-of token + 2-hour renewal). x-spaces-* here were
+    // stamped by requireAuth from the verified session, not by the client.
+    // The on-behalf-of cookie exchange is gone with principals (the agent acts
+    // as its bot via its app token, fetched on demand), so nothing is primed.
 
     // Gate for `debug` SSE frames (system prompt / instructions / tool policy).
     // Same predicate the /agent-chat stream uses: only the agent's editors or a
@@ -1111,35 +1021,44 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       pendingAssistantMsgId = assistantMsg?.id;
     }
 
-    // Record the run BEFORE dispatch, on an id we mint rather than one read back
-    // from the dispatch response — see lib/chat-run-record.ts for why. Awaited
-    // and fatal: a turn whose run cannot be recorded must not run.
-    const runSessionId = mintChatSessionId();
-    if (convId && userId && orgId) {
-      try {
-        await beginChatRun({
-          sessionId: runSessionId,
-          userId,
-          agentSlug: slug,
-          orgId,
-          task: effectiveTask,
-          conversationId: convId,
-        });
-        pendingRunSessionId = runSessionId;
-      } catch (startErr) {
-        log.error("[run-stream] AgentRun.start failed — refusing the turn:", errMsg(startErr));
-        if (assistantMsg) {
-          await chatMessageRepository
-            .update(assistantMsg.id, {
-              content: widgetErrorContent(undefined, "Could not start this run. Please try again."),
-              status: "failed",
-            })
-            .catch(() => {});
-        }
-        res.status(500).json({ success: false, error: "Could not start this run" });
-        return;
+    // The canonical run-start path (lib/canonical-run-start.ts). It owns the run
+    // id and the AgentRun row — this route no longer mints either — and it runs
+    // the authorization that used to be spread across the three chat doors:
+    // agent visibility (this route resolved its agent by orgId_slug alone, so a
+    // user could reach an agent not shared with them), the invocation whitelist,
+    // and attachment ownership.
+    //
+    // Still BEFORE dispatch, still awaited, still fatal: a turn whose run cannot
+    // be recorded must not run (see lib/chat-run-record.ts).
+    //
+    // convId is always set (:779 mints one when the caller sends none), so the
+    // canonical path adopts it rather than minting a second.
+    const preparedRun = await prepareCanonicalRun({
+      body: {
+        agent: slug,
+        input: { text: effectiveTask },
+        conversation: { id: convId },
+        source: { type: "chat" },
+      },
+      identity: { userId, orgId },
+      // Already resolved above with the visibility-checked lookup.
+      agent: { id: agentRow.id, slug, orgId: agentRow.orgId, config: agentRow.config },
+    });
+    if (!preparedRun.ok) {
+      log.warn(`[run-stream] run refused: ${preparedRun.error}`);
+      if (assistantMsg) {
+        await chatMessageRepository
+          .update(assistantMsg.id, {
+            content: widgetErrorContent(undefined, preparedRun.error),
+            status: "failed",
+          })
+          .catch(() => {});
       }
+      res.status(preparedRun.status).json({ success: false, error: preparedRun.error });
+      return;
     }
+    const runSessionId = preparedRun.start.runId;
+    pendingRunSessionId = runSessionId;
 
     // Branched PI session clone (regenerate / edit-user).
     if (cloneSourcePiConversationId && assistantMsg && cloneOwnerSlug && cloneOwnerSlug !== slug) {
@@ -1574,8 +1493,12 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       // dispatch and every later callback all key on the same id.
       sessionId: runSessionId,
       userId,
-      userName,
-      userEmail,
+      // userName / userEmail are deliberately NOT forwarded. They used to be
+      // read straight off the request body (:557) and start-run.ts:271 lets a
+      // body value WIN over the user's row, so a caller could set the display
+      // name on a run it started for a verified user. The run layer now resolves
+      // both from that user's row instead. userEmail was already always the
+      // row's (`user?.email`), so only the name's source changes.
       task: effectiveTask,
       agentSlug: slug,
       orgId,
@@ -1903,6 +1826,25 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // we POST the result into our own /callback endpoint so all the citation
     // appending, attachment persistence, AgentRun finalize, and stream.resolve
     // wiring stays in one place (the existing /callback handler).
+    // ── The Spaces run boundary ────────────────────────────────────────────
+    // Same door, same checks, same order as the other Spaces run-starts. The
+    // actor comes from the VERIFIED session (userId above), not from anything
+    // the caller sent. Authorized here, without dispatching, because this route
+    // owns its SSE transport and so cannot hand the run to startRun and wait
+    // (lib/run-boundary.ts authorizeBoundedRun).
+    const authorized = authorizeSpacesRun({
+      actor: preparedRun.start.actor,
+      subject: { userId, orgId },
+      // Stripped before the door, as every other migrated site does.
+      body: stripIdentityFields(runRequestBody),
+    });
+    if (!authorized.ok) {
+      log.warn(`[run-stream] run refused by the boundary: ${authorized.error}`);
+      throw new Error(authorized.error);
+    }
+    // Identity-free from here; the run layer takes it as an argument.
+    const boundedBody = authorized.body;
+
     if (CONFIG.clawSseTransport) {
       await runViaSseTransport({
         streamId,
@@ -1911,7 +1853,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         userId,
         orgId,
         task: effectiveTask,
-        runRequestBody,
+        runRequestBody: boundedBody,
+        actor: preparedRun.start.actor,
         resolveSpacesAuth,
         browser,
         internalCallbackUrl,
@@ -1951,7 +1894,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       return;
     }
 
-    const run = await runFor(runRequestBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser });
+    const run = await runFor(boundedBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser, actor: preparedRun.start.actor });
     const runBody: { success: boolean; sessionId?: string; error?: string } = run.ok
       ? { success: true, sessionId: run.sessionId }
       : { success: false, error: run.error };
@@ -2825,6 +2768,9 @@ interface RunViaSseOpts {
   orgId: string;
   task: string;
   runRequestBody: Record<string, unknown>;
+  /** The verified principal, threaded so the run layer re-derives capabilities
+   *  from it rather than trusting a boolean in transit. */
+  actor: VerifiedActor;
   /** The user's own Spaces credentials from this request, for the run's calls to Spaces. */
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
@@ -2838,7 +2784,7 @@ interface RunViaSseOpts {
 
 
 async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
-  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, internalCallbackUrl, res, upstreamSignal, assistantMessageId } = opts;
+  const { streamId, convId, slug, userId, orgId, runRequestBody, actor, resolveSpacesAuth, browser, internalCallbackUrl, res, upstreamSignal, assistantMessageId } = opts;
   const stream = pendingStreams.get(streamId);
   if (!stream) {
     throw new Error(`pendingStream ${streamId} missing before SSE consume started`);
@@ -2858,7 +2804,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     ? (runRequestBody["sessionId"] as string)
     : undefined;
 
-  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser }, {
+  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser, actor }, {
     ...(upstreamSignal ? { signal: upstreamSignal } : {}),
     artifactContext: {
       conversationId: convId,

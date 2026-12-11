@@ -206,6 +206,60 @@ export function verifyServiceAssertion(
   return { iss: iss as ServiceName, jti };
 }
 
+export type ServiceKeyTokenError =
+  | "missing"
+  | "malformed"
+  | "wrong-type"
+  | "issuer-not-allowed"
+  | "unknown-key"
+  | "bad-signature"
+  | "expired";
+
+/**
+ * Verify a token this service signed for itself with `signWithServiceKey`.
+ *
+ * For data claw-auth writes now and must still trust when it reads it back
+ * later — run provenance on queued and recovered runs. Unlike a service
+ * assertion this carries no audience or request binding: what a given token is
+ * bound to is domain-specific, so the CALLER checks that (and any TTL beyond
+ * `exp`) after this returns the payload. `MAX_LIFETIME_SECONDS` is deliberately
+ * not applied: a queued run legitimately outlives a 2-minute assertion.
+ *
+ * Signature, type, issuer and expiry are checked here. A payload coming back
+ * is not on its own authorisation.
+ */
+export function verifyWithServiceKey(
+  typ: string,
+  raw: unknown,
+  opts: { now?: number } = {},
+): Record<string, unknown> | ServiceKeyTokenError {
+  if (typeof raw !== "string" || !raw.trim()) return "missing";
+  const parts = raw.trim().split(".");
+  if (parts.length !== 3) return "malformed";
+  const header = decodePart(parts[0]);
+  const payload = decodePart(parts[1]);
+  if (!header || !payload || !parts[2]) return "malformed";
+  if (header["alg"] !== "ES256" || header["typ"] !== typ) return "wrong-type";
+  // Self-signed only: nothing another service issued is provenance for OUR records.
+  if (payload["iss"] !== SELF) return "issuer-not-allowed";
+  const kid = typeof header["kid"] === "string" ? header["kid"] : "";
+  const key = kid ? issuerKey(SELF, kid) : null;
+  if (!key) return "unknown-key";
+  const ok = verify(
+    "sha256",
+    Buffer.from(`${parts[0]}.${parts[1]}`),
+    { key, dsaEncoding: "ieee-p1363" },
+    Buffer.from(parts[2], "base64url"),
+  );
+  if (!ok) return "bad-signature";
+  const now = opts.now ?? Math.floor(Date.now() / 1000);
+  const iat = payload["iat"];
+  const exp = payload["exp"];
+  if (typeof iat !== "number" || typeof exp !== "number") return "malformed";
+  if (exp < now - CLOCK_SKEW_SECONDS || iat > now + CLOCK_SKEW_SECONDS) return "expired";
+  return payload;
+}
+
 /** Accept each assertion once (shared across replicas). Fails closed when Redis is down. */
 export async function claimAssertionJti(jti: string): Promise<"fresh" | "replay" | "unavailable"> {
   try {

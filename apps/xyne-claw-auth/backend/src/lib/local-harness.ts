@@ -6,7 +6,17 @@ import type {
   LocalHarnessRunEnvelope,
   LocalHarnessToolSpec,
 } from "xyne-claw-shared";
-import { LOCAL_HARNESS_PROVIDERS, LOCAL_HARNESS_PROTOCOL_VERSION, isLocalHarnessProvider } from "xyne-claw-shared";
+import { LOCAL_HARNESS_PROVIDERS, LOCAL_HARNESS_PROTOCOL_VERSION, isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
+import {
+  localFolderUnavailableMessage,
+  splitLocalFolderContext,
+  toLocalFolderWorkspace,
+  type LocalFolderContextItem,
+  type LocalFolderWorkspace,
+} from "./local-folder-context.js";
+import { isDirectChatConversation } from "./conversation-kind.js";
+import { resolveProjectInstructions } from "./project-context.js";
+import { chatMessageRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
@@ -761,4 +771,215 @@ export async function relayResult(
   }).catch((err) => {
     log.warn(`[local-harness] result relay failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`);
   });
+}
+
+/** Inputs for planLocalHarnessRun — all verified or server-built upstream. */
+export interface LocalHarnessPlanInput {
+  userId: string;
+  orgId: string;
+  conversationId: string;
+  agentSlug: string;
+  agentConfig: unknown;
+  /** The dispatch task (post design-mode transform). */
+  task: string;
+  sandboxMode: "local" | "remote" | "container" | undefined;
+  /** The dispatch's attachedContext, UNSPLIT. */
+  attachedContext: unknown;
+  providerOverride: unknown;
+  /** Envelope instruction blocks in legacy order (client text, then design
+   *  blocks); the presentation primer is excluded — the harness has no cards. */
+  instructionBlocks: string[];
+  requestCookie: string | undefined;
+  workspaceHint: string | undefined;
+  requesterAliases: string[];
+  hydrated:
+    | {
+        attachments: Array<{ fileName: string; mimeType: string; data: string }>;
+        harnessAttachments: Array<{ id: string; fileName: string; mimeType: string }>;
+        designArtifact: { fileName: string; mimeType: string; data: string } | undefined;
+      }
+    | undefined;
+}
+
+export type LocalHarnessPlan =
+  | { kind: "server"; forwardedAttachedContext: unknown }
+  | { kind: "workspace-unavailable"; message: string; forwardedAttachedContext: unknown }
+  | {
+      kind: "harness";
+      target: { provider: LocalHarnessProvider; device: LocalHarnessDevice };
+      model: string | null;
+      context: string | null;
+      localSandbox: LocalHarnessRunEnvelope["localSandbox"] | undefined;
+      workspace: LocalFolderWorkspace | undefined;
+      noServerFallback: boolean;
+      attachments: Array<{ id: string; fileName: string; mimeType: string }>;
+      forwardedAttachedContext: unknown;
+    };
+
+/**
+ * The local-harness transport decision, transplanted from run-stream.ts:1465-1757
+ * for the canonical v2 door. Folder items are split off attachedContext (the
+ * server dispatch must not carry them), a folder conversation runs ONLY on the
+ * desktop (workspace-unavailable when no device is online), and eligibility /
+ * device pinning follow the legacy rules unchanged. One branch not carried
+ * over: multi-agent direct-chat handoff context — the v2 door does not serve
+ * those turns yet.
+ */
+export async function planLocalHarnessRun(input: LocalHarnessPlanInput): Promise<LocalHarnessPlan> {
+  const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(input.task);
+  const sandboxCommand = parseLocalSandboxCommand(input.task);
+  const containerSandboxMode = input.sandboxMode === "container";
+  const deviceSandboxMode = input.sandboxMode === "local" || containerSandboxMode;
+  const localSandboxRequested = deviceSandboxMode && Boolean(sandboxCommand);
+
+  const splitContext = splitLocalFolderContext(input.attachedContext);
+  const forwardedAttachedContext = Array.isArray(input.attachedContext) ? splitContext.rest : input.attachedContext;
+  let localFolderItem: LocalFolderContextItem | null = splitContext.localFolders[0] ?? null;
+  if (!localFolderItem) {
+    const sticky = await chatMessageRepository
+      .latestLocalFolderContext(
+        input.conversationId,
+        isDirectChatConversation(input.conversationId) ? null : input.agentSlug,
+      )
+      .catch(() => null);
+    localFolderItem = splitLocalFolderContext(sticky ? [sticky] : []).localFolders[0] ?? null;
+  }
+  const localFolderWorkspace = localFolderItem ? toLocalFolderWorkspace(localFolderItem) : null;
+  const workspaceRun = Boolean(localFolderWorkspace) && (!isTaskCommandRun || deviceSandboxMode);
+
+  // Fast exit: harness off and no folder — nothing below changes the answer.
+  if (!CONFIG.localHarnessEnabled && !localFolderWorkspace) {
+    return { kind: "server", forwardedAttachedContext };
+  }
+
+  const merged = input.hydrated?.attachments ?? [];
+  const designArtifact = input.hydrated?.designArtifact;
+  const designRevisionOnly = Boolean(
+    localSandboxRequested && designArtifact && merged.length === 1 && merged[0] === designArtifact,
+  );
+
+  // The harness has no attached-context resolver, so it resolves here or the
+  // run can only go to the server.
+  let attachedContextPrefix = "";
+  let attachedContextFiles: Array<{ path: string; content: string }> = [];
+  if (Array.isArray(forwardedAttachedContext) && forwardedAttachedContext.length > 0) {
+    try {
+      const { buildAttachedContextPayload, normalizeAttachedContext } = await import(
+        "../services/agentChatContextService.js"
+      );
+      const auth = typeof input.requestCookie === "string" && input.requestCookie.trim()
+        ? {
+            cookie: input.requestCookie,
+            baseUrl: CONFIG.spacesInternalUrl,
+            ...(input.workspaceHint ? { workspaceId: input.workspaceHint } : {}),
+          }
+        : null;
+      const normalized = normalizeAttachedContext(forwardedAttachedContext);
+      if (auth && normalized.items.length > 0) {
+        const payload = await buildAttachedContextPayload(normalized.items, auth, { userId: input.userId });
+        attachedContextPrefix = payload.promptPrefix ?? "";
+        attachedContextFiles = payload.contextFiles ?? [];
+      }
+    } catch (err) {
+      log.warn(`[local-harness] attached context resolution failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  const projectInstructions = await resolveProjectInstructions(
+    input.conversationId,
+    input.requesterAliases,
+    input.orgId,
+  ).catch(() => null);
+  const localSandboxContext =
+    [
+      attachedContextPrefix,
+      designRevisionOnly && designArtifact
+        ? "Current design HTML (revise this):\n```html\n" + Buffer.from(designArtifact.data, "base64").toString("utf8") + "\n```"
+        : "",
+      ...[input.instructionBlocks[0] ?? "", projectInstructions ?? "", ...input.instructionBlocks.slice(1)],
+    ]
+      .filter(Boolean)
+      .join("\n\n") || null;
+
+  const harnessAttachments = input.hydrated?.harnessAttachments ?? [];
+  const attachmentsClear = merged.length === 0 || designRevisionOnly;
+  const contextResolved =
+    !(Array.isArray(forwardedAttachedContext) && forwardedAttachedContext.length > 0) ||
+    Boolean(attachedContextPrefix) ||
+    attachedContextFiles.length > 0;
+  const harnessEligible =
+    workspaceRun ||
+    ((!isTaskCommandRun || localSandboxRequested) && contextResolved && (attachmentsClear || harnessAttachments.length > 0));
+
+  const pinnedOverride = (input.providerOverride ?? undefined) as { provider?: string; model?: string } | undefined;
+  const harnessPinned = pinnedOverride?.provider === "local-harness";
+  const serverPinned =
+    !harnessPinned &&
+    (pinnedOverride?.provider === "litellm" || pinnedOverride?.provider === "spaces") &&
+    Boolean(pinnedOverride?.model);
+  const pinnedHarnessProvider = harnessPinned && typeof pinnedOverride?.model === "string"
+    ? pinnedOverride.model.replace(/^local-harness:/, "")
+    : undefined;
+  const pinnedHarnessTarget = harnessEligible && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
+    ? await resolveLocalHarnessTargetForProvider(input.userId, pinnedHarnessProvider).catch((err: unknown) => {
+        log.warn("[local-harness] pinned target resolution failed:", err instanceof Error ? err.message : err);
+        return undefined;
+      })
+    : undefined;
+
+  const personalConfigProvider = (
+    await userAgentConfigRepository.findByUserAndAgent(input.userId, input.orgId, input.agentSlug).catch(() => null)
+  )?.provider;
+  const rawPersonalProvider = CONFIG.localHarnessEnabled ? personalConfigProvider : undefined;
+  const rawAgentProviderOrder = (input.agentConfig as Record<string, unknown> | null)?.["providerOrder"];
+  const agentConfiguredProviderOrder: string[] = Array.isArray(rawAgentProviderOrder)
+    ? rawAgentProviderOrder.filter((p): p is string => typeof p === "string")
+    : [];
+
+  const localTarget =
+    pinnedHarnessTarget ??
+    (harnessEligible && (!serverPinned || workspaceRun)
+      ? await resolveLocalHarnessTarget({
+          userId: input.userId,
+          orgId: input.orgId,
+          providerOrder: agentConfiguredProviderOrder,
+          personalProvider: rawPersonalProvider,
+        }).catch((err: unknown) => {
+          log.warn("[local-harness] target resolution failed — using server run:", err instanceof Error ? err.message : err);
+          return undefined;
+        })
+      : undefined);
+
+  const resolvedLocalSandbox = localTarget && localSandboxRequested && sandboxCommand
+    ? await resolveLocalSandbox(sandboxCommand)
+    : localTarget && deviceSandboxMode && !isTaskCommandRun
+      ? { command: "chat", instruction: "", skills: [] }
+      : undefined;
+  const localSandbox = resolvedLocalSandbox && containerSandboxMode
+    ? { ...resolvedLocalSandbox, container: true }
+    : resolvedLocalSandbox;
+
+  if (workspaceRun && localFolderWorkspace && !localTarget) {
+    return {
+      kind: "workspace-unavailable",
+      message: localFolderUnavailableMessage(localFolderWorkspace.name),
+      forwardedAttachedContext,
+    };
+  }
+
+  if (localTarget && (!localSandboxRequested || localSandbox || workspaceRun)) {
+    return {
+      kind: "harness",
+      target: localTarget,
+      model: pinnedModelForProvider(input.agentConfig, localTarget.provider),
+      context: localSandboxContext,
+      localSandbox,
+      workspace: workspaceRun && localFolderWorkspace ? localFolderWorkspace : undefined,
+      noServerFallback: Boolean(workspaceRun && localFolderWorkspace),
+      attachments: harnessAttachments,
+      forwardedAttachedContext,
+    };
+  }
+
+  return { kind: "server", forwardedAttachedContext };
 }

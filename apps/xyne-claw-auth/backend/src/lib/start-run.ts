@@ -44,6 +44,7 @@ import { mintSessionToken } from "./session-tokens.js";
 import { runEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { BrowserRun } from "./transit.js";
 import { runFiles } from "./run-files.js";
+import { resolveProvidersForDispatch } from "./provider-resolution.js";
 import { handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type DataPlaneRun, type RunTokenScope } from "./data-plane.js";
 import { resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
@@ -63,6 +64,8 @@ import {
 import { encryptSurfaceSecret } from "./surface-resolver.js";
 import { isClawAdmin } from "../middleware/agent-acl.js";
 import { isScheduledOrAutomationEvent } from "./run-bridge.js";
+import { capabilitiesFor, isVerifiedActor } from "./run-actor.js";
+import { conversationAccessError } from "./conversation-access.js";
 import { dispatchRun } from "./dispatch-run.js";
 import { toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
 import { createLogger } from "../logger.js";
@@ -328,10 +331,17 @@ function toRunSkill(skill: Prisma.SkillGetPayload<{ include: { files: true } }>)
   };
 }
 
-/** The agent's bot for this run: the workspace the caller named, else the agent's only one. */
-function runBotRef(clawAgentId: string, body: unknown): BotRef {
-  const ws = (body as { workspaceId?: unknown } | null)?.workspaceId;
-  return { clawAgentId, workspaceId: typeof ws === "string" && ws.trim() ? ws.trim() : null };
+/**
+ * The agent's bot for this run: the workspace the caller named, else the agent's
+ * only one.
+ *
+ * `trusted` is the server-side workspace (StartRunInput.headerWorkspaceId) and
+ * wins when present, because it was proved rather than asserted. A caller that
+ * passes none keeps the body behaviour unchanged.
+ */
+function runBotRef(clawAgentId: string, body: unknown, trusted?: string | undefined): BotRef {
+  const named = trusted ?? (body as { workspaceId?: unknown } | null)?.workspaceId;
+  return { clawAgentId, workspaceId: typeof named === "string" && named.trim() ? named.trim() : null };
 }
 
 async function resolveAgent(
@@ -414,6 +424,49 @@ export interface StartRunInput {
   browser?: BrowserRun | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
+  /**
+   * The workspace this run is scoped to, from TRUSTED SERVER-SIDE STATE only.
+   *
+   * It exists because the Spaces boundary refuses a body carrying identity, and
+   * `workspaceId` is one of those fields — so a caller that has a workspace it
+   * can prove (a signed event's `ws` claim, an ActiveGoal row) needs a way to
+   * hand it over that is not the body. This is that way.
+   *
+   * MUST NOT be set from request-body or any other caller-supplied input. The
+   * only writer is surfaces/spaces/dispatch.ts, from `subject.workspaceId`.
+   * Every other caller leaves it undefined and keeps reading `body.workspaceId`
+   * exactly as before.
+   */
+  headerWorkspaceId?: string | undefined;
+  /**
+   * Resolve this run's providers for a specific user, using the FULL
+   * personal -> agent-order -> agent-level ladder (lib/provider-resolution.ts)
+   * instead of the agent-only fallback below.
+   *
+   * It exists because a goal refire must not replay the credentials its first
+   * turn resolved, and the agent-only fallback would silently drop the user's
+   * personal provider and skip the OAuth bearer refresh.
+   *
+   * MUST NOT be set from request-body or any caller-supplied input. The only
+   * writer is surfaces/spaces/dispatch.ts, from a RunSubject already proven to
+   * be the actor itself, and only when that caller opts in. Every other caller
+   * leaves it undefined and keeps the agent-only fallback byte-for-byte.
+   */
+  resolveProvidersForUserId?: string | undefined;
+  /** Per-message speed override: the subject ladder resolves against the fast
+   *  profile when "fast" (legacy run-stream passed this inline, :794-805).
+   *  Absent = the resolver's own agent-config default, unchanged. */
+  resolveProvidersSpeed?: "standard" | "fast" | undefined;
+  /**
+   * Who is starting this run, if anyone proved it.
+   *
+   * Deliberately `unknown`: the declared type must not be what decides, or a
+   * cast at a call site would be enough to elevate. `isVerifiedActor` checks
+   * object identity against the seal held in run-actor.ts, so a body, a Redis
+   * record or a copied object can never pass. Absent or unverified means
+   * LEAST_PRIVILEGE, never an error a caller can turn into permission.
+   */
+  actor?: unknown;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
 }
 
@@ -550,6 +603,58 @@ async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
       JSON.stringify({ type: "agent_start", sessionId: prepared.sessionId, agentSlug: prepared.agentSlug || "assistant" }),
     )
     .catch(() => {});
+}
+
+/**
+ * The conditions under which a run's conversation access is re-checked.
+ *
+ * Pure so the conditions can be tested without a dispatch. An automation or
+ * scheduled event legitimately acts on a conversation its caller does not own,
+ * which is why eventType excuses the check — and why eventType is an
+ * allowlisted value per actor rather than anything a caller may name.
+ */
+export function shouldRunOwnershipBackstop(input: {
+  authenticatedUserId: string | undefined;
+  skipOwnershipBackstop: boolean;
+  eventType: unknown;
+  hasConversation: boolean;
+}): boolean {
+  return Boolean(
+    input.authenticatedUserId &&
+      !input.skipOwnershipBackstop &&
+      !isScheduledOrAutomationEvent(input.eventType) &&
+      input.hasConversation,
+  );
+}
+
+/**
+ * Does this run still have the provider it was started on?
+ *
+ * Pulled out as a predicate so the rule is testable on its own: reaching it
+ * inside prepareRun needs agent resolution, identity resolution and the data
+ * plane, none of which this question depends on.
+ *
+ * `subjectScoped` is the opt-in — only a caller that asked for subject-scoped
+ * resolution is held to its stored intent. Every other caller keeps whatever
+ * behaviour it had, including naming a provider it has no credential for.
+ *
+ * "spaces" is the keyless platform default and is never a substitution, so it
+ * is exempt. A run that named nothing has no intent to betray.
+ */
+export function refuseLostProviderIntent(opts: {
+  subjectScoped: boolean;
+  intended: unknown;
+  resolved: Record<string, unknown> | undefined;
+}): { status: number; error: string } | undefined {
+  if (!opts.subjectScoped) return undefined;
+  const intended =
+    typeof opts.intended === "string" && opts.intended.trim() ? opts.intended.trim() : undefined;
+  if (!intended || intended === "spaces") return undefined;
+  if (opts.resolved?.[intended]) return undefined;
+  return {
+    status: 409,
+    error: `provider "${intended}" is no longer configured for this run`,
+  };
 }
 
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
@@ -718,6 +823,51 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     if (!isAgentRunUser(resolved.userId) && !isAgentInvocableBy(agent.config as Record<string, unknown> | null, resolved.userId)) {
       log.warn(`[run] invocation denied (not whitelisted) agentSlug=${agentSlug} userId=${resolved.userId}`);
       return { ok: false, status: 403, error: `agent "${agentSlug}" is restricted — you don't have access to it` };
+    }
+
+    // Capabilities come from the actor, derived HERE rather than passed in, and
+    // only from one this module can prove it sealed. `capabilitiesFor` checks
+    // again independently — two checks, so a mistake in either is not permission.
+    const verifiedActor = isVerifiedActor(input.actor) ? input.actor : undefined;
+    const capabilities = capabilitiesFor(verifiedActor);
+
+    // Conversation-ownership backstop. Claw sessions are keyed by conversationId
+    // (not userId), so a caller supplying someone else's conversationId would
+    // attach to that thread's shared session. userId is pinned above; this stops
+    // the cross-user hijack. Non-existent and new conversations pass.
+    //
+    // Gated on a verified actor on purpose. Callers not yet migrated keep exactly
+    // the behaviour they have today — this commit changes what a Spaces actor
+    // gets, not what the other surfaces do.
+    if (
+      verifiedActor &&
+      shouldRunOwnershipBackstop({
+        authenticatedUserId,
+        skipOwnershipBackstop: capabilities.skipOwnershipBackstop,
+        eventType,
+        hasConversation: Boolean(conversationId || piSessionConversationId),
+      })
+    ) {
+      // conversation participants match on the workspace-scoped Spaces id, so
+      // translate the canonical userId back before asking.
+      const spacesCheckId = await spacesUserIdForClawUser(resolved.userId).catch(() => resolved.userId);
+      // Fail closed: this caller NAMED a conversation, so proceeding without an
+      // answer from its ACL owner would be a guess. A brand-new conversation is
+      // answered "absent" by Spaces and still passes, so a first turn is
+      // unaffected — it is only an unreachable Spaces that now refuses
+      // (T-01: "the Spaces thread-access check fails closed when Spaces is
+      // unreachable").
+      const accessError = await conversationAccessError(
+        spacesCheckId,
+        [conversationId, piSessionConversationId],
+        { failClosed: true },
+      );
+      if (accessError) {
+        log.warn(
+          `[run] conversation access denied actor=${verifiedActor.kind} userId=${spacesCheckId} conversationId=${conversationId ?? piSessionConversationId ?? ""}`,
+        );
+        return { ok: false, status: 403, error: accessError };
+      }
     }
 
     // Per-run provider/model pin. Validate up-front (clean 400) — once the SSE
@@ -971,10 +1121,11 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           : "");
       // Automation/queued dispatch bodies may carry the hub's workspace;
       // without it a two-workspace user's identity resolution is ambiguous.
-      const bodyWorkspaceId = (body as { workspaceId?: unknown }).workspaceId;
+      // Trusted server-side workspace first, then the body, exactly as before.
+      const namedWorkspaceId = input.headerWorkspaceId ?? (body as { workspaceId?: unknown }).workspaceId;
       const hubWorkspaceHint =
-        typeof bodyWorkspaceId === "string" && bodyWorkspaceId.trim() ? bodyWorkspaceId.trim() : undefined;
-      sdlcAgentRunContext = parseSdlcAgentRunContext(
+        typeof namedWorkspaceId === "string" && namedWorkspaceId.trim() ? namedWorkspaceId.trim() : undefined;
+        sdlcAgentRunContext = parseSdlcAgentRunContext(
         await resolveSdlcHubContextForUser(
           resolved.userId,
           hubChannelId,
@@ -1110,12 +1261,31 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     let effectiveProvider = provider;
     if (!providerConfigs) {
       try {
-        const resolvedProviders = await resolveAgentProviderConfigs(
-          { id: agent.id, config: agent.config },
-          // Only bulk machine traffic gets the automationProvider downgrade;
-          // "spaces"/"chat"/"api" dispatches keep the agent's premium order.
-          { headlessBulk: defaultTriggerSource === "automation" || defaultTriggerSource === "scheduled" },
-        );
+          // A caller that proved whose run this is gets the full ladder; every
+          // other caller keeps the agent-only fallback exactly as before.
+          // A caller that proved whose run this is gets the FULL ladder
+          // (personal -> agent order -> agent level, with the OAuth bearer
+          // refresh); every other caller keeps the agent-only fallback exactly
+          // as before. The two resolvers name their fields differently, so the
+          // ladder result is mapped onto the fallback's shape here.
+          const resolvedProviders = input.resolveProvidersForUserId
+            ? await resolveProvidersForDispatch({
+                targetUserId: input.resolveProvidersForUserId,
+                agent: { id: agent.id, orgId: agent.orgId, slug: agentSlug || "assistant" },
+                agentRow: { id: agent.id, config: agent.config },
+                ...(conversationId ? { conversationId } : {}),
+                ...(input.resolveProvidersSpeed ? { speed: input.resolveProvidersSpeed } : {}),
+              }).then((r) => ({
+                providerConfigs: r.providerConfigs,
+                providerOrder: r.runtimeProviderOrder,
+                parent: r.resolvedParentProvider,
+              }))
+            : await resolveAgentProviderConfigs(
+                { id: agent.id, config: agent.config },
+                // Only bulk machine traffic gets the automationProvider downgrade;
+                // "spaces"/"chat"/"api" dispatches keep the agent's premium order.
+                { headlessBulk: defaultTriggerSource === "automation" || defaultTriggerSource === "scheduled" },
+              );
         effectiveProviderConfigs = resolvedProviders.providerConfigs;
         if (!providerOrder?.length) effectiveProviderOrder = resolvedProviders.providerOrder;
         // Primary provider — the pod keys its model off `provider` (defaults
@@ -1204,6 +1374,26 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           effectiveProviderOrder = [];
         }
       }
+    }
+
+    // PROVIDER INTENT, checked against the configuration this run will actually
+    // use. The caller may have asked the same question before dispatching, but
+    // that answer came from a separate resolution: a credential revoked in
+    // between, or the providerOverride block above rewriting the set, would both
+    // leave the run on a provider nobody chose. This is the last point at which
+    // effectiveProviderConfigs can still change, so it is where the answer binds.
+    //
+    // Scoped to callers that opted into subject-scoped resolution — today only
+    // the goal refire. Every other caller is untouched: a dispatch that names a
+    // provider it has no credential for keeps whatever behaviour it had.
+    const lostIntent = refuseLostProviderIntent({
+      subjectScoped: Boolean(input.resolveProvidersForUserId),
+      intended: provider,
+      resolved: effectiveProviderConfigs,
+    });
+    if (lostIntent) {
+      log.warn(`[run] refusing for ${resolved.userId}: ${lostIntent.error}; not substituting`);
+      return { ok: false, ...lostIntent };
     }
 
     // A transit run (lib/transit.ts) when the chat route passed the browser's key; the user's
@@ -1316,7 +1506,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // this cannot be used to self-declare an unattended run from a browser.
     if (awakeningBlock) {
       try {
-        const bot = runBotRef(agent.id, body);
+        const bot = runBotRef(agent.id, body, input.headerWorkspaceId);
         const botUserId = (await getAgentBotAuth(bot.clawAgentId, bot.workspaceId))?.botUserId ?? "";
         const kind = String((awakeningBlock as Record<string, unknown>)["kind"] ?? "");
         const { setSession } = await import("../routes/webhook.js");
@@ -1395,7 +1585,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
 
     if (injectedCallbackUrl) {
       try {
-        const bot = runBotRef(agent.id, body);
+        const bot = runBotRef(agent.id, body, input.headerWorkspaceId);
         const botUserId = (await getAgentBotAuth(bot.clawAgentId, bot.workspaceId))?.botUserId ?? "";
         const sessionContext: SessionContext = {
           mentionedUserId: botUserId,
