@@ -87,7 +87,7 @@ export async function reassignTicketAwayFrom(
     if (!boardUsesRoleSlots(board?.metadata)) {
       const current = await prisma.ticket.findUnique({
         where: { id: ticket.id },
-        select: { assignedTo: true, createdAt: true },
+        select: { assignedTo: true },
       });
       if (!current || current.assignedTo !== excludeUserId) return null;
 
@@ -104,7 +104,6 @@ export async function reassignTicketAwayFrom(
         ticketId: ticket.id,
         userGroupId: ticket.userGroupId,
         source: 'Reassignment',
-        queuedAt: current.createdAt,
       });
       return null;
     }
