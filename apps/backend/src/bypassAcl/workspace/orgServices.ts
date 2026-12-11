@@ -72,27 +72,6 @@ export function generateOrgMemberTempPassword(prisma: Db, email: string): Promis
 }
 
 /**
- * A GUEST membership for a guest invitee who has none, so the invite can carry a temporary
- * password. The row is the invitee's, not the caller's; acceptance reuses it.
- */
-export function createGuestOrgMember(
-  prisma: Db,
-  data: { orgId: string; email: string; invitedBy: string },
-): Promise<{ memberId: string }> {
-  return inWorkspace(
-    ['OrgMember'],
-    "guest invite: creates the invitee's org membership, not the caller's",
-    currentWorkspaceScope(),
-    async () => {
-      return await prisma.orgMember.create({
-        data: { orgId: data.orgId, email: data.email.toLowerCase(), role: OrgRole.GUEST, invitedBy: data.invitedBy },
-        select: { memberId: true },
-      });
-    },
-  );
-}
-
-/**
  * Throws OrgMemberLimitError when the org has no free seat for `email` (an existing active
  * member always fits). Counts every seat in the org, not just the caller's own.
  */
