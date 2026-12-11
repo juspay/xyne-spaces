@@ -84,7 +84,9 @@ export function needsRowsPastBoundary(plan: Plan, page: Page): boolean {
 
 /**
  * `floor` is the oldest row of a live tail window: the window keeps it while new messages come
- * in, as V2's grows, instead of dropping a row at its top for each one.
+ * in, as V2's grows, instead of dropping a row at its top for each one, also while the newest
+ * row has no span. Only a gap opening between the floor and the newest rows drops it (see
+ * `floorToPin`).
  */
 export function readWindow(
   db: ChatDb,
@@ -100,6 +102,14 @@ export function readWindow(
     (floor && readLatestFrom(db, scope, floor, RANGE_CAP)) ?? readLatest(db, scope, INITIAL_LIMIT)
   );
 }
+
+/**
+ * The floor a live tail window pins: its first row, when that is not the floor already. A read
+ * that could not keep the floor (a span now starts above it) starts higher, and the floor moves
+ * up to that row, so the window grows from there instead of sliding for the rest of the open.
+ */
+export const floorToPin = (floor: Cursor | null, first: Cursor | null): Cursor | null =>
+  first && (floor?.id !== first.id || floor.createdAt !== first.createdAt) ? first : null;
 
 /** Extends the window by older stored rows; asks for a page when it ends at a gap. */
 export function olderStep(
@@ -144,9 +154,9 @@ export function newerStep(
   }
   const gap = newest ? newer.gapAfter : page.gapAfter;
   const edge = newest ?? last;
-  // A newer page starts strictly after its cursor, so it asks from one ms before the edge row:
-  // the edge ms is fetched whole (rows sharing it may have been cut off the last page), and the
-  // pages' spans touch and merge instead of leaving that ms outside both.
+  // A newer page's span starts one ms after its cursor, so it asks from one ms before the edge
+  // row: the edge ms is fetched whole (rows sharing it may have been cut off the last page), and
+  // the pages' spans touch and merge instead of leaving that ms outside both.
   return gap
     ? {
         range: newest ? { low, high: newest } : range,

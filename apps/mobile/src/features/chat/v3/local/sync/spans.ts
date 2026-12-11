@@ -10,9 +10,11 @@ export const PAGE_LIMIT = 25;
 /**
  * The span a complete Zero page confirms (see the table in the design doc), or null.
  * A full page leaves its boundary ms out: a row sharing that ms may not have been returned.
- * `from` is the page's start cursor (older and newer pages only). A newer page is strictly
- * after `from`, so the read side asks from one ms before the row it holds: the span then
- * starts at that row, and consecutive newer pages touch and merge.
+ * `from` is the page's start cursor (older and newer pages only). A newer page starts after
+ * `from` but may also hold rows at `from` (the start row has no id, so Zero's exclusive start
+ * lets that ms through), maybe not all of them: its span starts at `from + 1` either way. The
+ * read side asks from one ms before the row it holds, so the span starts at that row, and
+ * consecutive newer pages touch and merge.
  * Only the first complete answer may prove the start or end of history by being short:
  * a later live update can be short only until Zero refills the limit, so it counts as full.
  * A span reaching `now` ends at the newest row at the latest (the server's clock may be ahead
@@ -47,10 +49,13 @@ export function wholeSpan(createdAts: readonly number[], now: number): Confirmed
     : { fromAt: 0, toAt: now };
 }
 
-/** Guards against a view that still holds rows of a previous page request. */
+/**
+ * Guards against a view that still holds rows of a previous page request. A newer page may hold
+ * rows at `from` (see `confirmedSpan`), so only a row before it is foreign.
+ */
 export const fitsPage = (kind: PageKind, from: number, createdAts: readonly number[]): boolean =>
   kind === 'older'
     ? createdAts.every(at => at <= from)
     : kind === 'newer'
-      ? createdAts.every(at => at > from)
+      ? createdAts.every(at => at >= from)
       : true;

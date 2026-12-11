@@ -36,6 +36,7 @@ import { requestKey, type SyncRequest } from './sync/requests';
 import {
   TAIL,
   cursorOf,
+  floorToPin,
   followsNewest,
   isSameRange,
   isWindowLive,
@@ -270,11 +271,12 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   );
   // Once live, the tail window grows from its oldest row instead of sliding: a row leaving the
   // top of the list on each new message can throw the list's scroll position.
-  const pinFloor = !isThread && isLive && plan.kind === 'tail' && !view.range && !floor;
+  const pin =
+    !isThread && isLive && plan.kind === 'tail' && !view.range ? floorToPin(floor, first) : null;
   useEffect(() => {
-    if (pinFloor && first) setFloor({ key: floorKey, low: first });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- first's id and time stand for it
-  }, [pinFloor, floorKey, first?.id, first?.createdAt]);
+    if (pin) setFloor({ key: floorKey, low: pin });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pin's id and time stand for it
+  }, [floorKey, pin?.id, pin?.createdAt]);
   const { retry: retrySync } = sync;
   const showNewest = useCallback((): void => setTailedKey(openKey), [openKey]);
   return useMemo(

@@ -98,13 +98,15 @@ export function readLatest(db: ChatDb, scope: string, limit: number): Page {
 
 /**
  * The newest rows from `low` on, so the window grows as messages arrive instead of dropping its
- * oldest row. Null when `low` is not in the newest span: a gap opened, so the rows from it are
- * not one stretch.
+ * oldest row. Null when the newest row's span starts after `low`: a gap opened, so the rows from
+ * it are not one stretch. The newest row may have no span (a row still encrypted was not
+ * confirmed, or Zero is suspect): the rows from `low` are read then too, as `readLatest` reads
+ * the newest rows without a span, with no more promise that they are one stretch.
  */
 export function readLatestFrom(db: ChatDb, scope: string, low: Cursor, limit: number): Page | null {
   const newest = pick(db, '', [scope], true, 1)[0];
   const span = newest && spanAt(db, scope, Number(newest['createdAt']));
-  if (!span || low.createdAt < lowOf(span)) return null;
+  if (span && low.createdAt < lowOf(span)) return null;
   return toPage(
     db,
     scope,
