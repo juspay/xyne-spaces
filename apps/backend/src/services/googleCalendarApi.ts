@@ -7,10 +7,12 @@
 
 import { type GCalEvent, type GCalListResponse } from '@/services/googleCalendarCallStore';
 import { logger } from '@/utils/logger';
+import { hostFetch } from '@/utils/outboundHttp';
 import { sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 
 const TAG = '[CALENDAR_SYNC][GOOGLE][API]';
+const GOOGLE_CALENDAR_HOSTS = ['www.googleapis.com'] as const;
 
 /** Thrown when a PATCH is rejected due to a stale etag (If-Match precondition failed). */
 export class GoogleCalendarPatchConflictError extends Error {
@@ -37,8 +39,9 @@ export class GoogleCalendarEventGoneError extends Error {
 export type GoogleSendUpdates = 'all' | 'externalOnly' | 'none';
 
 export async function getGoogleEventById(accessToken: string, eventId: string): Promise<GCalEvent> {
-  const res = await fetch(
+  const res = await hostFetch(
     `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+    GOOGLE_CALENDAR_HOSTS,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(30_000),
@@ -86,8 +89,9 @@ export async function patchGoogleEvent(
     headers['If-Match'] = options.etag;
   }
 
-  const res = await fetch(
+  const res = await hostFetch(
     `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}?${params.toString()}`,
+    GOOGLE_CALENDAR_HOSTS,
     {
       method: 'PATCH',
       headers,
@@ -126,8 +130,9 @@ export async function insertGoogleEvent(
 ): Promise<GCalEvent> {
   const params = new URLSearchParams({ sendUpdates: options?.sendUpdates ?? 'none' });
 
-  const res = await fetch(
+  const res = await hostFetch(
     `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
+    GOOGLE_CALENDAR_HOSTS,
     {
       method: 'POST',
       headers: {
@@ -199,8 +204,9 @@ export async function deleteGoogleEvent(
 ): Promise<void> {
   const params = new URLSearchParams({ sendUpdates: options?.sendUpdates ?? 'none' });
 
-  const res = await fetch(
+  const res = await hostFetch(
     `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}?${params.toString()}`,
+    GOOGLE_CALENDAR_HOSTS,
     {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -263,8 +269,9 @@ export async function fetchGoogleEventsInRange(
       ...(pageToken ? { pageToken } : {}),
     });
 
-    const res = await fetch(
+    const res = await hostFetch(
       `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
+      GOOGLE_CALENDAR_HOSTS,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(30_000),
@@ -300,8 +307,9 @@ export async function fetchGoogleIncrementalChanges(
     ...(options?.pageToken ? { pageToken: options.pageToken } : {}),
   });
 
-  const res = await fetch(
+  const res = await hostFetch(
     `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
+    GOOGLE_CALENDAR_HOSTS,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(30_000),
@@ -347,8 +355,9 @@ export async function fetchAllGoogleEventsForBaseline(
       ...(pageToken ? { pageToken } : {}),
     });
 
-    const res = await fetch(
+    const res = await hostFetch(
       `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
+      GOOGLE_CALENDAR_HOSTS,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(30_000),

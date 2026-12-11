@@ -1,7 +1,7 @@
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { config } from '@/config/env';
-import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
+import { internalAppFetch, prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
 
 // Varys bot email - source of truth for finding the installed app
@@ -110,7 +110,7 @@ async function sendVarysWebhook(
   // Internal = trusted-config pod URL (plain client); external = user-supplied,
   // so validate + pin the connection (rebinding-safe).
   const response = isInternal
-    ? await fetch(url, init)
+    ? await internalAppFetch(webhookUrl, url, init)
     : await safeWebhookFetch(url, init);
 
   if (!response.ok) {

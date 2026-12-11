@@ -6,6 +6,7 @@ import { config } from '@/config/env';
 import { sanitizeForLog } from '@/git-providers/github/apis';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 
 /** The PR card statuses a webhook can drive (subset of PrStatus in xyne-claw-shared/flow/pr-flow.ts). */
 export type PrCardStatus = 'created' | 'merged' | 'declined' | 'deleted';
@@ -41,12 +42,14 @@ export function forwardPrCardStatus(ev: PrCardStatusEvent, logPrefix: string): v
     return; // Spaces can't sign in this env → skip silently, like an unwired URL
   }
 
-  void fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...auth },
-    body: JSON.stringify(ev),
-    signal: AbortSignal.timeout(10_000),
-  })
+  // Inside the chain: internalFetch throws synchronously on a URL off `base`'s origin.
+  void Promise.resolve()
+    .then(() => internalFetch(base, url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...auth },
+      body: JSON.stringify(ev),
+      signal: AbortSignal.timeout(10_000),
+    }))
     .then((res) => {
       if (!res.ok) {
         logger.warn(`${logPrefix} pr-card forward non-OK (HTTP ${res.status}) for PR ${sanitizeForLog(ev.prUrl)}`);

@@ -1,5 +1,6 @@
 import { config } from '@/config/env';
 import { logger as baseLogger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 
 const logger = baseLogger.child({ module: 'MtlsCertificateService' });
 
@@ -42,7 +43,8 @@ class MtlsCertificateService {
     }
 
     try {
-      const response = await fetch(
+      const response = await internalFetch(
+        this.baseUrl,
         `${this.baseUrl}/internal/users/${encodeURIComponent(userEmail)}/certificates/revoke-all`,
         {
           method: 'POST',

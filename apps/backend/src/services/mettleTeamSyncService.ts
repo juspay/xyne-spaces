@@ -1,6 +1,6 @@
-import axios from 'axios';
 import { config as appConfig } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { internalAxios } from '@/utils/outboundHttp';
 
 export interface MettleTeam {
   id: string;
@@ -43,7 +43,7 @@ class MettleTeamSyncService {
       }
 
       const url = `${this.baseUrl}/api/external/team/list`;
-      const response = await axios.get<unknown>(url, {
+      const response = await internalAxios(this.baseUrl).get<unknown>(url, {
         headers: {
           mettleToken: this.token,
           'Content-Type': 'application/json',

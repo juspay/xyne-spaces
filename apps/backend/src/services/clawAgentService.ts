@@ -20,6 +20,7 @@ import { decrypt } from '@/services/encryptionService';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { Agent } from 'undici';
+import { internalFetch } from '@/utils/outboundHttp';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
 import type { CmdkAnswerContext } from '@/services/cmdkAnswer/context';
@@ -520,13 +521,13 @@ const DelegationFor = z.object({ userId: z.string(), workspaceId: z.string().opt
  * token for this exact request (method, path, body), which claw-auth accepts once.
  * Without Spaces' signing key Claw isn't called at all (fail closed).
  */
-function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Response> {
+function clawFetch(url: string, init: RequestInit = {}, baseUrl = getClawBaseUrl()): Promise<globalThis.Response> {
   if (!spacesCanSign()) {
     return Promise.reject(new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call xyne-claw-auth'));
   }
   const headers = { ...((init.headers ?? {}) as Record<string, string>) };
   const pending = headers[DELEGATION_FOR];
-  if (pending === undefined) return fetch(url, init);
+  if (pending === undefined) return internalFetch(baseUrl, url, init);
   delete headers[DELEGATION_FOR];
   const { userId, workspaceId } = DelegationFor.parse(JSON.parse(pending));
   const body = init.body;
@@ -537,7 +538,7 @@ function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Resp
     headers,
     clawDelegationHeaders(userId, { method: init.method ?? 'GET', url, body }, workspaceId)
   );
-  return fetch(url, { ...init, headers });
+  return internalFetch(baseUrl, url, { ...init, headers });
 }
 
 // ============================================================================
@@ -2502,7 +2503,7 @@ async function dispatchClawAgent(
       },
       body,
       signal: AbortSignal.timeout(30_000),
-    });
+    }, config.xyneClaw.clawAuthCallbackUrlAutomation);
   } catch (err) {
     throw new Error(
       `[ClawAgentService] ${caller}: failed to reach claw-auth webhook at ${url}: ${err instanceof Error ? err.message : String(err)}`

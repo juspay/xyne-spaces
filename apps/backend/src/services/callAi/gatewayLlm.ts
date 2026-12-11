@@ -9,6 +9,7 @@ import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 
 /**
  * Call AI through the egress transit proxy (TRANSIT_PROXY_ENABLED), so the reply is never plaintext here: the
@@ -294,7 +295,7 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
   const timeout = AbortSignal.timeout(LLM_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+    response = await internalFetch(config.internal.transitProxyEgressUrl, `${config.internal.transitProxyEgressUrl}/deliver`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sealed }),

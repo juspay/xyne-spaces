@@ -1,5 +1,6 @@
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import {
   formatErrors,
   validate,
@@ -32,7 +33,7 @@ async function callLiteLLM(messages: Array<{ role: string; content: string }>): 
   const url = `${config.litellm.baseUrl.replace(/\/$/, '')}/chat/completions`;
 
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(url, {
+    const response = await internalFetch(config.litellm.baseUrl, url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

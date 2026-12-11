@@ -1,6 +1,7 @@
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { config } from '@/config/env';
+import { internalFetch } from '@/utils/outboundHttp';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 
@@ -29,7 +30,8 @@ class ModelSyncService {
       }
 
       logger.info('Fetching models from LiteLLM...');
-      const response = await fetch(`${credential.baseUrl}/models`, {
+      // The stored providerUrl is always provisioned from LITELLM_BASE_URL.
+      const response = await internalFetch(config.litellm.baseUrl, `${credential.baseUrl}/models`, {
         headers: { 'Authorization': `Bearer ${credential.apiKey}` },
         signal: AbortSignal.timeout(10000)
       });

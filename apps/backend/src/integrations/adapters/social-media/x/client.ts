@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { hostFetch } from '@/utils/outboundHttp';
 import { X_API_BASE, X_REQUEST_TIMEOUT_MS } from './constants';
 import type { XAppCredentials, XPost, XUser, XV2DmEvent } from './types';
 
@@ -94,9 +95,14 @@ export interface XTokenResponse {
   token_type: string;
 }
 
+export const X_API_HOSTS = [new URL(X_API_BASE).hostname] as const;
+
 /** Thin, stateless X API client. Every call takes the credentials it needs; nothing is global. */
 export class XApiClient {
-  constructor(private readonly fetchImpl: typeof fetch = fetch) {}
+  constructor(
+    private readonly fetchImpl: (url: string, init: RequestInit) => Promise<Response> = (url, init) =>
+      hostFetch(url, X_API_HOSTS, init),
+  ) {}
 
   /** fetch with network failures turned into XNetworkError. HTTP errors are left to the caller. */
   private async send(url: string, init: RequestInit): Promise<Response> {

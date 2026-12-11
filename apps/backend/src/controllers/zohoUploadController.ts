@@ -13,7 +13,6 @@
  */
 
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import axios from 'axios';
 import FormData from 'form-data';
 import multer from 'multer';
 import { ExternalSource } from '@prisma/client';
@@ -29,7 +28,11 @@ import { uploadFiles } from '@/services/fileUploadService';
 import { repositories } from '@/database/repositories';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { hostAxios } from '@/utils/outboundHttp';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
+
+const ZOHO_DESK_HOSTS = ['desk.zoho.com'] as const;
+const zohoHttp = hostAxios(ZOHO_DESK_HOSTS);
 
 const PENDING_ENTITY_PREFIX = 'pending-email:';
 const PENDING_COMPOSE_ENTITY_PREFIX = 'pending-compose:';
@@ -288,7 +291,7 @@ export class ZohoUploadController {
         filename: file.originalname,
         contentType: file.mimetype,
       });
-      const response = await axios.post(
+      const response = await zohoHttp.post(
         'https://desk.zoho.com/api/v1/uploads',
         formData,
         {

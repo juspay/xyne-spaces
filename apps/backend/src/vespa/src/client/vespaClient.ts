@@ -5,6 +5,7 @@ import { consoleLogger, getErrorMessage } from '../utils';
 import { cleanDocumentFields } from '../../../utils/vespaTextValidation';
 import type { InsertDocument, VespaSchema } from '../types';
 import { config as appConfig } from '@/config/env';
+import { internalFetch } from '@/utils/outboundHttp';
 import { isCanvasChunk } from '@xyne/shared/crypto/canvasBlob';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
@@ -127,7 +128,7 @@ class VespaClient {
     }
     this.logger.info('timeout for vespa insertion',{timeoutMs});
     try {
-      const response = await fetch(url, { ...options, dispatcher } as any);
+      const response = await internalFetch(isQuery ? this.queryEndpoint : this.feedEndpoint, url, { ...options, dispatcher } as any);
       if (!response.ok) {
         // Don't need to retry for non-retryable status codes
         if (nonRetryableStatusCodes.includes(response.status)) {

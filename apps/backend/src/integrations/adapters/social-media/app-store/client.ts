@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import type { ExternalSource } from '@prisma/client';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
+import { hostFetch } from '@/utils/outboundHttp';
 import {
   APP_STORE_API_BASE,
   APP_STORE_JWT_AUDIENCE,
@@ -13,6 +14,7 @@ import {
 } from './constants';
 
 const TAG = '[AppStoreClient]';
+const APP_STORE_HOSTS = ['api.appstoreconnect.apple.com'] as const;
 
 export interface AppStoreCredentials {
   keyId: string;
@@ -184,7 +186,7 @@ export class AppStoreClient {
     if (origin !== APP_STORE_API_BASE) {
       throw new Error(`App Store Connect: refusing request to ${origin}`);
     }
-    const response = await fetch(target, {
+    const response = await hostFetch(target, APP_STORE_HOSTS, {
       method: init?.method ?? 'GET',
       headers: {
         Authorization: `Bearer ${this.mintToken(credentials, init?.cacheKey)}`,

@@ -1,5 +1,6 @@
 import { PRMetricsRepository } from "@/database/repositories/pullRequestsRepository";
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import { transformBitbucketDiff } from '@/utils/diffUtils';
 import { PullRequestData, BitbucketDuplicatePRError } from '@/types/bitbucket';
 import { config } from '@/config/env';
@@ -44,7 +45,7 @@ export class BitbucketManager {
     private async makeRequest<T>(url: string, method: 'GET' | 'POST' | 'PUT', body?: any): Promise<{ data: T; status: number }> {
         logger.info(`${method} ${url}`);
 
-    const response = await fetch(url, {
+    const response = await internalFetch(BASE_URL, url, {
       method,
       headers: this.getAuthHeaders(),
       body: body ? JSON.stringify(body) : undefined,
@@ -269,7 +270,7 @@ export class BitbucketManager {
         description,
       });
 
-      const response = await fetch(buildStatusUrl, {
+      const response = await internalFetch(BASE_URL, buildStatusUrl, {
         method: 'POST',
         headers: this.getAuthHeaders(),
         body: JSON.stringify(payload),
@@ -301,7 +302,7 @@ export class BitbucketManager {
     const url = `${BASE_URL}/projects/${projectKey}/repos/${repositorySlug}/permissions/users?name=${encodeURIComponent(username)}&permission=REPO_WRITE`;
 
     try {
-      const response = await fetch(url, {
+      const response = await internalFetch(BASE_URL, url, {
         method: 'PUT',
         headers: this.getAuthHeaders(),
       });

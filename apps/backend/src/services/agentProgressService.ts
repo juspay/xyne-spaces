@@ -3,6 +3,7 @@ import { config } from '@/config/env';
 import { redisService } from './redisService';
 import { clawDelegationHeaders } from '@/services/clawDelegationToken';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { internalFetch } from '@/utils/outboundHttp';
 
 /**
  * Clear every in-flight agent-progress signal for a conversation and broadcast
@@ -84,7 +85,8 @@ export function requestClawAgentCancel(params: {
     conversationId: params.conversationId,
     ...(params.sessionId ? { sessionId: params.sessionId } : {}),
   });
-  return fetch(
+  return internalFetch(
+    config.xyneClaw.authUrl,
     url,
     {
       method: 'POST',

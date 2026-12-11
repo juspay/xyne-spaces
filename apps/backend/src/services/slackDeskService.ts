@@ -13,10 +13,16 @@ import { extractSlackChannelId } from '@/integrations/core/deskSources';
 import { dispatchEmailEventForEmailId } from '@/apps/core/emailUtils';
 import { ExternalAttachmentService } from '@/services/externalAttachmentService';
 import { logger } from '@/utils/logger';
+import { safeProviderFetch } from '@/utils/ssrfGuard';
+import { hostFetch } from '@/utils/outboundHttp';
 import { htmlToSlackMrkdwn } from '@/integrations/adapters/slack-desk/slackMrkdwn';
 import { sendSlackReplyTx } from '@/bypassAcl/transactions/slackDeskService';
 
 const TAG = '[SlackDeskService]';
+
+/** files.getUploadURLExternal's upload_url host. */
+const SLACK_UPLOAD_HOSTS = ['files.slack.com'] as const;
+const SLACK_API_HOSTS = ['slack.com'] as const;
 
 /** Extensions for a file uploaded under a generic name (its real name is sealed). */
 const GENERIC_EXTENSIONS: Record<string, string> = {
@@ -125,7 +131,7 @@ export class SlackDeskService {
 
     if (hasText) {
       const postMessage = async (token: string) => {
-        const slackResponse = await fetch('https://slack.com/api/chat.postMessage', {
+        const slackResponse = await hostFetch('https://slack.com/api/chat.postMessage', SLACK_API_HOSTS, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${token}`,
@@ -300,7 +306,7 @@ export class SlackDeskService {
       const plainName = typeof att.name === 'string' ? att.name : null;
       const uploadName = plainName ?? `attachment${GENERIC_EXTENSIONS[att.contentType] ?? ''}`;
 
-      const getResp = await fetch('https://slack.com/api/files.getUploadURLExternal', {
+      const getResp = await hostFetch('https://slack.com/api/files.getUploadURLExternal', SLACK_API_HOSTS, {
         method: 'POST',
         headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ filename: uploadName, length: String(buffer.length) }),
@@ -312,7 +318,8 @@ export class SlackDeskService {
 
       const form = new FormData();
       form.append('file', new Blob([buffer], { type: att.contentType || 'application/octet-stream' }), uploadName);
-      const uploadResp = await fetch(getData.upload_url, { method: 'POST', body: form });
+      // Slack hands back the upload URL; it must be Slack's own file host.
+      const uploadResp = await safeProviderFetch(getData.upload_url, SLACK_UPLOAD_HOSTS, { method: 'POST', body: form });
       if (!uploadResp.ok) {
         throw new Error(`Slack upload_url POST failed: ${uploadResp.status}`);
       }

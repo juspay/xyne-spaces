@@ -9,6 +9,7 @@
 import { DatabaseClient } from '@/database/client';
 import { AuthProvider } from '@xyne/shared';
 import { logger } from '@/utils/logger';
+import { hostFetch } from '@/utils/outboundHttp';
 import {
   getCalendarSourceType,
   parseCalendarCredentials,
@@ -20,6 +21,7 @@ import { config } from '@/config/env';
 
 const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 const TOKEN_REFRESH_RETRY_DELAY_MS = 500;
+const TOKEN_HOSTS = ['oauth2.googleapis.com', 'login.microsoftonline.com'] as const;
 
 export interface CalendarCredentials {
   refreshToken: string;
@@ -38,7 +40,7 @@ async function fetchTokenWithRetry(url: string, initFactory: () => RequestInit):
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(url, initFactory());
+      const res = await hostFetch(url, TOKEN_HOSTS, initFactory());
       if (res.status < 500 || attempt === 1) {
         return res;
       }

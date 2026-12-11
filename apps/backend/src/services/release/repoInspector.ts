@@ -4,6 +4,7 @@
 
 import { config } from '@/config/env';
 import { resolveSecret } from '@/config/secretResolver';
+import { internalFetch } from '@/utils/outboundHttp';
 import { parseGitHubRepoUrl, parseBitbucketRepoUrl } from '@/utils/repoUrlParser';
 import { GitHubService } from '@/services/githubService';
 import { BitbucketService } from '@/services/bitbucketService';
@@ -50,7 +51,8 @@ export async function testRepoConnection(opts: {
     const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
     if (token) headers.Authorization = `Bearer ${token}`;
 
-    const resp = await fetch(
+    const resp = await internalFetch(
+      apiUrl,
       `${apiUrl}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`,
       { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) },
     );
@@ -93,7 +95,8 @@ export async function testRepoConnection(opts: {
       ).toString('base64');
       headers.Authorization = `Basic ${basic}`;
     }
-    const resp = await fetch(
+    const resp = await internalFetch(
+      baseUrl,
       `${baseUrl}/projects/${encodeURIComponent(parsed.projectKey)}/repos/${encodeURIComponent(parsed.repoSlug)}`,
       { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) },
     );

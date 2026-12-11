@@ -1,5 +1,6 @@
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { config } from '@/config/env';
+import { internalFetch } from '@/utils/outboundHttp';
 
 const USER_MODELS = ['no-default-models'];
 const KEY_MODELS = ['all-team-models'];
@@ -266,6 +267,7 @@ class LiteLLMProvisioningClient {
     }
 
     return this.post({
+      baseUrl,
       url: `${baseUrl}${path}`,
       headers: {
         authorization: `Bearer ${config.aiProvisioning.litellmManagementAdminKey}`,
@@ -290,6 +292,7 @@ class LiteLLMProvisioningClient {
 
     const url = `${baseUrl}/claw/api/v1/internal/litellm-sync${path}`;
     return this.post({
+      baseUrl,
       url,
       headers: {
         'content-type': 'application/json',
@@ -304,6 +307,7 @@ class LiteLLMProvisioningClient {
   }
 
   private async post(params: {
+    baseUrl: string;
     url: string;
     headers: Record<string, string>;
     payload: JsonRecord;
@@ -319,7 +323,7 @@ class LiteLLMProvisioningClient {
     );
 
     try {
-      const response = await fetch(params.url, {
+      const response = await internalFetch(params.baseUrl, params.url, {
         method: 'POST',
         headers: params.headers,
         body: JSON.stringify(params.payload),

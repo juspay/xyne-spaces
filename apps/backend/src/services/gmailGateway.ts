@@ -1,6 +1,7 @@
 import type { gmail_v1 } from 'googleapis';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
+import { internalFetch } from '@/utils/outboundHttp';
 
 /**
  * Transport for a desk mailbox's Google clients (set on its OAuth client, so Gmail, People and token
@@ -25,7 +26,7 @@ export const gmailGatewayAdapter: NonNullable<gmail_v1.Options['adapter']> = asy
       method: isGet ? 'GET' : undefined,
     },
   });
-  const response = await fetch(`${transitProxyEgressUrl}/deliver`, {
+  const response = await internalFetch(transitProxyEgressUrl, `${transitProxyEgressUrl}/deliver`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sealed }),

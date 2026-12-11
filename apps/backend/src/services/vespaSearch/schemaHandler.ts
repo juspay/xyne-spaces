@@ -1,5 +1,6 @@
 import { logger } from '@/utils/logger';
 import { config as appConfig } from '@/config/env';
+import { internalFetch } from '@/utils/outboundHttp';
 
 const CONFIG_SERVER_BASE = (
   appConfig.vespa.configServerUrl
@@ -19,7 +20,7 @@ export async function fetchVespaSchema(schemaName: string): Promise<{ ok: boolea
   const url = `${SCHEMA_BASE_URL}/${schemaName}.sd`;
 
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    const response = await internalFetch(CONFIG_SERVER_BASE, url, { signal: AbortSignal.timeout(10_000) });
     if (!response.ok) {
       const text = await response.text().catch(() => '');
       logger.error('[schemaHandler] Vespa config server returned error', { schemaName, status: response.status, text });

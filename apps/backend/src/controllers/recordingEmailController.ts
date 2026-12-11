@@ -20,6 +20,7 @@ import { extractEmailAddress } from '@/utils/email';
 import { readCanvasContent } from '@/utils/canvasContentWriter';
 import { canvasRefToken, newCanvasRefNonce, type CanvasRefs } from '@/utils/canvasRef';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import { SealedMailTooLargeError, attachmentByteLength, concatMailText, type MailText } from '@/services/email/sealedMail';
 
 type SendRecordingEmailInput = RouteBody<typeof api.calls.call.sendEmail>;
@@ -706,7 +707,7 @@ export class RecordingEmailController {
       canvasRefNonce: canvasRefs.nonce,
       target: { type: 'mail', provider, accessToken },
     });
-    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+    const response = await internalFetch(config.internal.transitProxyEgressUrl, `${config.internal.transitProxyEgressUrl}/deliver`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sealed }),

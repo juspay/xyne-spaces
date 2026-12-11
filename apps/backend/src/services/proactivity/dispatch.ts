@@ -4,6 +4,7 @@ import { config } from '@/config/env';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import type { AgentCard, DraftContext, Snapshot } from './types';
 
@@ -173,7 +174,7 @@ export async function fetchDrafts(episodeId: string, channelId: string): Promise
     `${config.xyneClaw.authUrl}/claw/api/v1/proactivity/episodes/${encodeURIComponent(episodeId)}/drafts`
   );
   url.searchParams.set('channelId', channelId);
-  const response = await fetch(url, {
+  const response = await internalFetch(config.xyneClaw.authUrl, url.toString(), {
     headers: serviceAuthHeaders('xyne-claw-auth', 'GET', url.toString()),
     signal: AbortSignal.timeout(10_000),
   });

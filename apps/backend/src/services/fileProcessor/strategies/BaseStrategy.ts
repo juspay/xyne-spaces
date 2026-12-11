@@ -1,6 +1,7 @@
 import type { ProcessingResult, ChunkMetadata } from "../types"
 import { config } from '../../../config/env.js'
 import { logger } from '../../../utils/logger.js'
+import { internalFetch } from '@/utils/outboundHttp'
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService'
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared'
 
@@ -76,7 +77,8 @@ export abstract class BaseStrategy {
 
         try {
             logger.info(`[BaseStrategy] Calling LiteLLM for document outline (model: ${model}, endpoint: ${endpoint}, chunks: ${chunks.length}, inputChars: ${textContext.length})`)
-            const response = await fetch(endpoint, {
+            // The org credential's baseUrl is always provisioned from LITELLM_BASE_URL.
+            const response = await internalFetch(config.litellm.baseUrl, endpoint, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

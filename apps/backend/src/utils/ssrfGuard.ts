@@ -311,6 +311,32 @@ export async function safeWebhookFetch(rawUrl: string, init: RequestInit = {}): 
 }
 
 /**
+ * Fetch a URL a provider's API handed back (an upload URL, a next-page link) through
+ * safeWebhookFetch, only when it is https on one of the provider's own hosts. These
+ * requests can carry our token for that provider, so "not a private address" is not
+ * enough: the host must be the provider's.
+ */
+export async function safeProviderFetch(
+  rawUrl: string,
+  allowedHosts: readonly string[],
+  init: RequestInit = {},
+): Promise<Response> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new SsrfBlockedError(rawUrl, null, 'invalid URL');
+  }
+  if (parsed.protocol !== 'https:') throw new SsrfBlockedError(parsed.hostname, null, 'not https');
+  if (parsed.username || parsed.password) throw new SsrfBlockedError(parsed.hostname, null, 'URL carries credentials');
+  const host = parsed.hostname.toLowerCase();
+  if (!allowedHosts.some((allowed) => host === allowed.toLowerCase())) {
+    throw new SsrfBlockedError(host, null, "not one of the provider's hosts");
+  }
+  return safeWebhookFetch(parsed.toString(), init);
+}
+
+/**
  * SSRF guard for outbound webhook URLs (app webhooks, automation
  * trigger_webhook). Ensures the host does not resolve to an internal / private /
  * loopback / link-local address. Throws SsrfBlockedError on any violation.

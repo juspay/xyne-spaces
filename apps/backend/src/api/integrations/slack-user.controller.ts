@@ -21,8 +21,10 @@ import { encrypt, decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import { getBackendUrl, getFrontendUrl } from '@/utils/publicUrls';
 import { ContractError, controller, redirect } from '@/framework/api';
+import { hostFetch } from '@/utils/outboundHttp';
 
 const TAG = '[SlackUserAuth]';
+const SLACK_API_HOSTS = ['slack.com'] as const;
 
 const OAUTH_STATE_KEY_PREFIX = 'slack_user_oauth_state:';
 const OAUTH_STATE_TTL_SECONDS = 60 * 60; // 1 hour
@@ -140,7 +142,7 @@ export const callback = controller(api.integrations.slackUser.callback, async (i
     const redirectUri = `${getBackendUrl(input)}/api/integrations/slack-user/callback`;
 
     // Exchange code for token
-    const tokenResponse = await fetch('https://slack.com/api/oauth.v2.access', {
+    const tokenResponse = await hostFetch('https://slack.com/api/oauth.v2.access', SLACK_API_HOSTS, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({

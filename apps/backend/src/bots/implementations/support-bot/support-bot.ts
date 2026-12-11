@@ -6,7 +6,8 @@ import type {
   BotEvent,
 } from '@/bots/unified/types/index.js'
 import { logger } from '@/utils/logger'
-import axios from 'axios'
+import { isAxiosError, type AxiosInstance } from 'axios'
+import { internalAxios } from '@/utils/outboundHttp'
 import { MessageType } from '@xyne/shared';
 import { superpositionClient } from '@/services/superpositionClient'
 import { UserGroupRepository, UserRepository } from '@/database/repositories'
@@ -87,6 +88,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
 
   private readonly BACKEND_URL: string;
   private readonly APP_JWT_KEY: string;
+  private readonly backendHttp: AxiosInstance;
   private userGroupRepository = new UserGroupRepository();
   private userRepository = new UserRepository();
   private botUserId: string;
@@ -101,6 +103,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
       logger.warn('APP_JWT_KEY environment variable is not set.');
     }
     this.BACKEND_URL = backendUrl || 'http://localhost:3000';
+    this.backendHttp = internalAxios(this.BACKEND_URL);
     this.APP_JWT_KEY = appConfig.appJwtKey;
     const parsed = TokenPayloadSchema.safeParse(jwt.decode(this.APP_JWT_KEY));
     this.botUserId = parsed.data?.userId || '';
@@ -246,7 +249,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
       }
 
 
-      await axios.post(
+      await this.backendHttp.post(
         `${this.BACKEND_URL}/api/apps/chat/postMessage`,
         {
           conversationId: params.conversationId,
@@ -270,7 +273,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
           // Sanitize error to avoid circular reference issues when logging
     const errorDetails = {
       message: error instanceof Error ? error.message : String(error),
-      ...(axios.isAxiosError(error) && {
+      ...(isAxiosError(error) && {
         status: error.response?.status,
         statusText: error.response?.statusText,
         code: error.code,
@@ -290,7 +293,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
   public async validateChannel(channelId: string): Promise<boolean> {
     try {
       logger.info(`[SupportBot] Validating channel ID: ${channelId}`)
-      const response = await axios.post(
+      const response = await this.backendHttp.post(
         `${this.BACKEND_URL}/api/apps/channel/info`,
         { 
           channelId: channelId
@@ -309,7 +312,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
     } catch (error) {
       const errorDetails = {
         message: error instanceof Error ? error.message : String(error),
-        ...(axios.isAxiosError(error) && {
+        ...(isAxiosError(error) && {
           status: error.response?.status,
           statusText: error.response?.statusText,
           code: error.code,
@@ -334,7 +337,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
     params: { assigneeId?: string; stage?: string; groupId?: string }
   ): Promise<boolean> {
     try {
-      await axios.post(
+      await this.backendHttp.post(
         `${this.BACKEND_URL}/api/apps/ticket/updateTicket`,
         {
           ticketId,
@@ -356,7 +359,7 @@ export class SupportBot extends UnifiedBaseBot<SupportBotInput, SupportBotOutput
     } catch (error) {
       const errorDetails = {
         message: error instanceof Error ? error.message : String(error),
-        ...(axios.isAxiosError(error) && {
+        ...(isAxiosError(error) && {
           status: error.response?.status,
           statusText: error.response?.statusText,
           code: error.code,

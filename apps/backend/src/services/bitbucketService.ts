@@ -6,8 +6,10 @@ import {
   PullRequestData,
 } from '../types/bitbucket.js';
 import { logger } from '@/utils/logger';
+import { internalFetch } from '@/utils/outboundHttp';
 import { PullRequestDataPartial } from '../types/bitbucket';
 
+// baseUrl is always the deployment's configured Bitbucket server (config.bitbucket.baseUrl).
 export class BitbucketService {
   private config: BitbucketConfig;
   private readonly MAX_RETRIES = 5;
@@ -97,7 +99,7 @@ export class BitbucketService {
 
     for (let attempt = 0; attempt < this.MAX_RETRIES; attempt++) {
       try {
-        const response = await fetch(url, {
+        const response = await internalFetch(this.config.baseUrl, url, {
           method: 'GET',
           headers: {
             Accept: 'application/json;charset=UTF-8',
@@ -302,7 +304,7 @@ export class BitbucketService {
     const url = `${this.config.baseUrl}${endpoint}`;
 
     try {
-      const response = await fetch(url, {
+      const response = await internalFetch(this.config.baseUrl, url, {
         method: 'PUT',
         headers: {
           'Accept': 'application/json;charset=UTF-8',

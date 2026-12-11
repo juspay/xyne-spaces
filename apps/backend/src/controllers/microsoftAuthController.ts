@@ -25,6 +25,9 @@ import { randomUUID } from 'crypto';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
 import { ContractError, controller, type HandlerInput, redirect, type Reply } from '@/framework/api';
+import { hostFetch } from '@/utils/outboundHttp';
+
+const MICROSOFT_LOGIN_HOSTS = ['login.microsoftonline.com'] as const;
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 const workspaceOutcome = (count: number): string =>
@@ -1128,8 +1131,9 @@ export class MicrosoftAuthController {
         code_verifier: codeVerifier,
       });
 
-      const tokenResponse = await fetch(
+      const tokenResponse = await hostFetch(
         `https://login.microsoftonline.com/${this.tenantId}/oauth2/v2.0/token`,
+        MICROSOFT_LOGIN_HOSTS,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

@@ -4,6 +4,7 @@ import type { Redis } from 'ioredis';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
+import { hostFetch } from '@/utils/outboundHttp';
 import { redisService } from './redisService';
 import { sendLocalIosPush } from './localIosPush';
 import { getNotificationFcmPayloadTruncated } from '@/services/otel';
@@ -617,7 +618,7 @@ class FcmPushService {
 
     const doRequest = async () => {
       const accessToken = await manager.getAccessToken();
-      return fetch(url, {
+      return hostFetch(url, FCM_HOSTS, {
         method: 'POST',
         signal: AbortSignal.timeout(FCM_REQUEST_TIMEOUT_MS),
         headers: {
@@ -965,6 +966,7 @@ class FcmPushService {
 // FCM_DATA_BYTE_BUDGET (below); this is the provider's actual reject point
 // and is used only to classify rejections in diagnostics.
 const FCM_REQUEST_TIMEOUT_MS = 10_000;
+const FCM_HOSTS = ['fcm.googleapis.com'] as const;
 const FCM_DATA_HARD_LIMIT = 4096;
 const FCM_DATA_BYTE_BUDGET = 3800;
 const MSG_BODY_MAX_CHARS = 500;
