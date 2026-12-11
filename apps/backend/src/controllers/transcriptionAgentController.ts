@@ -9,6 +9,7 @@ import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
+import { isTransitCiphertext, traceCallE2ee } from '@/utils/callE2eeTrace';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider, type CallStorageKey } from '@/services/encryption';
@@ -185,6 +186,7 @@ class TranscriptionAgentController {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
         // so the agent retries it briefly; `claimed` by another key is final.
         logger.warn(`[${callId}] agent_call_session_refused | reason=dispatch_${claim}, dispatch_id=${dispatchId}`);
+        traceCallE2ee(callId, 'agent.key_delivered', 'failed', { reason: `dispatch_${claim}`, dispatchId });
         return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
@@ -237,18 +239,29 @@ class TranscriptionAgentController {
         : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
+        traceCallE2ee(callId, 'agent.key_delivered', 'skipped', { encrypted: false, transcriptSealed: !!transcriptKey, dispatchId });
         return { status: 200, body: { success: true, encrypted: false, ...sealing } };
       }
 
       if (encryption.encryptedKey) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
+        traceCallE2ee(callId, 'agent.key_delivered', 'ok', {
+          encrypted: true,
+          mode: 'service_transit',
+          locked: isTransitCiphertext(encryption.encryptedKey),
+          transitKeyVersion,
+          transcriptSealed: !!transcriptKey,
+          dispatchId,
+        });
         return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...sealing } };
       }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
       logger.info(`[${callId}] agent_call_session_issued | encrypted=true, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
+      traceCallE2ee(callId, 'agent.key_delivered', 'ok', { encrypted: true, mode: 'sealed_x25519', locked: true, transcriptSealed: !!transcriptKey, dispatchId });
       return { status: 200, body: { success: true, encrypted: true, sealedKey, ...sealing } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
+      traceCallE2ee(callId, 'agent.key_delivered', 'failed', { reason: 'error' });
       return { status: 500, body: { success: false, error: 'Failed to open call session' } };
     }
   };

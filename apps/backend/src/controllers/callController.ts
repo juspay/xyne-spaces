@@ -27,6 +27,7 @@ import type { Readable } from 'node:stream';
 import { uploadSingle } from '@/middleware/upload';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callEncryptionService } from '@/services/callEncryptionService';
+import { traceCallE2ee } from '@/utils/callE2eeTrace';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { isRecording, isRecordingType } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
@@ -361,6 +362,12 @@ export class CallController {
           ...(headlessE2ee && { e2ee: headlessE2ee }),
           now: new Date(),
         });
+        traceCallE2ee(callExternalId, 'call.created', 'ok', {
+          callType: CallType.HEADLESS,
+          encrypted: headlessE2ee?.enabled === true,
+          keyVersion: headlessE2ee?.keyVersion,
+          clientSupportsEncryption: supportsEncryption === true,
+        });
 
         stage = 'livekit_room_creation';
         await livekitService.createRoom({
@@ -399,6 +406,11 @@ export class CallController {
           headlessE2ee,
           input.authToken,
         );
+        traceCallE2ee(callExternalId, 'participant.key_delivered', headlessEncryption ? 'ok' : 'skipped', {
+          path: 'initiate_headless',
+          userId,
+          encrypted: Boolean(headlessEncryption),
+        });
         if (headlessEncryption) setHeader('Cache-Control', 'no-store');
         return {
             success: true,
@@ -547,6 +559,11 @@ export class CallController {
 
           // Return credentials for existing call
           const existingEncryption = await callEncryptionService.credentialsForJoin(existingCall, pinCallEncryptionKeyVersion, input.authToken);
+          traceCallE2ee(existingCall.externalId, 'participant.key_delivered', existingEncryption ? 'ok' : 'skipped', {
+            path: 'initiate_existing',
+            userId,
+            encrypted: Boolean(existingEncryption),
+          });
           if (existingEncryption) setHeader('Cache-Control', 'no-store');
           return {
               success: true,
@@ -674,6 +691,11 @@ export class CallController {
         e2ee: e2eeState,
         now: new Date(),
       });
+      traceCallE2ee(callExternalId, 'call.created', 'ok', {
+        callType,
+        encrypted: e2eeState?.enabled === true,
+        keyVersion: e2eeState?.keyVersion,
+      });
 
       stage = 'livekit_room_creation';
       await livekitService.createRoom({
@@ -761,6 +783,11 @@ export class CallController {
         e2eeState,
         input.authToken,
       );
+      traceCallE2ee(callExternalId, 'participant.key_delivered', newCallEncryption ? 'ok' : 'skipped', {
+        path: 'initiate',
+        userId,
+        encrypted: Boolean(newCallEncryption),
+      });
       if (newCallEncryption) setHeader('Cache-Control', 'no-store');
       return {
           success: true,
@@ -1029,6 +1056,11 @@ export class CallController {
 
       // Return credentials - participant record will be handled by webhook
       const encryption = await callEncryptionService.credentialsForJoin(call, pinCallEncryptionKeyVersion, input.authToken);
+      traceCallE2ee(callId, 'participant.key_delivered', encryption ? 'ok' : 'skipped', {
+        path: 'join',
+        userId: user.id,
+        encrypted: Boolean(encryption),
+      });
       if (encryption) setHeader('Cache-Control', 'no-store');
       return {
           success: true,

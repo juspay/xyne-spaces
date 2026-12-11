@@ -250,6 +250,7 @@ export const Event = {
   LIVEKIT_TRACK_SUBSCRIPTION_FAILED: 'livekit_track_subscription_failed',
   LIVEKIT_SCREEN_SHARE_RENDERED: 'livekit_screen_share_rendered',
   LIVEKIT_ROOM_EVENT: 'livekit_room_event',
+  CALL_E2EE_TRACE: 'call_e2ee_trace',
   CANVAS_MENTION_DEBUG: 'canvas_mention_debug',
   SHARE_RECORDING: 'share_recording',
   SHARE_RECORDING_ERROR: 'share_recording_error',
