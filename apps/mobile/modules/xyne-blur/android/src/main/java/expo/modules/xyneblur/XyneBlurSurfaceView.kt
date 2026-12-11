@@ -575,7 +575,9 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
     /**
      * Every on-screen target that overlaps the capture area, with its position
      * relative to that area's top-left corner. A target that contains the
-     * surface is skipped — it would draw itself.
+     * surface is skipped — it would draw itself — and so is one drawn in front
+     * of it: glass shows what is behind it, never what lies over it (a title
+     * over a header's frost would otherwise blur into a halo under itself).
      */
     private inline fun forEachTargetBehind(
       surface: View,
@@ -589,6 +591,7 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
         if (!target.isAttachedToWindow || target.windowToken != surface.windowToken) return@forEach
         if (!target.isShown || target.width == 0 || target.height == 0) return@forEach
         if (isAncestor(target, surface)) return@forEach
+        if (isDrawnAbove(target, surface)) return@forEach
         target.getLocationInWindow(targetLocation)
         val targetLeft = targetLocation[0]
         val targetTop = targetLocation[1]
@@ -609,6 +612,38 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
         parent = parent.parent
       }
       return false
+    }
+
+    /**
+     * Whether [view] is drawn after [other], so over it. Where their ancestors
+     * meet, the child holding each is compared: by elevation, then by its place
+     * among its siblings, which under Fabric is the drawing order (z-index is
+     * settled before the views are mounted).
+     */
+    fun isDrawnAbove(view: View, other: View): Boolean {
+      val viewChain = chainOf(view)
+      val otherChain = chainOf(other)
+      // From the root down, the first place the two chains part.
+      var depth = 0
+      while (depth < viewChain.size && depth < otherChain.size && viewChain[depth] === otherChain[depth]) depth++
+      if (depth == 0 || depth >= viewChain.size || depth >= otherChain.size) return false
+      val parent = viewChain[depth - 1] as? android.view.ViewGroup ?: return false
+      val viewSide = viewChain[depth]
+      val otherSide = otherChain[depth]
+      if (viewSide.z != otherSide.z) return viewSide.z > otherSide.z
+      return parent.indexOfChild(viewSide) > parent.indexOfChild(otherSide)
+    }
+
+    /** [view] and its ancestors, root first. */
+    private fun chainOf(view: View): List<View> {
+      val chain = ArrayList<View>()
+      var current: View? = view
+      while (current != null) {
+        chain.add(current)
+        current = current.parent as? View
+      }
+      chain.reverse()
+      return chain
     }
 
     fun floorTo(value: Int, step: Int): Int = Math.floorDiv(value, step) * step

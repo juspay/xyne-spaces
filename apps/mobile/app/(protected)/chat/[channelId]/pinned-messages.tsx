@@ -1,7 +1,7 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Pin } from 'lucide-react-native';
-import { ReactElement, useMemo } from 'react';
+import { ReactElement, useMemo, lazy, Suspense } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
@@ -20,6 +20,14 @@ import { useCachedQuery } from '@/src/hooks/useCachedQuery';
 import { useGetChannelUserStatus } from '@/src/hooks/useChannels';
 import { useSelf } from '@/src/hooks/useUsers';
 import { queries } from '@/src/zero/queries';
+import { useConversationUi } from '@/src/features/conversation/flag';
+
+// Loaded only when the redesign is on, so a classic start never evaluates it.
+const RedesignedPinnedScreen = lazy(() =>
+  import('@/src/features/conversation/components/channel-lists/list-screens').then(m => ({
+    default: m.PinnedScreen,
+  })),
+);
 
 const HEADER_RESERVED_HEIGHT = 44 + 16;
 
@@ -157,4 +165,16 @@ const PinnedMessagesScreen = (): ReactElement => {
   );
 };
 
-export default PinnedMessagesScreen;
+/** The redesigned screen comes with the redesigned room, as the info screen does. */
+const PinnedMessagesScreenRoute = (): ReactElement => {
+  const conversation = useConversationUi();
+  return conversation ? (
+    <Suspense fallback={null}>
+      <RedesignedPinnedScreen />
+    </Suspense>
+  ) : (
+    <PinnedMessagesScreen />
+  );
+};
+
+export default PinnedMessagesScreenRoute;

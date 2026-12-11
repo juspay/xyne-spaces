@@ -1,4 +1,4 @@
-import { ReactElement, useMemo } from 'react';
+import { ReactElement, useMemo, lazy, Suspense } from 'react';
 import { Alert, Linking, Pressable, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
@@ -15,6 +15,14 @@ import { queries } from '@/src/zero/queries';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { LinksHeaderV3 } from '@/src/components/chat/links-header-v3';
 import { isSafeExternalUrl } from '@/src/utils/webViewSecurity';
+import { useConversationUi } from '@/src/features/conversation/flag';
+
+// Loaded only when the redesign is on, so a classic start never evaluates it.
+const RedesignedLinksScreen = lazy(() =>
+  import('@/src/features/conversation/components/channel-lists/list-screens').then(m => ({
+    default: m.LinksScreen,
+  })),
+);
 
 const HEADER_RESERVED = 60;
 const ROW_MIN_HEIGHT = 64;
@@ -209,4 +217,16 @@ const LinksScreen = (): ReactElement => {
   );
 };
 
-export default LinksScreen;
+/** The redesigned screen comes with the redesigned room, as the info screen does. */
+const LinksScreenRoute = (): ReactElement => {
+  const conversation = useConversationUi();
+  return conversation ? (
+    <Suspense fallback={null}>
+      <RedesignedLinksScreen />
+    </Suspense>
+  ) : (
+    <LinksScreen />
+  );
+};
+
+export default LinksScreenRoute;
