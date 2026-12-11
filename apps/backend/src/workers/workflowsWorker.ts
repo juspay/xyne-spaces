@@ -12,7 +12,7 @@
 import type Bull from 'bull';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { workspaceForExecution, workspaceForWorkflow } from '@/bypassAcl/workflowServices';
+import { executionVisibleInWorkspace, workspaceForExecution, workspaceForWorkflow } from '@/bypassAcl/workflowServices';
 import { runExecutionUnderServiceActor, runCronTickUnderServiceActor } from '@/bypassAcl/workflowOperations';
 import {
   WORKFLOWS_JOB_NAME,
@@ -49,13 +49,13 @@ class WorkflowsWorker {
     workflowsQueue
       .getQueue()
       .process(WORKFLOWS_JOB_NAME, CONCURRENCY, (job: Bull.Job<WorkflowsJobData>) =>
-        this.runExecution(job.data.executionId),
+        this.runExecution(job.data),
       );
 
     workflowsCronQueue
       .getQueue()
       .process(WORKFLOWS_CRON_JOB_NAME, (job: Bull.Job<WorkflowsCronJobData>) =>
-        this.runCronTick(job.data.workflowId),
+        this.runCronTick(job.data),
       );
 
     this.isStarted = true;
@@ -76,15 +76,21 @@ class WorkflowsWorker {
    * workspace, not a member — there is no caller at execution time, which is exactly why
    * the SDK carries the tenant on the resource.
    */
-  private async runExecution(executionId: string): Promise<void> {
+  private async runExecution({ executionId, workspaceId: carried }: WorkflowsJobData): Promise<void> {
+    // The job's own workspace when it carries one (read in that scope); else the cross-workspace
+    // lookup, for jobs queued with no context or before the payload carried it.
+    const resolve = async (): Promise<string | null> =>
+      carried
+        ? ((await executionVisibleInWorkspace(executionId, carried)) ? carried : null)
+        : workspaceForExecution(executionId);
     await wait(REPLICATION_SETTLE_MS);
-    let workspaceId = await workspaceForExecution(executionId);
+    let workspaceId = await resolve();
     let waited = REPLICATION_SETTLE_MS;
     for (const ms of REPLICATION_CATCHUP_MS) {
       if (workspaceId) break;
       await wait(ms);
       waited += ms;
-      workspaceId = await workspaceForExecution(executionId);
+      workspaceId = await resolve();
     }
 
     if (!workspaceId) {
@@ -113,8 +119,9 @@ class WorkflowsWorker {
    * the same tenant context as a run — the row it writes is a workflow execution like any
    * other.
    */
-  private async runCronTick(workflowId: string): Promise<void> {
-    const workspaceId = await workspaceForWorkflow(workflowId);
+  private async runCronTick({ workflowId, workspaceId: carried }: WorkflowsCronJobData): Promise<void> {
+    // The tick's own workspace when it carries one; else the lookup (older repeatables).
+    const workspaceId = carried ?? (await workspaceForWorkflow(workflowId));
     if (!workspaceId) {
       logger.info(
         `[WORKFLOWS-WORKER] cron tick for unknown workflow ${workflowId} — skipping`,
@@ -159,7 +166,7 @@ class WorkflowsWorker {
         // Redis entry. `activateWorkflow` would also demand a caller ctx, and a cold start
         // has none.
         try {
-          await scheduler.schedule(workflow.id, trigger.config.expression, DEFAULT_CRON_TIMEZONE);
+          await scheduler.schedule(workflow.id, trigger.config.expression, DEFAULT_CRON_TIMEZONE, workflow.attributes?.workspaceId);
           restored++;
         } catch (err) {
           logger.error(`[WORKFLOWS-WORKER] failed to restore cron for ${workflow.id}`, err);

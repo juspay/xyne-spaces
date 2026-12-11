@@ -5,16 +5,20 @@
  *               routing to one agent instance. Only consulted when caller
  *               passes `subagentId` (a call from inside a subagent's run, or
  *               the approval of a write one queued).
- *   1. agent  — AgentMcpConnection pinned by the agent owner. The agent
- *               wins because pasting creds on an agent is a deliberate
- *               operator contract ("this agent talks to THIS Grafana").
+ *   1. user   — UserMcpConnection, the runner's own: a run acts with its
+ *               runner's own access. Skipped when the call names a server
+ *               (an instance other than 'default', or the one a subagent's
+ *               mcpInstanceMap routes to): the runner's one connection for
+ *               the type may point at another, so the agent's row decides.
+ *   2. agent  — AgentMcpConnection pinned by the agent owner: the shared
+ *               token, for runners with no connection of their own.
  *               Only consulted when caller passes `agentSlug`.
  *               When caller also passes `instanceSlug`, the lookup is
  *               narrowed to that specific instance. Without it we pick
  *               the row keyed by slug='default' if present, otherwise
  *               the oldest instance — matches single-instance behaviour.
- *   2. user   — UserMcpConnection. Per-user creds, classic fallback.
- *   3. global — GlobalMcpCredentials when McpServer.allowGlobalFallback.
+ *   3. user   — the runner's own, when step 1 was skipped.
+ *   4. global — GlobalMcpCredentials when McpServer.allowGlobalFallback.
  *               Org-scoped: the row of the agent's org, else the user's org.
  *
  * Most callers should use
@@ -79,6 +83,16 @@ async function rowCredentials(
   if (sealed) return { credentials: {}, sealed: { ...sealed, ref } };
   log.error(`[creds-loader] ${ref.kind} connection ${row.id} is not vault-sealed; it must be reconnected`);
   return null;
+}
+
+/** The runner's own connection, when it is usable (a sealed row); null otherwise. */
+async function ownConnection(userId: string, serverType: string): Promise<EffectiveCredentials | null> {
+  const userConn = await prisma.userMcpConnection.findFirst({ where: { userId, mcpServer: { type: serverType } } });
+  if (!userConn) return null;
+  const loaded = await rowCredentials({ kind: "user", userId, mcpServerId: userConn.mcpServerId }, userConn);
+  if (!loaded) return null;
+  log.info(`[creds-loader] ${serverType} userId=${userId} → user-row hit ahead of the agent (connId=${userConn.id})`);
+  return { source: "user", connectionId: userConn.id, ...loaded, isUserOwned: true };
 }
 
 async function subagentInstanceFor(
@@ -185,6 +199,16 @@ async function liveSpacesCredentials(
   };
 }
 
+/**
+ * A connector an admin switched off (its McpServer row has `enabled: false`) resolves no
+ * credentials for anyone, so no run can call it until it is switched back on. Connectors
+ * with no row (code-defined ones) are never switched off here.
+ */
+export async function isConnectorSwitchedOff(serverType: string): Promise<boolean> {
+  const server = await prisma.mcpServer.findUnique({ where: { type: serverType }, select: { enabled: true } });
+  return server?.enabled === false;
+}
+
 export async function loadEffectiveCredentials(
   userId: string,
   serverType: string,
@@ -194,6 +218,11 @@ export async function loadEffectiveCredentials(
   subagentId?: string,
   workspaceHint?: string | null,
 ): Promise<EffectiveCredentials | null> {
+  if (await isConnectorSwitchedOff(serverType)) {
+    log.info(`[creds-loader] ${serverType} userId=${userId} → connector switched off`);
+    return null;
+  }
+
   // google / microsoft: per-user OAuth connectors, never agent-pinned or global.
   // Short-circuits before the agent/user/global cascade since these creds only
   // ever live on the user's OAuth connection row (the data plane refreshes them).
@@ -346,7 +375,20 @@ export async function loadEffectiveCredentials(
     }
   }
 
-  // 1. Agent-pinned creds win when present. Only checked if the caller
+  // 1. The runner's own connection, ahead of the agent's pinned one, unless the call names a
+  //    server. Spaces-session and deployment-env connectors never use a user row.
+  const namesServer = instanceFromSubagent || (!!instanceSlug && instanceSlug !== "default");
+  if (
+    agentSlug &&
+    !namesServer &&
+    !SPACES_SESSION_CREDENTIAL_SERVER_TYPES.has(serverType) &&
+    EXTRA_CONNECTORS.envCredentials(serverType) === undefined
+  ) {
+    const own = await ownConnection(userId, serverType);
+    if (own) return own;
+  }
+
+  // 2. The agent's pinned (shared) connection. Only checked if the caller
   //    provided an agentSlug (i.e. the call is happening inside an agent's
   //    session — direct admin/health calls pass undefined and skip this).
   if (agentSlug) {

@@ -6,7 +6,6 @@ import { repositories } from '@/database/repositories';
 import { getCallIntent } from '@/database/repositories/callRepository';
 import { emitCallStarted } from '@/automations/triggers/call.trigger';
 import { validateOwnerInChannel, resolveItemTrackId, resolveInheritedOwner } from '@/sdlc/entityLinkService';
-import { activityService } from '@/services/activity/activityService';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { logger } from '@/utils/logger';
@@ -197,9 +196,6 @@ class CallActivationService {
                 skipDuplicates: true,
               });
             }
-          }
-          if (existingConversationId) {
-            await activityService.fillSdlcOwner(conversationId, channelId);
           }
           logger.info(
             `[CallActivation] sdlc_link_created | call=${roomName} owner=${sdlcLink.ownerType}:${sdlcLink.ownerId}`,

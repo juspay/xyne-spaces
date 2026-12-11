@@ -238,7 +238,6 @@ import {
   facebookOAuthStart,
   fileInfo,
   filesShared,
-  FormEntityValueBackfillController,
   generateDeskReport,
   generateTicketTitle,
   getAppPermissions,
@@ -273,7 +272,6 @@ import {
   getUniqueTagValues,
   getUser,
   getWorkspaceDeskStatus,
-  githubWebhook,
   githubWorkspaceWebhook,
   globalFields,
   GmailWatchRenewalController,
@@ -465,7 +463,6 @@ import {
   reconnectInstagramDesk,
   recorderEnded,
   recordingEmailContext,
-  RecordingSummaryPointerBackfillController,
   refetchChannelSources,
   regenerate,
   regenerateAppJwt,
@@ -541,9 +538,6 @@ import {
   sdlcListVcsProviders,
   sdlcMarkAgentPending,
   sdlcRemoveChannelRepository,
-  sdlcRepoCredentialBackfillRun,
-  sdlcRepoCredentialBackfillStatus,
-  ysweetDocKeyBackfillRun,
   sdlcRepositoryContext,
   sdlcResetSandboxProfile,
   sdlcResolveRepositoryLink,
@@ -702,8 +696,6 @@ import {
   watchStatus,
   webhook,
   why,
-  workspaceActivityCounts,
-  workspaceCounts,
   xAccountDisconnect,
   xAccountReconnect,
   xAccounts,
@@ -792,7 +784,6 @@ import {
   ingestWebhook,
   ingestWebhookCheck,
   uploadAttachment,
-  emailReadFlagBackfillRun,
   activateWorkflow,
   approveWorkflow,
   createWorkflow,
@@ -1054,7 +1045,6 @@ export const routes = implement(api, {
     mobileUnregister: unregisterMobilePushToken,
     queueStats,
     unreadCount,
-    workspaceCounts,
     test: sendTest,
     markAllRead,
     preferences: getPreferences,
@@ -1159,7 +1149,6 @@ export const routes = implement(api, {
   },
   activity: {
     log: logActivity,
-    workspaceCounts: workspaceActivityCounts,
   },
   bots: {
     list: listBots,
@@ -1816,18 +1805,6 @@ export const routes = implement(api, {
     allStats: ClearqueueManagementController.getAllStats,
   },
   admin: {
-    recordingPointerBackfill: {
-      status: RecordingSummaryPointerBackfillController.status,
-      run: RecordingSummaryPointerBackfillController.run,
-    },
-    formEntityValueBackfill: {
-      status: FormEntityValueBackfillController.status,
-      run: FormEntityValueBackfillController.run,
-    },
-    sdlcRepoCredentialBackfill: {
-      status: sdlcRepoCredentialBackfillStatus,
-      run: sdlcRepoCredentialBackfillRun,
-    },
     migrateTicketsXyneid: {
       migrate: TicketMigrationController.migrateTickets,
       preview: TicketMigrationController.previewMigration,
@@ -1839,15 +1816,9 @@ export const routes = implement(api, {
     gmailWatchRenewal: {
       trigger: GmailWatchRenewalController.trigger,
     },
-    ysweetDocKeyBackfill: {
-      run: ysweetDocKeyBackfillRun,
-    },
     callRoutingBackfill: {
       status: callRoutingBackfillStatus,
       run: callRoutingBackfillRun,
-    },
-    emailReadFlagBackfill: {
-      run: emailReadFlagBackfillRun,
     },
   },
   auditLogs: {
@@ -2063,7 +2034,6 @@ export const routes = implement(api, {
     upload: uploadCanvasAttachment,
   },
   webhooks: {
-    github: githubWebhook,
     githubWorkspace: githubWorkspaceWebhook,
     bitbucket: bitbucketWebhook,
     qaAlerts: qaAlertsWebhook,

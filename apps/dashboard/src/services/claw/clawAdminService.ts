@@ -1,4 +1,5 @@
 import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawRequest } from './clawRequest';
+import { clawAdminPasskeyHeaders } from './clawDevice';
 import type {
   AdminAccessFlags,
   AdminDateRange,
@@ -247,6 +248,39 @@ export async function setMcpGlobalFallback(
     method: 'PUT',
     body: JSON.stringify({ allow: allowGlobalFallback }),
   });
+}
+
+/**
+ * The kill switch: a connector switched off resolves no credentials, so no run can call it.
+ * Asks for the admin's passkey (from the click).
+ */
+export async function setMcpServerEnabled(
+  userId: string,
+  type: string,
+  enabled: boolean,
+): Promise<void> {
+  const headers = await clawAdminPasskeyHeaders(
+    enabled ? 'mcp-connector-on' : 'mcp-connector-off',
+    type,
+  );
+  await clawApiRequest<unknown>(`/admin/mcp-servers/${encodeURIComponent(type)}/enabled`, {
+    userId,
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+/**
+ * Deletes every stored credential for a switched-off connector; everyone reconnects after.
+ * Asks for the admin's passkey (from the click).
+ */
+export async function revokeMcpServerCredentials(userId: string, type: string): Promise<void> {
+  const headers = await clawAdminPasskeyHeaders('mcp-connector-revoke', type);
+  await clawApiRequest<unknown>(
+    `/admin/mcp-servers/${encodeURIComponent(type)}/revoke-credentials`,
+    { userId, method: 'POST', headers },
+  );
 }
 
 export async function listCredentialFields(): Promise<Record<string, CredentialField[]>> {

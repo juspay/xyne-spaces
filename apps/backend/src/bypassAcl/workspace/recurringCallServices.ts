@@ -79,7 +79,10 @@ export function createRecurringInstanceInWorkspace(
       // Every materialized instance — first creation, buffer replenishment,
       // regeneration, the auto-end chain — passes through here, so this one
       // hook puts the whole series on the organizer's calendar.
-      queueCallCalendarPush(callId, externalId, 'recurringCallService.createInstance');
+      queueCallCalendarPush(
+        { id: callId, externalId, workspaceId, createdByUserId: recurringSeries.organizerId },
+        'recurringCallService.createInstance',
+      );
 
       // Send immediate CALL_SCHEDULED notifications + activities for the first instance only
       if (notifyParticipants) {

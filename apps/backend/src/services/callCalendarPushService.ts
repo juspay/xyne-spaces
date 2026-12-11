@@ -44,7 +44,7 @@ import {
 } from '@/services/googleCalendarApi';
 import { buildGoogleEventBody, hashEventBody } from '@/services/calendarEventPayload';
 import { normalizeCalendarOwnerEmail } from '@/services/calendarCallStore.utils';
-import { findCallForCalendarPush, syncCallToGoogleCalendarAsCreator } from '@/bypassAcl/callServices';
+import { syncCallToGoogleCalendarAsCreator } from '@/bypassAcl/callServices';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { logger } from '@/utils/logger';
 
@@ -157,7 +157,9 @@ async function removePushedEvent(
  * Reconciles one pushable call against the organizer's Google calendar. Runs only under the
  * organizer's tenant scope — reach it through syncCallToGoogleCalendarAsCreator (bypassAcl/callServices).
  */
-export async function pushCallToCalendar(call: NonNullable<Awaited<ReturnType<typeof findCallForCalendarPush>>>): Promise<void> {
+export type CalendarPushCall = NonNullable<Awaited<ReturnType<typeof repositories.calls.findForCalendarPush>>>;
+
+export async function pushCallToCalendar(call: CalendarPushCall): Promise<void> {
   const pushState = (call.metadata as CallMetadata | null)?.googleCalendarPush ?? null;
 
   if (call.status === CallStatus.CANCELLED) {
@@ -297,10 +299,13 @@ export async function pushCallToCalendar(call: NonNullable<Awaited<ReturnType<ty
  * tell whether the call was edited again while this ran, or null when there
  * was no such row.
  */
-export async function syncCallToGoogleCalendar(callId: string, callExternalId: string): Promise<Date | null> {
-  // The job carries only a call id, so the row's own workspaceId is read
-  // cross-workspace first and every later query runs inside that scope.
-  const call = await findCallForCalendarPush(callId);
+export async function syncCallToGoogleCalendar(
+  callId: string,
+  callExternalId: string,
+  asCreator: <R>(fn: () => Promise<R>) => Promise<R>,
+): Promise<Date | null> {
+  // Read as the call's creator (the job carries their workspace and id), under the Call ACL.
+  const call = await asCreator(() => repositories.calls.findForCalendarPush(callId));
 
   if (!call) {
     logger.warn(`${TAG} Call not found; nothing to sync`, { callId: callExternalId });

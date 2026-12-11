@@ -226,11 +226,32 @@ export async function setClawConnectionDelegation(
   }
 }
 
+/** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
+export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
+
+/**
+ * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's
+ * passkey (Touch ID) every time. Call from the click that asked for the action.
+ */
+export async function clawAdminPasskeyHeaders(
+  action: ClawAdminAction,
+  target: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<Record<string, string>> {
+  const proof = await devices.adminPasskey(passkeyUser(user), action, target);
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
+  return { 'x-claw-admin-passkey': proof };
+}
+
 /* eslint-disable @typescript-eslint/naming-convention -- keyed by claw-auth's reason codes */
 const PROOF_ERROR_TEXT: Record<string, string> = {
   'device-signature-required': "Approve in Spaces from a browser you've approved.",
   'device-not-approved': "Approve in Spaces from a browser you've approved.",
   'delegation-missing': 'Allow this connection on WhatsApp in its settings.',
+  'admin-passkey-required': 'Confirm with your passkey to do this.',
+  'passkey-cancelled': 'Passkey prompt cancelled.',
+  'passkeys-unsupported': 'This needs a browser with passkeys, not the desktop app.',
+  'no-passkey': 'Add a passkey in Settings → Devices first.',
 };
 /* eslint-enable @typescript-eslint/naming-convention */
 

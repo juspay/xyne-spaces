@@ -4,7 +4,9 @@
  * produced (a WebAuthn credential or assertion, a device signature, Spaces' vouch for a first
  * passkey), unread.
  *
- *   POST /devices/challenge { purpose: "register" | "approve", devicePublicKey?, label? }
+ *   POST /devices/challenge { purpose: "register" | "approve" | "admin", devicePublicKey?, label?,
+ *                             action?, target? }  ("admin": lib/admin-passkey.ts; the admin route
+ *                             that needs it, not the browser, confirms it)
  *   POST /devices/register  { challenge, credential, name?, spacesVouch? | deviceSignature? }
  *   POST /devices/approve   { challenge, assertion }  → { deviceId, expiresAt }
  *   POST /devices/list      → { passkeys, devices, delegations }
@@ -41,7 +43,13 @@ const router: Router = Router();
 const str = z.string().optional();
 const b64 = z.base64url();
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
-  challenge: z.object({ purpose: z.enum(["register", "approve"]), devicePublicKey: b64.optional(), label: str }),
+  challenge: z.object({
+    purpose: z.enum(["register", "approve", "admin"]),
+    devicePublicKey: b64.optional(),
+    label: str,
+    action: z.string().regex(/^[a-z-]{1,64}$/).optional(),
+    target: z.string().min(1).max(256).optional(),
+  }),
   register: z.object({
     challenge: b64,
     credential: z.object({ id: b64, clientDataJSON: b64, attestationObject: b64 }),

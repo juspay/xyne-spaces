@@ -19,7 +19,9 @@
 import Bull from 'bull';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
-import { findCallCalendarPushRevision } from '@/bypassAcl/callServices';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { repositories } from '@/database/repositories';
+import { runInRequestContext } from '@/database/tenant/context';
 import { syncCallToGoogleCalendar } from '@/services/callCalendarPushService';
 
 const TAG = '[CALENDAR_PUSH][QUEUE]';
@@ -30,9 +32,15 @@ const PUSH_COALESCE_DELAY_MS = 1_500;
 type CallCalendarPushJobData = {
   callId: string;
   callExternalId: string;
+  /** The call's workspace and creator: the job queries as that member, under their own ACL. */
+  workspaceId: string;
+  createdByUserId: string;
   /** Set on the follow-up job scheduled when a call was edited mid-run. */
   isFollowUp?: boolean;
 };
+
+/** What a caller enqueues: the call row's own ids, workspace and creator. */
+export type CallCalendarPushTarget = { id: string; externalId: string; workspaceId: string; createdByUserId: string };
 
 function pushJobId(callId: string, suffix?: string): string {
   return suffix ? `call-calendar-push-${callId}-${suffix}` : `call-calendar-push-${callId}`;
@@ -97,15 +105,28 @@ class CallCalendarPushQueue {
     // Concurrency 1: deterministic job ids already serialise per call, and a
     // single Google account is the bottleneck for every call it organizes.
     queue.process('sync-call', async (job) => {
-      const { callId, callExternalId, isFollowUp } = job.data as CallCalendarPushJobData;
-      const reconciledAt = await syncCallToGoogleCalendar(callId, callExternalId);
+      const { callId, callExternalId, workspaceId, createdByUserId, isFollowUp } = job.data as Partial<CallCalendarPushJobData>;
+      if (!callId || !callExternalId || !workspaceId || !createdByUserId) {
+        // Enqueued before the payload carried the workspace and creator; the next edit re-enqueues.
+        logger.warn(`${TAG} Job without workspaceId/createdByUserId; skipping`, { jobId: job.id, callId: callExternalId });
+        return;
+      }
+      const identity = await getUserIdentityData(createdByUserId, workspaceId);
+      if (!identity) {
+        logger.warn(`${TAG} Call creator can no longer act in the workspace; skipping`, { callId: callExternalId, createdByUserId });
+        return;
+      }
+      // Reads run as the creator under the table's own ACL, exactly as their own request would.
+      const asCreator = <R>(fn: () => Promise<R>): Promise<R> => runInRequestContext(identityRequest(identity), fn);
+
+      const reconciledAt = await syncCallToGoogleCalendar(callId, callExternalId, asCreator);
       if (!reconciledAt) return;
 
       // A follow-up already covers one missed edit; chaining further would
       // let a steadily-edited call re-enqueue itself indefinitely.
       if (isFollowUp) return;
 
-      const current = await findCallCalendarPushRevision(callId);
+      const current = await asCreator(() => repositories.calls.findCalendarPushRevision(callId));
       if (!current || current.getTime() === reconciledAt.getTime()) return;
 
       logger.info(`${TAG} Call changed while pushing; scheduling follow-up`, { callId: callExternalId });
@@ -113,7 +134,7 @@ class CallCalendarPushQueue {
       await clearDeadJobForReenqueue(queue, followUpId);
       await queue.add(
         'sync-call',
-        { callId, callExternalId, isFollowUp: true },
+        { callId, callExternalId, workspaceId, createdByUserId, isFollowUp: true } satisfies CallCalendarPushJobData,
         { jobId: followUpId, delay: PUSH_COALESCE_DELAY_MS },
       );
     });
@@ -130,11 +151,17 @@ class CallCalendarPushQueue {
     logger.info(`${TAG} Push queue processor registered`);
   }
 
-  async enqueueSync(callId: string, callExternalId: string): Promise<void> {
+  async enqueueSync(call: CallCalendarPushTarget): Promise<void> {
     const queue = await this.ensureQueue();
-    const jobId = pushJobId(callId);
+    const jobId = pushJobId(call.id);
     await clearDeadJobForReenqueue(queue, jobId);
-    await queue.add('sync-call', { callId, callExternalId }, { jobId, delay: PUSH_COALESCE_DELAY_MS });
+    const data: CallCalendarPushJobData = {
+      callId: call.id,
+      callExternalId: call.externalId,
+      workspaceId: call.workspaceId,
+      createdByUserId: call.createdByUserId,
+    };
+    await queue.add('sync-call', data, { jobId, delay: PUSH_COALESCE_DELAY_MS });
   }
 
   async close(): Promise<void> {
@@ -154,10 +181,10 @@ export const callCalendarPushQueue = new CallCalendarPushQueue();
  * Fire-and-forget by design: the calendar copy is a projection of the call,
  * so a Redis hiccup must never fail the scheduling request that produced it.
  */
-export function queueCallCalendarPush(callId: string, callExternalId: string, context: string): void {
-  void callCalendarPushQueue.enqueueSync(callId, callExternalId).catch((err) => {
+export function queueCallCalendarPush(call: CallCalendarPushTarget, context: string): void {
+  void callCalendarPushQueue.enqueueSync(call).catch((err) => {
     logger.error(`${TAG} Failed to enqueue push`, {
-      callId: callExternalId,
+      callId: call.externalId,
       context,
       error: err instanceof Error ? err.message : String(err),
     });
@@ -165,6 +192,6 @@ export function queueCallCalendarPush(callId: string, callExternalId: string, co
 }
 
 /** Enqueue a push for several calls — a recurring series' materialized instances. */
-export function queueCallCalendarPushMany(calls: Array<{ id: string; externalId: string }>, context: string): void {
-  for (const call of calls) queueCallCalendarPush(call.id, call.externalId, context);
+export function queueCallCalendarPushMany(calls: CallCalendarPushTarget[], context: string): void {
+  for (const call of calls) queueCallCalendarPush(call, context);
 }

@@ -1,4 +1,8 @@
 import { findWorkflowExecutionForCallback } from '@/bypassAcl/workflowServices';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { db } from '@/database/client';
+import { runInRequestContext } from '@/database/tenant/context';
+import { WORKFLOWS_TYPE } from '@/workflowsV2/constants';
 import { resumeWorkflowClawCallback } from '@/bypassAcl/workflowOperations';
 import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
@@ -29,7 +33,7 @@ import { logger } from '@/utils/logger';
  */
 export async function handleWorkflowClawCallback(
   params: { executionId: string },
-  query: { nodePath?: unknown; attempt?: unknown; turn?: unknown },
+  query: { nodePath?: unknown; attempt?: unknown; turn?: unknown; workspaceId?: string; userId?: string },
   body: unknown,
 ): Promise<{ success: true; ignored?: string }> {
   const { executionId } = params;
@@ -47,7 +51,7 @@ export async function handleWorkflowClawCallback(
     // Resolve which tenant to become BEFORE opening a scope. `db` scopes every
     // read to the ambient workspace, and a callback arrives with nothing but an
     // id — the same ordering constraint the worker has.
-    const execution = await findWorkflowExecutionForCallback(executionId);
+    const execution = await findExecution(executionId, query.workspaceId, query.userId);
 
     if (!execution) {
       // Not ours, or deleted mid-run. Both are legitimate; 404 so claw stops
@@ -69,4 +73,24 @@ export async function handleWorkflowClawCallback(
     );
     throw new ContractError(500, { success: false, error: 'failed to resume execution' });
   }
+}
+
+/**
+ * The run's workspace and creator. Read as the run's creator (their table ACLs) when the callback
+ * URL carries them; else (cron/event runs have no creator, older callbacks carry neither, or the
+ * creator can no longer act) the cross-workspace lookup.
+ */
+async function findExecution(
+  executionId: string,
+  workspaceId: string | undefined,
+  userId: string | undefined,
+): Promise<{ workspaceId: string; createdBy: string | null } | null> {
+  const identity = workspaceId && userId ? await getUserIdentityData(userId, workspaceId) : null;
+  if (!identity) return findWorkflowExecutionForCallback(executionId);
+  return runInRequestContext(identityRequest(identity), () =>
+    db.workflowExecution.findUnique({
+      where: { id: executionId, workflowType: WORKFLOWS_TYPE },
+      select: { workspaceId: true, createdBy: true },
+    }),
+  );
 }

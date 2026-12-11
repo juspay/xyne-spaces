@@ -1,7 +1,6 @@
 import { api } from '@xyne/spec';
 import type { ActivityLogEntry } from '@xyne/shared';
 import { ContractError, controller } from '@/framework/api';
-import { activityService } from '@/services/activity/activityService';
 import { authSessionService } from '@/services/authSessionService';
 import { resolveModule } from '@/services/hyperAnalytics/moduleRoutes';
 import { sudoQueryService } from '@/services/hyperAnalytics/sudoQueryService';
@@ -64,17 +63,5 @@ export const logActivity = controller(api.activity.log, async (input) => {
       stack: error instanceof Error ? error.stack : undefined,
     });
     throw new ContractError(500, { success: false, error: 'Internal server error' });
-  }
-});
-
-/** GET /activity/workspace-counts: by the org member, so every workspace of the person. */
-export const workspaceActivityCounts = controller(api.activity.workspaceCounts, async (input) => {
-  const memberId = input.user?.memberId;
-  if (!memberId) throw new ContractError(401, { error: 'Unauthorized' });
-  try {
-    return { counts: await activityService.getWorkspaceActivityCounts(memberId) };
-  } catch (error) {
-    logger.error('Failed to get workspace activity counts:', error);
-    throw new ContractError(500, { error: 'Internal server error' });
   }
 });
