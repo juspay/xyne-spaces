@@ -144,6 +144,7 @@ class TicketReassignmentQueue {
           let hasMoreTickets = true;
           let scanned = 0;
           let reassigned = 0;
+          let requeued = 0;
 
           while (hasMoreTickets) {
             const tickets = await prisma.ticket.findMany({
@@ -166,14 +167,20 @@ class TicketReassignmentQueue {
             for (const ticket of tickets) {
               scanned++;
               try {
-                // No eligible replacement (e.g. no other on-call/active member) leaves the
-                // ticket assigned to the now-unavailable user rather than nulling it out.
+                // Boards without role slots unassign the ticket and queue it for auto-assign.
+                // On role-slot boards, no eligible replacement (e.g. no other on-call/active
+                // member) leaves the ticket assigned to the now-unavailable user.
                 const newAssigneeId = await reassignTicketAwayFrom(
                   { ...ticket, userGroupId },
                   userId,
                 );
                 if (newAssigneeId) {
                   reassigned++;
+                } else {
+                  const current = await prisma.ticket.findUnique({ where: { id: ticket.id }, select: { assignedTo: true } });
+                  if (current && current.assignedTo === null) {
+                    requeued++;
+                  }
                 }
               } catch (error) {
                 logger.error(`❌ [TICKET-REASSIGNMENT] Failed to reassign ticket ${ticket.id}:`, error);
@@ -185,7 +192,7 @@ class TicketReassignmentQueue {
           }
 
           logger.info(
-            `✅ [TICKET-REASSIGNMENT] Completed for user ${userId} in group ${userGroupId}: reassigned ${reassigned}/${scanned} open ticket(s)`
+            `✅ [TICKET-REASSIGNMENT] Completed for user ${userId} in group ${userGroupId}: reassigned ${reassigned}, requeued ${requeued} of ${scanned} open ticket(s)`
           );
         },
       );

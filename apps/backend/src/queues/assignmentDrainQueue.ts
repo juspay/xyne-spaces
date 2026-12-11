@@ -1,0 +1,155 @@
+import Bull from 'bull';
+import { logger } from '@/utils/logger';
+import { redisService } from '@/services/redisService';
+
+interface AssignmentDrainJobData {
+  userGroupId?: string;
+  why: string;
+}
+
+const TAG = '[ASSIGNMENT-DRAIN]';
+const DRAIN_JOB = 'drain-group';
+const SAFETY_NET_JOB = 'drain-queued-groups';
+const SAFETY_NET_JOB_ID = 'assignment-drain-safety-net';
+const SAFETY_NET_EVERY_MS = 60_000;
+const SAFETY_NET_RETRY_MS = 10_000;
+const BUCKET_MS = 300;
+const ENQUEUE_TIMEOUT_MS = 5_000;
+const DRAIN_CONCURRENCY = 4;
+
+class AssignmentDrainQueue {
+  private queue: Bull.Queue<AssignmentDrainJobData> | null = null;
+  private isProcessing = false;
+  private safetyNetRetryTimer: NodeJS.Timeout | undefined;
+
+  private ensureQueue(): Bull.Queue<AssignmentDrainJobData> {
+    if (this.queue) return this.queue;
+
+    this.queue = new Bull<AssignmentDrainJobData>('assignment-drain', {
+      redis: { ...redisService.getRedisConfig(), lazyConnect: false },
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: {
+          type: 'exponential',
+          delay: 2000,
+        },
+        removeOnComplete: true,
+        removeOnFail: true,
+      },
+    });
+    this.queue.on('error', (error) => {
+      logger.error(`${TAG} Queue error:`, error);
+    });
+    return this.queue;
+  }
+
+  async enqueue(userGroupId: string, why: string): Promise<void> {
+    const now = Date.now();
+    const bucket = Math.floor(now / BUCKET_MS);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        this.ensureQueue().add(
+          DRAIN_JOB,
+          { userGroupId, why },
+          { jobId: `drain:${userGroupId}:${bucket}`, delay: (bucket + 1) * BUCKET_MS - now },
+        ),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`enqueue timed out after ${ENQUEUE_TIMEOUT_MS}ms`)), ENQUEUE_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async initialize(): Promise<void> {
+    if (this.isProcessing) return;
+    this.isProcessing = true;
+
+    try {
+      const queue = this.ensureQueue();
+
+      queue.process(DRAIN_JOB, DRAIN_CONCURRENCY, async (job) => {
+        const { userGroupId, why } = job.data;
+        if (!userGroupId) return;
+        const { drainGroup } = await import('@/services/assignmentDrainService');
+        const result = await drainGroup(userGroupId);
+        logger.info(
+          `${TAG} Drained group ${userGroupId} (${why}): assigned ${result.claimed.length}, ${result.remaining} waiting`,
+        );
+      });
+
+      queue.process(SAFETY_NET_JOB, 1, async () => {
+        const { listQueuedGroups, retryFailedAutoAssignEnqueues } = await import('@/services/assignmentDrainService');
+        await retryFailedAutoAssignEnqueues();
+        const groupIds = await listQueuedGroups();
+        for (const groupId of groupIds) {
+          requestGroupDrain(groupId, 'safety-net');
+        }
+      });
+
+      queue.on('failed', (job, error) => {
+        logger.error(`${TAG} Job ${job?.id} failed:`, error);
+      });
+
+      queue.on('stalled', (job) => {
+        logger.warn(`${TAG} Job ${job?.id} stalled - will retry`);
+      });
+
+      await this.registerSafetyNet(queue);
+    } catch (error) {
+      logger.error(`${TAG} Failed to initialize queue:`, error);
+      this.isProcessing = false;
+    }
+  }
+
+  private async registerSafetyNet(queue: Bull.Queue<AssignmentDrainJobData>): Promise<void> {
+    this.safetyNetRetryTimer = undefined;
+    try {
+      const repeatableJobs = await queue.getRepeatableJobs();
+      for (const job of repeatableJobs) {
+        await queue.removeRepeatableByKey(job.key);
+      }
+      await queue.add(
+        SAFETY_NET_JOB,
+        { why: 'safety-net' },
+        { repeat: { every: SAFETY_NET_EVERY_MS }, jobId: SAFETY_NET_JOB_ID },
+      );
+
+      logger.info(`✓ ${TAG} Queue initialized (processing, safety net every ${SAFETY_NET_EVERY_MS / 1000}s)`);
+    } catch (error) {
+      if (this.queue !== queue) return;
+      logger.error(`${TAG} Failed to register the safety net; retrying in ${SAFETY_NET_RETRY_MS / 1000}s:`, error);
+      this.safetyNetRetryTimer = setTimeout(() => void this.registerSafetyNet(queue), SAFETY_NET_RETRY_MS);
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.queue) {
+      await this.queue.close();
+      clearTimeout(this.safetyNetRetryTimer);
+      this.safetyNetRetryTimer = undefined;
+      this.queue = null;
+      this.isProcessing = false;
+      logger.info(`🛑 ${TAG} Queue closed`);
+    }
+  }
+}
+
+export const assignmentDrainQueue = new AssignmentDrainQueue();
+
+export function requestGroupDrain(userGroupId: string | null | undefined, why: string): void {
+  if (!userGroupId) return;
+  assignmentDrainQueue.enqueue(userGroupId, why).catch((error) => {
+    logger.warn(`${TAG} Could not enqueue a drain for group ${userGroupId} (${why}); draining inline`, error);
+    import('@/services/assignmentDrainService')
+      .then(({ drainGroup }) => drainGroup(userGroupId))
+      .then((result) =>
+        logger.info(
+          `${TAG} Inline drain of group ${userGroupId} (${why}): assigned ${result.claimed.length}, ${result.remaining} waiting`,
+        ),
+      )
+      .catch((drainError) => logger.error(`${TAG} Inline drain of group ${userGroupId} failed (${why}):`, drainError));
+  });
+}

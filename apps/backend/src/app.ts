@@ -54,6 +54,7 @@ import { assignmentReactivationQueue } from '@/queues/assignmentReactivationQueu
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
 import { onCallRotationQueue } from '@/queues/onCallRotationQueue';
 import { autoAssignSweepQueue } from '@/queues/autoAssignSweepQueue';
+import { assignmentDrainQueue } from '@/queues/assignmentDrainQueue';
 import { scheduledMessageQueue } from '@/queues/scheduledMessageQueue';
 // Disabled (LLM)
 // import { teamIntelligenceQueue } from '@/team-intelligence/queue';
@@ -186,6 +187,10 @@ export class App {
           await ticketReassignmentQueue.initialize();
         })(),
         (async () => {
+          logger.info('Initializing assignment drain queue...');
+          await assignmentDrainQueue.initialize();
+        })(),
+        (async () => {
           logger.info('Initializing on-call rotation queue...');
           await onCallRotationQueue.initialize();
         })(),
@@ -244,6 +249,9 @@ export class App {
 
       logger.info('Initializing ticket reassignment queue...');
       await ticketReassignmentQueue.initialize();
+
+      logger.info('Initializing assignment drain queue...');
+      await assignmentDrainQueue.initialize();
 
       logger.info('Initializing on-call rotation queue...');
       await onCallRotationQueue.initialize();
@@ -488,6 +496,8 @@ export class App {
 
       // Close ticket reassignment queue
       await ticketReassignmentQueue.close();
+
+      await assignmentDrainQueue.close();
 
       // Close on-call rotation queue
       await onCallRotationQueue.close();

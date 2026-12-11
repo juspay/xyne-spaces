@@ -2,6 +2,7 @@ import { repositories } from '@/database/repositories';
 import { UserResponsibility } from '@xyne/shared';
 import { findCandidateWorkloadMappings } from '@/bypassAcl/workspace/utils';
 import { notificationService } from '@/services/notificationService';
+import { redisService } from '@/services/redisService';
 import { syncWorkloadForUsers } from './workloadUtils';
 import { rankCandidatesByShare, resolveShareWindowConfig, type ShareWindowConfig } from './assignmentShare';
 import { logger } from './logger';
@@ -14,7 +15,7 @@ import type {
 
 export interface AssignmentResult {
   assignedUserId?: string;
-  reason?: 'NO_ON_CALL_USERS' | 'EXCLUDED_USER_ONLY_CANDIDATE';
+  reason?: 'NO_ON_CALL_USERS' | 'EXCLUDED_USER_ONLY_CANDIDATE' | 'AT_CAPACITY';
 }
 
 export interface AssignmentCandidate {
@@ -77,6 +78,12 @@ function filterUsersByResponsibility(
     .map(mapping => mapping.userId);
 }
 
+const CAPACITY_ALERT_TTL_SECONDS = 60 * 60;
+
+function capacityAlertKey(userGroupId: string): string {
+  return `assign:capacity-alert:${userGroupId}`;
+}
+
 /**
  * Fires (fire-and-forget, never blocks or fails assignment) whenever the
  * maxWorkload cap left no one eligible. Recipients are subscribers
@@ -92,9 +99,33 @@ function notifyMaxWorkloadReached(
     .filter((m: UserGroupMapping) => m.isNotified === true)
     .map((m: UserGroupMapping) => m.userId);
   if (recipientUserIds.length === 0) return;
-  notificationService
-    .sendMaxWorkloadReachedNotification(userGroupId, userGroup.name, userGroup.workspaceId, recipientUserIds)
+  redisService
+    .set(capacityAlertKey(userGroupId), '1', CAPACITY_ALERT_TTL_SECONDS, true)
+    .catch(err => {
+      logger.warn(`[Assignment] Capacity alert throttle unavailable for userGroupId ${userGroupId}; sending anyway`, err);
+      return true;
+    })
+    .then(firstInEpisode => {
+      if (!firstInEpisode) return;
+      return notificationService.sendMaxWorkloadReachedNotification(userGroupId, userGroup.name, userGroup.workspaceId, recipientUserIds);
+    })
     .catch(err => logger.error(`[Assignment] Failed to send maxWorkload notification for userGroupId ${userGroupId}`, err));
+}
+
+export async function clearCapacityAlert(userGroupId: string): Promise<void> {
+  try {
+    await redisService.del(capacityAlertKey(userGroupId));
+  } catch (err) {
+    logger.warn(`[Assignment] Failed to clear capacity alert for userGroupId ${userGroupId}`, err);
+  }
+}
+
+export async function notifyGroupAtCapacity(userGroupId: string): Promise<void> {
+  const [userGroup, userGroupMappings] = await Promise.all([
+    repositories.userGroups.findById(userGroupId),
+    repositories.userGroupMapping.findMany({ where: { userGroupId } }),
+  ]);
+  notifyMaxWorkloadReached(userGroupId, userGroup, userGroupMappings);
 }
 
 async function resolveStartOffsets(
@@ -363,6 +394,7 @@ export async function evaluateAssignmentRule(
     });
   }
   const finalEligibleUserIds = eligibleUserIds;
+  const activeUserIds = userIds.filter(userId => getUserState(userId)?.isActiveForAssignment === true);
 
   // If projectId is provided, fetch all boards in that project
   let projectBoardIds: Set<string> | undefined;
@@ -379,7 +411,7 @@ export async function evaluateAssignmentRule(
 
   // Get workload mappings and board scores for boards in this user group
   let [allWorkloadMappings, allBoardScores, userGroup] = await Promise.all([
-    loadWorkloadMappings(userGroupId, boardId, finalEligibleUserIds),
+    loadWorkloadMappings(userGroupId, boardId, activeUserIds),
     repositories.boardComplexityScore.findMany({
       where: { userGroupId },
     }),
@@ -415,7 +447,7 @@ export async function evaluateAssignmentRule(
   // Aggregate WEIGHTED workload (active tasks only) across all boards for each user
   const workloadMap = new Map<string, number>();
 
-  for (const userId of finalEligibleUserIds) {
+  for (const userId of activeUserIds) {
     const userMappings = allWorkloadMappings.filter((w: UserWorkloadMapping) => w.userId === userId);
     
     let weightedActiveTasks = 0;
@@ -433,7 +465,7 @@ export async function evaluateAssignmentRule(
 
   // Get total tickets assigned for this board in this group
   const totalTicketsOnBoard = allWorkloadMappings
-    .filter((w: UserWorkloadMapping) => w.boardId === boardId)
+    .filter((w: UserWorkloadMapping) => w.boardId === boardId && finalEligibleUserIds.includes(w.userId))
     .reduce((sum, w) => sum + (w.activeTasks || 0), 0);
 
   const workloadHistoryUserIds = new Set(allWorkloadMappings.map((w: UserWorkloadMapping) => w.userId));
@@ -502,10 +534,12 @@ export async function evaluateAssignmentRule(
   let excludedCandidate: AssignmentCandidate | undefined = undefined;
 
   let cappedCount = 0;
+  let ticketCappedCount = 0;
   for (const candidate of candidates) {
     const { maxTickets, userTickets, weightedActiveTasks } = candidate.details || {};
     // -1 means unlimited, so only skip if maxTickets >= 0 and user has exceeded the limit
     if (typeof maxTickets === 'number' && maxTickets >= 0 && userTickets > maxTickets) {
+      ticketCappedCount++;
       continue; // skip, above maxTickets
     }
 
@@ -565,7 +599,7 @@ export async function evaluateAssignmentRule(
       if (cappedCount > 0) {
         notifyMaxWorkloadReached(userGroupId, userGroup, userGroupMappings);
       }
-      return { reason: 'NO_ON_CALL_USERS' };
+      return { reason: cappedCount > 0 || ticketCappedCount > 0 ? 'AT_CAPACITY' : 'NO_ON_CALL_USERS' };
     }
 
     // Calculate scores for fallback candidates
@@ -626,6 +660,7 @@ export async function evaluateAssignmentRule(
     for (const candidate of fallbackCandidates) {
       const { maxTickets, userTickets, weightedActiveTasks } = candidate.details || {};
       if (typeof maxTickets === 'number' && maxTickets >= 0 && userTickets > maxTickets) {
+        ticketCappedCount++;
         continue;
       }
 
@@ -659,7 +694,7 @@ export async function evaluateAssignmentRule(
       if (cappedCount > 0 || fallbackCappedCount > 0) {
         notifyMaxWorkloadReached(userGroupId, userGroup, userGroupMappings);
       }
-      return { reason: 'NO_ON_CALL_USERS' };
+      return { reason: cappedCount > 0 || fallbackCappedCount > 0 || ticketCappedCount > 0 ? 'AT_CAPACITY' : 'NO_ON_CALL_USERS' };
     }
   }
 
@@ -779,9 +814,13 @@ async function pickBest(
     if (!preRanked) candidates.sort((a, b) => a.score - b.score);
     let excluded: AssignmentCandidate | undefined;
     let cappedCount = 0;
+    let ticketCappedCount = 0;
     for (const c of candidates) {
       const { maxTickets, userTickets, weightedActiveTasks } = c.details ?? {};
-      if (typeof maxTickets === 'number' && maxTickets >= 0 && (userTickets ?? 0) > maxTickets) continue;
+      if (typeof maxTickets === 'number' && maxTickets >= 0 && (userTickets ?? 0) > maxTickets) {
+        ticketCappedCount++;
+        continue;
+      }
       // Group-level workload cap: raw weighted load, not the cold-start-adjusted value.
       if (maxWorkload !== null && (weightedActiveTasks ?? 0) >= maxWorkload) {
         cappedCount++;
@@ -802,7 +841,7 @@ async function pickBest(
         notifyMaxWorkloadReached(userGroupId, userGroup, userGroupMappings);
       }
     }
-    return { reason: 'NO_ON_CALL_USERS' };
+    return { reason: cappedCount > 0 || ticketCappedCount > 0 ? 'AT_CAPACITY' : 'NO_ON_CALL_USERS' };
   };
 
   const scored = finalEligible.map(score);

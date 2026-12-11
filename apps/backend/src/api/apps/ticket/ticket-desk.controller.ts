@@ -1,6 +1,5 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
-import type { BoardMetadata } from '@xyne/shared';
 import { DeskType, EmailType, ExternalEntityType, MessageDirection, isDeskChannelType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { z } from 'zod';
@@ -23,7 +22,7 @@ import {
   type CustomFieldWritePayload,
 } from '@/services/ticketCustomFieldService';
 import type { DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
-import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
+import { boardUsesRoleSlots, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 import { acquireLock, releaseLock, type LockHandle } from '@/utils/distributedLock';
 import { extractEmailAddress } from '@/utils/email';
 import { logger } from '@/utils/logger';
@@ -132,7 +131,6 @@ export const createEmailTicket = controller(
       }
 
       let pendingFullRoleAssignment = false;
-      let resolvedAssignedTo = assignedTo;
 
       // Avoid UUID→provider thread ID races with webhooks:
       // 1) send acknowledgment email first and claim the provider thread immediately,
@@ -263,7 +261,7 @@ export const createEmailTicket = controller(
       // Apply optional fields to the created ticket
       if (
         priority !== undefined ||
-        resolvedAssignedTo !== undefined ||
+        assignedTo !== undefined ||
         userGroupId !== undefined ||
         stageName !== undefined ||
         ticketType !== undefined
@@ -271,7 +269,7 @@ export const createEmailTicket = controller(
         const ticketUpdate: Record<string, unknown> = {};
 
         if (priority !== undefined) ticketUpdate.priority = priority;
-        if (resolvedAssignedTo !== undefined) ticketUpdate.assignedTo = resolvedAssignedTo;
+        if (assignedTo !== undefined) ticketUpdate.assignedTo = assignedTo;
         if (userGroupId !== undefined) ticketUpdate.userGroupId = userGroupId;
         if (ticketType !== undefined) ticketUpdate.ticketType = ticketType;
 
@@ -305,31 +303,16 @@ export const createEmailTicket = controller(
             where: { id: ticket.boardId },
             select: { metadata: true },
           });
-          const boardMetadata = boardRow?.metadata as BoardMetadata | undefined;
-
-          if (boardMetadata?.fullRoleAssignment === true) {
+          if (boardUsesRoleSlots(boardRow?.metadata)) {
             pendingFullRoleAssignment = true;
-          } else {
-            const assignmentResult = await evaluateAssignmentRule(
-              userGroupId,
-              ticket.boardId,
-              undefined,
-              undefined,
-              ticket.projectId,
-              ticket.channelId ?? null,
-            );
-            if (assignmentResult.assignedUserId) {
-              resolvedAssignedTo = assignmentResult.assignedUserId;
-              const updatedTicket = await prismaClient.ticket.update({
-                where: { id: ticket.id },
-                data: { assignedTo: resolvedAssignedTo },
-              });
-              await syncConversationTicketMdFromPrismaTicket(prismaClient, updatedTicket);
-            }
           }
         } catch (error) {
           logger.error('[Apps Email Ticket Creation] Error during auto-assignment:', error);
         }
+      }
+
+      if (!pendingFullRoleAssignment && userGroupId && !assignedTo) {
+        await queueTicketForAutoAssign({ ticketId: ticket.id, userGroupId, source: 'Ticket created' });
       }
 
       if (pendingFullRoleAssignment && userGroupId && ticket.id) {
