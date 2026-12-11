@@ -2,7 +2,7 @@
 // channels added to it (from those the app is in). The ticket and a stub thread live on the desk;
 // the thread stays in its channel, named by an email row on the stub, so reading it still needs
 // access to that channel. A ticket the merchant opens on their own thread is separate.
-import { AppPermissionStatus, AppPermissionType, MessageType, TicketPriority, UserType } from '@xyne/shared';
+import { AppPermissionStatus, AppPermissionType, MessageType, TicketPriority, UserType, type BoardMetadata } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
 import { insertChannelsDeskTicket } from '@/bypassAcl/channelsDeskServices';
@@ -172,10 +172,11 @@ async function enqueueClassification(ticket: DbTicket, sourceChannelId: string):
 async function afterCreate(ticket: DbTicket, sourceChannelId: string): Promise<void> {
   // Loaded lazily: this module sits on the message path, and importing the triggers eagerly
   // puts them in an import cycle that breaks startup.
-  const [{ emitDomainEvent }, { TICKET_CREATED_EVENT }, { emitTicketUpdated }] = await Promise.all([
+  const [{ emitDomainEvent }, { TICKET_CREATED_EVENT }, { emitTicketUpdated }, { queueTicketForAutoAssign }] = await Promise.all([
     import('@/events/emitDomainEvent'),
     import('@/automations/triggers/ticket-created.trigger'),
     import('@/automations/triggers/ticket-updated.trigger'),
+    import('@/services/assignmentDrainService'),
   ]);
   void emitDomainEvent(
     {
@@ -199,6 +200,12 @@ async function afterCreate(ticket: DbTicket, sourceChannelId: string): Promise<v
   });
   // Only people who can open the conversation: desk members who are also in its channel.
   try {
+    const board = await db.board.findUnique({ where: { id: ticket.boardId }, select: { metadata: true } });
+    const metadata = board?.metadata as BoardMetadata | undefined;
+    if (!((Array.isArray(metadata?.assignmentRoles) && metadata!.assignmentRoles!.length > 0) || metadata?.fullRoleAssignment === true)) {
+      await queueTicketForAutoAssign({ ticketId: ticket.id, userGroupId: ticket.userGroupId, source: 'Channels desk', sourceChannelId });
+      return;
+    }
     const { assignedUserId } = await evaluateAssignmentRule(
       ticket.userGroupId,
       ticket.boardId,

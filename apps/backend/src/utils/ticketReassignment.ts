@@ -4,6 +4,7 @@ import { evaluateAssignmentRule, AssignmentType } from '@/utils/assignmentEngine
 import { handleTicketAssignmentChange } from '@/utils/workloadUtils';
 import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';
 import { redisService } from '@/services/redisService';
+import { boardUsesRoleSlots, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 import { UserStatus } from '@xyne/shared';
 import { logger } from './logger';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
@@ -47,10 +48,12 @@ export interface ReassignableTicket {
  * (a workload sync, an activity emit), which is what pinned assignment to one
  * user in XYNE-55777.
  *
- * Returns the new assignee's userId, or null when nothing changed — either no
- * eligible replacement exists or the engine could only offer the excluded user.
- * In that case the ticket keeps its current assignee rather than being nulled
- * out: an unavailable owner is still more useful than no owner.
+ * On boards without role slots the ticket is unassigned and queued for auto-assign
+ * at its original creation time, and null is returned. On role-slot boards, returns
+ * the new assignee's userId, or null when nothing changed — either no eligible
+ * replacement exists or the engine could only offer the excluded user. In that case
+ * the ticket keeps its current assignee rather than being nulled out: an
+ * unavailable owner is still more useful than no owner.
  */
 export async function reassignTicketAwayFrom(
   ticket: ReassignableTicket,
@@ -77,6 +80,34 @@ export async function reassignTicketAwayFrom(
   }
 
   try {
+    const board = await prisma.board.findUnique({
+      where: { id: ticket.boardId },
+      select: { metadata: true },
+    });
+    if (!boardUsesRoleSlots(board?.metadata)) {
+      const current = await prisma.ticket.findUnique({
+        where: { id: ticket.id },
+        select: { assignedTo: true },
+      });
+      if (!current || current.assignedTo !== excludeUserId) return null;
+
+      const systemActorId = await getAutomationsBotUserId(ticket.workspaceId);
+      await repositories.tickets.updateTicketAssignee(ticket.id, null, systemActorId);
+      await handleTicketAssignmentChange(
+        null,
+        excludeUserId,
+        ticket.userGroupId,
+        ticket.boardId,
+        systemActorId,
+      );
+      await queueTicketForAutoAssign({
+        ticketId: ticket.id,
+        userGroupId: ticket.userGroupId,
+        source: 'Reassignment',
+      });
+      return null;
+    }
+
     const result = await evaluateAssignmentRule(
       ticket.userGroupId,
       ticket.boardId,

@@ -197,9 +197,10 @@ import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { nudgeRegistry } from '@/nudges/registry';
 import { initializeRotationForGroup } from '@/utils/rotationEngine';
 import { livekitService } from '@/services/liveKitService';
-import { evaluateAssignmentRule, AssignmentType } from '@/utils/assignmentEngine';
 import { syncUserWorkload, syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
+import { queueTicketForAutoAssign } from '@/services/assignmentDrainService';
+import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { calculateETADeadline, calculateWorkingDurationMs } from '@/utils/etaCalculation';
 import { DEFAULT_ROLE_NAME_TO_ENUM } from '@/utils/roleFrameworkUtils';
 import { reconcileUserPermissions, syncOrgResourceAdminAccess } from '@/services/permissionMatrix';
@@ -6388,33 +6389,15 @@ export function createMutators(
                       workspaceId: authData.workspaceId,
                       channelId: ticket.channelId,
                     });
-                  } else {
-                    const assignmentResult = await evaluateAssignmentRule(ticket.userGroupId!, newBoardId, undefined, undefined, ticket.projectId, ticket.channelId);
-                    if (assignmentResult.assignedUserId) {
-                      logger.info(`[MUTATOR-TICKET-UPDATE] Autoassignment result: assigning to ${assignmentResult.assignedUserId}`);
-
-                      // Update the ticket with the auto-assigned user using tx.mutate
-                      await tx.mutate.tickets.update({
-                        id: params.id,
-                        assignedTo: assignmentResult.assignedUserId,
-                        updatedAt: Date.now(),
-                        updatedBy: authData.sub,
-                      });
-
-                      // Sync workload for the newly assigned user (async, non-blocking)
-                      asyncTasks.push(async () => {
-                        try {
-                          await syncUserWorkload(
-                            assignmentResult.assignedUserId!,
-                            ticket.userGroupId!,
-                            newBoardId,
-                            authData.sub
-                          );
-                        } catch (error) {
-                          logger.error('[Workload Sync] Failed to sync workload after board change:', error);
-                        }
-                      });
-                    }
+                  } else if (
+                    (params.userGroupId === undefined || params.userGroupId === ticket.userGroupId) &&
+                    !(params.assignedTo !== undefined ? params.assignedTo : ticket.assignedTo)
+                  ) {
+                    await queueTicketForAutoAssign({
+                      ticketId: params.id,
+                      userGroupId: ticket.userGroupId!,
+                      source: 'Board change',
+                    });
                   }
                 } catch (error) {
                   logger.error('Failed to retrigger autoassignment for board change', error);
@@ -6809,6 +6792,29 @@ export function createMutators(
             });
           }
 
+          const groupChangeBoardId = params.boardId !== undefined ? params.boardId : ticket.boardId;
+          const groupChangeBoard =
+            params.userGroupId && params.userGroupId !== ticket.userGroupId && groupChangeBoardId
+              ? await tx.run(zql.boards.where('id', groupChangeBoardId).one())
+              : undefined;
+          const queuesForNewGroup =
+            !!groupChangeBoard &&
+            !hasBoardAutoAssignment(groupChangeBoard.metadata as BoardMetadata | undefined) &&
+            !params.assignedTo;
+          if (
+            queuesForNewGroup &&
+            ticket.assignedTo &&
+            params.assignedTo === undefined &&
+            !ticket.isArchived &&
+            (ticket.statusV2 === TicketStatusV2.TODO || ticket.statusV2 === TicketStatusV2.STARTED)
+          ) {
+            updateData.assignedTo = null;
+            activities.push({
+              activityType: ActivityType.ASSIGNED_TO,
+              value: { oldValue: ticket.assignedTo, newValue: null },
+            });
+          }
+
           await tx.mutate.tickets.update({ id: params.id, ...updateData });
 
           // Sent means changed (see the field loop above).
@@ -6929,69 +6935,13 @@ export function createMutators(
                       workspaceId: authData.workspaceId,
                       channelId: ticket.channelId,
                     });
-                  } else {
-                const assignmentResult = await evaluateAssignmentRule(
-                  params.userGroupId!,
-                  targetBoardId,
-                  AssignmentType.TICKET_ASSIGNEE,
-                  undefined,
-                  ticket.projectId,
-                  ticket.channelId
-                );
-
-                  if (assignmentResult.assignedUserId) {
-                    await tx.mutate.tickets.update({
-                      id: params.id,
-                      assignedTo: assignmentResult.assignedUserId,
-                      updatedBy: authData.sub,
-                      updatedAt: timestamp,
-                    });
-
-                    // Add to activities for tracking
-                    await tx.mutate.ticket_activities.insert({
-                      workspaceId: authData.workspaceId,
-                      id: activityId,
+                  } else if (queuesForNewGroup) {
+                    await queueTicketForAutoAssign({
                       ticketId: params.id,
-                      updatedBy: authData.sub,
-                      timestamp: timestamp,
-                      activityType: ActivityType.ASSIGNED_TO,
-                      value: { oldValue: ticket.assignedTo, newValue: assignmentResult.assignedUserId },
-                      channelId: ticket.channelId,
+                      userGroupId: params.userGroupId!,
+                      source: 'Group change',
                     });
-
-                  // Create system message if conversation exists
-                  if (ticket.conversationId) {
-                    const assignedUser = await tx.run(zql.users.where('id', assignmentResult.assignedUserId).one());
-                    if (assignedUser) {
-                      await tx.mutate.messages.insert({
-                        messageId,
-                        conversationId: ticket.conversationId,
-                        workspaceId: authData.workspaceId,
-                        senderId: authData.sub,
-                        content: `${creatorName} auto-assigned ticket to ${assignedUser.name}`,
-                        msgType: MessageType.SYSTEM,
-                        hasAttachment: false,
-                        edited: false,
-                        isDeleted: false,
-                        isSent: true,
-                        showInChannel: false,
-                        createdAt: timestamp,
-                        metadata: {
-                          activityType: ActivityType.ASSIGNED_TO,
-                          isTicketActivity: true,
-                        },
-                      });
-                    }
                   }
-                    // Sync workload mapping using Prisma (like Zoho tickets do)
-                    logger.info(`siraj101 syncUserWorkload  5${assignmentResult.assignedUserId}`)
-                    await syncUserWorkload(assignmentResult.assignedUserId, params.userGroupId!, targetBoardId, authData.sub);
-
-                    logger.info(`[AUTO-ASSIGN] Ticket ${params.id} assigned to ${assignmentResult.assignedUserId} (group change)`);
-                  } else {
-                    logger.info(`[AUTO-ASSIGN] No user assigned for ticket ${params.id}. Reason: ${assignmentResult.reason}`);
-                  }
-                }
               } catch (error) {
                 logger.error(`[AUTO-ASSIGN] Failed to auto-assign ticket ${params.id}:`, error);
               }
@@ -7216,6 +7166,7 @@ export function createMutators(
             } catch (error) {
               logger.error(`[Workload Sync] Failed after archiving ticket ${id}:`, error);
             }
+            requestGroupDrain(ticket.userGroupId, 'archive');
           });
 
           await tx.mutate.ticket_activities.insert({
@@ -8259,6 +8210,10 @@ export function createMutators(
             updatedAt: timestamp,
           });
 
+          if (maxWorkload !== undefined && maxWorkload !== userGroup.maxWorkload) {
+            asyncTasks.push(async () => requestGroupDrain(userGroupId, 'max workload'));
+          }
+
           if (userRoleUpdates) {
             const roleIdsToUpdate = [...new Set(Object.values(userRoleUpdates))];
             const roles = await tx.run(
@@ -8355,6 +8310,7 @@ export function createMutators(
             isActive: false,
             updatedAt: timestamp,
           });
+          asyncTasks.push(async () => requestGroupDrain(userGroupId, 'group deactivated'));
         },
       ),
       reactivate: defineContractMutator('userGroup.reactivate',
@@ -8372,6 +8328,7 @@ export function createMutators(
             isActive: true,
             updatedAt: timestamp,
           });
+          asyncTasks.push(async () => requestGroupDrain(userGroupId, 'group reactivated'));
         },
       ),
       addUsers: defineContractMutator('userGroup.addUsers',
@@ -8435,6 +8392,9 @@ export function createMutators(
               updatedAt: timestamp,
             });
           }
+          if (userIdsToAdd.length > 0) {
+            asyncTasks.push(async () => requestGroupDrain(userGroupId, 'members added'));
+          }
         },
       ),
       removeUsers: defineContractMutator('userGroup.removeUsers',
@@ -8487,6 +8447,9 @@ export function createMutators(
                 }
               }
             });
+          }
+          if (removedUserIds.length > 0) {
+            asyncTasks.push(async () => requestGroupDrain(userGroupId, 'members removed'));
           }
         },
       ),
@@ -11352,6 +11315,7 @@ export function createMutators(
               }
             });
           }
+          asyncTasks.push(async () => requestGroupDrain(userGroupId, 'assignment config'));
         },
       ),
       toggleGroupAutoRotation: defineContractMutator('assignmentConfig.toggleGroupAutoRotation',
@@ -11388,6 +11352,7 @@ export function createMutators(
             asyncTasks.push(async () => {
               try {
                 await initializeRotationForGroup(userGroupId);
+                requestGroupDrain(userGroupId, 'rotation');
               } catch (error) {
                 logger.error(`[TOGGLE-ROTATION] Failed to initialize rotation for group ${userGroupId}:`, error);
               }

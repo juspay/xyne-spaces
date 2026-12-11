@@ -334,6 +334,9 @@ export class TicketService {
             activityType: ActivityType.PRIORITY,
             value: { field: 'priority', oldValue: prevSnapshot.priority, newValue: params.priority },
           });
+          void import('@/services/assignmentDrainService')
+            .then(({ rescoreQueuedTicket }) => rescoreQueuedTicket(ticketId))
+            .catch(error => logger.error(`[TicketService] Queue re-sort failed for ticket ${ticketId}:`, error));
         }
         if (params.status && prevSnapshot.statusV2 !== params.status) {
           activities.push({

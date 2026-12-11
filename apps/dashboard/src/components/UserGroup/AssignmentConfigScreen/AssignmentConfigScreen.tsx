@@ -27,6 +27,7 @@ import { OnCallRotationModal } from '../OnCallRotationModal/OnCallRotationModal'
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { VisibilityTab } from './VisibilityTab';
 import { AuditLogSection } from './AuditLogSection';
+import { AssignmentQueueSection } from './AssignmentQueueSection';
 
 interface AssignmentConfigScreenProps {
   userGroupId: string;
@@ -1383,7 +1384,9 @@ export const AssignmentConfigScreen = ({
                     </span>
                     <p className='mt-1 text-xs leading-[1.4] text-muted-foreground'>
                       When a member reaches this limit they stop receiving new tickets. If everyone
-                      is at the limit, no one is assigned. Off means no limit.
+                      is at the limit, new tickets wait and go to the next member who frees up,
+                      highest priority first, then oldest, except on boards with auto-assign roles.
+                      Off means no limit.
                     </p>
                   </div>
                   <Switch
@@ -1742,6 +1745,8 @@ export const AssignmentConfigScreen = ({
                 </div>
               )}
 
+              <AssignmentQueueSection userGroupId={userGroupId} />
+
               {/* Info Section */}
               <div className='rounded-2xl border border-border bg-muted/40 p-4'>
                 <h3 className='mb-2 text-sm font-semibold text-foreground'>
@@ -1778,8 +1783,9 @@ export const AssignmentConfigScreen = ({
                     multiplies ticket impact. A weight of 2 makes one ticket count as two.
                   </li>
                   <li>
-                    <strong className='font-medium text-foreground'>On-call rotation</strong>: only
-                    the active set receives tickets, and it advances on the interval you set.
+                    <strong className='font-medium text-foreground'>On-call rotation</strong>: the
+                    active set receives tickets; when no one in it is Active, other Active members
+                    do. It advances on the interval you set.
                   </li>
                 </ul>
               </div>
@@ -1838,7 +1844,8 @@ export const AssignmentConfigScreen = ({
           <p className='text-[13px] leading-normal text-muted-foreground'>
             {reassignPromptUser ? getUserDisplayName(reassignPromptUser) : 'This member'} will stop
             receiving new tickets in this group once you save. Their open tickets can be handed to
-            another eligible member — if none is available, the tickets stay with them.
+            another eligible member — if none is available, they wait in the queue (or stay with
+            them on boards with auto-assign roles).
           </p>
 
           <div className='mt-4 space-y-1 rounded-lg border border-border bg-muted/30 p-3'>
