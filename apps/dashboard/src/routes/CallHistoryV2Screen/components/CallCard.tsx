@@ -5,6 +5,7 @@ import {
   ThreeDotsMenuHorizontal,
   PhoneDefault,
   PhoneCancel,
+  VideoCallDefault,
 } from '@xyne/icons';
 import { format } from 'date-fns';
 import Avatar from '../../../components/ui/Avatar/Avatar';
@@ -39,7 +40,12 @@ import { usePlatform } from '../../../hooks/usePlatform';
 import Tooltip from '../../../components/ui/Tooltip/Tooltip';
 import { useSelector } from '@xstate/react';
 import { roomActor } from '../../../machines/roomMachine';
-import { isMeetNotetakerCall, meetNotetakerStatusText } from '../../../utils/meetNotetaker';
+import { GoogleMeetTag } from '../../../components/Call/GoogleMeetTag';
+import {
+  isMeetNotetakerCall,
+  meetNotetakerFallbackTitle,
+  meetNotetakerStatusText,
+} from '../../../utils/meetNotetaker';
 
 interface CallHistoryItemProps {
   call: Call;
@@ -136,17 +142,23 @@ export const CallCard = ({
   );
   const isMissedCall = isUserInvited ? callStatus.isMissedCall : false;
 
-  // "Prerna, Samit & 2 others" — shared by the title fallback and the recents meta line.
   // A notetaker call has only its sender as a participant (the people in the Meet aren't
-  // Xyne participants), so it says what the bot did instead of naming nobody as "Unknown".
-  const participantSummary = isMeetNotetakerCall(call)
-    ? (meetNotetakerStatusText(call) ?? 'Xyne Automatic')
+  // Xyne participants), so its meta line says what the bot did instead of naming nobody.
+  const isNotetaker = isMeetNotetakerCall(call);
+  const notetakerStatus = meetNotetakerStatusText(call);
+
+  // "Prerna, Samit & 2 others" — shared by the title fallback and the recents meta line.
+  const participantSummary = isNotetaker
+    ? (notetakerStatus ?? 'Xyne Automatic')
     : buildParticipantSummary(participantDisplayNames, otherParticipantCount);
 
   const getCallTitle = () => {
     if (call.title) {
       return call.title;
     }
+
+    const notetakerTitle = meetNotetakerFallbackTitle(call);
+    if (notetakerTitle) return notetakerTitle;
 
     if (call.title === null && isChannelCall) {
       return (
@@ -162,7 +174,7 @@ export const CallCard = ({
 
   const isHighlighted = isActiveState;
   const isRecurring = Boolean(call.recurringSeriesId);
-  const CallIcon = isMissedCall ? PhoneCancel : PhoneDefault;
+  const CallIcon = isNotetaker ? VideoCallDefault : isMissedCall ? PhoneCancel : PhoneDefault;
   const recurrenceOccurrenceLabel = isRecurring ? 'Recurring' : null;
 
   const durationMs = call.endedAt ? call.endedAt - call.startedAt : 0;
@@ -228,24 +240,27 @@ export const CallCard = ({
         </div>
         <div className='flex flex-1 min-w-0 items-start justify-between gap-3'>
           <div className='flex flex-col min-w-0 flex-1 overflow-hidden gap-0.5'>
-            <p
-              className={cn(
-                'font-medium text-sm truncate',
-                isActiveState
-                  ? 'text-status-success'
-                  : isMissedCall
-                    ? 'text-status-failure'
-                    : 'text-foreground',
-              )}
-            >
-              {call.title ? (
-                <Tooltip content={call.title} delayDuration={500}>
-                  <span>{getCallTitle()}</span>
-                </Tooltip>
-              ) : (
-                getCallTitle()
-              )}
-            </p>
+            <div className='flex min-w-0 items-center gap-2'>
+              <p
+                className={cn(
+                  'font-medium text-sm truncate',
+                  isActiveState
+                    ? 'text-status-success'
+                    : isMissedCall
+                      ? 'text-status-failure'
+                      : 'text-foreground',
+                )}
+              >
+                {call.title ? (
+                  <Tooltip content={call.title} delayDuration={500}>
+                    <span>{getCallTitle()}</span>
+                  </Tooltip>
+                ) : (
+                  getCallTitle()
+                )}
+              </p>
+              {isNotetaker && <GoogleMeetTag />}
+            </div>
             <div
               className={cn(
                 'flex items-center gap-1 text-xs truncate',
@@ -282,7 +297,7 @@ export const CallCard = ({
           <div className={cn('flex items-center shrink-0', isMobile ? 'gap-1.5' : 'gap-2.5')}>
             {isActiveState ? (
               <span className='shrink-0 text-xs font-medium text-status-success'>
-                {meetNotetakerStatusText(call) ?? 'Ongoing'}
+                {notetakerStatus ?? 'Ongoing'}
               </span>
             ) : (
               formattedDuration && (

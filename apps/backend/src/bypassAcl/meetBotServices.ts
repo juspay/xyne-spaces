@@ -163,7 +163,9 @@ export async function createMeetLinkCall(data: {
           callType: CallType.VIDEO,
           callOrigin: CallOrigin.MEET_LINK,
           status: CallStatus.ACTIVE,
-          title: `Google Meet (${data.meetCode})`,
+          // No title: the summary step gives it one from the transcript (it only titles
+          // untitled calls); until then the dashboard shows "Google Meet (<code>)".
+          title: null,
           roomLink: `https://meet.google.com/${data.meetCode}`,
           startsAt: data.startsAt,
           startedAt: now,

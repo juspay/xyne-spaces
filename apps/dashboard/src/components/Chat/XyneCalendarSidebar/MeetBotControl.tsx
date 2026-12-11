@@ -2,7 +2,9 @@ import { useState, type FC } from 'react';
 import { toast } from 'sonner';
 import { Button } from '../../ui/Button/Button';
 import { meetBotErrorMessage, useMeetBot } from '../../../hooks/useMeetBot';
+import { useMeetTranscripts } from '../../../hooks/useMeetTranscripts';
 import type { MeetBotState } from '../../../services/clients/calendarApi';
+import { cn } from '../../../utils/classNames';
 
 /** What the bot is doing, in a few words. */
 function statusText(status: MeetBotState['status']): string {
@@ -47,10 +49,12 @@ const isLive = (bot: MeetBotState | null): bot is MeetBotState =>
 /**
  * Xyne Automatic for a Google Meet on my calendar: whether it is in the meeting, and a
  * button to send it in or ask it to leave. Its notes land on this call afterwards.
- * Renders nothing unless the bot is switched on for this deployment.
+ * Renders nothing unless the bot is switched on for this deployment. Sending it to a calendar
+ * meeting needs "Google Meet transcripts" on (a pasted link doesn't); asking it to leave doesn't.
  */
 export const MeetBotControl: FC<{ callId: string; isEnded: boolean }> = ({ callId, isEnded }) => {
   const { available, bot, send, stop, pending } = useMeetBot(callId, !isEnded);
+  const { meetTranscripts } = useMeetTranscripts();
   const [error, setError] = useState<string | null>(null);
   if (!available || isEnded) return null;
 
@@ -79,20 +83,27 @@ export const MeetBotControl: FC<{ callId: string; isEnded: boolean }> = ({ callI
           {error}
         </p>
       )}
-      <Button
-        variant='outline'
-        disabled={pending}
-        onClick={() =>
-          live
-            ? run(stop, 'Xyne Automatic is leaving the meeting')
-            : run(send, 'Xyne Automatic is joining the meeting')
-        }
-        data-track-category='Calendar'
-        data-track-name={live ? 'CALL_DETAIL_MEET_BOT_STOP' : 'CALL_DETAIL_MEET_BOT_SEND'}
-        className='mt-2 h-8 w-full rounded-lg text-xs font-medium'
-      >
-        {live ? 'Ask Xyne Automatic to leave' : 'Send Xyne Automatic to take notes'}
-      </Button>
+      {!live && !meetTranscripts ? (
+        <p className={cn('text-xs text-muted-foreground', bot && 'mt-1')}>
+          Turn on Google Meet transcripts in Settings → Preferences to send Xyne Automatic to your
+          calendar meetings.
+        </p>
+      ) : (
+        <Button
+          variant='outline'
+          disabled={pending}
+          onClick={() =>
+            live
+              ? run(stop, 'Xyne Automatic is leaving the meeting')
+              : run(send, 'Xyne Automatic is joining the meeting')
+          }
+          data-track-category='Calendar'
+          data-track-name={live ? 'CALL_DETAIL_MEET_BOT_STOP' : 'CALL_DETAIL_MEET_BOT_SEND'}
+          className='mt-2 h-8 w-full rounded-lg text-xs font-medium'
+        >
+          {live ? 'Ask Xyne Automatic to leave' : 'Send Xyne Automatic to take notes'}
+        </Button>
+      )}
     </div>
   );
 };

@@ -264,10 +264,20 @@ class MeetBotService {
     return meetBot ? publicState(meetBot) : null;
   }
 
-  /** Sends the bot by hand to the meeting of the user's own calendar Call. */
+  /**
+   * Sends the bot by hand to the meeting of the user's own calendar Call. Calendar meetings
+   * are for those who turned "Google Meet transcripts" on; a pasted link (sendToLink) is not.
+   */
   async sendFor(userId: string, calendarCall: MeetBotCalendarCall, now = new Date()): Promise<MeetBotState> {
     this.assertEnabled();
     if (calendarCall.createdByUserId !== userId) throw new MeetBotError(404, 'not_found', 'Meeting not found');
+    if (!(await findMeetTranscriptUserIds([userId])).has(userId)) {
+      throw new MeetBotError(
+        403,
+        'meet_transcripts_off',
+        'Turn on Google Meet transcripts in Preferences to send Xyne Automatic to your calendar meetings',
+      );
+    }
     const refusal = manualSendRefusal(calendarCall, now);
     if (refusal) throw refusal;
     const carrier = await this.dispatch(occurrenceOf(calendarCall)!, calendarCall, { requestedBy: userId });
@@ -648,8 +658,9 @@ class MeetBotService {
     }
     const copies = await findCalendarCopiesOfMeeting(occurrence);
     const optedIn = await findMeetTranscriptUserIds(copies.map((copy) => copy.createdByUserId));
+    // A calendar copy gets it only while its owner has "Google Meet transcripts" on.
     const recipients = [
-      ...copies.filter((copy) => optedIn.has(copy.createdByUserId) || meetBot.requestedBy.includes(copy.createdByUserId)),
+      ...copies.filter((copy) => optedIn.has(copy.createdByUserId)),
       // Everyone who sent the bot by link has a Call of their own for the meeting.
       ...(await findMeetLinkCalls(occurrence)),
     ];

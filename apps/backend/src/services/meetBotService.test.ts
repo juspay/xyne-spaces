@@ -195,6 +195,21 @@ describe('rules', () => {
 });
 
 describe('sending the bot', () => {
+  beforeEach(() => {
+    // Sending to a calendar meeting needs "Google Meet transcripts" on.
+    (findMeetTranscriptUserIds as jest.Mock).mockResolvedValue(new Set(['u1']));
+  });
+
+  it('refuses a calendar meeting while "Google Meet transcripts" is off', async () => {
+    (findMeetTranscriptUserIds as jest.Mock).mockResolvedValue(new Set());
+    await expect(meetBotService.sendFor('u1', calendarCall(), NOW)).rejects.toMatchObject({
+      status: 403,
+      code: 'meet_transcripts_off',
+    });
+    expect(createMeetBotCarrier).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('starts a session with a fresh callback token, storing only its hash', async () => {
     (findMeetBotCarrier as jest.Mock).mockResolvedValue(null);
     (findXyneAutomaticUserId as jest.Mock).mockResolvedValue('bot-user');
@@ -285,6 +300,8 @@ describe('sending the bot to a link', () => {
   });
 
   it("makes the user's own call for the meeting, listed with the bot's progress, and sends the bot", async () => {
+    // A pasted link works whether or not "Google Meet transcripts" is on.
+    (findMeetTranscriptUserIds as jest.Mock).mockResolvedValue(new Set());
     (findLiveMeetBotCarrierForMeeting as jest.Mock).mockResolvedValue(null);
     (createMeetLinkCall as jest.Mock).mockImplementation(async (data) =>
       calendarCall({ id: 'link-call', externalId: 'link-room', createdByUserId: data.userId, startsAt: data.startsAt, endsAt: null }),
@@ -393,7 +410,7 @@ describe("the bot's callbacks", () => {
 });
 
 describe('delivering the transcript', () => {
-  it('goes to the calendar call of everyone who opted in or sent the bot, as each of them', async () => {
+  it('goes to the calendar call of everyone with "Google Meet transcripts" on, as each of them', async () => {
     const bot = carrier('ENDED', { status: 'ended', requestedBy: ['u3'] });
     (findCalendarCopiesOfMeeting as jest.Mock).mockResolvedValue([
       calendarCall({ id: 'a', createdByUserId: 'u1' }),
@@ -407,8 +424,9 @@ describe('delivering the transcript', () => {
 
     await meetBotService.deliverTranscript(bot, entries as never);
 
-    expect((storeMeetTranscriptAsOwner as jest.Mock).mock.calls.map(([call]) => call.id)).toEqual(['a', 'c']);
-    expect((processMeetTranscriptAsOwner as jest.Mock).mock.calls.map(([call]) => call.id)).toEqual(['a', 'c']);
+    // u3 sent the bot but has the setting off now: their calendar call gets nothing.
+    expect((storeMeetTranscriptAsOwner as jest.Mock).mock.calls.map(([call]) => call.id)).toEqual(['a']);
+    expect((processMeetTranscriptAsOwner as jest.Mock).mock.calls.map(([call]) => call.id)).toEqual(['a']);
   });
 
   it('also goes to the call of everyone who sent the bot by link', async () => {

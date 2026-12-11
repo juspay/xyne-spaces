@@ -18,6 +18,18 @@ export function isMeetNotetakerCall(call: NotetakerCarrier | null | undefined): 
   return call?.callOrigin === CallOrigin.MEET_LINK;
 }
 
+/**
+ * The title a notetaker call shows until its AI title arrives: "Google Meet (abc-defg-hij)".
+ * Null for any other call, and for one whose title is set.
+ */
+export function meetNotetakerFallbackTitle(
+  call: (NotetakerCarrier & { title?: string | null; roomLink?: string | null }) | null | undefined,
+): string | null {
+  if (!call || !isMeetNotetakerCall(call) || call.title) return null;
+  const code = /meet\.google\.com\/([a-z]{3}-[a-z]{4}-[a-z]{3})/i.exec(call.roomLink ?? '')?.[1];
+  return code ? `Google Meet (${code})` : 'Google Meet';
+}
+
 function meetBotOf(call: NotetakerCarrier): { status?: string; reason?: string | null } | null {
   const metadata = call.metadata;
   if (!metadata || typeof metadata !== 'object') return null;

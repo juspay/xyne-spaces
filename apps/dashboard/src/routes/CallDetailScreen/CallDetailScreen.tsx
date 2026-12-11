@@ -30,6 +30,7 @@ import { useAskAiTicketContext } from '../../hooks/useAskAiTicketContext';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { cn } from '../../utils/classNames';
+import { meetNotetakerFallbackTitle } from '../../utils/meetNotetaker';
 import Tooltip from '../../components/ui/Tooltip/Tooltip';
 import { hasCallEnded, type Call } from '../CallHistoryScreen/callHistoryItem.utils';
 import { xyneAIActor } from '../../machines/xyneAIMachine';
@@ -508,7 +509,7 @@ export default function CallDetailScreen(): ReactElement {
     );
   }, [location.pathname, location.search, location.state, navigate]);
 
-  const title = call?.title ?? 'Untitled Call';
+  const title = call?.title ?? meetNotetakerFallbackTitle(call) ?? 'Untitled Call';
   const heldOn = formatCallHeldOn(call?.startedAt);
   const callLength = formatCallLength(durationMs);
 

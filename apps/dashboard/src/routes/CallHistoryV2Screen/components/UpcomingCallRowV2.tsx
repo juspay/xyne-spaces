@@ -12,7 +12,12 @@ import { cn } from '../../../utils/classNames';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { buildCallInviteText } from '../../../utils/callControls';
 import { dateToIso } from '../../../utils/dateUtils';
-import { isMeetNotetakerCall, meetNotetakerStatusText } from '../../../utils/meetNotetaker';
+import {
+  isMeetNotetakerCall,
+  meetNotetakerFallbackTitle,
+  meetNotetakerStatusText,
+} from '../../../utils/meetNotetaker';
+import { GoogleMeetTag } from '../../../components/Call/GoogleMeetTag';
 import {
   buildParticipantSummary,
   getParticipantDisplayData,
@@ -107,7 +112,8 @@ export function UpcomingCallRowV2({
     participantDisplayNames,
     otherParticipantCount,
   );
-  const title = call.title || participantSummary;
+  // A notetaker call has no title until its AI title arrives: show "Google Meet (<code>)".
+  const title = call.title || meetNotetakerFallbackTitle(call) || participantSummary;
   const startedAtOrScheduled = call.startsAt || call.startedAt;
   const startTime = startedAtOrScheduled ? format(new Date(startedAtOrScheduled), 'h:mm a') : '';
 
@@ -166,6 +172,7 @@ export function UpcomingCallRowV2({
       <div className='min-w-0 flex-1'>
         <div className='flex items-center gap-2'>
           <p className='truncate text-sm font-semibold tracking-tight text-foreground'>{title}</p>
+          {isNotetaker && <GoogleMeetTag />}
           {isActive && (
             <span className='inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/50 bg-primary/10 py-px pl-1 pr-1.5 text-[10px] font-bold text-status-failure uppercase'>
               <span className='size-1 shrink-0 animate-live-pulse rounded-full bg-status-failure' />
