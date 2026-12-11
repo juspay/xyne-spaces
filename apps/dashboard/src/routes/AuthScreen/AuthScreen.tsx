@@ -418,11 +418,11 @@ const AuthScreen = (): ReactElement | null => {
                     isOrganizationNameTakenError)
                 ) && (
                   <div
-                    className='p-3 sm:p-4 bg-red-50 border border-red-200 rounded-lg max-h-24 overflow-y-auto'
+                    className='p-3 sm:p-4 bg-destructive/10 border border-destructive/30 rounded-lg max-h-24 overflow-y-auto'
                     role='alert'
                     aria-live='assertive'
                   >
-                    <p className='text-sm sm:text-base text-red-600 wrap-break-word'>{error}</p>
+                    <p className='text-sm sm:text-base text-destructive wrap-break-word'>{error}</p>
                   </div>
                 )}
 
@@ -465,14 +465,14 @@ const AuthScreen = (): ReactElement | null => {
               {/* User was removed from all workspaces - cannot create org */}
               {isCreatingOrg && userExistsButRemoved && (
                 <div className='flex flex-col gap-4'>
-                  <div className='p-4 bg-amber-50 border border-amber-200 rounded-lg text-center'>
-                    <h3 className='text-base font-semibold text-amber-800 mb-2'>
+                  <div className='p-4 bg-warning/10 border border-warning/40 rounded-lg text-center'>
+                    <h3 className='text-base font-semibold text-warning mb-2'>
                       No Workspace Access
                     </h3>
-                    <p className='text-sm text-amber-700'>
+                    <p className='text-sm text-warning'>
                       Your account exists but you don&apos;t have access to any workspaces.
                     </p>
-                    <p className='text-sm text-amber-700 mt-2'>
+                    <p className='text-sm text-warning mt-2'>
                       Please check with your <span className='font-medium'>Organization Admin</span>{' '}
                       to get access to a workspace.
                     </p>
@@ -498,11 +498,11 @@ const AuthScreen = (): ReactElement | null => {
 
               {isOrgCreationDisabled && (
                 <div className='flex flex-col gap-4'>
-                  <div className='p-4 bg-amber-50 border border-amber-200 rounded-lg text-center'>
-                    <h3 className='text-base font-semibold text-amber-800 mb-2'>
+                  <div className='p-4 bg-warning/10 border border-warning/40 rounded-lg text-center'>
+                    <h3 className='text-base font-semibold text-warning mb-2'>
                       You don&apos;t have access to Xyne Spaces yet
                     </h3>
-                    <p className='text-sm text-amber-700'>Ask your admin for an invite.</p>
+                    <p className='text-sm text-warning'>Ask your admin for an invite.</p>
                   </div>
 
                   <button
@@ -520,21 +520,21 @@ const AuthScreen = (): ReactElement | null => {
 
               {isCreatingOrg && isOrganizationDomainConflictError && (
                 <div className='flex flex-col gap-4'>
-                  <div className='p-4 bg-amber-50 border border-amber-200 rounded-lg text-center'>
-                    <h3 className='text-base font-semibold text-amber-800 mb-2'>
+                  <div className='p-4 bg-warning/10 border border-warning/40 rounded-lg text-center'>
+                    <h3 className='text-base font-semibold text-warning mb-2'>
                       Organization Already Exists
                     </h3>
-                    <p className='text-sm text-amber-700'>{error}</p>
+                    <p className='text-sm text-warning'>{error}</p>
                   </div>
 
                   {enterpriseJoinRequestMessage ? (
-                    <div className='rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-center text-sm text-emerald-700'>
+                    <div className='rounded-lg border border-status-success/30 bg-status-success/10 p-3 text-center text-sm text-status-success'>
                       {enterpriseJoinRequestMessage}
                     </div>
                   ) : null}
 
                   {enterpriseJoinRequestError ? (
-                    <div className='rounded-lg border border-red-200 bg-red-50 p-3 text-center text-sm text-red-700'>
+                    <div className='rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-center text-sm text-destructive'>
                       {enterpriseJoinRequestError}
                     </div>
                   ) : null}
@@ -582,7 +582,7 @@ const AuthScreen = (): ReactElement | null => {
                       {enterpriseJoinTarget?.orgName ?? 'your organization'}:
                     </p>
                     {createEnterpriseWorkspaceError ? (
-                      <div className='mb-2 rounded-lg border border-red-200 bg-red-50 p-2 text-center text-xs text-red-700'>
+                      <div className='mb-2 rounded-lg border border-destructive/30 bg-destructive/10 p-2 text-center text-xs text-destructive'>
                         {createEnterpriseWorkspaceError}
                       </div>
                     ) : null}
@@ -629,11 +629,11 @@ const AuthScreen = (): ReactElement | null => {
               {/* Public Email Domain Blocked */}
               {isCreatingOrg && isPublicEmailDomainError && (
                 <div className='flex flex-col gap-4'>
-                  <div className='p-4 bg-red-50 border border-red-200 rounded-lg text-center'>
-                    <h3 className='text-base font-semibold text-red-800 mb-2'>
+                  <div className='p-4 bg-destructive/10 border border-destructive/30 rounded-lg text-center'>
+                    <h3 className='text-base font-semibold text-destructive mb-2'>
                       Workspace Unavailable
                     </h3>
-                    <p className='text-sm text-red-700'>{error}</p>
+                    <p className='text-sm text-destructive'>{error}</p>
                   </div>
 
                   <button
@@ -664,8 +664,8 @@ const AuthScreen = (): ReactElement | null => {
 
                   {/* Duplicate Name Error Alert */}
                   {isOrganizationNameTakenError && (
-                    <div className='p-3 bg-amber-50 border border-amber-200 rounded-lg'>
-                      <p className='text-sm text-amber-700'>
+                    <div className='p-3 bg-warning/10 border border-warning/40 rounded-lg'>
+                      <p className='text-sm text-warning'>
                         <span className='font-medium'>Organization name taken.</span> Please choose
                         a different name.
                       </p>
@@ -754,7 +754,10 @@ const AuthScreen = (): ReactElement | null => {
               )}
 
               {/* Login Section */}
-              {!isLoading && !isSelectingWorkspace && !isCreatingOrg && !showCreateOrgForm
+              {!isLoggingInToWorkspace &&
+              !isSelectingWorkspace &&
+              !isCreatingOrg &&
+              !showCreateOrgForm
                 ? !isEnrollmentFlow && (
                     <div className='flex flex-col gap-3 items-center'>
                       {/* Google Sign In Button */}
@@ -827,6 +830,7 @@ const AuthScreen = (): ReactElement | null => {
                                 onChange={e => setFpEmail(e.target.value)}
                                 placeholder='Email address'
                                 required
+                                autoComplete='email'
                                 className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                                 data-track-category='Auth'
                                 data-track-name='ForgotPasswordEmailInput'
@@ -836,7 +840,7 @@ const AuthScreen = (): ReactElement | null => {
                               <button
                                 type='submit'
                                 disabled={fpLoading}
-                                className='w-full py-2.5 bg-black text-white font-medium rounded-lg hover:bg-neutral-800 disabled:opacity-50 text-sm'
+                                className='w-full py-2.5 bg-foreground text-background font-medium rounded-lg hover:bg-foreground/90 disabled:opacity-50 text-sm'
                                 data-track-category='Auth'
                                 data-track-name='SendResetCode'
                               >
@@ -866,6 +870,7 @@ const AuthScreen = (): ReactElement | null => {
                                 maxLength={6}
                                 pattern='[0-9]{6}'
                                 inputMode='numeric'
+                                autoComplete='one-time-code'
                                 required
                                 className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm tracking-widest text-center'
                                 data-track-category='Auth'
@@ -877,6 +882,7 @@ const AuthScreen = (): ReactElement | null => {
                                 onChange={e => setFpNewPassword(e.target.value)}
                                 placeholder='New password (min 8 chars)'
                                 required
+                                autoComplete='new-password'
                                 className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                                 data-track-category='Auth'
                                 data-track-name='ResetNewPasswordInput'
@@ -887,6 +893,7 @@ const AuthScreen = (): ReactElement | null => {
                                 onChange={e => setFpConfirmPassword(e.target.value)}
                                 placeholder='Confirm new password'
                                 required
+                                autoComplete='new-password'
                                 className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                                 data-track-category='Auth'
                                 data-track-name='ResetConfirmPasswordInput'
@@ -895,7 +902,7 @@ const AuthScreen = (): ReactElement | null => {
                               <button
                                 type='submit'
                                 disabled={fpLoading}
-                                className='w-full py-2.5 bg-black text-white font-medium rounded-lg hover:bg-neutral-800 disabled:opacity-50 text-sm'
+                                className='w-full py-2.5 bg-foreground text-background font-medium rounded-lg hover:bg-foreground/90 disabled:opacity-50 text-sm'
                                 data-track-category='Auth'
                                 data-track-name='ResetPassword'
                               >
@@ -947,7 +954,8 @@ const AuthScreen = (): ReactElement | null => {
                             onChange={e => setEmail(e.target.value)}
                             placeholder='Email address'
                             required
-                            autoComplete='off'
+                            name='email'
+                            autoComplete='username'
                             className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                             data-track-category='Auth'
                             data-track-name='EmailInput'
@@ -958,6 +966,8 @@ const AuthScreen = (): ReactElement | null => {
                             onChange={e => setPassword(e.target.value)}
                             placeholder='Password'
                             required
+                            name='password'
+                            autoComplete='current-password'
                             className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                             data-track-category='Auth'
                             data-track-name='PasswordInput'
@@ -977,7 +987,7 @@ const AuthScreen = (): ReactElement | null => {
                           <button
                             type='submit'
                             disabled={isLoading}
-                            className='w-full py-2.5 bg-black text-white font-medium rounded-lg hover:bg-neutral-800 disabled:opacity-50 text-sm'
+                            className='w-full py-2.5 bg-foreground text-background font-medium rounded-lg hover:bg-foreground/90 disabled:opacity-50 text-sm'
                             data-track-category='Auth'
                             data-track-name='EmailSignInSubmit'
                           >
