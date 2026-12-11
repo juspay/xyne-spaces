@@ -266,9 +266,7 @@ jobs:
 
   test:
     name: Automation tests
-    # Runs on every PR; RUN_TEST_CASE is the kill switch.
-    if: vars.RUN_TEST_CASE == 'true'
-    runs-on: ci-cluster-github-runners
+    runs-on: ubuntu-latest
     env:
       TEST_ENV: test
       BROWSER: chromium
