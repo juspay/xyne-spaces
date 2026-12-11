@@ -30,7 +30,7 @@ import { acceptInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx2 } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx3 } from '@/bypassAcl/transactions/invitationService';
 import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
-import { setPasswordHash } from '@/services/orgMemberCredentialService';
+import { getPasswordHash, setPasswordHash } from '@/services/orgMemberCredentialService';
 
 type TxClient = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
 
@@ -68,6 +68,7 @@ export class InvitationService {
   toEnterpriseOrgRole(role: WorkspaceRole): OrgRole {
     if (role === WorkspaceRole.OWNER) return OrgRole.OWNER;
     if (role === WorkspaceRole.ADMIN) return OrgRole.ADMIN;
+    if (role === WorkspaceRole.GUEST) return OrgRole.GUEST;
     return OrgRole.MEMBER;
   }
 
@@ -121,31 +122,29 @@ export class InvitationService {
       }
       orgId = derivedOrgId;
 
-      // Non-org invitees are no longer rejected — the invite waits for admin approval.
-      if (role !== WorkspaceRole.GUEST) {
-        // Looks the invitee up across any org, not just the caller's, so it runs above the caller's own scope.
-        // The query MUST be awaited inside the closure: Prisma promises are lazy, so awaiting
-        // outside would execute the query after withWorkspaceScope has exited — back in the
-        // request context where OrgMembersACL scopes it to the caller's own membership.
-        const inviteeInOrg = await withWorkspaceScope(async () => {
-          return await this.prisma.orgMember.findFirst({
-            where: { email, leftAt: null },
-          });
+      // Non-org invitees are no longer rejected — the invite waits for admin approval. Guests too.
+      // Looks the invitee up across any org, not just the caller's, so it runs above the caller's own scope.
+      // The query MUST be awaited inside the closure: Prisma promises are lazy, so awaiting
+      // outside would execute the query after withWorkspaceScope has exited — back in the
+      // request context where OrgMembersACL scopes it to the caller's own membership.
+      const inviteeInOrg = await withWorkspaceScope(async () => {
+        return await this.prisma.orgMember.findFirst({
+          where: { email, leftAt: null },
         });
+      });
 
-        // orgMember.email is globally unique, so the lookup can hit a member of a
-        // DIFFERENT org — only a same-org member skips the approval queue.
-        isOrgApproved = inviteeInOrg?.orgId === orgId;
+      // orgMember.email is globally unique, so the lookup can hit a member of a
+      // DIFFERENT org — only a same-org member skips the approval queue.
+      isOrgApproved = inviteeInOrg?.orgId === orgId;
 
-        // Org admins/owners bypass the approval queue — the org member is created
-        // directly and the invite email goes out immediately.
-        if (
-          !isOrgApproved &&
-          (inviterOrgMember.role === OrgRole.ADMIN || inviterOrgMember.role === OrgRole.OWNER)
-        ) {
-          isOrgApproved = true;
-          createOrgMemberDirectly = true;
-        }
+      // Org admins/owners bypass the approval queue — the org member is created
+      // directly and the invite email goes out immediately.
+      if (
+        !isOrgApproved &&
+        (inviterOrgMember.role === OrgRole.ADMIN || inviterOrgMember.role === OrgRole.OWNER)
+      ) {
+        isOrgApproved = true;
+        createOrgMemberDirectly = true;
       }
     }
 
@@ -355,9 +354,10 @@ export class InvitationService {
 
   /**
    * Ensure orgMember has a password. If not, generate a temporary one,
-   * hash it, store it, and return the plaintext for the invitation email.
+   * hash it, store it, and return the plaintext for the invitation email;
+   * null when they already have one, which is never overwritten.
    */
-  async generateOrgMemberPassword(email: string): Promise<string> {
+  async generateOrgMemberPassword(email: string): Promise<string | null> {
     return withWorkspaceScope(async () => {
       const orgMember = await this.prisma.orgMember.findUnique({
         where: { email: email.toLowerCase() },
@@ -367,6 +367,8 @@ export class InvitationService {
       if (!orgMember) {
         throw new Error(`orgMember not found for ${email}`);
       }
+
+      if (await getPasswordHash(orgMember.memberId)) return null;
 
       const tempPassword = crypto.randomBytes(12).toString('base64url'); // ~16 chars
       const hashed = await hashPassword(tempPassword);
