@@ -4,7 +4,7 @@ import { db } from '@/database/client';
 import { currentWorkspaceScope } from '@/database/tenant/context';
 import type { Db } from '@/database/db';
 import { hashPassword } from '@/utils/passwordUtils';
-import { setPasswordHash } from '@/services/orgMemberCredentialService';
+import { getPasswordHash, setPasswordHash } from '@/services/orgMemberCredentialService';
 import { inWorkspace } from '../base';
 
 /**
@@ -43,7 +43,7 @@ export function findOrgMemberByEmail(prisma: Db, email: string) {
  * Ensures the org member has a password: generates a temporary one, stores its hash and
  * returns the plaintext for the invitation email. The row is the invitee's, not the caller's.
  */
-export function generateOrgMemberTempPassword(prisma: Db, email: string): Promise<string> {
+export function generateOrgMemberTempPassword(prisma: Db, email: string): Promise<string | null> {
   return inWorkspace(
     ['OrgMember'],
     "invite: sets a temporary password on the invitee's org membership, not the caller's",
@@ -57,6 +57,9 @@ export function generateOrgMemberTempPassword(prisma: Db, email: string): Promis
       if (!orgMember) {
         throw new Error(`orgMember not found for ${email}`);
       }
+
+      // Never overwrite a password the person already has: only someone with none gets a temp one.
+      if (await getPasswordHash(orgMember.memberId)) return null;
 
       const tempPassword = crypto.randomBytes(12).toString('base64url'); // ~16 chars
       const hashed = await hashPassword(tempPassword);

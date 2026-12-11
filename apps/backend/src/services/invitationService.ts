@@ -261,6 +261,7 @@ export class InvitationService {
         entityType: params.entityType,
         channelId: params.channelId,
         isOrgApproved,
+        inviteEmailSentAt: isOrgApproved === false ? null : new Date(),
       },
       include: {
         workspace: {
@@ -292,6 +293,44 @@ export class InvitationService {
   /**
    * Get invitation by ID
    */
+  /**
+   * Pending approvals plus approved invites whose email never went out, for the org, in the caller's
+   * current workspace: plain reads, so InvitationsACL and UsersACL scope both to that workspace.
+   */
+  async listPendingApprovals(orgId: string) {
+    const invitations = await this.prisma.invitation.findMany({
+      where: {
+        orgId,
+        acceptedAt: null,
+        AND: [
+          { OR: [{ expiredAt: null }, { expiredAt: { gt: new Date() } }] },
+          { OR: [{ isOrgApproved: false }, { isOrgApproved: true, inviteEmailSentAt: null }] },
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        invitedBy: true,
+        invitedAt: true,
+        createdAt: true,
+        isOrgApproved: true,
+        inviteEmailSentAt: true,
+        workspace: { select: { name: true } },
+      },
+    });
+
+    const inviterIds = Array.from(new Set(invitations.map(i => i.invitedBy)));
+    const inviters = inviterIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: inviterIds } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+    return { invitations, inviterById: new Map(inviters.map(u => [u.id, u])) };
+  }
+
   async getInvitationById(id: string): Promise<InvitationWithDetails | null> {
     return await this.prisma.invitation.findUnique({
       where: { id },
@@ -348,8 +387,9 @@ export class InvitationService {
   /**
    * Ensure orgMember has a password. If not, generate a temporary one,
    * hash it, store it, and return the plaintext for the invitation email.
+   * Null when the member already has a password (it is never overwritten).
    */
-  async generateOrgMemberPassword(email: string): Promise<string> {
+  async generateOrgMemberPassword(email: string): Promise<string | null> {
     return generateOrgMemberTempPassword(this.prisma, email);
   }
 

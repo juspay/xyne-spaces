@@ -83,7 +83,7 @@ CASE_INSENSITIVE_PATTERN='\.(query|execute|unsafe)\('
 # runInRequestContext opens a per-user ACL context from any request-shaped object, so outside
 # bypassAcl/ only these files may call it: each one passes a real request or an identity resolved
 # through bypassAcl (getUserIdentityData + identityRequest).
-REQUEST_CONTEXT_ALLOWED='apps/backend/src/(middleware/upload|queues/callCalendarPushQueue|services/meetTranscriptService|workflowsV2/agents/callback)\.ts:'
+REQUEST_CONTEXT_ALLOWED='apps/backend/src/(middleware/upload|queues/callCalendarPushQueue|services/fcmService|services/meetTranscriptService|workflowsV2/agents/callback)\.ts:'
 
 violations=0
 

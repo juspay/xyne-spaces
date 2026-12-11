@@ -1,5 +1,5 @@
 import type { DeleteID, InsertValue, Transaction, UpdateValue } from '@rocicorp/zero';
-import { Schema } from '@xyne/shared';
+import { OrgRole, Schema } from '@xyne/shared';
 import { zql } from '../../queries';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
@@ -42,8 +42,7 @@ export class InvitationsACL extends BaseACL<'invitations'> {
       );
     }
 
-    // Verify user has ADMIN or OWNER role (uses ctx.role, no DB query)
-    verifyWorkspaceAdminOrOwnerFromContext(this.ctx, 'invitations');
+    this.verifyWorkspaceOrOrgAdmin();
   }
 
   async canDelete(args: DeleteID<TableSchema<'invitations'>>, tx: Transaction<Schema>): Promise<void> {
@@ -62,7 +61,15 @@ export class InvitationsACL extends BaseACL<'invitations'> {
       );
     }
 
-    // Verify user has ADMIN or OWNER role (uses ctx.role, no DB query)
+    this.verifyWorkspaceOrOrgAdmin();
+  }
+
+  /**
+   * Update and delete: a workspace ADMIN/OWNER, or an org admin (they approve invites into the org,
+   * in whichever workspace they are logged in to). Same rule as the Prisma InvitationsACL.
+   */
+  private verifyWorkspaceOrOrgAdmin(): void {
+    if (this.ctx.orgRole === OrgRole.ADMIN || this.ctx.orgRole === OrgRole.OWNER) return;
     verifyWorkspaceAdminOrOwnerFromContext(this.ctx, 'invitations');
   }
 }

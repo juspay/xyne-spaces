@@ -9,8 +9,9 @@ import { sendLocalIosPush } from './localIosPush';
 import { getNotificationFcmPayloadTruncated } from '@/services/otel';
 import { Prisma } from '@prisma/client';
 import { AuthSessionStatus } from './authSessionService';
-import { getOrgMemberIdForUserQuery } from '@/bypassAcl/notificationServices';
-import { currentWorkspaceId } from '@/database/tenant/context';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
+import { runInRequestContext } from '@/database/tenant/context';
 import { getNotificationPushSessionSource, type PushSessionFallbackReason } from '@/services/otel/notificationMetrics';
 
 type CachedAccessToken = {
@@ -253,14 +254,24 @@ class FcmPushService {
 
   /**
    * Push tokens live on the org-level auth session (one per device sign-in), so every
-   * per-user operation resolves the user's org member first. A plain read (the users ACL)
-   * whenever a workspace is in context; with none, or when that read cannot see the recipient
-   * (a guest sender sees only some users), the cross-workspace lookup.
+   * per-user operation resolves the user's org member first. Read as the user themselves, under
+   * the users table ACL: their workspace comes from the user row, their identity from
+   * getUserIdentityData. Null when the user does not exist, is inactive, or has left the
+   * workspace or org: none of those get pushes.
    */
   private async orgMemberIdOf(userId: string): Promise<string | null> {
-    if (!currentWorkspaceId()) return getOrgMemberIdForUserQuery(userId);
-    const user = await db.user.findUnique({ where: { id: userId }, select: { orgMemberId: true } });
-    return user?.orgMemberId ?? (await getOrgMemberIdForUserQuery(userId));
+    let workspaceId: string;
+    try {
+      workspaceId = await resolveWorkspaceIdFromModel(db, 'user', { id: userId });
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Could not resolve workspaceId')) return null;
+      throw err;
+    }
+    const identity = await getUserIdentityData(userId, workspaceId);
+    if (!identity) return null;
+    const user = await runInRequestContext(identityRequest(identity), async () =>
+      await db.user.findUnique({ where: { id: userId }, select: { orgMemberId: true } }));
+    return user?.orgMemberId ?? null;
   }
 
   async registerToken(userId: string, payload: MobilePushRegistration): Promise<void> {

@@ -1,6 +1,6 @@
 import type { Query } from '@rocicorp/zero';
 import type { Schema, Context } from '../../schema';
-import { WorkspaceRole } from '../../schema';
+import { OrgRole, WorkspaceRole } from '../../schema';
 import { BaseQueryACL } from '../core/base-acl';
 
 export class InvitationsACL extends BaseQueryACL<'invitations'> {
@@ -15,7 +15,12 @@ export class InvitationsACL extends BaseQueryACL<'invitations'> {
       // Admin/Owner see invitations in their workspace
       return query.where('workspaceId', '=', this.ctx.workspaceId);
     }
-    
+
+    // Org admins approve invites into the org, in whichever workspace they are logged in to.
+    if (this.ctx.orgRole === OrgRole.ADMIN || this.ctx.orgRole === OrgRole.OWNER) {
+      return query.where('workspaceId', '=', this.ctx.workspaceId);
+    }
+
     // Non-admin/owner: return empty result
     return query.where('id', '=', '');
   }
