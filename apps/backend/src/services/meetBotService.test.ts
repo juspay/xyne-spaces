@@ -480,4 +480,27 @@ describe('the sweep', () => {
     ]);
     // No call to the bot: the room is already over.
     expect(fetchMock).not.toHaveBeenCalled();
-  });});
+  });
+
+  it('closes a session the bot says ended when its last callback never arrived', async () => {
+    const live = carrier('ACTIVE', { status: 'in_call' });
+    (findOpenMeetBotCarriers as jest.Mock).mockResolvedValue([live]);
+    (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(live);
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ sessionId: 'room-1', status: 'ended' }), { status: 200 }));
+
+    await meetBotService.runOnce(NOW);
+
+    expect(mirrorMeetBotOnLinkCalls).toHaveBeenCalledWith(expect.anything(), { status: 'ended', reason: null });
+  });
+
+  it('leaves a session the bot is still running', async () => {
+    const live = carrier('ACTIVE', { status: 'in_call' });
+    (findOpenMeetBotCarriers as jest.Mock).mockResolvedValue([live]);
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ sessionId: 'room-1', status: 'in_call' }), { status: 200 }));
+
+    await meetBotService.runOnce(NOW);
+
+    expect(mirrorMeetBotOnLinkCalls).not.toHaveBeenCalled();
+    expect(updateMeetBotCarrier).not.toHaveBeenCalled();
+  });
+});

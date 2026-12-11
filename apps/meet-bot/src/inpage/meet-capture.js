@@ -87,12 +87,21 @@
       return cleanName(tile.getAttribute('aria-label')) || cleanName(tile.innerText);
     },
     participantCount: () => participantTiles().size,
-    inCall: () => !!document.querySelector('[aria-label^="Leave call"]'),
+    // The leave button is already there while Meet is still connecting or in the lobby,
+    // so it counts only once no joining message is shown.
+    inCall: () => !!document.querySelector('[aria-label^="Leave call"]') && !hasText(MEET.TEXT.joining),
     nameInput: () => !!document.querySelector('input[aria-label="Your name"]'),
     TEXT: {
       blocked: ["You can't join this video call"],
       denied: ['denied your request to join', 'Someone in the call denied your request'],
       notAdmitted: ['No one responded to your request'],
+      // Shown while Meet is still getting the bot in (the call controls may already show).
+      joining: [
+        'Still trying to get in',
+        'Getting ready',
+        'Asking to be let in',
+        "You'll join the call when someone lets you in",
+      ],
       removed: ["You've been removed from the meeting", 'removed you from the meeting'],
       ended: [
         'You left the meeting',

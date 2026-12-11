@@ -385,6 +385,15 @@ class MeetBotService {
       const meetBot = meetBotOf(carrier);
       if (!meetBot || isTerminal(meetBot.status)) continue;
       const response = await this.botRequest('GET', `/sessions/${encodeURIComponent(carrier.externalId)}`).catch(() => null);
+      if (response?.status === 200) {
+        // The bot finished but its last callback never arrived (the backend was down or
+        // restarting): take its word for how it ended.
+        const reported = ((await response.json().catch(() => null)) as { status?: unknown } | null)?.status;
+        if (reported !== 'ended' && reported !== 'failed') continue;
+        logger.warn('[MEET-BOT] session_finished_unreported', { callId: carrier.externalId, status: reported });
+        await this.finish(carrier, reported, reported === 'failed' ? 'bot_lost' : null);
+        continue;
+      }
       // Bot unreachable: leave it be, a later pass will know more.
       if (response?.status !== 404) continue;
       logger.warn('[MEET-BOT] session_lost', { callId: carrier.externalId, status: meetBot.status });

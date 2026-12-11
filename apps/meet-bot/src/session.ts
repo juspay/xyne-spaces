@@ -132,10 +132,10 @@ export class MeetSession {
         await page.goto(meetingUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
       }
 
-      if ((await joinMeeting(page)) === "asked") {
-        await this.setStatus("waiting_room");
-        await waitUntilInCall(page, this.config.waitingRoomTimeoutMs, () => this.cancelled);
-      }
+      if ((await joinMeeting(page)) === "asked") await this.setStatus("waiting_room");
+      // Even after "Join now" Meet can still be connecting ("Still trying to get in…", with
+      // its media dialog on top): wait until really in, dismissing dialogs meanwhile.
+      await waitUntilInCall(page, this.config.waitingRoomTimeoutMs, () => this.cancelled);
       this.throwIfCancelled();
 
       // The backend makes the LiveKit room's participants only now, so a bot stuck in
