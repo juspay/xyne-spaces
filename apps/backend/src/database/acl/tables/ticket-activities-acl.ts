@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { accessibleTicketWhere, guestTicketWhere, isGuestContext } from './channel-access-helper'
 
 export class TicketActivitiesACL extends BaseQueryACL<
   Prisma.TicketActivityWhereInput,
@@ -12,10 +12,10 @@ export class TicketActivitiesACL extends BaseQueryACL<
 
   async getWhereClause(): Promise<Prisma.TicketActivityWhereInput> {
     if (isGuestContext(this.ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       return {
-        ticketId: { in: ticketIds },
+        ticket: guestTicket,
       }
     }
 
@@ -27,11 +27,11 @@ export class TicketActivitiesACL extends BaseQueryACL<
   /** Mirrors the read clause: a no-op update returns the row, so a wider mutate scope leaks it. */
   async getMutateWhere(): Promise<Prisma.TicketActivityWhereInput> {
     if (isGuestContext(this.ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       return {
         workspaceId: this.ctx.workspaceId,
-        ticketId: { in: ticketIds },
+        ticket: guestTicket,
       }
     }
 

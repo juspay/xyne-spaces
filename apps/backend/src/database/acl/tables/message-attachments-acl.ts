@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { getAccessibleConversationIds, isGuestContext } from './channel-access-helper'
+import { getGuestAccessibleChannelIds, isGuestContext } from './channel-access-helper'
 
 export class MessageAttachmentsACL extends BaseQueryACL<
   Prisma.MessageAttachmentWhereInput,
@@ -12,11 +12,11 @@ export class MessageAttachmentsACL extends BaseQueryACL<
 
   async getWhereClause(): Promise<Prisma.MessageAttachmentWhereInput> {
     if (isGuestContext(this.ctx)) {
-      const conversationIds = await getAccessibleConversationIds(this.prisma, this.ctx.userId, this.ctx)
+      const channelIds = await getGuestAccessibleChannelIds(this.prisma, this.ctx.workspaceId, this.ctx.userId)
 
       return {
         workspaceId: this.ctx.workspaceId ?? '',
-        conversationId: { in: conversationIds },
+        conversation: { channelId: { in: channelIds } },
       }
     }
 

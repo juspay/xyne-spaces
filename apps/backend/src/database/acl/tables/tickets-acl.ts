@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { accessibleTicketWhere, guestTicketWhere, isGuestContext } from './channel-access-helper'
 
 /**
  * Reads and writes both use `accessibleTicketWhere`; `workspaceId` alone let any member read
@@ -17,11 +17,11 @@ export class TicketsACL extends BaseQueryACL<
   async getWhereClause(): Promise<Prisma.TicketWhereInput> {
     const ctx = this.ctx
     if (isGuestContext(ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       return {
         workspaceId: this.ctx.workspaceId ?? '',
-        id: { in: ticketIds },
+        ...guestTicket,
       }
     }
 
@@ -31,11 +31,11 @@ export class TicketsACL extends BaseQueryACL<
   async getMutateWhere(): Promise<Prisma.TicketWhereInput> {
     const ctx = this.ctx
     if (isGuestContext(ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       return {
         workspaceId: this.ctx.workspaceId,
-        id: { in: ticketIds },
+        ...guestTicket,
       }
     }
 

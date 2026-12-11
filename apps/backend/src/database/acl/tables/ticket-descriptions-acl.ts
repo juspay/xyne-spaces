@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { accessibleTicketWhere, guestTicketWhere, isGuestContext } from './channel-access-helper'
 
 
 export class TicketDescriptionsACL extends BaseQueryACL<
@@ -14,11 +14,11 @@ export class TicketDescriptionsACL extends BaseQueryACL<
   async getWhereClause(): Promise<Prisma.TicketDescriptionWhereInput> {
     const ctx = this.ctx
     if (isGuestContext(ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       return {
         workspaceId: this.ctx.workspaceId ?? '',
-        ticketId: { in: ticketIds },
+        ticket: guestTicket,
       }
     }
 
@@ -28,11 +28,11 @@ export class TicketDescriptionsACL extends BaseQueryACL<
   async getMutateWhere(): Promise<Prisma.TicketDescriptionWhereInput> {
     const ctx = this.ctx
     if (isGuestContext(ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       return {
         workspaceId: this.ctx.workspaceId,
-        ticketId: { in: ticketIds },
+        ticket: guestTicket,
       }
     }
 
@@ -50,7 +50,8 @@ export class TicketDescriptionsACL extends BaseQueryACL<
     if (ticket !== null) return true
 
     if (!isGuestContext(this.ctx)) return false
-    const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
-    return ticketIds.includes(data.ticketId)
+    const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
+    const allowed = await this.prisma.ticket.findFirst({ where: { id: data.ticketId, ...guestTicket }, select: { id: true } })
+    return allowed !== null
   }
 }

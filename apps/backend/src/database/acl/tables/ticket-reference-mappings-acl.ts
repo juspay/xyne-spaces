@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { accessibleTicketWhere, guestTicketWhere, isGuestContext } from './channel-access-helper'
 
 export class TicketReferenceMappingsACL extends BaseQueryACL<
   Prisma.TicketReferenceMappingWhereInput,
@@ -13,12 +13,12 @@ export class TicketReferenceMappingsACL extends BaseQueryACL<
   async getWhereClause(): Promise<Prisma.TicketReferenceMappingWhereInput> {
     const ctx = this.ctx
     if (isGuestContext(ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       return {
         OR: [
-          { sourceTicketId: { in: ticketIds } },
-          { targetTicketId: { in: ticketIds } },
+          { sourceTicket: guestTicket },
+          { targetTicket: guestTicket },
         ],
       }
     }

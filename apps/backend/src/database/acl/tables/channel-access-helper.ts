@@ -136,45 +136,22 @@ export async function getAccessibleChannelIds(
   ])
 }
 
-export async function getAccessibleConversationIds(
+/**
+ * The tickets a guest can reach: those in one of the guest's channels, as the Zero guest ACL does. A
+ * filter, not an id list: a big support channel holds more ticket ids than Postgres allows bind
+ * variables (32767) in one statement.
+ */
+export async function guestTicketWhere(
   prisma: PrismaClient,
-  userId: string,
-  ctx?: Pick<ACLContext, 'role' | 'workspaceId'>
-): Promise<string[]> {
-  const accessibleChannelIds = await getAccessibleChannelIds(prisma, userId, ctx)
-  if (!accessibleChannelIds.length) {
-    return []
-  }
-
-  const conversations = await prisma.conversation.findMany({
-    where: { channelId: { in: accessibleChannelIds } },
-    select: { conversationId: true },
-  })
-
-  return conversations.map((entry) => entry.conversationId)
-}
-
-export async function getAccessibleTicketIds(
-  prisma: PrismaClient,
-  userId: string,
-  ctx?: Pick<ACLContext, 'role' | 'workspaceId'>
-): Promise<string[]> {
-  const accessibleConversationIds = await getAccessibleConversationIds(prisma, userId, ctx)
-  if (!accessibleConversationIds.length) {
-    return []
-  }
-
-  const tickets = await prisma.ticket.findMany({
-    where: { conversationId: { in: accessibleConversationIds } },
-    select: { id: true },
-  })
-
-  return tickets.map((entry) => entry.id)
+  ctx: Pick<ACLContext, 'userId'> & { workspaceId: string }
+): Promise<Prisma.TicketWhereInput> {
+  const channelIds = await getGuestAccessibleChannelIds(prisma, ctx.workspaceId, ctx.userId)
+  return { channelId: { in: channelIds } }
 }
 
 /**
  * Read predicate for every ticket-shaped table: same workspace, and the ticket's channel is
- * PUBLIC or the caller participates. Guests use `getAccessibleTicketIds` instead.
+ * PUBLIC or the caller participates. Guests use `guestTicketWhere` instead.
  *
  * Keep identical to TicketsACL.canSelect in packages/shared/src/zero/acl/tables/tickets-acl.ts,
  * which is what the UI reads through — the two share no code and nothing catches drift.
@@ -193,42 +170,6 @@ export async function accessibleTicketWhere(
       ],
     },
   }
-}
-
-export async function getAccessibleWorkflowIds(
-  prisma: PrismaClient,
-  userId: string,
-  ctx?: Pick<ACLContext, 'role' | 'workspaceId'>
-): Promise<string[]> {
-  const accessibleTicketIds = await getAccessibleTicketIds(prisma, userId, ctx)
-  if (!accessibleTicketIds.length) {
-    return []
-  }
-
-  const workflows = await prisma.workflow.findMany({
-    where: { ticketId: { in: accessibleTicketIds } },
-    select: { id: true },
-  })
-
-  return workflows.map((entry) => entry.id)
-}
-
-export async function getAccessibleWorkflowExecutionIds(
-  prisma: PrismaClient,
-  userId: string,
-  ctx?: Pick<ACLContext, 'role' | 'workspaceId'>
-): Promise<string[]> {
-  const accessibleWorkflowIds = await getAccessibleWorkflowIds(prisma, userId, ctx)
-  if (!accessibleWorkflowIds.length) {
-    return []
-  }
-
-  const executions = await prisma.workflowExecution.findMany({
-    where: { workflowId: { in: accessibleWorkflowIds } },
-    select: { id: true },
-  })
-
-  return executions.map((entry) => entry.id)
 }
 
 export async function getGuestVisibleUserIds(
