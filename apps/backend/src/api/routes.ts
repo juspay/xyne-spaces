@@ -635,6 +635,8 @@ import {
   ticketUpdate,
   transitConfig,
   transitRegister,
+  transitRegisterResend,
+  transitRegisterVerify,
   transitServerKeys,
   translateTranscript,
   sealedTranscript,
@@ -1818,6 +1820,8 @@ export const routes = implement(api, {
     config: transitConfig,
     serverKeys: transitServerKeys,
     register: transitRegister,
+    registerVerify: transitRegisterVerify,
+    registerResend: transitRegisterResend,
   },
   encryptionManifest: {
     get: encryptionManifest,

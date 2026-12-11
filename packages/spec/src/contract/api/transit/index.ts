@@ -10,10 +10,12 @@ const serverKeys = z
   .object({
     current: z.number(),
     keys: z.array(z.object({ version: z.number(), publicKey: z.string() }).loose()),
+    /** Sealed into the proof of possession, so the proof's age is read off the server's clock. */
+    popNonce: z.string().optional(),
   })
   .loose();
 
-/** `/transit`: the encryption service's client config and public keys, and key registration. Key order is the mount order. */
+/** `/transit`: the encryption service's client config and public keys, and key registration (with its emailed code). Key order is the mount order. */
 export const transit = route('/transit', {
   /** The client encryption config, and the storage file chunk size (0 when storage encryption is off). */
   config: {
@@ -28,21 +30,36 @@ export const transit = route('/transit', {
       })
       .loose(),
   },
-  /** For a client that meets a key id it has not derived yet (a server key added by rotation). */
+  /** Before registering (with the proof's nonce), and for a key id the client has not derived yet. */
   serverKeys: {
     method: 'GET',
     path: '/server-keys',
     response: serverKeys,
   },
   /**
-   * The client's P-256 public key (base64 uncompressed point), kept by the encryption service
-   * under the login's session id; every transit key for the session is derived from it. Answers
-   * the server keys. Rate limited per session (30 a minute).
+   * The client's P-256 public key (base64 uncompressed point) with its proof of possession. Bound
+   * to the login's session when the proof holds and it is already the session's key (or the device
+   * is mobile): answers the server keys. Otherwise 403 with a challenge: a code is emailed and the
+   * client continues with /register/verify. Rate limited per session (30 a minute).
    */
   register: {
     method: 'POST',
     path: '/register',
-    body: z.object({ publicKey: z.unknown().optional() }),
+    body: z.object({ publicKey: z.unknown().optional(), pop: z.unknown().optional() }),
     response: serverKeys,
+  },
+  /** The emailed code, sealed by the client with the key being verified; binds it and answers the server keys. */
+  registerVerify: {
+    method: 'POST',
+    path: '/register/verify',
+    body: z.object({ challengeId: z.unknown().optional(), sealedCode: z.unknown().optional() }),
+    response: serverKeys,
+  },
+  /** A new code for a pending challenge, which it replaces: the client continues with the returned id. */
+  registerResend: {
+    method: 'POST',
+    path: '/register/resend',
+    body: z.object({ challengeId: z.unknown().optional() }),
+    response: z.object({ challengeId: z.string(), expiresAt: z.number() }),
   },
 });

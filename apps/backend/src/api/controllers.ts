@@ -112,7 +112,7 @@ export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
 export { zohoUploadController } from '@/controllers/zohoUploadController';
 export { backfillProvisionWorkspaces, encryptionManifest } from '@/api/sealing/sealing.controller';
 export { listMerchants } from '@/api/merchants/merchants.controller';
-export { transitConfig, transitRegister, transitServerKeys } from '@/api/transit/transit.controller';
+export { transitConfig, transitRegister, transitRegisterResend, transitRegisterVerify, transitServerKeys } from '@/api/transit/transit.controller';
 export { draftAttachmentController } from '@/controllers/draftAttachmentController';
 export { AuditLogController } from '@/controllers/auditLogController';
 export { BoardConfigCopyController } from '@/controllers/boardConfigCopyController';

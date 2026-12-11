@@ -115,6 +115,18 @@ export async function deriveTransitKey(
   return deriveFromShared(pair, serverPublicKey, new TextEncoder().encode(DERIVE_INFO));
 }
 
+/**
+ * A key for one purpose other than data transit, named by `info` (`transit-pop/v1`,
+ * `transit-otp/v1`): the same ECDH secret and salt as the transit key, never the data key.
+ */
+export async function deriveLabeledKey(
+  pair: TransitKeyPair,
+  serverPublicKey: string,
+  info: string,
+): Promise<TransitAesKey> {
+  return deriveFromShared(pair, serverPublicKey, new TextEncoder().encode(info));
+}
+
 async function deriveFromShared(
   pair: TransitKeyPair,
   serverPublicKey: string,
