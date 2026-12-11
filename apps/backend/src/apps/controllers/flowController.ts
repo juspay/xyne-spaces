@@ -11,6 +11,7 @@ import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
 import { incomingWebhookController } from './incomingWebhookController';
 import { findAgentInstall } from '@/claw/agentApps';
 import { postAgentFlowAction } from '@/claw/events';
+import { clawUserTokenHeader } from '@/services/clawUserToken';
 import {
   validateActionRequest,
   validateFlowDefinition,
@@ -186,7 +187,8 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     let appResponse: globalThis.Response;
     if (agent) {
       logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });
-      appResponse = await postAgentFlowAction(agent, userId!, body);
+      // The clicking user's Claw user token: an approved write then runs as them, as their runs' calls do.
+      appResponse = await postAgentFlowAction(agent, userId!, body, clawUserTokenHeader(input.user));
     } else {
       // 4. Look up the installed app to get its webhook/action URL. Multiple InstalledApps
       // rows can exist for the same appId (one per workspace) and only some carry a

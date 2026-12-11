@@ -4304,11 +4304,12 @@ const spacesCreateCanvas: ToolDef = {
       await clawAuthCanvas("edit", { canvasId: data.id, userId: ctx.userId, markdown });
 
       const citations: Citation[] = [];
-      pushCanvasCitation(citations, data.viewAccessId, 1, data.title);
+      // The title as sent: the answer's is sealed for the data plane, which an approval (claw-auth) can't open.
+      pushCanvasCitation(citations, data.viewAccessId, 1, title);
       return okCited(
         prefixChunk(1, "Canvas created successfully!", [
           ``,
-          `Title: ${data.title}`,
+          `Title: ${title}`,
           ...(channelId && sdlcFolderId ? [`Filed in the hub folder the user is working in.`] : []),
           `URL: ${data.url}`,
           `Visibility: ${data.visibility}`,

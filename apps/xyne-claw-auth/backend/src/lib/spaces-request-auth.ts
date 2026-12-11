@@ -132,12 +132,15 @@ function clawUserClaims(token: unknown): z.infer<typeof ClawUserClaims> | undefi
 /**
  * The Claw user token Spaces sent with a run it starts for its signed-in user, taken off the
  * request. Kept only when requireAuth verified the user through Spaces (a session or a delegation:
- * the only branches that set `x-spaces-user-id`) and the token is that user's.
+ * the only branches that set `x-spaces-user-id`) and the token is that user's. An agent card's
+ * click names its verified user (the event token) as `spacesUserId`.
  */
-export function clawUserTokenFromRequest(req: { headers: IncomingHttpHeaders }): string | undefined {
+export function clawUserTokenFromRequest(
+  req: { headers: IncomingHttpHeaders },
+  spacesUserId: unknown = req.headers["x-spaces-user-id"],
+): string | undefined {
   const token = req.headers[CLAW_USER_TOKEN_HEADER];
   delete req.headers[CLAW_USER_TOKEN_HEADER];
-  const spacesUserId = req.headers["x-spaces-user-id"];
   return typeof spacesUserId === "string" && clawUserClaims(token)?.sub === spacesUserId ? (token as string) : undefined;
 }
 
