@@ -55,7 +55,8 @@ const tabsListVariants = cva(
   {
     variants: {
       variant: {
-        default: "gap-0.5 bg-transparent",
+        // No track, so no corners: a rounded list would clip an overflowing tab to a curve.
+        default: "gap-0.5 rounded-none bg-transparent",
         enclosed: "bg-muted p-[3px]",
         line: "gap-1 bg-transparent",
       },

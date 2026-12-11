@@ -259,6 +259,23 @@ describe("Tabs (shadcn base-nova)", () => {
     expect(html).not.toMatch(/\brounded-lg\b/)
   })
 
+  it("keeps corners off the default list, so overflowing tabs clip straight", () => {
+    const html = renderToStaticMarkup(
+      <Tabs defaultValue="a">
+        <TabsList>
+          <TabsTrigger value="a">A</TabsTrigger>
+        </TabsList>
+        <TabsList variant="enclosed">
+          <TabsTrigger value="a">A</TabsTrigger>
+        </TabsList>
+      </Tabs>,
+    )
+    const [defaultList, enclosedList] = [...html.matchAll(/data-slot="tabs-list"[^>]*class="([^"]*)"|class="([^"]*)"[^>]*data-slot="tabs-list"/g)].map(m => m[1] ?? m[2] ?? "")
+    expect(defaultList).toMatch(/\brounded-none\b/)
+    expect(defaultList).not.toMatch(/\brounded-lg\b/)
+    expect(enclosedList).toMatch(/\brounded-lg\b/)
+  })
+
   it("lets a host class on a tab override the size", () => {
     const html = renderToStaticMarkup(
       <Tabs defaultValue="a">
