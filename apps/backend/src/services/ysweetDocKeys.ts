@@ -1,4 +1,4 @@
-import { listCanvasDocIds, resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
+import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider, type YSweetDocKey } from '@/services/encryption';
 import { redisService } from '@/services/redisService';
@@ -114,32 +114,3 @@ export async function createYSweetDocKey(docId: string, knownWorkspaceId?: strin
   }
 }
 
-/**
- * One page of the store key backfill: each canvas doc (its id, and the legacy view/edit ids) that
- * has an object but no Enc record gets one, from the object's key, or a new key for a plain object.
- * It only adds: Enc keeps a key it already has. A dry run records nothing.
- */
-export async function backfillYSweetDocKeys(opts: { dryRun: boolean; cursor: string | null; limit: number }) {
-  if (!config.enc.enableStorageEncryption) throw new Error('ENABLE_STORAGE_ENCRYPTION is off: y-sweet docs have no store keys');
-  const canvases = await listCanvasDocIds(opts.cursor, opts.limit);
-  const result = { docs: 0, alreadyRecorded: 0, fromObject: 0, newForPlain: 0, noObject: 0, failed: [] as { docId: string; error: string }[] };
-  const one = async (workspaceId: string, docId: string) => {
-    result.docs++;
-    try {
-      if (await sealRecorded(workspaceId, docId)) return void result.alreadyRecorded++;
-      const object = await headDocObject(docId);
-      if (!object) return void result.noObject++;
-      if (!opts.dryRun) await sealFromObject(workspaceId, docId, object);
-      if (object.keySha256 || object.metadata?.['enc-wdek']) result.fromObject++;
-      else result.newForPlain++;
-    } catch (error) {
-      // Enc's reason (e.g. "wrappedKey does not match keySha256") is in the body, not the message.
-      const body = (error as { body?: unknown }).body;
-      const message = error instanceof Error ? error.message : String(error);
-      result.failed.push({ docId, error: body === undefined ? message : `${message}: ${JSON.stringify(body)}` });
-    }
-  };
-  const jobs = canvases.flatMap(c => [...new Set([c.id, c.viewAccessId, c.editAccessId])].filter((id): id is string => !!id).map(id => () => one(c.workspaceId, id)));
-  for (let i = 0; i < jobs.length; i += 10) await Promise.all(jobs.slice(i, i + 10).map(job => job()));
-  return { ...result, nextCursor: canvases.at(-1)?.id ?? null, done: canvases.length < opts.limit };
-}

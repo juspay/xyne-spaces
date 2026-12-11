@@ -1,4 +1,3 @@
-import { Request, Response } from 'express';
 import { logger } from '@/utils/logger';
 import { config as appConfig } from '@/config/env';
 
@@ -34,13 +33,14 @@ export async function fetchVespaSchema(schemaName: string): Promise<{ ok: boolea
   }
 }
 
-/** For the SDK dispatcher (api/sdk/direct.ts); the product route is typed (vespaSchema). */
-export const schemaHandler = async (req: Request, res: Response): Promise<void> => {
-  const schemaName = req.query['schema'] as string;
-  const result = await fetchVespaSchema(schemaName);
-  if (result.ok) {
-    res.type('text/plain').send(result.text);
-    return;
-  }
-  res.status(result.status).send(result.text);
-};
+// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+// /** For the SDK dispatcher (api/sdk/direct.ts); the product route is typed (vespaSchema). */
+// export const schemaHandler = async (req: Request, res: Response): Promise<void> => {
+//   const schemaName = req.query['schema'] as string;
+//   const result = await fetchVespaSchema(schemaName);
+//   if (result.ok) {
+//     res.type('text/plain').send(result.text);
+//     return;
+//   }
+//   res.status(result.status).send(result.text);
+// };

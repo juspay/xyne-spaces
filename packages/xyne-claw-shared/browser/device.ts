@@ -24,9 +24,10 @@
  * Approving needs `navigator.credentials` (a page); signing works anywhere, a worker too.
  */
 import { z } from "zod";
+import { canonicalJson } from "../src/mcp/canonical-json";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 
-export { HttpError };
+export { HttpError, canonicalJson };
 
 /** Approve again when less than this is left, so a run never starts on a key about to lapse. */
 const RENEW_BEFORE_SECONDS = 60 * 60;
@@ -34,7 +35,9 @@ const SIGNATURE_SECONDS = 120;
 /** How often ensureDevice asks whether this browser's device is still approved (revoked elsewhere, logout). */
 const RECHECK_MS = 10 * 60 * 1000;
 
-type DeviceOp = "challenge" | "register" | "approve" | "list" | "revoke" | "delegate";
+type DeviceOp =
+  | "challenge" | "register" | "approve" | "list" | "revoke" | "delegate"
+  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
 type User = { name: string; displayName?: string };
@@ -56,6 +59,22 @@ export const DeviceList = z.object({
   delegations: z.array(z.object({ id: z.string(), agent: z.string(), job: z.string(), label: z.string(), createdAt: z.number() })),
 });
 export type DeviceList = z.infer<typeof DeviceList>;
+/**
+ * What a connection delegation lets run without this browser: WhatsApp writes, the Gmail inbox
+ * worker, artifact-app connectors, or others in the org approving the owner's automation writes.
+ */
+export type ConnectionFeature = "whatsapp" | "gmail-inbox" | "app-connectors" | "automation-approve";
+const ConnectionDelegation = z.object({
+  server: z.string(),
+  feature: z.string(),
+  createdAt: z.number().optional(),
+  until: z.number().optional(),
+});
+export type ConnectionDelegation = z.infer<typeof ConnectionDelegation>;
+/** The data plane's list, as an array or `{ delegations }`. */
+const ConnectionDelegationList = z
+  .union([z.array(ConnectionDelegation), z.object({ delegations: z.array(ConnectionDelegation) })])
+  .transform((v) => (Array.isArray(v) ? v : v.delegations));
 /** A scheduled job to approve: its agent, id, and the exact task and context it will run with. */
 export type ScheduledJob = { agentId: string; jobId: string; task: string; context?: string; label?: string };
 
@@ -234,6 +253,45 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
 }
 
 /**
+ * The admin's passkey approving one admin action on one target (Touch ID every time; the device
+ * key is not used), for the `x-claw-admin-passkey` header: base64url JSON { challenge, assertion }.
+ * The admin route sends it to the data plane, which checks it and uses it once. Call from a click.
+ */
+async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, action: string, target: string): Promise<string> {
+  if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
+  const ask = () => api("challenge", { purpose: "admin", action, target }, Challenge);
+  try {
+    let c: z.output<typeof Challenge>;
+    try {
+      c = await ask();
+    } catch (err) {
+      if (!(err instanceof HttpError && err.reason === "no-passkey")) throw err;
+      await registerPasskey(api, user, vouch);
+      c = await ask();
+    }
+    const cred = (await navigator.credentials.get({
+      publicKey: {
+        challenge: unb64url(c.challenge),
+        rpId: location.hostname,
+        allowCredentials: c.credentialIds.map((id) => ({ type: "public-key" as const, id: unb64url(id) })),
+        userVerification: "required",
+        timeout: 120_000,
+      },
+    })) as PublicKeyCredential | null;
+    if (!cred) throw new HttpError(400, "passkey-cancelled");
+    const r = cred.response as AuthenticatorAssertionResponse;
+    const proof = {
+      challenge: c.challenge,
+      assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
+    };
+    return b64url(enc.encode(JSON.stringify(proof)));
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "NotAllowedError") throw new HttpError(400, "passkey-cancelled");
+    throw err;
+  }
+}
+
+/**
  * claw-auth's /devices at `baseUrl` (or a proxy of it); `vouch` asks Spaces for a first passkey.
  * `ensure` approves this browser (rejects when it can't); `list`, `revoke` and `delegate` back
  * Settings → Devices.
@@ -244,6 +302,8 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
   return {
     ensure,
     list: () => api("list", {}, DeviceList),
+    /** The `x-claw-admin-passkey` header value for one admin action on one target. */
+    adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
     revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
       await api("revoke", target, z.unknown());
     },
@@ -256,6 +316,19 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     delegate: async (user: User, job: ScheduledJob) => {
       await ensure(user);
       await api("delegate", { deviceSignature: await delegationSignature(job) }, z.unknown());
+    },
+    /**
+     * Let `feature` use the user's `server` connection without this browser (WhatsApp, the
+     * Gmail inbox, apps, others approving automation writes), until revoked or `until`.
+     */
+    delegateConnection: async (user: User, grant: { server: string; feature: ConnectionFeature; until?: number }) => {
+      await ensure(user);
+      await api("delegate-connection", { deviceSignature: await connectionDelegationSignature(grant) }, z.unknown());
+    },
+    connectionDelegations: () => api("connection-delegations", {}, ConnectionDelegationList),
+    /** Removing a grant needs no signature. */
+    revokeConnectionDelegation: async (grant: { server: string; feature: ConnectionFeature }) => {
+      await api("revoke-connection-delegation", grant, z.unknown());
     },
   };
 }
@@ -279,8 +352,11 @@ export async function runSignatureHeaders(conversationId: string, transitKey?: s
   return { "x-claw-device-signature": await runSignature(conversationId, transitKey) };
 }
 
-/** SHA-256 of `text`, lowercase hex. */
-async function sha256Hex(text: string): Promise<string> {
+/**
+ * SHA-256 of `text`, lowercase hex (WebCrypto, so it works in a page and a worker). Same digest as
+ * xyne-claw-shared/mcp/canonical-json's `sha256Hex`.
+ */
+export async function sha256Hex(text: string): Promise<string> {
   const h = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text)));
   return Array.from(h, (b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -302,5 +378,59 @@ export async function delegationSignature(job: ScheduledJob): Promise<string> {
     task: await sha256Hex(job.task),
     ...(job.context !== undefined ? { context: await sha256Hex(job.context) } : {}),
     ...(job.label ? { label: job.label } : {}),
+  });
+}
+/** SHA-256 hex of a write's canonical arguments (`canonicalJson`): the `args` a tool signature names. */
+export async function argsHash(params: unknown): Promise<string> {
+  return sha256Hex(canonicalJson(params ?? {}));
+}
+
+/** A write to approve: the tool call as the pending action names it. */
+export type ToolCall = {
+  server: string;
+  tool: string;
+  params: unknown;
+  conversation?: string | undefined;
+  agent?: string | undefined;
+  subagent?: string | undefined;
+};
+
+/**
+ * A signature that approves one write: exactly this tool with these arguments (their canonical
+ * SHA-256), in `conversation`, for `agent` / `subagent` when the pending action names them. The
+ * data plane runs it once; claw-auth can't change the call.
+ */
+export async function toolSignature(call: ToolCall): Promise<string> {
+  return deviceSignature({
+    op: "tool",
+    server: call.server,
+    tool: call.tool,
+    args: await argsHash(call.params),
+    ...(call.conversation ? { conversation: call.conversation } : {}),
+    ...(call.agent ? { agent: call.agent } : {}),
+    ...(call.subagent ? { subagent: call.subagent } : {}),
+  });
+}
+
+/** Whose connection: the user's own, an agent's or subagent's instance, or the org's. */
+export type ConnectionOwner = "user" | "org" | `agent:${string}:${string}` | `subagent:${string}:${string}`;
+
+/** A signature that lets the data plane open `server` (owned by `owner`) once to list its tools or check its health. */
+export async function connectionSignature(c: { server: string; owner: ConnectionOwner; action: "list" | "health" }): Promise<string> {
+  return deviceSignature({ op: "connection", server: c.server, owner: c.owner, action: c.action });
+}
+
+/** The header that carries a connection signature (`x-claw-device-signature`). */
+export async function connectionSignatureHeaders(c: Parameters<typeof connectionSignature>[0]): Promise<Record<string, string>> {
+  return { "x-claw-device-signature": await connectionSignature(c) };
+}
+
+/** A signed connection delegation: `feature` may use the user's `server` connection without a browser. */
+export async function connectionDelegationSignature(grant: { server: string; feature: ConnectionFeature; until?: number }): Promise<string> {
+  return deviceSignature({
+    op: "delegate-connection",
+    server: grant.server,
+    feature: grant.feature,
+    ...(grant.until !== undefined ? { until: grant.until } : {}),
   });
 }

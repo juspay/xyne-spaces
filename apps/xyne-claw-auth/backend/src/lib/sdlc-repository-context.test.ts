@@ -51,7 +51,7 @@ vi.mock("../surfaces/spaces/user-auth.js", () => ({
   }),
 }));
 
-vi.mock("../mcp/servers/xyne-spaces-client.js", () => ({
+vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({
   spacesFetch: vi.fn(async (path: string, _opts: unknown, auth: unknown) => {
     probes.fetchCalls.push({ path, auth });
     if (state.response instanceof Error) throw state.response;

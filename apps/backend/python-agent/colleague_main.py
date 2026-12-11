@@ -63,7 +63,8 @@ async def entrypoint(ctx: JobContext) -> None:
         return
     await ctx.connect(encryption=call.encryption_options(), auto_subscribe=AutoSubscribe.SUBSCRIBE_NONE)
     session = ColleagueSession(ctx, ctx.proc.userdata["vad"], os.getenv("MING_URL", ""), os.getenv("MING_MODEL", "Ming-3.0-audio-flash-NVFP4"),
-                               os.getenv("MING_VOICE") or None, _memory())
+                               os.getenv("MING_VOICE") or None, _memory(),
+                               os.getenv("MING_API_KEY") or os.getenv("LITELLM_API_KEY") or None)
     await session.start()
 
 

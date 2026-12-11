@@ -8,7 +8,6 @@ export const PATH_TO_RESOURCE: Record<string, string> = {
   '/analytics': 'ANALYTICS',
   '/dashboards': 'ANALYTICS',
   '/listProjects': 'LISTPROJECTS',
-  '/migration/confluence': 'CONFLUENCE-MIGRATION',
   '/forms': 'FORMS',
   '/projects': 'TICKETS',
   '/tag-review': 'WORKSPACE',

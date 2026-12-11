@@ -30,16 +30,6 @@ interface WorkspacesResponse {
   workspaces: WorkspaceItem[];
 }
 
-interface WorkspaceCountItem {
-  workspaceId: string;
-  userId: string;
-  count: number;
-}
-
-interface WorkspaceCountsResponse {
-  counts: WorkspaceCountItem[];
-}
-
 interface CreateWorkspaceResponse {
   workspace: { id: string; name: string };
   user: { id: string; email: string; name: string; workspaceId: string };
@@ -49,8 +39,7 @@ export const WorkspaceSwitcher: React.FC = () => {
   const { workspaceId } = useParams<{ workspaceId?: string }>();
   const canCreateWorkspace = useCanCreateWorkspace();
   // Active workspace's unread count comes from the same live source as the
-  // sidebar Activity badge, so we don't need to hit /activity/workspace-counts
-  // just to render the switcher trigger.
+  // sidebar Activity badge. Other workspaces show no count.
   const currentWorkspaceUnread = useUnreadActivitiesCount();
 
   // Read initial name from user-bound localStorage so the button renders immediately without an API call
@@ -61,7 +50,6 @@ export const WorkspaceSwitcher: React.FC = () => {
 
   const [isOpen, setIsOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<WorkspaceItem[]>([]);
-  const [activityCounts, setActivityCounts] = useState<Map<string, number>>(new Map());
   const [loading, setLoading] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -103,24 +91,6 @@ export const WorkspaceSwitcher: React.FC = () => {
     }
   };
 
-  const fetchActivityCounts = async (): Promise<void> => {
-    try {
-      const res = await axios.get<WorkspaceCountsResponse>(
-        `${API_BASE_URL}/activity/workspace-counts`,
-        { withCredentials: true },
-      );
-      const counts = new Map<string, number>();
-
-      for (const item of res.data.counts) {
-        counts.set(item.workspaceId, item.count);
-      }
-
-      setActivityCounts(counts);
-    } catch {
-      // silently ignore
-    }
-  };
-
   // Force fetch when the URL's workspaceId no longer matches the cached one —
   // handles external redirects (e.g. cross-workspace notification click) that
   // change the URL without going through the switcher's own update path.
@@ -154,7 +124,6 @@ export const WorkspaceSwitcher: React.FC = () => {
   useEffect(() => {
     if (isOpen) {
       void fetchWorkspaces();
-      void fetchActivityCounts();
     } else {
       setShowCreateForm(false);
       setShowSignInList(false);
@@ -282,12 +251,10 @@ export const WorkspaceSwitcher: React.FC = () => {
   const initial = displayName?.[0]?.toUpperCase() ?? '?';
   const bgColor = displayName ? getInitialColor(displayName) : '#607d8b';
 
-  // Show only the active workspace's unread count on the switcher trigger.
-  // Cross-workspace counts (/activity/workspace-counts) are fetched only when
-  // the switcher is opened; the active workspace always uses the live count.
+  // Only the active workspace has an unread count, from its live source.
   const totalUnread = workspaceId ? currentWorkspaceUnread : 0;
   const getWorkspaceCount = (id: string): number =>
-    id === workspaceId ? currentWorkspaceUnread : (activityCounts.get(id) ?? 0);
+    id === workspaceId ? currentWorkspaceUnread : 0;
   const createLabel = 'Create workspace';
 
   // Always rendered so members without create permission see the action exists;

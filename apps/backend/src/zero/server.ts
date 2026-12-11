@@ -21,13 +21,12 @@ import {
 } from './vespa-injection';
 import {
   createSideEffectJobsAccumulator,
-  processSideEffectJobs,
   SideEffectJobsAccumulator,
 } from './side-effects';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { db } from '@/database/client';
 import { DatabaseClient } from '@/database/client';
-import { runWithContext } from '@/database/tenant/context';
+import { processSideEffectJobsInWorkspace } from '@/bypassAcl/workspace/zero';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import { VespaOperationType } from './vespa-injection/core/mapper';
 import { wrapTransactionWithACL } from './acl';
@@ -427,17 +426,11 @@ export async function handleMutate(request: Request, enc?: MutationEncryptionCon
     // from authData.workspaceId so the stamp fills workspaceId on every side-effect create (message,
     // conversation, ticketActivity, …). Fire-and-forget is fine — AsyncLocalStorage propagates to the
     // async chain scheduled inside the callback.
-    // Runs as the requesting user so handler ACLs stay in force; the workspace-wide fan-outs
-    // inside elevate themselves via withWorkspaceScope.
-    void runWithContext(
-      {
-        userId: authData.sub,
-        workspaceId: authData.workspaceId,
-        role: authData.role,
-        orgRole: authData.orgRole,
-        memberId: authData.memberId,
-      },
-      () => processSideEffectJobs(sideEffectJobs, context),
+    // Workspace scope, recorded in the audit as the requesting user.
+    void processSideEffectJobsInWorkspace(
+      { userId: authData.sub, workspaceId: authData.workspaceId },
+      sideEffectJobs,
+      context,
     );
 
     return result;
@@ -936,15 +929,10 @@ export async function runCatalogMutation(
   // from authData.workspaceId so the stamp fills workspaceId on every side-effect create (message,
   // conversation, ticketActivity, …). Fire-and-forget is fine — AsyncLocalStorage propagates to the
   // async chain scheduled inside the callback.
-  void runWithContext(
-    {
-      userId: authData.sub,
-      workspaceId: authData.workspaceId,
-      role: authData.role,
-      orgRole: authData.orgRole,
-      memberId: authData.memberId,
-    },
-    () => processSideEffectJobs(sideEffectJobs, ctx),
+  void processSideEffectJobsInWorkspace(
+    { userId: authData.sub, workspaceId: authData.workspaceId },
+    sideEffectJobs,
+    ctx,
   );
 }
 

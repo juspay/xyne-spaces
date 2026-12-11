@@ -3,6 +3,7 @@ import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import type { PlannedLoopInput } from "./schedule.js";
 import { serviceAuthHeaders, serviceSigningConfigured } from "../lib/service-assertion.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const log = createLogger("proactive-claw-client");
 
@@ -39,7 +40,7 @@ async function post<T>(path: string, body: unknown, timeoutMs: number): Promise<
   if (!serviceSigningConfigured()) return null;
   try {
     const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}${path}`;
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url) },
       body: JSON.stringify(body),

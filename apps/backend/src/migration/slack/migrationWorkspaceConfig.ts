@@ -4,7 +4,8 @@ import { superpositionClient } from '@/services/superpositionClient';
 
 /** Superposition key: per-workspace Slack migration settings, keyed by Xyne workspaceId. */
 export const SLACK_MIGRATION_WORKSPACES_KEY = 'SlackMigrationWorkspaces';
-export const FINAL_MESSAGE_LINK_PLACEHOLDER = '{link}';
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// export const FINAL_MESSAGE_LINK_PLACEHOLDER = '{link}';
 
 export interface MigrationWorkspaceConfig {
   app_creator_email?: string;      // existing user in that workspace who owns the bot/app rows created during ingestion

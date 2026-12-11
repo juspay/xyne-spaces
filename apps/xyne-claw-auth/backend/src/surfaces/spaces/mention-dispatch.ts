@@ -64,7 +64,7 @@ import { handleWebhookCommands } from "../../lib/webhook-commands/index.js";
 import type { PendingGoalStart } from "../../lib/webhook-commands/index.js";
 import { toRootAttachmentRefs } from "../../lib/workflow-handoff.js";
 import { createLogger, createTraceId } from "../../logger.js";
-import { assertSafeOutboundUrl } from "../../mcpgateway/services/http-client.js";
+import { internalFetch, safeFetch } from "../../lib/safe-fetch.js";
 import { cancelRunRecovery, registerRunRecovery } from "../../queue/run-recovery-worker.js";
 import type { RecoverySessionContext } from "../../queue/run-recovery-worker.js";
 import { redisService } from "../../redis.js";
@@ -81,6 +81,9 @@ import type { Request, Response } from "express";
 import { IMMEDIATE_TASK_COMMAND_RE, RECORD_SKILL_COMMAND_RE, SDLC_AGENT_SLUG, isAgentInvocableBy, isSupportedInboundAttachment, isVideoAttachment, videoFileExtension } from "xyne-claw-shared";
 import { clog, fetchConversationHistory, threadAwarenessContext } from "../../routes/webhook-shared.js";
 import type { WebhookAttachment, WebhookEvent } from "../../routes/webhook-shared.js";
+
+/** Inbound attachment downloads are buffered; files routinely outgrow safeFetch's 10 MB default. */
+const ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024;
 
 export async function handleWebhook(req: Request, res: Response): Promise<void> {
   const traceId = createTraceId();
@@ -577,11 +580,11 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
         let downloaded = false;
         for (const src of sources) {
           try {
-            if (src.external) await assertSafeOutboundUrl(src.url);
-            const dlRes = await fetch(src.url, {
+            // A fileUrl the message carried is public-only; the Spaces download routes are config origins.
+            const dlRes = await (src.external ? safeFetch : internalFetch)(src.url, {
               signal: AbortSignal.timeout(CONFIG.attachmentDownloadTimeoutMs),
               ...(src.headers ? { headers: src.headers } : {}),
-            });
+            }, { maxResponseBytes: ATTACHMENT_MAX_BYTES });
             if (dlRes.ok) {
               const buffer = Buffer.from(await dlRes.arrayBuffer());
               const uploaded = refAttachments

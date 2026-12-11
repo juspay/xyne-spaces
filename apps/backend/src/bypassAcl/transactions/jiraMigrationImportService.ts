@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { transaction } from '../base';
 import { JiraIssue, JiraUser, db, mapPriority, mapJiraIssueTypeToTicketType, JiraMigrationImportService } from '@/services/jiraMigrationImportService';
 import { TicketStatusV2, MessageType, buildInitialMessageMd, type InitialMessageSummary, ConversationParticipation, MessageDirection, ExternalEntityType } from '@xyne/shared';
@@ -153,3 +156,4 @@ export function processIssuesChunkTx(generatedConversationId: string, channel: a
                 return createdTicket;
               });
 }
+*/

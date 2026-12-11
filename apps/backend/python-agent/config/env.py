@@ -141,6 +141,13 @@ class Config:
     # time-based writes). Set to 0 to disable (flush only on call end / cleanup).
     transcript_flush_every_n: int = 5
 
+    # Sealed transcripts (transcription.sealed). The backend sends the call's transcript key in
+    # /session when sealing is on for the deployment; with a key nothing is ever stored in
+    # plaintext. TRANSCRIPT_SEALING_REQUIRED=true also refuses to store anything when no key came
+    # (set it in production once the backend sends keys): a missing key then costs the transcript,
+    # never its confidentiality.
+    transcript_sealing_required: bool = False
+
     # Transcript Base-Load Retry (rejoin data-loss guard)
     # When a session rejoins a call, the prior transcript is downloaded once and every
     # subsequent full-object upload re-includes it. A *failed* read (transient GCS blip)
@@ -274,6 +281,7 @@ class Config:
             
             # Transcript incremental flush cadence (events per GCS upload)
             transcript_flush_every_n=int(os.getenv("TRANSCRIPT_FLUSH_EVERY_N_EVENTS", "5")),
+            transcript_sealing_required=_get_bool_env("TRANSCRIPT_SEALING_REQUIRED", False),
 
             # Rejoin base-load retry: how hard to retry reading the prior transcript
             # before accepting data loss and overwriting it.

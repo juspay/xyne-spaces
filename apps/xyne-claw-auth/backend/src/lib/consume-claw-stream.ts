@@ -22,6 +22,7 @@ import { finishAnswer, revealProgress, sanitizeAnswer } from "./reveal-answer.js
 import { ClawSseParser, type ClawStreamEvent, type ClawDoneStatus, type Todo, type UiWidget } from "xyne-claw-shared";
 import { ingestArtifactSignals, ingestSandboxPreviewSignals } from "./conversation-artifact-signals.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
+import { internalFetch } from "./safe-fetch.js";
 
 // An SSE run goes silent between frames while the model composes; undici's
 // default 300s bodyTimeout severs the socket mid-stream ("terminated"). Every
@@ -111,7 +112,7 @@ export async function consumeClawStream(opts: ConsumeClawStreamOptions): Promise
     ...(opts.signal ? { signal: opts.signal } : {}),
   } as unknown as RequestInit;
 
-  const response = await fetch(opts.url, fetchInit);
+  const response = await internalFetch(opts.url, fetchInit, { stream: true });
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     throw new Error(`Claw SSE upstream returned ${response.status}: ${text.slice(0, 500)}`);

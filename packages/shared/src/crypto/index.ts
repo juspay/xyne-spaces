@@ -20,6 +20,7 @@ export type { EncryptionConfig } from './transit.js';
 export {
   TransitKeyring,
   TransitKeyUnavailableError,
+  isTransitKeyScope,
   generateTransitKeyPair,
   webCryptoTransitKeyPair,
   deriveTransitKey,

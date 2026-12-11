@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import type { ConfluenceSectionMapping } from '@/services/confluence/confluenceImportService';
 import { CanvasVisibility } from '@xyne/shared';
 import { ConfluenceClient, type ConfluenceContentRestrictions, type ConfluenceUser } from '@/services/confluence/confluenceClient';
@@ -351,3 +354,4 @@ class ConfluenceMigrationPreviewService {
 }
 
 export const confluenceMigrationPreviewService = new ConfluenceMigrationPreviewService();
+*/

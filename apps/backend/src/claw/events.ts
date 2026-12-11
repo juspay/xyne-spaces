@@ -14,12 +14,11 @@
 
 import { createHash, randomUUID } from 'crypto';
 import { config } from '@/config/env';
-import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findActiveAgentInstallRows } from '@/bypassAcl/workspace/claw';
 import { logger } from '@/utils/logger';
 import type { BaseAppEvent } from '@/apps/types';
+import { externalBody } from '@/services/encryption/egress';
 import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, SPACES_ISSUER, signSpacesJwt } from './jwt';
-import { UserStatus, UserType } from '@xyne/shared';
 import type { AgentInstall } from './agentApps';
 import { runApprovalFor } from './runApproval';
 
@@ -30,16 +29,11 @@ const DISPATCH_TIMEOUT_MS = 15_000;
 
 /**
  * Active Claw agents whose bot user is among `userIds`: a recipient fan-out, so it reads for the
- * sender's workspace (withWorkspaceScope), not as the sender.
+ * sender's workspace (findActiveAgentInstallRows), not as the sender.
  */
 export async function agentInstallsForUsers(userIds: string[]): Promise<AgentInstall[]> {
   if (userIds.length === 0) return [];
-  const rows = await withWorkspaceScope(() =>
-    db.installedApps.findMany({
-      where: { userId: { in: userIds }, user: { userType: UserType.AGENT, status: UserStatus.ACTIVE } },
-      select: { id: true, appId: true, userId: true, user: { select: { workspaceId: true } } },
-    })
-  );
+  const rows = await findActiveAgentInstallRows(userIds);
   return rows.map((r) => ({ appId: r.appId, installedAppId: r.id, botUserId: r.userId, workspaceId: r.user.workspaceId }));
 }
 
@@ -83,7 +77,9 @@ export async function dispatchAgentEvent(
   const senderUserId = typeof payload?.userId === 'string' ? payload.userId : undefined;
   // The sender's approval for the run this event starts (claw/runApproval.ts), signed with the body.
   const approval = senderUserId && typeof payload?.messageId === 'string' ? await runApprovalFor(payload.messageId, senderUserId) : undefined;
-  const body = JSON.stringify(approval ? { ...event, payload: { ...payload, clawRunApproval: approval } } : event);
+  // Sealed fields (message content, file names) go as the values they hold, as app webhooks send
+  // them (apps/core/eventSubscriptionUtils.ts): JSON.stringify throws on an UnreadableString.
+  const body = externalBody(approval ? { ...event, payload: { ...payload, clawRunApproval: approval } } : event);
   if (typeof payload?.workspaceId === 'string' && payload.workspaceId !== agent.workspaceId) {
     throw new Error('event workspace does not match the agent');
   }

@@ -66,16 +66,6 @@ interface WorkspacesResponse {
   workspaces: WorkspaceItem[];
 }
 
-export interface WorkspaceNotificationCountItem {
-  workspaceId: string;
-  userId: string;
-  count: number;
-}
-
-interface WorkspaceNotificationCountsResponse {
-  counts: WorkspaceNotificationCountItem[];
-}
-
 interface BaseExchangeResult {
   success: true;
   profile: {
@@ -1527,15 +1517,6 @@ async function refreshTokenFromSessionCookie(
 export async function getWorkspaces(token: string): Promise<WorkspaceItem[]> {
   const data = await apiGet<WorkspacesResponse>('/auth/workspaces', { token });
   return data.workspaces;
-}
-
-export async function getWorkspaceActivityCounts(
-  token: string,
-): Promise<WorkspaceNotificationCountItem[]> {
-  const data = await apiGet<WorkspaceNotificationCountsResponse>('/activity/workspace-counts', {
-    token,
-  });
-  return data.counts ?? [];
 }
 
 export async function getCurrentUser(token: string): Promise<GetUserResponse> {

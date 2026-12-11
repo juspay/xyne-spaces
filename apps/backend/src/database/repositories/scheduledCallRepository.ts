@@ -135,11 +135,11 @@ export class ScheduledCallRepository {
   async findCallsBySeriesId(params: {
     seriesId: string;
     tx: DbTx;
-  }): Promise<Array<{ id: string; externalId: string }>> {
+  }): Promise<Array<{ id: string; externalId: string; workspaceId: string; createdByUserId: string }>> {
     const { seriesId, tx } = params;
     return tx.call.findMany({
       where: { recurringSeriesId: seriesId },
-      select: { id: true, externalId: true },
+      select: { id: true, externalId: true, workspaceId: true, createdByUserId: true },
     });
   }
 
@@ -150,7 +150,7 @@ export class ScheduledCallRepository {
     seriesId: string;
     now: Date;
     tx: DbTx;
-  }): Promise<Array<{ id: string; externalId: string }>> {
+  }): Promise<Array<{ id: string; externalId: string; workspaceId: string; createdByUserId: string }>> {
     const { seriesId, now, tx } = params;
     return tx.call.findMany({
       where: {
@@ -158,7 +158,7 @@ export class ScheduledCallRepository {
         status: CallStatus.SCHEDULED,
         startsAt: { gt: now },
       },
-      select: { id: true, externalId: true },
+      select: { id: true, externalId: true, workspaceId: true, createdByUserId: true },
     });
   }
 
@@ -168,14 +168,14 @@ export class ScheduledCallRepository {
   async findScheduledInstances(params: {
     seriesId: string;
     tx: DbTx;
-  }): Promise<{ id: string; externalId: string; startsAt: Date | null; endsAt: Date | null; metadata: unknown }[]> {
+  }): Promise<{ id: string; externalId: string; workspaceId: string; createdByUserId: string; startsAt: Date | null; endsAt: Date | null; metadata: unknown }[]> {
     const { seriesId, tx } = params;
     return tx.call.findMany({
       where: {
         recurringSeriesId: seriesId,
         status: CallStatus.SCHEDULED,
       },
-      select: { id: true, externalId: true, startsAt: true, endsAt: true, metadata: true },
+      select: { id: true, externalId: true, workspaceId: true, createdByUserId: true, startsAt: true, endsAt: true, metadata: true },
     });
   }
 

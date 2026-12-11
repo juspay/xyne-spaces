@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 // Automations (dashboard login). Every answer is `Cache-Control: no-store, max-age=0`. The bodies are
 // checked by the controller with its own schemas (its 400s carry the zod issues, as before), so
-// their fields are declared loosely here. Uploading a template attachment stays untyped.
+// their fields are declared loosely here.
 
 const field = z.unknown().optional();
 const dateish = z.union([z.date(), z.string()]);
@@ -55,6 +55,29 @@ const stepMeta = z.object({
 /** `/automations`. Key order is the mount order (as automations/routes/automation.routes.ts). */
 export const automations = route('/automations', {
   schemaOperators: { method: 'GET', path: '/schema/operators', response: answer(z.array(z.object({ value: z.string(), label: z.string(), valueType: z.enum(['string', 'number', 'boolean', 'none', 'tag']) }))) },
+  /**
+   * Uploads a step's text templates (multipart: `stepId`, and up to 10 `files`, .txt / .md /
+   * .html, 10MB each, 25MB in all). The files are streamed to storage before the fields are
+   * read, so the handler checks `stepId` itself (a missing or non-text one is its 400
+   * `{ success: false, error: 'stepId is required' }`) and removes the stored files on any
+   * refusal. `originalFilename` is the name as uploaded (plaintext), not the stored row's.
+   */
+  uploadAttachment: {
+    method: 'POST',
+    path: '/attachments',
+    body: z.object({ stepId: z.unknown().optional() }),
+    response: answer(
+      z.array(
+        z.object({
+          attachmentId: z.string(),
+          originalFilename: z.string(),
+          mimetype: z.enum(['text/plain', 'text/markdown', 'text/html']),
+          size: z.number(),
+          templatePaths: z.array(z.string()),
+        }),
+      ),
+    ),
+  },
   releaseAttachment: { method: 'DELETE', path: '/attachments/:attachmentId', params: z.object({ attachmentId: z.string().min(1) }), response: answer(z.object({ removed: z.boolean() })) },
   schemaTriggers: { method: 'GET', path: '/schema/triggers', response: answer(z.array(triggerMeta)) },
   schemaTrigger: { method: 'GET', path: '/schema/triggers/:type', params: z.object({ type: z.string().min(1) }), response: answer(triggerMeta.extend({
@@ -106,7 +129,7 @@ export const automations = route('/automations', {
           })
           .nullable(),
       })) },
-  setDeskLabelRuleStatus: { method: 'PATCH', path: '/desk-label-rules/:id', params: z.object({ id: z.string().min(1) }), body: z.object({ status: field }), response: answer(z.object({ automation: automationView })) },
+  setDeskLabelRuleStatus: { method: 'POST', path: '/desk-label-rules/:id', params: z.object({ id: z.string().min(1) }), body: z.object({ status: field }), response: answer(z.object({ automation: automationView })) },
   create: { method: 'POST', path: '', body: z.object({ name: field, description: field, config: field }), response: answer(z.object({ automation: automationView })) },
   list: { method: 'GET', path: '', query: z.object({ limit: z.string().optional(), cursor: z.string().optional() }), response: z.object({ success: z.boolean(), data: z.array(automationView), pagination, timestamp: z.string() }) },
   get: { method: 'GET', path: '/:id', params: z.object({ id: z.string().min(1) }), response: answer(automationView) },

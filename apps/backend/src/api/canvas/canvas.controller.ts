@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { ContractError, controller } from '@/framework/api';
 import { DatabaseClient } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { checkMentionedUserCanvasAccess } from '@/bypassAcl/workspace/api';
 import { fileTrackItemsTx } from '@/bypassAcl/transactions/sdlcTrackItemFiling';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
@@ -682,7 +682,7 @@ export async function notifyCanvasMention(user: AuthenticatedUser | undefined, p
     // Direct comment mentions use the same access rules as opening the canvas.
     const isDirectCommentMention = mentionContext === 'comment' && mentionType === 'user';
     if (isDirectCommentMention) {
-      const access = await withWorkspaceScope(() => canvasAuthService.checkCanvasAccess(canvasId, mentionId));
+      const access = await checkMentionedUserCanvasAccess(canvasId, mentionId);
       if (!access.canView) {
         return { success: true as const, notified: 0, skippedReason: 'no_canvas_access' as const };
       }
@@ -832,6 +832,21 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
           createdAt: now,
           updatedAt: now,
           connectId,
+          ...(channelId
+            ? {
+                participants: {
+                  create: {
+                    id: uuidv4(),
+                    workspaceId: user!.workspaceId!,
+                    channelId,
+                    role: CanvasRole.VIEWER,
+                    joinedAt: now,
+                    updatedAt: now,
+                    canvasConnectId: connectId,
+                  },
+                },
+              }
+            : {}),
         },
       }),
       prisma.connectGroup.create({

@@ -90,6 +90,20 @@ async function vault(path: "/v1/encrypt" | "/v1/decrypt", scope: CredentialScope
   return out;
 }
 
+/** Seal `text` under `scope` (any stored credential: provider keys, MCP connections). */
+export async function sealCredentialText(scope: CredentialScope, text: string): Promise<string> {
+  const out = await vault("/v1/encrypt", scope, { data: Buffer.from(text).toString("base64") });
+  if (typeof out["ciphertext"] !== "string") throw new Error("vault /v1/encrypt: no ciphertext");
+  return out["ciphertext"];
+}
+
+/** The text sealed under `scope` (claw-auth's own use: one audited vault call). */
+export async function openCredentialText(scope: CredentialScope, ciphertext: string): Promise<string> {
+  const out = await vault("/v1/decrypt", scope, { ciphertext });
+  if (typeof out["data"] !== "string") throw new Error("vault /v1/decrypt: no data");
+  return Buffer.from(out["data"], "base64").toString("utf8");
+}
+
 /**
  * Seal `stored` for its row: the columns to write. `iv` and `authTag` belonged to the old
  * ENCRYPTION_KEY scheme; the vault's ciphertext carries its own, so they are always null.

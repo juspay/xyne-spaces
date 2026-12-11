@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
+import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { DIGITAL_TWIN_BANK_ID } from "xyne-claw-shared";
 import { createLogger, createTraceId } from "../logger.js";
 
@@ -174,7 +175,7 @@ async function invalidateDuplicate(
   const tenant = process.env["HINDSIGHT_TENANT"] ?? "default";
   const apiKey = process.env["HINDSIGHT_API_KEY"] ?? "";
   const url = `${baseUrl}/v1/${encodeURIComponent(tenant)}/banks/${encodeURIComponent(bank)}/memories/${encodeURIComponent(duplicateId)}`;
-  const response = await fetch(url, {
+  const response = await configuredFetch(url, {
     method: "PATCH",
     headers: {
       "Content-Type": "application/json",
@@ -185,7 +186,7 @@ async function invalidateDuplicate(
       reason: `collapsed duplicate of ${cluster.canonical} (cluster size ${cluster.size}, threshold ${DUPLICATE_THRESHOLD})`,
     }),
     signal: AbortSignal.timeout(10_000),
-  });
+  }, { origins: [baseUrl] });
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     throw new Error(`Hindsight invalidate ${response.status}: ${body.slice(0, 200)}`);

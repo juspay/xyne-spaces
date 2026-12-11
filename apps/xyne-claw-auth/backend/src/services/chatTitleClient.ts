@@ -8,6 +8,7 @@ import {
 } from "../repositories/index.js";
 import { usageHeaders, type UsageScope } from "../lib/http.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("chat-title-client", createTraceId());
 
@@ -27,7 +28,7 @@ export async function generateChatTitleViaClaw(req: ChatTitleRequest, usage: Usa
   }
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/chat-title/generate`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url), ...usageHeaders(usage) },
       body: JSON.stringify(req),

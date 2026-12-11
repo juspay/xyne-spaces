@@ -15,6 +15,12 @@ export const GRAPH_VERSION = "v23.0";
  *  scripts/mock-whatsapp-cloud.ts); production never sets it. */
 export const GRAPH_ORIGIN = process.env["WHATSAPP_GRAPH_ORIGIN"]?.trim() || "https://graph.facebook.com";
 
+/** Where our token may go: Graph itself (lib/safe-fetch.ts providerFetch). */
+export const GRAPH_HOSTS: readonly string[] = [new URL(GRAPH_ORIGIN).hostname];
+
+/** Where a media `url` Graph hands back may point: Meta's media host, or Graph. */
+export const MEDIA_HOSTS: readonly string[] = [...GRAPH_HOSTS, "lookaside.fbsbx.com"];
+
 export const SECRET_PHONE_NUMBER_ID = "phone-number-id";
 export const SECRET_ACCESS_TOKEN = "access-token";
 export const SECRET_APP_SECRET = "app-secret";

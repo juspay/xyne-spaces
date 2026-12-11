@@ -1,5 +1,6 @@
 import { MobilePushJobData, NotificationDeliveryResult } from '../types';
 import { fcmPushService } from '@/services/fcmService';
+import { clearRecipientPushToken, resolveRecipientPushTokens } from '@/bypassAcl/mobilePushServices';
 import { ApnsPayload, apnsService } from '@/services/apnsService';
 import { logger } from '@/utils/logger';
 import { getCallNotifications } from '@/services/otel';
@@ -38,7 +39,7 @@ function withSafeActionUrls(payload: MobilePushJobData['payload']): MobilePushJo
 
 export class MobilePushChannel {
   async deliver(queued: MobilePushJobData): Promise<NotificationDeliveryResult> {
-    const targets = await fcmPushService.resolveSessionPushTokens(queued.sessionId, queued.userId);
+    const targets = await resolveRecipientPushTokens(queued);
     if (!targets) {
       logger.warn('[MobilePush] No active session token for job — dropping', {
         userId: queued.userId,
@@ -83,7 +84,7 @@ export class MobilePushChannel {
   }
 
   private async deliverFcm(job: DeliverableJob): Promise<NotificationDeliveryResult> {
-    const { sessionId, token, platform, payload, userId, appVersion } = job;
+    const { token, platform, payload, userId, appVersion } = job;
     const isIncomingCall = payload.type === 'INCOMING_CALL';
 
     try {
@@ -166,7 +167,7 @@ export class MobilePushChannel {
         try {
           // Only clear token if it's definitely invalid
           if (errorCode === 'UNREGISTERED' || errorCode === 'NOT_FOUND') {
-            await fcmPushService.clearSessionPushToken(sessionId, userId);
+            await clearRecipientPushToken(job);
             logger.info('[MobilePush] Cleared invalid token for push notification');
           }
         } catch (clearError) {

@@ -1,17 +1,20 @@
 import { xyneApps } from '@/api/app-management/xyne-apps.access';
 import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { CreateAppInput } from '@/database/repositories/appsRepository';
-import { withWorkspaceScope } from '@/database/tenant/context';
 import { ContractError, controller } from '@/framework/api';
-import { promoteAppToGlobal } from '@/bypassAcl/appServices';
+import { findOrgNamesByIds } from '@/bypassAcl/workspace/api';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ClawAgentLookupError } from '@/services/clawAgentService';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { appSchema } from '@/vespa/src/types';
+import { uploadConfig } from '@/middleware/upload';
+import { UserManagementService } from '@/services/userManagementService';
+import { updateAppActionStatus } from '@/utils/appActionMarkdownUtils';
+import { safeWebhookFetch } from '@/utils/ssrfGuard';
+import { isPrCheckActionableUrl, runPrCheckAction } from '../../apps/core/prCheckAction';
 import { configureWebhook, getSigningSecret, installApp, regenerateJwt } from '../../apps/core/appUtils';
 import { internal } from './dashboard.helpers';
 
@@ -116,10 +119,8 @@ export const promoteApp = controller(api.appManagement.promote, { checks: xyneAp
     if (!workspace?.orgId || workspace.orgId !== app.orgId) {
       throw new ContractError(403, { error: 'You can only promote apps owned by your organization', code: 'FORBIDDEN' });
     }
-    // Promotion is authorised by org ownership above, not by who created the app: the app row
-    // carries its creating workspace's id, which for a sibling workspace in the same org is not
-    // the caller's. Both checks that matter (XYNE-APPS admin, same owning org) have run above.
-    return await promoteAppToGlobal(appId);
+    // A plain update: the Apps ACL lets an XYNE-APPS admin write any app of their org.
+    return await repositories.apps.update(appId, { scope: 'GLOBAL' });
   } catch (error) {
     throw internal(error, 'Error promoting app:');
   }
@@ -226,9 +227,7 @@ export const orgNames = controller(api.appManagement.orgNames, { checks: xyneApp
     const ids = Array.from(new Set(input.body.orgIds)).filter(Boolean);
     if (ids.length === 0) return { orgNames: {} };
     // Resolves names for the requested orgs, which may include the app's origin org.
-    const orgs = await withWorkspaceScope(() =>
-      db.organization.findMany({ where: { orgId: { in: ids } }, select: { orgId: true, name: true } }),
-    );
+    const orgs = await findOrgNamesByIds(ids);
     const names: Record<string, string> = {};
     for (const o of orgs) names[o.orgId] = o.name;
     return { orgNames: names };
@@ -236,3 +235,109 @@ export const orgNames = controller(api.appManagement.orgNames, { checks: xyneApp
     throw internal(error, 'Error resolving org names:');
   }
 });
+
+// ─── Bot picture ────────────────────────────────────────────────────────────
+
+/** POST /app-management/upload-picture/:appId: one multipart file `picture`, the picture of THIS workspace's bot for the app. */
+export const uploadBotPicture = controller(
+  api.appManagement.uploadPicture,
+  { checks: xyneApps(AccessType.WRITE), upload: uploadConfig.single('picture') },
+  async (input) => {
+    try {
+      const file = input.files?.[0];
+      if (!file) throw new ContractError(400, { error: 'No file provided' });
+
+      // Validate file type
+      const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+      if (!ALLOWED_TYPES.includes(file.mimetype)) {
+        throw new ContractError(400, { error: 'Invalid file type. Only JPG, PNG, and WebP are allowed.' });
+      }
+
+      // Validate file size (max 5MB)
+      const MAX_FILE_SIZE = 5 * 1024 * 1024;
+      if (file.size > MAX_FILE_SIZE) throw new ContractError(413, { error: 'File too large. Maximum size is 5MB.' });
+
+      // Get THIS workspace's install (the bot user is per-install). Scope by the caller's
+      // workspace so we never edit another workspace's bot. Guard workspaceId — an undefined
+      // filter would un-scope the query.
+      const workspaceId = input.user?.workspaceId;
+      if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
+      const installedApp = await repositories.installedApps.findFirst({ where: { appId: input.params.appId, user: { workspaceId } } });
+      if (!installedApp) throw new ContractError(404, { error: 'App is not installed in this workspace', code: 'APP_NOT_INSTALLED' });
+
+      const picture = await UserManagementService.getInstance().uploadProfilePicture(installedApp.userId, file);
+      return { picture };
+    } catch (error) {
+      throw internal(error, 'Error uploading bot profile picture:', { error: 'Failed to upload profile picture' });
+    }
+  },
+);
+
+// ─── Message actions ────────────────────────────────────────────────────────
+
+/**
+ * The click forwarded: "Run PR Check" buttons are handled in-process. Any other `actionableUrl` is
+ * caller-supplied, so it is forwarded via `safeWebhookFetch`, which validates the destination and
+ * pins the connection to it (rebinding-safe). callerUserId is the session's user (XYNE-12145).
+ * Then the message's frontmatter is updated (action → actioned). Failures are logged, never answered.
+ */
+async function runChatAction(action: {
+  actionId: string;
+  actionableUrl: string;
+  context: object;
+  messageId: string;
+  conversationId: string;
+  callerUserId: string | undefined;
+}): Promise<void> {
+  const { actionId, actionableUrl, context, messageId, conversationId, callerUserId } = action;
+  try {
+    if (isPrCheckActionableUrl(actionableUrl)) {
+      await runPrCheckAction({ context: context as Record<string, unknown>, callerUserId });
+    } else {
+      const callbackRes = await safeWebhookFetch(actionableUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionId, context, messageId, conversationId, callerUserId }),
+        redirect: 'manual', // don't follow 3xx redirects
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!callbackRes.ok) {
+        const text = await callbackRes.text().catch(() => '');
+        logger.error(`[dispatchAction] Callback failed ${callbackRes.status}: ${text.slice(0, 300)}`);
+      }
+    }
+  } catch (err) {
+    logger.error('[dispatchAction] Error calling actionableUrl:', err);
+  }
+
+  try {
+    await updateAppActionStatus(messageId, actionId);
+  } catch (err) {
+    logger.error('[dispatchAction] Error updating app action status:', err);
+  }
+}
+
+const CHAT_ACTION_REQUIRED = { error: 'actionId, actionableUrl, messageId, conversationId are required' };
+
+/**
+ * POST /app-management/chat/action: a user's click on an app's message action. Acknowledged at
+ * once so the client isn't blocked; the forwarding runs after (runChatAction). A field of the
+ * wrong type counts as missing.
+ */
+export const dispatchChatAction = controller(
+  api.appManagement.chatAction,
+  { invalidRequest: () => new ContractError(400, CHAT_ACTION_REQUIRED) },
+  async (input) => {
+    const body = input.body;
+    const actionId = typeof body.actionId === 'string' ? body.actionId : '';
+    const actionableUrl = typeof body.actionableUrl === 'string' ? body.actionableUrl : '';
+    const context = typeof body.context === 'object' && body.context !== null ? body.context : {};
+    const messageId = typeof body.messageId === 'string' ? body.messageId : '';
+    const conversationId = typeof body.conversationId === 'string' ? body.conversationId : '';
+    if (!actionId || !actionableUrl || !messageId || !conversationId) throw new ContractError(400, CHAT_ACTION_REQUIRED);
+
+    // Not awaited: the answer goes out now, as the Express handler's did before it forwarded.
+    void runChatAction({ actionId, actionableUrl, context, messageId, conversationId, callerUserId: input.user?.id });
+    return { success: true as const };
+  },
+);

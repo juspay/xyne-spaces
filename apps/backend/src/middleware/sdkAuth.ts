@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 // /api/sdk: an app guest's Spaces token, or else a Spaces session: from the session cookie, as
 // the dashboard sends it, or as `Authorization: Bearer <session JWT>`, which only the SDK API
 // accepts (a browser SDK client cannot send a cookie header).
@@ -24,3 +27,4 @@ export async function authenticateSdk(req: Request, res: Response, next: NextFun
     );
   }
 }
+*/

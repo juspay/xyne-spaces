@@ -1,0 +1,107 @@
+import type { HttpMcpAdapter } from "../types.js";
+
+/**
+ * Uses Kibana's native Agent Builder MCP endpoint, not the deprecated
+ * `docker.elastic.co/mcp/elasticsearch` container (this backend has no
+ * Docker CLI or socket access, so that path always failed with ENOENT).
+ * Key needs the `feature_agentBuilder.read` Kibana app privilege — see
+ * https://www.elastic.co/docs/explore-analyze/ai-features/agent-builder/mcp-server-api-keys
+ */
+export const kibanaAdapter: HttpMcpAdapter = {
+  transport: "http",
+  type: "kibana",
+  // Tools that run without approval. Every other tool, including any the server adds later, asks.
+  // From the vendor's published tool list (the hosted server lists tools only with credentials).
+  readTools: [
+    "platform_core_execute_esql",
+    "platform_core_generate_esql",
+    "platform_core_get_document_by_id",
+    "platform_core_get_index_mapping",
+    "platform_core_index_explorer",
+    "platform_core_list_indices",
+    "platform_core_search",
+    "platform_core_product_documentation",
+    "platform_core_integration_knowledge",
+    "platform_core_list_inference_endpoints",
+    "platform_core_get_workflow_execution_status",
+    "platform_core_list_workflow_executions",
+    "platform_core_cases",
+    "platform_core_cases_get_attachments",
+    "platform_workflows_validate_workflow",
+    "platform_workflows_get_step_definitions",
+    "platform_workflows_get_trigger_definitions",
+    "platform_workflows_get_connectors",
+    "platform_workflows_get_examples",
+    "platform_streams_inspect_streams",
+    "platform_streams_diagnose_stream",
+    "platform_streams_query_documents",
+    "platform_streams_list_ilm_policies",
+    "platform_streams_list_streams",
+    "platform_streams_get_stream",
+    "platform_streams_get_schema",
+    "platform_streams_get_data_quality",
+    "platform_streams_get_failed_documents",
+    "platform_streams_get_lifecycle_stats",
+    "platform_sig_events_ki_search",
+    "platform_sig_events_event_search",
+    "observability_get_alerts",
+    "observability_get_services",
+    "observability_get_hosts",
+    "observability_get_index_info",
+    "observability_get_trace_metrics",
+    "observability_get_service_topology",
+    "observability_get_log_groups",
+    "observability_get_log_change_points",
+    "observability_get_metric_change_points",
+    "observability_get_traces",
+    "observability_run_log_rate_analysis",
+    "observability_get_anomaly_detection_jobs",
+    "observability_get_logs",
+    "observability_get_runtime_metrics",
+    "observability_get_trace_change_points",
+    "observability_get_apm_correlations",
+    "observability_get_downstream_dependencies",
+    "observability_get_log_categories",
+    "observability_get_correlated_logs",
+    "security_alerts",
+    "security_attack_discovery_search",
+    "security_security_labs_search",
+    "security_build_redirect_url",
+    "security_entity_risk_score",
+    "security_get_entity",
+    "security_search_entities",
+    "security_get_entity_graph",
+    "security_get_entity_risk_score_history",
+    "security_entity_relationship_history",
+    "security_get_resolution_group",
+    "security_list_resolution_rules",
+    "security_list_watchlists",
+    "security_get_watchlist_id",
+    "security_list_watchlist_data_sources",
+    "security_list_leads",
+    "security_pci_scope_discovery",
+    "security_pci_field_mapper",
+    "security_siem_migration_get_all_rule_migration_stats",
+    "security_siem_migration_get_rule_migration",
+    "security_siem_migration_get_rule_migration_stats",
+    "security_siem_migration_get_rule_migration_translation_stats",
+    "security_siem_migration_get_migration_rules",
+    "security_siem_migration_get_missing_rule_migration_resources",
+    "describe_api",
+    "describe_api_type",
+    "discover_apis",
+  ],
+  healthCheck: { name: "__list_tools__", params: {} },
+  credentialFields: [
+    { name: "url", label: "Kibana URL", type: "text", placeholder: "https://your-kibana.example.com" },
+    { name: "apiKey", label: "API Key", type: "password", placeholder: "Needs feature_agentBuilder.read privilege" },
+  ],
+  buildHttpUrl(credentials) {
+    const url = (credentials["url"] as string).replace(/\/$/, "");
+    const apiKey = credentials["apiKey"] as string;
+    return {
+      url: `${url}/api/agent_builder/mcp`,
+      headers: { Authorization: `ApiKey ${apiKey}` },
+    };
+  },
+};

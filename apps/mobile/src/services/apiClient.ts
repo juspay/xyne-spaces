@@ -117,7 +117,7 @@ export async function apiRequest<T>(
     }
     data = await send();
   }
-  // Fields the backend encrypted for this device's transit key.
+  // Fields the backend encrypted for the workspace's transit key.
   const keyring = getActiveKeyring();
   return keyring ? ((await decryptTransitFields(data, keyring)) as T) : data;
 }

@@ -6,6 +6,7 @@ import axios from 'axios';
 import Cookies from 'js-cookie';
 import { API_BASE_URL } from '../../config';
 import { authActor, setLastActiveWorkspaceId } from '../../machines/authMachine';
+import { destroyTransitKeys } from '../../services/transitKeyStore';
 
 interface InvitationDetails {
   /** Server-side comparison of the invited address with the pending-auth cookie. The address itself is never sent. */
@@ -165,6 +166,8 @@ export const AcceptInvitation = (): ReactElement => {
       );
 
       const { user } = loginResponse.data;
+      // A new session: the key pairs of any earlier one go before it sets up.
+      await destroyTransitKeys();
 
       // Step 3: Prime localStorage so authMachine's hasStoredSession guard fires on reload
       localStorage.setItem('user_id', user.id);

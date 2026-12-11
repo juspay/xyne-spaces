@@ -1,25 +1,8 @@
-import type { WorkflowRecord, FolderRecord, ExecutionRecord } from '@xyne/workflow-sdk';
+import type { WorkflowRecord } from '@xyne/workflow-sdk';
 import { db } from '@/database/client';
 import { WORKFLOWS_SCOPE, WORKFLOWS_TYPE } from '@/workflowsV2/constants';
-import { toWorkflowRecord, toFolderRecord, toExecutionRecord } from '@/workflowsV2/utils';
-import { asSystem } from './base';
-
-/**
- * Relocated from workflowsV2/authorizer.ts's executionWorkspaces. Execution records carry no
- * attributes, and runs are read across workspaces (the worker needs any of them), so this is
- * the check that keeps a run inside its own workspace.
- */
-export function executionWorkspacesQuery(ids: readonly string[]): Promise<Array<{ id: string; workspaceId: string }>> {
-  return asSystem(
-    ['WorkflowExecution'],
-    'authorizer reads runs across workspaces to check each one against its own tenant key',
-    () =>
-      db.workflowExecution.findMany({
-        where: { id: { in: [...new Set(ids)] }, ...WORKFLOWS_SCOPE },
-        select: { id: true, workspaceId: true },
-      }),
-  );
-}
+import { toWorkflowRecord } from '@/workflowsV2/utils';
+import { asService, asSystem } from './base';
 
 /**
  * Relocated from workflowsV2/agents/callback.ts. Resolve which tenant to become BEFORE opening
@@ -68,38 +51,6 @@ export async function findActiveWorkflowsQuery(
 }
 
 /**
- * Relocated from persistence.ts's listAllActiveWorkflows. Not part of the SDK interface — the
- * worker's cold-start cron recovery needs it to re-register schedules after a restart, which is
- * inherently cross-tenant.
- */
-export function listAllActiveWorkflowsQuery(): Promise<WorkflowRecord[]> {
-  return asSystem(
-    ['Workflow'],
-    'cold-start cron recovery re-registers schedules across every workspace after a restart',
-    async () => {
-      const rows = await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' } });
-      return rows.map(toWorkflowRecord);
-    },
-  );
-}
-
-/**
- * Relocated from persistence.ts's listAllFolders. SYSTEM integrity read — the reparent cycle
- * check must see folders the caller cannot, or a hidden descendant lets a cycle through. These
- * rows must never be returned to a caller.
- */
-export function listAllFoldersQuery(): Promise<FolderRecord[]> {
-  return asSystem(
-    ['WorkflowFolder'],
-    'reparent cycle check must see every folder, including ones the caller cannot — never returned to a caller',
-    async () => {
-      const rows = await db.workflowFolder.findMany();
-      return rows.map(toFolderRecord);
-    },
-  );
-}
-
-/**
  * Relocated from persistence.ts's countWorkflowsInFolder. SYSTEM integrity read — deletion is
  * blocked while a folder holds ANY workflow, including ones the caller cannot see. Counting only
  * visible rows would let a caller delete a folder out from under someone else's workflows.
@@ -113,14 +64,11 @@ export function countWorkflowsInFolderQuery(folderId: string): Promise<number> {
 }
 
 /**
- * Relocated from persistence.ts's getExecution. SYSTEM read — the worker calls this to discover
- * which workspace an execution belongs to, i.e. BEFORE it can open a tenant context, so it must
- * not itself be scoped by one.
- */
-/**
  * Relocated from workers/workflowsWorker.ts. Resolve which workspace a job acts as, BEFORE any
  * tenant context is open — a job arrives with nothing but an id, and the process cannot know
- * which tenant to become until it has read a row, which it cannot do while scoped.
+ * which tenant to become until it has read a row, which it cannot do while scoped. Fallback only:
+ * jobs queued with their workspaceId skip it (queued with no context, or before the payload
+ * carried it).
  */
 export function workspaceForExecution(executionId: string): Promise<string | null> {
   return asSystem(
@@ -151,20 +99,22 @@ export function workspaceForWorkflow(workflowId: string): Promise<string | null>
   );
 }
 
-export function getExecutionQuery(executionId: string): Promise<ExecutionRecord | null> {
-  return asSystem(
+/**
+ * Whether an execution is visible yet in its workspace. The job carries the workspace, so this
+ * reads inside that workspace's scope; the worker polls it to ride out replication lag on a
+ * freshly created run.
+ */
+export async function executionVisibleInWorkspace(executionId: string, workspaceId: string): Promise<boolean> {
+  const row = await asService(
     ['WorkflowExecution'],
-    'worker must discover the execution\'s workspace before it can open a tenant context',
-    async () => {
-      const row = await db.workflowExecution.findFirst({
-        where: { id: executionId, ...WORKFLOWS_SCOPE },
-        include: {
-          workflow: { select: { metadata: true } },
-          workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true } },
-        },
-      });
-      if (!row) return null;
-      return toExecutionRecord(row, row.workflow?.metadata ?? null, row.workflowExecutionState);
-    },
+    'workflow worker: is the queued execution visible yet in the job\'s own workspace (replication lag)',
+    'workflows-worker',
+    workspaceId,
+    async () =>
+      await db.workflowExecution.findUnique({
+        where: { id: executionId, workflowType: WORKFLOWS_TYPE },
+        select: { id: true },
+      }),
   );
+  return row !== null;
 }

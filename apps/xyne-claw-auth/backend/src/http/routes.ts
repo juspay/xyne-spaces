@@ -19,6 +19,7 @@ import { twinDraftInternalRouter } from "../routes/twin-draft-internal.js";
 import { attachmentsInternalRouter } from "../routes/attachments.js";
 import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js";
 import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js";
+import { mcpCredentialsInternalRouter } from "../routes/mcp-credentials-internal.js";
 import { agentsInternalRouter } from "../routes/agents-internal.js";
 import { agentsRouter } from "../routes/agents.js";
 import { spacesRouter } from "../routes/spaces.js";
@@ -81,7 +82,6 @@ import { sentryRemoteOAuthRouter, sentryRemoteCallbackRouter } from "../routes/s
 import { mixpanelRemoteOAuthRouter, mixpanelRemoteCallbackRouter } from "../routes/mixpanel-remote-oauth.js";
 import { firefliesRemoteOAuthRouter, firefliesRemoteCallbackRouter } from "../routes/fireflies-remote-oauth.js";
 import { atlassianRemoteOAuthRouter, atlassianRemoteCallbackRouter } from "../routes/atlassian-remote-oauth.js";
-import { oauthTokenRouter } from "../routes/oauth-token.js";
 import { rapidApiLinkedInRouter } from "../routes/rapidapi-linkedin.js";
 import { dailyBriefRouter } from "../routes/daily-brief.js";
 import { proactiveInboxRouter, gmailPushRouter } from "../routes/proactive-inbox.js";
@@ -237,6 +237,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/workflow-sandbox`, requireSpacesService, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (Spaces service assertion)
   app.use(`${BASE}/internal/agents`, requireSpacesService, agentsInternalRouter); // Spaces → is this app a Claw agent? decides AGENT vs APP at install (Spaces service assertion)
   app.use(`${BASE}/internal/app-connectors`, requireSpacesService, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (Spaces service assertion)
+  app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/surface`, requireRuntime, surfaceInternalRouter);       // app-control calls from xyne-claw → the user's desktop window
   app.use(`${BASE}/internal/sessions`, requireRuntime, sessionsArchiveRouter);     // archive/restore session JSONLs to GCS — runtime only (transcripts)
   // Spaces → org/workspace/user provisioning. The Spaces provisioning worker
@@ -264,11 +265,7 @@ function mountCoreApi(app: Express): void {
 }
 
 function mountOAuthProviders(app: Express): void {
-  // Generic live OAuth-token read for every connector — GET /users/:userId/oauth/:provider/token.
-  // Mounted before the per-provider routers (which now only serve authorize/callback)
-  // so it owns the `/token` path. Same requireAuth guard; the handler additionally
-  // requires the run's HMAC session token. See routes/oauth-token.ts.
-  app.use(`${BASE}/users`, requireAuth, oauthTokenRouter);
+  // The per-provider routers serve authorize/callback only: no route hands a stored token out.
   app.use(`${BASE}/users`, requireAuth, googleOAuthRouter);
   app.use(BASE, googleCallbackRouter);
   app.use(`${BASE}/users`, requireAuth, microsoftOAuthRouter);

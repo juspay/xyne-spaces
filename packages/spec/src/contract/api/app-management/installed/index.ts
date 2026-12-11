@@ -34,6 +34,36 @@ const fetchConfig = z.object({
   response: z.object({ messagesPath: z.string(), nextCursorPath: z.string(), fields: z.record(z.string(), z.string()) }),
 });
 
+/** One message as the test's mapping read it (appFetchConfig.ts MappedExportMessage). */
+const mappedExportMessage = z.object({
+  externalId: z.string(),
+  externalThreadId: z.string().optional(),
+  subject: z.string().optional(),
+  body: z.string(),
+  sender: z.object({ email: z.string(), name: z.string().optional() }),
+  recipients: z.array(z.string()).optional(),
+  sentAt: z.string(),
+  additionalFormFields: z.record(z.string(), z.unknown()).optional(),
+  attachments: z
+    .array(z.object({ fileName: z.string(), fileUrl: z.string(), mimeType: z.string().optional(), size: z.number().optional() }))
+    .optional(),
+});
+/** A fetch-config test's report: the request sent (no headers: they carry the signature) and what came back. */
+const fetchConfigTestResult = z.object({
+  ok: z.boolean(),
+  stage: z.enum(['transport', 'response', 'contract']).optional(),
+  status: z.number().optional(),
+  durationMs: z.number().optional(),
+  error: z.string().optional(),
+  responsePreview: z.string().optional(),
+  messageCount: z.number().optional(),
+  skippedCount: z.number().optional(),
+  invalidRows: z.array(z.string()).optional(),
+  hasNextCursor: z.boolean().optional(),
+  sampleMessage: mappedExportMessage.nullable().optional(),
+  sent: z.object({ url: z.string(), method: z.enum(['GET', 'POST']), body: z.string().nullable() }),
+});
+
 // ── Installed apps ──────────────────────────────────────────────────────────
 
 const resourceParams = z.object({ installedAppId: z.string().min(1).trim(), resourceType: z.string().min(1) });
@@ -103,5 +133,30 @@ export const installed = route('/installed', {
     path: '/:installedAppId/fetch-config',
     params: installedAppId,
     response: z.object({ configured: z.literal(false) }),
+  },
+  /**
+   * Replace the config. The body is the config itself, checked by the controller against the
+   * backend's AppFetchConfigSchema (400 `Invalid fetch configuration` with `issues`); secret header
+   * values left redacted keep their stored value.
+   */
+  fetchConfigSet: {
+    method: 'PUT',
+    path: '/:installedAppId/fetch-config',
+    params: installedAppId,
+    body: z.unknown(),
+    response: z.object({ configured: z.literal(true), config: fetchConfig }),
+  },
+  /**
+   * One real signed request over the last 24 hours, nothing ingested. `config` (unsaved form state,
+   * checked like a save) else the stored one; `channelId` renders {{channel.*}} for real. Both are
+   * checked by the controller, after the install lookup, as before. A failed test is a 200 with
+   * `ok: false` and the `stage` it broke at.
+   */
+  fetchConfigTest: {
+    method: 'POST',
+    path: '/:installedAppId/fetch-config/test',
+    params: installedAppId,
+    body: z.object({ config: z.unknown().optional(), channelId: z.unknown().optional() }),
+    response: fetchConfigTestResult,
   },
 });

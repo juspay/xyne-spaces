@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { WebClient } from '@slack/web-api';
 import { Request, Response } from 'express';
 import { logger } from '../../utils/logger';
@@ -126,3 +129,4 @@ export async function syncPinnedMessages({
   const skippedNote = skippedCount > 0 ? ` ${skippedCount} message(s) skipped (pinned after migration window).` : '';
   await postMessage({ channelId: slackChannelId, text: `✅ Pinned ${pinnedCount} conversation(s).${skippedNote}`, botToken });
 }
+*/

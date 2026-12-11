@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { transaction } from '../base';
 import { db } from '@/services/whatsappMigrationService';
 
@@ -49,3 +52,4 @@ export function purgeImportTx2(sourceId: string) {
     return externalDeleteResult.count;
   });
 }
+*/

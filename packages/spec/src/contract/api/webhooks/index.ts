@@ -10,12 +10,6 @@ const serviceAnswer = z.record(z.string(), z.unknown());
 
 /** `/webhooks`. Key order is the mount order. */
 export const webhooks = route('/webhooks', {
-  /** A GitHub event (legacy address, no workspace), signed with X-Hub-Signature-256. */
-  github: {
-    method: 'POST',
-    path: '/github',
-    response: serviceAnswer,
-  },
   /** A GitHub event for a workspace, signed with X-Hub-Signature-256. */
   githubWorkspace: {
     method: 'POST',

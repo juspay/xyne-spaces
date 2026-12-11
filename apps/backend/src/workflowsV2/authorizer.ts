@@ -12,7 +12,8 @@ import {
   WORKFLOW_ACTIONS,
 } from '@xyne/workflow-sdk';
 import { AccessType } from '@xyne/shared';
-import { executionWorkspacesQuery } from '@/bypassAcl/workflowServices';
+import { db } from '@/database/client';
+import { WORKFLOWS_SCOPE } from './constants';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { attrsOf } from './utils';
@@ -110,13 +111,17 @@ export class XyneWorkflowAuthorizer implements WorkflowAuthorizer<XyneCtx, XyneF
   }
 
   /**
-   * The workspace each run belongs to, from the run's own tenant key. Execution
-   * records carry no attributes, and runs are read across workspaces (the worker
-   * needs any of them), so this is the check that keeps a run inside its workspace.
+   * The workspace each run belongs to, from the run's own tenant key (execution records carry no
+   * attributes). A plain query under the caller's WorkflowExecution ACL: a run the caller cannot
+   * see is not returned, so it is denied (a guest only sees runs of workflows on tickets they can
+   * reach).
    */
   private async executionWorkspaces(ids: readonly string[]): Promise<ReadonlyMap<string, string>> {
     if (ids.length === 0) return new Map();
-    const rows = await executionWorkspacesQuery(ids);
+    const rows = await db.workflowExecution.findMany({
+      where: { id: { in: [...new Set(ids)] }, ...WORKFLOWS_SCOPE },
+      select: { id: true, workspaceId: true },
+    });
     return new Map(rows.map((row) => [row.id, row.workspaceId]));
   }
 

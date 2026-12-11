@@ -14,6 +14,7 @@ import { errMsg } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { usageHeaders, type UsageScope } from "../lib/http.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("goal-judge-client", createTraceId());
 // Default 30 minutes — must match (or exceed) the inner judge timeout in
@@ -51,7 +52,7 @@ export async function judgeGoalViaClaw(req: GoalJudgeRequest, usage: UsageScope 
   }
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/goal-judge`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url), ...usageHeaders(usage) },
       body: JSON.stringify(req),

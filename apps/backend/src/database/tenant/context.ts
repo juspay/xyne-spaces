@@ -10,8 +10,8 @@
  * at DB-call time — after whichever per-route auth populated it. Adding a new
  * auth path later needs no wiring here.
  *
- * For non-HTTP entry points (workers, cron, sockets) with no `req`, wrap the
- * work in `runWithContext` / `runAsSystem`.
+ * For non-HTTP entry points (workers, cron, sockets) with no `req`, open a scope
+ * through bypassAcl/base.ts (inWorkspace, asService, asSystem).
  */
 import { AsyncLocalStorage } from 'async_hooks';
 import type { Request, Response, NextFunction } from 'express';
@@ -23,8 +23,8 @@ import type { Request, Response, NextFunction } from 'express';
  *             per-user ACL. Opened by `tenantScopeMiddleware` on every HTTP request.
  * `service` — work done on behalf of the workspace rather than one member — jobs, workers,
  *             webhooks, maintenance sweeps: workspace scope only, per-table ACLs skipped.
- *             Opened by `runAsServiceActor`, or entered from a user context via
- *             `withWorkspaceScope`.
+ *             Opened by `runAsServiceActor` or `runInWorkspace` (bypassAcl asService /
+ *             inWorkspace), or by a request marked with `markRequestInWorkspace`.
  * `system`  — cross-workspace maintenance: no scope applied at all. Opened by `runAsSystem`.
  *
  * Decide the actor ONCE, where the context is opened. A controller answering a request is
@@ -41,6 +41,12 @@ export type TenantCtx = {
   memberId?: string;
   /** Required: every construction site must state the privilege level it is opening. */
   actor: ActorKind;
+  /**
+   * The real user a workspace-scope context (`service`) acts for, recorded as the audit actor.
+   * Set by runInWorkspace and by a route marked with markRequestInWorkspace; absent for service
+   * actors with synthetic ids (asService).
+   */
+  auditUserId?: string;
 };
 
 /**
@@ -53,11 +59,12 @@ export type TenantCtx = {
 export const SYSTEM_USER_ID = 'system';
 export const SYSTEM_WORKSPACE_ID = 'system';
 
-type CtxSource = { kind: 'explicit'; ctx: TenantCtx } | { kind: 'request'; req: Request };
+/** An explicit context may carry the HTTP request it was opened inside (see runInWorkspace). */
+type CtxSource = { kind: 'explicit'; ctx: TenantCtx; req?: Request } | { kind: 'request'; req: Request };
 
 const storage = new AsyncLocalStorage<CtxSource>();
 
-/** Marks a request whose route declared itself workspace-scoped (see `workspaceScopedRoute`). */
+/** Marks a request whose route works FOR the workspace (see `markRequestInWorkspace`). */
 const WORKSPACE_SCOPED = Symbol('workspaceScoped');
 
 function resolve(source: CtxSource | undefined): TenantCtx | null {
@@ -65,13 +72,16 @@ function resolve(source: CtxSource | undefined): TenantCtx | null {
   if (source.kind === 'explicit') return source.ctx;
   const user = source.req.user;
   if (!user?.id || !user?.workspaceId) return null;
+  // A route marked with markRequestInWorkspace works FOR the workspace: workspace scope only.
+  const inWorkspace = (source.req as unknown as Record<symbol, boolean>)[WORKSPACE_SCOPED] === true;
   return {
     userId: user.id,
     workspaceId: user.workspaceId,
     role: user.role,
     orgRole: user.orgRole,
     memberId: user.memberId,
-    actor: 'user',
+    actor: inWorkspace ? 'service' : 'user',
+    ...(inWorkspace ? { auditUserId: user.id } : {}),
   };
 }
 
@@ -89,10 +99,12 @@ export function isRequestContext(): boolean {
   return !(source.req as unknown as Record<symbol, boolean>)[WORKSPACE_SCOPED];
 }
 
-/** The request whose scope is open, or null outside one (jobs, workers, explicit contexts). */
+/**
+ * The request whose scope is open, or null outside one (jobs, workers, explicit contexts). A
+ * workspace scope opened inside a request (runInWorkspace) still answers with that request.
+ */
 export function currentRequest(): Request | null {
-  const source = storage.getStore();
-  return source?.kind === 'request' ? source.req : null;
+  return storage.getStore()?.req ?? null;
 }
 
 /** Read the current tenant context, or null when none is open / resolvable. */
@@ -110,29 +122,43 @@ export function currentWorkspaceId(): string | null {
   return ctx && ctx.actor !== 'system' ? ctx.workspaceId : null;
 }
 
-/** What a caller may set. `actor` is excluded so privilege is only chosen by the helpers below. */
-export type PrincipalCtx = Omit<TenantCtx, 'actor'>;
+/**
+ * The user and workspace a workspace scope opens with. `auditUserId` is who the audit log records
+ * (default: `userId`); null when there is no real user to record (a synthetic service actor).
+ */
+export type WorkspaceScope = { userId: string; workspaceId: string; auditUserId?: string | null };
 
 /**
- * Run `fn` with workspace scope only — the table's per-user predicate is replaced by plain
- * workspace scope, so "my rows" becomes "this workspace's rows". The tenant boundary is
- * unchanged, and a `system` context is left alone.
- *
- * For work that legitimately spans the workspace's members: a recipient fan-out, a
- * maintenance sweep, a job acting for the workspace. `runAsServiceActor` OPENS such a
- * context; this enters one from a request. Wrap the routine, not each query.
+ * The current context's user and workspace, to open a workspace scope from inside a request or
+ * job. Null with no context, or under `system` (no single workspace; it must not be narrowed).
  */
-export function withWorkspaceScope<T>(fn: () => T): T {
+export function currentWorkspaceScope(): WorkspaceScope | null {
   const ctx = getContextOrNull();
-  if (!ctx) return fn();
-  // Don't narrow a `system` bypass into a workspace filter.
-  if (ctx.actor === 'system') return fn();
-  return storage.run({ kind: 'explicit', ctx: { ...ctx, actor: 'service' } }, fn);
+  if (!ctx || ctx.actor === 'system') return null;
+  // Keep whoever the current context records: the user itself, or none for a synthetic actor.
+  return {
+    userId: ctx.userId,
+    workspaceId: ctx.workspaceId,
+    auditUserId: ctx.actor === 'user' ? ctx.userId : (ctx.auditUserId ?? null),
+  };
 }
 
-/** Open a tenant scope for a non-HTTP entry point (worker, cron, socket, webhook). */
-export function runWithContext<T>(ctx: PrincipalCtx, fn: () => T): T {
-  return storage.run({ kind: 'explicit', ctx: { ...ctx, actor: 'user' } }, fn);
+/**
+ * Workspace scope only: every query is filtered and stamped with `scope.workspaceId`, and no
+ * table's per-user ACL applies. Works with or without a current context, and keeps the HTTP
+ * request (if any) so currentRequest() still finds it. Reached only through bypassAcl/base.ts's
+ * inWorkspace (the validator fences this call).
+ */
+export function runInWorkspace<T>(scope: WorkspaceScope, fn: () => T): T {
+  const req = storage.getStore()?.req;
+  const auditUserId = scope.auditUserId === undefined ? scope.userId : scope.auditUserId;
+  const ctx: TenantCtx = {
+    userId: scope.userId,
+    workspaceId: scope.workspaceId,
+    actor: 'service',
+    ...(auditUserId ? { auditUserId } : {}),
+  };
+  return storage.run({ kind: 'explicit', ctx, ...(req ? { req } : {}) }, fn);
 }
 
 /**
@@ -179,16 +205,11 @@ export function runInRequestContext<T>(req: Request, fn: () => T): T {
 }
 
 /**
- * Declare a route as acting FOR the workspace rather than for the caller — admin sweeps,
- * backfills and migrations. Mount it after the route's auth/authorization middleware: the
- * caller is still authenticated and authorized as themselves, but the work that follows is
- * scoped to the workspace instead of to their own rows.
- *
- * Applies to everything downstream, including work the handler leaves running after it has
- * responded. Without a resolvable principal it defers to the request scope, so a missing
- * context can only ever narrow, never widen.
+ * Marks a request as working FOR the workspace: once its user resolves, every query gets workspace
+ * scope only (no per-user ACL), and the audit records that user. A marker rather than a scope so it
+ * can be mounted before the sub-router's own auth: the user is read when a query runs. Reached only
+ * through bypassAcl/base.ts's inWorkspaceRoute (the validator fences this call).
  */
-export function workspaceScopedRoute(req: Request, _res: Response, next: NextFunction): void {
+export function markRequestInWorkspace(req: Request): void {
   (req as unknown as Record<symbol, boolean>)[WORKSPACE_SCOPED] = true;
-  next();
 }

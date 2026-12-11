@@ -293,6 +293,7 @@ const envSchema = Joi.object({
   // "<version>:<base64 uncompressed P-256 point>", comma separated.
   CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
+  CALL_RECORDING_ENGINE: Joi.string().valid('egress', 'recorder').default('egress'),
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
   FCM_SERVICE_ACCOUNT_BASE64: Joi.string().allow('').default(''),
@@ -654,6 +655,11 @@ const envSchema = Joi.object({
   // than stored as transit ciphertext the backend cannot use), and call AI calls LiteLLM
   // directly (LITELLM_BASE_URL, CALL_LITELLM_API_KEY).
   TRANSIT_PROXY_ENABLED: Joi.boolean().default(false),
+  // Sealed call transcripts: the transcription agent gets the call's transcript key (an
+  // encryption-service grant for its pinned key, relayed in /session) and stores only the sealed
+  // object, never plaintext. Needs the agent's pinned transit key (PROXY_TRANSCRIPTION_CLIENT_KEYS).
+  // Off (default): the agent writes the plaintext .jsonl as before.
+  TRANSCRIPT_SEALING_ENABLED: Joi.boolean().default(false),
   // Egress transit proxy for app event webhooks. Set: external deliveries are sealed by the
   // encryption service and posted by the proxy, never by the backend. Empty = direct (default).
   TRANSIT_PROXY_EGRESS_URL: Joi.string().uri().allow('').default(''),
@@ -801,10 +807,6 @@ const envSchema = Joi.object({
   // 'enforce' blocks it. Start in shadow, switch to enforce once the logs are clean.
   UPLOAD_ARCHIVE_SCREENING: Joi.string().valid('shadow', 'enforce').default('shadow'),
   SDK_API_ENABLED: Joi.boolean().default(false),
-  // Migration routes (/api/migration/* and the /migrate/api/migration/* alias):
-  // Slack/Jira/WhatsApp/Confluence migration, cleanup, backfills. Off by default:
-  // the router is not mounted at all unless this is true.
-  MIGRATION_ROUTES_ENABLED: Joi.boolean().default(false),
   // Continuous CPU + heap profiling pushed to Grafana Pyroscope. Off by default;
   // needs PYROSCOPE_SERVER_ADDRESS (e.g. http://localhost:4040) to do anything.
   PYROSCOPE_ENABLED: Joi.boolean().default(false),
@@ -999,12 +1001,8 @@ export const config = {
     url: envVars.DATABASE_URL,
     readReplicaPoolUrl: envVars.DATABASE_READ_REPLICA_POOL_URL,
   },
-  migrationRoutes: {
-    /** Master switch. The /api/migration router is not mounted at all when false. */
-    enabled: envVars.MIGRATION_ROUTES_ENABLED,
-  },
   sdk: {
-    /** Master switch. The router is not mounted at all when false. */
+    /** Was the master switch for mounting /api/sdk. No route is mounted now, so nothing reads it. */
     enabled: envVars.SDK_API_ENABLED,
     /**
      * Development escape hatch: run reads against the primary pool when no read
@@ -1267,6 +1265,7 @@ export const config = {
     segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
     stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
     proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
+    engine: envVars.CALL_RECORDING_ENGINE as 'egress' | 'recorder',
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,
@@ -1625,6 +1624,7 @@ export const config = {
     encryptionS2sKey: envVars.ENC_S2S_KEY as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
+    transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,
     transitProxyEgressUrl: (envVars.TRANSIT_PROXY_EGRESS_URL as string).trim().replace(/\/+$/, ''),
     transitProxyEgressKeyVersion: envVars.TRANSIT_PROXY_EGRESS_KEY_VERSION as number,
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,

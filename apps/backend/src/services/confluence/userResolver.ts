@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import type { ConfluenceUser } from './confluenceClient';
@@ -484,3 +487,4 @@ export class ConfluenceUserResolver {
     return user.accountId || user.email || user.emailAddress || user.displayName || user.publicName || 'unknown';
   }
 }
+*/

@@ -20,18 +20,6 @@ import { fileSchema, SubApp } from '@/vespa/src/types';
  * unique so the fallback is unambiguous. Without it those docs could never be written again —
  * no store key could be fetched and y-sweet refuses to write without one.
  */
-/** A page of canvases by id across every workspace, for the store key backfill. */
-export function listCanvasDocIds(cursor: string | null, take: number) {
-  return asSystem(['Canvas'], 'y-sweet store key backfill: walks the canvases of every workspace', () =>
-    db.canvas.findMany({
-      where: cursor ? { id: { gt: cursor } } : {},
-      orderBy: { id: 'asc' },
-      take,
-      select: { id: true, workspaceId: true, viewAccessId: true, editAccessId: true },
-    }),
-  );
-}
-
 export function resolveYSweetDocWorkspaceId(docId: string): Promise<string | null> {
   return asSystem(
     ['Canvas'],
@@ -50,39 +38,6 @@ export function resolveYSweetDocWorkspaceId(docId: string): Promise<string | nul
       return legacy?.workspaceId ?? null;
     },
   );
-}
-
-/** The org of a doc's workspace, to provision the workspace's canvas DEK. Runs as system for the same reason. */
-export function resolveWorkspaceOrgId(workspaceId: string): Promise<string | null> {
-  return asSystem(['Workspace'], 'canvas content key: provisioned for the doc workspace before any scope exists', async () => {
-    const workspace = await db.workspace.findUnique({ where: { id: workspaceId }, select: { orgId: true } });
-    return workspace?.orgId ?? null;
-  });
-}
-
-/** A writer's view of the row: its workspace, the DB JSON (for `rev`) and whether it has its key. */
-export function readCanvasRowForWrite(canvasId: string) {
-  return asSystem(['Canvas', 'CanvasVersion'], 'canvas content writer: rev and key state before a write, access checked by the caller', () =>
-    db.canvas.findUnique({
-      where: { id: canvasId },
-      select: { workspaceId: true, content: true, isCollaborative: true, _count: { select: { versions: true } } },
-    }),
-  );
-}
-
-/** isCanvasContentKeyed by JSON path filters, so only a migrating canvas loads its content (for `legacySv`). */
-export function readCanvasKeyState(canvasId: string): Promise<{ workspaceId: string; keyed: boolean; legacySv: string | null } | null> {
-  const marked = (key: '_enc' | '_migrating') => ({ id: canvasId, content: { path: [key], equals: 'v1' } });
-  return asSystem(['Canvas'], 'canvas key state for a ticket, access checked by the caller', async () => {
-    const [row, encrypted, migrating] = await Promise.all([
-      db.canvas.findUnique({ where: { id: canvasId }, select: { workspaceId: true } }),
-      db.canvas.count({ where: marked('_enc') }),
-      db.canvas.findFirst({ where: marked('_migrating'), select: { content: true } }),
-    ]);
-    if (!row) return null;
-    const legacySv = (migrating?.content as { legacySv?: unknown } | undefined)?.legacySv;
-    return { workspaceId: row.workspaceId, keyed: encrypted > 0 || !!migrating, legacySv: typeof legacySv === 'string' ? legacySv : null };
-  });
 }
 
 /** what the backend writes to `canvases.content`: a stored shape, or its own typed blocks. */

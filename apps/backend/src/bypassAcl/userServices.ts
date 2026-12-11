@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -402,4 +403,53 @@ export function ensureUserPresenceData(userId: string, workspaceId: string): Pro
       }
     },
   );
+}
+
+/** A member's identity as the per-table ACLs read it: the same fields auth puts on `req.user`. */
+export interface UserIdentity {
+  id: string;
+  workspaceId: string;
+  role: string;
+  orgRole: string;
+  memberId: string;
+}
+
+/**
+ * Resolve a member's identity (role, org role, org member id) from a user id and workspace id, for
+ * code outside an HTTP request that must query as that member, e.g. a worker running a job the
+ * member caused. The ids usually come from a job payload, so this makes the same checks
+ * middleware/auth.ts makes for a JWT and returns null when the member cannot act: not in the
+ * workspace, deactivated, or gone from the workspace or the org.
+ *
+ * Runs as system: it is the lookup that builds a context, so none exists yet, and org_members
+ * has no workspaceId to scope by.
+ */
+export function getUserIdentityData(userId: string, workspaceId: string): Promise<UserIdentity | null> {
+  return asSystem(
+    ['User', 'OrgMember'],
+    'resolve a member identity (role, org role, member id) before any context exists; keyed by user id + workspace id',
+    async () => {
+      const user = await db.user.findFirst({
+        where: { id: userId, workspaceId },
+        select: {
+          role: true,
+          status: true,
+          leftAt: true,
+          orgMemberId: true,
+          orgMember: { select: { role: true, leftAt: true } },
+        },
+      });
+      if (!user?.orgMember || user.status === UserStatus.INACTIVE || user.leftAt || user.orgMember.leftAt) return null;
+      return { id: userId, workspaceId, role: user.role, orgRole: user.orgMember.role, memberId: user.orgMemberId };
+    },
+  );
+}
+
+/**
+ * The request a worker's queries run under, as `identity` (pass to runInRequestContext): the same
+ * `user` fields auth puts on an HTTP request, which is all the per-table ACLs read. Not an HTTP
+ * request: url/method/headers are blanks so request readers (file encryption) see "no upload".
+ */
+export function identityRequest(identity: UserIdentity): Request {
+  return { user: identity, originalUrl: '', method: 'JOB', headers: {} } as unknown as Request;
 }

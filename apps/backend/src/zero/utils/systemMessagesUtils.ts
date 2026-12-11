@@ -320,6 +320,8 @@ export async function updateCallSystemMessageOnEnd(
       isCallMessage: true,
       callId,
       durationMs,
+      // Kept for the call bubble's header once the AI title replaces `content` (processCallWithSummaryTx).
+      callEndedText: finalContent,
       ...(isHeadlessRecording && { isHeadlessRecording: true }),
     },
   });
@@ -365,6 +367,8 @@ export async function updateCallSystemMessageInDatabase(
         callId,
         operation: 'call_ended',
         durationMs,
+        // Kept for the call bubble's header once the AI title replaces `content` (processCallWithSummaryTx).
+        callEndedText: finalContent,
         ...(isHeadlessRecording && { isHeadlessRecording: true }),
       },
     },

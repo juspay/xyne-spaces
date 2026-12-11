@@ -19,9 +19,8 @@ import { useAllUnreadCount } from './useUnreadCount';
  *
  * NOTE (known limitation / follow-up): the count reflects the *currently active
  * workspace* only, because `useAllUnreadCount` reads from the per-workspace
- * state machine. Cross-workspace aggregation would require polling
- * `GET /activity/workspace-counts` (see WorkspaceSwitcher) and is intentionally
- * left out of this first version to keep the change scoped and network-free.
+ * state machine. There is no cross-workspace count (the batch endpoint was
+ * removed).
  */
 export const useElectronBadge = (): void => {
   const unreadCounts = useAllUnreadCount();

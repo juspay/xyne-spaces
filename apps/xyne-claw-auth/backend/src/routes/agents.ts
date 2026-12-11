@@ -1,8 +1,12 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
+import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-vault.js";
+import { DataPlaneError } from "../lib/data-plane.js";
+import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
+import { recordServerTools } from "../tool-sync.js";
 import { bearerOf, openProviderSecret, agentCredentialScope } from "../lib/provider-credential-vault.js";
 import { errMsg } from "../lib/errors.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
-import { safeFetch } from "../lib/safe-fetch.js";
+import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
 import {
   extractProviderMessage,
   modelServedBy,
@@ -23,7 +27,6 @@ import { prisma } from "../db.js";
 import { DEFAULT_NEW_AGENT_TOOL_SOURCES, mergeNewAgentToolDefaults } from "../lib/new-agent-tool-defaults.js";
 import { CONFIG } from "../config.js";
 import { encrypt, decrypt } from "../crypto.js";
-import { checkHealth } from "../health.js";
 import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
 import { validateCredentials } from "../validation.js";
 import { extractCodexBearer } from "../lib/codex-creds.js";
@@ -38,11 +41,13 @@ import {
   getRequesterId,
   getOrgId,
   isClawAdmin,
+  isOrgAdmin,
   requireRequester,
 } from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId, pinUserIdParam } from "../middleware/pin-user-id-param.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
+import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { buildAvailableToolsCatalog } from "./tools.js";
 import { validateAgentModelConfig, validateAwakeningConfig } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
@@ -250,7 +255,7 @@ async function normalizeGatewayServicesInConfig(config: Record<string, unknown> 
 router.post("/generate-prompt", async (req: Request, res: Response) => {
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/generate-prompt`;
-    const clawRes = await fetch(clawUrl, {
+    const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -276,7 +281,7 @@ router.post("/generate-prompt", async (req: Request, res: Response) => {
 router.post("/generate-output-format", async (req: Request, res: Response) => {
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/generate-output-format`;
-    const clawRes = await fetch(clawUrl, {
+    const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -343,7 +348,7 @@ router.post("/suggest-tools", async (req: Request, res: Response) => {
     };
 
     const clawUrl = `${CONFIG.xyneClawUrl}/suggest-tools`;
-    const clawRes = await fetch(clawUrl, {
+    const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -2916,7 +2921,7 @@ function installedBotUserId(jwtToken: string | undefined): string | null {
 
 /** One app-management call as the signed-in person; throws SpacesAgentError with Spaces' answer. */
 async function appManagementCall<T>(session: Record<string, string>, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-  const r = await fetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}${path}`, {
+  const r = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}${path}`, {
     method,
     headers: { ...session, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -3026,7 +3031,7 @@ router.post(
 
       const form = new FormData();
       form.append("picture", new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname);
-      const uploadRes = await fetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}/upload-picture/${encodeURIComponent(install.appId)}`, {
+      const uploadRes = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}/upload-picture/${encodeURIComponent(install.appId)}`, {
         method: "POST",
         headers: session,
         body: form,
@@ -3198,7 +3203,7 @@ export async function fetchAnthropicModels(apiKey: string, baseUrl?: string, aut
 
 router.post("/:slug/user-config/:userId/github-login", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
-    const ghRes = await fetch(GITHUB_DEVICE_CODE_URL, {
+    const ghRes = await safeFetch(GITHUB_DEVICE_CODE_URL, {
       method: "POST",
       headers: { Accept: "application/json" },
       body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, scope: "read:user" }),
@@ -3254,7 +3259,7 @@ router.post("/:slug/user-config/:userId/github-poll", pinUserIdParam, async (req
 
     const { device_code } = JSON.parse(raw) as { device_code: string; interval: number };
 
-    const ghRes = await fetch(GITHUB_ACCESS_TOKEN_URL, {
+    const ghRes = await safeFetch(GITHUB_ACCESS_TOKEN_URL, {
       method: "POST",
       headers: { Accept: "application/json" },
       body: new URLSearchParams({
@@ -3330,6 +3335,8 @@ router.post("/:slug/user-config/:userId/claude-models", pinUserIdParam, async (r
       return;
     }
 
+    // Never send the key to an endpoint the org's admins have not approved (lib/llm-endpoints.ts).
+    await assertLlmEndpointUsable(getOrgId(req) ?? "", "claude", cred.baseUrl, cred.authType);
     const models = await fetchAnthropicModels(cred.apiKey, cred.baseUrl, cred.authType);
     res.json({ success: true, data: models });
   } catch (err) {
@@ -3538,7 +3545,10 @@ router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async
       return;
     }
 
-    const { ciphertext, iv, authTag } = encrypt(JSON.stringify(credentials), CONFIG.encryptionKey);
+    const sealed = await sealMcpCredentials(
+      { kind: "agent", agentId: agent.id, mcpServerId: server.id, slug: instanceSlug },
+      credentials as Record<string, unknown>,
+    );
     const cleanDisplayName = typeof displayName === "string" && displayName.trim().length > 0
       ? displayName.trim()
       : null;
@@ -3550,15 +3560,11 @@ router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async
         mcpServerId: server.id,
         slug: instanceSlug,
         displayName: cleanDisplayName,
-        encryptedCreds: ciphertext,
-        iv,
-        authTag,
+        ...sealed,
         ...(requesterId ? { createdByUserId: requesterId } : {}),
       },
       update: {
-        encryptedCreds: ciphertext,
-        iv,
-        authTag,
+        ...sealed,
         // Only overwrite displayName when caller explicitly sent one.
         // Stops a creds-only update from blowing away a previously-set label.
         ...(cleanDisplayName !== null ? { displayName: cleanDisplayName } : {}),
@@ -3628,106 +3634,111 @@ router.delete(
   },
 );
 
-// Health-check a single agent-pinned MCP instance. Mirrors the global
-// connection health route (routes/connections.ts) but loads credentials
-// from agentMcpConnection instead of userMcpConnection, so an agent owner
-// can see whether a pinned token (e.g. an expired Grafana token) is
-// actually reachable. The agent MCP tab previously showed a hardcoded
-// "connected" badge that never reflected reality.
+// Health check and tool list on a single agent-pinned MCP instance. Mirror
+// the user connection routes (routes/connections.ts): the data plane runs
+// them under the requesting person's device signature (header
+// x-claw-device-signature) over { op: "connection", server,
+// owner: "agent:<slug>:<instance>", action: "health" | "list" }. These routes
+// vouch that the person may use the row (agent owner, contributor or admin);
+// claw-auth never opens it.
 //
-// The first arg to checkHealth() is used purely as an MCP session-cache
-// key. We pass a synthetic `agent:<agentId>:<slug>` id (NEVER a real
+// The session key is a synthetic `agent:<agentId>:<slug>` id (NEVER a real
 // userId) so probing an agent connection cannot evict or rebuild the
-// requesting user's own GLOBAL MCP session for the same server type.
+// requesting user's own MCP session for the same server type.
+
+/**
+ * The agent's stored connection for the route's server type and instance, with the requester
+ * and their device signature. Sends the error response and returns null when any is missing.
+ */
+async function agentStoredConnectionFor(
+  req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>,
+  res: Response,
+): Promise<{ requesterId: string; deviceSignature: string; connection: StoredConnection } | null> {
+  const agent = req.agentContext!.agent;
+  const { mcpServerType, instanceSlug } = req.params;
+  if (!isValidSlug(instanceSlug)) {
+    res.status(400).json({ success: false, error: "Invalid instance slug" });
+    return null;
+  }
+  const requesterId = getRequesterId(req);
+  if (!requesterId) {
+    res.status(401).json({ success: false, error: "Authenticated user is required" });
+    return null;
+  }
+  const deviceSignature = deviceSignatureOf(req.headers);
+  if (!deviceSignature) {
+    res.status(403).json({ success: false, error: "device-signature-required" });
+    return null;
+  }
+  const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+  if (!server) {
+    res.status(404).json({ success: false, error: `Unknown mcpServerType: ${mcpServerType}` });
+    return null;
+  }
+  const row = await prisma.agentMcpConnection.findUnique({
+    where: { agentId_mcpServerId_slug: { agentId: agent.id, mcpServerId: server.id, slug: instanceSlug } },
+  });
+  const sealed = row
+    ? await sealedMcpCredential({ kind: "agent", agentId: agent.id, mcpServerId: server.id, slug: instanceSlug }, row)
+    : null;
+  if (!sealed) {
+    res.status(404).json({ success: false, error: "Connection not found" });
+    return null;
+  }
+  return {
+    requesterId,
+    deviceSignature,
+    connection: {
+      sessionUserId: `agent:${agent.id}:${instanceSlug}`,
+      serverType: server.type,
+      sealed,
+      owner: `agent:${agent.slug}:${instanceSlug}`,
+      instance: instanceSlug,
+    },
+  };
+}
+
+/** The data plane refused (its reason, so the browser signs again) or failed (500). */
+function sendAgentConnectionFailure(res: Response, err: unknown, label: string): void {
+  if (err instanceof DataPlaneError && err.status < 500) {
+    res.status(err.status).json({ success: false, error: err.reason ?? "refused" });
+    return;
+  }
+  log.error(`[agents] agent mcp ${label} error:`, err);
+  res.status(500).json({ success: false, error: "Internal server error" });
+}
+
 router.get(
   "/:slug/mcp/connections/:mcpServerType/:instanceSlug/health",
   requireAgentOwnerContributorOrAdmin,
   async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
     try {
-      const agent = req.agentContext!.agent;
-      const { mcpServerType, instanceSlug } = req.params;
-      if (!isValidSlug(instanceSlug)) {
-        res.status(400).json({ success: false, error: "Invalid instance slug" });
-        return;
-      }
-      const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
-      if (!server) {
-        res.status(404).json({ success: false, error: `Unknown mcpServerType: ${mcpServerType}` });
-        return;
-      }
-      const connection = await prisma.agentMcpConnection.findUnique({
-        where: { agentId_mcpServerId_slug: { agentId: agent.id, mcpServerId: server.id, slug: instanceSlug } },
-      });
-      if (!connection) {
-        res.status(404).json({ success: false, error: "Connection not found" });
-        return;
-      }
-
-      const decrypted = decrypt(connection.encryptedCreds, connection.iv, connection.authTag, CONFIG.encryptionKey);
-      const credentials = JSON.parse(decrypted) as Record<string, unknown>;
-
-      // Isolated session key - never a real userId (see note above).
-      const healthSessionId = `agent:${agent.id}:${instanceSlug}`;
-
-      // Google / Microsoft are OAuth-token connectors, not MCP adapters -
-      // check them directly, mirroring the global connection health route.
-      if (server.type === "google") {
-        const start = Date.now();
-        const token = (credentials as { accessToken?: string }).accessToken;
-        if (!token) {
-          res.json({ success: true, data: { healthy: false, message: "No access token stored", latencyMs: 0 } });
-          return;
-        }
-        try {
-          const gRes = await fetch("https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=" + encodeURIComponent(token));
-          const latencyMs = Date.now() - start;
-          if (gRes.ok) {
-            const info = (await gRes.json()) as { email?: string; expires_in?: number };
-            res.json({ success: true, data: { healthy: true, message: `Connected as ${info.email ?? "unknown"} (expires in ${info.expires_in ?? "?"}s)`, latencyMs } });
-          } else {
-            const refreshToken = (credentials as { refreshToken?: string }).refreshToken;
-            res.json({ success: true, data: refreshToken
-              ? { healthy: true, message: "Token expired but refresh token available - will auto-refresh on next use", latencyMs }
-              : { healthy: false, message: "Token expired and no refresh token", latencyMs } });
-          }
-        } catch (err) {
-          res.json({ success: true, data: { healthy: false, message: err instanceof Error ? err.message : "Health check failed", latencyMs: Date.now() - start } });
-        }
-        return;
-      }
-
-      if (server.type === "microsoft") {
-        const start = Date.now();
-        const token = (credentials as { accessToken?: string }).accessToken;
-        if (!token) {
-          res.json({ success: true, data: { healthy: false, message: "No access token stored", latencyMs: 0 } });
-          return;
-        }
-        try {
-          const msRes = await fetch("https://graph.microsoft.com/v1.0/me", { headers: { Authorization: `Bearer ${token}` } });
-          const latencyMs = Date.now() - start;
-          if (msRes.ok) {
-            const info = (await msRes.json()) as { displayName?: string; mail?: string };
-            res.json({ success: true, data: { healthy: true, message: `Connected as ${info.displayName ?? info.mail ?? "unknown"}`, latencyMs } });
-          } else if (msRes.status === 401) {
-            const refreshToken = (credentials as { refreshToken?: string }).refreshToken;
-            res.json({ success: true, data: refreshToken
-              ? { healthy: true, message: "Token expired but refresh token available - will auto-refresh on next use", latencyMs }
-              : { healthy: false, message: "Token expired and no refresh token", latencyMs } });
-          } else {
-            res.json({ success: true, data: { healthy: false, message: `Health check failed (HTTP ${msRes.status})`, latencyMs } });
-          }
-        } catch (err) {
-          res.json({ success: true, data: { healthy: false, message: err instanceof Error ? err.message : "Health check failed", latencyMs: Date.now() - start } });
-        }
-        return;
-      }
-
-      const result = await checkHealth(healthSessionId, server.type, server.name, credentials);
+      const found = await agentStoredConnectionFor(req, res);
+      if (!found) return;
+      const result = await storedConnectionHealth(found.requesterId, found.connection, { deviceSignature: found.deviceSignature });
       res.json({ success: true, data: result });
     } catch (err) {
-      log.error("[agents] agent mcp health check error:", err);
-      res.status(500).json({ success: false, error: "Internal server error" });
+      sendAgentConnectionFailure(res, err, "health check");
+    }
+  },
+);
+
+// The agent connect screen calls this right after connecting: the listed tools fill the
+// catalog (tool-sync.ts) for the agent-config picker.
+router.post(
+  "/:slug/mcp/connections/:mcpServerType/:instanceSlug/tools",
+  requireAgentOwnerContributorOrAdmin,
+  async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
+    try {
+      const found = await agentStoredConnectionFor(req, res);
+      if (!found) return;
+      const tools = await storedConnectionTools(found.requesterId, found.connection, { deviceSignature: found.deviceSignature });
+      await recordServerTools(found.connection.serverType, tools, { prune: true }).catch((err: unknown) =>
+        log.error(`[agents] catalog record failed for ${found.connection.serverType}:`, err),
+      );
+      res.json({ success: true, data: { tools } });
+    } catch (err) {
+      sendAgentConnectionFailure(res, err, "tool list");
     }
   },
 );
@@ -4080,7 +4091,7 @@ router.post(
       }
       await redis.del(key);
 
-      const tokRes = await fetch(AGENT_CODEX_TOKEN_URL, {
+      const tokRes = await safeFetch(AGENT_CODEX_TOKEN_URL, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -4218,7 +4229,7 @@ router.post(
       }
       await redis.del(key);
 
-      const tokRes = await fetch(AGENT_CLAUDE_TOKEN_URL, {
+      const tokRes = await safeFetch(AGENT_CLAUDE_TOKEN_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({
@@ -4279,7 +4290,7 @@ router.post(
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
-      const ghRes = await fetch(GITHUB_DEVICE_CODE_URL, {
+      const ghRes = await safeFetch(GITHUB_DEVICE_CODE_URL, {
         method: "POST",
         headers: { Accept: "application/json" },
         body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, scope: "read:user" }),
@@ -4335,7 +4346,7 @@ router.post(
       }
       const { device_code } = JSON.parse(raw) as { device_code: string };
 
-      const ghRes = await fetch(GITHUB_ACCESS_TOKEN_URL, {
+      const ghRes = await safeFetch(GITHUB_ACCESS_TOKEN_URL, {
         method: "POST",
         headers: { Accept: "application/json" },
         body: new URLSearchParams({
@@ -4506,6 +4517,13 @@ router.post(
         if (!baseUrl) baseUrl = cred.baseUrl ?? "";
       }
 
+      try {
+        await assertLlmEndpointUsable(agent.orgId, "litellm", baseUrl || null);
+      } catch (err) {
+        if (!(err instanceof LlmEndpointNotApprovedError)) throw err;
+        res.status(400).json({ success: false, error: err.message });
+        return;
+      }
       const root = (baseUrl || CONFIG.litellmBaseUrl).replace(/\/+$/, "");
       log.info(`[agents] litellm/models fetching ${root}/v1/models (keyLen=${apiKey.length}, source=${typedKey ? "typed" : "saved-cred"})`);
       const upstream = await safeFetch(
@@ -4771,6 +4789,28 @@ router.post(
 
       const existing = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, provider);
 
+      // A custom endpoint needs an admin of the agent's org to approve it: saving files the request,
+      // and the key is not sent there (no verification) until it is approved (lib/llm-endpoints.ts).
+      let endpointStatus: LlmEndpointStatus = "approved";
+      if (baseUrl) {
+        endpointStatus = await requestLlmEndpoint(
+          agent.orgId,
+          provider,
+          baseUrl,
+          authType ?? existing?.authType,
+          requesterId ?? "",
+          requesterId ? await isOrgAdmin(requesterId, agent.orgId) : false,
+        );
+        if (endpointStatus === "rejected") {
+          res.status(400).json({ success: false, error: "An org admin rejected this LLM endpoint" });
+          return;
+        }
+        if (endpointStatus === "disabled") {
+          res.status(400).json({ success: false, error: "Custom LLM endpoints are turned off for this org" });
+          return;
+        }
+      }
+
       // Allow model-only / baseUrl-only updates when the credential already
       // exists (no apiKey supplied). The OAuth flow saves the bundle first
       // with no model, then the UI calls back with the chosen model from the
@@ -4780,9 +4820,10 @@ router.post(
         return;
       }
 
-      if (apiKey && providerNeedsKey(provider)) {
+      if (apiKey && providerNeedsKey(provider) && endpointStatus === "approved") {
         const verification = await verifyProviderCredential(
           {
+            orgId: agent.orgId,
             provider,
             apiKey,
             baseUrl: baseUrl ?? existing?.baseUrl ?? null,
@@ -4843,6 +4884,8 @@ router.post(
           authType,
           reasoningEffort: rawEffort === undefined ? existing?.reasoningEffort ?? null : reasoningEffort,
           configured: true,
+          baseUrlStatus: endpointStatus,
+          ...(endpointStatus === "pending" ? { message: "Saved. This endpoint is used once an admin of your org approves it." } : {}),
         },
       });
     } catch (err) {
@@ -4873,7 +4916,7 @@ router.post(
       const stored = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
       const apiKey = bearerOf(provider, stored);
       const verification = await verifyProviderCredential(
-        { provider, apiKey, baseUrl: cred.baseUrl, authType: cred.authType },
+        { orgId: cred.vaultScope.org, provider, apiKey, baseUrl: cred.baseUrl, authType: cred.authType },
         CONFIG.litellmBaseUrl,
       );
 

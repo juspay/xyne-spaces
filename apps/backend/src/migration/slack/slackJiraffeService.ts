@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { logger } from '../../utils/logger';
 import { resolveChannelDefaultBoard } from '../../utils/channelDefaultBoard';
 import { VespaInsertionStatus, VespaOperationType } from '@xyne/shared';
@@ -838,3 +841,4 @@ export async function runMigrationJiraffe(input: MigrationJiraffeInput) {
     channelId: input.channelId,
   });
 }
+*/

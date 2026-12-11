@@ -87,6 +87,7 @@ import { v4 as uuidv4 } from 'uuid';
 import type { ReadonlyJSONValue } from '@rocicorp/zero';
 import { canvasService } from '../../../services/Canvas/canvasService';
 import { mutators } from '../../../zero/mutators';
+import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useCurrentUserGroupIds } from '../../../hooks/useUserGroup';
 import { logger, Event } from '../../../utils/logger';
@@ -1886,16 +1887,10 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
               }}
               currentUserId={user?.id}
               onDelete={id => {
-                const deleteCanvas = (): void => {
-                  try {
-                    z.mutate(mutators.canvas.delete({ id }));
-                  } catch {
-                    toast.error('Error', {
-                      description: 'Failed to delete canvas. Please try again.',
-                    });
-                  }
-                };
-                void deleteCanvas();
+                void surfaceMutationError(
+                  z.mutate(mutators.canvas.delete({ id })),
+                  'Failed to delete canvas. Please try again.',
+                );
               }}
               onArchiveToggle={handleArchiveToggleCanvas}
               activeFilter={activeFilter}

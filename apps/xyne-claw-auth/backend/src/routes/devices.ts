@@ -4,12 +4,20 @@
  * produced (a WebAuthn credential or assertion, a device signature, Spaces' vouch for a first
  * passkey), unread.
  *
- *   POST /devices/challenge { purpose: "register" | "approve", devicePublicKey?, label? }
+ *   POST /devices/challenge { purpose: "register" | "approve" | "admin", devicePublicKey?, label?,
+ *                             action?, target? }  ("admin": lib/admin-passkey.ts; the admin route
+ *                             that needs it, not the browser, confirms it)
  *   POST /devices/register  { challenge, credential, name?, spacesVouch? | deviceSignature? }
  *   POST /devices/approve   { challenge, assertion }  → { deviceId, expiresAt }
  *   POST /devices/list      → { passkeys, devices, delegations }
  *   POST /devices/revoke    { deviceId | delegationId | all: true } | { passkeyId, deviceSignature }
  *   POST /devices/delegate  { deviceSignature }       → { delegationId, expiresAt }
+ *   POST /devices/delegate-connection         { deviceSignature }  a standing grant on one connection
+ *        for one feature ("whatsapp" | "gmail-inbox" | "app-connectors" | "automation-approve"),
+ *        signed { op: "delegate-connection", server, feature, until? }
+ *   POST /devices/connection-delegations      → the user's connection grants
+ *   POST /devices/revoke-connection-delegation { server, feature, deviceSignature? } (removing a
+ *        grant needs no signature)
  *
  * Spaces calls revoke { all: true } for the user on logout and deactivation. Before a register
  * challenge, claw-auth binds the user's Claw id to them in Spaces (on their own session), so
@@ -21,7 +29,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { DataPlaneError, deviceCall } from "../lib/data-plane.js";
+import { CONNECTION_FEATURES, DataPlaneError, deviceCall } from "../lib/data-plane.js";
 import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { verifiedUser } from "../middleware/require-auth.js";
 import { createLogger } from "../logger.js";
@@ -35,7 +43,13 @@ const router: Router = Router();
 const str = z.string().optional();
 const b64 = z.base64url();
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
-  challenge: z.object({ purpose: z.enum(["register", "approve"]), devicePublicKey: b64.optional(), label: str }),
+  challenge: z.object({
+    purpose: z.enum(["register", "approve", "admin"]),
+    devicePublicKey: b64.optional(),
+    label: str,
+    action: z.string().regex(/^[a-z-]{1,64}$/).optional(),
+    target: z.string().min(1).max(256).optional(),
+  }),
   register: z.object({
     challenge: b64,
     credential: z.object({ id: b64, clientDataJSON: b64, attestationObject: b64 }),
@@ -50,6 +64,9 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   list: z.object({}),
   revoke: z.object({ deviceId: str, delegationId: str, all: z.literal(true).optional(), passkeyId: str, deviceSignature: str }),
   delegate: z.object({ deviceSignature: z.string() }),
+  "delegate-connection": z.object({ deviceSignature: z.string() }),
+  "connection-delegations": z.object({}),
+  "revoke-connection-delegation": z.object({ server: z.string().min(1).max(64), feature: z.enum(CONNECTION_FEATURES), deviceSignature: str }),
 };
 
 const ReasonCode = z.string().regex(/^[\w-]+$/);

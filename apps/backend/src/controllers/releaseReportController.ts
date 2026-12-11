@@ -1,8 +1,7 @@
-import type { Request, Response } from 'express';
 import { BaseTicketType, isReleaseTicket, type PublishReleaseReportResponse } from '@xyne/shared';
 import { db } from '@/database/client';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
-import { ContractError, sendCoreAnswer } from '@/framework/api';
+import { ContractError } from '@/framework/api';
 import { ReleaseReportService } from '@/services/releaseReports/releaseReportService';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
@@ -11,13 +10,9 @@ export class ReleaseReportController {
   private readonly releaseReportService = new ReleaseReportService();
   private readonly channelParticipantRepository = new ChannelParticipantRepository();
 
-  publish = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.publishFor(req.user, req.params.ticketId));
-  };
-
   /**
-   * Publishes the ticket's release report (POST /tickets/:ticketId/release-report/publish, and the
-   * typed POST /tickets/claw/:ticketId/release-report/publish). Refusals are thrown ContractErrors.
+   * Publishes the ticket's release report (the typed POST /tickets/:ticketId/release-report/publish
+   * and POST /tickets/claw/:ticketId/release-report/publish). Refusals are thrown ContractErrors.
    */
   async publishFor(user: AuthenticatedUser | undefined, ticketId: string): Promise<PublishReleaseReportResponse> {
     const userId = user?.id;

@@ -43,7 +43,7 @@ import {
 import { prepareRun, startRun, type PreparedRun } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 import { createLogger } from "../logger.js";
-import type { SpacesAuthContext } from "../mcp/servers/xyne-spaces-client.js";
+import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 // The identity-field list is generic but still lives in the Spaces schema for
 // historical reasons; lib/run-actor.ts already reaches into surfaces the same
 // way. Moving it to a neutral home is a separate cleanup.

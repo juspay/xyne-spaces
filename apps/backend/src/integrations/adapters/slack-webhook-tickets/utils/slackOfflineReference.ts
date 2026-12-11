@@ -16,7 +16,8 @@ export interface SlackOfflineReference {
 
 const store = new AsyncLocalStorage<SlackOfflineReference>();
 
-export const runWithSlackOfflineReference = <T>(ref: SlackOfflineReference, fn: () => Promise<T>): Promise<T> =>
-  store.run(ref, fn);
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// export const runWithSlackOfflineReference = <T>(ref: SlackOfflineReference, fn: () => Promise<T>): Promise<T> =>
+//   store.run(ref, fn);
 
 export const slackOfflineReference = (): SlackOfflineReference | undefined => store.getStore();

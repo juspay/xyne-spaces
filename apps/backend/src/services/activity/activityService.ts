@@ -1,8 +1,12 @@
 import { ActivityClassification, ActivityClassificationJobType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
-import { currentWorkspaceId, withWorkspaceScope } from '@/database/tenant/context';
-import { fillSdlcOwnerActivities, getWorkspaceActivityCountsQuery } from '@/bypassAcl/activityServices';
+import { currentWorkspaceId } from '@/database/tenant/context';
+import {
+  deleteActivitiesBySourceIdsInWorkspace,
+  deleteActivitiesBySourceInWorkspace,
+  upsertReplyActivityV2InWorkspace,
+} from '@/bypassAcl/workspace/activityServices';
 import { logger } from '@/utils/logger';
 import {
   isSdlcChannel,
@@ -50,7 +54,7 @@ export class ActivityService {
    * Prefers an explicitly-supplied workspaceId, then derives it from the
    * activity's channel, and finally falls back to the ambient tenant context.
    */
-  private async resolveWorkspaceId(params: {
+  async resolveWorkspaceId(params: {
     workspaceId?: string;
     channelId?: string;
   }): Promise<string> {
@@ -86,7 +90,7 @@ export class ActivityService {
     return conversations[conversations.length - 1]?.createdAt ?? null;
   }
 
-  private async getConversationSeenCutoffAtForConversation(
+  async getConversationSeenCutoffAtForConversation(
     conversationId: string,
     fallbackChannelId?: string,
   ): Promise<Date | null> {
@@ -247,7 +251,7 @@ export class ActivityService {
   }
 
   /** The artifact or track owning the conversation, else its ticket. Stamped so the feed needs no join. */
-  private async sdlcOwner(row: {
+  async sdlcOwner(row: {
     channelId?: string | null;
     conversationId?: string | null;
     ticketId?: string | null;
@@ -275,17 +279,6 @@ export class ActivityService {
     } catch (error) {
       logger.error('[ActivityService] SDLC owner lookup failed', { row, error });
       return {};
-    }
-  }
-
-  /** Stamps a conversation's rows written before it had an owner. */
-  async fillSdlcOwner(conversationId: string, channelId: string): Promise<void> {
-    const { canvasId, trackId, ticketId } = await this.sdlcOwner({ channelId, conversationId });
-    if (!canvasId && !trackId && !ticketId) return;
-    try {
-      await fillSdlcOwnerActivities(conversationId, canvasId, trackId, ticketId);
-    } catch (error) {
-      logger.error('[ActivityService] SDLC owner fill failed', { conversationId, error });
     }
   }
 
@@ -431,27 +424,11 @@ export class ActivityService {
   }
 
   async deleteActivitiesBySource(actionSource: string, actionSourceId: string): Promise<void> {
-    return withWorkspaceScope(async () => {
-      await this.prisma.activity.deleteMany({
-        where: {
-          actionSource,
-          actionSourceId,
-        },
-      });
-    });
+    return deleteActivitiesBySourceInWorkspace(this.prisma, actionSource, actionSourceId);
   }
 
   async deleteActivitiesBySourceIds(actionSource: string, actionSourceIds: string[]): Promise<void> {
-    return withWorkspaceScope(async () => {
-      if (actionSourceIds.length === 0) return;
-
-      await this.prisma.activity.deleteMany({
-        where: {
-          actionSource,
-          actionSourceId: { in: actionSourceIds },
-        },
-      });
-    });
+    return deleteActivitiesBySourceIdsInWorkspace(this.prisma, actionSource, actionSourceIds);
   }
 
 
@@ -618,92 +595,7 @@ export class ActivityService {
     recipientUserId: string;
     latestReplyMessageId: string;
   }): Promise<'created' | 'updated'> {
-    return withWorkspaceScope(async () => {
-      const {
-        conversationId,
-        channelId,
-        workspaceId,
-        actorId,
-        recipientUserId,
-        latestReplyMessageId,
-      } = params;
-
-      const existingActivity = await this.prisma.activity.findFirst({
-        where: {
-          userId: recipientUserId,
-          conversationId,
-          actorAction: 'replied_v2',
-          actionSource: 'message',
-        },
-      });
-
-      if (existingActivity) {
-        const conversationSeenCutoffAt =
-          existingActivity.conversationSeenCutoffAt ??
-          (await this.getConversationSeenCutoffAtForConversation(conversationId, channelId));
-        // Reused for every reply in the thread, so a row written without an owner gets it here.
-        const owned =
-          existingActivity.canvasId || existingActivity.trackId || existingActivity.ticketId
-            ? {}
-            : await this.sdlcOwner({ channelId, conversationId });
-
-        await this.prisma.activity.update({
-          where: { id: existingActivity.id },
-          data: {
-            actorId: actorId,
-            isRead: false,
-            messageId: latestReplyMessageId,
-            actionSourceId: latestReplyMessageId,
-            updatedAt: new Date(), // intentional: re-surface in the feed
-            ...(conversationSeenCutoffAt ? { conversationSeenCutoffAt } : {}),
-            ...owned,
-          },
-        });
-
-        logger.info('[ActivityService] Updated existing reply activity (v2)', {
-          activityId: existingActivity.id,
-          conversationId,
-          newActorId: actorId,
-        });
-
-        return 'updated';
-      }
-
-      const conversationSeenCutoffAt = await this.getConversationSeenCutoffAtForConversation(
-        conversationId,
-        channelId,
-      );
-
-      const resolvedWorkspaceId = await this.resolveWorkspaceId({ workspaceId, channelId });
-      const owned = await this.sdlcOwner({ channelId, conversationId });
-      await this.prisma.activity.create({
-        data: {
-          userId: recipientUserId,
-          workspaceId: resolvedWorkspaceId,
-          actorAction: 'replied_v2',
-          actionSource: 'message',
-          actionSourceId: latestReplyMessageId,
-          messageId: latestReplyMessageId,
-          conversationId,
-          ...(owned.canvasId ? { canvasId: owned.canvasId } : {}),
-          ...(owned.trackId ? { trackId: owned.trackId } : {}),
-          ...(owned.ticketId ? { ticketId: owned.ticketId } : {}),
-          channelId: channelId,
-          actorId: actorId,
-          isRead: false,
-          isThreadActivity: true,
-          classification: ActivityClassification.FYI,
-          ...(conversationSeenCutoffAt ? { conversationSeenCutoffAt } : {}),
-        },
-      });
-
-      logger.info('[ActivityService] Created new reply activity (v2)', {
-        conversationId,
-        actorId,
-      });
-
-      return 'created';
-    });
+    return upsertReplyActivityV2InWorkspace(this, this.prisma, params);
   }
 
 
@@ -745,16 +637,6 @@ export class ActivityService {
         actionSourceId: latestReplyMessageId,
       },
     });
-  }
-
-  async getWorkspaceActivityCounts(memberId: string): Promise<
-    Array<{
-      workspaceId: string;
-      userId: string;
-      count: number;
-    }>
-  > {
-    return getWorkspaceActivityCountsQuery(memberId);
   }
 }
 

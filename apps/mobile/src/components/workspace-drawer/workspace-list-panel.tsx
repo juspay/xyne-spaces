@@ -4,10 +4,8 @@ import { Plus } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useCSSVariable } from 'uniwind';
 
-import { UnreadCountBadge } from '@/src/components/ui/unread-count-badge';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useWorkspaces } from '@/src/hooks/useWorkspaces';
-import { useWorkspaceNotificationCounts } from '@/src/hooks/useWorkspaceNotificationCounts';
 import type { WorkspaceItem } from '@/src/services/AuthServices';
 import { haptics } from '@/src/utils/haptics';
 
@@ -19,13 +17,11 @@ function WorkspaceRow({
   workspace,
   isActive,
   isSwitching,
-  unreadCount,
   onPress,
 }: {
   workspace: WorkspaceItem;
   isActive: boolean;
   isSwitching: boolean;
-  unreadCount: number;
   onPress: () => void;
 }): ReactElement {
   const activeBg = useCSSVariable('--color-secondary') as string;
@@ -56,7 +52,6 @@ function WorkspaceRow({
           {workspace.orgName}
         </Text>
       </View>
-      {unreadCount > 0 ? <UnreadCountBadge count={unreadCount} size='sm' /> : null}
       {isSwitching ? <ActivityIndicator size='small' /> : null}
     </Pressable>
   );
@@ -66,7 +61,6 @@ export function WorkspaceListPanel(): ReactElement {
   const router = useRouter();
   const { user, switchWorkspace } = useAuth();
   const { workspaces, isLoading, error, refetch } = useWorkspaces();
-  const { countsByWorkspaceId } = useWorkspaceNotificationCounts();
   const foreground = useCSSVariable('--color-foreground') as string;
   // The app's list divider, shared with `ui/settings-list`. `--color-border`
   // is a control outline (#404040 in dark) and reads as a hard rule here.
@@ -163,7 +157,6 @@ export function WorkspaceListPanel(): ReactElement {
               workspace={workspace}
               isActive={workspace.id === currentWorkspaceId}
               isSwitching={switchingWorkspaceId === workspace.id}
-              unreadCount={countsByWorkspaceId.get(workspace.id) ?? 0}
               onPress={() => void handleSwitch(workspace.id)}
             />
           ))}

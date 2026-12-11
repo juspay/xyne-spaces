@@ -330,7 +330,7 @@ export function AgentChat({ userId }: Props) {
     // Execute the action on the server. On success, append the tool's result
     // to the assistant message's content so the user sees what happened, and
     // remove the action from the pending map so the buttons collapse.
-    const resultText = await approveChatAction(slug, userId, pa);
+    const resultText = await approveChatAction(slug, userId, pa, convId ?? undefined);
     setMessages((prev) => prev.map((m) => m.id === msgId
       ? { ...m, content: `${m.content}\n\n**${pa.tool}** → ${resultText}`.trim() }
       : m,
@@ -341,7 +341,7 @@ export function AgentChat({ userId }: Props) {
       if (rest.length === 0) next.delete(msgId); else next.set(msgId, rest);
       return next;
     });
-  }, [slug, userId]);
+  }, [slug, userId, convId]);
 
   const handleDeclineAction = useCallback((msgId: string, pa: PendingAction) => {
     // No server call for decline — the signed action just gets dropped locally.

@@ -40,7 +40,7 @@ import { IMMEDIATE_TASK_COMMAND_RE, RECORD_SKILL_COMMAND_RE, isVideoAttachment, 
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveProvidersForDispatch } from "../lib/provider-resolution.js";
 import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTarget } from "../lib/local-harness.js";
-import { expandSpacesMentions, resolveUnboundMentions } from "../lib/mention-transform.js";
+import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { RUN_APPROVAL_REQUIRED, startRun, type StartRunResult } from "../lib/start-run.js";
 import { keepApprovalRetry } from "../lib/approval-retry.js";
@@ -157,7 +157,7 @@ import { isSupportedInboundAttachment } from "xyne-claw-shared";
 import type { Todo } from "xyne-claw-shared";
 
 import { countTrailingBase64Padding, safePathSegment } from "../lib/url-path.js";
-import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
+import { callbackFetch, internalFetch } from "../lib/safe-fetch.js";
 import { usageHeaders, type UsageScope } from "../lib/http.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 import { clog } from "./webhook-shared.js";
@@ -385,7 +385,7 @@ async function judgeChainContinuation(
 ): Promise<"continue" | "stop"> {
   try {
     const invocationSummary = summarizeChainToolInvocations(toolInvocations);
-    const res = await fetch(`${CONFIG.xyneClawUrl}/chain-judge`, {
+    const res = await internalFetch(`${CONFIG.xyneClawUrl}/chain-judge`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1006,7 +1006,7 @@ async function forwardResult(
     }
   }
   try {
-    const res = await fetch(deliveryUrl, {
+    const res = await callbackFetch(deliveryUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1023,7 +1023,7 @@ async function forwardResult(
         // (agent proactivity's check before posting).
         ...(forwardToInternal && payload.toolsUsed?.length ? { toolsUsed: payload.toolsUsed } : {}),
       }),
-    });
+    }, { timeoutMs: 60_000 });
     if (!res.ok) {
       // 401/403 on an internal-classified target is the L-18 misconfiguration
       // signature (callback origin not in selfUrl/internalUrl/xyneClawUrl, or

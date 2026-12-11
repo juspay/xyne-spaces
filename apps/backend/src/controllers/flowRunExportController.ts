@@ -1,8 +1,6 @@
-import type { Request, Response } from 'express';
 import { api } from '@xyne/spec';
 import PDFDocument from 'pdfkit';
 import type { z } from 'zod';
-import { logger } from '@/utils/logger';
 
 // The body is the Claw route's contract (POST /tickets/claw/flow-run-export/pdf), which takes the same rows.
 const FlowRunExportSchema = api.tickets.claw.flowRunExportPdf.body;
@@ -22,7 +20,7 @@ const columns = [
 
 type FlowRunExportRow = z.infer<typeof FlowRunExportSchema>['rows'][number];
 
-/** The Flow Run report PDF (exportPdf, and the typed POST /tickets/claw/flow-run-export/pdf). */
+/** The Flow Run report PDF (the typed POST /tickets/flow-run-export/pdf and POST /tickets/claw/flow-run-export/pdf). */
 export function createFlowRunPdf(title: string, rows: FlowRunExportRow[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
@@ -198,24 +196,4 @@ export function createFlowRunPdf(title: string, rows: FlowRunExportRow[]): Promi
 
     doc.end();
   });
-}
-
-export class FlowRunExportController {
-  exportPdf = async (req: Request, res: Response): Promise<void> => {
-    const parsed = FlowRunExportSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid flow run export data' });
-      return;
-    }
-
-    try {
-      const pdf = await createFlowRunPdf(parsed.data.title, parsed.data.rows);
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'attachment; filename="flow-runs.pdf"');
-      res.send(pdf);
-    } catch (error) {
-      logger.error('[FlowRunExportController] Failed to create PDF', error);
-      res.status(500).json({ error: 'Failed to create flow run PDF' });
-    }
-  };
 }

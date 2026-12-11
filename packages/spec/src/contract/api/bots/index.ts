@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 /** `/bots`: the bot catalog. Key order is the mount order. */
 export const bots = route('/bots', {
-  // The unified bot catalog (dashboard login). Chat and execute stay untyped (streaming).
+  // The unified bot catalog, a chat with a bot, and triggering one (dashboard login).
   list: {
     method: 'GET',
     path: '',
@@ -41,6 +41,20 @@ export const bots = route('/bots', {
         dbUserId: z.string().optional(),
       }),
     }) },
+  /**
+   * Chat with `botId` in the caller's DM with it: the message is posted in a new conversation and
+   * the bot's answer streamed as Server-Sent Events (`data: <json>` frames: `message_created`,
+   * the bot's events, then `data: [DONE]`). A request without a `message` (or an empty one) is a
+   * 400 `{ success: false, error: 'Message is required' }`.
+   */
+  chat: {
+    method: 'POST',
+    path: '/:botId/chat',
+    params: z.object({ botId: z.string() }),
+    body: z.object({ message: z.string().min(1) }),
+    response: z.never(),
+    stream: true,
+  },
   /** Trigger `botId` in a conversation: a trigger message is posted and the run queued (or streamed). */
   execute: {
     method: 'POST',

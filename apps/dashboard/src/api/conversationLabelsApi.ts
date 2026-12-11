@@ -99,7 +99,7 @@ export function fetchConversationLabelDeleteImpact(
 
 export function deleteConversationLabel(labelId: string): Promise<ConversationLabelDeleteResult> {
   return unwrap(
-    apiInstance.delete<SuccessEnvelope<ConversationLabelDeleteResult>>(
+    apiInstance.post<SuccessEnvelope<ConversationLabelDeleteResult>>(
       `/conversation-labels/${encodeURIComponent(labelId)}`,
     ),
   );

@@ -1,6 +1,6 @@
 import { BaseRepository } from './base';
 import { QueryOptions } from '@/types/database';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { reopenClosedStatusesForChannel } from '@/bypassAcl/workspace/repositories';
 import type { Db, DbChannelUserStatus } from '@/database/db';
 
 type TransactionClient = Parameters<Parameters<Db['$transaction']>[0]>[0];
@@ -259,18 +259,7 @@ export class ChannelUserStatusRepository extends BaseRepository<DbChannelUserSta
    */
   async reopenForAllParticipants(channelId: string): Promise<void> {
     // Keyed on the channel: every participant's row is reopened, not just the sender's.
-    await withWorkspaceScope(() =>
-      this.db.channelUserStatus.updateMany({
-        where: {
-          channelId,
-          isClosed: true,
-        },
-        data: {
-          isClosed: false,
-          updatedAt: new Date(),
-        },
-      }),
-    );
+    await reopenClosedStatusesForChannel(this.db, channelId);
   }
 
   /**

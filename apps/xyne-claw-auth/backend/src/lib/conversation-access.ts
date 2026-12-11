@@ -2,6 +2,7 @@ import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("conversation-access");
 
@@ -55,7 +56,7 @@ export async function checkConversationAccess(
   if (!CONFIG.spacesInternalUrl) return "unconfigured";
   try {
     const url = `${CONFIG.spacesInternalUrl}/api/internal/conversation-access`;
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

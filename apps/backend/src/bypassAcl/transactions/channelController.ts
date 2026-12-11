@@ -1,6 +1,6 @@
 import { ChannelController } from '@/controllers/channelController';
-import { withWorkspaceScope } from '@/database/tenant/context';
-import { transaction } from '../base';
+import { currentWorkspaceScope } from '@/database/tenant/context';
+import { transaction, inWorkspace } from '../base';
 import { db } from '@/database/client';
 import { ensureDmConversationAuthorParticipant } from '@/utils/dmConversationParticipants';
 import { Prisma } from '@prisma/client';
@@ -192,7 +192,7 @@ export function sendForwardedMessageTx(channelId: string, senderId: string, chan
 
     // Reopen DM for all participants so they can see the message, not just the sender's own row.
     // Awaited here: a Prisma query runs when awaited, and must run inside this scope.
-    await withWorkspaceScope(async () => {
+    await inWorkspace(['ChannelUserStatus'], 'forward into a DM: reopen it for every participant, not only the sender', currentWorkspaceScope(), async () => {
       await tx.channelUserStatus.updateMany({
         where: { channelId: channelId, isClosed: true },
         data: { isClosed: false, updatedAt: new Date() },

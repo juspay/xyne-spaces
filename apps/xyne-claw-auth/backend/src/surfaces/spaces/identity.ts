@@ -32,7 +32,7 @@ import type { Request } from "express";
 import { CONFIG } from "../../config.js";
 import { getWorkspaceIdForUser } from "../../lib/spaces-db.js";
 import { getRequesterId, getOrgId } from "../../middleware/agent-acl.js";
-import type { SpacesAuthContext } from "../../mcp/servers/xyne-spaces-client.js";
+import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("spaces-identity");

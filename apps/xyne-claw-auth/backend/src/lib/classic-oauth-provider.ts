@@ -1,8 +1,7 @@
 import { Router, type Request, type Response } from "express";
+import { sealMcpCredentials } from "./mcp-credential-vault.js";
 import { prisma } from "../db.js";
-import { encrypt } from "../crypto.js";
-import { CONFIG } from "../config.js";
-import { type OAuthAuthorizeOptions, type OAuthTokenProvider, TokenRefreshError } from "./oauth-token-endpoint.js";
+import { type OAuthAuthorizeOptions, type OAuthTokenProvider } from "./oauth-token-endpoint.js";
 import { signOAuthState, verifyOAuthState, OAuthStateError } from "./oauth-state.js";
 import { defaultOAuthReturn, resolveOAuthReturn, withOAuthResult } from "./oauth-return.js";
 import { oauthLimiter } from "../middleware/rate-limiters.js";
@@ -10,6 +9,7 @@ import { pinUserIdParam } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "./users-jit.js";
 import { asyncHandler, ok, badRequest, HttpError } from "./http.js";
 import { createLogger } from "../logger.js";
+import { safeFetch } from "./safe-fetch.js";
 
 export interface ClassicOAuthConfig {
   type: string;
@@ -20,7 +20,6 @@ export interface ClassicOAuthConfig {
   tokenUrl: string | (() => string);
   scope: string;
   extraAuthParams?: Record<string, string>;
-  rotatesRefreshToken: boolean;
   server: { name: string; url: string; description: string };
 }
 
@@ -61,7 +60,7 @@ export function createClassicOAuthProvider(config: ClassicOAuthConfig): ClassicO
 
   async function exchangeCode(code: string, redirectUri: string): Promise<ClassicTokens> {
     const { clientId, clientSecret } = getCredentials();
-    const response = await fetch(resolve(config.tokenUrl), {
+    const response = await safeFetch(resolve(config.tokenUrl), {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -84,14 +83,14 @@ export function createClassicOAuthProvider(config: ClassicOAuthConfig): ClassicO
   }
 
   async function storeTokens(userId: string, creds: ClassicTokens): Promise<void> {
-    const { ciphertext, iv, authTag } = encrypt(JSON.stringify(creds), CONFIG.encryptionKey);
     const server = await ensureServer();
+    const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId: server.id }, { ...creds });
 
     const existing = await prisma.userMcpConnection.findFirst({ where: { userId, mcpServerId: server.id } });
     if (existing) {
-      await prisma.userMcpConnection.update({ where: { id: existing.id }, data: { encryptedCreds: ciphertext, iv, authTag } });
+      await prisma.userMcpConnection.update({ where: { id: existing.id }, data: sealed });
     } else {
-      await prisma.userMcpConnection.create({ data: { userId, mcpServerId: server.id, encryptedCreds: ciphertext, iv, authTag } });
+      await prisma.userMcpConnection.create({ data: { userId, mcpServerId: server.id, ...sealed } });
     }
   }
 
@@ -112,32 +111,7 @@ export function createClassicOAuthProvider(config: ClassicOAuthConfig): ClassicO
 
   const provider: OAuthTokenProvider = {
     serverType: type,
-    label,
     authorize,
-    async refresh(creds) {
-      const { clientId, clientSecret } = getCredentials();
-      const response = await fetch(resolve(config.tokenUrl), {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          client_id: clientId,
-          client_secret: clientSecret,
-          refresh_token: creds.refreshToken,
-          grant_type: "refresh_token",
-        }),
-      });
-
-      if (!response.ok) {
-        throw new TokenRefreshError(502, `${response.status} ${await response.text()}`);
-      }
-
-      const tokens = (await response.json()) as { access_token: string; refresh_token?: string; expires_in: number };
-      return {
-        accessToken: tokens.access_token,
-        refreshToken: config.rotatesRefreshToken ? (tokens.refresh_token ?? creds.refreshToken) : creds.refreshToken,
-        expires: Date.now() + tokens.expires_in * 1000,
-      };
-    },
   };
 
   const router = Router();

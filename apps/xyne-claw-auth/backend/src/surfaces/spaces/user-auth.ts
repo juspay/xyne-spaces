@@ -1,6 +1,6 @@
 import { getWorkspaceIdForUser, type SpacesAuthCaller } from "../../lib/spaces-db.js";
 import { getSpacesAuthForAgent, type SpacesAgentAuth } from "../../lib/spaces-agent-client.js";
-import type { SpacesAuthContext } from "../../mcp/servers/xyne-spaces-client.js";
+import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { CONFIG } from "../../config.js";
 import { prisma } from "../../db.js";
 import { createLogger } from "../../logger.js";

@@ -25,6 +25,7 @@ import { mintSessionToken } from "./session-tokens.js";
 import { ingestArtifactSignals } from "./conversation-artifact-signals.js";
 import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
+import { callbackFetch, internalFetch } from "./safe-fetch.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
 import { runFor } from "./run-control.js";
 import { BrowserRun } from "./transit.js";
@@ -172,7 +173,7 @@ export async function resolveLocalSandbox(command: string): Promise<LocalSandbox
   if (cached && Date.now() - cached.at < LOCAL_SANDBOX_CACHE_TTL_MS) return cached.spec;
 
   try {
-    const res = await fetch(`${CONFIG.xyneClawUrl}/internal/task-commands/${encodeURIComponent(name)}`, {
+    const res = await internalFetch(`${CONFIG.xyneClawUrl}/internal/task-commands/${encodeURIComponent(name)}`, {
       headers: serviceAuthHeaders("xyne-claw", "GET", `${CONFIG.xyneClawUrl}/internal/task-commands/${encodeURIComponent(name)}`),
       signal: AbortSignal.timeout(15_000),
     });
@@ -469,7 +470,11 @@ async function localToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolS
 }
 
 export async function listToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolSpec[]> {
-  const res = await fetch(mcpUrl(run.sessionId, "tools"), { headers: sessionAuthHeaders(run, "GET", mcpUrl(run.sessionId, "tools")) });
+  const res = await internalFetch(
+    mcpUrl(run.sessionId, "tools"),
+    { headers: sessionAuthHeaders(run, "GET", mcpUrl(run.sessionId, "tools")) },
+    { timeoutMs: 60_000 },
+  );
   if (!res.ok) {
     log.warn(`[local-harness] tool listing failed run=${run.id} status=${res.status}`);
     return [];
@@ -590,11 +595,16 @@ export async function callToolForRun(
       return { ok: false, content: `${call.toolName} failed: ${err instanceof Error ? err.message : String(err)}` };
     }
   }
-  const res = await fetch(mcpUrl(run.sessionId, "call"), {
-    method: "POST",
-    headers: sessionAuthHeaders(run, "POST", mcpUrl(run.sessionId, "call")),
-    body: JSON.stringify({ serverType: call.serverType, tool: call.toolName, params: call.params }),
-  });
+  const res = await internalFetch(
+    mcpUrl(run.sessionId, "call"),
+    {
+      method: "POST",
+      headers: sessionAuthHeaders(run, "POST", mcpUrl(run.sessionId, "call")),
+      body: JSON.stringify({ serverType: call.serverType, tool: call.toolName, params: call.params }),
+    },
+    // A tool call is bounded by the run itself, not the helper's 15 s default.
+    { timeoutMs: CONFIG.localHarnessRunTimeoutMs },
+  );
 
   const body = (await res.json().catch(() => ({}))) as {
     success?: boolean;
@@ -670,7 +680,7 @@ function callbackHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | "ag
 }
 
 export async function relayProgress(run: LocalHarnessRun, body: Record<string, unknown>): Promise<void> {
-  await fetch(run.progressUrl, {
+  await callbackFetch(run.progressUrl, {
     method: "POST",
     headers: callbackHeaders(run, run.progressUrl),
     body: JSON.stringify({ ...body, sessionId: run.sessionId }),
@@ -740,7 +750,7 @@ export async function relayResult(
     ? await describeLocalHarnessRun(run).catch(() => null)
     : null;
 
-  await fetch(run.callbackUrl, {
+  await callbackFetch(run.callbackUrl, {
     method: "POST",
     headers: callbackHeaders(run, run.callbackUrl),
     body: JSON.stringify({

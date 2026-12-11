@@ -3,8 +3,8 @@ const fs = require('fs');
 const path = require('path');
 
 /**
- * Adds the transit key module (plugins/android-modules/transitkey): the per-device ECDH key in
- * the Android Keystore that the encryption transit layer uses.
+ * Adds the transit key module (plugins/android-modules/transitkey): the ECDH keys in the Android
+ * Keystore, one per workspace, that the encryption transit layer uses.
  */
 const PLUGIN_NAME = 'with-transit-key-module-android';
 

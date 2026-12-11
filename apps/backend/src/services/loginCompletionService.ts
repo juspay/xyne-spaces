@@ -1,6 +1,6 @@
 /**
  * The tail every login flow shares once the workspace user is resolved:
- * auth session (`xs`) → access cookies (JWT with `sid`) → activity event → contacts grant.
+ * auth session (`xs`) → access cookies (JWT with `sid` and `wsa`) → activity event → contacts grant.
  *
  * Replaces `UserSessionService.createSession` + the inline cookie writers. A login
  * without `x-device-id` cannot be keyed to a device, so `issueOnLogin` throws
@@ -79,7 +79,7 @@ export async function completeLogin(req: CookieRequest, res: CookieWriter, input
 
   const accessToken = issueAccessCookies(
     res,
-    { user, sessionId: issued.sessionId, refreshTokenExpiry: issued.refreshTokenExpiry },
+    { user, sessionId: issued.sessionId, workspaceAccessId: issued.workspaceAccessId, refreshTokenExpiry: issued.refreshTokenExpiry },
     input.cookieOptions,
   );
 
