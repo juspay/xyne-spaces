@@ -1251,6 +1251,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         providerConfigs: effectiveProviderConfigs,
         progress: progressTargetOf({ progressUrl, conversationId, agentSlug }),
         ...(transitKey ? { transit: { key: transitKey, userId: resolved.userId } } : {}),
+        client: input.browser?.client,
         // The user's approval: their browser's device signature; or, for a scheduled job's fire,
         // the delegation they signed for that job (the data plane checks its task, context and
         // conversation). A run the agent owns needs none (lib/agent-owned-run.ts). Without

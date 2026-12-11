@@ -25,7 +25,7 @@ import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
-import { TransitKey } from "./transit.js";
+import { TransitKey, type RunClient } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
@@ -383,6 +383,8 @@ interface DataPlaneRunInput {
   approval?: RunApproval | undefined;
   /** What the user attached, as text (run-files.ts). */
   files?: RunFile[] | undefined;
+  /** The browser request that started the run: on every audit line of the run. */
+  client?: RunClient | undefined;
 }
 
 export interface DataPlaneRun {
@@ -417,6 +419,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
       ...(context ? { context } : {}),
       ...(input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
+      ...(input.client ? { client: input.client } : {}),
       // None for a run the agent owns (lib/agent-owned-run.ts): no person to approve it.
       ...(input.approval ?? {}),
     },
