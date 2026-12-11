@@ -71,6 +71,7 @@ export class InvitationService {
   toEnterpriseOrgRole(role: WorkspaceRole): OrgRole {
     if (role === WorkspaceRole.OWNER) return OrgRole.OWNER;
     if (role === WorkspaceRole.ADMIN) return OrgRole.ADMIN;
+    if (role === WorkspaceRole.GUEST) return OrgRole.GUEST;
     return OrgRole.MEMBER;
   }
 
@@ -124,24 +125,22 @@ export class InvitationService {
       }
       orgId = derivedOrgId;
 
-      // Non-org invitees are no longer rejected — the invite waits for admin approval.
-      if (role !== WorkspaceRole.GUEST) {
-        // Looks the invitee up across any org, not just the caller's, so it runs above the caller's own scope.
-        const inviteeInOrg = await findActiveOrgMemberByEmail(this.prisma, email);
+      // Non-org invitees are no longer rejected — the invite waits for admin approval. Guests too.
+      // Looks the invitee up across any org, not just the caller's, so it runs above the caller's own scope.
+      const inviteeInOrg = await findActiveOrgMemberByEmail(this.prisma, email);
 
-        // orgMember.email is globally unique, so the lookup can hit a member of a
-        // DIFFERENT org — only a same-org member skips the approval queue.
-        isOrgApproved = inviteeInOrg?.orgId === orgId;
+      // orgMember.email is globally unique, so the lookup can hit a member of a
+      // DIFFERENT org — only a same-org member skips the approval queue.
+      isOrgApproved = inviteeInOrg?.orgId === orgId;
 
-        // Org admins/owners bypass the approval queue — the org member is created
-        // directly and the invite email goes out immediately.
-        if (
-          !isOrgApproved &&
-          (inviterOrgMember.role === OrgRole.ADMIN || inviterOrgMember.role === OrgRole.OWNER)
-        ) {
-          isOrgApproved = true;
-          createOrgMemberDirectly = true;
-        }
+      // Org admins/owners bypass the approval queue — the org member is created
+      // directly and the invite email goes out immediately.
+      if (
+        !isOrgApproved &&
+        (inviterOrgMember.role === OrgRole.ADMIN || inviterOrgMember.role === OrgRole.OWNER)
+      ) {
+        isOrgApproved = true;
+        createOrgMemberDirectly = true;
       }
     }
 
@@ -349,7 +348,7 @@ export class InvitationService {
    * Ensure orgMember has a password. If not, generate a temporary one,
    * hash it, store it, and return the plaintext for the invitation email.
    */
-  async generateOrgMemberPassword(email: string): Promise<string> {
+  async generateOrgMemberPassword(email: string): Promise<string | null> {
     return generateOrgMemberTempPassword(this.prisma, email);
   }
 
