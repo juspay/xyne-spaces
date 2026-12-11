@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { accessibleTicketWhere, guestTicketWhere, isGuestContext } from './channel-access-helper'
 import type { Db } from '@/database/db';
 
 export class SubTicketsACL extends BaseQueryACL<
@@ -13,12 +13,12 @@ export class SubTicketsACL extends BaseQueryACL<
 
   async getWhereClause(): Promise<Prisma.SubTicketWhereInput> {
     if (isGuestContext(this.ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       return {
         OR: [
-          { mappedTicketId: { in: ticketIds } },
-          { ticketMappings: { some: { ticketId: { in: ticketIds } } } },
+          { mappedTicket: guestTicket },
+          { ticketMappings: { some: { ticket: guestTicket } } },
         ],
       }
     }
@@ -65,11 +65,11 @@ export class SubTicketsACL extends BaseQueryACL<
     ]
 
     if (isGuestContext(this.ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       arms.push(
-        { mappedTicketId: { in: ticketIds } },
-        { ticketMappings: { some: { ticketId: { in: ticketIds } } } }
+        { mappedTicket: guestTicket },
+        { ticketMappings: { some: { ticket: guestTicket } } }
       )
     }
 
