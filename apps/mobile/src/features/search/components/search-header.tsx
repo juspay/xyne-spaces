@@ -6,14 +6,19 @@ import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
-import { GLASS_BUTTON_SIZE, useGlassColors } from '@/src/ui/glass-button';
+import { useGlassColors } from '@/src/ui/glass-button';
 import { GlassRim } from '@/src/ui/glass-rim';
 import { FiltersGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
-import { SEARCH_HEADER_HEIGHT, SEARCH_HEADER_INSET_X } from '../constants';
+import { SEARCH_FIELD_HEIGHT, SEARCH_HEADER_HEIGHT, SEARCH_HEADER_INSET_X } from '../constants';
+import {
+  SEARCH_GLASS_RIM_BOTTOM,
+  SEARCH_GLASS_RIM_TOP,
+  useSearchGlass,
+} from '../hooks/use-search-glass';
 
-const RADIUS = GLASS_BUTTON_SIZE / 2;
+const RADIUS = SEARCH_FIELD_HEIGHT / 2;
 const ICON_SIZE = 20;
 const CLEAR_SIZE = 18;
 
@@ -48,14 +53,20 @@ export function SearchHeader({
 }: SearchHeaderProps): ReactElement {
   const navigation = useNavigation<TransitionNavigation>();
   const glass = useGlassColors();
+  const searchGlass = useSearchGlass();
   const muted = useCSSVariable(cssVar('muted')) as string;
   const inputRef = useRef<TextInput>(null);
   const [query, setQuery] = useState('');
 
+  // Only the first time: coming back from a result fires this again, and the
+  // results should stay in view rather than go under the keyboard.
+  const focusedOnArrival = useRef(false);
   useEffect(
     () =>
       navigation.addListener('transitionEnd', event => {
-        if (!event.data.closing) inputRef.current?.focus();
+        if (event.data.closing || focusedOnArrival.current) return;
+        focusedOnArrival.current = true;
+        inputRef.current?.focus();
       }),
     [navigation],
   );
@@ -72,11 +83,17 @@ export function SearchHeader({
 
   return (
     <View style={styles.row}>
-      <View style={[styles.field, { boxShadow: glass.shadow }]}>
+      <View style={[styles.field, { boxShadow: searchGlass.shadow }]}>
         <View pointerEvents='none' style={[StyleSheet.absoluteFill, styles.clip]}>
-          <ChromeBlur variant='bar' color={glass.surface} cornerRadius={RADIUS} />
+          <ChromeBlur variant='bar' color={searchGlass.fill} cornerRadius={RADIUS} />
         </View>
-        <GlassRim radius={RADIUS} />
+        <GlassRim
+          radius={RADIUS}
+          topShift={SEARCH_GLASS_RIM_TOP}
+          bottomShift={SEARCH_GLASS_RIM_BOTTOM}
+          topColor={searchGlass.rimTop}
+          bottomColor={searchGlass.rimBottom}
+        />
         <Search size={ICON_SIZE} color={muted} strokeWidth={2} style={styles.searchIcon} />
         <TextInput
           ref={inputRef}
@@ -88,7 +105,7 @@ export function SearchHeader({
           autoCapitalize='none'
           returnKeyType='search'
           accessibilityLabel='Search'
-          className='text-[16px] text-spaces-foreground'
+          className='text-[15px] text-spaces-foreground'
           style={styles.input}
         />
         {query.length > 0 ? (
@@ -140,18 +157,18 @@ const styles = StyleSheet.create({
   field: {
     flex: 1,
     minWidth: 0,
-    height: GLASS_BUTTON_SIZE,
+    height: SEARCH_FIELD_HEIGHT,
     borderRadius: RADIUS,
     flexDirection: 'row',
     alignItems: 'center',
   },
   clip: { borderRadius: RADIUS, overflow: 'hidden' },
-  searchIcon: { marginLeft: 14, marginRight: 8 },
+  searchIcon: { marginLeft: 12, marginRight: 8 },
   input: { flex: 1, minWidth: 0, paddingVertical: 0, paddingRight: 8 },
-  clear: { paddingRight: 14, paddingLeft: 4 },
+  clear: { paddingRight: 12, paddingLeft: 4 },
   filters: {
     width: 40,
-    height: GLASS_BUTTON_SIZE,
+    height: SEARCH_FIELD_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
   },
