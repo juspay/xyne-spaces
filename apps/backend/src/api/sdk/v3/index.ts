@@ -10,7 +10,8 @@
  *     transformed by the encryption service before it runs (see `../mutation.ts` and the
  *     request-body decrypt, which leaves those args as sent);
  *   - GET /encryption-rules       operation id → ruled Zero mutator, so the client can find
- *                                 an operation's rule in its decrypted manifest;
+ *                                 an operation's rule in its decrypted manifest (a typed route,
+ *                                 `sdkApi.encryptionRules`);
  *   - /transit/*, /encryption-manifest
  *                                 key registration and the manifest, as the dashboard has them
  *                                 under /api, behind the SDK API's login (direct routes, see
@@ -21,18 +22,17 @@
  */
 
 import type { Router } from 'express';
-import { createClawProxyRouter } from '../claw/proxy';
-import { createEncryptionRulesRouter } from '../encryption-rules';
-import { resolveV3Operation, v3OperationIds } from '../operations';
-import { createSdkVersionRouter } from '../v1';
+import { resolveV3Operation } from '../operations';
+import { createSdkVersionRouter, type SdkVersion } from '../v1';
 
-/** The authenticated v3 surface — see `../index.ts`. */
+/** API v3: what its operation endpoints resolve ids with (sdk.controller.ts). */
+export const V3: SdkVersion = { label: 'v3', resolve: resolveV3Operation };
+
+/**
+ * The authenticated v3 surface — see `../index.ts`. No Claw run routes: a run starts only with the
+ * user's device approval, which an SDK caller can't give. The Claw relay (`sdkApi.clawApi`) still
+ * serves Claw's allowlisted product API.
+ */
 export function createSdkV3Router(): Router {
-  return createSdkVersionRouter({
-    label: 'v3',
-    resolve: resolveV3Operation,
-    // No Claw run routes: a run starts only with the user's device approval, which an SDK
-    // caller can't give. The proxy still serves Claw's allowlisted product API.
-    routers: [createEncryptionRulesRouter(v3OperationIds, resolveV3Operation), createClawProxyRouter()],
-  });
+  return createSdkVersionRouter(V3);
 }

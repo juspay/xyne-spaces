@@ -49,7 +49,7 @@ import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProx
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { clawAppAddress, clawUserLogin, clawUserPath } from './clawUser';
-import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, SDK_API_PREFIX, registerContract } from './contractGate';
+import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, SDK_API_PREFIX, registerContract, registeredContracts } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
 import { answerForCaller } from './answerEncryption';
@@ -1496,19 +1496,30 @@ export type DispatchRouter = {
 };
 
 /**
- * A router for another caller of the typed API (the SDK dispatcher, api/sdk/direct.ts), whose
- * every route serves a typed route through callTyped. `route` names that typed route's contract,
- * and is the only way to add one: checkLegacyRoutes skips these routers as it skips the typed
- * routers, and checks at startup that every contract a mounted one serves is a mounted typed route.
+ * A router for another caller of the typed API (the SDK dispatcher, api/sdk/direct.ts), mounted at
+ * `prefix` (its full address, `/api/sdk/v3`), whose every route serves a typed route through
+ * callTyped. `route` names that typed route's contract, and is the only way to add one. Each
+ * address is registered with the contract gate, as the contract's copy at that method and address
+ * (the contract itself when it is mounted there already, as the SDK API's own routes are), so the gate
+ * lets through only the addresses a route serves, as for every typed route. checkNoExpressRoutes
+ * skips these routers as it skips the typed routers, and checks at startup that every contract a
+ * mounted one serves is a mounted typed route.
  */
-export function typedDispatchRouter(): DispatchRouter {
-  const router = express.Router();
+export function typedDispatchRouter(prefix: string): DispatchRouter {
+  const router = express.Router(ROUTER_OPTIONS);
   const contracts = new Set<AnyRouteContract>();
   dispatchRouters.set(router, contracts);
   return {
     router,
     route(method, path, contract, handlers) {
       contracts.add(contract);
+      // The other caller's own address, its method included: it may differ from the route's (the
+      // SDK keeps the method it shipped with when the product route's changes).
+      const upper = method.toUpperCase() as AnyRouteContract['method'];
+      if (registeredContracts().get(`${upper} ${prefix}${path}`) !== contract) {
+        const copy = { ...contract, method: upper, path, key: `${upper} ${path}` } as AnyRouteContract;
+        if (!registerContract(copy, prefix)) return;
+      }
       router[method](path, ...handlers);
     },
   };

@@ -115,11 +115,6 @@ export function handle(
   };
 }
 
-/** 404 for unmatched paths, in the SDK envelope rather than the app's. */
-export function notFound(req: Request, _res: Response, next: NextFunction): void {
-  next(new SdkApiError('not_found', `No such endpoint: ${req.method} ${req.path}`));
-}
-
 /**
  * Terminal error mapper — the only place a status code is written.
  *

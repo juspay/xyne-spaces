@@ -27,6 +27,8 @@ import { canReadTicket } from '@/services/subTicketLinkService';
 import { SdkApiError } from './errors';
 import { controllerError } from './controllerError';
 import { handle } from './handler';
+import { operationCallName } from './v1';
+import { V3 } from './v3';
 
 /**
  * A check that runs before the handler and throws an `SdkApiError` to refuse.
@@ -66,6 +68,24 @@ interface TypedHandler {
 }
 
 type DirectRoute = BaseRoute & { readonly typed: TypedHandler };
+
+/** The Claw relay's addresses, each served by its own typed route. */
+function clawApiRoutes(): DirectRoute[] {
+  const methods = { get: sdkApi.clawApi.get, post: sdkApi.clawApi.post, put: sdkApi.clawApi.put, patch: sdkApi.clawApi.patch, delete: sdkApi.clawApi.delete } as const;
+  return Object.entries(methods).flatMap(([method, table]) =>
+    Object.values(table as Record<string, AnyRouteContract>).map((contract) => ({
+      method: method as DirectRoute['method'],
+      path: contract.path,
+      typed: { contract },
+    })),
+  );
+}
+
+/** The call log names an operation call by its id, and what it resolved to. */
+async function nameOperationCall(req: Request): Promise<void> {
+  const call = operationCallName(V3, (req.body as { op?: unknown } | undefined)?.op);
+  if (call) req.sdkCall = call;
+}
 
 /** A query-string parameter the desk metrics controller decodes as a JSON array of strings. */
 const jsonStringArrayParam = z
@@ -141,6 +161,25 @@ const dailyBriefLimitQuery = z.object({
 });
 
 const ROUTES: readonly DirectRoute[] = [
+  /**
+   * The operation endpoints: an SDK operation id and its arguments, run on the Zero catalog, or on
+   * the direct route the id resolves to (v1/index.ts). The id names the call in the call log.
+   */
+  {
+    method: 'post',
+    path: '/query',
+    typed: { contract: sdkApi.query },
+    body: sdkApi.query.body,
+    guards: [nameOperationCall],
+  },
+  {
+    method: 'post',
+    path: '/mutate',
+    typed: { contract: sdkApi.mutate },
+    body: sdkApi.mutate.body,
+    guards: [nameOperationCall],
+  },
+  { method: 'get', path: '/encryption-rules', typed: { contract: sdkApi.encryptionRules } },
   {
     method: 'post',
     path: '/channels',
@@ -750,11 +789,16 @@ const ROUTES: readonly DirectRoute[] = [
   { method: 'get', path: '/transit/server-keys', typed: { contract: api.transit.serverKeys }, guards: [requireSession] },
   { method: 'post', path: '/transit/register', typed: { contract: api.transit.register }, guards: [requireSession] },
   { method: 'get', path: '/encryption-manifest', typed: { contract: api.encryptionManifest.get }, guards: [requireSession] },
+  /**
+   * Claw's product API, relayed as the caller (claw/proxy.ts): one route per method and number of
+   * path segments (`sdkApi.clawApi`); the allowlist decides which Claw routes exist.
+   */
+  ...clawApiRoutes(),
 ];
 
 /** Build the dispatch router for every direct operation: each route runs its typed route. */
 export function createDirectRouter(): Router {
-  const dispatch = typedDispatchRouter();
+  const dispatch = typedDispatchRouter(SDK_API_PREFIX);
 
   for (const route of ROUTES) {
     const { contract } = route.typed;

@@ -18,19 +18,19 @@ same function within a few frames of stack.
 |---|---|
 | `v1/mapper.ts` | SDK operation id → catalog operation or route |
 | `v1/parser.ts` | SDK operation id → the arguments its target expects |
-| `v1/index.ts` | The versioned router (`createSdkVersionRouter`) every version builds on |
+| `v1/index.ts` | Running an operation call (`runOperation`) for `/query` and `/mutate`, and the v3 router (`createSdkVersionRouter`, the dispatcher) |
 | `v1/types.ts` | Shared types for the two above |
-| `v3/index.ts` | v3, the live version: v1's operation ids and routes, the Claw routes below, and `GET /encryption-rules` |
+| `v3/index.ts` | v3, the live version: v1's operation ids and routes (`V3`) |
 | `operations.ts` | v3's operation resolver, importable without the router (the request-body decrypt uses it) |
-| `encryption-rules.ts` | `GET /encryption-rules`: operation id → client-encrypted Zero mutator, and its mention fields |
-| `retired.ts` | v1 and v2: every request answers `503 unavailable` |
-| `claw/proxy.ts` | `/claw/api/*`: Claw's product API, forwarded as the caller |
+| `encryption-rules.ts` | The answer of `GET /encryption-rules`: operation id → client-encrypted Zero mutator, and its mention fields |
+| `retired.ts` | v1 and v2: their operation endpoints answer `503 unavailable` |
+| `claw/proxy.ts` | `/claw/api/...`: Claw's product API, relayed as the caller |
 | `claw/allowlist.ts` | Which Claw routes the proxy forwards |
 | `claw/session.ts` | The caller's session, rebuilt as the cookie Claw reads |
 | `query.ts` | Run one catalog query |
 | `mutation.ts` | Run one catalog mutator |
-| `direct.ts` | The catalog gaps: a dispatch router whose every route runs a typed route (`callTyped`) |
-| `sdk.controller.ts`, `sdk-routes.ts` | The SDK API's own typed routes (`sdkApi` in `@xyne/spec`): operations with no product route to share |
+| `direct.ts` | The SDK dispatcher: every address of `/api/sdk/v3`, each running a typed route (`callTyped`) |
+| `sdk.controller.ts`, `sdk-routes.ts` | The SDK API's own typed routes (`sdkApi` in `@xyne/spec`: `/query`, `/mutate`, `/encryption-rules`, the Claw relay, and the operations with no product route to share), plus `/version`, `/health` and the retired versions' endpoints (`api.sdk`, `api.sdkRetired`) |
 | `controllerError.ts` | A typed route's refusal as the SDK error for its status |
 | `handler.ts` | Request id, and the one error envelope |
 | `errors.ts` | The error catalog, and `SdkApiError` |
@@ -139,10 +139,12 @@ routes are v1's (the code still lives in `v1/`, which every version builds on);
 version that speaks transit encryption (see [Transit encryption](#transit-encryption)).
 
 `/api/sdk/v1` (SDK 0.1.x) and `/api/sdk/v2` (SDK 0.2.x) are **retired**: they
-predate transit encryption, so every request to them answers `503 unavailable`
-with `reason: "api_version_retired"` and an upgrade message. `retired.ts` is
-mounted in `app.ts` before authentication and whether or not the SDK API is
-enabled, so an old client gets that answer with any session or none.
+predate transit encryption, so their operation endpoints (`POST /query` and
+`POST /mutate`, where every call of those clients goes) answer `503 unavailable`
+with `reason: "api_version_retired"` and an upgrade message. They are typed routes
+with no login (`api.sdkRetired`), mounted whether or not the SDK API is enabled,
+so an old client gets that answer with any session or none. Their other
+addresses are unknown addresses (`404`).
 
 Tables below write `v3`.
 
@@ -340,7 +342,10 @@ frames off, so it sends the dashboard's frames: `start`, `delta`,
 `complete`, `follow_ups`, `error`, a `ping` every 20 s, and `end` last. A caller
 hanging up stops the upstream fetch, not the run.
 
-The proxy:
+The proxy is typed routes (`sdkApi.clawApi`): one per method and number of path
+segments after `/claw/api` (up to 7), each relaying the request. They type the
+address only: claw-auth owns the bodies and answers, and the allowlist decides
+which Claw routes exist.
 
 - **Allowlist, deny by default.** Allowed: the user-facing mounts (agents,
   subagents, skills, tools, memory, runs, run cancel/interrupt, agent-chat,
@@ -476,7 +481,9 @@ bodies are never logged: arguments and results carry message text, emails and
 ticket content. A request rejected before an operation resolves (failed auth,
 unknown path) still gets a line, without `op`; a client that hangs up first is
 logged as `499` with `aborted: true`. Device-flow sign-in (`/api/sdk/auth/sso`)
-is mounted ahead of this router and is not in the call log.
+is mounted ahead of this router and is not in the call log. An address no route
+serves gets the contract gate's `404 { error: 'Not found' }`, before the SDK API
+sees it.
 
 ---
 
@@ -524,8 +531,12 @@ no router of the app, so each answers only here, behind `authenticateSdk`, the e
 envelope and `SDK_API_ENABLED`.
 
 The router is a dispatch router (`typedDispatchRouter`): a route is added with the
-contract it serves, the startup check (`checkLegacyRoutes`) skips it as it skips the
+contract it serves, and its address (method and path under `/api/sdk/v3`) is
+registered with the contract gate, so the gate lets through only the addresses a
+route serves. The startup check (`checkNoExpressRoutes`) skips it as it skips the
 typed routers, and fails startup when a contract it serves is not a mounted typed route.
+The operation endpoints, `/encryption-rules` and the Claw relay are routes of it
+too, each running its `sdkApi` typed route.
 The route's own rate limit (`typedRateLimit`) and upload parsing (`typedUpload`) run
 before the guards; a page, file or stream answer (the desk report, the Vespa schema) is
 written as the typed route writes it, except a refusal, which becomes the error envelope.

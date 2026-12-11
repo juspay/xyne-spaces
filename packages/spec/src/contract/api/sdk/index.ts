@@ -2,9 +2,10 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { sdkAuthSso } from './auth-sso/index.js';
 
-// The SDK's REST surface (mounted only when the SDK is enabled). The SDK's own operation
-// endpoints (/v3/query, /v3/mutate, /v3/encryption-rules) and its direct routes stay on the
-// SDK router (api/sdk): they log in with the SDK's own login (authenticateSdk).
+// The SDK's REST surface (mounted only when the SDK is enabled). Everything under /sdk/v3 is the
+// SDK API's own table (contract/sdk-api: its operation endpoints, its own routes, the Claw relay)
+// and the product routes it shares, served by the SDK dispatcher behind the SDK's own login
+// (authenticateSdk). The retired versions' endpoints are in ./retired.
 
 /** `/sdk`: the typed part of the SDK's REST surface. */
 export const sdk = route('/sdk', {

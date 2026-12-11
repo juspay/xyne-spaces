@@ -1,5 +1,5 @@
 /**
- * GET /encryption-rules: which SDK operations run a Zero mutator with a client-encryption
+ * GET /encryption-rules (`sdkApi.encryptionRules`, sdk.controller.ts): which SDK operations run a Zero mutator with a client-encryption
  * rule, and what the client needs to know to follow that rule.
  *
  * The rules themselves (which fields the client encrypts) are the client manifest, which the
@@ -18,10 +18,8 @@
  * the encryption service refuses a rule that disagrees with it.
  */
 
-import { Router, type Request, type Response } from 'express';
 import { isMutatorName, mutatorContracts } from '@xyne/spec';
 import { config } from '@/config/env';
-import { handle } from './handler';
 import { MENTION_FIELDS } from './v1/parser';
 import type { V1Target } from './v1/types';
 
@@ -37,28 +35,18 @@ export interface EncryptionRulesResponse {
   readonly ops: Readonly<Record<string, EncryptionRuleOp>>;
 }
 
-export function createEncryptionRulesRouter(
+/** The answer of GET /encryption-rules for a version's operation ids and resolver. */
+export function encryptionRules(
   operationIds: () => readonly string[],
   resolve: (op: string) => V1Target | undefined,
-): Router {
-  const router = Router();
-
-  router.get(
-    '/encryption-rules',
-    handle(async (_req: Request, res: Response) => {
-      const ops: Record<string, EncryptionRuleOp> = {};
-      for (const op of config.enc.apiClientEncryptionEnabled ? operationIds() : []) {
-        const target = resolve(op);
-        if (target?.kind !== 'mutator' || !isMutatorName(target.name)) continue;
-        if (mutatorContracts[target.name].unreadableFields.length === 0) continue;
-        const mentionFields = Object.prototype.hasOwnProperty.call(MENTION_FIELDS, op) ? MENTION_FIELDS[op] : [];
-        ops[op] = { mutator: target.name, mentionFields };
-      }
-      const body: EncryptionRulesResponse = { ops };
-      res.set('Cache-Control', 'no-store');
-      res.status(200).json(body);
-    }),
-  );
-
-  return router;
+): EncryptionRulesResponse {
+  const ops: Record<string, EncryptionRuleOp> = {};
+  for (const op of config.enc.apiClientEncryptionEnabled ? operationIds() : []) {
+    const target = resolve(op);
+    if (target?.kind !== 'mutator' || !isMutatorName(target.name)) continue;
+    if (mutatorContracts[target.name].unreadableFields.length === 0) continue;
+    const mentionFields = Object.prototype.hasOwnProperty.call(MENTION_FIELDS, op) ? MENTION_FIELDS[op] : [];
+    ops[op] = { mutator: target.name, mentionFields };
+  }
+  return { ops };
 }

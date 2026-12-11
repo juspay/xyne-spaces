@@ -74,7 +74,6 @@ import { sdkRoutes } from '@/api/sdk/sdk-routes';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
 import { createSdkPublicRouter, createSdkRouter } from '@/api/sdk';
 import { leaveSdkBodiesForRoutes } from '@/api/sdk/direct';
-import { RETIRED_SDK_VERSIONS, createSdkRetiredRouter } from '@/api/sdk/retired';
 import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
 import { authenticateSdk } from '@/middleware/sdkAuth';
 // Disabled (Claw)
@@ -106,14 +105,8 @@ export class App {
     // Every route is a typed route (src/api/routes.ts and src/api/internal-routes.ts, mounted by
     // createApp and the constructor): the contract gate answers 404 to any /api address with no
     // contract, so no Express route is mounted here. The SDK API below is the SDK dispatcher, whose
-    // every route runs a typed route.
-
-    // Retired SDK API versions (v1: @xyne/spaces-sdk 0.1.x, v2: 0.2.x) answer 503 whether or
-    // not the SDK API is enabled, and before authentication, so an old client always gets the
-    // upgrade message rather than a 404 or a 401.
-    for (const version of RETIRED_SDK_VERSIONS) {
-      this.app.use(`/api/sdk/${version}`, createSdkRetiredRouter(version));
-    }
+    // every route runs a typed route (api/sdk/direct.ts); the retired SDK versions' endpoints are
+    // typed routes (api.sdkRetired), mounted whether or not the SDK API is enabled.
 
     // Public SDK API. authenticateSdk: the dashboard's session login, which here also takes the
     // session as a Bearer header (browser clients). When disabled, nothing is mounted here.

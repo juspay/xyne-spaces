@@ -12,12 +12,12 @@
  *   in that envelope as it is.
  */
 
-import { api, sdkApi } from '@xyne/spec';
+import { api, sdkApi, type AnyRouteContract } from '@xyne/spec';
 import { randomUUID } from 'node:crypto';
 import { MAX_RULES } from '@xyne/shared';
 import { db } from '@/database/client';
 import type { AuthData } from '@/zero/mutators';
-import { ContractError, controller, type Reply } from '@/framework/api';
+import { ContractError, controller, stream, type Controller, type Reply } from '@/framework/api';
 import { RadarActionError, radarManualActions } from '@/services/radar/radarManualActions';
 import { radarFeedService } from '@/services/radar/radarFeedService';
 import { radarRuleStore } from '@/services/radar/radarRuleStore';
@@ -47,9 +47,15 @@ import type { AuthenticatedUser } from '@/types/express';
 import { logger, loggerContext } from '@/utils/logger';
 import { REQUEST_ID_HEADER, SdkApiError } from './errors';
 import { readsAvailable } from './query';
+import { encryptionRules } from './encryption-rules';
+import { resolveV3Operation, v3OperationIds } from './operations';
+import { retiredVersionRefusal, type RetiredSdkVersion } from './retired';
+import { clawApiPath, relay } from './claw/proxy';
+import { runOperation, type OperationAnswer } from './v1';
+import { V3 } from './v3';
 
 
-// ─── /version, /health ─────────────────────────────────────────────────────────
+// ─── /version, /health, the retired versions ───────────────────────────────────
 
 /**
  * The request's correlation id on the answer, as `requestId` sets it: the id `requestLogger`
@@ -151,6 +157,70 @@ function connectorError(err: unknown): SdkApiError | undefined {
   if (err instanceof ConnectorValidationError) return new SdkApiError('validation_failed', err.message, { cause: err });
   return undefined;
 }
+
+/** A retired version's operation endpoint: always the 503 naming the upgrade (retired.ts). */
+function retired(version: RetiredSdkVersion) {
+  return async (): Promise<never> => {
+    throw retiredVersionRefusal(version, loggerContext.getStore()?.requestId ?? `req_${randomUUID()}`);
+  };
+}
+
+/** POST /api/sdk/v1/query, /v1/mutate, /v2/query, /v2/mutate. */
+export const sdkRetiredV1Query = controller(api.sdkRetired.v1Query, retired('v1'));
+export const sdkRetiredV1Mutate = controller(api.sdkRetired.v1Mutate, retired('v1'));
+export const sdkRetiredV2Query = controller(api.sdkRetired.v2Query, retired('v2'));
+export const sdkRetiredV2Mutate = controller(api.sdkRetired.v2Mutate, retired('v2'));
+
+// ─── /query, /mutate, /encryption-rules ──────────────────────────────────────────
+
+/** An operation's answer: a direct route's is written by that route, on the caller's request. */
+function operationAnswer<T>(answer: OperationAnswer, json: (answer: Exclude<OperationAnswer, { kind: 'direct' }>) => T) {
+  if (answer.kind === 'direct') return stream((res) => answer.run(res.req, res));
+  return json(answer);
+}
+
+/** POST /query: an operation that reads, by its id (v1/index.ts runOperation). */
+export const sdkQuery = controller(sdkApi.query, async ({ body, user, transitCaller }) =>
+  operationAnswer(await runOperation(V3, 'query', { op: body.op, args: body.args, user, transitCaller }), (answer) => ({
+    data: answer.kind === 'data' ? answer.data : null,
+  })),
+);
+
+/** POST /mutate: an operation that writes, by its id (v1/index.ts runOperation). */
+export const sdkMutate = controller(sdkApi.mutate, async ({ body, user, transitCaller }) =>
+  operationAnswer(await runOperation(V3, 'mutator', { op: body.op, args: body.args, user, transitCaller }), (answer) => ({
+    success: true as const,
+    ...(answer.kind === 'written' && answer.generated ? { generated: { ...answer.generated } } : {}),
+  })),
+);
+
+/** GET /encryption-rules: the operations whose mutator has an argument the client encrypts (encryption-rules.ts). */
+export const sdkEncryptionRules = controller(sdkApi.encryptionRules, async (_input, reply) => {
+  reply.header('Cache-Control', 'no-store');
+  const { ops } = encryptionRules(v3OperationIds, resolveV3Operation);
+  return { ops: Object.fromEntries(Object.entries(ops).map(([op, rule]) => [op, { mutator: rule.mutator, mentionFields: [...rule.mentionFields] }])) };
+});
+
+// ─── /claw/api/... ─────────────────────────────────────────────────────────────
+
+/** A relayed Claw call: the request is relayed to claw-auth as the caller (claw/proxy.ts), which writes the answer. */
+const relayClaw = async () => stream((res) => relay(res.req, res, clawApiPath(res.req)));
+
+/** The relay's controller for each address of one method (`sdkApi.clawApi.<method>`). */
+function relayed<T extends Record<string, AnyRouteContract>>(table: T): { [K in keyof T]: Controller<T[K]> } {
+  return Object.fromEntries(
+    Object.entries(table).map(([name, contract]) => [name, controller(contract as AnyRouteContract, relayClaw)]),
+  ) as { [K in keyof T]: Controller<T[K]> };
+}
+
+/** `/claw/api/...`: every address relays (claw/proxy.ts; the allowlist decides which Claw routes exist). */
+export const sdkClawApi = {
+  get: relayed(sdkApi.clawApi.get),
+  post: relayed(sdkApi.clawApi.post),
+  put: relayed(sdkApi.clawApi.put),
+  patch: relayed(sdkApi.clawApi.patch),
+  delete: relayed(sdkApi.clawApi.delete),
+};
 
 // ─── /me ───────────────────────────────────────────────────────────────────────
 
