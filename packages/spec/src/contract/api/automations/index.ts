@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { claw } from './claw/index.js';
 
 // Automations (dashboard login). Every answer is `Cache-Control: no-store, max-age=0`. The bodies are
 // checked by the controller with its own schemas (its 400s carry the zod issues, as before), so
@@ -54,6 +55,8 @@ const stepMeta = z.object({
 
 /** `/automations`. Key order is the mount order (as automations/routes/automation.routes.ts). */
 export const automations = route('/automations', {
+  /** Claw's reads (`/claw/...`, app login), before the `/:id` paths could capture them. */
+  claw,
   schemaOperators: { method: 'GET', path: '/schema/operators', response: answer(z.array(z.object({ value: z.string(), label: z.string(), valueType: z.enum(['string', 'number', 'boolean', 'none', 'tag']) }))) },
   releaseAttachment: { method: 'DELETE', path: '/attachments/:attachmentId', params: z.object({ attachmentId: z.string().min(1) }), response: answer(z.object({ removed: z.boolean() })) },
   schemaTriggers: { method: 'GET', path: '/schema/triggers', response: answer(z.array(triggerMeta)) },

@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  interact: vi.fn(),
   spacesFetchBuffer: vi.fn(),
   spacesFetch: vi.fn(),
   spacesFetchText: vi.fn(),

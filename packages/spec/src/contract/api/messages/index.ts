@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { claw } from './claw/index.js';
 
 // ─── Message reactions (/messages/...): dashboard login. Emoji names and user ids only. ───
 
@@ -20,8 +21,10 @@ const change = z.object({
   reactions,
 });
 
-/** `/messages`: message reactions (`/reactions/bulk` before `/:messageId/...`). Key order is the mount order. */
+/** `/messages`: Claw's reads, then message reactions (`/reactions/bulk` before `/:messageId/...`). Key order is the mount order. */
 export const messages = route('/messages', {
+  /** Claw's reads (`/claw/...`), before anything a `:param` path could capture. */
+  claw,
   reactions: route('', {
     /** Reactions of up to 100 messages at once (conversation loading). */
     bulk: {

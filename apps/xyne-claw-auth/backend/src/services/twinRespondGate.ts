@@ -17,7 +17,7 @@ import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
-import { interact } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { listClawMessages } from "xyne-claw-shared/mcp/spaces-api/messages";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { resolveAuthForUser } from "./userMemoryFetcher.js";
 import { recordGateEvent } from "./digitalTwinPipelineEvents.js";
@@ -97,16 +97,8 @@ async function isThreadParticipant(userId: string, conversationId: string): Prom
     if (!auth) return false;
     // Message.senderId is Spaces' workspace-scoped id; userId here is canonical.
     const spacesUserId = await spacesUserIdForClawUser(userId, auth.workspaceId).catch(() => userId);
-    const data = await interact(
-      {
-        model: "message",
-        operation: "findMany",
-        where: { senderId: { equals: spacesUserId }, conversationId: { equals: conversationId } },
-        take: 1,
-      },
-      auth,
-    );
-    return Array.isArray(data) && data.length > 0;
+    const rows = await listClawMessages({ senderId: spacesUserId, conversationId, limit: 1 }, auth);
+    return rows.length > 0;
   }, false);
 }
 

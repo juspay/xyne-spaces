@@ -33,14 +33,14 @@ const FUTURE_SKEW_MS = 5_000;
 
 const CLAW_PATH = /^\/([^/]+)\/claw(\/.*)?$/;
 
-/** A Claw route's address as Claw calls it as a user: `/query/claw` → `/internal/claw/user/query`; undefined for any other route. */
+/** A Claw route's address as Claw calls it as a user: `/messages/claw` → `/internal/claw/user/messages`; undefined for any other route. */
 export function clawUserPath(path: string): string | undefined {
   const match = CLAW_PATH.exec(path);
   return match ? `${CLAW_USER_PREFIX}/${match[1]}${match[2] ?? ''}` : undefined;
 }
 
 /**
- * The app route's address of a Claw user call (`/internal/claw/user/query?x` → `/api/query/claw?x`):
+ * The app route's address of a Claw user call (`/internal/claw/user/messages?x` → `/api/messages/claw?x`):
  * the encryption service's rules name the Claw routes by it.
  */
 export function clawAppAddress(originalUrl: string): string {

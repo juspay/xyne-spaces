@@ -1,5 +1,8 @@
+import type { Prisma } from '@prisma/client';
 import { api, type DerivedFacts, type RouteResponse } from '@xyne/spec';
+import { clawReader } from '@/api/clawReader';
 import { ConversationController } from '@/controllers/conversationController';
+import type { DbConversation } from '@/database/db';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 
@@ -93,4 +96,71 @@ export const clawAgentProgress = controller(api.conversations.claw.agentProgress
 /** POST /conversations/claw/:conversationId/agent-cancel: claw-auth's answer, passed through. */
 export const clawAgentCancel = controller(api.conversations.claw.agentCancel, async ({ params, body, user }) =>
   conversations.cancelAgent({ params, query: {}, body, user }),
+);
+
+// ─── Conversation reads for Claw's tools (meta, latest-by-channel, list) ────────
+
+/** The columns the reads answer: never the sealed `*_md` copies (`list` adds the opening message's on request). */
+const META_COLUMNS = {
+  conversationId: true,
+  channelId: true,
+  createdBy: true,
+  initialMessageId: true,
+  parentMessageId: true,
+  ticketId: true,
+  callId: true,
+  replyCount: true,
+  pinned: true,
+  lastActivityAt: true,
+  createdAt: true,
+} as const;
+
+type MetaRow = DbConversation<{ select: typeof META_COLUMNS }>;
+
+const toMeta = ({ lastActivityAt, createdAt, ...row }: MetaRow) => ({
+  ...row,
+  lastActivityAt: lastActivityAt.toISOString(),
+  createdAt: createdAt.toISOString(),
+});
+
+/** GET /conversations/claw/meta?ids=: the conversations of `ids` the caller can see. */
+export const clawConversationMeta = controller(api.conversations.claw.meta, async ({ query, user }) => {
+  const reader = clawReader(user);
+  const rows = await reader.db.conversation.findMany({ where: await reader.scope('conversation', { conversationId: { in: query.ids } }), select: META_COLUMNS });
+  return { conversations: rows.map(toMeta) };
+});
+
+/** GET /conversations/claw/list: one page of the caller's conversations, most recently active first. */
+export const clawListConversations = controller(
+  api.conversations.claw.list,
+  // initialMessageMd is stored encrypted.
+  { encryptAnswer: true },
+  async ({ query, user }) => {
+    const reader = clawReader(user);
+    const { channelIds, callIds, pinned, since, until, before } = query;
+    const withInitialMessage = query.withInitialMessage === 'true';
+    const lastActivityAt = {
+      ...(since ? { gte: since } : {}),
+      ...(until ? { lte: until } : {}),
+      ...(before ? { lt: before } : {}),
+    };
+    const rows = await reader.db.conversation.findMany({
+      where: await reader.scope<Prisma.ConversationWhereInput>('conversation', {
+        ...(channelIds ? { channelId: { in: channelIds } } : {}),
+        ...(callIds ? { callId: { in: callIds } } : {}),
+        ...(pinned ? { pinned: pinned === 'true' } : {}),
+        ...(Object.keys(lastActivityAt).length > 0 ? { lastActivityAt } : {}),
+      }),
+      orderBy: { lastActivityAt: 'desc' },
+      take: query.limit,
+      skip: query.offset,
+      select: { ...META_COLUMNS, initial_message_md: withInitialMessage },
+    });
+    return {
+      conversations: rows.map(({ initial_message_md, ...row }) => ({
+        ...toMeta(row),
+        ...(withInitialMessage ? { initialMessageMd: initial_message_md ?? null } : {}),
+      })),
+    };
+  },
 );

@@ -3,14 +3,13 @@ import { derive } from '../../../../core/extractors.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { MessageType } from '../../../enums.js';
+import { clawPage, commaList, dateish } from '../../claw-query.js';
 
 // ── Conversations for the Claw MCP (/conversations/claw), app login ──
 // The reply (its `user-send-message` tool), and the dashboard's other /conversations routes with
 // the same logic (ConversationController). (The old REST reply route, POST
 // /conversations/:conversationId/messages, was removed: no client called it; the dashboard sends
-// messages through Zero.)
-
-const dateish = z.union([z.date(), z.string()]);
+// messages through Zero.) And the conversation reads of Claw's tools: meta, list.
 
 /** Who sent a message, as the reply answers it. */
 const sender = z.object({ id: z.string(), name: z.string(), email: z.string(), picture: z.string().optional() });
@@ -49,6 +48,21 @@ const replyAnswer = z.object({
 
 /** A row as the dashboard's route answers it (a serialized Zero row): passed through whole. */
 const row = z.record(z.string(), z.unknown());
+
+/** A conversation's own columns (never its sealed `*_md` copies); times as ISO strings. */
+const conversationMeta = z.object({
+  conversationId: z.string(),
+  channelId: z.string(),
+  createdBy: z.string(),
+  initialMessageId: z.string(),
+  parentMessageId: z.string().nullable(),
+  ticketId: z.string().nullable(),
+  callId: z.string().nullable(),
+  replyCount: z.number(),
+  pinned: z.boolean(),
+  lastActivityAt: z.string(),
+  createdAt: z.string(),
+});
 
 /** `/conversations/claw`. Key order is the mount order: the literal paths before `/:conversationId/...`. */
 export const claw = route('/claw', {
@@ -92,6 +106,35 @@ export const claw = route('/claw', {
     path: '/by-message/:messageId',
     params: z.object({ messageId: z.string().min(1) }),
     response: row,
+  },
+  /** The conversations of `ids` (up to 200) the caller can see; the others are left out. */
+  meta: {
+    method: 'GET',
+    path: '/meta',
+    query: z.object({ ids: commaList(200) }),
+    response: z.object({ conversations: z.array(conversationMeta) }),
+  },
+  /**
+   * The caller's visible conversations, most recently active first, filtered by channels, calls,
+   * `pinned` and last activity (`since` ≤ it ≤ `until`, `before` < it: ISO times); `limit` 1-500
+   * (default 50), `offset`. `withInitialMessage=true` adds the opening message's sealed markdown.
+   */
+  list: {
+    method: 'GET',
+    path: '/list',
+    query: z.object({
+      channelIds: commaList(200).optional(),
+      callIds: commaList(200).optional(),
+      pinned: z.enum(['true', 'false']).optional(),
+      since: z.coerce.date().optional(),
+      until: z.coerce.date().optional(),
+      before: z.coerce.date().optional(),
+      withInitialMessage: z.enum(['true', 'false']).optional(),
+      ...clawPage(500, 50),
+    }),
+    response: z.object({
+      conversations: z.array(conversationMeta.extend({ initialMessageMd: unreadableString().nullable().optional() })),
+    }),
   },
   /**
    * A reply in a thread. `content` is encrypted when claw calls as the app through the transit
