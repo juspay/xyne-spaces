@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { clearChatDbKeyCache } from './db/key';
 import {
   ChatDbOpenError,
+  chatDbFileName,
   openChatDb,
   ownerKeyOf,
   type ChatDb,
@@ -88,6 +89,10 @@ export const chatDbRetryIn = (): number | null =>
 /** Opens the owner's database unless another owner's is open (a notification never switches it). */
 export const chatDbFor = (owner: ChatOwner, driver?: ChatDriver): Promise<ChatDb> | null =>
   !current || current.ownerKey === ownerKeyOf(owner) ? ensureChatDb(owner, driver) : null;
+
+/** Whether the owner's database is on this device (it may hold unsent work); opens nothing. */
+export const chatDbExists = (owner: ChatOwner, driver: ChatDriver = nativeDriver()): boolean =>
+  driver.exists(chatDbFileName(ownerKeyOf(owner)));
 
 export const currentChatDb = (): ChatDb | null => (state.status === 'ready' ? state.db : null);
 

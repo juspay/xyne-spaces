@@ -98,7 +98,7 @@ export {
   subscribePendingMutations,
 } from "./pendingMutations.js";
 
-export { useQuery, useRawQuery } from "./useQuery.js";
+export { currentRowsOf, useQuery, useRawQuery } from "./useQuery.js";
 
 export { useCachedQuery } from "./useCachedQuery.js";
 export type { UseCachedQueryOptions, UseCachedQueryMeta, CachedQueryResult } from "./useCachedQuery.js";
@@ -121,6 +121,7 @@ export {
   useFallbackQuery,
   FallbackExecutorProvider,
   useFallbackExecutor,
+  isCachedFallbackAnswer,
 } from "./useFallbackQuery.js";
 export type { FallbackQueryExecutor } from "./useFallbackQuery.js";
 export { useEncryptionConfig } from "./useEncryptionConfig.js";

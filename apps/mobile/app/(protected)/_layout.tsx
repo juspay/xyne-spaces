@@ -83,7 +83,7 @@ function NativeShell(): ReactElement {
   ensureQueryCacheStorageReady();
 
   const chatV3 = useChatV3Enabled();
-  useOpenChatDbAtStartup(chatV3);
+  useOpenChatDbAtStartup(chatV3, canRunPostStartupServices);
   useRefreshRecentChats(chatV3 && canRunPostStartupServices);
   useTrimChatDb(chatV3 && canRunPostStartupServices);
   useCallNotificationSession();

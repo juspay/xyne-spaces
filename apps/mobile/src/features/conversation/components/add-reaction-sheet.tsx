@@ -40,7 +40,8 @@ export function AddReactionSheet({
       const hasReacted = reactions.some(
         reaction => reaction.emojiName === emojiName && reaction.userId === currentUserId,
       );
-      toggleReaction(zero, { messageId, emojiName, hasReacted, createId: uuidv4 });
+      // Chat V2: straight to Zero, even while Chat V3's database is open to send what V3 left.
+      toggleReaction(zero, { messageId, emojiName, hasReacted, createId: uuidv4, db: null });
     },
     [currentUserId, messageId, reactions, zero],
   );

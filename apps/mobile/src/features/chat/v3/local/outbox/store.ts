@@ -65,6 +65,12 @@ export const outboxForScope = (db: ChatDb, scope: string): OutboxEntry[] =>
 export const outboxEntry = (db: ChatDb, messageId: string): OutboxEntry | null =>
   mirror(db).get(messageId) ?? null;
 
+/** The workspace's messages the server may lack: queued, or sending (maybe by an earlier run). */
+export const hasUnsentMessages = (db: ChatDb, workspaceId: string): boolean =>
+  [...mirror(db).values()].some(
+    e => e.workspaceId === workspaceId && (e.state === 'queued' || e.state === 'sending'),
+  );
+
 /** The server's copy of the entry is stored, so the entry is done. */
 export const isStoredRow = (db: ChatDb, e: PendingMessage): boolean =>
   db.read('SELECT 1 FROM items WHERE scope=? AND id=? LIMIT 1', [scopeOfEntry(e), rowIdOf(e)])

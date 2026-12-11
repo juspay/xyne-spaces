@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** What the read side needs to know about a sync hook. */
 export type SyncStatus = {
@@ -24,4 +24,28 @@ export function useRetryPause(): { off: boolean; retry: () => void } {
   }, [off]);
   const retry = useCallback(() => setOff(true), []);
   return { off, retry };
+}
+
+/**
+ * Starts `ask` (which returns its cancel) whenever `on` turns true, and again for each new
+ * `key` while it is. Only a new `key`, a newer ask or unmounting cancels it: `on` turning false
+ * (Zero is trusted again, or the screen lost focus) lets it finish and settle, as nothing else
+ * would tell the screen its page is in.
+ */
+export function useAskWhile(on: boolean, key: string, ask: () => () => void): void {
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  const cancel = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    cancel.current?.(); // the newer ask settles in its place
+    cancel.current = askRef.current();
+  }, [on, key]);
+  useEffect(
+    () => (): void => {
+      cancel.current?.();
+      cancel.current = null;
+    },
+    [key],
+  );
 }

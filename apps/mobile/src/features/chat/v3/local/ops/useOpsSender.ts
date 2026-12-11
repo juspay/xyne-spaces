@@ -9,7 +9,7 @@ import { useChatDb } from '../chatDb';
 import type { OpEntry } from './kinds';
 import { cancelOpsWake, dropInflight, requeueInterrupted, runOps, type OpsEnv } from './sender';
 import { serverHas } from './serverHas';
-import { opsVersion, subscribeOps } from './store';
+import { opsVersion, pendingOps, subscribeOps } from './store';
 
 const TITLES: Record<OpEntry['args']['kind'], string> = {
   edit: 'Failed to update message',
@@ -23,7 +23,10 @@ const ENV: OpsEnv = { serverHas };
 const reportLost = (op: OpEntry): void =>
   Alert.alert(TITLES[op.args.kind], 'The change could not be saved and was undone.');
 
-/** Mount once: sends the edits, reactions and deletes the server still owes, while connected. */
+/**
+ * Mount once: sends the edits, reactions and deletes the server still owes, while connected. With
+ * Chat V3 off it still sends those V3 left, while the database is open, until none is left.
+ */
 export function useOpsSender(enabled: boolean): void {
   // `useZero()` returns a new proxy every render; it must not be an effect dependency.
   const zero = useZero();
@@ -31,10 +34,11 @@ export function useOpsSender(enabled: boolean): void {
   zeroRef.current = zero;
   const { user } = useAuth();
   const chatDb = useChatDb();
-  const db = enabled && chatDb.status === 'ready' ? chatDb.db : null;
+  const version = useSyncExternalStore(subscribeOps, opsVersion);
+  const open = chatDb.status === 'ready' ? chatDb.db : null;
+  const db = open && (enabled || pendingOps(open).length > 0) ? open : null;
   // Only while Zero serves the signed-in workspace (it can lag a switch).
   const serving = !!user?.workspaceId && zero.context.workspaceId === user.workspaceId;
-  const version = useSyncExternalStore(subscribeOps, opsVersion);
   const connection = useConnectionState().name;
 
   useEffect(() => {

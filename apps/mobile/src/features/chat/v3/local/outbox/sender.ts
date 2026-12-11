@@ -26,12 +26,15 @@ export const dueForCheck = (entries: readonly OutboxEntry[], workspaceId: string
 /**
  * What the server's answer means for a due entry. `stored`: its server copy is already stored
  * here (it arrived while the entry was outside the synced window), so the entry is done.
+ * `held`: the only row is Zero's own unsent copy (`isSent` false), so Zero still holds the
+ * mutation and may yet deliver it or have it rejected; the entry is left for a later check.
  */
 export const decide = (
   entry: OutboxEntry,
-  onServer: boolean,
+  onServer: boolean | 'held',
   stored = false,
 ): 'send' | 'accept' | 'forget' | 'keep' => {
+  if (onServer === 'held') return 'keep';
   if (onServer && stored) return 'forget';
   if (entry.state === 'accepted') return onServer ? 'keep' : 'forget';
   return onServer ? 'accept' : 'send';
