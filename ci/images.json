@@ -63,6 +63,13 @@
     "charts": ["xyne-transcription-agent"]
   },
   {
+    "name": "meet-bot",
+    "image": "xyne-spaces-meet-bot",
+    "dockerfile": "apps/meet-bot/Dockerfile",
+    "context": ".",
+    "charts": []
+  },
+  {
     "name": "lighton-ocr-server",
     "image": "xyne-spaces-lighton-ocr-server",
     "dockerfile": "lighton-ocr-server/Dockerfile",

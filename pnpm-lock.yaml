@@ -1603,6 +1603,9 @@ importers:
 
   apps/meet-bot:
     dependencies:
+      '@google-cloud/kms':
+        specifier: 6.3.0
+        version: 6.3.0
       '@livekit/rtc-node':
         specifier: 0.13.32
         version: 0.13.32

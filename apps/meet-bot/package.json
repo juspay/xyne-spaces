@@ -15,6 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@google-cloud/kms": "6.3.0",
     "@livekit/rtc-node": "0.13.32",
     "@xmldom/xmldom": "0.8.15",
     "playwright": "1.63.0",

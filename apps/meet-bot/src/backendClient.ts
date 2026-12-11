@@ -14,9 +14,9 @@ export class BackendError extends Error {
   }
 }
 
-/** The callback endpoints of one session (backend: api/meet-bot). */
+/** The callback endpoints of one session (backend: internal-api/meet-bot). */
 export function sessionCallbackUrl(backendUrl: string, sessionId: string): string {
-  return `${backendUrl.replace(/\/+$/, "")}/api/meet-bot/sessions/${encodeURIComponent(sessionId)}`;
+  return `${backendUrl.replace(/\/+$/, "")}/internal/meet-bot/sessions/${encodeURIComponent(sessionId)}`;
 }
 
 /**

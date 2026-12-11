@@ -2,6 +2,7 @@ import { X509Certificate, createPrivateKey } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { kmsSecret } from "./kmsSecrets.js";
 import type { SsoConfig } from "./sso.js";
 
 export const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -28,13 +29,23 @@ function httpsUrl(name: string, value: string): string {
   return value;
 }
 
+function proxyFromEnv(): Config["browserProxy"] {
+  const server = process.env.BROWSER_PROXY?.trim();
+  if (!server) return undefined;
+  const bypass = (process.env.NO_PROXY ?? process.env.no_proxy)?.trim();
+  return bypass ? { server, bypass } : { server };
+}
+
 export const DEFAULT_SSO_DIR = path.join(APP_ROOT, "sso");
 /** Placeholder sign-in URL: it never has to exist, the bot answers it in its own browser. */
 export const DEFAULT_SSO_SIGN_IN_URL = "https://sso.xyne-automatic.internal/saml/sign-in";
 
-/** A PEM from `<name>` (contents, `\n` allowed) or the file `<name>_FILE`, else `fallbackFile`. */
-function pem(name: string, fallbackFile: string): string | null {
-  const inline = process.env[name]?.trim();
+/**
+ * A PEM: decrypted from KMS at startup (kmsSecrets.ts), else `<name>` (contents, `\n`
+ * allowed), else the file `<name>_FILE`, else `fallbackFile`.
+ */
+function pem(name: "SSO_PRIVATE_KEY" | "SSO_CERTIFICATE", fallbackFile: string): string | null {
+  const inline = (kmsSecret(name) ?? process.env[name])?.trim();
   if (inline) return inline.replace(/\\n/g, "\n");
   const file = process.env[`${name}_FILE`]?.trim() || fallbackFile;
   return existsSync(file) ? readFileSync(file, "utf8") : null;
@@ -95,6 +106,13 @@ export interface Config {
   browserChannel: string | undefined;
   muteAudio: boolean;
   /**
+   * The outbound proxy Chrome uses for Google sign-in and Meet (BROWSER_PROXY), with NO_PROXY's
+   * hosts going direct; undefined means Chrome's own default. Its own setting, not HTTPS_PROXY,
+   * so a proxy set for other tools on a laptop doesn't reroute Chrome. In the cluster it is
+   * Squid, the only way out.
+   */
+  browserProxy: { server: string; bypass?: string } | undefined;
+  /**
    * Local docker only: the LiveKit URL the backend hands out can say "localhost",
    * which inside the container is the container itself (e.g. ws://livekit:7880).
    */
@@ -111,7 +129,7 @@ export function loadConfig(): Config {
   const chromePath = process.env.CHROME_PATH?.trim() || undefined;
   return {
     port: int("PORT", 3010),
-    apiKey: process.env.MEET_BOT_API_KEY?.trim() ?? "",
+    apiKey: (kmsSecret("MEET_BOT_API_KEY") ?? process.env.MEET_BOT_API_KEY)?.trim() ?? "",
     backendUrl: (process.env.BACKEND_URL?.trim() ?? "").replace(/\/+$/, ""),
     sso: loadSso(),
     botDisplayName: (process.env.BOT_DISPLAY_NAME ?? process.env.BOT_NAME ?? "Xyne Automatic").trim(),
@@ -119,6 +137,7 @@ export function loadConfig(): Config {
     // Real Google Chrome looks like any desktop browser to Google; bundled Chromium is a fallback.
     browserChannel: chromePath ? undefined : process.env.BROWSER_CHANNEL?.trim() || "chrome",
     muteAudio: bool("MUTE_AUDIO", true),
+    browserProxy: proxyFromEnv(),
     livekitUrlOverride: process.env.LIVEKIT_URL_OVERRIDE?.trim() || undefined,
     maxConcurrentSessions: int("MAX_CONCURRENT_SESSIONS", 4),
     waitingRoomTimeoutMs: int("WAITING_ROOM_TIMEOUT_SECONDS", 600) * 1000,
