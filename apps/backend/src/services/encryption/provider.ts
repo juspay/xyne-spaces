@@ -37,6 +37,8 @@ import type {
   RecordingStorageKey,
   SealCallStorageKeyInput,
   SealRecordingStorageKeyInput,
+  SealMeetTranscriptInput,
+  SealedMeetTranscript,
   OpenClawUserEnvelopeInput,
   OpenClawUserEnvelopeResult,
   OpenCanvasContentKeyResult,
@@ -200,6 +202,10 @@ const provider: EncryptionProvider = {
 
   async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {
     return unsupported('sealRecordingStorageKey');
+  },
+
+  async sealMeetTranscript(_input: SealMeetTranscriptInput): Promise<SealedMeetTranscript> {
+    return unsupported('sealMeetTranscript');
   },
 
 

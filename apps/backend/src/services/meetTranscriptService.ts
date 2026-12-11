@@ -1,5 +1,5 @@
 import { AuthProvider } from '@xyne/shared';
-import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
+import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner, storeSealedMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
 import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
 import { runInRequestContext } from '@/database/tenant/context';
@@ -18,6 +18,7 @@ import {
   GoogleMeetApiError,
   type MeetConferenceRecord,
   enableMeetAutoTranscription,
+  fetchMeetTranscriptEntriesSealed,
   getMeetConferenceRecord,
   getMeetSpace,
   listMeetConferenceRecords,
@@ -29,7 +30,8 @@ import {
 } from '@/services/googleMeetApi';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { redisService } from '@/services/redisService';
-import type { TranscriptEntry } from '@/services/transcriptService';
+import { isEgressGatewayOn } from '@/services/encryption/egress';
+import { transcriptService, type TranscriptEntry } from '@/services/transcriptService';
 import { logger } from '@/utils/logger';
 
 /**
@@ -115,6 +117,11 @@ export function recordsOfEvent(
 
 export type MeetTranscriptFetch =
   | { state: 'ready'; entries: TranscriptEntry[] }
+  /**
+   * Sealed mode: each transcript's entries as the egress proxy's encrypted answer (never read
+   * here), and the speakers' names, for the encryption service to seal.
+   */
+  | { state: 'sealed'; pages: string[]; names: Record<string, string> }
   /** Nothing to save yet: the meeting hasn't run, is still running, or made no transcript. */
   | { state: 'waiting'; reason: 'no_meeting' | 'still_running' | 'no_transcript' };
 
@@ -123,8 +130,9 @@ export async function fetchMeetTranscript(
   accessToken: string,
   meetingCode: string,
   call: Pick<MeetTranscriptCall, 'startsAt' | 'endsAt'>,
+  sealed = false,
 ): Promise<MeetTranscriptFetch> {
-  return readMeetTranscript(accessToken, recordsOfEvent(await listMeetConferenceRecords(accessToken, meetingCode), call));
+  return readMeetTranscript(accessToken, recordsOfEvent(await listMeetConferenceRecords(accessToken, meetingCode), call), sealed);
 }
 
 /**
@@ -135,6 +143,7 @@ export async function fetchMeetTranscriptByRecords(
   accessToken: string,
   recordNames: string[],
   call: Pick<MeetTranscriptCall, 'startsAt' | 'endsAt'>,
+  sealed = false,
 ): Promise<MeetTranscriptFetch> {
   const records: MeetConferenceRecord[] = [];
   for (const name of recordNames) {
@@ -144,20 +153,31 @@ export async function fetchMeetTranscriptByRecords(
       if (!(error instanceof GoogleMeetApiError && error.status === 404)) throw error;
     }
   }
-  return readMeetTranscript(accessToken, recordsOfEvent(records, call));
+  return readMeetTranscript(accessToken, recordsOfEvent(records, call), sealed);
 }
 
-async function readMeetTranscript(accessToken: string, records: MeetConferenceRecord[]): Promise<MeetTranscriptFetch> {
+/**
+ * `sealed`: the entries (what was said) are fetched by the egress proxy and come back encrypted;
+ * only the sittings, the transcripts' state and the speakers' names are read here.
+ */
+async function readMeetTranscript(accessToken: string, records: MeetConferenceRecord[], sealed: boolean): Promise<MeetTranscriptFetch> {
   if (records.length === 0) return { state: 'waiting', reason: 'no_meeting' };
   if (records.some((record) => !record.endTime)) return { state: 'waiting', reason: 'still_running' };
 
   const entries: TranscriptEntry[] = [];
+  const pages: string[] = [];
+  const allNames: Record<string, string> = {};
   for (const record of records) {
     const transcripts = await listMeetTranscripts(accessToken, record.name);
     if (transcripts.some((transcript) => transcript.state === 'STARTED')) return { state: 'waiting', reason: 'still_running' };
     if (transcripts.length === 0) continue;
     const participants = await listMeetParticipants(accessToken, record.name);
     const names = new Map(participants.map((participant) => [participant.name, meetParticipantName(participant)]));
+    if (sealed) {
+      for (const [participant, name] of names) allNames[participant] = name;
+      for (const transcript of transcripts) pages.push(await fetchMeetTranscriptEntriesSealed(accessToken, transcript.name));
+      continue;
+    }
     for (const transcript of transcripts) {
       for (const entry of await listMeetTranscriptEntries(accessToken, transcript.name)) {
         const text = entry.text?.trim();
@@ -172,6 +192,8 @@ async function readMeetTranscript(accessToken: string, records: MeetConferenceRe
       }
     }
   }
+  // Whether a sealed transcript has entries is known only once it is sealed (storeSealed answers null).
+  if (sealed) return pages.length === 0 ? { state: 'waiting', reason: 'no_transcript' } : { state: 'sealed', pages, names: allNames };
   if (entries.length === 0) return { state: 'waiting', reason: 'no_transcript' };
   entries.sort((a, b) => a.timestamp - b.timestamp);
   return { state: 'ready', entries };
@@ -318,6 +340,15 @@ class MeetTranscriptService {
   private async saveTranscript(call: MeetTranscriptCall): Promise<boolean> {
     const code = meetCodeFrom(call.roomLink ?? '');
     if (!code) return false;
+    const sealed = config.internal.transcriptSealingEnabled;
+    if (sealed && !isEgressGatewayOn()) {
+      // Never stored as plaintext while sealing is on.
+      logger.error(`${TAG} fetch_skipped`, { callId: call.id, reason: 'sealing_needs_egress_gateway' });
+      return false;
+    }
+    // A sealed transcript leaves `transcript` empty (the object is found by its path), so a later
+    // pass would fetch it again.
+    if (sealed && (await transcriptService.transcriptIsSealed(call.externalId))) return false;
     const organiser = organisesMeeting(call);
     // An attendee can only read sittings captured while the meeting ran.
     const recordNames = organiser ? [] : await redisService.smembers(recordsKey(call.id));
@@ -336,20 +367,32 @@ class MeetTranscriptService {
         return false;
       }
       const result = organiser
-        ? await fetchMeetTranscript(accessToken, code, call)
-        : await fetchMeetTranscriptByRecords(accessToken, recordNames, call);
+        ? await fetchMeetTranscript(accessToken, code, call, sealed)
+        : await fetchMeetTranscriptByRecords(accessToken, recordNames, call, sealed);
       if (result.state === 'waiting') {
         logger.info(`${TAG} not_ready`, { ...log, reason: result.reason });
         return false;
       }
       const full = await this.asOrganiser(call, () => findMeetTranscriptCall(call.id));
       if (!full || full.transcript) return false;
-      await storeMeetTranscriptAsOwner(full, result.entries);
+      let lines: number;
+      if (result.state === 'sealed') {
+        const stats = await storeSealedMeetTranscriptAsOwner(full, result.pages, result.names);
+        if (!stats) {
+          logger.info(`${TAG} not_ready`, { ...log, reason: 'no_transcript', transcript: 'sealed' });
+          return false;
+        }
+        lines = stats.entryCount;
+      } else {
+        await storeMeetTranscriptAsOwner(full, result.entries);
+        lines = result.entries.length;
+      }
       // Not awaited: the pipeline's AI outputs run on Claw and can take many
-      // minutes, which would hold up the next passes. It attaches the transcript
-      // first, so a later pass sees `full.transcript` and skips this meeting.
+      // minutes, which would hold up the next passes. It attaches a plaintext transcript
+      // first, so a later pass sees `full.transcript` and skips this meeting; a sealed one
+      // is skipped by its stored object.
       void this.runPipeline(full, log);
-      logger.info(`${TAG} transcript_saved`, { ...log, lines: result.entries.length });
+      logger.info(`${TAG} transcript_saved`, { ...log, lines, transcript: result.state === 'sealed' ? 'sealed' : 'plaintext' });
       return true;
     } catch (error) {
       logger.warn(`${TAG} fetch_failed`, { ...log, error: error instanceof Error ? error.message : String(error) });
