@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { guestTicketWhere, isGuestContext } from './channel-access-helper'
 
 export class PullRequestsACL extends BaseQueryACL<
   Prisma.PullRequestsWhereInput,
@@ -12,12 +12,12 @@ export class PullRequestsACL extends BaseQueryACL<
 
   async getWhereClause(): Promise<Prisma.PullRequestsWhereInput | null> {
     if (isGuestContext(this.ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
+      const guestTicket = await guestTicketWhere(this.prisma, this.ctx)
 
       return {
         workflowExecution: {
           workflow: {
-            ticketId: { in: ticketIds },
+            ticket: guestTicket,
           },
         },
       }
