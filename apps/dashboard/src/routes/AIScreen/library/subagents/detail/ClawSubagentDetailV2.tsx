@@ -1,7 +1,6 @@
 import { type ReactElement } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Network } from 'lucide-react';
-import { cn } from '@/utils/classNames';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useClawSubagentDetail } from '@/hooks/useClawSubagents';
 import { Pill } from '../../shared/primitives/Pill';
@@ -18,6 +17,7 @@ import {
   type SubagentDetailTabId,
 } from './subagentDetailTabs';
 import { useSubagentDetailActions } from './useSubagentDetailActions';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 const DATE = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric',
@@ -71,26 +71,21 @@ const ClawSubagentDetailV2 = (): ReactElement => {
             />
           )}
 
-          <div className='flex w-full items-center gap-1'>
-            {SUBAGENT_DETAIL_TABS.map(entry => (
-              <button
-                key={entry.id}
-                type='button'
-                onClick={() => setTab(entry.id)}
-                aria-current={entry.id === tab ? 'page' : undefined}
-                data-track-category='Claw Agents'
-                data-track-name={`Subagent detail v2 tab: ${entry.label}`}
-                className={cn(
-                  'flex h-8 items-center justify-center rounded-[10px] px-3 py-1 text-sm transition-colors',
-                  entry.id === tab
-                    ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                )}
-              >
-                {entry.label}
-              </button>
-            ))}
-          </div>
+          <Tabs value={tab} onValueChange={value => setTab(value as SubagentDetailTabId)}>
+            <TabsList aria-label='Subagent sections'>
+              {SUBAGENT_DETAIL_TABS.map(entry => (
+                <TabsTrigger
+                  key={entry.id}
+                  value={entry.id}
+                  className='flex-none'
+                  data-track-category='Claw Agents'
+                  data-track-name={`Subagent detail v2 tab: ${entry.label}`}
+                >
+                  {entry.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
 
         {isLoading ? (

@@ -11,6 +11,7 @@ import { SkillContextTabV2 } from './context/SkillContextTabV2';
 import { SkillOverviewTabV2 } from './overview/SkillOverviewTabV2';
 import { resolveSkillTab, SKILL_DETAIL_TABS, type SkillDetailTabId } from './skillDetailTabs';
 import { useSkillDetailActions } from './useSkillDetailActions';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -98,26 +99,21 @@ const ClawSkillDetailV2 = (props: {
             )}
           </div>
 
-          <div className='flex w-full items-center gap-1'>
-            {SKILL_DETAIL_TABS.map(entryTab => (
-              <button
-                key={entryTab.id}
-                type='button'
-                onClick={() => setTab(entryTab.id)}
-                aria-current={entryTab.id === tab ? 'page' : undefined}
-                data-track-category='Claw Agents'
-                data-track-name={`Skill detail v2 tab: ${entryTab.label}`}
-                className={cn(
-                  'flex h-8 items-center justify-center rounded-[10px] px-3 py-1 text-sm transition-colors',
-                  entryTab.id === tab
-                    ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                )}
-              >
-                {entryTab.label}
-              </button>
-            ))}
-          </div>
+          <Tabs value={tab} onValueChange={value => setTab(value as SkillDetailTabId)}>
+            <TabsList aria-label='Skill sections'>
+              {SKILL_DETAIL_TABS.map(entryTab => (
+                <TabsTrigger
+                  key={entryTab.id}
+                  value={entryTab.id}
+                  className='flex-none'
+                  data-track-category='Claw Agents'
+                  data-track-name={`Skill detail v2 tab: ${entryTab.label}`}
+                >
+                  {entryTab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
 
         {loading ? (

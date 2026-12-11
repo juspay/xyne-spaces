@@ -41,6 +41,7 @@ import { queries } from '../../zero/queries';
 import { useSelf } from '../../hooks/useUsers';
 import { getUserDisplayName } from '../../utils/userDisplayName';
 import { cn } from '../../utils/classNames';
+import { TabsTrigger } from '@xyne/ui/components/tabs';
 
 const DEFAULT_TEMPLATE_OPTION: SummaryTemplateOption = {
   id: 'default',
@@ -60,20 +61,16 @@ interface CallSummaryTemplatePickerProps {
   selectedTemplateId?: string | null;
   /** True while the detailed summary is the visible pane. */
   isActive: boolean;
-  /** Called when an inactive pill is clicked, to switch to the summary pane. */
-  onSelect: () => void;
   onRegenerate?: ((templateId: string, templateName: string) => void) | undefined;
   isRegenerating?: boolean;
   regeneratingTemplateId?: string | undefined;
   regeneratingTemplateName?: string | undefined;
-  /** Pill classes from the parent, so this matches the other tabs exactly. */
   className?: string;
 }
 
 export function CallSummaryTemplatePicker({
   selectedTemplateId,
   isActive,
-  onSelect,
   onRegenerate,
   isRegenerating = false,
   regeneratingTemplateId,
@@ -142,18 +139,14 @@ export function CallSummaryTemplatePicker({
   };
 
   const trigger = (
-    <button
-      type='button'
-      role='tab'
-      aria-selected={isActive}
+    // A tab in the call's tab list (value 'detailed-summary'); the list switches to it.
+    <TabsTrigger
+      value='detailed-summary'
       aria-busy={isRegenerating}
-      onClick={() => {
-        if (!isActive) onSelect();
-      }}
       title={isRegenerating ? regeneratingTooltip : fullLabel}
       data-track-category='CallDetail'
       data-track-name='open_summary_templates'
-      className={cn('max-w-[200px]', isRegenerating && 'cursor-wait', className)}
+      className={cn('max-w-[200px] flex-none', isRegenerating && 'cursor-wait', className)}
     >
       {isRegenerating ? (
         <Spinner
@@ -181,7 +174,7 @@ export function CallSummaryTemplatePicker({
         <ChevronBigDown strokeWidth={2} className='size-3.5 shrink-0' aria-hidden='true' />
       )}
       */}
-    </button>
+    </TabsTrigger>
   );
 
   return (

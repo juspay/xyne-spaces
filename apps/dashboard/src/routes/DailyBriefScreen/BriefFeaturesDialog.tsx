@@ -11,6 +11,7 @@ import {
   MiniHistoryCard,
   MiniSettingsCard,
 } from './briefFeatureViews';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 type FeatureTab = 'default' | 'settings' | 'regenerate' | 'history';
 
@@ -187,47 +188,58 @@ export function BriefFeaturesDialog({
               <p className='font-serif text-base italic leading-normal text-muted-foreground pl-2.5'>
                 Xyne Brief
               </p>
-              <div className='bg-background flex shrink-0 items-center justify-center gap-2 border-[0.5px] border-border rounded-2xl p-2'>
-                {TABS.map(({ value, label, icon: IconComponent }) => {
-                  const isActive = tab === value;
-                  return (
-                    <button
-                      key={value}
-                      type='button'
-                      onClick={() => {
-                        setTab(isActive ? 'default' : value);
-                        setAutoplay(false);
-                      }}
-                      aria-pressed={isActive}
-                      data-track-category='DailyBrief'
-                      data-track-name='daily-brief-features-tab'
-                      data-track-metadata={JSON.stringify({ tab: value })}
-                      className={cn(
-                        'flex h-9 items-center rounded-[10px] px-2.5 transition-colors duration-200 ease-out',
-                        isActive
-                          ? 'bg-accent text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                      )}
-                    >
-                      <span className='flex size-5 shrink-0 items-center justify-center'>
-                        <IconComponent size={20} />
-                      </span>
-                      <span
-                        className={cn(
-                          'grid overflow-hidden transition-[grid-template-columns,opacity,margin] duration-200 ease-out',
-                          isActive
-                            ? 'ml-2 grid-cols-[1fr] opacity-100'
-                            : 'grid-cols-[0fr] opacity-0',
-                        )}
+              {/* 'default' is the intro slide, where no tab is open (value null). Clicking
+                  the open tab goes back to it, which Tabs doesn't do on its own. */}
+              <Tabs
+                value={tab === 'default' ? null : tab}
+                onValueChange={value => {
+                  setTab(value as FeatureTab);
+                  setAutoplay(false);
+                }}
+                className='shrink-0'
+              >
+                <TabsList
+                  size='lg'
+                  aria-label='Brief features'
+                  className='gap-2 rounded-2xl border-[0.5px] border-border bg-background p-2 [--tabs-radius:10px]'
+                >
+                  {TABS.map(({ value, label, icon: IconComponent }) => {
+                    const isActive = tab === value;
+                    return (
+                      <TabsTrigger
+                        key={value}
+                        value={value}
+                        onClick={() => {
+                          if (!isActive) return;
+                          setTab('default');
+                          setAutoplay(false);
+                        }}
+                        data-track-category='DailyBrief'
+                        data-track-name='daily-brief-features-tab'
+                        data-track-metadata={JSON.stringify({ tab: value })}
+                        className='flex-none gap-0 px-2.5'
                       >
-                        <span className='min-w-0 overflow-hidden whitespace-nowrap text-[14px] font-medium leading-[1.2] tracking-[-0.1px]'>
-                          {label}
+                        <span className='flex size-5 shrink-0 items-center justify-center'>
+                          <IconComponent size={20} className='size-5' />
                         </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        {/* The label opens on the active tab only */}
+                        <span
+                          className={cn(
+                            'grid overflow-hidden transition-[grid-template-columns,opacity,margin] duration-200 ease-out',
+                            isActive
+                              ? 'ml-2 grid-cols-[1fr] opacity-100'
+                              : 'grid-cols-[0fr] opacity-0',
+                          )}
+                        >
+                          <span className='min-w-0 overflow-hidden whitespace-nowrap leading-[1.2] tracking-[-0.1px]'>
+                            {label}
+                          </span>
+                        </span>
+                      </TabsTrigger>
+                    );
+                  })}
+                </TabsList>
+              </Tabs>
             </div>
           </div>
         </div>

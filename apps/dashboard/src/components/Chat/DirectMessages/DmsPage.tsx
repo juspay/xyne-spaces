@@ -40,7 +40,7 @@ import { useDmsPaginatedMessages } from '../../../hooks/useDmsPaginatedMessages'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { Channel, ChannelScopeType } from '@xyne/shared';
 import { FilterPills, type FilterPillOption } from '../../ui/FilterPills';
-import * as Tabs from '@radix-ui/react-tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../../utils/classNames';
 import { ShortcutTooltip } from '../../ui/ShortcutTooltip';
 import { DmSearchBox } from './DmSearchBox';
@@ -519,77 +519,56 @@ const DmsPage = (): ReactElement => {
                 />
               </div>
 
-              <Tabs.Root
+              {/* Panels swap instantly: one panel follows the filter, so there's nothing to slide. */}
+              <Tabs
                 value={activeTab}
                 onValueChange={value => handleDmFilterChange(value as DmFilterTab)}
+                animatePanels={false}
                 className='flex flex-1 min-h-0 flex-col'
               >
-                <div className='overflow-x-auto no-scrollbar'>
-                  <Tabs.List
-                    className='flex items-center sm:justify-start min-w-max gap-0.5 px-3'
-                    data-testid='dm-tabs-list'
-                  >
-                    {dmFilterTabs.map(tab => {
-                      const IconComponent = tab.Icon;
-                      const isActive = activeTab === tab.value;
-                      const count = tab.count ?? 0;
+                <TabsList
+                  size='lg'
+                  aria-label='Direct message filters'
+                  className='px-3'
+                  indicatorClassName='bg-foreground/6'
+                  data-testid='dm-tabs-list'
+                >
+                  {dmFilterTabs.map(tab => {
+                    const IconComponent = tab.Icon;
+                    const isActive = activeTab === tab.value;
+                    const count = tab.count ?? 0;
 
-                      return (
-                        <Tabs.Trigger key={tab.value} value={tab.value} asChild>
-                          <button
-                            aria-label={tab.label}
-                            data-testid={`dm-filter-${tab.value}`}
-                            data-track-category='DM'
-                            data-track-name='TAB_CHANGE'
-                            data-track-metadata={JSON.stringify({ tab: tab.value })}
+                    return (
+                      <TabsTrigger
+                        key={tab.value}
+                        value={tab.value}
+                        aria-label={tab.label}
+                        data-testid={`dm-filter-${tab.value}`}
+                        data-track-category='DM'
+                        data-track-name='TAB_CHANGE'
+                        data-track-metadata={JSON.stringify({ tab: tab.value })}
+                        className='flex-none group-data-[variant=default]/tabs-list:hover:bg-foreground/3'
+                      >
+                        {IconComponent && <IconComponent data-icon='inline-start' />}
+                        {tab.label}
+                        {count > 0 && (
+                          <span
                             className={cn(
-                              'group px-2 py-2 flex items-center transition-all duration-300 ease-in-out cursor-pointer select-none sm:px-3 justify-start rounded-lg hover:bg-foreground/6 focus-visible:bg-foreground/6 focus-visible:outline-hidden',
-                              isActive ? 'bg-foreground/6' : 'bg-transparent',
+                              'shrink-0 text-[0.625rem] px-1 rounded-md font-bold tabular-nums transition-colors',
+                              isActive
+                                ? 'bg-sidebar-primary text-sidebar-primary-foreground'
+                                : 'bg-foreground/6 text-muted-foreground',
                             )}
                           >
-                            {IconComponent && (
-                              <span
-                                className={cn(
-                                  'size-4 flex items-center justify-center shrink-0',
-                                  isActive
-                                    ? 'text-sidebar-accent-foreground'
-                                    : 'text-muted-foreground',
-                                )}
-                              >
-                                <IconComponent className='w-4 h-4' />
-                              </span>
-                            )}
-                            <span
-                              className={cn(
-                                'whitespace-nowrap text-sm font-medium',
-                                isActive
-                                  ? 'text-sidebar-accent-foreground'
-                                  : 'text-muted-foreground',
-                                IconComponent ? 'ml-2' : null,
-                              )}
-                            >
-                              {tab.label}
-                            </span>
-                            {count > 0 && (
-                              <span
-                                className={cn(
-                                  'ml-1.5 shrink-0 text-[0.625rem] px-1 rounded-md font-bold tabular-nums transition-colors',
-                                  isActive
-                                    ? 'bg-sidebar-primary text-sidebar-primary-foreground'
-                                    : 'bg-foreground/6 text-muted-foreground',
-                                )}
-                              >
-                                {count > 99 ? '99+' : count}
-                              </span>
-                            )}
-                          </button>
-                        </Tabs.Trigger>
-                      );
-                    })}
-                  </Tabs.List>
-                </div>
+                            {count > 99 ? '99+' : count}
+                          </span>
+                        )}
+                      </TabsTrigger>
+                    );
+                  })}
+                </TabsList>
 
-                <Tabs.Content
+                <TabsContent
                   value={activeTab}
                   className='relative flex flex-1 min-h-0 flex-col mt-4 focus-visible:outline-hidden'
                 >
@@ -628,8 +607,8 @@ const DmsPage = (): ReactElement => {
                       data-testid='dm-list'
                     />
                   )}
-                </Tabs.Content>
-              </Tabs.Root>
+                </TabsContent>
+              </Tabs>
             </div>
           </div>
         </Panel>

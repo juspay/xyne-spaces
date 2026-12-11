@@ -19,6 +19,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { AddHubAgentDialog } from './agents/AddHubAgentDialog';
 import { Dialog } from '@/components/ui/Dialog/Dialog';
 import { AddSkillList } from '@/routes/SdlcScreen/AddSkillList';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 interface LibraryTab {
   id: string;
@@ -233,26 +234,25 @@ const LibraryV2 = ({
 
         <div className='mt-3 flex flex-col gap-5 pb-3 pt-2'>
           <div className='flex items-center justify-between gap-4'>
-            <div className='flex items-start gap-1'>
-              {tabs.map(tab => (
-                <button
-                  key={tab.id}
-                  type='button'
-                  onClick={() => setActiveTab(tab.id)}
-                  aria-current={tab.id === activeTab.id ? 'page' : undefined}
-                  data-track-category='Claw Agents'
-                  data-track-name={`Library tab: ${tab.label}`}
-                  className={cn(
-                    'flex h-8 items-center justify-center rounded-[10px] px-3 py-1 text-sm transition-colors',
-                    tab.id === activeTab.id
-                      ? 'bg-muted text-foreground'
-                      : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <Tabs
+              value={activeTab.id}
+              onValueChange={value => setActiveTab(String(value))}
+              className='min-w-0'
+            >
+              <TabsList aria-label='Library'>
+                {tabs.map(tab => (
+                  <TabsTrigger
+                    key={tab.id}
+                    value={tab.id}
+                    className='flex-none'
+                    data-track-category='Claw Agents'
+                    data-track-name={`Library tab: ${tab.label}`}
+                  >
+                    {tab.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
 
             <div className='flex items-center justify-center gap-1.5'>
               <button

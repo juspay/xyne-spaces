@@ -30,7 +30,7 @@ import {
   SearchDefault,
   CheckTickSingle,
 } from '@xyne/icons';
-import * as Tabs from '@radix-ui/react-tabs';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Channel, ChannelVisibility, isDeskChannelType, TicketPriority } from '@xyne/shared';
 import { ChannelChipIcon, resolveChipName, PRIORITY_ICON_COLOR } from './FilterChipNode';
@@ -5009,8 +5009,12 @@ const ChannelCommandMenuContent = ({
             data-tab-strip
             className={`shrink-0 overflow-x-auto no-scrollbar px-4 py-1.5 focus:outline-hidden focus-visible:outline-hidden ${isMobile ? 'mx-1' : ''} ${hideTabs ? 'hidden' : ''}`}
           >
-            <Tabs.Root value={activeTab}>
-              <Tabs.List
+            {/* No tab is active while the search is unfiltered (ALL isn't a tab). The strip
+                div above stays the scroller, so the list itself doesn't scroll. */}
+            <Tabs value={tabs.some(tab => tab.id === activeTab) ? activeTab : null}>
+              <TabsList
+                size={isMobile ? 'lg' : 'default'}
+                aria-label='Search filters'
                 // `min-w-max` is what makes the strip a *scroller* rather than a
                 // squeezer. Without it the row is a plain flex line that shrinks
                 // its children to fit the 378px a column gives it: the active
@@ -5019,14 +5023,9 @@ const ChannelCommandMenuContent = ({
                 // the correct failure — the tab keeps its size and the strip
                 // carries it. Only for compact hosts: everywhere else the row has
                 // the room it always had, and squeezing never happens.
-                className={cn(
-                  'flex items-center justify-start',
-                  // Tighter where six tabs share a column's width and 8px gaps are
-                  // 40px of the budget. A dialog has room for both.
-                  compactTabs ? 'min-w-max gap-1' : 'gap-2',
-                )}
+                className={cn('max-w-none overflow-visible', compactTabs && 'min-w-max')}
                 onKeyDownCapture={e => {
-                  // Capture arrow keys before Radix UI's internal handler
+                  // Capture arrow keys before the tab list's own handler: they belong to the results
                   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                     e.preventDefault();
                     e.stopPropagation();
@@ -5049,7 +5048,7 @@ const ChannelCommandMenuContent = ({
                      its labels — none of them is short of width. */
                   const showLabel = !compactTabs || activeTab === tab.id;
                   const trigger = (
-                    <Tabs.Trigger
+                    <TabsTrigger
                       key={tab.id}
                       value={tab.id}
                       onKeyDown={e => {
@@ -5058,70 +5057,61 @@ const ChannelCommandMenuContent = ({
                           e.preventDefault();
                         }
                       }}
-                      asChild
+                      aria-label={tab.label}
+                      onClick={e => {
+                        if (activeTab === tab.id) {
+                          // Clicking the active tab clears the filter — but only
+                          // where ALL is somewhere to land. Inline callers that
+                          // omit it from `enabledTabs` have no unfiltered state,
+                          // so for them this stays a no-op, as it always was.
+                          if (
+                            !isInTicketView &&
+                            (!inline || activeEnabledTabs.includes(TabType.ALL))
+                          ) {
+                            setActiveTab(TabType.ALL);
+                            onTabChange?.(TabType.ALL);
+                          }
+                        } else {
+                          setActiveTab(tab.id);
+                          onTabChange?.(tab.id);
+                        }
+                        // Blur input when clicking tabs
+                        if (inputRef.current) {
+                          inputRef.current.blur();
+                        }
+                        centreTabInStrip(e.currentTarget);
+                      }}
+                      className={cn(
+                        // No focus ring: Tab is bound to tab-cycling here, so a click-focused
+                        // trigger would paint a ring on the next Tab press. The active tab's
+                        // fill already communicates position. gap-0: the label track below
+                        // carries its own margin so it can slide shut.
+                        'flex-none gap-0 focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-hidden',
+                        isMobile && 'text-base',
+                      )}
+                      data-track-category='CHANNEL_SEARCH'
+                      data-track-name='SELECT_SEARCH_TAB'
+                      data-track-metadata={JSON.stringify({ tab: tab.id })}
                     >
-                      <button
-                        aria-label={tab.label}
-                        onClick={e => {
-                          if (activeTab === tab.id) {
-                            // Clicking the active tab clears the filter — but only
-                            // where ALL is somewhere to land. Inline callers that
-                            // omit it from `enabledTabs` have no unfiltered state,
-                            // so for them this stays a no-op, as it always was.
-                            if (
-                              !isInTicketView &&
-                              (!inline || activeEnabledTabs.includes(TabType.ALL))
-                            ) {
-                              setActiveTab(TabType.ALL);
-                              onTabChange?.(TabType.ALL);
-                            }
-                          } else {
-                            setActiveTab(tab.id);
-                            onTabChange?.(tab.id);
-                          }
-                          // Blur input when clicking tabs
-                          if (inputRef.current) {
-                            inputRef.current.blur();
-                          }
-                          centreTabInStrip(e.currentTarget);
-                        }}
-                        className={cn(
-                          // No focus ring: Tab is bound to tab-cycling here, so a click-focused
-                          // trigger would paint a ring on the next Tab press. The active tab's
-                          // bg-accent treatment already communicates position.
-                          'flex items-center justify-center px-3 py-1.5 text-sm whitespace-nowrap rounded-md transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-0',
-                          // Paired with the strip's `min-w-max` — together they make
-                          // the row overflow instead of squeezing its tabs.
-                          compactTabs ? 'shrink-0' : null,
-                          activeTab === tab.id
-                            ? 'bg-accent text-foreground'
-                            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                          isMobile && 'text-base w-fit h-9 px-3',
-                        )}
-                        data-track-category='CHANNEL_SEARCH'
-                        data-track-name='SELECT_SEARCH_TAB'
-                        data-track-metadata={JSON.stringify({ tab: tab.id })}
-                      >
-                        {tab.icon && (
-                          <span className='flex size-4 shrink-0 items-center justify-center'>
-                            {tab.icon}
-                          </span>
-                        )}
-                        <span
-                          className={cn(
-                            'grid overflow-hidden transition-[grid-template-columns,opacity,margin] duration-300 ease-in-out motion-reduce:transition-none',
-                            tab.icon ? 'ml-2' : null,
-                            showLabel
-                              ? 'grid-cols-[1fr] opacity-100'
-                              : 'ml-0 grid-cols-[0fr] opacity-0',
-                          )}
-                        >
-                          <span className='min-w-0 overflow-hidden whitespace-nowrap'>
-                            {tab.label}
-                          </span>
+                      {tab.icon && (
+                        <span className='flex size-4 shrink-0 items-center justify-center'>
+                          {tab.icon}
                         </span>
-                      </button>
-                    </Tabs.Trigger>
+                      )}
+                      <span
+                        className={cn(
+                          'grid overflow-hidden transition-[grid-template-columns,opacity,margin] duration-300 ease-in-out motion-reduce:transition-none',
+                          tab.icon ? 'ml-2' : null,
+                          showLabel
+                            ? 'grid-cols-[1fr] opacity-100'
+                            : 'ml-0 grid-cols-[0fr] opacity-0',
+                        )}
+                      >
+                        <span className='min-w-0 overflow-hidden whitespace-nowrap'>
+                          {tab.label}
+                        </span>
+                      </span>
+                    </TabsTrigger>
                   );
                   // Wrapped unconditionally, even when the label is already
                   // showing and the tooltip would repeat it. Swapping the wrapper
@@ -5147,8 +5137,8 @@ const ChannelCommandMenuContent = ({
                     </Tooltip>
                   );
                 })}
-              </Tabs.List>
-            </Tabs.Root>
+              </TabsList>
+            </Tabs>
           </div>
 
           {/* Results */}

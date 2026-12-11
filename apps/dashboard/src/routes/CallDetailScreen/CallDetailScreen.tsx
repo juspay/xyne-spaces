@@ -75,6 +75,7 @@ import { useCallRecordingSessions } from './useCallRecordingSessions';
 import { useCallParticipantRoster } from '../../hooks/useCallParticipantRoster';
 import { parseMarkedItems, type MarkedItem } from '../../components/CallTimeline/markedItems';
 import { transcriptCitationStore } from '../../components/Chat/TranscriptCitationModal';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 // Disabled (LLM)
 // /** Matches the recording detail header's post button (POST_SPLIT_BUTTON_CLASS). */
@@ -544,17 +545,6 @@ export default function CallDetailScreen(): ReactElement {
     );
   };
 
-  const pillClassName = (isActive: boolean): string =>
-    cn(
-      'flex items-center gap-1.5 shrink-0 h-8 rounded-full border px-3 text-[12.5px] font-medium transition-colors',
-      isActive
-        ? 'border-border bg-accent text-foreground'
-        : cn(
-            'border-transparent text-muted-foreground',
-            !isMobile && 'hover:bg-accent/60 hover:text-foreground',
-          ),
-    );
-
   return (
     // `relative` scopes the canvas table-of-contents rail, which positions itself
     // `absolute left-0`, to this screen instead of letting it escape onto the app
@@ -687,40 +677,44 @@ export default function CallDetailScreen(): ReactElement {
                   <ChevronLeft className='size-3.5' />
                 </button>
               )}
-              <div
-                ref={tabScrollRef}
-                onScroll={updateScrollButtons}
-                className='flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar'
+              <Tabs
+                value={activeTab}
+                onValueChange={value => setSelectedTab(String(value))}
+                className='min-w-0 flex-1'
               >
-                {hasDetailedSummaryTab && (
-                  <CallSummaryTemplatePicker
-                    selectedTemplateId={summary.selectedTemplateId}
-                    isActive={activeTab === 'detailed-summary'}
-                    onSelect={() => setSelectedTab('detailed-summary')}
-                    {...(isCallAudience ? { onRegenerate: summary.regenerate } : {})}
-                    isRegenerating={summary.isGenerating}
-                    regeneratingTemplateId={summary.request?.templateId}
-                    regeneratingTemplateName={summary.request?.templateName}
-                    className={pillClassName(activeTab === 'detailed-summary')}
-                  />
-                )}
-                {prdEntries.map(prd => (
-                  <button
-                    key={prd.id}
-                    onClick={() => setSelectedTab(prd.id)}
-                    data-track-category='CallDetail'
-                    data-track-name='tab-prd'
-                    className={cn(pillClassName(activeTab === prd.id), 'max-w-[160px]')}
-                  >
-                    {prd.canvasId === null ? (
-                      <Loader2 className='size-3.5 shrink-0 animate-spin' />
-                    ) : (
-                      <FileText className='size-3.5 shrink-0' />
-                    )}
-                    <span className='truncate'>{prd.title}</span>
-                  </button>
-                ))}
-              </div>
+                <TabsList
+                  ref={tabScrollRef}
+                  onScroll={updateScrollButtons}
+                  aria-label='Call documents'
+                >
+                  {hasDetailedSummaryTab && (
+                    <CallSummaryTemplatePicker
+                      selectedTemplateId={summary.selectedTemplateId}
+                      isActive={activeTab === 'detailed-summary'}
+                      {...(isCallAudience ? { onRegenerate: summary.regenerate } : {})}
+                      isRegenerating={summary.isGenerating}
+                      regeneratingTemplateId={summary.request?.templateId}
+                      regeneratingTemplateName={summary.request?.templateName}
+                    />
+                  )}
+                  {prdEntries.map(prd => (
+                    <TabsTrigger
+                      key={prd.id}
+                      value={prd.id}
+                      data-track-category='CallDetail'
+                      data-track-name='tab-prd'
+                      className='max-w-[160px] flex-none'
+                    >
+                      {prd.canvasId === null ? (
+                        <Loader2 data-icon='inline-start' className='animate-spin' />
+                      ) : (
+                        <FileText data-icon='inline-start' />
+                      )}
+                      <span className='truncate'>{prd.title}</span>
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
               {canScrollRight && (
                 <button
                   aria-label='Scroll tabs right'

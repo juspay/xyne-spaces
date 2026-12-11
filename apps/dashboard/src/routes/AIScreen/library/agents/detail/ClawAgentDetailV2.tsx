@@ -23,6 +23,7 @@ import { useAgentDetailActions } from './useAgentDetailActions';
 import { useAgentDraft } from './useAgentDraft';
 import { Button } from '@/components/ui/Button/index';
 import { useOpenAgentChat } from '@/hooks/useOpenAgentChat';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 const NAME_TEXT = 'text-sm font-semibold leading-[22px] text-foreground';
 
@@ -112,26 +113,21 @@ const ClawAgentDetailV2 = (): ReactElement => {
             />
           )}
 
-          <div className='flex w-full items-center gap-1'>
-            {visibleTabs.map(entry => (
-              <button
-                key={entry.id}
-                type='button'
-                onClick={() => setTab(entry.id)}
-                aria-current={entry.id === tab ? 'page' : undefined}
-                data-track-category='Claw Agents'
-                data-track-name={`Agent detail v2 tab: ${entry.label}`}
-                className={cn(
-                  'flex h-8 items-center justify-center rounded-[10px] px-3 py-1 text-sm transition-colors',
-                  entry.id === tab
-                    ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                )}
-              >
-                {entry.label}
-              </button>
-            ))}
-          </div>
+          <Tabs value={tab} onValueChange={value => setTab(value as AgentDetailTabId)}>
+            <TabsList aria-label='Agent sections'>
+              {visibleTabs.map(entry => (
+                <TabsTrigger
+                  key={entry.id}
+                  value={entry.id}
+                  className='flex-none'
+                  data-track-category='Claw Agents'
+                  data-track-name={`Agent detail v2 tab: ${entry.label}`}
+                >
+                  {entry.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
 
         {isLoading ? (

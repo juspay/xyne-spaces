@@ -56,6 +56,7 @@ import type { DisplaySearchResult } from '../../types/search';
 import type { PickedContext } from './Composer.types';
 import { pickFromChannel, pickFromResult, refKey } from './Composer.utils';
 import { useArtifactAppOptions } from './useArtifactAppOptions';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 /** Lets the editor drive a menu it doesn't own focus for. */
 export interface ComposerMenuHandle {
@@ -137,7 +138,7 @@ type PickerTab = TabType | typeof APPS_TAB;
 const PICKER_TABS: Array<{
   tab: PickerTab;
   label: string;
-  Icon: ComponentType<{ size?: number }>;
+  Icon: ComponentType<{ size?: number; 'data-icon'?: string | undefined }>;
 }> = [
   { tab: TabType.ALL, label: 'All', Icon: LayoutGrid },
   { tab: TabType.USERS, label: 'People', Icon: UserTwo },
@@ -420,39 +421,35 @@ export const MentionPicker = forwardRef<
 
   const header = (
     <div className='flex shrink-0 items-center gap-1 pb-1 pl-3 pr-2 pt-2.5'>
-      <div
-        ref={tabsRef}
-        className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none'
-      >
-        {PICKER_TABS.map(item => {
-          const { tab, label: tabLabel } = item;
-          const active = currentTab === tab;
-          return (
-            <button
-              key={tab}
-              type='button'
-              onClick={() => chooseTab(tab)}
-              aria-pressed={active}
-              aria-label={tabLabel}
-              title={tabLabel}
-              className={cn(
-                'flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] transition-colors',
-                active
-                  ? 'bg-secondary text-foreground'
-                  : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
-              )}
-              data-track-category='XyneAI'
-              data-track-name='COMPOSER_MENTION_TAB'
-              data-track-metadata={JSON.stringify({ tab })}
-            >
-              {/* A member expression, so no PascalCase binding trips the naming rule. */}
-              <item.Icon size={14} />
-              {/* A narrow panel (the sidebar) keeps every tab in reach by
-                showing icons, with the label only on the open tab. */}
-              {(!compactTabs || active) && tabLabel}
-            </button>
-          );
-        })}
+      {/* tabsRef measures the room the row has, so the list sits inside it */}
+      <div ref={tabsRef} className='min-w-0 flex-1'>
+        <Tabs value={currentTab} onValueChange={value => chooseTab(value as PickerTab)}>
+          <TabsList size='sm' aria-label='Search in'>
+            {PICKER_TABS.map(item => {
+              const { tab, label: tabLabel } = item;
+              const active = currentTab === tab;
+              const iconOnly = compactTabs && !active;
+              return (
+                <TabsTrigger
+                  key={tab}
+                  value={tab}
+                  aria-label={tabLabel}
+                  title={tabLabel}
+                  className={cn('flex-none', iconOnly && 'px-(--tabs-px-icon)')}
+                  data-track-category='XyneAI'
+                  data-track-name='COMPOSER_MENTION_TAB'
+                  data-track-metadata={JSON.stringify({ tab })}
+                >
+                  {/* A member expression, so no PascalCase binding trips the naming rule. */}
+                  <item.Icon size={14} data-icon={iconOnly ? undefined : 'inline-start'} />
+                  {/* A narrow panel (the sidebar) keeps every tab in reach by
+                    showing icons, with the label only on the open tab. */}
+                  {!iconOnly && tabLabel}
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </Tabs>
       </div>
       <button
         type='button'
