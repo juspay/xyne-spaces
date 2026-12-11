@@ -20,12 +20,8 @@ import {
   type MeetBotCalendarCall,
   type MeetOccurrence,
 } from '@/bypassAcl/meetBotServices';
-import {
-  findMeetTranscriptCall,
-  findMeetTranscriptUserIds,
-  processMeetTranscriptAsOwner,
-  storeMeetTranscriptAsOwner,
-} from '@/bypassAcl/meetTranscriptServices';
+import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
+import { findMeetTranscriptCall, findMeetTranscriptUserIds } from '@/services/meetTranscriptQueries';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
 import { LIVEKIT_ROOM_MAX_PARTICIPANTS, livekitService } from '@/services/liveKitService';
 import type { TranscriptEntry } from '@/services/transcriptService';

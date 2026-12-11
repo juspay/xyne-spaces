@@ -25,10 +25,12 @@ jest.mock('@/bypassAcl/meetBotServices', () => ({
   updateMeetBotCarrier: jest.fn(),
 }));
 jest.mock('@/bypassAcl/meetTranscriptServices', () => ({
-  findMeetTranscriptCall: jest.fn(),
-  findMeetTranscriptUserIds: jest.fn(),
   processMeetTranscriptAsOwner: jest.fn(),
   storeMeetTranscriptAsOwner: jest.fn(),
+}));
+jest.mock('@/services/meetTranscriptQueries', () => ({
+  findMeetTranscriptCall: jest.fn(),
+  findMeetTranscriptUserIds: jest.fn(),
 }));
 jest.mock('@/services/callSttRouting', () => ({ resolveCallSttRouting: jest.fn(async () => ({ sttModel: 'stt' })) }));
 jest.mock('@/services/liveKitService', () => ({
@@ -63,12 +65,8 @@ import {
   updateMeetBotCarrier,
   type MeetBotCalendarCall,
 } from '@/bypassAcl/meetBotServices';
-import {
-  findMeetTranscriptCall,
-  findMeetTranscriptUserIds,
-  processMeetTranscriptAsOwner,
-  storeMeetTranscriptAsOwner,
-} from '@/bypassAcl/meetTranscriptServices';
+import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
+import { findMeetTranscriptCall, findMeetTranscriptUserIds } from '@/services/meetTranscriptQueries';
 import { livekitService } from '@/services/liveKitService';
 import type { DbCall } from '@/database/db';
 import {
