@@ -9,7 +9,7 @@ const SplashScreen = (): ReactElement => {
   const { isLoading, isAuthenticated, signInWithGoogle, state } = useAuth();
   const { isElectron } = usePlatform();
 
-  if (isLoading) {
+  if (isLoading && !(state === 'authenticating' && !isElectron)) {
     const isElectronAuthLoading = isElectron && !isAuthenticated && state === 'authenticating';
     return (
       <SplashLoadingScreen
